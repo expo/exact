@@ -489,7 +489,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     return modals.reportedBounds[entry.modal_group] == nil
   }
   private func changedModalSize(_ entry: ExactSceneEntry) -> CGSize? {
-    let size = entryContent(entry).size
+    let page = entryContent(entry)
+    var size = page.size
+    size.height -= sheetKeyboardDepth(self, page, in: controllers[entry.visit]?.viewIfLoaded)
     guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
       modals.reportedBounds[entry.modal_group] != size
     else { return nil }
@@ -890,6 +892,14 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       var frame = bounds
       if let (parent, rect) = placed {
         frame = parent.convert(rect, to: self)
+        // The viewport ends above a bottom toolbar, which only the inset of its page counts.
+        // Nothing else stands below a stack that fills it.
+        var bottom = nav.view.safeAreaInsets.bottom
+        if frame.maxY > viewport.height - 0.5,
+          let page = nav.topViewController?.viewIfLoaded
+        {
+          bottom = max(bottom, page.safeAreaInsets.bottom)
+        }
         #if DEVELOPMENT && OBSERVATION
           if countCoverWork { operationWork["placed-outlets", default: 0] += 1 }
         #endif
@@ -912,10 +922,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           // frame can end above zero during layout.
           let chrome =
             cover || usesOwnerViewport(self)
-            ? 0 : nav.navigationBar.frame.maxY + nav.view.safeAreaInsets.bottom
+            ? 0 : nav.navigationBar.frame.maxY + bottom
           let height = frame.height + chrome
         #else
-          let height = frame.height + nav.navigationBar.frame.maxY + nav.view.safeAreaInsets.bottom
+          let height = frame.height + nav.navigationBar.frame.maxY + bottom
         #endif
         frame.size.height = min(height, max(0, bounds.maxY - frame.minY))
         frame.size.width = min(frame.width, max(0, bounds.maxX - frame.minX))

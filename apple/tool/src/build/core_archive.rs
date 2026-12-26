@@ -140,8 +140,11 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.root_settings, "exact_root_settings"),
         (plan.watch_state, "exact_watch_state"),
         (plan.wall_clock, "exact_wall_clock"),
+        (plan.page, "exact_page"),
     ]));
     if product {
+        // An update can bring what the app does not have yet.
+        let fixed = !(plan.delivery_check || plan.development || plan.appkit_host);
         flags.extend(["--cfg", SELECTS]);
         flags.extend(cfgs([
             (plan.text_root, "exact_text_root"),
@@ -160,14 +163,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
                 "exact_later_rows",
             ),
             (plan.delivery_check, "exact_delivery_check"),
-            // An update can bring Markdown to an app that has none.
-            (
-                !(plan.markdown_runs
-                    || plan.delivery_check
-                    || plan.development
-                    || plan.appkit_host),
-                "exact_no_markdown",
-            ),
+            (fixed && !plan.markdown_runs, "exact_no_markdown"),
+            (fixed && !plan.section_rows, "exact_no_section_rows"),
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.button_metrics, "exact_button_metrics"),
             (plan.sheet_return, "exact_sheet_return"),
@@ -241,6 +238,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_header_default"),
         (true, "exact_arrangement"),
         (true, "exact_sizing_titles"),
+        (true, "exact_button_subtitles"),
         (true, "exact_date_input"),
         (true, "exact_field_length"),
         (true, "exact_popover_side"),
@@ -248,6 +246,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_popover_anchor"),
         (true, "exact_background_layers"),
         (true, "exact_wall_clock"),
+        (true, "exact_page"),
         (true, "exact_localized"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (catalogue.starts_with("rust-vectors"), "exact_vector_clips"),
@@ -259,6 +258,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_modal_blur"),
         (true, "exact_share_html"),
         (true, "exact_reveal_results"),
+        (true, "exact_text_ranges"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -333,6 +333,7 @@ pub struct CoreArchivePlan {
     pub catalogue: String,
     pub piece: String,
     pub images: bool,
+    pub remote_tab_icons: bool,
     pub worlds: bool,
     pub tier2: bool,
     /// Enable the `gestures` Cargo feature alongside `--cfg exact_apple_world` or
@@ -426,6 +427,7 @@ pub struct CoreArchivePlan {
     pub vector_clips: bool,
     pub vector_gradients: bool,
     pub sizing_titles: bool,
+    pub button_subtitles: bool,
     pub date_picker: bool,
     pub control_label: bool,
     pub select_control: bool,
@@ -435,8 +437,12 @@ pub struct CoreArchivePlan {
     pub system_spacing: bool,
     pub grouped_rows: bool,
     pub section_reorder: bool,
+    /// Whether a list windows the rows inside its sections.
+    pub section_rows: bool,
     pub localized: bool,
     pub wall_clock: bool,
+    /// The plan reads the scene's visibility or focus, or polls while it is visible.
+    pub page: bool,
     pub bundle_version: bool,
     pub button_metrics: bool,
     pub sheet_return: bool,
@@ -445,12 +451,15 @@ pub struct CoreArchivePlan {
     pub share_html: bool,
     /// A reveal with `then=`.
     pub reveal_results: bool,
+    pub text_ranges: bool,
     pub root_settings: bool,
     pub watch_state: bool,
     /// An AppKit plan that opens a second window and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
     pub shared_settings: bool,
     pub timer_delays: bool,
+    /// Link the whole evaluator, for expressions that a signed update brings.
+    pub any_expression: bool,
     pub mac_store: Option<PathBuf>,
     pub mac_store_package: Option<mac_store::Package>,
     /// Names of app calls routed to the native store.
@@ -493,14 +502,22 @@ impl CoreArchivePlan {
         scene_admission: Option<bool>,
         gaps: &mut exact_core_link::ProductGaps,
     ) -> std::result::Result<String, String> {
+        use exact_core_link::Reach;
         use exact_core_plan::AdmissionHost::{AppKit, UIKit};
+        let reach = if self.development {
+            Reach::Development
+        } else if self.any_expression {
+            Reach::Expressions
+        } else {
+            Reach::Plan
+        };
         let (links, mask) = exact_core_link::emit_apple_with_sites(
             plan,
             self.images,
             tier2,
             if self.appkit_host { AppKit } else { UIKit },
             scene_admission,
-            self.development,
+            reach,
             gaps,
         )?;
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
@@ -596,6 +613,7 @@ fn host_cfgs(
     let mac = plan.appkit_host;
     cfgs([
         (!mac && plan.development, IOS_DEVELOPMENT),
+        (plan.remote_tab_icons, "exact_tab_images"),
         (plan.mac_store.is_some(), "exact_mac_store"),
         (plan.mac_dynamic(links_path), DYNAMIC),
         (
@@ -610,9 +628,11 @@ fn host_cfgs(
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.share_html, "exact_share_html"),
         (plan.reveal_results, "exact_reveal_results"),
+        (plan.text_ranges, "exact_text_ranges"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (plan.sizing_titles, "exact_sizing_titles"),
+        (plan.button_subtitles, "exact_button_subtitles"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_file_drops, "exact_mac_file_drops"),
         (plan.paste, "exact_paste"),

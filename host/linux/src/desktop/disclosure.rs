@@ -1,0 +1,120 @@
+//! What a closed `details` leaves to its window: the focus and the editors in its content, and
+//! the keys and clicks of its summary.
+use super::*;
+use exact_scene::{state, Authored, Snapshot};
+use gtk4::{PropagationPhase, PropagationPhase::Capture};
+
+/// Each node in the content of a closed disclosure, with the button that opens it again: the
+/// one right before the content. Of sections that close together, only the outermost still shows
+/// its button.
+pub(super) fn folded(scene: &Snapshot) -> HashMap<u32, u32> {
+    let mut out = HashMap::new();
+    let hidden = |node| {
+        std::iter::successors(Some(node), |&n| scene.parent(n)).any(|n| scene.display_none(n))
+    };
+    for (row, _) in scene.rows::<Authored>().values() {
+        if row.state & state::COLLAPSED == 0 || hidden(row.node) {
+            continue;
+        }
+        let siblings = scene.parent(row.node).and_then(|p| scene.item(p));
+        let mut content = siblings
+            .into_iter()
+            .flat_map(|p| p.children.iter().skip_while(|&&n| n != row.node).skip(1));
+        let Some(&content) = content.next().filter(|&&n| scene.display_none(n)) else {
+            continue;
+        };
+        let mut rest = vec![content];
+        while let Some(node) = rest.pop() {
+            out.insert(node, row.node);
+            rest.extend(scene.item(node).into_iter().flat_map(|i| &i.children));
+        }
+    }
+    out
+}
+
+/// Selects again what is selected in `field` now. GTK drops the selection of an editor that
+/// leaves its window. A detached editor takes it back without claiming PRIMARY.
+pub(super) fn selection(field: &Widget) -> impl FnOnce() {
+    let line = field.downcast_ref::<Entry>().and_then(|e| e.delegate());
+    let line = line.and_downcast::<gtk4::Text>().and_then(|text| {
+        // `position` is the end of a selection. The cursor is the end that is not the anchor.
+        let ((start, end), anchor) = (text.selection_bounds()?, text.selection_bound());
+        Some((anchor, start + end - anchor, text))
+    });
+    let area = native::editor(field).map(|view| {
+        let b = view.buffer();
+        let bound = b.iter_at_mark(&b.selection_bound()).offset();
+        (b.cursor_position(), bound, b)
+    });
+    move || {
+        if let Some((anchor, cursor, text)) = line {
+            text.select_region(anchor, cursor);
+        }
+        if let Some((cursor, bound, b)) = area {
+            b.select_range(&b.iter_at_offset(cursor), &b.iter_at_offset(bound));
+        }
+    }
+}
+
+/// GTK clicks a button again and again while its key is held, which would open and close a
+/// section by turns.
+pub(super) fn press_once(button: &Widget) {
+    let held = Rc::new(Cell::new(false));
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(Capture);
+    let down = held.clone();
+    keys.connect_key_pressed(move |keys, key, _, _| {
+        use gdk::Key;
+        let presses = matches!(
+            key,
+            Key::space | Key::KP_Space | Key::Return | Key::ISO_Enter | Key::KP_Enter
+        );
+        // A field in the summary repeats its own keys.
+        let own = keys.widget().is_some_and(|w| w.is_focus());
+        if presses && own && down.replace(true) {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    let up = held.clone();
+    keys.connect_key_released(move |_, _, _, _| up.set(false));
+    button.add_controller(keys);
+    let focus = gtk4::EventControllerFocus::new();
+    focus.connect_leave(move |_| held.set(false));
+    button.add_controller(focus);
+}
+
+/// Let a control inside a button take its own clicks. A GTK button claims a click before its
+/// children see it.
+pub(super) fn yield_clicks(control: &Widget, kind: Kind) {
+    use Kind::*;
+    let clickable = matches!(
+        kind,
+        Button | Pressable | Field | Checkbox | Switch | Range | Select | Date | Time | File
+    );
+    if !clickable {
+        return;
+    }
+    let outer = control
+        .parent()
+        .and_then(|w| w.ancestor(gtk4::Button::static_type()));
+    let Some(button) = outer.and_downcast::<gtk4::Button>() else {
+        return;
+    };
+    let Some(content) = button.child().filter(|c| !c.can_target()) else {
+        return;
+    };
+    content.set_can_target(true);
+    let controllers = button.observe_controllers();
+    let clicks = controllers.iter::<glib::Object>().flatten();
+    for click in clicks.filter_map(|c| c.downcast::<gtk4::GestureClick>().ok()) {
+        if click.propagation_phase() == Capture {
+            click.set_propagation_phase(PropagationPhase::Bubble);
+        }
+    }
+}
+
+#[cfg(all(test, feature = "commands"))]
+#[path = "disclosure_tests.rs"]
+mod tests;

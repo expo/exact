@@ -100,7 +100,8 @@ func workerTextFrame(
 }
 "#, optional(selected.inline_paragraphs, include_str!("../swift/WorkerFirstLine.swift"))]);
     }
-    updates::emit(&mut swift, delivery, ibex, framed);
+    let vectors = selected.vectors || selected.template_icons;
+    updates::emit(&mut swift, delivery, ibex, framed, vectors);
     if delivery && selected.archive_plan.mac_table {
         writeln!(
             swift,
@@ -266,8 +267,10 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
 }
 "#] else "@inline(__always) func macFieldSettled(_ host: SessionView, _ node: ExactSceneNode) -> Bool { true }\n");
     }
+    swift_sources!(swift; selected.selection_actions || selected.archive_plan.text_ranges => [
+        include_str!("../../../apple/scene/ActionButtons.swift")
+    ]);
     swift_sources!(swift; selected.selection_actions => [
-        include_str!("../../../apple/scene/ActionButtons.swift"),
         include_str!("../swift/SelectionActions.swift")
     ]);
     crate::links_desktop::emit_selection(selected, &mut swift);
@@ -468,11 +471,18 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
                 selected.archive_plan.geometry_observers && !selected.worker_engine,
                 ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT",
             );
-            // A reveal keeps its answer until the engine takes it.
-            let taken = optional(
-                selected.archive_plan.reveal_results,
-                " && (queued || kind != SceneNativeEvent.revealend.rawValue)",
-            );
+            // The host keeps an answer to the engine until it takes it.
+            let plan = &selected.archive_plan;
+            let answers = [
+                (plan.reveal_results, "revealend"),
+                (plan.text_ranges, "rangecommit"),
+            ];
+            let taken = answers.into_iter().filter(|(linked, _)| *linked);
+            let taken = taken
+                .map(|(_, kind)| {
+                    format!(" && (queued || kind != SceneNativeEvent.{kind}.rawValue)")
+                })
+                .collect::<String>();
             swift.push_str(&format!(
                 r#"func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot, requireRun: Bool = false) -> Bool {{
   postShownInput(session, target, snapshot, requireRun: requireRun{key}{accept}) {{ t, authority, queued in
@@ -525,6 +535,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
         ));
     }
     swift.push_str("func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? {\n");
+    swift_sources!(swift; selected.archive_plan.switch_control => ["  _ = macSwitchSize\n  return"]);
     if worker_fonts {
         header.push_str("void *exact_worker_create_mac_fonts(const uint8_t *, size_t, uint64_t, float, float, float, void *, ExactWorkerCtxDrop, ExactWorkerStyledMeasure, void *);\n");
         swift.push_str("  exact_worker_create_mac_fonts(b, n, id, w, h, font, Unmanaged.passRetained(makeMacFontSeed()).toOpaque(), dropMacFontSeed, measureMacFontSeed, appLinks(openAtCreation))\n");
@@ -1248,6 +1259,9 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   imgView.axHidden = snapshot.isAccessibilityHidden(id)
   imgView.symbolPaintConfiguration = symbolPaint(style, tint)
+  // Without a direction of its own, a symbol points as the app runs.
+  imgView.userInterfaceLayoutDirection =
+    node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : NSApp.userInterfaceLayoutDirection
   {sync}
   imgView.imageEdges = style?.extend ?? 0
   imgView.applyBoxChrome(paint, dark: dark)
@@ -1294,7 +1308,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
     }
     swift_sources!(swift; selected.vectors => [
         r#"func macVectorStore(_ host: SessionView) -> MacVectorStore {
-  let store = (host.vectorStoreStorage as? MacVectorStore) ?? MacVectorStore()
+  let store = (host.vectorStoreStorage as? MacVectorStore) ?? MacVectorStore(data: macVectorData())
   host.vectorStoreStorage = store
   return store
 }

@@ -181,7 +181,7 @@ extension SessionView {
 
   func imageFace(_ id: UInt32) {
     guard let snapshot = snapshot, let n = snapshot.node(id),
-      let view = views[id] as? SceneImageView
+      let view = views[id] as? SceneImageView, !tabShowsImage(self, id)
     else { return }
     let row: ExactSceneImageSource? = snapshot.row(id, .imagesource)
     #if DEVELOPMENT
@@ -233,6 +233,9 @@ extension SessionView {
       view.preferredSymbolConfiguration = paint
     }
     view.imageEdges = style?.extend ?? 0
+    // UIKit mirrors a symbol that points along the line, such as a chevron.
+    view.semanticContentAttribute =
+      n.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
     #if VECTORS
       view.templateCatalogue = vectorCatalogue
     #endif
@@ -331,3 +334,5 @@ private func symbolPaint<T>(_ style: T?, _ tint: UIColor?) -> UIImage
   .SymbolConfiguration?
 { nil }
 private func symbolForeground<T>(_ style: T?) -> UIColor? { nil }
+
+@MainActor private func tabShowsImage(_: some UIView, _: UInt32) -> Bool { false }

@@ -15,7 +15,8 @@ pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
 pub(crate) use deferred::Deferred;
 mod observe;
 pub(crate) use observe::{
-    parent_summary_eq, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
+    parent_summary_eq, within, Caller, Held, IntrinsicAnswer, Missed, ObservedEntry, ObservedNode,
+    Reads,
 };
 mod pending;
 mod revalidate;
@@ -620,6 +621,7 @@ impl LayoutJob {
         finished!(self, "begin_txn", "layout");
         self.cancel();
         self.settle();
+        self.state.refused = None;
         self.state.txn.run_before = self.state.pass_serial;
         self.state.txn.active = true;
         self.state.txn.turn_begun = false;
@@ -1190,6 +1192,11 @@ impl LayoutJob {
         }
     }
 
+    /// The box whose solver refused last in this transaction, and why.
+    pub fn refused(&self) -> Option<(NodeKey, LayoutRefusal)> {
+        self.state.refused
+    }
+
     /// Step an isolated `Work` until its root stack finishes and yields `FrameAnswer`.
     fn step_until_answer(
         &mut self,
@@ -1204,6 +1211,7 @@ impl LayoutJob {
                 let mut w = self.state.current.take().unwrap();
                 let q = w.pending_ask.take().unwrap();
                 if let Err(e) = self.ask(&mut w, q, Some(budget)) {
+                    self.state.refused = w.stack.last().map(|frame| (frame.node, e));
                     self.state.retire(w);
                     return Err(e);
                 }
@@ -1261,6 +1269,7 @@ impl LayoutJob {
                 }
                 FrameStep::Refuse(error) => {
                     let w = self.state.current.take().unwrap();
+                    self.state.refused = w.stack.last().map(|frame| (frame.node, error));
                     self.state.retire(w);
                     return Err(error);
                 }

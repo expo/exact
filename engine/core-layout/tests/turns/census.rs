@@ -72,6 +72,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         &[
             "arena",
             "tree",
+            "refused",
             "with_lines",
             "published_child",
             "accepted_root",
@@ -168,6 +169,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "edits",
             "is_declined",
             "has_patched",
+            "keeps_rows",
             "stands",
             "recording_obs",
             "obs_mark",
@@ -180,6 +182,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "asks_generally",
             "depth",
             "resizes",
+            "only_places",
             "bookmark_dirty",
             "bookmark_overlays",
             "patched_fragment",
@@ -191,6 +194,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         &[
             "has_builtin",
             "refuse_width",
+            "declines_for_edit",
             "try_answer",
             "mark_declined",
             "note_misfit",
@@ -254,6 +258,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "glyph_lines_styled",
             "button_symbol_missing",
             "inset_changes",
+            "refused",
         ],
     ),
     (

@@ -249,43 +249,6 @@ pub(crate) fn check_neutral_value(
     Ok(())
 }
 
-pub(crate) fn check_search_results(
-    tag: &str,
-    parent: Option<&str>,
-    attrs: &[contract_syntax::Attr],
-) -> Result<(), LowerError> {
-    let Some(request) = attrs.iter().find(|a| a.name == "searchResultsPlacement") else {
-        return Ok(());
-    };
-    let value = |key: &str| attrs.iter().find(|a| a.name == key).map(|a| &a.value);
-    if tag != "input"
-        || parent != Some("header")
-        || !matches!(value("type"), Some(Expr::Str(kind, _)) if kind == "search")
-    {
-        return err(
-            "lower-attr-tag",
-            "use searchResultsPlacement on a header’s input type=\"search\"",
-            request.span,
-        );
-    }
-    if !value("aria-controls").is_some_and(|v| !matches!(v, Expr::Str(s, _) if s.trim().is_empty()))
-    {
-        return err(
-            "lower-attr-tag",
-            "searchResultsPlacement needs aria-controls naming the results container",
-            request.span,
-        );
-    }
-    if !matches!(&request.value, Expr::Str(s, _) if s == "detail") {
-        return err(
-            "lower-attr-value",
-            "use searchResultsPlacement=\"detail\" or omit it for local results",
-            request.span,
-        );
-    }
-    Ok(())
-}
-
 /// @ref LLP 1141.002 D1 — a search tab keeps its tab role. Links and forms
 /// use `rel` for HTML link types.
 pub(crate) fn check_rel_and_tab_role(
@@ -1049,7 +1012,7 @@ impl Lowerer<'_> {
                 }
                 // Nothing fires `toggle` at a button: say that, not that a native one refuses it.
                 Some(crate::tags::AttrTarget::Handler("toggle")) => {
-                    if let Some(e) = crate::handlers::unheard_toggle("button", attrs, a) {
+                    if let Some(e) = crate::handlers::unheard_toggle("button", attrs, a, false) {
                         return Err(e);
                     }
                 }
@@ -1109,13 +1072,12 @@ impl Lowerer<'_> {
             );
         }
         if let Some(a) = attrs.iter().find(|a| a.name == "-exact-sizing-titles") {
-            let mut children = children.iter();
-            if faces.iter().any(|face| *face != (1, 0))
-                || !children.all(crate::buttons::plain_caption)
+            let mut captions = children.iter().filter(|child| !fixed_symbol(child));
+            if faces.iter().any(|face| face.0 != 1) || !captions.all(crate::buttons::plain_caption)
             {
                 return err(
                     "lower-button-style-attr",
-                    "`-exact-sizing-titles` names the other titles of a button that shows one `text`, itself or in an `if`, and no `image`",
+                    "`-exact-sizing-titles` names the other titles of a button that shows one `text`, itself or in an `if`, and at most one symbol that stays the same: an `image` outside every `if`, with one literal source",
                     a.span,
                 );
             }
@@ -1144,11 +1106,14 @@ impl Lowerer<'_> {
                 continue; // the row's own check names the error
             };
             for t in &ts.0 {
-                let ok = matches!(t.property, exact_motion::TransitionProperty::Property(p) if native_motion(p));
+                let ok = match t.property {
+                    exact_motion::TransitionProperty::Property(p) => native_motion(p),
+                    p => p == exact_motion::TransitionProperty::Transform,
+                };
                 if !ok {
                     return err(
                         "lower-button-style-attr",
-                        "a native button transitions only its `opacity` and transforms (`translate`, `scale`, `rotate`): write a custom `button` for other motion",
+                        "a native button transitions only its `opacity` and transforms (`translate`, `scale`, `rotate`, `transform`): write a custom `button` for other motion",
                         a.span,
                     );
                 }
@@ -1230,11 +1195,17 @@ fn badges(nodes: &[contract_syntax::Node]) -> usize {
         .sum()
 }
 
+/// Whether a child of a button is a symbol that stands beside every title.
+pub(crate) fn fixed_symbol(node: &contract_syntax::Node) -> bool {
+    matches!(node, contract_syntax::Node::Element { tag, positional, .. }
+        if tag == "image" && matches!(positional[..], [Expr::Str(..)]))
+}
+
 /// Every face a native button's children can show, as (texts, images),
 /// saturated above two texts/one image; refusing what a face cannot hold (LLP 1069.011.001 D3, D12): repeated/arbitrary children and non-face
 /// rows, after each child's class merge. A tab that names its panel
 /// (`badge`) may also hold a badge, which is no part of its face.
-fn face_counts(
+pub(crate) fn face_counts(
     lower: &Lowerer<'_>,
     nodes: &[contract_syntax::Node],
     badge: bool,

@@ -314,9 +314,23 @@ impl Anchors {
                 _ => continue,
             }
             if let Some(platform) =
-                platform.filter(|p| !matches!(*p, "web" | "ios" | "macos" | "linux"))
+                platform.filter(|p| !matches!(*p, "web" | "ios" | "macos" | "linux" | "android"))
             {
-                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS and Linux, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS, Linux and Android, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+            }
+            if key == "position-anchor" && platform == Some("android") {
+                for a in attrs {
+                    let why = match (a.name.as_str(), &a.value) {
+                        ("position-area", value) if !matches!(value, Expr::Str(..)) => {
+                            "Beside `position-anchor`, Android takes one literal `position-area`. Write the value itself."
+                        }
+                        ("role", Expr::Str(role, _)) if role == "alertdialog" => {
+                            "Android shows a `role=\"alertdialog\"` popover as a system alert in the middle of the screen. Remove `position-anchor`."
+                        }
+                        _ => continue,
+                    };
+                    return err("lower-attr-value", why.to_string(), a.span);
+                }
             }
             if !has_box {
                 return err(
@@ -686,7 +700,7 @@ fn style_value(
             }
             if rows.contains(&StyleId::Transition) {
                 if let Err(reason) = exact_motion::Transitions::parse(v) {
-                    let supported = "translate, scale, rotate, opacity; color, background-color, border-color (and each side), -exact-tint-color, box-shadow; SVG fill, stroke, stroke-dashoffset, r, cx, cy, x, y, rx, ry, d; numeric height on admitted height owners; filter on the web";
+                    let supported = "translate, scale, rotate, opacity; color, background-color, border-color (and each side), -exact-tint-color, box-shadow; SVG fill, stroke, stroke-dashoffset, r, cx, cy, x, y, rx, ry, d; numeric height on admitted height owners; filter and transform on the web";
                     let why = match reason {
                         exact_motion::ParseError::UnknownProperty(property) => {
                             crate::motion::layout_property_refusal(&property, supported).unwrap_or_else(|| format!("`{property}` is not a supported transition property: transitions animate {supported}"))

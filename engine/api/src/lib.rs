@@ -293,6 +293,9 @@ pub enum FieldAction {
     Dialog(Box<DialogInput>),
     /// A pointer crossing on a shown control, including a non-pressable group.
     Hover(bool),
+    /// A secondary click or a menu key on a shown element of any kind.
+    #[cfg(feature = "context-input")]
+    ContextMenu,
 }
 
 /// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.
@@ -854,6 +857,11 @@ pub trait Engine {
     /// even if `before` is past it. A reader requesting a forgotten index starts
     /// at the oldest record still kept.
     fn forget_turns(&mut self, _before: u64) {}
+    /// The next refusal by the step limit that the host has not logged, each value's only once.
+    /// A reply causes most of them, and a refused reply shows nothing but `failed` on the screen.
+    fn next_limit(&mut self) -> Option<String> {
+        None
+    }
     /// Poll one bounded step of closing and releasing retained layout storage.
     /// Returns `true` when nothing remains to release, leaving the engine ready
     /// to drop in bounded work.
@@ -1148,6 +1156,8 @@ pub struct WindowInsets {
     pub system_dark: Option<bool>,
     /// Whether a screen reader runs. `None` retains the last report.
     pub screen_reader: Option<bool>,
+    /// Whether the window has the full screen. `None` retains the last report.
+    pub fullscreen: Option<bool>,
 }
 
 /// A native host reports all four insets with the viewport before opening the

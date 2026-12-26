@@ -71,11 +71,11 @@ pub(crate) struct Alone<'a, 'p> {
     pub(crate) readers: &'a mut markup::row::Readers,
 }
 
-// Borrow only the inputs a worker can read across threads. Each invocation
-// starts with fresh caches and accumulators.
+// Copy only the inputs that a projection elsewhere can read: on another thread, or for a request.
+// Each invocation starts with fresh caches and accumulators.
 macro_rules! worker_inputs {
     ($source:ident, $($field:ident),+ $(,)?) => {{
-        $(let $field = &$source.$field;)+
+        $(let $field = $source.$field.clone();)+
         move || Self {
             $($field: $field.clone(),)+
             ..Self::default()
@@ -409,7 +409,7 @@ pub(crate) fn project(
                 let own_selection = arms.is_some();
                 control::admission::hand(plan, &projection_plan);
                 if own_selection {
-                    projection_plan.facts.route_arms = arms;
+                    projection_plan.facts.route_arms = arms.into();
                     projection_plan.facts.undrawn_routes.clone_from(&undrawn);
                     projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }
@@ -461,11 +461,13 @@ pub(crate) fn project(
                         .or_insert_with(|| region_tx::constant_derives(plan, &runner))
                         .clone();
                 }
-                // A shared reader cannot rely on a document's class names.
+                // A shared reader or view cannot rely on a document's class names.
                 // Emit inline styles in both the initial markup and its patches.
                 share_url_reader = can_share_url_reader && live_page;
+                let share_views =
+                    shared.client_shell && census.data_regions && shared.routes.len() > 1;
                 let classes = census.css_sheet.enabled;
-                census.css_sheet.enabled &= !share_url_reader;
+                census.css_sheet.enabled &= !(share_url_reader || share_views);
                 let turned = std::mem::take(&mut census.local_turn);
                 let mut page = projection::project_plan(
                     projection_plan,
@@ -987,6 +989,7 @@ pub(crate) fn project_parallel(
             .chunks(chunk)
             .map(|docs| {
                 let (routing, checked_locations) = (&routing, &checked_locations);
+                let (facts, worker_census) = (&facts, &worker_census);
                 let worker = std::thread::Builder::new().stack_size(stack);
                 let run = move || {
                     let mut plan = plan::Plan::with_facts(raw, facts());
@@ -1025,6 +1028,7 @@ pub(crate) fn project_parallel(
             .map(|handle| handle.join().expect("a route projection thread panicked"))
             .collect::<Vec<Result<_, Box<Diagnostic>>>>()
     });
+    drop(worker_census);
     for (index, result) in results.into_iter().enumerate() {
         let (part, delta) = result?;
         census.merge_worker(delta, index * chunk);

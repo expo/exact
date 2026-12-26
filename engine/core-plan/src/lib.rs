@@ -34,7 +34,7 @@ pub use code::{
     resource_evaluation_order, text_export_required, wheel_consumption, ClipboardSite,
 };
 mod code;
-#[cfg(any(exact_host_appkit, exact_key_routes))]
+#[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
 pub use code::bubbling_keys;
 #[cfg(not(exact_core_no_std))]
 pub use code::declares_text_export;
@@ -90,7 +90,11 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
 pub fn appkit_command(name: &str) -> bool {
     matches!(
         name,
-        "hideWindow" | "setWindowOpacity" | "exitFullscreen" | PAGE_ZOOM_COMMAND
+        "hideWindow"
+            | "setWindowOpacity"
+            | "exitFullscreen"
+            | "requestFullscreen.window"
+            | PAGE_ZOOM_COMMAND
     )
 }
 
@@ -108,6 +112,8 @@ const VIDEO_PICTURE: bool = cfg!(any(
 ));
 /// Whether a reveal can run an action with its result (LLP 1070.000 §1).
 const REVEAL_RESULTS: bool = cfg!(any(not(exact_core_product), exact_reveal_results));
+/// Whether a field gives an action its range and takes it back (LLP 1258.001 D3.2).
+const TEXT_RANGES: bool = cfg!(any(not(exact_core_product), exact_text_ranges));
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
 /// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
@@ -133,21 +139,25 @@ pub use queries::{
     share_required, shares_stream, shares_streams, sounds_required, surface_resource_reads,
     uses_range_frame, FRAME_EVENTS,
 };
+mod button_subtitles;
+pub use button_subtitles::button_subtitles;
 mod mounts;
 mod regions;
+mod runs;
 mod sites;
 mod state;
 pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
+pub use runs::{any_run, pads_runs, run_binds};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
-    enclosing_row, file_inputs, follows_box_around, gaps_lines, handles, keyboard_dismissal,
-    mount_parents, needs_clips, needs_date_picker, needs_slider_text, needs_switch, needs_toggle,
-    node_bindings, permanent_title, plain_line, range_input, range_inputs, shrinks_one_line,
-    sizing_titles, BindingKey, Site,
+    enclosing_row, file_inputs, follows_box_around, gaps_lines, handles, hosts_spinbutton,
+    keyboard_dismissal, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
+    needs_switch, needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line,
+    range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -235,6 +245,8 @@ pub struct ListRows {
 }
 
 mod atoms;
+#[cfg(not(exact_core_product))]
+pub mod authored;
 mod columns;
 mod links;
 pub use atoms::{AtomLength, AtomLink, AtomPaint, AtomRoom};
@@ -682,7 +694,7 @@ impl Links {
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
         let routes = appkit || (uikit && cfg!(any(not(exact_native), exact_key_routes)));
-        let players = AUDIO_REPORTS && (uikit || host == AdmissionHost::AndroidCanvas);
+        let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
             || players
             || host == AdmissionHost::Gtk
@@ -790,7 +802,8 @@ impl Links {
                         && (!matches!(rule, Lower::Style(exact_core::style_ir::StylePropId::WRITING_MODE)) || self.native.is_some_and(|n| n.vertical_text))
                         // A terminal cell has one size.
                         && (!cfg!(exact_text_fit) || !terminal || key != "style.fit")
-                        && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16 || *id == crate::vocab::StyleId::TextShadow as u16))
+                        && (matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::Filter as u16))
+                        && (host == AdmissionHost::UIKit || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::TextShadow as u16))
                         && (host != AdmissionHost::Portable || uikit || spacing || !matches!(rule, Lower::Style(p) if p.scroll_spacing()))
                         && (appkit || matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || !matches!(rule, Lower::Paint(id) if *id == crate::vocab::StyleId::CaretColor as u16))
                 })
@@ -821,6 +834,7 @@ impl Links {
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" => apple && REVEAL_RESULTS,
+                    "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,

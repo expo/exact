@@ -23,6 +23,8 @@ mod app_scheme;
 pub mod audio;
 #[cfg(all(exact_native, exact_backdrop_blur))]
 mod backdrop_blur;
+#[cfg(all(exact_native, exact_context_events))]
+mod context;
 mod core_engine;
 #[cfg(any(not(exact_core_product), exact_clock))]
 pub mod deadlines;
@@ -742,6 +744,7 @@ impl Session {
         #[cfg(exact_android_diagnostics)]
         for index in std::mem::replace(&mut self.next_report, end)..end {
             log_warning(turn_warning(&self.engine, index));
+            log_warning(self.engine.next_limit());
         }
         self.engine.forget_turns(end);
         #[cfg(exact_rust_sources)]
@@ -1051,6 +1054,10 @@ impl Session {
             let Some(kind) = NativeEvent::of(wire_kind & !HIDDEN_TEXT) else {
                 return false;
             };
+            #[cfg(exact_context_events)]
+            if kind == NativeEvent::Contextmenu {
+                return self.context_press(target, value, now_ms);
+            }
             let press =
                 cfg!(exact_press_detail) && kind == NativeEvent::Activate && !value.is_empty();
             if press {
@@ -1309,14 +1316,16 @@ fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
     let action = reason
         .and_then(|r| r.action)
         .map_or("action", |id| plan.str(plan.action(id).name));
+    if let (true, Some(error)) = (index + 1 == engine.next_turn_index(), engine.layout_error()) {
+        return Some(error);
+    }
     style_warning(action, key).or_else(|| style_warning(action, &reason?.message(plan)))
 }
 
 #[cfg(any(test, exact_android_diagnostics))]
 fn style_warning(action: &str, reason: &str) -> Option<String> {
-    use exact_core::layout_seam::LayoutRefusalKey::UnstableInsets;
-    let repair = if reason == UnstableInsets.key() {
-        UnstableInsets.fix()
+    let repair = if let Some(key) = exact_core::layout_seam::LayoutRefusalKey::named(reason) {
+        key.fix()
     } else if reason.starts_with("Invalid `animation` binding ")
         || reason.contains("\"animation.unreadable\":")
     {

@@ -88,8 +88,7 @@ pub(crate) fn effect(list: &Animations) -> String {
             if stop.offset < 1. {
                 frame["easing"] = json!(stop.easing.as_ref().unwrap_or(&a.easing).css());
             }
-            stop.css_properties(|property, css| {
-                let name = property.css_name();
+            stop.css_properties(|name, css| {
                 let key = animation_key(name);
                 // An implicit start in Web Animations is linear. Give each
                 // missing track its underlying value and CSS interval easing.

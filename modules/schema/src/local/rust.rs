@@ -125,9 +125,9 @@ pub fn dependency(dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
 }
 
 /// The configuration and toolchain files that apply when Cargo runs in `dir`, up to those of the
-/// folder `top` above it.
-pub fn settings(dir: &Path, top: &Path) -> Result<BTreeSet<PathBuf>, String> {
-    let mut files = BTreeSet::new();
+/// folder `top` above it. Of two configuration files, Cargo prefers the first.
+pub fn settings(dir: &Path, top: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
     let mut toolchains = Vec::new();
     for folder in dir.ancestors() {
         for name in [".cargo/config.toml", ".cargo/config"] {
@@ -145,18 +145,21 @@ pub fn settings(dir: &Path, top: &Path) -> Result<BTreeSet<PathBuf>, String> {
 /// The names of the file that chooses a toolchain for its folder.
 pub const TOOLCHAINS: [&str; 2] = ["rust-toolchain.toml", "rust-toolchain"];
 
-/// Add Cargo's configuration `file` and each file that it includes. Cargo reports a missing one.
-pub fn configuration(file: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+/// Add Cargo's configuration `file` and each file that it includes, in the order in which Cargo
+/// prefers them. Cargo reports a missing one.
+pub fn configuration(file: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     let (Some(folder), Some(name), true) = (file.parent(), file.file_name(), file.is_file()) else {
         return Ok(());
     };
     let folder = absolute(folder)?;
-    let settings = read(&folder.join(name))?;
-    if !files.insert(folder.join(name)) {
+    let file = folder.join(name);
+    if files.contains(&file) {
         return Ok(());
     }
+    let settings = read(&file)?;
+    files.push(file);
     let includes = settings.get("include").and_then(Toml::as_array);
-    for include in includes.into_iter().flatten() {
+    for include in includes.into_iter().flatten().rev() {
         if let Some(path) = include.get("path").unwrap_or(include).as_str() {
             configuration(&folder.join(path), files)?;
         }

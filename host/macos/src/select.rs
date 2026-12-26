@@ -164,6 +164,7 @@ macro_rules! selection_flags {
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
                 add("data_actor", !data_actor.is_empty());
+                add("video_ticks", self.archive_plan.playback.video_ticks);
                 add("image_load", self.image_events.load);
                 add("image_error", self.image_events.error);
                 add("captured_clock", self.captured.is_some_and(|c| c.clock));
@@ -186,6 +187,7 @@ selection_flags! {
         development: true from !release,
         images: true derived(base.vectors || selection::native(plan, "Image")
             || exact_core_plan::atom_faces(plan)),
+        remote_tab_icons: false,
         worlds: false,
         tier2: false derived(base.tier2),
         gestures: false,
@@ -259,33 +261,39 @@ selection_flags! {
         file_picker: true from selection::native(plan, "File"),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
-        slider_text: false,
+        slider_text: true from exact_core_plan::own_spinbutton(plan),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
         vector_clips: false,
         vector_gradients: false,
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
+        button_subtitles: false,
         date_picker: true derived(base.day_picker || base.time_picker || base.date_time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
         live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
-        switch_control: false,
+        switch_control: true from exact_core_plan::needs_switch(plan),
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
         section_reorder: false,
+        section_rows: false,
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         reveal_results: true [input] from !plan.reveal_actions().is_empty(),
+        text_ranges: true [input] from plan.uses_text_ranges(),
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
         root_settings: true from plan.root_settings_required(),
         watch_state: false,
+        // The scene's entry is for iOS; this host publishes its window itself.
+        page: false,
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
-        timer_delays: true from plan.has_timer_delays(),
+        timer_delays: true from plan.has_timer_delays() || config.any_expression,
+        any_expression: false from config.any_expression,
     }
     swift(plan, config, release, local_views, app_modules) deriving_from base {
         worker_engine: false,
@@ -325,7 +333,9 @@ selection_flags! {
         grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
-        system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
+        fullscreen: true from selection::reads_resource(plan, "exactViewport", &["displayMode", "fullscreen"]),
+        system_scheme: true derived(base.screen_reader || base.fullscreen
+            || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
         default_focus: true from exact_core_plan::default_focus(plan),
         access_actions: true from exact_core_plan::access_actions(plan),
         stepper: true from exact_core_plan::needs_stepper(plan),
@@ -368,6 +378,8 @@ selection_flags! {
         date_time_picker: true from selection::native(plan, "DateTimeLocal"),
         tab_strips: true from selection::segments(plan, Role::Tablist, Role::Tab, AccessibilitySelected),
         radio_strips: true from selection::segments(plan, Role::Radiogroup, Role::Radio, AccessibilityChecked),
+        tab_sidebar: true from exact_core_link::plan_uses_native_tab_bar(plan)
+            && exact_core_link::plan_uses_sidebar_tabs(plan),
         choice_states: true from selection::native_property(plan, &[
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),
@@ -464,6 +476,7 @@ selection_flags! {
         paragraph_links: true derived(base.archive_plan.markdown_runs && presentation::uses_paragraph_links(plan, AdmissionHost::AppKit)),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || selection::inline_paragraphs(plan)),
         inline_pills: true => "macosHasInlinePills" from selection::appkit::inline_pills(plan),
+        run_room: true from exact_core_plan::pads_runs(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
         scale_keyframes: true => "macScaleKeyframes" derived(base.fades && exact_core_link::appkit_scale_keyframes(plan)),
@@ -495,6 +508,7 @@ selection_flags! {
         video_picture: false [shown] from exact_core_link::plan_uses_video(plan)
             && (exact_core_plan::native_tables::drives_picture(plan)
                 || exact_core_plan::native_tables::picture_button(plan, true)),
+        video_reports: false [shown] from exact_apple_stamp::classify::unlinked_video_events(plan).is_some(),
         webview: false [hint, standard_library] from crate::reader::selected(plan),
         prewarm_reader: false derived(base.webview && config.prewarm_reader),
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
@@ -683,10 +697,12 @@ pub(crate) fn select_with_modules(
         exact_core_plan::native_tables::listeners(plan, Selectionchange)
             .any(|(_, node)| node.node_type == kind as u8)
     };
-    s.replace_text = s.field && (command("setRangeText") || command("format"));
+    let text_ranges = plan.uses_text_ranges();
+    s.replace_text = s.field && (command("setRangeText") || command("format") || text_ranges);
     s.textarea_input = s.textarea && selection::textarea_input(plan);
     s.field_selection = s.field
         && (s.range_frame
+            || text_ranges
             || command("setSelectionRange")
             || listens(NodeType::TextInput)
             || (command("setRangeText") && plan.takes_event_record(Input, 1)));
@@ -762,6 +778,8 @@ pub(crate) fn select_with_modules(
         playback: exact_apple_tool::admit::Playback {
             video_seek: s.video_seeks,
             picture: s.video_picture,
+            video_reports: s.video_reports,
+            video_ticks: s.video_reports && handles(plan, &[EventKind::Timeupdate]),
             ..Default::default()
         },
         ..s.archive_plan

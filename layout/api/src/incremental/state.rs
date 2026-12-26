@@ -55,8 +55,9 @@ impl LayoutJob {
             inline_cache: _, // Non-owning epoch/version-keyed plain-text PreparedCore LRU cache.
             caches_peak: _, // Non-owning high-water mark for post-burst cache eviction.
             deferred,
-            any_standing: _,           // As conservative: only ever set.
-            declined: _,               // Says which solver tries first, not what it answers.
+            any_standing: _, // As conservative: only ever set.
+            declined: _,     // Says which solver tries first, not what it answers.
+            refused: _,
             any_patched_descendant: _, // Conservative hint: false implies no box has `Held::Below`.
         } = state;
         let mut out = format!("session {session} generation {generation}\n");
@@ -151,7 +152,7 @@ impl LayoutJob {
         let asked = observed.iter().flat_map(|(_, o)| {
             let questions = o.questions.iter().filter_map(|entry| match entry {
                 ObservedEntry::Box(_, _, _, fragment) => Some(*fragment),
-                ObservedEntry::Intrinsic(..) => None,
+                ObservedEntry::Intrinsic(..) | ObservedEntry::Allows(..) => None,
             });
             questions.chain(o.accepted()).collect::<Vec<_>>()
         });

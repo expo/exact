@@ -28,6 +28,8 @@ use std::sync::Arc;
 
 #[cfg(feature = "artwork")]
 pub mod artwork;
+#[cfg(any(feature = "pages", feature = "reader"))]
+pub(crate) mod asks;
 #[cfg(feature = "toggles")]
 pub mod choosing;
 #[cfg(feature = "dialogs")]
@@ -36,9 +38,11 @@ mod dialogs;
 mod fields;
 mod focus;
 mod follow;
+mod gestures;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod height;
+mod menus;
 mod mount;
 #[cfg(feature = "pages")]
 pub mod pages;
@@ -99,6 +103,14 @@ pub trait Calls {
 
     fn cancel(&mut self, _key: u64) {}
 
+    /// A person picked a file, and `name` is these bytes of the window's `copy`.
+    #[cfg(feature = "app-http")]
+    fn picked(&self, _name: &str, _copy: &Arc<std::fs::File>, _bytes: std::ops::Range<u64>) {}
+
+    /// The window has given up every file that a person picked.
+    #[cfg(feature = "app-http")]
+    fn revoke_files(&self) {}
+
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     fn view_command(&self, _name: &str, _args: &[Value]) -> Option<crate::providers::ViewCommand> {
         None
@@ -138,7 +150,7 @@ impl Calls for () {
 
 /// What carries the plan's HTTP work.
 pub trait Http {
-    #[cfg(all(target_os = "linux", feature = "reader-trial"))]
+    #[cfg(all(target_os = "linux", feature = "reader"))]
     fn documents(&self) -> Option<&crate::desktop::reader::Documents> {
         None
     }
@@ -232,7 +244,8 @@ pub enum Aimed {
     feature = "commands",
     feature = "desktop-audio",
     feature = "pages",
-    feature = "range-text"
+    feature = "range-text",
+    feature = "reader"
 ))]
 pub(crate) fn editor_node(scene: &TerminalCompanion, id: &str) -> Option<u32> {
     let mut nodes = scene
@@ -290,7 +303,7 @@ pub struct Host<
     pub(crate) wall: Option<Box<crate::desktop::wall::Clock>>,
     #[cfg(all(target_os = "linux", feature = "activities"))]
     pub(crate) activities: Option<Box<crate::desktop::activity::Service>>,
-    calls: C,
+    pub(crate) calls: C,
     #[cfg(feature = "copy-output")]
     copy: Option<Box<dyn Fn(&str)>>,
     #[cfg(feature = "web-links")]
@@ -354,8 +367,8 @@ pub struct Host<
     #[cfg(feature = "range-text")]
     replacement: Option<(u32, Box<crate::TextReplacement>)>,
     /// What actions asked of an `iframe`, with its `id`.
-    #[cfg(feature = "pages")]
-    asks: Vec<(String, pages::Ask)>,
+    #[cfg(any(feature = "pages", feature = "reader"))]
+    asks: Vec<(String, asks::Ask)>,
     #[cfg(feature = "pages")]
     entry: pages::Entry,
     editor: Option<Editing>,
@@ -426,7 +439,7 @@ impl<C: Calls, H: Http> Host<C, H> {
 }
 
 impl<C: Calls, H: Http> Host<C, H> {
-    #[cfg(all(target_os = "linux", feature = "reader-trial"))]
+    #[cfg(all(target_os = "linux", feature = "reader"))]
     pub(crate) fn size_document(
         &mut self,
         measurement: crate::desktop::reader::Measurement,
@@ -1045,92 +1058,6 @@ impl<
         self.engine.terminal_region(node, sites)
     }
 
-    pub fn reorders(&self) -> Vec<exact_core_engine::ReorderPart> {
-        self.engine.terminal_reorders()
-    }
-
-    pub fn gesture(
-        &mut self,
-        node: u32,
-        generation: u32,
-        kind: exact_motion::gesture::GestureCommitKind,
-    ) -> Result<(), String> {
-        use exact_motion::gesture::GestureCommitKind::*;
-        if !kind.is_valid() {
-            return Ok(());
-        }
-        if self.companion.nodes.get(&node).is_some_and(|m| {
-            (m.has_gesture || matches!(kind, ReorderDrop(_))) && !m.pointer_ignored
-        }) && self.snapshot().item(node).is_some_and(|n| {
-            n.node.generation == generation && n.node.flags & exact_scene::flag::DISABLED == 0
-        }) && !self.inert(node)
-        {
-            if matches!(kind, ReorderDrop(_)) {
-                self.engine
-                    .terminal_reorder(node, generation, &kind.format_payload())?;
-                return self.settle();
-            }
-            use exact_plan::{EventKind as Event, Value::Number};
-            let (event, args): (_, &[exact_plan::Value]) = match kind {
-                SwipeLeft => (Event::Swipeleft, &[]),
-                SwipeRight => (Event::Swiperight, &[]),
-                DoubleTap { x, y } => (
-                    Event::Dblclick,
-                    &[exact_plan::Value::record(vec![Number(x), Number(y)])],
-                ),
-                TransformRelease {
-                    x,
-                    y,
-                    scale,
-                    vx,
-                    vy,
-                    vscale,
-                } if [x, y, scale].iter().all(|&a| (a as f32).is_finite()) && scale as f32 > 0. => {
-                    (
-                        Event::Transformrelease,
-                        &[x, y, scale, vx, vy, vscale].map(Number),
-                    )
-                }
-                LongPress => (Event::Longpress, &[]),
-                PanRelease {
-                    vx,
-                    vy,
-                    dx,
-                    dy,
-                    clause,
-                } => {
-                    let e = [dx, dy, clause.into()].map(Number).to_vec();
-                    let e = exact_plan::Value::record(e);
-                    (Event::Panrelease, &[Number(vx), Number(vy), e])
-                }
-                HeightRelease { height, velocity } => {
-                    (Event::Heightrelease, &[Number(height), Number(velocity)])
-                }
-                DetentRelease { target, velocity } if (target as f32).is_finite() => {
-                    (Event::Detentrelease, &[Number(target), Number(velocity)])
-                }
-                _ => return Ok(()),
-            };
-            self.engine.terminal_gesture(node, event, args)?;
-            self.settle()?;
-        }
-        Ok(())
-    }
-
-    pub fn hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
-        if self
-            .companion
-            .nodes
-            .get(&node)
-            .is_some_and(|m| m.has_hover && !m.pointer_ignored)
-            && (!entered || !self.inert(node))
-        {
-            self.engine.terminal_hover(node, entered)?;
-            self.settle()?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn finish_link(&mut self, fragment: Option<String>) -> Result<(), String> {
         if let Some(target) = fragment {
             self.aimed.push(Aim::Element(Aimed::Reveal, target));
@@ -1138,74 +1065,13 @@ impl<
         self.settle()
     }
 
-    fn menu_binding(&self, node: u32) -> Option<exact_core_engine::terminal_menus::Binding> {
-        self.companion
-            .menu_binding(&self.snapshot, node, &self.menus.stack, |n| {
-                self.navigation.covered(&self.snapshot, n)
-            })
-    }
-
-    /// The hint of `opener`, while both can be shown.
-    #[cfg(any(feature = "desktop", feature = "hints"))]
-    pub fn hint(&self, opener: u32) -> Option<exact_core_engine::terminal_menus::Binding> {
-        self.companion.hint_binding(&self.snapshot, opener, |n| {
-            self.navigation.covered(&self.snapshot, n)
-        })
-    }
-
-    /// Show the hint of `opener`, or none. The presenter owns the delay.
-    #[cfg(feature = "desktop")]
-    pub(crate) fn show_hint(&mut self, opener: Option<u32>) {
-        let hint = opener.and_then(|node| self.hint(node)).map(Box::new);
-        if self.menus.hint != hint {
-            self.menus.hint = hint;
-            self.project_panes();
-            self.stale = true;
-        }
-    }
-
-    fn menu_back(&mut self, repeat: bool) -> bool {
-        let depth = self.menus.stack.len();
-        if depth > 0 && !repeat {
-            self.dismiss_menu(depth - 1);
-        }
-        depth > 0
-    }
-
-    pub(crate) fn dismiss_menu(&mut self, depth: usize) {
-        self.menus.dismiss(depth);
-        self.project_panes();
-        self.stale = true;
-    }
-
-    fn close_dialog(&mut self, id: &str, request: bool) -> Result<(), String> {
-        let Some(node) = self.find(id) else {
-            return Ok(());
-        };
-        if !self.companion.open_modals.iter().any(|s| s == id) {
-            return Ok(());
-        }
-        if request {
-            self.prevented = false;
-            self.engine.terminal_dialog_event(node, true)?;
-            self.settle()?;
-            if self.prevented {
-                return Ok(());
-            }
-        }
-        if self.engine.close_terminal_modal_silently(id) {
-            self.engine.terminal_dialog_event(node, false)?;
-            self.settle()?;
-        }
-        Ok(())
-    }
-
     /// A native editor sees the same outstanding draft as a painted field.
     pub fn field_text(&self, node: u32) -> &str {
         field_value(&self.snapshot, &self.companion, &self.typed, node)
     }
 
-    /// Give the field `node` the text `text`, as typing it would.
+    /// Give the field `node` the text `text`, as typing it would. A native editor calls this
+    /// after it has applied `maxlength`, so that Undo can restore a longer text.
     pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
         self.type_text(node, text);
         self.settle()
@@ -1416,7 +1282,7 @@ impl<
         self.follow_page(changed)
     }
 
-    #[cfg(feature = "place")]
+    #[cfg(any(feature = "place", feature = "kept-window"))]
     fn follow_page(&mut self, changed: Result<bool, impl std::fmt::Debug>) -> Result<(), String> {
         if changed.map_err(|e| format!("window state: {e:?}"))? {
             self.settle()?;

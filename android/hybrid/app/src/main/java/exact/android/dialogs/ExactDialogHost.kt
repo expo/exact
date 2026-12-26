@@ -50,6 +50,10 @@ internal object DialogNative {
     ): Boolean
 }
 
+/** A popover leaves the surfaces below it in reach, down to a modal dialog. The page is zero. */
+internal fun isUnderPopoversOnly(order: List<Int>, node: Int, isPopover: (Int) -> Boolean): Boolean =
+    (node == 0 || node in order) && order.takeLastWhile { it != node }.all(isPopover)
+
 /**
  * Alerts and action sheets use [AlertDialog] with a list when the actions exceed its
  * button slots. Sheets and popovers each have a [Dialog] with their own [ExactCanvasView]
@@ -73,7 +77,7 @@ internal class ExactDialogHost(
     private val onCreateSheetNativeViewHost: ((FrameLayout, ExactCanvasView) -> NativeViewHostSlot?)? = null,
     private val onSheetLocalScroll: () -> Unit,
     private val onCaptureHostFieldFocus: () -> ExactFieldHost.SavedFieldFocus? = { null },
-    private val hostCanvas: () -> ExactCanvasView,
+    internal val hostCanvas: () -> ExactCanvasView,
     private val onRestoreHostFocus: (ExactFieldHost.SavedFieldFocus?, Long) -> Unit = { _, _ -> },
     private val onDrainOwnerAndSettle: ((() -> Unit) -> Unit)? = null,
     private val onSurfaceActivityChanged: () -> Unit = {},
@@ -102,12 +106,17 @@ internal class ExactDialogHost(
         val message: String,
         val actions: List<AlertActionSpec>,
     ) {
+        // Outside the constructor, so that an app without anchors has no trace of it in `hashCode`.
+        var place: PopoverPlace? = null
         val open get() = presentation != 0
-        val popover get() = POPOVERS && presentation == 2
+        val popover get() = POPOVERS && presentation >= 2
         val routed get() = ROUTE_SHEETS && root != 0
         val pushed get() = routed && root != node
         fun syncSheet(state: SheetDetentState): Boolean = state.sync(detents, grabber, closedby != 0, routed)
     }
+
+    /** The box that a popover names and the button that opened it, or zeros, and its `position-area`. */
+    internal class PopoverPlace(val box: Int, val button: Int, val area: Int)
 
     internal class PreservedRestore(
         val parentDialogId: Int,
@@ -152,6 +161,7 @@ internal class ExactDialogHost(
         var backdropInsetsApplied: Boolean = false,
         var lastCardGravity: Int = 0,
         var lastSurfaceBg: Int = Int.MIN_VALUE,
+        var lastGround: Int = Int.MIN_VALUE,
         var contentHeightDp: Float = 0f,
         var barInsets: SheetBarInsets = SheetBarInsets(0, 0),
         var lastBars: SheetBars? = null,
@@ -237,13 +247,21 @@ internal class ExactDialogHost(
         return topId == nodeId
     }
 
+    /** Whether accessibility services reach a dialog, or the page for zero. */
+    internal fun isExposed(nodeId: Int): Boolean {
+        if (if (nodeId == 0) !hasOpenDialog() else isTopmostDialog(nodeId)) return true
+        // A modal that is closing still covers what is under it.
+        if (!POPOVERS || presented.values.any { !it.spec.popover && it.spec.node !in openOrder }) return false
+        return isUnderPopoversOnly(openOrder, nodeId) { specs[it]?.popover == true }
+    }
+
     fun onActivityActiveChanged(active: Boolean) {
         activityActive = active
         notifySheetSurfaceActivity()
     }
 
     fun syncAccessibilityTrackingBeforeDelta() {
-        topCanvas()?.syncAccessibilityTrackingBeforeDelta()
+        for ((id, held) in presented) if (isExposed(id)) held.sheetCanvas?.syncAccessibilityTrackingBeforeDelta()
     }
 
     private fun notifySheetSurfaceActivity() {
@@ -890,12 +908,16 @@ internal class ExactDialogHost(
                     }
                 }
             },
+            gradients = scene.gradients,
         )
         card.clipToOutline = true
         lateinit var sheetCanvas: ExactCanvasView
         lateinit var sheetFields: ExactFieldHost
         val isOwnSurfaceActive: () -> Boolean = {
             activityActive && recordRef.let { it != null && presented[it.spec.node] === it && isTopmostDialog(it.spec.node) }
+        }
+        val isOwnSurfaceExposed: () -> Boolean = {
+            activityActive && recordRef.let { it != null && presented[it.spec.node] === it && isExposed(it.spec.node) }
         }
         val recreatedSameSheet = preserved != null && !preserved.wasAlert && preserved.generation == spec.generation
         var sheetNativeViews: NativeViewHostSlot? = null
@@ -919,13 +941,13 @@ internal class ExactDialogHost(
         ).apply {
             isDarkMode = darkMode
             renderRootOverride = spec.node
-            if (PRESS_DETAIL) pressViewport = hostCanvas()
+            if (PRESS_DETAIL || CONTEXT_MENUS) pressViewport = hostCanvas()
             if (recreatedSameSheet) {
                 importAccessibilityLiveState(preserved!!.ownLiveState)
             } else {
                 enableImmediateLiveAnnouncements()
             }
-            isAnnouncementSurfaceActive = isOwnSurfaceActive
+            isAnnouncementSurfaceActive = isOwnSurfaceExposed
         }
         sheetFields = onCreateSheetFieldHost(card.content, sheetCanvas, isOwnSurfaceActive)
 
@@ -1154,8 +1176,11 @@ internal class ExactDialogHost(
             }
             val bottomRadiusPx = if (spec.kind == 3) topRadiusPx else 0f
             if (backdrop != null) {
-                if (surfaceBg != record.lastSurfaceBg) {
-                    record.surfaceLuminance = if (surfaceBg == Color.TRANSPARENT) null else Color.luminance(surfaceBg)
+                val ground = scene.gradients.bottomColor(node.id, surfaceBg)
+                card.syncGradient(node.takeIf { ground != Color.TRANSPARENT && scene.gradients.hasGradient(it.id) })
+                if (ground != record.lastGround) {
+                    record.surfaceLuminance = if (ground == Color.TRANSPARENT) null else Color.luminance(ground)
+                    record.lastGround = ground
                 }
                 val bars = sheetBars(
                     record.barInsets, card.paddingBottom, record.surfaceLuminance,

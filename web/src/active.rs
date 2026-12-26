@@ -536,7 +536,7 @@ impl Active {
                 plan,
                 plan.multiple_handlers(),
                 false,
-                cold.sent(),
+                cold.sent() + crate::preview::attached(plan),
                 crate::press_keys::selected(plan),
                 !plan.disabled_fieldsets().is_empty(),
             ));
@@ -987,7 +987,7 @@ pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<Regi
                     pending.push((derive.body, derive.owner));
                 }
                 Opcode::LoadItem => {
-                    let &(_, row) = plan.lexical_arms(arm).get(id)?;
+                    let (_, row) = plan.lexical_arm(arm, id)?;
                     if visit_stack(plan, row) {
                         return Some(row);
                     }
@@ -1032,7 +1032,7 @@ pub(crate) fn component_args<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> +
 /// Inputs driven by requests, mutation replies and timers outside the view.
 pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
     codes.extend(plan.all_resource_inputs());
-    codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+    codes.extend(plan.eventless_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
 
@@ -1070,7 +1070,7 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
         bodies.extend(plan.timers.iter().map(|t| plan.action(t.action).body));
-        bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+        bodies.extend(plan.eventless_actions().map(|id| plan.action(id).body));
         stores(plan, bodies, false)
     })
 }
@@ -1107,6 +1107,15 @@ pub(crate) fn depends_on_route(plan: &Plan, code: Code) -> bool {
 }
 
 pub(crate) fn changing_regions(plan: &Plan) -> bool {
+    // A selection of timers can write fewer slots.
+    if !plan.timers.is_whole() {
+        return changes_regions(plan);
+    }
+    let known = &plan.facts.view.changing_regions;
+    *known.get_or_init(|| changes_regions(plan))
+}
+
+fn changes_regions(plan: &Plan) -> bool {
     // The resource runtime already observes its gates and arguments. Only local
     // reads in the region itself or a derive require the transaction runtime.
     let roots = plan

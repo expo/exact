@@ -1,5 +1,5 @@
 use super::{has_node, literal_string, node_props, scene_table};
-use crate::{tool_command, Result};
+use crate::{tool_command, Failure, Result};
 use exact_plan::{NodesRow, Plan};
 use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,15 +28,10 @@ pub(crate) fn canvas(plan: &Plan, app: &Path) -> Result<Vec<String>> {
     if selected.refusals.is_empty() {
         Ok(selected.drawers)
     } else if selected.refusals.len() == 1 && selected.single_refusal.is_some() {
-        Err(selected.single_refusal.unwrap().into())
+        Err(Failure::check(selected.single_refusal.unwrap()))
     } else {
-        Err(selected
-            .refusals
-            .into_iter()
-            .map(|(_, message)| message)
-            .collect::<Vec<_>>()
-            .join("\n")
-            .into())
+        let messages: Vec<_> = selected.refusals.into_iter().map(|(_, m)| m).collect();
+        Err(Failure::check(messages.join("\n")))
     }
 }
 

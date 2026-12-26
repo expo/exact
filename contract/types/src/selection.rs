@@ -8,7 +8,7 @@
 //! two (LLP 1098 D1, D2).
 use super::{err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, File, Node, Span, TypeExpr};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// HTML's range replacement, with the field's id first (LLP 1069.001).
 pub(super) fn range_text_args(
@@ -87,11 +87,13 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "toggle" => Some("ToggleEvent"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => Some("HistorySwipeEvent"),
-        "press" => Some("MouseEvent"),
+        "press" | "selectionpress" => Some("MouseEvent"),
+        // An image's `load` (`contract_syntax::typed_event`).
+        "imageload" => Some("ImageLoadEvent"),
         "copy" | "cut" | "paste" => Some("ClipboardEvent"),
         "selectionchange" => Some("Selection"),
         // The target as HTML's `input` and `change` leave it: its value, checked state and selection.
-        "input" | "change" | "beforeinput" => Some("InputEvent"),
+        "input" | "change" | "beforeinput" | "fieldselection" => Some("InputEvent"),
         "compositionend" => Some("CompositionEvent"),
         "focus" | "blur" | "focusin" | "focusout" => Some("FocusEvent"),
         "resize" => Some("DOMRectReadOnly"),
@@ -123,6 +125,13 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "userpromptopened" => Some("FrameUserPrompt"),
         _ => None,
     }
+}
+
+/// Whether `attr` can hand its action a `record` ([`event_record`]). A field's selection can
+/// come as a `TextRange`, which `commitTextRange` takes back (LLP 1258.001 D3.2).
+pub fn event_hands(attr: &str, record: &str) -> bool {
+    event_record(attr) == Some(record)
+        || record == exact_plan::TEXT_RANGE && matches!(attr, "fieldselection" | "selectionpress")
 }
 
 pub(super) fn declare(file: &File, shapes: &mut Shapes) {
@@ -350,7 +359,8 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     // content box, the button that changed and the buttons' bits (3 and 8
     // back, 4 and 16 forward), the pressure, the device, its id, the point
     // from the viewport (`frame()`'s space, LLP 1094 D11), and the modifiers
-    // held (a `MouseEvent`'s).
+    // held (a `MouseEvent`'s). `POINTER_FIELDS` come last: lowering leaves out the ones that the
+    // app does not read.
     shapes.map.insert(
         "PointerEvent".into(),
         vec![
@@ -367,6 +377,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("ctrlKey".into(), Ty::Bool),
             ("altKey".into(), Ty::Bool),
             ("metaKey".into(), Ty::Bool),
+            (PRIMARY_FIELD.into(), Ty::Bool),
         ],
     );
     let own = |name: &String| name == CHARACTER_RANGE;
@@ -561,37 +572,56 @@ fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
 
 const CHARACTER_RANGE: &str = "CharacterRange";
 const CHARACTER_FIELD: &str = "characterRange";
+const PRIMARY_FIELD: &str = "isPrimary";
+/// The fields of a pointer event that only an app that reads them has.
+pub(super) const POINTER_FIELDS: [&str; 2] = [PRIMARY_FIELD, CHARACTER_FIELD];
 
 /// The field of a pointer event that takes a measurement of the text.
 pub(super) fn is_character(shape: &str, field: &str) -> bool {
     shape == "PointerEvent" && field == CHARACTER_FIELD
 }
 
+/// The place in [`POINTER_FIELDS`] of a field of a pointer event.
+pub(super) fn pointer_field(shape: &str, field: &str) -> Option<usize> {
+    let fields = (shape == "PointerEvent").then_some(POINTER_FIELDS)?;
+    fields.iter().position(|name| *name == field)
+}
+
 /// Without a read the event has no such field, so the plan needs nothing new of a host.
-pub(super) fn drop_unread_character(shapes: &mut Shapes) {
-    if shapes.reads_character.load(Ordering::Relaxed) {
-        return;
-    }
+pub(super) fn drop_unread_pointer(shapes: &mut Shapes) {
+    let reads = shapes.reads_pointer.clone();
     if let Some(fields) = shapes.map.get_mut("PointerEvent") {
-        fields.retain(|(name, _)| name != CHARACTER_FIELD);
+        fields.retain(|(name, _)| {
+            pointer_field("PointerEvent", name).is_none_or(|i| reads[i].load(Ordering::Relaxed))
+        });
     }
 }
 
-const FIRST_DAY: &str = "firstDayOfWeek";
+/// The fields of the built-in clock record that cost an app something only when it reads them.
+const CLOCK_EXTRAS: [(&str, Ty); 2] = [("firstDayOfWeek", Ty::Number), ("direction", Ty::String)];
 
-/// The one field of the built-in clock record that needs a region's week.
-pub(super) fn is_first_day(shape: &str, field: &str) -> bool {
-    shape == "ExactTime" && field == FIRST_DAY
-}
+/// One mark for each of [`CLOCK_EXTRAS`].
+pub(crate) type ClockReads = [AtomicBool; CLOCK_EXTRAS.len()];
 
-/// Without a read the clock has no such field, as with [`drop_unread_character`].
-pub(super) fn drop_unread_first_day(shapes: &mut Shapes) {
-    let Some(read) = &shapes.reads_first_day else {
+pub(super) fn read_clock(shapes: &Shapes, shape: &str, field: &str) {
+    let Some(reads) = shapes.reads_clock.as_ref().filter(|_| shape == "ExactTime") else {
         return;
     };
-    if !read.load(Ordering::Relaxed) {
-        if let Some(fields) = shapes.map.get_mut("ExactTime") {
-            fields.retain(|(name, _)| name != FIRST_DAY);
+    if let Some(i) = CLOCK_EXTRAS.iter().position(|(name, _)| *name == field) {
+        reads[i].store(true, Ordering::Relaxed);
+    }
+}
+
+/// Without a read the clock has no such field, as with [`drop_unread_pointer`].
+pub(super) fn drop_unread_clock(shapes: &mut Shapes) {
+    let Some(reads) = &shapes.reads_clock else {
+        return;
+    };
+    if let Some(fields) = shapes.map.get_mut("ExactTime") {
+        for ((extra, _), read) in CLOCK_EXTRAS.iter().zip(reads.iter()) {
+            if !read.load(Ordering::Relaxed) {
+                fields.retain(|(name, _)| name != extra);
+            }
         }
     }
 }
@@ -603,6 +633,13 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
         ("dblclick", 0, "TapEvent", &["offsetX", "offsetY"][..]),
         // The order of `GestureCommitKind::PanRelease`'s wire payload.
         ("panrelease", 2, "PanEvent", &["dx", "dy", "clause"]),
+        // The image's own `naturalWidth` and `naturalHeight`, in CSS pixels.
+        (
+            "load",
+            0,
+            "ImageLoadEvent",
+            &["naturalWidth", "naturalHeight"],
+        ),
     ] {
         if !shapes.map.contains_key(record)
             && !shapes.tagged_enums.contains_key(record)
@@ -613,8 +650,8 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
         }
     }
     shapes.map.entry("ExactTime".into()).or_insert_with(|| {
-        shapes.reads_first_day = Some(Default::default());
-        vec![
+        shapes.reads_clock = Some(Default::default());
+        let mut fields = vec![
             ("epochAtZero".into(), Ty::Number),
             ("utcOffset".into(), Ty::Number),
             ("locale".into(), Ty::String),
@@ -622,8 +659,9 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
             ("resolvedLocale".into(), Ty::String),
             ("timeZone".into(), Ty::String),
             ("seed".into(), Ty::Number),
-            (FIRST_DAY.into(), Ty::Number),
-        ]
+        ];
+        fields.extend(CLOCK_EXTRAS.map(|(name, ty)| (name.into(), ty)));
+        fields
     });
     shapes.map.entry("ExactAccount".into()).or_insert_with(|| {
         vec![

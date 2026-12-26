@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 19 standard packages, named `@exact/<name>`. Their
+Exact includes 21 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -22,6 +22,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation). On iOS, the app must
   also omit Canvas drawers and `worlds`.
+- Standalone iOS and Android apps without collections can let a person
+  choose contacts with [`@exact/contacts`](#exactcontacts). On iOS, the app
+  must also omit Canvas drawers and `worlds`.
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   On iOS, the app must also omit Canvas drawers and `worlds`.
@@ -33,8 +36,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone iOS apps without collections, Canvas drawers or `worlds` can
-  scan codes with the camera through [`@exact/barcode-scanner`](#exactbarcode-scanner).
+- Standalone iOS apps without collections, Canvas drawers or `worlds`, and web
+  apps, can scan codes with the camera through
+  [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can use [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
@@ -70,8 +74,9 @@ Check each package's entry for browser requirements.
 |---|---|---|
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
-| [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | Refused |
+| [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner` |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
+| [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
@@ -84,13 +89,15 @@ Check each package's entry for browser requirements.
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
+| [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
 | [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
-`@exact/maps`, the iOS `barcode-scanner` view from
-`@exact/barcode-scanner`, the macOS `Browser` view from `@exact/webview`, the
+`@exact/maps`, the iOS and web `barcode-scanner` view from
+`@exact/barcode-scanner`, the web `shader` surface from `@exact/shader`, the macOS
+`Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
 `@exact/device` and, on the web, the `pushEvents` stream from
 `@exact/notifications`.
@@ -174,6 +181,12 @@ of `web`, `ios`, `macos`, `android`, `linux` and `windows` listed under
 `host`, even if the host's settings are empty. Run `exact check web`, for
 example, to check only the web.
 
+A package can be for some platforms only. Import it in a platform's own
+file, such as `links.ios.contract`, and choose the file with
+[`by platform`](../docs/site/pages/styles.md#give-a-platform-its-own-styles).
+List the package in `packages` once. Each target links it, and checks its
+requirements, only if the files of that target use it.
+
 If the entry file has another name or none of those hosts is configured,
 plain `exact check` can miss a required grant. Name the target you plan
 to build. With no target, `exact check --strict` also checks the preview
@@ -182,7 +195,7 @@ used by `exact open` and `exact test`.
 | Diagnostic | Cause |
 |---|---|
 | `manifest-package-unlisted` | Contract imports a package that `packages` does not list. |
-| `manifest-package-unused` | `packages` lists a package that no Contract file imports. |
+| `manifest-package-unused` | `packages` lists a package that the app's files use on no platform. |
 | `manifest-grant-missing` | A called operation needs a grant that `grants` does not list. |
 | `manifest-config-missing` | A called operation needs a `config` value that is missing or empty. |
 | `manifest-usage-description-missing` | An Apple target needs a usage description under `apple.permissions`. |
@@ -264,11 +277,12 @@ scope a standard package grant to an origin.
 
 ### `@exact/barcode-scanner`
 
-iOS only. `barcode-scanner` shows the picture of the back camera and
+On iOS and the web, `barcode-scanner` shows the picture of the back camera and
 reports the codes in it. Other targets refuse the package by name.
 
 In `app.json`, add the package and the grant, and say why the app uses the
-camera. iOS shows this text when it asks for permission.
+camera. iOS shows this text when it asks for permission. For the web, also run
+`npm install zxing-wasm@3.1.9` in the app.
 
 ```json
 {
@@ -299,6 +313,7 @@ component App:
     open = false
   action refuse(refusal: ScannerRefusal):
     status = refusal.message
+    open = false
   view:
     column gap=12:
       barcode-scanner active=open torch=lit formats=["qr_code", "ean_13"] detect=found unavailable=refuse width="100%" height=320 border-radius=24
@@ -311,7 +326,7 @@ Give the view a width and height. The picture fills it and is cropped to fit.
 
 | Property | Value |
 |---|---|
-| `active` | `false` stops the camera. The default is `true`. The camera also stops while the view is not on screen. |
+| `active` | `false` stops the camera. The default is `true`. The camera also stops while the view is not on screen. It keeps running under a dialog and with `visibility="hidden"`, so set `active` to `false` there. |
 | `formats` | The kinds of code to report. The default is all of them: `aztec`, `codabar`, `code_39`, `code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code`, `upc_a` and `upc_e`. |
 | `torch` | `true` lights the torch while the camera runs. A device without one ignores it. |
 
@@ -338,6 +353,16 @@ back camera, as in the iOS simulator) or `failed` (the camera did not start or
 stopped). After `denied`, iOS does not ask again. The person can allow the
 camera in Settings. Offer a text field for the code in these cases.
 
+On the web, serve the page over HTTPS. A computer without a back camera uses
+another one. The page reads codes with the browser's
+[`BarcodeDetector`](https://developer.mozilla.org/en-US/docs/Web/API/BarcodeDetector)
+if that knows the `formats`. Otherwise it loads the decoder, about 340 KB
+compressed, when the camera starts, and decodes in a worker. To use the
+browser's detector in more places, list only the `formats` you need. If you set
+a Content Security Policy, allow `worker-src 'self'`. If the server sends one
+with `exact-pkg/barcode-scanner/*/decoder.mjs`, it must allow
+`'wasm-unsafe-eval'` in `script-src`. The page itself does not need that.
+
 ### `@exact/clipboard`
 
 The web, iOS, Android, macOS and Linux accept `writeText` as a statement.
@@ -363,6 +388,63 @@ button press. All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
 On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a
 `Uint8Array`.
+
+### `@exact/contacts`
+
+Add `"@exact/contacts"` to `packages` in `app.json`. The app receives only
+the contacts that the person chooses, so it needs no permission.
+`exact check` refuses a contacts grant, `NSContactsUsageDescription` or
+`READ_CONTACTS` in `app.json`, unless the app lists a module of its own.
+Call `selectContacts` directly from a press.
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `selectContacts` | `properties: ("name" \| "email" \| "tel")[]`, `multiple?: boolean` | `ContactInfo[]` | none |
+
+The names follow the
+[Contact Picker API](https://developer.mozilla.org/en-US/docs/Web/API/ContactsManager/select).
+List at least one of the `properties`. `multiple` is `false` by default.
+`ContactInfo` is `{ name: string[], email: string[], tel: string[] }`. A
+property is empty if you did not request it or the contact does not have it.
+Closing the picker returns an empty list. Numbers arrive as the person wrote
+them, so `555-0100` has no country code.
+
+| Host | What the person can choose |
+|---|---|
+| iOS | One or several contacts, each with all its addresses and numbers |
+| Android 17 or later | One contact, or up to 50, each with its addresses and numbers. If you request only `tel` or only `email`, the person can leave some out |
+| Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one address if you request `email` |
+| Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android |
+
+If you request `email` or `tel`, iOS and Android 17 offer only contacts that
+have at least one of the requested kinds, also when you request `name`. In
+other browsers the call fails, and so does an empty `properties` list on
+every host. Offer a text field as well, as here:
+
+```contract
+use selectContacts, ContactInfo from "@exact/contacts"
+component App:
+  state number = ""
+  mutation picked as shape ContactInfo[]
+  derive friend = match picked { case some(people) => first(people), case none => none }
+  derive tel = match friend { case some(f) => (first(f.tel) ?? ""), case none => "" }
+  action choose:
+    send picked = selectContacts(properties=["name", "tel"])
+  view:
+    column:
+      button "Choose from contacts" press=choose testId="choose"
+      text (failed(picked) ? "Type the number below" : tel) testId="chosen"
+      input bind=number type="tel" placeholder="Number" aria-label="Number"
+```
+
+In `app.test.contract`, supply the reply before the press.
+
+```contract
+test "Choose a friend":
+  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["555-0100"]}]
+  tap "choose"
+  expect text "chosen" == "555-0100"
+```
 
 ### `@exact/device`
 
@@ -742,9 +824,41 @@ describe the area above the card. To recenter, bind both values to state, update
 them from each settled region, then set them to the starting values.
 
 Keep each `id` unique within its kind. Keep it stable to edit a child in
-place. Put an `if` around one child to hide or show it. For a list from
-data, bind `polylines`, `polygons` or `markers` to a list of `MapPolyline`,
-`MapPolygon` or `MapMarker` records with the same fields.
+place. Children can stand in `if` and `for`. In a loop, the `key` is the
+`id` of a child without one:
+
+```contract
+for shop in shops key=shop.id:
+  map-marker coordinate=shop.at label=shop.name image=(shop.id == chosen ? "assets/shop-on.png" : "assets/shop.png") anchor="bottom"
+```
+
+A list that is already in state can also be bound to `polylines`, `polygons`
+or `markers` as `MapPolyline`, `MapPolygon` or `MapMarker` records.
+
+A marker with an `image` is that picture in place of the pin and its text.
+Write the path of a PNG, JPEG or WebP file under `assets/`, or on iOS and
+macOS an SF Symbol such as `"symbol:sf/cup.and.saucer.fill"`. One pixel of
+the file is one logical pixel. With `@2x` or `@3x` at the end of its name it
+is a half or a third of one. The center of the picture is on the coordinate.
+With `anchor="bottom"` it is the middle of the bottom edge. Assistive
+technology reads the `title`, or the `label` when there is none.
+
+`offsetX` and `offsetY` move a marker right and down in logical pixels, at
+every zoom. When markers can cover each other, give the less important ones a
+`collisionPriority` from 0 to 999. The map hides a marker while one with a
+higher priority, or with none, covers it. A hidden marker takes no tap, and
+assistive technology skips it, except on iOS, where MapKit lists every marker
+to VoiceOver. It returns when the map has room for it. In this example the
+station name gives way to the price:
+
+```contract
+map-marker id="station" coordinate=station label="Central Station" offsetY=28 collisionPriority=1
+map-marker id="flat" coordinate=flat label="$249"
+```
+
+On iOS and macOS, `mapType` sets the look of the map: `"standard"`,
+`"muted"` for a quiet map behind your own markers, `"satellite"` or
+`"hybrid"`. On the web the style file does this.
 
 Use two distinct points for a line and three for a polygon. The map closes
 the polygon. Use positive widths in logical pixels and `#rrggbb` or
@@ -1409,6 +1523,27 @@ The document picker passes the selected files to
 picker, add `cancel=stop` to the input and declare `action stop` without
 parameters. The Photos library needs a separate picker.
 
+### `@exact/shader`
+
+Web only. `shader` draws one WGSL fragment shader in a `canvas`. Other targets
+refuse the package by name. It needs no grant. The
+[shader recipe](../contract/reference/docs/recipes/gpu-shader.md) has a complete
+app, the uniforms and what each argument accepts.
+
+```contract
+use shader, ShaderState from "@exact/shader"
+
+component App:
+  resource fx = exactSurface("fog") as shape ShaderState
+  view:
+    column:
+      canvas id="fog" surface=shader(src="assets/fog.wgsl", renderScale=0.5) width="100%" height=240 aria-hidden=true
+      text fx.error
+```
+
+`ShaderState` is `{ ready: bool, error: string }`. `ready` is true once the canvas
+has drawn, and `error` says why it cannot.
+
 ### `@exact/sign-in`
 
 Web only. The sign-in operations return an identity token for the app's
@@ -1572,7 +1707,7 @@ view cannot be imported from Contract.
 ## Features without a standard package
 
 The Exact 2 docs name packages that are not in this list, such as
-`@exact/geolocation`, `@exact/contacts`, `@exact/calendar`,
+`@exact/geolocation`, `@exact/calendar`,
 `@exact/health`, `@exact/nfc`, `@exact/payments`,
 `@exact/purchases`, `@exact/push`, `@exact/speech-recognition` and
 `@exact/widgets`. `exact check` refuses an import from one of them with

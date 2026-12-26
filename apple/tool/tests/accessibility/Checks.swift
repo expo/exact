@@ -73,6 +73,7 @@ final class AccessibilityChecks {
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
     if CommandLine.arguments.contains("--editor-hints") { return checkEditors(host, snapshot) }
     if CommandLine.arguments.contains("--tab-hints") { return checkTabHints(host, snapshot) }
+    if CommandLine.arguments.contains("--disclosure") { return checkDisclosure(host, snapshot) }
     if reference == nil, let parent = host.superview {
       let screen = ReferenceScreen(frame: host.frame)
       parent.insertSubview(screen, belowSubview: host)
@@ -153,6 +154,47 @@ final class AccessibilityChecks {
     else { return poll() }
     record(field)
     finish()
+  }
+  /// The state that VoiceOver reads, the side of the chevron, and the lines in the card.
+  private func checkDisclosure(_ host: SessionView, _ snapshot: Snapshot) {
+    func view(_ name: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == name }
+    }
+    guard #available(iOS 18.0, *), let label = view("label") as? UIControl,
+      let terms = view("terms"), let plain = view("plain"), let flip = view("flip"),
+      let note = UInt32(exactly: snapshot.parent(UInt32(label.tag))),
+      let card = UInt32(exactly: snapshot.parent(note)),
+      let title = snapshot.node(snapshot.children(UInt32(label.tag))[0])
+    else {
+      failures.append("missing a control")
+      return finish()
+    }
+    host.layoutIfNeeded()
+    let status = { (view: UIView) in view.accessibilityExpandedStatus.rawValue }
+    func chevron(_ view: UIView) -> UIView {
+      host.views[snapshot.children(UInt32(view.tag)).last!]!
+    }
+    let mirrored = [label, terms].map {
+      chevron($0).effectiveUserInterfaceLayoutDirection == .rightToLeft
+    }
+    let layer = host.layers[card] ?? host.views[card]?.layer
+    let lines = layer?.sublayers?.compactMap { ($0 as? CAShapeLayer)?.path?.boundingBoxOfPath }
+    let inset = lines?.first?.minX == title.frame.minX
+    records.append([
+      "states": [label, terms, plain, flip].map(status),
+      "traits": label.accessibilityTraits.contains(.button),
+      "trails": [
+        chevron(label).frame.midX > label.bounds.midX,
+        chevron(terms).frame.midX < terms.bounds.midX,
+      ],
+      "mirrored": mirrored,
+      "inset": inset,
+    ])
+    guard step == 0 else { return finish() }
+    waitingFor = snapshot.header.revision
+    step += 1
+    label.sendActions(for: .touchUpInside)
+    poll()
   }
   private func checkTabHints(_ host: SessionView, _ snapshot: Snapshot) {
     guard
@@ -261,8 +303,9 @@ final class AccessibilityChecks {
       failures.append("actions \(offered) at step \(step)")
     }
     if step == 0, listen == nil, let action = owners.first?.accessibilityCustomActions?.first {
+      checkSpinbutton(objects, offering: expected)
       listen = action
-      waitingFor = snapshot.header.revision
+      waitingFor = host.snapshot?.header.revision ?? snapshot.header.revision
       if player != "Paused" || action.actionHandler?(action) != true {
         failures.append("Listen refused while \(player ?? "-")")
       }
@@ -273,6 +316,21 @@ final class AccessibilityChecks {
       failures.append("a stale action pressed at step \(step)")
     }
     return true
+  }
+  /// VoiceOver reads the value again as soon as an adjustment returns.
+  private func checkSpinbutton(_ objects: [NSObject], offering actions: [String]) {
+    guard let boxes = objects.first(where: { $0.accessibilityLabel == "Boxes" }),
+      boxes.isAccessibilityElement, boxes.accessibilityTraits.contains(.adjustable)
+    else { return failures.append("Boxes is not adjustable") }
+    var values = [boxes.accessibilityValue]
+    boxes.accessibilityIncrement()
+    values.append(boxes.accessibilityValue)
+    let named = (boxes.accessibilityCustomActions ?? []).map(\.name)
+    if values != ["2 boxes", "3"] || named != actions
+      || objects.contains(where: { $0.accessibilityLabel == "Quantity" })
+    {
+      failures.append("Boxes reads \(values) and offers \(named)")
+    }
   }
   private func checkInline(_ host: SessionView, _ snapshot: Snapshot) {
     guard let window = host.window else { return poll() }

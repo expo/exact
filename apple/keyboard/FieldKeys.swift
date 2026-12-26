@@ -24,7 +24,7 @@ final class KeyWindow: UIWindow {
 
   private func route(_ key: UIKey, from source: UIResponder?, on screen: ScreenController) {
     var responder = source
-    while let current = responder, !(current is any UIKeyInput) {
+    while let current = responder, !(current is any UIKeyInput) || isKeySurface(current) {
       responder = current.next
     }
     #if FIELD
@@ -111,6 +111,8 @@ final class KeyWindow: UIWindow {
   }
 }
 
+private func isKeySurface(_: some UIResponder) -> Bool { false }
+
 extension Snapshot {
   fileprivate func keyPath(from id: UInt32) -> some Sequence<UInt32> {
     sequence(first: id) { UInt32(exactly: self.parent($0)) }
@@ -118,7 +120,7 @@ extension Snapshot {
 }
 
 extension SessionView {
-  fileprivate func receiveKey(_ key: UIKey, _ id: UInt32, _ scene: Snapshot, composing: Bool) {
+  func receiveKey(_ key: UIKey, _ id: UInt32, _ scene: Snapshot, composing: Bool) {
     guard let target = scene.nativeTarget(id) else { return }
     let repeated = heldKeys[key.keyCode] == id
     let value = keyboardPayload(key, repeated: repeated, composing: composing)

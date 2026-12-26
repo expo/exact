@@ -99,6 +99,7 @@ extension SessionView {
       focusables.insert(contentsOf: ranked.map(\.view), at: 0)
     }
     routeDividers.appendStops(to: &focusables, in: owner)
+    appendMacSidebar(self, &focusables, in: owner)
     firstContentStop = focusables.first
     lastContentStop = focusables.last
     let root = owner === window ? self : owner.contentView
@@ -258,14 +259,18 @@ extension SessionView {
     super.keyUp(with: event)
   }
 
+  func keyListener(_ id: UInt32, in snapshot: Snapshot, modalOpen: Bool) -> ExactSceneNode? {
+    guard let node = snapshot.node(id),
+      node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey,
+      !snapshot.inert(id), !modalOpen || isInsideOpenAppDialog(self, id, snapshot)
+    else { return nil }
+    return node
+  }
+
   private func keyListener(in snapshot: Snapshot, modalOpen: Bool) -> ExactSceneNode? {
     guard !keyListeners.order.isEmpty else { return nil }
     func eligible(_ id: UInt32) -> ExactSceneNode? {
-      guard let node = snapshot.node(id),
-        node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey,
-        !snapshot.inert(id), !modalOpen || isInsideOpenAppDialog(self, id, snapshot)
-      else { return nil }
-      return node
+      keyListener(id, in: snapshot, modalOpen: modalOpen)
     }
     // Native superviews skip unpainted groups. Resolve focus once, then follow the scene.
     var current = activeFocusedMacNodeId()
@@ -317,6 +322,7 @@ extension SessionView {
   // Hidden commands have no layout. AppKit sizes native toolbar items separately.
   func hasCommandLayout(_ node: ExactSceneNode, in snapshot: Snapshot) -> Bool {
     node.width > 0 || node.height > 0 || isAppToolbarChromeNode(snapshot, node.node)
+      || macSidebarTab(snapshot, node.node)
   }
 
   func performAccessiblePress(
@@ -363,13 +369,16 @@ extension SessionView {
       mouseValue =
         "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount),\(local.x - box.minX),\(local.y - box.minY)"
     }
+    addMacPressRange(self, id, to: &mouseValue)
     if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return done() }
     if macosHasHrefs && followAppHref(self, id, snapshot) { return done() }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
     let activation = editorData.textExport.activation(self)
-    if shortcut && (activation == 0 || macOrderedKeys) {
-      guard shortcutInput.post(self, target, snapshot, activation) else { return false }
+    if shortcut && (macOrderedKeys || activation == 0 && mouseValue.isEmpty) {
+      guard shortcutInput.post(self, target, snapshot, activation, mouseValue) else {
+        return false
+      }
     } else if let kind = macMouseActivation, !mouseValue.isEmpty || activation != 0 {
       guard postAppNativeEventWithRequest(session, target, kind, activation, mouseValue, snapshot)
       else { return false }
@@ -563,3 +572,7 @@ final class ExactWindow: NSWindow {
 
 // Pills that hear a press link the concrete overload.
 @inline(__always) private func appendAtoms<T>(_: T, _: inout [NSView]) {}
+
+// An app whose tabs can be a sidebar links the concrete overloads.
+@inline(__always) private func appendMacSidebar<T>(_: T, _: inout [NSView], in _: NSWindow) {}
+@inline(__always) private func macSidebarTab<T>(_: T, _: UInt32) -> Bool { false }

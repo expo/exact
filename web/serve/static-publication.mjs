@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {readFile, realpath} from 'node:fs/promises';
-import {isAbsolute, normalize, resolve, sep} from 'node:path';
+import {resolve} from 'node:path';
 import {validSiteMap} from '../../tools/browser/web-head.mjs';
 import {sha256, webRequestURL} from '../../tools/browser/origin.mjs';
 import {canonical, decodedPath, enc, escapePath, matchesShape, patternShape} from './route-pattern.js';
@@ -67,13 +67,6 @@ function* pageScripts(html) {
   }
 }
 
-function recordedOutput(dist, out) {
-  if (typeof out !== 'string' || !out.length) return false;
-  if (isAbsolute(out)) return resolve(out) === dist;
-  const suffix = normalize(out).split(sep).filter(part => part && part !== '.' && part !== '..');
-  return suffix.length > 0 && dist.endsWith(sep + suffix.join(sep));
-}
-
 function selectRow(shapes, parts) {
   return shapes.find(([pattern]) => matchesShape(pattern, parts))?.[1];
 }
@@ -135,7 +128,8 @@ function openedContinuation(source, module) {
   return path;
 }
 
-/** The adjacent build envelope records the served files and the policy of each split document. */
+/** The adjacent build envelope records the served files and the policy of each split document.
+ *  The two can move together: the digests tie them, not the folder that the build wrote. */
 export function staticPublication(dist) {
   const record = dist + '.json';
   let envelope;
@@ -147,8 +141,8 @@ export function staticPublication(dist) {
   }
   const {exit_code: status, artifacts, result, receipt, verb} = envelope ?? {};
   const out = receipt?.input?.out;
-  if (receipt?.tool !== 'exact-static-web' || verb !== 'build' || !recordedOutput(dist, out)) {
-    throw Error('The build envelope must describe this static web publication');
+  if (receipt?.tool !== 'exact-static-web' || verb !== 'build' || typeof out !== 'string' || !out) {
+    throw Error('The build envelope must describe a static web build');
   }
   if (status !== 0 || !Array.isArray(artifacts) || !Array.isArray(result?.files)) {
     throw Error('A successful static web build envelope is required');
@@ -199,8 +193,9 @@ export function staticPublication(dist) {
     throw Error('Invalid recorded app worker');
   }
   const localWorkers = result.local_workers ?? false;
-  if (localWorkers !== false && (localWorkers !== true
-      || !['exact-pkg/local/', 'exact-app-modules/'].every(from => [...files.keys()].some(file => file.startsWith(from))))) {
+  const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
+  if (localWorkers !== false && (localWorkers !== true || !holds('exact-pkg/local/')
+      || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/'))) {
     throw Error('Invalid recorded local workers');
   }
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
@@ -261,7 +256,7 @@ export function staticPublication(dist) {
     if (!single) moduleTarget(continuation, 'The region continuation');
     for (const url of templateURLs) moduleTarget(url, 'A region template');
     if (shell) {
-      if (!result.regions.data || sharedURL || press || !policies.has('index.html') || policies.size - plain.size !== 1) {
+      if (!result.regions.data || sharedURL || press || !policies.has('index.html')) {
         throw Error('Invalid shared client shell');
       }
     } else if (!single) checkPaths(checked(continuation.slice(1)).toString('utf8'));
@@ -382,12 +377,15 @@ export function staticPublication(dist) {
       }
       if (shell) {
         const boots = scripts.filter(({body}) => body.startsWith('{const regionContinuation='));
-        if (servedBy.size !== 1 || patterns[entry.route] !== '/' || boots.length !== 1
-            || openedContinuation(boots[0].body.slice(1), file) !== continuation) {
+        if (boots.length !== 1 || openedContinuation(boots[0].body.slice(1), file) !== continuation) {
           throw Error('Invalid shared client shell for ' + file);
         }
         const {body} = boots[0];
         checkPaths(body.slice(body.indexOf(';') + 1));
+      }
+      // The root document serves every pattern. A page head or an entry has a document of its own.
+      if (shell && file === 'index.html') {
+        if (patterns[entry.route] !== '/') throw Error('Invalid shared client shell for ' + file);
         const expected = new Set(Object.entries(patterns).map(([name, pattern]) => {
           if (!Object.hasOwn(templates, name)) throw Error('Missing client shell template for ' + name);
           return pattern;

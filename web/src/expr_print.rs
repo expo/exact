@@ -100,6 +100,13 @@ impl Condition {
 }
 
 pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
+    let negated = condition
+        .strip_prefix("(!")
+        .and_then(|test| test.strip_suffix(')'));
+    // A known right side that decides nothing leaves the left side.
+    if yes == "true" && condition == no || yes == "false" && negated == Some(no) {
+        return no.into();
+    }
     // A short-circuit branch keeps its left operand on the stack. Printing
     // that operand twice doubles the script at each link in a chain.
     // Keep the established spelling for a single test. Fold a conjunction
@@ -107,8 +114,7 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     if condition == no && (no.contains('?') || no.contains("||") || no.contains("&&")) {
         return format!("({no}&&{yes})");
     }
-    let test = condition.strip_suffix(')').unwrap_or_default();
-    if test.strip_prefix("(!") == Some(no) {
+    if negated == Some(no) {
         return format!("({no}||{yes})");
     }
     // $num returns a number or null. Its fallback must stay lazy even for zero.
@@ -624,9 +630,12 @@ pub(super) fn call(
         }
     }
     let text = |i: usize| args.get(i)?.value.as_ref()?.as_str();
-    use Stdlib::{At, Concat, First, Flat, Range, Slice, SortBy, Split};
+    use Stdlib::{At, Concat, ElementsFromPoint, First, Flat, Range, Slice, SortBy, Split};
     let (disposition, helper) = call_form(f, |i| args[i].value.clone());
-    let list = matches!(f, Concat | Flat | Slice | Split | Range | SortBy);
+    let list = matches!(
+        f,
+        Concat | Flat | Slice | Split | Range | SortBy | ElementsFromPoint
+    );
     let (style_type, empty) = match f {
         First | At => (args[0].selected_type(), false),
         Flat | SortBy => (args[0].style_type, args[0].empty),
@@ -684,6 +693,13 @@ pub(super) fn call(
                 ids = format!("{ids}.map(id=>id{authored})");
             }
             Ok(entry(ids, false))
+        }
+        Disposition::Elsewhere(_) if f == Stdlib::ElementFromPoint => Ok(Entry {
+            option: true,
+            ..entry(print("elementFromPoint({0},{1})", &args), false)
+        }),
+        Disposition::Elsewhere(_) if f == ElementsFromPoint => {
+            Ok(entry(print("elementsFromPoint({0},{1})", &args), false))
         }
         Disposition::Elsewhere(_) if f == Stdlib::Params => {
             let names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();

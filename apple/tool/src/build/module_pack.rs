@@ -206,8 +206,6 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
             .collect::<Vec<_>>()
             .join("\n")
     })?;
-    reject_if!(crate::selection::needs_tier2_text(plan) =>
-        "the installed module host cannot present Tier-2 text");
     if let Some(code) = app_bytecode::resolve(app, plan, map, true, false)? {
         fs::write(bundle.join("app.ibc"), code)?;
     }
@@ -439,33 +437,6 @@ fn icon_args(sdk_name: &str, minimum_os: &str, families: &[u8]) -> Vec<String> {
         ]));
     }
     args
-}
-
-/// Keep the .app and the AppDrop payload from the same staged publication.
-pub fn archive(bundle: &Path, output: &Path) -> std::result::Result<(), StampError> {
-    let folder = bundle
-        .parent()
-        .ok_or_else(|| StampError::new("stamp.archive", "missing staging directory"))?;
-    let payload = folder.join("Payload");
-    let staged = payload.join(bundle.file_name().unwrap());
-    let io = |e: std::io::Error| StampError::new("stamp.archive", e.to_string());
-    fs::create_dir(&payload).map_err(io)?;
-    fs::rename(bundle, &staged).map_err(io)?;
-    run_in(
-        folder,
-        "/usr/bin/ditto",
-        &strings(&[
-            "-c",
-            "-k",
-            "--norsrc",
-            "--keepParent",
-            "Payload",
-            &output.display().to_string(),
-        ]),
-    )
-    .map_err(|e| StampError::new("stamp.archive", e.to_string()))?;
-    fs::rename(&staged, bundle).map_err(io)?;
-    fs::remove_dir(payload).map_err(io)
 }
 
 #[cfg(test)]

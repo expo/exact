@@ -3,6 +3,7 @@
 
 use crate::host_manifest::{RequiredPrivacyApi, SdkMetadata};
 use crate::{SdkTarget, StampError};
+use exact_module_schema::local::ios_entitlements;
 pub use exact_module_schema::{local::info_keys, Target};
 use exact_plan::Plan;
 use serde::Deserialize;
@@ -393,6 +394,7 @@ pub struct PlistOptions {
     pub query_schemes: Vec<String>,
     pub url_schemes: Vec<String>,
     pub protocol_routes: BTreeMap<String, String>,
+    pub start_location: Option<String>,
     pub authentication_schemes: Vec<String>,
     pub allows_local_networking: bool,
     pub allows_arbitrary_loads: bool,
@@ -464,6 +466,9 @@ impl PlistOptions {
                 .collect::<Result<_, _>>()?,
         };
         self.info_keys = info_keys(&manifest.json, Target::Ios).map_err(invalid_manifest)?;
+        let start = manifest.json["start_url"].as_str().unwrap_or("/");
+        validate_plist_xml_string("start_url", start).map_err(invalid_manifest)?;
+        self.start_location = (!matches!(start, "" | "/")).then(|| start.to_owned());
         let ats = &ios["appTransportSecurity"];
         self.local_network_usage = ios["localNetworking"].as_str().map(str::to_owned);
         if let Some(text) = &self.local_network_usage {
@@ -730,6 +735,9 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         }
         w.0.push_str("</dict>\n");
     }
+    if let Some(start) = &opts.start_location {
+        w.str_entry("ExactStartLocation", start);
+    }
     let multiple_scenes = opts.multiple_scenes;
     let scene_delegate = format!("{}.SceneDelegate", opts.module_name);
     let _ = write!(
@@ -834,10 +842,6 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
 
 pub const APPLE_SIGN_IN: &str = "signin.apple";
 
-pub fn requires_healthkit(name: &str) -> bool {
-    matches!(name, "device.health-read" | "device.health-write")
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct Entitlements {
@@ -852,12 +856,6 @@ pub struct Entitlements {
     #[serde(rename = "com.apple.developer.applesignin")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     apple_sign_in: Vec<String>,
-    #[serde(
-        rename = "com.apple.developer.healthkit",
-        default,
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    pub healthkit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     aps_environment: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -868,6 +866,9 @@ pub struct Entitlements {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub application_groups: Vec<String>,
+    /// What the app's device grants sign.
+    #[serde(flatten)]
+    pub devices: BTreeMap<String, Value>,
 }
 
 const APP_PREFIX: &str = "$(AppIdentifierPrefix)";
@@ -924,7 +925,7 @@ impl Entitlements {
             team: "$(TeamIdentifier)".into(),
             get_task_allow: device && development,
             apple_sign_in: Vec::new(),
-            healthkit: false,
+            devices: BTreeMap::new(),
             aps_environment: None,
             associated_domains: strings(&ios["associatedDomains"])
                 .map(str::to_owned)
@@ -965,7 +966,7 @@ impl Entitlements {
             application_groups,
             associated_domains: Vec::new(),
             apple_sign_in: Vec::new(),
-            healthkit: false,
+            devices: BTreeMap::new(),
             aps_environment: None,
         }
     }
@@ -996,6 +997,14 @@ impl Entitlements {
         }
     }
 
+    /// Request what a device grant signs. `development` is the kind of signature.
+    pub fn enable_device(&mut self, name: &str, container: Option<&str>, development: bool) {
+        let id = &self.application_identifier;
+        let id = id.strip_prefix(APP_PREFIX).unwrap_or(id);
+        self.devices
+            .extend(ios_entitlements(name, id, container, development));
+    }
+
     pub fn enable_apple_sign_in(&mut self) {
         self.apple_sign_in = vec!["Default".into()];
     }
@@ -1017,14 +1026,12 @@ impl Entitlements {
             w.str_entry("aps-environment", environment);
         }
         w.str_array("com.apple.developer.applesignin", &self.apple_sign_in);
-        if self.healthkit {
-            w.bool_entry("com.apple.developer.healthkit", true);
-        }
         w.str_array("keychain-access-groups", &self.keychain_access_groups);
         w.str_array(
             "com.apple.security.application-groups",
             &self.application_groups,
         );
+        write_info_keys(&mut w.0, &self.devices);
         format!("{PLIST_HEADER}\n<dict>\n{}</dict>\n</plist>\n", w.0)
     }
 }

@@ -12,6 +12,7 @@ pub(crate) struct NavProps {
     pub(crate) name: Option<String>,
     pub(crate) bottom_toolbar: bool,
     search_control: bool,
+    scopes_on_entry: bool,
     button_role: u32,
     scrolls: bool,
     implicit_background: bool,
@@ -94,10 +95,20 @@ impl Tree for RouteTree<'_> {
     }
 }
 
+/// What a product with a native bar holds. Without one in its links a product holds no
+/// tree, and the code that reads or draws one is not compiled into it.
+pub(crate) fn with_bar<const SELECT: u32, T>(tree: Option<T>) -> Option<T> {
+    if const { SELECT & exact_core_plan::NATIVE_BAR != 0 } {
+        tree
+    } else {
+        None
+    }
+}
+
 impl crate::publication::Projection {
     // UIKit menus need this revision's bar items. A bar's Back control
     // in turn depends on the invocations resolved with those menus.
-    pub(crate) fn publish_bars_and_dialogs(
+    pub(crate) fn publish_bars_and_dialogs<const SELECT: u32>(
         &mut self,
         core: &exact_core::CoreSession,
         numbers: &NodeNumbers,
@@ -107,7 +118,7 @@ impl crate::publication::Projection {
         links: Option<NativeTables>,
     ) -> Result<(), String> {
         let reader = core.reader();
-        let backs = if let Some(nav) = &mut self.nav {
+        let backs = if let Some(nav) = with_bar::<SELECT, _>(self.nav.as_mut()) {
             nav.publish(&reader, numbers, &mut self.tables.sides, pushed, plan)?
         } else {
             Vec::new()
@@ -116,7 +127,7 @@ impl crate::publication::Projection {
             self.dialogs
                 .publish(&mut self.tables, links, numbers, &self.rows, &reader, core)?;
         }
-        if let Some(nav) = &mut self.nav {
+        if let Some(nav) = with_bar::<SELECT, _>(self.nav.as_mut()) {
             let sides = &mut self.tables.sides;
             for (route, name) in backs {
                 let back = nav.find_back_control(route, &name, sides);
@@ -159,6 +170,7 @@ impl Navigation {
             disabled,
             node_type,
             search_control,
+            scopes_on_entry,
             button_role,
             facts,
         } = crate::bar::read(row, site, plan)?;
@@ -204,6 +216,7 @@ impl Navigation {
                 facts,
                 name,
                 search_control,
+                scopes_on_entry,
                 button_role,
                 bottom_toolbar: cfg!(any(test, target_os = "ios")) && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {
@@ -555,13 +568,17 @@ impl Navigation {
         let Some(props) = row.properties.carried() else {
             return (sticky, 0, None);
         };
+        let is =
+            |id: PropId, word| matches!(props.get(id as u16), Some(Value::Str(s)) if *s == word);
+        let stacked = u32::from(is(PropId::SearchBarPlacement, "stacked")) << 16;
         // The resolved field hints alone cannot distinguish inputmode="search"
         // from the implicit keyboard of an ordinary search input.
         let authored = |id: PropId| u32::from(matches!(props.get(id as u16), Some(Value::Str(_))));
-        let flags =
-            sticky | (authored(PropId::InputMode) << 3) | (authored(PropId::Autocorrect) << 4);
-        if !matches!(props.get(PropId::SearchResultsPlacement as u16), Some(Value::Str(s)) if *s == "detail")
-        {
+        let flags = sticky
+            | stacked
+            | (authored(PropId::InputMode) << 3)
+            | (authored(PropId::Autocorrect) << 4);
+        if !is(PropId::SearchResultsPlacement, "detail") {
             return (flags, 0, None);
         }
         let flags = flags | 4;

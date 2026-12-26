@@ -57,8 +57,14 @@ a retired actor's result with a source-named failure. Ordinary replies pass
 through unchanged. The engine decides whether the caller can still receive
 the answer. A provider operation belongs to the actor instance so that losing
 one caller does not strand others waiting on the same promise. The same
-ownership covers the actor's outstanding HTTP request. A reset cancels
-the task and retires its promise even if the network reply is in transit.
+ownership covers the actor's outstanding HTTP requests. A reset cancels
+their tasks and retires their promises even if a network reply is in transit.
+
+`exact test` runs the actor too, on the one thread of the session's
+TypeScript functions. A test step plays the network, so a held request leaves
+that thread free for other calls of the actor. `exact open` and `exact verify`
+refuse the declaration: they restore a session by replaying its journal, which
+does not record what the module kept.
 
 This slice uses request and reply only. The wider wire protocol below
 remains unmeasured. LLP 1209.001 D1 specifies the supported operations and
@@ -133,7 +139,7 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
    - Apply app rules to unmapped code. When a refusal falls inside a generated helper in the unmapped bundle prefix, report the helper name and bundle line. If a call supplies an unproved record, include its mapped source location when available.
    - For standalone TypeScript, skip parsed type annotations before checking runtime expressions. An array type such as `unknown[]` performs no lookup. A `number` annotation cannot prove a key is numeric at runtime.
    - Prove numeric indices, string code point results and finite choices of unrestricted names on the complete emitted module (LLP 1192.000). Shared builds, web, standalone entries, actors and build evaluation still require these proofs.
-   - Only for `node_modules` in parsed stateless bundles for iOS, Android and macOS, admit unresolved computed members, object literal data properties, ordinary `.constructor` reads, explicit `constructor: value` data properties, the private compiler probe, the two guest data slots and, with the `crypto.random` grant, direct `Math.random()` calls under the bytecode profile of LLP 1192.001 D2. App code, generated helpers, methods, accessors and class elements keep shared admission. Preserve receiver, key and value checks, including direct code generation, module loading and grant checks. Keep constructor assignments, updates, deletion and destructuring refused.
+   - Only for `node_modules` in parsed stateless bundles for iOS, Android, macOS and sessions without a host, admit unresolved computed members, object literal data properties, ordinary `.constructor` reads, explicit `constructor: value` data properties, the private compiler probe, the two guest data slots and, with the `crypto.random` grant, direct `Math.random()` calls under the bytecode profile of LLP 1192.001 D2. App code, generated helpers, methods, accessors and class elements keep shared admission. Preserve receiver, key and value checks, including direct code generation, module loading and grant checks. Keep constructor assignments, updates, deletion and destructuring refused.
    - Admit one static property read of a foreign host global as a false platform branch when it directly follows `&&`, or the `?` of a conditional, whose whole left operand or test is `typeof X` of the same name compared with `!==` or `!=` to `"undefined"`, with `===` or `==` to `"object"` or `"function"`, or with `<` to `"u"`, the bundler's short form. No native realm defines a foreign host global, so the comparison is false and the read never runs (`cargo test -p exact-js-ibex --test conformance_1209 seeded_no_native_realm_defines_a_foreign_host_global`). The comparison is the whole operand only at the start of the module or after `(`, `[`, `{`, `}`, `,`, `;`, `:`, `?`, `&&`, `=>`, `return`, an assignment, or the `)` that closes an `if`, `while` or `for` header. After any other token an operator can bind tighter and let the read run, as in `flag || typeof X !== "undefined" ? X.p : 0` and `!typeof X !== "undefined" && X.p`. Those reads, a call, a further member, a write, the members `constructor`, `eval`, `Function` and `require`, and every other read in the branch keep their rows in the table below. The guarded read may be the operand of `typeof`, as in `typeof X !== "undefined" && typeof X.p === "string"`.
    - For the table below, the body of a method, an accessor, a constructor and an arrow function is inside a function. A computed name, a `static` block and a field's own initializer are not: a class runs them where it stands or when it is built.
    - A spread reads its operand. Refuse a foreign global directly after `...` in both origins, including inside a function.

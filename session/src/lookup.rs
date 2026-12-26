@@ -20,7 +20,7 @@ pub(super) fn site(
     subject: &selection::Subject,
     lines: bool,
 ) -> Result<SiteResult, Diagnostic> {
-    let selected = subject.source(&r.cwd)?;
+    let selected = subject.source(r)?;
     let mut geometry = None;
     let (file, site, revision) = match r.host {
         Some(host) if crate::is_web(host) && (lines || r.target.is_some()) => {
@@ -69,8 +69,8 @@ pub(super) fn site(
     };
     let sources = match (selected, revision) {
         (Some(sources), _) => sources,
-        (_, Some(revision)) => selection::snapshot(&r.cwd, &file, &revision)?,
-        _ => crate::authored::Sources::read(&r.cwd).map_err(|error| {
+        (_, Some(revision)) => selection::snapshot(r, &file, &revision)?,
+        _ => selection::sources(r).map_err(|error| {
             if r.host.is_some_and(crate::is_ios) && site.contract_revision.is_some() {
                 failure(format!("{file} differs from the mounted publication. Repair the source and reopen the app. {error}"))
             } else {
@@ -163,7 +163,7 @@ fn mapped(
     let session = match session {
         Some(session) => session,
         None => {
-            own = contract::CompileSession::new();
+            own = contract::CompileSession::for_target(crate::target_of(r.host));
             &mut own
         }
     };
@@ -207,9 +207,10 @@ fn position(place: &str) -> Option<SourcePosition> {
 fn web_lookup(
     r: &Request,
     client: &Client,
+    host: &str,
     mut at: SourcePosition,
 ) -> Result<Option<Located>, Diagnostic> {
-    let revision = || crate::authored::Sources::read(&r.cwd).map_err(failure);
+    let revision = || selection::sources(r).map_err(failure);
     let local = (|| {
         let sources = revision()?;
         let col = at
@@ -220,7 +221,7 @@ fn web_lookup(
                     "give a position in the page's authored source",
                 )
             })?;
-        let mut session = contract::CompileSession::new();
+        let mut session = contract::CompileSession::for_target(crate::target_of(r.host));
         for (_, path, text) in sources.contracts() {
             if let Some(text) = text {
                 session.set_contract_overlay(path.to_owned(), text);
@@ -238,7 +239,7 @@ fn web_lookup(
         Ok((col, table, sources))
     })();
     let (col, table, sources) = local.or_else(|refused| {
-        on(client, "web", Record::Revisions)?;
+        on(client, host, Record::Revisions)?;
         Err(refused)
     })?;
     let declared = table.nodes_at(&at.file, at.line, col);
@@ -248,7 +249,7 @@ fn web_lookup(
         sites: sites.clone(),
         source_revision: sources.revision().into(),
     };
-    match on(client, "web", mounted)? {
+    match on(client, host, mounted)? {
         Hosted::Located(located) => Ok(located),
         Hosted::Mounted(nodes) => Ok(declared.first().map(|(_, at)| Located {
             file: at.path.clone(),
@@ -281,11 +282,11 @@ pub fn lookup(request: &Request) -> Outcome {
             ))
         };
         let located = match r.host {
-            Some("web") => web_lookup(r, client, at)?,
+            Some(host) if crate::is_web(host) => web_lookup(r, client, host, at)?,
             Some(host) => {
                 let source_revision = if crate::is_ios(host) && at.col.is_none() {
                     let local = (|| {
-                        let sources = crate::authored::Sources::read(&r.cwd).map_err(failure)?;
+                        let sources = selection::sources(r).map_err(failure)?;
                         // A line the local source lacks is still sent with its revision: the
                         // carrier refuses a stale source before it says nothing is there.
                         at.resolve_column(|file| sources.text(file));

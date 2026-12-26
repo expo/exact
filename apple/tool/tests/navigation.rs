@@ -58,6 +58,7 @@ fn navigation_modules_use_the_live_session_and_original_mount() {
         .arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
         .arg(apple.join("native-views/NativeProviders.swift"))
         .arg(apple.join("native-views/PresentationOwner.swift"))
+        .arg(apple.join("native-views/DialogPresenter.swift"))
         .arg(apple.join("tool/tests/navigation/Observers.swift"))
         .arg("-o")
         .arg(&probe)
@@ -886,10 +887,11 @@ fn pushed_list_opens_at_the_top_below_the_bar() -> Result<()> {
         ("pushed-inset", inset.as_str(), 6.),
     ] {
         check_scroll_clearance(name, source, "--pushed-list", |row| {
-            let card = &row["geometry"][1];
-            assert!(card["nativeCard"].is_number(), "{row}");
+            let readings = row["geometry"].as_array().unwrap();
+            let with = |key: &str| readings.iter().find(|r| !r[key].is_null()).unwrap();
+            let card = with("nativeCard");
             assert_eq!(card["listStart"].as_f64(), Some(start), "{row}");
-            let panel = &row["geometry"][2];
+            let panel = with("respectsMinimum");
             assert_eq!(panel["respectsMinimum"], start == 0., "{row}");
             if start != 0. {
                 assert_eq!(panel["card"].as_f64(), Some(0.), "{row}");

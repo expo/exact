@@ -90,6 +90,8 @@ pub(crate) struct Census {
     pub route_launch: bool,
     pub boots: BTreeMap<String, crate::tx_lazy::Boot>,
     pub defer_cover: bool,
+    /// A request takes its scripts from the published page (`request_document.rs`).
+    pub(crate) markup_only: bool,
     pub pattern_cover: bool,
     pub development: bool,
     pub(crate) session_selection: bool,
@@ -259,8 +261,8 @@ impl Census {
         self.keep_omitted_style_reader || self.has_omitted_styles()
     }
 
-    pub(crate) fn worker(&self) -> impl Fn() -> Self + Copy + Send + '_ {
-        let inputs = crate::route_documents::worker_inputs!(
+    pub(crate) fn inputs(&self) -> impl Fn() -> Self + Send + Sync + use<> {
+        crate::route_documents::worker_inputs!(
             self,
             agent_manifest,
             test_hooks,
@@ -283,6 +285,7 @@ impl Census {
             route_launch,
             development,
             session_selection,
+            prepare_requests,
             title,
             lang,
             app_id,
@@ -295,7 +298,11 @@ impl Census {
             pointer,
             edit_scheme,
             mixed,
-        );
+        )
+    }
+
+    pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + '_ {
+        let inputs = self.inputs();
         let sheet = &self.css_sheet;
         let shared_cache = self.activation_cache.as_ref();
         move || {
@@ -615,7 +622,11 @@ impl Census {
             false => recorded,
         };
         let planned = crate::regions::handler_count(plan);
-        if count == recorded && count == planned {
+        // A refused handler has its own message, and no record.
+        let refused = (self.refusals.keys())
+            .filter_map(|(site, ..)| site.strip_prefix("handler:"))
+            .collect::<BTreeSet<_>>();
+        if count == recorded && count <= planned && planned - count <= refused.len() {
             Ok(())
         } else {
             Err(format!(
@@ -672,13 +683,21 @@ impl Census {
             }
         }
     }
-    pub fn finish(&mut self, plan: &Plan, live: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
-        for (site, node) in plan.nodes.iter().enumerate() {
+    pub fn finish(
+        &mut self,
+        plan: &Plan,
+        live: bool,
+        documents: &[(String, String)],
+        map: &contract::SourceMap,
+        app: &std::path::Path,
+    ) -> Result<(), Box<exact_diag::Diagnostic>> {
+        let shown_arms = std::cell::LazyCell::new(|| crate::focus::shown_arms(plan));
+        for node in plan.nodes.iter() {
             if sites(&node).all(|key| self.emitted.contains_key(&key)) {
                 continue;
             }
-            // Nothing can show an arm that a constant condition excludes.
-            if !crate::focus::reachable(plan, site) || crate::focus::left_out(plan, site) {
+            let shown = node.arm.is_none_or(|arm| shown_arms[arm.0 as usize]);
+            if !shown || !crate::regions::included(plan, node.parent, node.arm) {
                 self.unshown(&node);
             } else if !live || self.mixed {
                 for id in node.bindings.iter() {
@@ -691,25 +710,47 @@ impl Census {
                 }
             }
         }
-        let failures: Vec<_> = self
-            .expected
-            .iter()
-            .filter(|key| {
-                self.emitted.get(*key).is_none_or(|c| {
-                    c.len() != 1 && !(self.mixed && c.iter().eq(["markup", "script"].iter()))
-                })
-            })
-            .cloned()
-            .collect();
+        let mut failures = self.failures();
+        if !failures.is_empty() && !plan.routes.is_empty() {
+            let views = crate::regions::route_views(plan, documents);
+            for node in plan.nodes.iter() {
+                if !(views.iter()).any(|view| crate::regions::included(view, node.parent, node.arm))
+                {
+                    self.unshown(&node);
+                }
+            }
+            failures = self.failures();
+        }
         if failures.is_empty() {
             return Ok(());
         }
-        Err(refusal(
+        let items = format!("Unaccounted plan items: {}", failures.join(", "));
+        let unseen = plan.nodes.iter().enumerate().find(|(_, node)| {
+            !plan.routes.is_empty()
+                && node.arm.is_some()
+                && sites(node).any(|key| !self.emitted.contains_key(&key))
+        });
+        let Some((site, _)) = unseen else {
+            let fix = "Emit or settle every named item, or refuse its unsupported feature before publication";
+            return Err(refusal(STATIC, items, fix).into());
+        };
+        let mut refused = refusal(
             STATIC,
-            format!("Unaccounted plan items: {}", failures.join(", ")),
-            "Emit or settle every named item, or refuse its unsupported feature before publication",
-        )
-        .into())
+            format!("{items}. The build cannot tell whether a route shows this view"),
+            "Remove the view, or compare `top(nav).name` with the name of a route in its condition",
+        );
+        refused.range = crate::provenance::range(map, site, app).ok();
+        Err(refused.into())
+    }
+
+    /// The items that no document or script accounts for.
+    fn failures(&self) -> Vec<String> {
+        let unsettled = |key: &&String| {
+            self.emitted.get(*key).is_none_or(|c| {
+                c.len() != 1 && !(self.mixed && c.iter().eq(["markup", "script"].iter()))
+            })
+        };
+        self.expected.iter().filter(unsettled).cloned().collect()
     }
 }
 

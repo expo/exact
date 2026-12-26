@@ -513,11 +513,10 @@ names: day, today, clock, time, Date, exactTime
 
 With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
 writing an entry. A display clock can be a minute behind at midnight. `time.utcOffset`
-is the offset now. For a stored or imported time, `utcOffsetAt(at, time.timeZone)` gives
-the reader’s offset at that instant in minutes east of UTC, so a time in July reads the
-same in December. It returns `none` for an unknown zone or invalid instant. Use the
-result in `formatTime(at, offset, "short")`, and in `formatDate(at, offset, "iso")` for
-a day key such as `"2026-03-14"`.
+is the offset now. For a stored or imported time, pass `time.timeZone` in its place, so a
+time in July reads the same in December: `formatTime(at, time.timeZone, "short")`,
+`formatDay(at, shown, time.timeZone, "day")`, and `formatDate(at, time.timeZone, "iso")` for
+a day key such as `"2026-03-14"`. An unknown zone or invalid instant prints `""`.
 
 ```contract
 component App
@@ -548,6 +547,8 @@ component App
   follows daylight saving and zone changes.
 - In tests, pin `epoch "2026-03-15T06:30:00Z"` and `time-zone "America/Los_Angeles"`.
   Advance an hour with `clock +3600000`.
+- Without a `strings/<locale>.json` table, dates, times and numbers are as in American English
+  on every device. `{}` in `strings/en.json` and `strings/en-GB.json` gives British devices theirs.
 
 More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 
@@ -733,8 +734,8 @@ More: docs/recipes/list-rows.md (search, filter, the long-press menu)
 names: every, after, timer, interval, setInterval, setTimeout, debounce
 
 `every(ms, action)` repeats, `after(ms, action)` fires once and `every(frame, action)`
-ticks each frame. The action takes no parameters. Use literal milliseconds except
-for a gated or keyed `after`. `mount` starts at launch, `when cond` runs while
+ticks each frame. The action takes no parameters. A computed `ms` is read when the
+task arms or its `key=` changes. `mount` starts at launch, `when cond` runs while
 `cond` holds and `key=x` restarts the task when `x` changes.
 
 ```contract
@@ -760,10 +761,11 @@ More: docs/recipes/timers.md, docs/recipes/timer-in-a-component.md
 ## mutation: send a write and observe its reply
 names: send, mutate, post, put, patch, request
 
-A reply calls the action in `then`. A failed request calls `on failed(e):` instead. Both
-rerun the reads in `refreshes`. `added` keeps its last reply (`none` at first) until the
-next one, so test `pending(added)` before you read it. A new send replaces the pending
-request. Use `queue` for one at a time or `parallel` for replies in arrival order (`then act` takes each: `act(reply)`).
+`then` calls an action, which can take the reply (`r: Reply`). A failed request calls
+`on failed(e):` instead. Both rerun the reads in `refreshes`. `added` keeps its last
+reply (`none` at first) until the next one, so test `pending(added)` before you read it.
+A new send replaces the pending request. `queue` sends one at a time. `parallel` gives
+each reply to `then`, in arrival order.
 
 ```contract
 type Reply = {
@@ -851,9 +853,10 @@ component App
 ```
 
 - For a status outside 200–299, a nonempty top-level string `reason` supplies both
-  `code` and `reason`. Add `refusal "error"` to try `error` second. An `api` sets a default
-  that a source can override or clear with `refusal none`. Without a matching string,
-  `code` is `"error"` and `reason` is `""`.
+  `code` and `reason`. Add `refusal "error"` to try `error` second, or a JSON Pointer such as
+  `refusal "/error/code"` for a nested member. An `api` sets a default that a source can
+  override or clear with `refusal none`. Without a matching string, `code` is `"error"` and
+  `reason` is `""`.
 - `live`, alone on a line, keeps a resource's answer up to date: Exact asks again about once a
   second, unseen unless the answer differs, and after each `send` over a declared source. Another
   `send` (a module's function, `app.ts`) asks only for what its mutation `refreshes`. A server that
@@ -1218,7 +1221,8 @@ A menu is HTML's: a `column popover="auto" role="menu"` of `button`s, opened by 
 `popovertarget` (on iOS a `UIMenu`; in a `header`, the bar item's pull-down). A long-press
 menu is the same column, named by `contextPopover` on what is pressed, with
 `contextmenu=` an action that notes which item it was. Each button closes it with
-`popovertarget="<menu id>" popovertargetaction="hide"`.
+`popovertarget="<menu id>" popovertargetaction="hide"`. A button that asks first has
+`commandfor="<dialog id>" command="show-modal"` instead: the menu closes and the dialog opens.
 
 ```contract
 component App
@@ -1260,7 +1264,8 @@ component App
   write it inside as `text "Your presets" id="mine"` and name it with `aria-labelledby="mine"`
   in place of `aria-label`: the native menus take that text as the title, not as a row.
 - A button that acts on a tap and shows a menu on a hold keeps its `press` and names the menu
-  in `contextPopover`, without `contextmenu`. iOS takes it in a `header` and in the page.
+  in `contextPopover`, without `contextmenu`. iOS takes it in a `header` and in the page, and
+  Android anywhere.
 - iOS puts the first row nearest the finger, so a menu opening upward from near the bottom
   of the screen shows its rows last first. `menuOrder="fixed"` on the trigger keeps them as
   written; `"priority"` always puts the first row nearest the finger.
@@ -1540,49 +1545,102 @@ system's commands and Markdown's Format, in document order. The button also stay
 the keyboard and assistive technology reach it.
 
 The menu offers the action while the field has one unbroken selection and no input method is
-composing. Choosing it runs `press` if the field still has the same text and selection.
-`selectionchange` gives the selected range in UTF-16 offsets.
+composing. Choosing it runs `press` if the field still has the same text and selection. The handler
+can take the selection as a `TextRange`. A press in the page gives the field's current selection,
+which can be empty.
 
-A prompt can stay open while the text or the app's own annotations change. Count both kinds of
-change, keep the counts with the prompt, and compare them before saving. Here a newer reading or an
-edit elsewhere wins over the prompt:
+A prompt can stay open while the text changes. `commitTextRange` with `replacement=none` answers
+`current` while the range still belongs to the same text, and `text-range` lists what ends one. The
+app's own annotations can change too, so count those. Here a newer reading or an edit wins over the
+prompt:
 
 ```contract
-type Prompt = { start: number, end: number, edits: number, readings: number }
 component App
   state word = "生と生"
-  state edits = 0
   state reading = ""
   state readings = 0
-  state start = 0
-  state end = 0
-  state prompt = Prompt(start=0, end=0, edits=0, readings=0)
-  state asking = false
-  action edit(value: string)
-    word = value
-    edits = edits + 1
-  action select(e: InputEvent)
-    start = e.selectionStart
-    end = e.selectionEnd
-  action ask
-    prompt = Prompt(start=start, end=end, edits=edits, readings=readings)
-    asking = true
-  action save(value: string)
-    if prompt.edits == edits && prompt.readings == readings
-      reading = `${prompt.start}–${prompt.end}: ${value}`
-      readings = readings + 1
-    asking = false
+  state asked: TextRange? = none
+  state seen = 0
+  state draft = ""
+  mutation check as shape RangeResult then save
+  action ask(range: TextRange)
+    asked = some(range)
+    seen = readings
+  action submit(value: string)
+    draft = value
+    match asked
+      some(range)
+        send check = commitTextRange(range=range, replacement=none)
+      none
+        draft = ""
+  action save
+    match check
+      some(answer)
+        if answer.status == "current" && seen == readings
+          reading = draft
+          readings = readings + 1
+      none
+        draft = ""
+    asked = none
   view
     column
-      input id="word" value=word input=edit selectionchange=select aria-label="Word"
+      input id="word" bind=word aria-label="Word"
       button "Edit Reading" aria-controls="word" -exact-menu="selection" press=ask
-      if asking
-        input submit=save aria-label="Reading"
-      text reading
+      match asked
+        some(range)
+          input submit=submit aria-label=`Reading of ${range.start}–${range.end}`
+        none
+          text reading
 ```
 
 Other hosts refuse the value with `lower-menu-placement`. A search field, a password field, a
 field with `multiple` and a field whose `type` is not a literal take no action. Put an ordinary button beside the field there.
+
+## text-range: replace the text that a late answer belongs to
+names: TextRange, commitTextRange, RangeResult, dictation, transcript, stale selection
+
+On iOS and macOS a `TextRange` is a selection that belongs to one text in one field. It has `start`
+and `end`, in UTF-16 offsets. Only the host makes one: `selectionchange=act` on a plain field, or
+the `press` of a `selection-menu` action, calls `action act(range: TextRange)`.
+
+`commitTextRange(range=saved, replacement=some(text))` replaces the range if it still belongs to the
+field's text, as one step of the system's Undo. The answer is a `RangeResult` with a `status` and
+the `range` of the inserted text. `replacement=none` changes nothing and only checks the range.
+
+```contract
+component App
+  state note = ""
+  state saved: TextRange? = none
+  state kept = ""
+  mutation result as shape RangeResult then finish
+  action remember(range: TextRange)
+    saved = some(range)
+  action insert(transcript: string)
+    kept = transcript
+    match saved
+      some(range)
+        send result = commitTextRange(range=range, replacement=some(transcript))
+      none
+        note = note + transcript
+  action finish
+    if result?.status == some("applied")
+      kept = ""
+  view
+    column
+      textarea id="note" bind=note selectionchange=remember aria-label="Note"
+      button "Insert" press=insert("Buy milk")
+      text kept
+```
+
+- `applied`: the text is in the field. `current`: a check found the range unchanged.
+- `stale`: the range has ended, and nothing changed. `composing`: an input method has marked text in
+  the field. `readonly`: the field refuses the edit. `invalid`: the offsets split a character.
+- A range ends with any edit, also one that puts the same text back, with a composition, Undo, a
+  write by the app that changes the text, and when the field is removed. Losing the focus, moving
+  the selection and changing other state leave it valid.
+- Two records with the same text look alike to the field. Give each record a field of its own, so
+  that the other record ends the range: `for card in [current] key=card.id`, with the field in it.
+- A password field gives no range. Other hosts refuse the type with `lower-text-range`.
 
 ## ::placeholder: a text field's placeholder colour
 names: placeholder, placeholder-color, -exact-placeholder-color, placeholderTextColor, ::before, ::after
@@ -1642,6 +1700,9 @@ component App
 - CSS's `backdrop-filter="blur(12px) saturate(1.8)"` blurs what is behind on the web, macOS
   and Linux; iOS draws a fixed light material for it, so a surface meant for iPhone says
   `backgroundMaterial`, which wins when both are written.
+- `filter="blur(8px)"` blurs what the element itself draws. For a photo, put it on the `image`:
+  the web, iOS and Android draw it there. Android takes `filter` nowhere else, and there it takes
+  one `blur()` of at most 64px.
 - A material's strength is the platform's: UIKit's blurs take no radius or intensity, so there
   is no "dark at 40%" ('s `intensity` holds a paused animation part way). To darken
   the blurred result, put the content in one child that fills the box and paints the colour,
@@ -1890,10 +1951,13 @@ component App
 build for iOS reads `sections.ios.contract` when it exists beside the named file, and
 `sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
 `linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
-`use` lines load, so another target needs no stub for a `local/` package it does not use. The
-named file must exist. Its components are the interface: the chosen file declares each one the
-line names with the same props, callbacks and slot, and may add a prop that has a default. Put
-shared types and functions in a file both `use`.
+`use` lines load, so another target needs no stub for a `local/` package it does not use. List a
+package that one platform's file uses in `packages` as usual: the other targets accept it and link
+nothing for it. The named file must exist. Both files declare each name of the line. A component keeps its props,
+callbacks and slot, and may add a prop that has a default. A style keeps its parameters, a `fn`
+its parameters and result, a type its fields and an enum its values; a style's rows, a `fn`'s
+body and the content of `data` can differ. Put the types and functions that both files need in a
+third file that both `use`.
 
 More: docs/contract-grammar.md (`use`, its paths and packages)
 
@@ -1935,11 +1999,13 @@ More: docs/contract-grammar.md (members files)
 ## camera: the live camera, and reading a QR code or barcode
 names: qr, qr code, qr-code, qrcode, barcode, barcodes, scan, scanner, webcam, take a picture, getUserMedia, media.camera
 
-Contract has no camera tag. A camera is a native module in the app.
+Contract has no camera tag. A camera is a view of a package.
 
 - For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
-- To read a QR code or barcode from the live picture, copy `modules/camera` from
+- To read a QR code or barcode from the live picture on iOS and the web, list
+  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`.
+- To read one on more hosts, copy `modules/camera` from
   `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
   libraries that the README there names.
 - To read codes from the bytes of a picture on iOS and macOS, run
@@ -2040,8 +2106,8 @@ scroller's end clear of the home indicator, as a hand-built screen is. `env()` i
 any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). On a native host
 under the default `viewport-fit="auto"` it is 0, so `env()` padding inside a route adds
 nothing; under the root's `viewport-fit="cover"` it is the device's insets, and a route's
-content goes under the bar unless its column pads `env(safe-area-inset-top)`. On the web it is
-the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
+content goes under the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
+`env()` leaves out the navigation bar. On the web it is the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
 
 `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) is the safe area where
 the box is (LLP 1123 D9): inside a route, a tab or a sheet its own, the status bar, the bars
@@ -2321,4 +2387,4 @@ component App:
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
 - Use it on a `text`, a `button`, a `link` or an element with a widget role.
-- VoiceOver on iOS and macOS offers the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Android, Linux and Windows refuse it.
+- VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Linux and Windows refuse it.

@@ -55,7 +55,10 @@ import UIKit
 
 enum SceneTable: UInt32 { case imagesource = 1, imagestyle = 2, textstyle = 3 }
 struct ExactSceneTextStyle { var weight: UInt32 }
-enum SceneFlag { static let imageLazy: UInt32 = 1 << 0 }
+enum SceneFlag {
+  static let imageLazy: UInt32 = 1 << 0
+  static let layoutRtl: UInt32 = 1 << 1
+}
 
 struct ExactSceneHeader {
   var session: UInt64 = 1
@@ -291,6 +294,8 @@ extension SessionView {
     return true
   }
 }
+
+@MainActor func tabShowsImage(_: SessionView, _ id: UInt32) -> Bool { id == 90 }
 
 // Mirror exact generated Links.swift hooks for `image_load = true`.
 @MainActor @inline(__always) func syncImageLoadSourceHook(
@@ -558,6 +563,13 @@ struct ImageLoadMain {
   static func main() {
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let snap = host.snapshot!
+
+    host.views[90] = SceneImageView()
+    snap.nodes[90] = ExactSceneNode(node: 90, generation: 1)
+    let url = URL(string: "https://example.org/profile")!
+    snap.setSource(90, kind: 0, source: url.absoluteString)
+    host.imageFace(90)
+    check(host.imageLoader.flights[url] == nil, "ordinary view requested a covered icon")
 
     // 1. Synchronous symbol load: must NOT fire synchronously inside imageFace (no re-entrancy),
     //    must fire once asynchronously AFTER reportImageSizes, and must NOT re-fire on repeat commit.
@@ -1315,6 +1327,10 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         "image_load_seeded_redrawn",
     );
 
+    let duplicate = image_host_src.replace(", !tabShowsImage(self, id)", "");
+    assert_ne!(duplicate, image_host_src);
+    let extra = compile(tmp.path(), &duplicate, &image_load_src, "duplicate");
+
     let sim = Simulator::fresh_named("image-load").expect("owned simulator");
 
     let run = |path: &Path| {
@@ -1335,6 +1351,12 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         stderr.contains("unknown system symbol exact.nonexistent.symbol.zzzz")
             && !stderr.contains("unknown system symbol ;"),
         "only nonempty missing symbols should be refused:\n{stderr}"
+    );
+
+    let result = run(&extra);
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("ordinary view requested a covered icon")
     );
 
     let res_no_hook = run(&bin_no_hook);

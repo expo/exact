@@ -104,7 +104,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | --- | --- | --- | --- | --- | --- | --- |
 | `disabled` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `aria-selected`, `aria-checked`, `aria-pressed` | Yes | As "selected" | Yes | Yes | On the matching role | Selected and checked on matching roles |
-| `aria-expanded` | Yes | No | On a button | Android 16 and later | Yes | On pressable controls |
+| `aria-expanded` | Yes | iOS 18 and later | On a button | Android 16 and later | Yes | On pressable controls |
 | `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
 | `aria-busy` | Yes | No | No | No | Yes | No |
 | `aria-current`, `aria-required`, `aria-disabled` | Yes | No | No | No | Refused | Refused |
@@ -114,7 +114,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | `aria-roledescription` | Yes | No | No | No | Refused | Refused |
 
 - Use `disabled`, not `aria-disabled`.
-- For a section that opens, change the button's text too, such as "Show options" and "Hide options". On iOS, `aria-expanded` alone says nothing.
+- For a section that opens, change the button's text too, such as "Show options" and "Hide options". Before iOS 18, `aria-expanded` alone says nothing.
 - On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
 
 See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.
@@ -190,7 +190,7 @@ The hosts move the screen reader themselves when a screen changes:
 - **Linux:** closing a dialog returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
 
-`tabindex` works on the web and macOS. On iOS it can also make a separator with a `keydown` handler adjustable. Linux and Windows refuse it.
+`tabindex` works on the web and macOS. On iOS it lets a `canvas` or a box with a `keydown` handler take the focus, and it can make a separator or a [spinbutton](#build-a-stepper) with one adjustable. Linux and Windows refuse it.
 
 `inert` turns off a part of the page:
 
@@ -250,12 +250,47 @@ component App:
       text (playing ? "Playing" : "Paused")
 ```
 
-With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS and in the actions menu (VO-Command-Space) on macOS. It presses the button and leaves VoiceOver on the sentence.
+With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS and in the actions menu (VO-Command-Space) on macOS. With TalkBack it is under Actions in the TalkBack menu. It presses the button and leaves the screen reader on the sentence.
 
 - The action has the button's name. It goes away while the button is disabled or not shown.
 - Each id is a literal `id` of a `button` with `press` in the same component. In a list, put both in the same row.
 - Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. Keep the button visible for everyone else.
-- Browsers are still adding support, so a web reader may have only the button. Android, Linux and Windows refuse the attribute, and `exact check` names the line to change.
+- Browsers are still adding support, so a web reader may have only the button. Linux and Windows refuse the attribute, and `exact check` names the line to change.
+
+### Build a stepper
+
+A count between two buttons is three stops for a screen reader. Give the count `role="spinbutton"` to make it a control of its own that has a name, a value and arrow keys:
+
+```contract
+component App:
+  state boxes = 2
+  action add:
+    boxes = min(9, boxes + 1)
+  action take:
+    boxes = max(0, boxes - 1)
+  action adjust(key: string):
+    if key == "ArrowUp":
+      boxes = min(9, boxes + 1)
+    elif key == "ArrowDown":
+      boxes = max(0, boxes - 1)
+  action reset:
+    boxes = 2
+  view:
+    row gap=12 padding=16 align-items="center":
+      button "−" id="take" press=take disabled=(boxes == 0) aria-label="Remove a box"
+      column role="spinbutton" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=boxes aria-valuemin=0 aria-valuemax=9 aria-valuetext=(boxes == 1 ? "1 box" : `${boxes} boxes`) aria-actions="take add reset" testId="boxes":
+        text `${boxes}`
+      button "+" id="add" press=add disabled=(boxes == 9) aria-label="Add a box"
+      button "Reset" id="reset" press=reset
+```
+
+This app passes `exact check` on the web, iOS, macOS and Android.
+
+- VoiceOver reads "Boxes, 2 boxes". Swiping up or down on iOS, and increasing or decreasing the value on macOS, sends `ArrowUp` or `ArrowDown` to the `keydown` action. A keyboard sends the same keys once the count has focus.
+- iOS and macOS need both `tabindex` and `keydown` on the element and refuse a spinbutton that has a `press`. Without `aria-valuetext`, they read `aria-valuenow`.
+- Android sends no `keydown`, and the check warns you about it. TalkBack cannot swipe to change the value there. The buttons in `aria-actions` give it "Remove a box" and "Add a box" on the count itself. It reads the text inside the count, not `aria-valuetext`.
+- VoiceOver does not enter a spinbutton. Put its buttons beside it, not inside.
+- For a slider, use `input type="range"`. iOS and macOS refuse `role="slider"` on an element of your own.
 
 ## Adapt to the reader's settings
 

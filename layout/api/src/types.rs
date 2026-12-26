@@ -535,6 +535,11 @@ impl SubtreeHints {
     /// `NodeInfo::is_plain_item`.
     pub(crate) const NODE_PLAIN_ITEM: u8 = 1 << 5;
 
+    /// A flex container. The height offered to it is no size of its own and reaches no box below:
+    /// its items are offered its own height, or none. It reads the offer only as `MinContent`,
+    /// or as the height to measure against (`ConstraintSpace::block_measurement_target`).
+    pub(crate) const NODE_NO_OWN_BLOCK_OFFER: u8 = 1 << 6;
+
     /// Conservative default-deny summary for trees or synthetic nodes that do not track hints.
     pub const UNPROVEN: Self = Self {
         unproven_natural_height: 1,
@@ -556,6 +561,11 @@ impl SubtreeHints {
     #[inline(always)]
     pub const fn node_fixed_px_inline(&self) -> bool {
         (self.node_flags & Self::NODE_FIXED_PX_INLINE) != 0
+    }
+
+    #[inline(always)]
+    pub(crate) const fn node_no_own_block_offer(&self) -> bool {
+        (self.node_flags & Self::NODE_NO_OWN_BLOCK_OFFER) != 0
     }
 
     #[inline(always)]

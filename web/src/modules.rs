@@ -38,6 +38,7 @@ const BETA: &[(&str, &[Adapter])] = &[
     package!("auth-session"),
     package!("background"),
     package!("clipboard"),
+    package!("contacts"),
     package!("device"),
     package!("keyboard"),
     package!("local-auth"),
@@ -198,11 +199,15 @@ impl Modules {
         }
         for row in &plan.views {
             let tag = plan.str(row.tag);
-            let ext = plan.str(row.extension);
+            let ext = page_name(plan.str(row.extension), plan.str(row.package));
             views.insert(tag.into(), (ext.into(), tag.into()));
         }
 
-        let packages = plan.package_extensions();
+        let packages: BTreeMap<_, _> = plan
+            .package_extensions()
+            .into_iter()
+            .map(|(ext, pkg)| (page_name(ext, pkg), pkg))
+            .collect();
         let local = packages.keys().any(|id| id.starts_with("local/"));
 
         // Standard streams share the typed resource path. Keeping them off the
@@ -448,7 +453,7 @@ impl Modules {
         }
         runtime = select_template(&runtime, "files", files);
         // The packages of this app whose calls wait for a person.
-        let waits: Vec<_> = ["location", "passkeys"]
+        let waits: Vec<_> = ["contacts", "location", "passkeys"]
             .into_iter()
             .filter(|name| {
                 let standard = format!("exact-pkg/{name}/");
@@ -578,6 +583,7 @@ impl Modules {
             let package = plan.str(row.package);
             package.starts_with("local/")
                 || package == exact_module_schema::local::browser::PACKAGE_ID
+                || package == exact_module_schema::local::contacts::PACKAGE_ID
                 || package == exact_module_schema::local::location::PACKAGE_ID
                 || package == exact_module_schema::local::passkeys::PACKAGE_ID
                 || row.live && STREAMS.contains(&package)
@@ -830,8 +836,14 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
             format!("{}:()=>import({})", quote(ext), import(path))
         }
     }));
+    let mut configs = m.configs.clone();
+    for name in crate::assets::map_images(plan) {
+        let (extension, _) = &m.views["exact-map"];
+        let urls = &mut configs.entry(extension.clone()).or_default()["images"];
+        urls[&name] = crate::assets::url_for(plan, &name).as_ref().into();
+    }
     let configs = crate::sanitize::escape_inline_script(
-        &serde_json::to_string(&m.configs).unwrap_or_else(|_| "{}".into()),
+        &serde_json::to_string(&configs).unwrap_or_else(|_| "{}".into()),
     );
     let views = crate::sanitize::escape_inline_script(
         &serde_json::to_string(&m.views).unwrap_or_else(|_| "{}".into()),
@@ -923,6 +935,16 @@ pub(crate) fn digest<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -
         hash.update(Sha256::digest(bytes));
     }
     format!("{:x}", hash.finalize())[..12].to_owned()
+}
+
+/// The page tells a local provider by its `local/` prefix. The extension of a standard view is the
+/// digest of its schema, so its package names it.
+fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
+    if package.starts_with("local/") && !extension.starts_with("local/") {
+        package
+    } else {
+        extension
+    }
 }
 
 /// Whether a module file names what `script-src 'self'` refuses, or a worker where the policy

@@ -5,6 +5,7 @@ private let macLaunchAppearance: NSAppearance? = nil
 private let readsWindowContent = false
 private let readsScreen = false
 private let readsNativeChain = false
+private let readsFullscreen = false
 private let readsScreenReader = true
 @MainActor private var readers: [Bool] = []
 
@@ -24,7 +25,8 @@ struct ExactWindowFrames {
   _ raw: UnsafeMutableRawPointer, _ width: Float, _ height: Float, _ font: Float,
   _ insets: ExactSafeAreaInsets, _ hasContent: Bool, _ content: ExactSafeAreaInsets,
   _ hasScreen: Bool, _ screen: ExactSafeAreaInsets, _ frames: UnsafePointer<ExactWindowFrames>?,
-  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool
+  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool,
+  _ fullscreen: Bool
 ) -> Int32 {
   let view = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()
   if hasScheme { view.schemes.append(dark) }

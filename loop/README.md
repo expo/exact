@@ -442,7 +442,9 @@ underline passes; intentional marker examples are quoted or indented, including
 test fixtures. There is no path exemption.
 
 The source cap is 1,500 lines. Source extensions and executable script shebangs
-are recognized. The privacy built-ins detect token-initial, case-sensitive
+are recognized. `queue check --admission` leaves this cap and the line counts of
+`pieces.toml` to the checks of `main`; it still refuses a raised ceiling without a
+`Ceiling-Reason:`. The privacy built-ins detect token-initial, case-sensitive
 filesystem home paths, email outside URL authorities and reserved example
 domains, issue references and dated personal or decision attributions.
 Internal hosts are built in: names ending in `.internal`, `.corp`, `.lan`,
@@ -477,6 +479,10 @@ snapshot. The list is empty. Ownership coverage is checked for every file when
 `owners.toml` is present.
 
 ## Queue
+
+Changes reach `main` as pull requests ([landing rules](../AGENTS.md#how-a-change-lands)).
+`queue check` still previews ownership, message and privacy findings. `queue submit`
+moves only the local `main` of its checkout.
 
 `queue::submit(&SubmitOptions) -> QueueVerdict` takes a branch, an owner and a
 squash message; the wrapper infers the owner from `lane/<owner>`. A 22-minute lease in

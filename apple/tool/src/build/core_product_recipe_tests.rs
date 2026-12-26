@@ -223,6 +223,7 @@ fn intersection_hooks_connect_to_the_displayed_revision_and_clip() {
     let host = include_str!("../../../swift/Applier.swift");
     let reports = include_str!("../../../swift/Reports.swift");
     let link = include_str!("swift_link.rs");
+    let product = include_str!("swift_link/product.rs");
     let broken: Vec<_> = [
         (take, "pendingIntersections(self, revision)"),
         (take, "intersections.apply(self, accepted)"),
@@ -231,7 +232,7 @@ fn intersection_hooks_connect_to_the_displayed_revision_and_clip() {
         (host, "closeIntersections(self)"),
         (reports, "moveIntersections(self, id)"),
         (link, "-DEXACT_GEOMETRY_OBSERVERS"),
-        (link, r#"=> ["GeometryObservers"]"#),
+        (product, r#"=> ["GeometryObservers"]"#),
     ]
     .into_iter()
     .filter_map(|(source, call)| (source.matches(call).count() != 1).then_some(call))
@@ -323,12 +324,24 @@ fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
 #[test]
 fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
     let dir = tempfile::tempdir().unwrap();
-    for description in ["", r#"aria-valuetext="Half""#, "-exact-neutral-value=50"] {
+    let slider =
+        |description| format!(r#"input type="range" value=50 aria-label="Volume" {description}"#);
+    let group = r#"box role="group" tabindex=0 keydown=adjust aria-label="N" aria-valuenow=n"#;
+    for (body, text, neutral) in [
+        (slider(""), false, false),
+        (slider(r#"aria-valuetext="Half""#), true, false),
+        (slider("-exact-neutral-value=50"), false, true),
+        (group.to_owned(), false, false),
+        (group.replace("group", "spinbutton"), true, false),
+    ] {
         let app = contract::compile(&format!(
             r#"component App:
+  state n = 1
+  action adjust(key: string):
+    n = key == "ArrowUp" ? n + 1 : n - 1
   view:
     column:
-      input type="range" value=50 aria-label="Volume" {description}
+      {body}
       box aria-valuetext="Other"
 "#
         ))
@@ -351,17 +364,16 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
             own.config.slider_neutral = hooks.slider_neutral;
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+            // Only a slider has Swift code that asks. An own spinbutton needs the engine's part.
+            let asks = reload || body.starts_with("input");
             for (name, cfg, written) in [
-                ("Text", "exact_slider_text", "aria-valuetext"),
-                ("Neutral", "exact_slider_neutral", "-exact-neutral-value"),
+                ("Text", "exact_slider_text", text),
+                ("Neutral", "exact_slider_neutral", neutral),
             ] {
-                let expected = reload || description.starts_with(written);
-                assert!(swift.contains(&format!("linksSlider{name}() -> Bool {{ {expected} }}")));
-                assert_eq!(
-                    args.iter().any(|a| a.contains(cfg)),
-                    expected,
-                    "{description}"
-                );
+                let expected = reload || written;
+                let hook = format!("linksSlider{name}() -> Bool {{ {expected} }}");
+                assert_eq!(swift.contains(&hook), asks, "{body}");
+                assert_eq!(args.iter().any(|a| a.contains(cfg)), expected, "{body}");
             }
         }
     }
@@ -513,20 +525,24 @@ fn a_line_gap_links_only_for_an_app_with_its_own_fonts_or_reload() {
 }
 
 #[test]
-fn only_computed_after_selects_the_delay_reader() {
+fn only_a_computed_delay_selects_the_delay_reader() {
     for simulator in [false, true] {
         assert!(archive_recipes(simulator)
             .iter()
             .all(|args| args.iter().any(|s| s.contains("exact_literal_timers"))));
     }
-    for (delay, computed) in [("250", false), ("ms", true)] {
+    for (timer, computed) in [
+        ("after(250, stop)", false),
+        ("after(ms, stop)", true),
+        ("every(ms, stop)", true),
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state ms = 250
   action stop:
     ms = 0
   task retry when ms > 0:
-    after({delay}, stop)
+    {timer}
   view:
     text "Retry"
 "#
@@ -887,7 +903,7 @@ fn launch_requests_with_routed_false_omits_route_resolution() {
 }
 
 #[test]
-fn only_a_fixed_release_without_markdown_omits_the_parser() {
+fn a_fixed_release_omits_the_markdown_and_the_section_rows_it_lacks() {
     let omits = |change: &dyn Fn(&mut CoreArchivePlan)| {
         let selected = Selected::of(&BuildAction::LinkOwn(Own::Core));
         let mut plan = selected.ios_plan(
@@ -896,16 +912,44 @@ fn only_a_fixed_release_without_markdown_omits_the_parser() {
             false,
         );
         change(&mut plan);
-        core_archive_recipe("rust-core", &plan, Some("links.rs"))
-            .unwrap()
-            .iter()
-            .any(|arg| arg.contains("exact_no_markdown"))
+        let args = core_archive_recipe("rust-core", &plan, Some("links.rs")).unwrap();
+        ["exact_no_markdown", "exact_no_section_rows"]
+            .map(|flag| args.iter().any(|arg| arg.contains(flag)))
     };
-    assert!(omits(&|_| {}));
-    assert!(!omits(&|plan| plan.markdown_runs = true));
-    assert!(!omits(&|plan| plan.delivery_check = true));
-    assert!(!omits(&|plan| plan.development = true));
-    assert!(!omits(&|plan| plan.appkit_host = true));
+    assert_eq!(omits(&|_| {}), [true, true]);
+    assert_eq!(omits(&|plan| plan.markdown_runs = true), [false, true]);
+    assert_eq!(omits(&|plan| plan.section_rows = true), [true, false]);
+    assert_eq!(omits(&|plan| plan.delivery_check = true), [false, false]);
+    assert_eq!(omits(&|plan| plan.development = true), [false, false]);
+    assert_eq!(omits(&|plan| plan.appkit_host = true), [false, false]);
+}
+
+#[test]
+fn only_a_windowed_list_with_rows_in_its_sections_links_their_window() {
+    let rows = "\n          for n in range(90) key=n:\n            text n";
+    for (attrs, card, links) in [
+        ("listStyle=\"grouped\" virtualized=true", rows, true),
+        ("listStyle=\"grouped\"", rows, false),
+        ("virtualized=true", rows, false),
+        (
+            "listStyle=\"grouped\" virtualized=true",
+            "\n          text \"One\"",
+            false,
+        ),
+        (
+            "listStyle=\"grouped\" virtualized=true",
+            "\n          if g > 0:\n            text \"One\"",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    list height=460 {attrs}:\n      for g in range(3) key=g:\n        section:{card}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let omits = native_archive_args(&plan, true);
+        let omits = omits.iter().any(|a| a.contains("exact_no_section_rows"));
+        assert_eq!(omits, !links, "{attrs}{card}");
+    }
 }
 
 #[test]
@@ -1190,5 +1234,23 @@ fn only_a_text_with_a_popover_links_its_layout() {
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         let has = args.iter().any(|a| a.contains("exact_text_popover"));
         assert_eq!(has, linked, "{source}");
+    }
+}
+
+#[test]
+fn only_a_button_that_stacks_two_texts_selects_the_layout_of_a_subtitle() {
+    for (direction, stacks) in [("row", false), ("column", true)] {
+        let app = contract::compile(&format!(
+            "component App:\n  view:\n    button flex-direction=\"{direction}\":\n      text \"Good\"\n      text \"10 minutes\"\n"
+        ))
+        .unwrap();
+        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
+        own.config.button_subtitles = exact_core_plan::button_subtitles(&app);
+        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_button_subtitles")),
+            stacks
+        );
     }
 }

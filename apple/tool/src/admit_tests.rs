@@ -956,6 +956,46 @@ component App:
 }
 
 #[test]
+fn an_own_spinbutton_needs_the_focus_and_the_arrow_keys() {
+    let spinbutton = r#"role="spinbutton""#;
+    let choice = r#"role=(on ? "spinbutton" : "group")"#;
+    for (role, attributes, admitted) in [
+        (spinbutton, "tabindex=0 keydown=adjust", true),
+        (choice, "tabindex=0 keydown=adjust", true),
+        (spinbutton, "keydown=adjust", false),
+        (choice, "tabindex=0", false),
+        (spinbutton, "tabindex=0 keydown=adjust press=reset", false),
+    ] {
+        let (dir, plan) = compile_ios_plan(&format!(
+            r#"component App:
+  state on = true
+  state quantity = 1
+  action adjust(key: string):
+    quantity = key == "ArrowUp" ? quantity + 1 : quantity - 1
+  action reset:
+    on = !on
+  view:
+    column {role} {attributes} aria-label="Boxes" aria-valuenow=quantity:
+      text `${{quantity}}`
+"#
+        ));
+        let refused = admit_ios_plan(&plan, dir.path(), false)
+            .err()
+            .unwrap_or_default();
+        assert_eq!(
+            refused.is_empty(),
+            admitted,
+            "{role} {attributes}: {refused:?}"
+        );
+        for refusal in refused {
+            let key = refusal.key.as_deref();
+            assert_eq!(key, Some("host.ios.unpresented-role.spinbutton"));
+            assert_eq!(refusal.guidance.as_deref(), Some(SPINBUTTON_REPAIR));
+        }
+    }
+}
+
+#[test]
 fn range_requires_the_native_slider_and_its_own_role() {
     let (dir, plan) = compile_ios_plan(
         r#"component App:
@@ -1109,6 +1149,28 @@ component App:
         if let Err(errors) = result {
             assert!(errors.iter().any(|e| e.key.as_deref() == Some("start_url")));
         }
+    }
+}
+
+#[test]
+fn a_development_launch_opens_the_start_url_of_an_app_with_routes() {
+    let app = tempfile::tempdir().unwrap();
+    let routes = "routes nav\n  home \"/\"\n  log \"/log\"\n";
+    for (routes, start, url) in [
+        (routes, "/log", "/log"),
+        (routes, "/", "exact3:///"),
+        ("", "/log", "exact3:///"),
+    ] {
+        let source = format!("{routes}component App\n  view\n    text \"Trips\"\n");
+        let plan = contract::compile(&source).unwrap();
+        fs::write(app.path().join("hello.plan"), plan.encode()).unwrap();
+        let manifest =
+            serde_json::json!({"app":{"id":"org.example.log","name":"Log"}, "start_url":start});
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        assert_eq!(
+            crate::interactive::first_url(app.path(), app.path()).unwrap(),
+            url
+        );
     }
 }
 

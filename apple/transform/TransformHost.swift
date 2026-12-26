@@ -64,7 +64,7 @@ final class TransformHost {
       dx += CGFloat(row.tx_pct) * 0.01 * bounds.width
       dy += CGFloat(row.ty_pct) * 0.01 * bounds.height
     }
-    if row.continuous != 0 || row.touch_action != 0 || row.transitions != 0 {
+    if row.touch_action != 0 || row.transitions != 0 {
       let policy = policies[id] ?? PresentationPolicy(row)
       policies[id] = policy
       policy.sync(row, in: session)
@@ -116,9 +116,14 @@ final class TransformHost {
         setTransform(matrix, to: p.node, on: session)
       }
       for r in revision.removals where r.table == SceneTable.transform.rawValue {
-        retire(UInt32(truncatingIfNeeded: r.key), on: session)
+        let id = UInt32(truncatingIfNeeded: r.key)
+        retire(id, on: session)
+        session.shapeCorners(id)
       }
-      for row in revision.transforms { applyRow(row, on: session) }
+      for row in revision.transforms {
+        applyRow(row, on: session)
+        session.shapeCorners(row.node)
+      }
     }
   }
 
@@ -173,6 +178,11 @@ extension SessionView {
       TransformHost.ensure(on: self).applyDelta(revision, on: self)
     }
     TransformHost.attached(to: self)?.finish(in: self)
+  }
+
+  func cornerCurve(_ id: UInt32) -> CALayerCornerCurve {
+    let row: ExactSceneTransform? = snapshot?.row(id, .transform)
+    return (row?.continuous ?? 0) != 0 ? .continuous : .circular
   }
 
   func syncTransform(_ id: UInt32) {
@@ -262,7 +272,6 @@ private final class PresentationPolicy {
   private func clearAnimations() {
     background?.cancel()
     background = nil
-    for layer in layers where row.continuous != 0 { layer.cornerCurve = .circular }
     for key in keys {
       for layer in layers { layer.removeAnimation(forKey: "exact." + key) }
       for shadow in shadows { shadow.removeAnimation(forKey: "exact." + key) }
@@ -278,7 +287,7 @@ private final class PresentationPolicy {
     let generation = next.touch_action & 4 != 0 ? host.snapshot?.node(next.node)?.generation : nil
     if target !== view || row.touch_action != next.touch_action || generation != panGeneration {
       clear()
-    } else if row.continuous != next.continuous || row.transitions != next.transitions {
+    } else if row.transitions != next.transitions {
       // A pan handler can turn easing off during the drag without losing its contact.
       clearAnimations()
     }
@@ -314,7 +323,7 @@ private final class PresentationPolicy {
     if !transformsOnly, let background, let target = layers.last {
       background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled)
     }
-    if row.transitions == 64 && row.continuous == 0 { return }
+    if row.transitions == 64 { return }
     // Outer shadows are siblings of the face and play copies of its tracks. A new one joins them.
     let face = faceLayer(layers)
     let outer = outerShadowLayers(host, row.node)
@@ -327,7 +336,6 @@ private final class PresentationPolicy {
     }
     shadows = outer
     for layer in layers {
-      if row.continuous != 0 { layer.cornerCurve = .continuous }
       guard row.transitions != 0 else { continue }
       let id = ObjectIdentifier(layer)
       if inheritsPose(host, layer, layers) {

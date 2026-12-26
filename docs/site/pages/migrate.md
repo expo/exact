@@ -104,7 +104,7 @@ Then check the app for each platform you ship. A check without a host can pass e
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 19 `@exact/*` packages: `auth-session`, `background`, `barcode-scanner`, `clipboard`, `device`, `in-app-browser`, `keyboard`, `local-auth`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `photos`, `sign-in`, `translation` and `webview`.
+Exact 3 has 21 `@exact/*` packages: `auth-session`, `background`, `barcode-scanner`, `clipboard`, `contacts`, `device`, `in-app-browser`, `keyboard`, `local-auth`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `photos`, `shader`, `sign-in`, `translation` and `webview`.
 
 Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone iOS, macOS and Android apps without collections support `scheduleLocal`. Adding a grant cannot enable a missing operation.
 
@@ -143,7 +143,7 @@ exact close
 
 The test clock stays fixed across writes. If each save sends one mutation and the next press needs a distinct timestamp, put `clock +1` after each save. Use `clock data` for replies alone and `clock settle` to run a pending one-millisecond timer.
 
-For a shared safe-area guide, place the guide above the route loop so both screens can measure it. If the guide belongs to the first route and the test fixes the viewport, check its edge before navigating, for example `expect layout "guide" right == 390`. Then use `expect layout "next" right <= 390`. The runner refuses taps on controls behind the active route.
+To compare the next screen with a safe-area guide on the first one, write `remember layout "guide" as safe` before navigating. Then use `expect layout "next" right <= layout safe right`. The guide itself cannot be measured once the next route covers it. The runner refuses taps on controls behind the active route.
 
 ## Migrate an SVG chart to iOS
 

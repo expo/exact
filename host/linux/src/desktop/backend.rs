@@ -56,10 +56,14 @@ pub(super) trait Backend {
     fn statuses(&self) -> &[crate::host::status::Status] {
         &[]
     }
-    /// The app asked to show or hide its window.
     #[cfg(feature = "tray")]
-    fn take_window(&mut self) -> Option<bool> {
+    fn take_ask(&mut self) -> Option<tray::Ask> {
         None
+    }
+    /// What actions asked of the page in an `iframe`, by its node.
+    #[cfg(feature = "reader")]
+    fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
+        Vec::new()
     }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
@@ -103,6 +107,10 @@ pub(super) trait Backend {
     fn settle(&mut self) -> Result<(), String>;
     #[cfg(feature = "commands")]
     fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String>;
+    #[cfg(feature = "commands")]
+    fn revoke_files(&self) {}
+    #[cfg(feature = "script-http")]
+    fn picked(&self, _: &str, _: &std::sync::Arc<std::fs::File>, _: std::ops::Range<u64>) {}
     #[cfg(feature = "origin")]
     fn take_change(&mut self, _: Target, _: u64) -> Option<String> {
         None
@@ -173,8 +181,20 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         self.statuses()
     }
     #[cfg(feature = "tray")]
-    fn take_window(&mut self) -> Option<bool> {
-        self.take_window()
+    fn take_ask(&mut self) -> Option<tray::Ask> {
+        if self.take_close() {
+            return Some(tray::Ask::Close);
+        }
+        let shows = self.take_window()?;
+        Some(if shows {
+            tray::Ask::Show
+        } else {
+            tray::Ask::Hide
+        })
+    }
+    #[cfg(feature = "reader")]
+    fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
+        self.take_asks()
     }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
@@ -239,6 +259,19 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         }
         Ok(delivered)
     }
+    #[cfg(feature = "script-http")]
+    fn picked(
+        &self,
+        name: &str,
+        copy: &std::sync::Arc<std::fs::File>,
+        bytes: std::ops::Range<u64>,
+    ) {
+        self.calls.picked(name, copy, bytes);
+    }
+    #[cfg(feature = "script-http")]
+    fn revoke_files(&self) {
+        self.calls.revoke_files();
+    }
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
             #[cfg(feature = "activities")]
@@ -248,9 +281,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 }
                 self.settle()
             }
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             Action::Measured(value) => self.size_document(*value),
-            #[cfg(feature = "guest-trial")]
+            #[cfg(feature = "reader")]
             Action::Message(value) => {
                 value.apply(&mut self.engine)?;
                 self.settle()
