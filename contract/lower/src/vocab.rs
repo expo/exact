@@ -273,7 +273,8 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
-    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web only."),
+    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web, iOS and macOS."),
+    ("option", "One choice of a `select`: `option \"Team\" value=\"team\"`. On the web, iOS and macOS it can hold two `text`s, its title and the line under it in the menu, and then needs a `value`."),
     ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),
     (
         "iframe",
@@ -354,7 +355,7 @@ pub fn child(parent: &str, tag: &str) -> bool {
         return crate::svg::holds(parent, tag);
     }
     !crate::svg::is_element(tag)
-        && crate::controls::check_nesting(tag, Some(parent), Span::default()).is_ok()
+        && crate::options::check_nesting(tag, Some(parent), Span::default()).is_ok()
         && (tag != "legend" || parent == "fieldset")
         && (tag != "summary" || parent == "details")
         && crate::tables::check(tag, Some(parent), false, &[], &[], Default::default()).is_ok()

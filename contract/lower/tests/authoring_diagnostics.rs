@@ -251,6 +251,29 @@ fn an_option_group_stands_in_a_select_with_a_label_and_options() {
 }
 
 #[test]
+fn an_option_holds_one_text_or_a_title_and_a_line() {
+    let app = |option: &str, value: &str| {
+        let source = format!(
+            "component App:\n  view:\n    select aria-label=\"Type\":\n      option{value}:\n        {}\n",
+            option.replace('|', "\n        ")
+        );
+        compile_err(&source)
+    };
+    let value = " value=\"a\"";
+    let two = r#"text "Listening"|text "Audio on front""#;
+    for (option, value, id) in [
+        (two, "", "lower-option-value"),
+        (&format!("{two}|text \"More\"") as &str, value, "lower-option-text"),
+        (&format!("{two}|image \"a.png\"") as &str, value, "lower-option-text"),
+        (r#"text "Listening"|text "Audio on front" color="red""#, value, "lower-option-text"),
+        (r#"text "Audio on front""#, " \"Listening\" value=\"a\"", "lower-option-text"),
+    ] {
+        let (found, message) = app(option, value);
+        assert_eq!(found, id, "{option}: {message}");
+    }
+}
+
+#[test]
 fn the_lint_beside_another_error_knows_the_label_of_a_group() {
     let lint = |view: &str| -> Vec<_> {
         let source = format!("component App:\n  view:\n    {view}\n");

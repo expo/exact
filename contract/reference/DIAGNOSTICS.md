@@ -8082,6 +8082,37 @@ an `optgroup` holds `option`s, not `…`
 an `optgroup` holds no other `optgroup`: put both directly in the `select`
 ```
 
+### `lower-option-text`
+
+```contract
+component A:
+  view:
+    select aria-label="Type":
+      option value="listening":
+        text "Listening"
+        text "Audio on front"
+        text "Transcript on back"
+```
+
+```text
+4:7 [lower-option-text] an `option` holds a string, one `text`, or two: its title and the line under it. The menu draws both, so they take no attributes
+```
+
+### `lower-option-value`
+
+```contract
+component A:
+  view:
+    select aria-label="Type":
+      option:
+        text "Listening"
+        text "Audio on front"
+```
+
+```text
+4:7 [lower-option-value] an `option` with two `text`s needs a `value`: without one HTML takes both texts as its value
+```
+
 ### `lower-pages-input`
 
 ```text
