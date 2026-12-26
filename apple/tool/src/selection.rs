@@ -437,7 +437,7 @@ pub fn appearance(plan: &Plan) -> bool {
                     StyleId::OutlineStyle | StyleId::PositionArea | StyleId::ScrollBehavior
                 ))
                 || field.starts_with("border_")
-                || ["overflow_x", "overflow_y"].contains(&field)
+                || ["order", "overflow_x", "overflow_y"].contains(&field)
         })
 }
 

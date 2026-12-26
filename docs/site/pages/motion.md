@@ -39,7 +39,7 @@ component Card:
 | `color`, `box-shadow` | Yes | Refused | Refused | Not yet | Refused |
 | `steps()` or `linear()` easing | Yes | Refused | Refused | Not yet | Refused |
 
-- `scale` takes one factor for both axes, or one for each: `scale="1 0.5"` halves the height. A template computes them, as in ``scale=`${progress} 1` ``. The web, iOS and macOS take two factors. Use one number for Android, on a box with a `gesture` and in an `:active` block.
+- `scale` takes one factor for both axes, or one for each: `scale="1 0.5"` halves the height. A template computes them, as in ``scale=`${progress} 1` ``. Use one number on a box with a `gesture` and in an `:active` block. A factor of zero hides the box, and it takes no press.
 - macOS animates `scale` only when the box keeps its size, and hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
 - macOS turns a box about its center. `exact check macos` refuses a list that names `rotate` with `scale` or `translate`, or gives `rotate` a spring (`value.style.transition`). Put the other motion on a box around the one that turns. A box that changes size through `-exact-layout-transition` during its turn can leave its center until both end.
 - Android plays `opacity`, `rotate`, `scale` and `translate` transitions. A property such as `color` or an easing such as `steps()` prevents the whole list from playing. A box with a `gesture`, or a photo moved by `transformDragFor`, moves on the gesture's spring instead.
@@ -217,9 +217,26 @@ On the web, use a finite `-exact-exit-animation` inside a nested `if`, on a keye
 
 If a parent and child leave together, the browser plays only the outermost exit. A page transition takes precedence over exits on the departing page.
 
-In the browser an inert copy stays at the old position, outside the accessibility tree. Inside a `scroll` or `list`, it scrolls with the content and clips at the edges. If the row returns before the exit finishes, the copy disappears.
+In the browser an inert copy stays at the old position in the same parent, outside the accessibility tree. The parent's clip, rounded corners, opacity, filter, mask, material and transform apply to the copy. Inside a `scroll` or `list`, it scrolls with the content and clips at the edges. If the row returns before the exit finishes, the copy disappears.
 
-For the web, keep the departing box and its parents free of transforms. Put video, canvas, embedded frames and custom views outside the box. A parent with a filter, mask, clip, opacity or `backgroundMaterial` can change how the copy looks. In these cases `exact check web` flags the exit with `web.motion-ignored` and the browser removes the element immediately.
+A parent that clips cuts the copy at its edge. If the parent takes its height from the departing element, it shrinks at once and hides the copy. Give the parent a size of its own, as this card does:
+
+```contract
+keyframes leave:
+  to opacity=0
+
+component App:
+  state open = true
+  action close:
+    open = false
+  view:
+    column height=240 overflow="hidden" border-radius=12:
+      button "Close" press=close
+      if open:
+        text "The page" -exact-exit-animation="leave 200ms ease-in both"
+```
+
+For the web, put video, canvas, embedded frames and custom views outside the departing box. A copy cannot show them, so `exact check web` flags the exit with `web.motion-ignored` and the browser removes the element immediately.
 
 ### Close a dialog or a popover on the web
 

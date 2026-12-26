@@ -532,6 +532,8 @@ fn build_at(
         sources.swift(hooks.atom_checks, "tool/tests/fields/AtomChecks");
         hooks.field_atom_checks = simulator && app == "field-atoms" && hooks.field_atoms;
         sources.swift(hooks.field_atom_checks, "tool/tests/fields/FieldAtomChecks");
+        hooks.atom_press_checks = simulator && app == "press-atoms" && own.config.atom_press;
+        sources.swift(hooks.atom_press_checks, "tool/tests/fields/AtomPressChecks");
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -606,12 +608,14 @@ fn build_at(
                 || own.config.playback.video_reports
                 || own.config.playback.picture
                 || own.config.reveal_results
+                || own.config.atom_press
                 || input_controls,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
         let main_thread_host = hooks.reads_native_rows()
             || own.config.list_selection
+            || own.config.atom_press
             || flags.scene_admission
             || flags.nav_chrome
             || flags.field_policy
