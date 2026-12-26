@@ -6,7 +6,8 @@ extension SessionView {
     guard let view = workspaceKeyView(self, id) ?? macTabKeyView(views[id]) ?? views[id]
     else { return nil }
     return isFormControlSceneKind(kind)
-      ? macFocusTargetView(view) : macVideoKeyView(view) ?? macNativeKeyView(view) ?? view
+      ? macFocusTargetView(view)
+      : macVideoKeyView(view) ?? macNativeKeyView(view) ?? macListKeyView(view) ?? view
   }
 
   private func eligibleKeyView(_ id: UInt32, in snapshot: Snapshot, owner: NSWindow) -> NSView? {
@@ -26,7 +27,8 @@ extension SessionView {
     let first = forward ? firstContentStop : lastContentStop
     let last = forward ? lastContentStop : firstContentStop
     let wrap = view === self || view === routeSheets.front?.contentView || view === last
-    if wrap || ((view is SceneControlView || isMacRouteDivider(view)) && view.nextKeyView != nil) {
+    let stop = view is SceneControlView || isMacRouteDivider(view) || macListKeyView(view) != nil
+    if wrap || (stop && view.nextKeyView != nil) {
       let neighbor = forward ? view.nextKeyView : view.previousKeyView
       guard let target = wrap ? first : neighbor, target.window === owner, target.canBecomeKeyView
       else { return false }

@@ -285,7 +285,9 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 @inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
     swift_sources!(swift; selected.archive_plan.list_selection => [include_str!("../swift/ListKeys.swift")]
-        else "@inline(__always) func focusMacList(_ row: SceneControlView) {}\n");
+        else r#"@inline(__always) func focusMacList(_ row: SceneControlView) {}
+@inline(__always) func macListKeyView(_ view: NSView) -> NSView? { nil }
+"#);
     if selected.archive_plan.list_selection {
         use exact_scene::state::{BOUNDLIST, SELECTIONMODE};
         writeln!(swift, "let macBoundListMask: UInt32 = {BOUNDLIST}").unwrap();

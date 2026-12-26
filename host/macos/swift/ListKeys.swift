@@ -7,10 +7,15 @@ import AppKit
     selectionState(scene, row.nodeId) & macBoundRowMask != 0, !macRetainsFocus(scene, row.nodeId)
   else { return }
   let owners = sequence(first: row as NSView, next: \.superview)
-  guard let list = owners.first(where: { ($0 as? FlippedDocumentView)?.selects == true }),
-    window.firstResponder !== list
+  guard let list = owners.lazy.compactMap(macListKeyView).first, window.firstResponder !== list
   else { return }
   window.makeFirstResponder(list)
+}
+
+/// `NSScrollView` hands the focus to its document view, so a list is a Tab stop as that view.
+@MainActor func macListKeyView(_ view: NSView) -> NSView? {
+  let document = view as? FlippedDocumentView ?? (view as? SceneScrollView)?.flippedDoc
+  return document?.selects == true ? document : nil
 }
 
 @MainActor private func selectionState(_ scene: Snapshot, _ id: UInt32) -> UInt32 {
@@ -18,7 +23,6 @@ import AppKit
   return authored?.state ?? 0
 }
 
-/// `NSScrollView` hands the focus to its document view, and Tab goes on from there.
 extension FlippedDocumentView {
   fileprivate var selects: Bool {
     guard let scroll = scrollOwner, let scene = scroll.host?.snapshot else { return false }
