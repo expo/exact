@@ -111,6 +111,9 @@ component App
         path d=(n == 1 ? "" : n == 2 ? "M0 0L1 1 Q" : n == 3 ? "M0 0L100001 1" : `M0 ${n}L9 8`)
         circle cx=5 cy=5 r=(n + 0.5) stroke-width=(n * 2) stroke-opacity=(1 - n * 0.25)
         line x1=0 y1=n x2=9 y2=9
+        g fill="#0000ff" stroke-dasharray="4 2":
+          rect x=2 y=3 width=(n + 4) height=5 stroke="none"
+          path d="M0 0L9 9" stroke-width=(n * 2)
         path d="M0 0L9 9"
       button "Step" press=step
 "##;
@@ -153,9 +156,9 @@ component App
                 n % 4 == 0,
                 "{n}"
             );
-            // The line and, when it is good, the path. A cleared path sends no values.
+            // The line, the rectangle and, when it is good, the path. A cleared path sends no values.
             let outlines = shapes.iter().filter(|s| !s.outline.is_empty()).count();
-            assert_eq!(outlines, if n % 4 == 0 { 2 } else { 1 }, "{n}");
+            assert_eq!(outlines, if n % 4 == 0 { 3 } else { 2 }, "{n}");
             let circle = shapes.iter().find(|s| s.radius != 0.).unwrap();
             let scalars = [circle.radius, circle.stroke_width, circle.stroke_opacity];
             let n = n as f32;
