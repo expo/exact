@@ -106,7 +106,8 @@ component Reserved:
             .expect("header");
         assert_eq!(title, "Build");
         assert_eq!(chrome.title_weight, weight);
-        assert_eq!(chrome.title_mode, if step % 3 == 0 { 2 } else { 0 });
+        let leading = step % 3 == 0 && !cfg!(exact_host_appkit);
+        assert_eq!(chrome.title_mode, if leading { 2 } else { 0 });
         assert_eq!(chrome.subtitle == 0, subtitle.is_none());
         assert_eq!(
             h.scene
@@ -239,6 +240,8 @@ component App:
 }
 
 #[test]
+// AppKit keeps the title of a window where the system puts it.
+#[cfg(not(exact_host_appkit))]
 fn leading_title_requires_the_heading_to_supply_its_own_alignment() {
     let plan = contract::compile(
         r#"routes nav:

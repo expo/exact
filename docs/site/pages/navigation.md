@@ -465,6 +465,54 @@ Three other route options change the presentation.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
 
+### Return a choice from a sheet
+
+On iOS, macOS, Android, Linux and Windows, a screen can open a picker and get the person's choice back. Name the action that receives it in `push`, and pass the value to `back`:
+
+```contract
+routes nav:
+  card "/" Card:
+    decks "/decks" modal Decks
+
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+
+component Card:
+  state deck = "Inbox"
+  action choose(name: string):
+    deck = name
+  action pick:
+    nav = push(nav, path("decks"), result=choose)
+  view:
+    button `Deck: ${deck}` press=pick testId="deck"
+
+component Decks:
+  action travel:
+    nav = back(nav, result="Travel")
+  action cancel:
+    nav = back(nav)
+  view:
+    column gap=8 padding=16:
+      h2 "Choose a deck"
+      button "Travel" press=travel testId="travel"
+      button "Cancel" press=cancel testId="cancel"
+```
+
+The screen that opened the picker gets the choice and keeps its other state. A plain `back(nav)` returns nothing. If the picker was opened by its address or an ordinary link, `back` with a `result` only goes back. The picker route can also omit `modal`.
+
+The compiler checks these rules:
+
+- Both screens are components named in `routes`, and `push` names the picker with `path(...)`.
+- The receiving action belongs to the screen that calls `push`. It takes one parameter with a type, and each of its statements assigns that screen's own state. It cannot read route parameters (path or query), injected values or route resources, even through a derive.
+- A `push` or `back` with `result` is the only statement in its action.
+- A screen can call `back` with a `result` only if some `push` to it has one. The value has the type of the receiving action's parameter, and every such `push` uses the same type (`route-result`).
+
+`exact check web` refuses `result`. For an app that also runs on the web, put the choices in a [`dialog`](interactions.md#dialogs-menus-and-sheets) on the same screen. Each button there calls the action directly, as in `button "Travel" press=choose("Travel") commandfor="decks" command="close"`.
+
+If that leaves the app with a single route, add `render=build` to it, as in `card "/" Card render=build`. Without it, `exact check web` refuses the route (`web.static-required`).
+
 ### Close, Cancel and Done with the system's words
 
 On iOS and macOS, a button directly in a route's `header` can say what it is for, and the system names it. Give it `-exact-button-role` and leave out the title and the image.

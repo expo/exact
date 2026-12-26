@@ -1009,7 +1009,9 @@ fn window_start_matches_the_omitted_origin_on_open_and_scroll() {
     let mut eager = CoreEngine::new_origin(&p, 1, host(VIEWPORT), false).unwrap();
     eager.open("/").unwrap();
     assert!(find(&mut eager, "row-0").is_some());
-    assert!(find(&mut eager, "row-79").is_some());
+    // On AppKit the host moves the list to its end, and the rows there mount then.
+    let placed_by_host = cfg!(all(exact_native, exact_host_appkit));
+    assert_eq!(find(&mut eager, "row-79").is_some(), !placed_by_host);
 }
 
 /// A host that forgets the turns it read keeps the newest, the count unchanged, and later
