@@ -28,6 +28,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-level-without-heading"
         | "lower-role-keys"
         | "lower-scroll-grows"
+        | "lower-view-no-height"
         | "lower-flex-on-block"
         | "lower-align-self-on-block"
         | "lower-button-stacks"
