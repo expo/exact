@@ -651,7 +651,7 @@ pub(crate) fn project(
                 .extend(page.control_needs.readonly_sites());
         }
         // A page that loads its script later has a queue of its own (`tx_lazy`, `data_split`).
-        // A live reader's shell never splits, and its file runs where the inline script would.
+        // A live reader's shell keeps the page's queue, as its file runs where the inline script would.
         let whole_script = !page.activation_module
             && (!shared.cache_session || plan.facts.replies.enabled())
             && !census.split_regions

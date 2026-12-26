@@ -283,7 +283,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.motion-ignored` (warning) | The browser skips an exit when it cannot copy the element faithfully, and moves a `dialog` or a popover immediately. The warning identifies the declaration. See [elements and styles](ELEMENTS-AND-STYLES.md). |
 | `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the folder that holds the versioned folder of TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
 | `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=`, `change=` or `compositionend=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
-| `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries. The build checks for `type="password"` and for `autocomplete` tokens starting with `cc-` or matching `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. It also treats a field as sensitive if it cannot rule out those values. |
+| `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries, so a reload loses what a person typed. [Keep a form, and only for its person](../docs/site/pages/forms.md) shows what to do instead. The build checks for `type="password"` and for `autocomplete` tokens starting with `cc-` or matching `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. It also treats a field as sensitive if it cannot rule out those values. |
 
 Requirement refusals carry their declaration or dependent node's compiler
 range. Tables without a mapped declaration or dependent node carry no range.
@@ -433,18 +433,37 @@ its own document for a page head or a `web_entries` entry keeps that document.
 On eligible release builds, the shell requests the linked view and the
 shared runtime together. A stack can also load views for earlier visits.
 Other large views load on first use, so opening an unvisited screen can
-require a connection. A failed download can be retried on the next press.
+require a connection. If the download fails, the page and its address stay
+as they were, the console names the error, and the next press tries again.
+If the server no longer has the file, as after a new release, the browser
+opens the screen as a new page and unsaved state is lost. A press during that
+check keeps the page and its state instead.
+
+A press from before the page is ready runs once it is. The browser allows
+some commands, such as `copyText` and `openURL`, only shortly after a press.
+If the page takes longer than that, it drops a press that can reach such a
+command or a module operation that can need a press, and warns in the
+console. An `async` operation of a `local/*` module needs none.
+
 Direct comparisons such as `if top(nav).name == "item":` let the build
 identify a route's view without rendering it. A derived condition can
-leave that view in the shared script. Shells with extra documents, route
-guards, declared tabs or no qualifying views keep their cached scripts.
-A shell with live Markdown or a Markdown editor also keeps one cached script.
-A cached script is the file `assets/session.<hash>.js`, named by its contents.
-Let browsers keep it for a year with `Cache-Control: public, max-age=31536000, immutable`,
-so that a later visit does not download it again. Send the file as the build wrote it:
-the page names its integrity, and the browser refuses a changed file.
-To see which modules a build produced, inspect
-`result.regions` in the output of `exact --static-web build APP --out dist --json`.
+leave that view in the shared script. An app with fewer than eight routes
+splits only if it sends data or a request reads the route. Shells with extra
+documents, route guards, declared tabs, a drawing, a world, a height drag or
+no qualifying views keep one script. So does an app whose own module or
+installed provider has code that can start a worker, run Wasm or `eval`, or
+load a script. An app with a live Markdown reader splits in that case too,
+because its page has the same policy without the split.
+
+A shell that keeps one script loads it from the file `assets/session.<hash>.js`,
+named by its contents. Let browsers keep it for a year with
+`Cache-Control: public, max-age=31536000, immutable`, so that a later visit does
+not download it again. Send the file as the build wrote it: the page names its
+integrity, and the browser refuses a changed file.
+
+In the output of `exact --static-web build APP --out dist --json`,
+`result.route_loading.separate` lists the routes whose views load on first
+use. If there are none, `blocked_by` gives the reasons.
 
 ### Escaped paths and redirects
 
