@@ -381,7 +381,7 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 
 | Clause, with its defaults (times in seconds) | Handler | The action receives |
 | --- | --- | --- |
-| `swipe(right\|left\|both, knee=64, resistance=0.2, commit=…, cancel-press=knee, scroll=directional)` | `swiperight`, `swipeleft` | Nothing |
+| `swipe(right\|left\|both, knee=64, resistance=0.2, commit=…, cancel-press=…, scroll=directional)` | `swiperight`, `swipeleft` | Nothing |
 | `detents(translate, d0, d1, ..., resistance=0.2, scroll=directional)` | `detentrelease` | Target, velocity |
 | `detents(height, d0, d1, ...)`, `height-drag(min=0, max=600, detents=a b c, scroll=block)` | `heightrelease` | Height, velocity |
 | `photo-transform(min-scale=1, max-scale=4, cx=0, cy=0, scroll=block)` | `transformrelease` | x, y, scale, and their three velocities |

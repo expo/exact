@@ -956,22 +956,47 @@ pub fn cancels_presses(text: &str) -> bool {
         .any(|rest| rest.trim_start().starts_with('='))
 }
 
-/// Report the site of each gesture with `cancel-press`, or `None` when its text comes from a
-/// value elsewhere in the plan.
+/// Report the site of each gesture with `cancel-press`, or `None` when a gesture that reads a
+/// value can take the option from text elsewhere in the plan.
 #[cfg(not(exact_core_product))]
 pub(crate) fn cancel_press_sites(p: &Plan, mut report: impl FnMut(Option<crate::AdmissionSite>)) {
-    use exact_plan::bytecode::instructions_of;
+    use exact_plan::bytecode::{instructions_of, Instruction};
     if !p.strings.iter().any(cancels_presses) {
         return;
     }
-    let (mut named, mut gestures) = (false, false);
+    let (mut named, mut reads) = (false, false);
     for (i, node) in p.nodes.iter().enumerate() {
+        if !may_have_gesture(p, &node) {
+            continue;
+        }
         let held = node.bindings.iter().find(|&id| {
             let b = p.binding(id);
-            b.is_prop(PropId::Dataset)
-                && instructions_of(p.read_code_at(b.expr).0)
-                    .flatten()
-                    .any(|i| i.op == Opcode::Str && cancels_presses(p.str(StrId(i.args[0] as u32))))
+            if !b.is_prop(PropId::Dataset) {
+                return false;
+            }
+            if let Some(json) = crate::native_tables::literal_string(p, b.expr) {
+                return gesture_spec(json).is_some_and(|spec| cancels_presses(&spec));
+            }
+            let text = |i: &Instruction| p.str(StrId(i.args[0] as u32));
+            let mut value = instructions_of(p.read_code_at(b.expr).0)
+                .flatten()
+                .skip_while(|i| i.op != Opcode::Str || text(i) != GESTURE)
+                .skip(1)
+                .peekable();
+            // One string, before the next key or the end of the record, is the whole gesture.
+            if let Some(first) = value.next_if(|i| i.op == Opcode::Str) {
+                if cancels_presses(text(&first)) {
+                    return true;
+                }
+                if value
+                    .peek()
+                    .is_some_and(|i| matches!(i.op, Opcode::Str | Opcode::NativeProps))
+                {
+                    return false;
+                }
+            }
+            reads = true;
+            value.any(|i| i.op == Opcode::Str && cancels_presses(text(&i)))
         });
         if let Some(id) = held {
             named = true;
@@ -980,9 +1005,8 @@ pub(crate) fn cancel_press_sites(p: &Plan, mut report: impl FnMut(Option<crate::
                 id,
             )));
         }
-        gestures |= may_have_gesture(p, &node);
     }
-    if gestures && !named {
+    if reads && !named {
         report(None);
     }
 }

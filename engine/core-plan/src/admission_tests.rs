@@ -969,8 +969,8 @@ fn a_native_host_refuses_a_swipe_that_cancels_a_press_at_its_knee() {
     n = n + 1
   view:
     column:
-      text "cancel-press"
-      column gesture="swipe(left)":
+      text "cancel-press=knee"
+      column gesture="swipe(left)" data-note="cancel-press=knee":
         button "More" press=more
       column gesture={gesture}
 "#

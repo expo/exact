@@ -833,11 +833,17 @@ for (const [name, outer, clauses] of [
       text log testId="log"
 `, async (page, card) => {
       const {x, y} = await card.boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      const lift = (x, y) => cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
       let log = '-';
       // The drag counts from its first move past 4 px, which is 5 px on either side.
-      for (const [way, added] of [
+      for (const [way, added, up] of [
         [[], ' Answer'],
         [[5, 45], ' Answer'],
+        // The release itself can be the first sample past the knee, or short of it.
+        [[5, 45], ' Good', 95],
+        [[-5, -45], ' Again', -95],
+        [[5, 95], '', 25],
         [[5, 95, 25], ''],
         [[-5, -95, -5], ''],
         [[5, 95], ' Good'],
@@ -847,7 +853,7 @@ for (const [name, outer, clauses] of [
         await page.mouse.move(x + 150, y + 60);
         await page.mouse.down();
         for (const at of way) await page.mouse.move(x + 150 + at, y + 60);
-        await page.mouse.up();
+        await lift(x + 150 + (up ?? way.at(-1) ?? 0), y + 60);
         log += added;
         expect(await page.getByTestId('log').textContent(), way.join()).toBe(log);
         await card.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));

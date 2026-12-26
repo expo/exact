@@ -420,7 +420,7 @@ export async function engine({
         return rtl ? [right, left] : [left, right];
       };
       let deadlineTimer = null;
-      const dispatchBatch = ({ status, events }, move) => {
+      const dispatchBatch = ({ status, events }, move/*knee{*/, sample/*}else{*//*}knee*/) => {
         for (const ev of events) {
           const targetEl = views.get(ev.node) ?? (ev.node === id ? el : null);
           if (ev.type === 'lifecycle') {
@@ -444,9 +444,10 @@ export async function engine({
             onEvent?.(ev, { ancestorScrollAxes });
           } else if (ev.type === 'present') {
             if (targetEl) applyLiveProp(targetEl, ev.property, ev.value);
-            /*knee{*/if (move?.isTrusted && targetEl && knees.get(ev.node)?.get(ev.programId)?.(ev.value[0])) {
-              if (ev.node === id) el.setPointerCapture(move.pointerId);
-              if (targetEl.$press?.pointer === move.pointerId) takeClick(targetEl, targetEl);
+            /*knee{*/// The release can be the first sample past the knee. Its click can land outside the element.
+            if (sample?.isTrusted && targetEl && knees.get(ev.node)?.get(ev.programId)?.(ev.value[0])) {
+              if (move && ev.node === id) el.setPointerCapture(move.pointerId);
+              if (targetEl.$press?.pointer === sample.pointerId) takeClick(targetEl);
             }
             /*}else{*//*}knee*/onPresent?.(ev);
           } else if (ev.type === 'haptic') {
@@ -549,7 +550,7 @@ export async function engine({
         }
         /*}else{*//*}tap*/
         const batch = gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
-        dispatchBatch(batch, phase === 1 ? e : null);
+        dispatchBatch(batch, phase === 1 ? e : null/*knee{*/, e/*}else{*//*}knee*/);
         /*surface{*/
         // An unsteady press moves a little.
         if (e.isTrusted && el.$began && pointer === el.$press?.pointer &&
