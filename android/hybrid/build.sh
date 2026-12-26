@@ -499,6 +499,7 @@ for option in \
     "$has_audio:--cfg exact_audio" \
     "$has_player_events:--cfg exact_audio_reports" \
     "$has_media_seek:--cfg exact_media_seek" \
+    "$has_motion_transaction:--cfg exact_motion_transaction" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
     "$has_list_reveals:--cfg exact_list_reveals" \
@@ -545,6 +546,9 @@ fi
 if [ "$has_field_sizing" = "1" ]; then
     rustflags="--cfg exact_field_sizing $rustflags"
 fi
+if [ "$has_vertical_input" = "1" ]; then
+    rustflags="--cfg exact_vertical_input $rustflags"
+fi
 if [ "$has_routes" = "1" ]; then
     rustflags="--cfg exact_back_fence $rustflags"
 fi
@@ -558,6 +562,7 @@ for option in \
     "$has_placement:android_placement" \
     "$has_press_detail:press_detail" \
     "$has_keyframes:android_keyframes" \
+    "$has_drag_timelines:android_drag_timelines" \
     "$has_layout_motion:layout_motion" \
     "$has_open_url:android_open_url" \
     "$has_share:android_share" \
@@ -1052,6 +1057,7 @@ for f in "$host_dir"/*.kt; do
         "$field_scheme:fields/FieldScheme.kt" \
         "$field_length:fields/FieldLength.kt" \
         "$has_field_decorations:fields/FieldDecorations.kt" \
+        "$has_vertical_input:fields/VerticalInput.kt" \
         "$has_set_scheme:scheme/AppScheme.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
@@ -1061,6 +1067,7 @@ for f in "$host_dir"/*.kt; do
         "$has_audio:ExactAudioHostStub.kt" \
         "$has_player_events:media/PlayerReports.kt" \
         "$has_media_seek:media/MediaSeek.kt" \
+        "$has_motion_transaction:motion/MotionTransaction.kt" \
         "$has_audio_level:audio/PlaybackLevel.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
@@ -1258,11 +1265,11 @@ compile_host() {
             SelectMenuStubKt.class TimePickerStubKt.class \
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class PlaybackLevelStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \
             RustSourcesStubKt.class AppHttpStubKt.class AppUploadStubKt.class AppDownloadStubKt.class \
-            ExactPageStubKt.class PlayerReportsStubKt.class MediaSeekStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class KeySurfaceStubKt.class ShortcutsStubKt.class \
+            ExactPageStubKt.class PlayerReportsStubKt.class MediaSeekStubKt.class MotionTransactionStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class KeySurfaceStubKt.class ShortcutsStubKt.class \
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class SpinbuttonStubKt.class AppSchemeStubKt.class \
             MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
             ScrollDragsStubKt.class FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
-            InputEditTextStubKt.class GrowingFieldStubKt.class DeliveryStubKt.class FieldLengthStubKt.class FieldDecorationsStubKt.class \
+            InputEditTextStubKt.class GrowingFieldStubKt.class VerticalInputStubKt.class DeliveryStubKt.class FieldLengthStubKt.class FieldDecorationsStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class \
             PressDetailStubKt.class ContextPressStubKt.class ExactExternalLinkStubKt.class \
             HitSlopStubKt.class KeyframesStubKt.class PressFeedbackStubKt.class ElementActionsStubKt.class AccessSetsStubKt.class NodeViewsStubKt.class \

@@ -721,6 +721,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "spellcheck" => Prop(Spellcheck),
         "writingsuggestions" => Prop(WritingSuggestions),
         "-exact-smart-quotes" => Prop(SmartQuotes),
+        "-exact-text-axis" => Prop(TextAxis),
         "-exact-smart-dashes" => Prop(SmartDashes),
         "-exact-text-replacement" => Prop(TextReplacement),
         // The viewport meta's `viewport-fit=cover`, read from the first root

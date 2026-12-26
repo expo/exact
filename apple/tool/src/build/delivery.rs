@@ -601,6 +601,10 @@ pub(super) fn archive_command(
         ),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
         (
+            account.is_some_and(|a| a.archive.text_language),
+            "-language",
+        ),
+        (
             account.is_some_and(|a| a.archive.bundle_version),
             "-version",
         ),
@@ -643,6 +647,7 @@ pub(super) fn archive_command(
             (account.background_layers, "exact_background_layers"),
             (account.live_options, "exact_live_options"),
             (account.archive.localized, "exact_localized"),
+            (account.archive.text_language, "exact_text_language"),
             (account.archive.bundle_version, "exact_bundle_version"),
             (
                 !(account.archive.system_spacing || development),

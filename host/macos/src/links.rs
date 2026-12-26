@@ -793,8 +793,19 @@ struct ScrollPositionWrites {
 "#);
     swift_sources!(swift; selected.snap && selected.scroll => [
         include_str!("../../../apple/swift/SnapAreas.swift"),
+        include_str!("../../../apple/swift/SnapRests.swift"),
         include_str!("../swift/Snap.swift")
     ] else r#"struct SnapAreas { @inline(__always) func apply(_ revision: Revision) {} }
+struct SnapRests {
+  @inline(__always) init(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision) {}
+  @inline(__always) func restore(_ host: SessionView, _ snapshot: Snapshot) {}
+}
+struct MacSnapSwipe {
+  @inline(__always) init() {}
+  @inline(__always) init(_ scroll: NSView) {}
+  @inline(__always) mutating func move(to offset: CGPoint) {}
+}
+@inline(__always) func glideToStop(_ scroll: NSView) -> Double? { nil }
 struct StubSnapPort { let axes: UInt32 = 0; let mandatory: UInt32 = 0 }
 @inline(__always) func snapshotSnapPortRow(_ snapshot: Snapshot, _ id: UInt32) -> StubSnapPort? { nil }
 @inline(__always) func snapMacScrollTarget(_ host: SessionView, _ id: UInt32, _ scrollView: NSView, _ proposed: CGPoint) -> CGPoint { proposed }
@@ -1276,9 +1287,8 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   imgView.axHidden = snapshot.isAccessibilityHidden(id)
   imgView.symbolPaintConfiguration = symbolPaint(style, tint)
-  // Without a direction of its own, a symbol points as the app runs.
   imgView.userInterfaceLayoutDirection =
-    node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : NSApp.userInterfaceLayoutDirection
+    node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : .leftToRight
   {sync}
   imgView.imageEdges = style?.extend ?? 0
   imgView.applyBoxChrome(paint, dark: dark)

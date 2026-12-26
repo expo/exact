@@ -1,5 +1,7 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
-use crate::control_emission::{choose, disabled_guard, optional, pick, select_template, RowHooks};
+use crate::control_emission::{
+    choose, disabled_guard, optional, pick, select, select_template, RowHooks,
+};
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
@@ -661,6 +663,11 @@ pub(crate) fn layout_pan(plan: &Plan) -> bool {
             }))
 }
 
+/// Whether a condition turns a layout pan on and off.
+pub(crate) fn pan_switch(plan: &Plan) -> bool {
+    (plan.strings.iter()).any(|s| s == contract_lower::dataset::PAN_KEY)
+}
+
 /// Whether a layout pan starts only near one side of its box.
 pub(crate) fn pan_start(plan: &Plan) -> bool {
     (plan.strings.iter()).any(|s| s == contract_lower::dataset::PAN_START_KEY)
@@ -774,6 +781,7 @@ pub(crate) fn runtime_for_plan(
             press_keys,
             layout_pan: layout_pan(plan),
             pan_start: pan_start(plan),
+            pan_switch: pan_switch(plan),
             fieldset,
             source_selection: selects_source(plan),
             choices: chooses_several(plan),
@@ -1236,14 +1244,12 @@ fn runtime_for(
         include_str!("drag-velocity.js"),
     );
     if hooks.layout_pan {
-        let pan = disabled_guard(include_str!("layout-pan.js"), hooks.fieldset);
         if hooks.pan_start {
             removal.push_str(&compact_script(include_str!("pan-start.js")));
-            let every = "layoutPans.has(el)";
-            removal.push_str(&pan.replace(every, "layoutPans.has(el) && startsPan(el, start)"));
-        } else {
-            removal.push_str(&pan);
         }
+        let pan = disabled_guard(include_str!("layout-pan.js"), hooks.fieldset);
+        let parts = [("start", hooks.pan_start), ("switch", hooks.pan_switch)];
+        removal.push_str(&select(&pan, &parts));
         out.push_str("if(row.event[1]==='LayoutPan'){const type=row.event[0];if(type==='panrelease'&&n.dataset.exactGesture!==undefined)n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});else attachLayoutPan(n,type,run);return;}");
     } else if kinds.contains(&EventKind::Panrelease) {
         out.push_str("if(row.event[1]==='LayoutPan'){n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});return;}");

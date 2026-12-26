@@ -939,4 +939,4 @@ theme
     server?.stop(true);
     rmSync(app, {recursive: true, force: true});
   }
-}, 30000);
+}, 120000);

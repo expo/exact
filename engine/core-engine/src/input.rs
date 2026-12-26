@@ -1047,6 +1047,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::Refresh | NativeEvent::ScrollDragStart => {
                 self.dispatch_scroll_action(target, event_kind, request, value, writes)
             }
+            #[cfg(exact_reader_place)]
+            NativeEvent::DocumentScroll => {
+                let id = listener(event_kind).filter(|&id| {
+                    matches!(
+                        self.view.sites.site(session.core(), id),
+                        Some((Kind::WebView, _))
+                    )
+                });
+                let place = value.split_once(' ').and_then(|(left, top)| {
+                    let place = [left.parse::<f64>().ok()?, top.parse::<f64>().ok()?];
+                    place.iter().all(|v| v.is_finite()).then_some(place)
+                });
+                let (Some(id), Some(place)) = (id, place) else {
+                    return Verdict::Dropped;
+                };
+                self.deliver_action_args(id, event_kind, &place.map(Value::Number), writes)
+            }
             #[cfg(exact_scroll_drags)]
             NativeEvent::ScrollDragEnd => {
                 self.dispatch_scroll_drag_end(target, request, value, writes)
@@ -1376,6 +1393,8 @@ pub(crate) mod input_scroll;
 #[cfg(exact_native)]
 #[path = "gesture_commit.rs"]
 mod gesture_commit;
+#[cfg(all(exact_native, not(exact_core_product)))]
+pub(super) use gesture_commit::pan_off;
 
 #[cfg(any(
     exact_native,
