@@ -98,6 +98,7 @@ object Native {
     @JvmStatic external fun gestureCreate(scaledTouchSlopDp: Double): Long
     @JvmStatic external fun gestureDestroy(handle: Long)
     @JvmStatic external fun gestureRegisterDsl(handle: Long, nodeId: Long, dsl: String, heightHandle: Boolean): Int
+    @JvmStatic external fun gestureMeasure(handle: Long, nodeId: Long, width: Double)
     @JvmStatic external fun gestureSetBoxStyle(
         handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, z: Double, w: Double,
         width: Double, height: Double, curve: Int, duration: Double,
