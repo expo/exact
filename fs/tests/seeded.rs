@@ -641,7 +641,7 @@ fn seeded_staging_removes_what_an_ended_process_left() {
     abandon();
     assert_eq!(names().len(), 1);
     // An app can give its own files any name.
-    let own = [".exact-notes", "mine.partial"];
+    let own = [".exact-notes.partial", "mine.partial"];
     for name in own {
         std::fs::write(clips.join(name), b"kept").unwrap();
     }

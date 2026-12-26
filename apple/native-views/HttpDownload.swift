@@ -14,7 +14,7 @@ func installIbexDownload(_ worker: UnsafeMutableRawPointer) {
           decoding: UnsafeBufferPointer(start: head, count: headLen), as: UTF8.self)
         let data = Data(UnsafeBufferPointer(start: body, count: bodyLen))
         let config = URLSessionConfiguration.ephemeral
-        // The whole transfer has no limit. This one starts again whenever bytes move.
+        // This starts again whenever bytes move. The system ends a transfer after seven days.
         config.timeoutIntervalForRequest = 60
         let hop = HttpHop(out: out, event: event!)
         let task = hop.start(head: text.components(separatedBy: "\n"), body: data, config)

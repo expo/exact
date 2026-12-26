@@ -489,6 +489,9 @@ pub unsafe extern "C" fn exact_http_download_install(
     len: usize,
     start: url_session::Start,
 ) {
+    if folder.is_null() {
+        return;
+    }
     let folder = std::str::from_utf8(std::slice::from_raw_parts(folder, len));
     if let (Some(worker), Ok(folder)) = (raw.cast::<Worker>().as_mut(), folder) {
         let folder = std::path::Path::new(folder).into();

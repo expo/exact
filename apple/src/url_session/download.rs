@@ -6,7 +6,7 @@ use std::sync::Arc;
 pub(crate) struct Download {
     /// Where the app keeps `app:/data/`.
     pub folder: Arc<Path>,
-    /// As the sender's own, for a transfer that has no limit while bytes move.
+    /// As the sender's own, for a transfer that may last while bytes move.
     pub start: super::Start,
 }
 

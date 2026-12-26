@@ -1286,10 +1286,10 @@ fn create_partial(parent: &File) -> io::Result<(File, String)> {
 /// Remove the staged files of processes that ended before they could.
 fn remove_abandoned(parent: &File) {
     let _ = each_name(parent, usize::MAX, |name| {
-        let partial = |name: &str| {
-            (name.strip_suffix(PARTIAL)).is_some_and(|name| name.starts_with(".exact-"))
-        };
-        if name.to_str().is_ok_and(partial) {
+        // An app can name its own files as it likes, but not by chance like `temporary_name`.
+        let digits = (name.to_bytes().strip_prefix(b".exact-"))
+            .and_then(|name| name.strip_suffix(PARTIAL.as_bytes()));
+        if digits.is_some_and(|d| d.len() == 32 && d.iter().all(u8::is_ascii_hexdigit)) {
             let file = open_at_raw(parent, name, libc::O_RDONLY | libc::O_NONBLOCK, 0);
             let Ok(file) = file else { return Ok(()) };
             if file.try_lock().is_ok() {

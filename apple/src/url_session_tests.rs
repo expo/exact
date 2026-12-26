@@ -366,6 +366,54 @@ fn https_names_use_the_relay_unless_the_system_bypasses_it() {
 }
 
 #[test]
+fn only_a_reply_that_goes_to_a_file_may_take_as_long_as_it_needs() {
+    unsafe extern "C" fn ordinary(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        event(out, 3, 0, b"ordinary".as_ptr(), 8);
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn long(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        event(out, 3, 0, b"long".as_ptr(), 4);
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
+    let owner = Arc::new(HttpCalls::default());
+    owner.issue(0, ());
+    let sender = Sender {
+        owner: Arc::downgrade(&owner),
+        start: ordinary,
+        control,
+        upload: None,
+        download: Some(download::Download {
+            folder: Path::new("/").into(),
+            start: long,
+        }),
+    };
+    let mut hop = request("http://127.0.0.1/", "127.0.0.1", 80);
+    for (saves, expected) in [(false, "ordinary"), (true, "long")] {
+        hop.saves = saves;
+        let sent = sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()));
+        let Err(CarrierError::Transport(started)) = sent else {
+            panic!("each start answers with its name")
+        };
+        assert_eq!(started, expected);
+    }
+}
+
+#[test]
 fn a_large_delegate_callback_is_split_before_copying_into_the_channel() {
     let (events, received) = sync_channel::<Message>(4);
     const SIZE: usize = 128 * 1024 + 1;
