@@ -1458,6 +1458,8 @@ mod line_clamp;
 mod number_tokens;
 #[path = "product_native/open_border.rs"]
 mod open_border;
+#[path = "product_native/prominent_glass.rs"]
+mod prominent_glass;
 
 #[test]
 fn clipboard_admission_is_selected_by_the_authored_operation() {

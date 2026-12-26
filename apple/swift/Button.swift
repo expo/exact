@@ -3,6 +3,8 @@ import UIKit
 /// Puts the subtitle on a configuration that already holds the title. The flag says that the app
 /// styles the disabled button itself.
 typealias ButtonSubtitleShow = @MainActor (inout UIButton.Configuration, UIButton, Bool) -> Void
+/// Makes a finished configuration draw its texts in the colours that the app wrote.
+typealias ButtonInkKeep = @MainActor (inout UIButton.Configuration) -> Void
 
 final class SceneButton: SceneButtonBase {
   weak var host: SessionView?
@@ -89,6 +91,11 @@ extension SessionView {
       let isSelected = button.isSelected
     #endif
     let isRtl = (node?.flags ?? 0) & SceneFlag.layoutRtl != 0
+    // UIKit dims the ink of a disabled button that the app does not style.
+    let ownInk =
+      (ink != nil || subtitle?.sharesInk == false)
+      && (disabledStyled || (node?.flags ?? 0) & SceneFlag.disabled == 0)
+    let keepInk = ownInk ? buttonInkKeeper(self, style) : nil
     #if IMAGES
       let rawImage = button.symbolImage ?? button.image(for: .normal)
       let imageKey =
@@ -105,6 +112,7 @@ extension SessionView {
       contentSizeCategory: traits.preferredContentSizeCategory,
       legibilityWeight: traits.legibilityWeight, image: imageKey)
     signature.subtitle = subtitle?.key
+    signature.keepsInk = keepInk != nil
     #if TEXT_STYLES
       let textRow = textStyle(titleNode)
       signature.textStyle = textRow
@@ -115,9 +123,12 @@ extension SessionView {
     applyButtonFaceOverrides(&config, on: button, face: face, isRtl: isRtl)
     if let title { config.title = title }
     let isGlassStyle = (9...12).contains(style)
+    let inkColour = ink.map { packedControlColour($0.light, $0.dark) }
     #if IMAGES
       applyButtonImage(
-        &config, rawImage: rawImage, symbolTint: button.symbolTint,
+        &config, rawImage: rawImage,
+        symbolTint: button.symbolTint
+          ?? (keepInk != nil && !button.symbolPainted ? inkColour : nil),
         symbolConfig: button.symbolConfig, isGlassStyle: isGlassStyle)
     #endif
     #if TEXT_STYLES
@@ -128,9 +139,7 @@ extension SessionView {
     #else
       applyButtonTitleAttributes(&config, explicitFont: explicitFont)
     #endif
-    if let ink {
-      config.baseForegroundColor = packedControlColour(ink.light, ink.dark)
-    }
+    if let inkColour { config.baseForegroundColor = inkColour }
     if let tint = face?.tintPair {
       config.baseBackgroundColor = packedControlColour(tint.light, tint.dark)
     }
@@ -142,6 +151,7 @@ extension SessionView {
       }
     #endif
     subtitle?.show(&config, button, disabledStyled)
+    keepInk?(&config)
     button.applySceneConfiguration(config)
     #if IMAGES
       if button.window != nil { reportButtonFace(id, button) }
@@ -194,6 +204,9 @@ extension SessionView {
 @MainActor @inline(__always) private func buttonSubtitle<T: UIView>(
   _: T, _: Snapshot, _: UInt32, _: [UInt32], _: ButtonFaceOverride?
 ) -> (title: String, sharesInk: Bool, key: AnyHashable, show: ButtonSubtitleShow)? { nil }
+@MainActor @inline(__always) private func buttonInkKeeper<T: UIView>(
+  _: T, _: UInt32
+) -> ButtonInkKeep? { nil }
 @MainActor @inline(__always) private func invalidateHatchFace<T: UIView>(_: T, _: UInt32) {}
 #if IMAGES
   @MainActor @inline(__always) private func buttonSymbolIdentityHook<T: UIView>(

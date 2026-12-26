@@ -483,6 +483,10 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.uikit.button_subtitles = enabled(exact_core_plan::button_subtitles);
         sources.swift(own.config.uikit.button_subtitles, "glass/ButtonSubtitle");
+        sources.swift(
+            enabled(exact_core_link::plan_uses_prominent_glass),
+            "glass/ButtonInk",
+        );
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
