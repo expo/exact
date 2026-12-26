@@ -429,7 +429,8 @@ creates no replacement DOM and does not rewrite initial text.
 Keep the default route documents when each link should show its own markup
 before JavaScript arrives. With `"web_routes": {"client_shell": true}` in
 `app.json`, client routes share the root page's initial markup. A URL with
-its own document for a page head or a `web_entries` entry keeps that document.
+its own document for a page head or a `web_entries` entry keeps that document
+and shares the scripts.
 
 On eligible release builds, the shell requests the linked view and the
 shared runtime together. A stack can also load views for earlier visits.
@@ -449,9 +450,13 @@ console. An `async` operation of a `local/*` module needs none.
 Direct comparisons such as `if top(nav).name == "item":` let the build
 identify a route's view without rendering it. A derived condition can
 leave that view in the shared script. An app with fewer than eight routes
-splits only if it sends data or a request reads the route. Shells with extra
-documents, route guards, declared tabs, a drawing, a world, a height drag or
-no qualifying views keep one script. So does an app whose own module or
+splits only if it sends data or a request reads the route. A guard is asked
+before its page's view loads, so the browser requests no view that a guard
+refuses. The file of that view stays public. The first page of a tab loads
+when the tab first shows. A list that shows every tab at once needs all of
+them at the start. Shells with cookie sign-in, a drawing, a world, a height
+drag, a tool for the browser's assistant or no qualifying views keep one script. So do shells whose `outlet` has
+a guard that waits for a resource. So does an app whose own module or
 installed provider has code that can start a worker, run Wasm or `eval`, or
 load a script. An app with a live Markdown reader splits in that case too,
 because its page has the same policy without the split.
@@ -468,13 +473,15 @@ use. If there are none, `blocked_by` gives the reasons.
 
 ### Escaped paths and redirects
 
-The default `location` reader requires each literal to be an identifier.
-The publisher, browser and static host split paths at slashes, decode each
-segment once as UTF-8 and match literals case-sensitively. For example,
+The `location` reader checks links on the web and opens addresses on native
+hosts. The reader, publisher, browser and static host split paths at slashes,
+decode each segment once as UTF-8 and match literals case-sensitively. For example,
 `/%2B/:id` matches both `/+/x` and `/%2b/x`. Capturing `%252F` gives `%2F`.
 
 The web build rejects route literals with an escaped slash (`%2F`), backslash
-(`%5C`), NUL (`%00`), a malformed escape or invalid UTF-8.
+(`%5C`), NUL (`%00`), a malformed escape or invalid UTF-8. A `path()` link to a
+route with an escaped literal prints the canonical path. `path("studio")` for
+`studio "/a b/studio"` is `/a%20b/studio`.
 
 When neither `web_routes.client_shell` nor `web.snapshots` is set, the build
 includes a fully escaped spelling of each non-root literal path in `routes.json`.
@@ -499,30 +506,41 @@ Whether it decodes the path first depends on the redirect source.
 
 ### Overlapping routes
 
-You can use `web_routes.reserved_literals` in a route table with or without
-tabs if it has no typed parameters or redirects. An earlier literal path
-reserves that URL. Keep the same route for links you have already published.
+Two routes can match one URL. The first in the table opens it, on every host
+and in `exact test`. Declare the route with the literal first:
+
+```contract
+routes nav:
+  home "/"
+    newNote "/notes/new"
+    note "/notes/:id"
+```
+
+`/notes/new` opens `newNote` and `/notes/7` opens `note`. In the other order
+`newNote` could never open, so `exact check` refuses it. Keep the same route
+for links you have already published.
 
 You can include static pages if no two patterns with captures overlap. For
 example, `/shop/bookmarks` before `/shop/:category` can coexist with
 `/guide/:slug` and its list of pages.
 
 For two patterns with captures to share URLs, omit static pages and use only
-ASCII letters, digits and `-._~` in every literal segment in the table. Find
+ASCII letters, digits and `-._~` in every literal segment in the table. No path
+parameter in the table can have a type other than `string`. Find
 the first position where one pattern has a literal and the other has a capture.
 Declare the pattern with the literal first. It owns the shared URLs. For
 example, put `/studio/:id` before `/:ws/search` and `/:ws/studio/reports`
 before `/:ws/studio/:id`. Patterns that differ only in parameter names still fail.
 
-Both `exact check web` and the web build reject `path("search", "studio")`
-because `/studio/search` opens the studio route. `path("search", "acme")`
-needs no check.
+`exact check` rejects `path("search", "studio")` because `/studio/search`
+opens the studio route. A value that is not a constant is checked when the app
+builds the path: with `code` equal to `"new"`, `path("note", code)` fails
+instead of opening another route.
 
-If only fully literal paths are reserved, both commands reject dynamic
-arguments that could name one. With `/items/new` before `/items/:id`, they
-reject `path("item", code)` because `code` could be `"new"`. If any two
-patterns with captures overlap, the app checks dynamic values when it builds
-the path, even for fully literal reservations.
+The order needs no setting. In a table without typed parameters and redirects,
+`web_routes.reserved_literals` in `app.json` lets a web app use literals with
+characters other than lowercase ASCII letters, digits and `-`, as in `/a.txt`.
+Other hosts refuse such a table.
 
 ### Request rendering
 
@@ -926,6 +944,10 @@ if id != "":
 
 A standalone document can read `width`, `height`, `pointer`, `devicePosture`,
 `horizontalViewportSegments` and `verticalViewportSegments` from `exactViewport()`.
+`hover: string` and `anyHover: string` follow the `(hover: hover)` and `(any-hover: hover)`
+media queries, and `anyPointer: string[]` lists the `any-pointer` keywords that match.
+`visualViewport` is a record of `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, read
+from `window.visualViewport` at most once a frame. A page with no read adds no listener.
 `accessibilityTextSize: bool` is always false. Browsers have no native text size categories.
 `arrangementAvailable: bool` is false. Use the authored pane layout in a browser.
 `screenReader: string` is always `"unknown"`. A browser document does not

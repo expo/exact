@@ -112,7 +112,7 @@ fn a_host_without_the_element_names_what_to_write() {
         let path = std::path::Path::new("app.contract");
         contract::CompileSession::new().check_path_source_for_target(path, NOTE, Some(host))
     };
-    for host in ["linux", "android", "windows"] {
+    for host in ["android", "windows"] {
         let report = check(host);
         let refusal = &report.diagnostics[0].error;
         let instead = "a `button` with `aria-expanded=open`";
@@ -120,9 +120,10 @@ fn a_host_without_the_element_names_what_to_write() {
         assert!(refusal.message.contains(instead), "{}", refusal.message);
     }
     assert!(check("web").ok);
+    assert!(check("linux").ok);
 }
 
-/// The chevrons that `source` draws for `host`, before and after a press on its summary.
+/// The symbols that `source` draws for `host`, before and after a press on its summary.
 fn symbols(source: &str, host: &str) -> Result<[Option<String>; 2], String> {
     let dir = std::env::temp_dir().join(format!("exact3-disclosure-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -155,10 +156,15 @@ fn symbols(source: &str, host: &str) -> Result<[Option<String>; 2], String> {
 }
 
 #[test]
-fn an_apple_summary_shows_the_symbol_unless_its_author_lays_it_out() {
-    for host in ["macos", "ios"] {
-        let chevrons = ["forward-chevron", "sf/chevron.down"].map(|s| Some(format!("symbol:{s}")));
-        assert_eq!(symbols(NOTE, host), Ok(chevrons), "{host}");
+fn a_native_summary_shows_the_symbol_unless_its_author_lays_it_out() {
+    let chevrons = ["forward-chevron", "sf/chevron.down"];
+    let arrows = [
+        "sf/arrowtriangle.forward.fill",
+        "sf/arrowtriangle.down.fill",
+    ];
+    for (host, drawn) in [("macos", chevrons), ("ios", chevrons), ("linux", arrows)] {
+        let drawn = drawn.map(|s| Some(format!("symbol:{s}")));
+        assert_eq!(symbols(NOTE, host), Ok(drawn), "{host}");
         let laid_out = NOTE.replace("testId=\"label\"", "testId=\"label\" display=\"flex\"");
         assert_eq!(symbols(&laid_out, host), Ok([None, None]), "{host}");
         let styled = NOTE.replace("testId=\"label\"", "testId=\"label\" class=Bar");

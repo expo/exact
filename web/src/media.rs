@@ -524,6 +524,10 @@ fn push_surface_hooks(plan: &Plan, site: &mut String) {
         "if(row.worldScale!==undefined)gameScale(node,row.worldScale);",
     );
     site.push_if(
+        plan.facts.worlds.has_live_values(),
+        "if(row.worldValues)gameValues(node,row.worldValues);",
+    );
+    site.push_if(
         plan.facts.worlds.enabled(),
         "if(row.world)worldMount(node,row.world);",
     );

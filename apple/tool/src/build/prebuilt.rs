@@ -197,6 +197,7 @@ impl Recipe {
             (true, "exact_scene_admission"),
             (canvas, "exact_canvas_draw"),
             (canvas, "exact_apple_canvas"),
+            (!canvas, "exact_tab_images"),
             (!canvas, "exact_vectors"),
             (!canvas, "exact_vector_images"),
             (!canvas, "exact_select_control"),
@@ -206,6 +207,7 @@ impl Recipe {
             (!canvas, "exact_key_routes"),
             (!canvas, "exact_context_events"),
             (!canvas || app.localized, "exact_wall_clock"),
+            (shared || app.page, "exact_page"),
             (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
             (shared || app.markdown, "exact_apple_markdown"),
@@ -257,6 +259,7 @@ impl Recipe {
             (ordinary, "AUTHORED_INERT"),
             (true, "COLOUR_SCOPES"),
             (ordinary, "IMAGES"),
+            (ordinary, "REMOTE_TAB_ICONS"),
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
             (true, "ACCESSIBILITY"),
@@ -596,7 +599,7 @@ pub(super) fn stamp_with<'a>(
     if previous.is_some() {
         resident::Resident::validate(session, app)?;
     }
-    resident::check_swift(app, &manifest, &plan)?;
+    resident::check_swift(app, &manifest, &plan, &map)?;
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
     let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None)?;
     let output = output()?;

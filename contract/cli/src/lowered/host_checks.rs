@@ -3,7 +3,7 @@
 use super::*;
 
 /// The attribute's value if it is a literal string.
-fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
+pub(crate) fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
     match &attrs.iter().rev().find(|a| a.name == name)?.value {
         contract_syntax::Expr::Str(s, _) => Some(s),
         _ => None,
@@ -79,7 +79,7 @@ pub(super) fn sidebar_tabs(
         let fix = if word(attrs, "role") != Some("tablist") {
             r#"needs the root `row role="tablist"`"#
         } else if !matches!(host, None | Some("ios" | "macos")) {
-            r#"requires iOS or macOS. Write toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : ""). Here the tablist stays a row; show ordinary links to the tabs beside the page in a wide window."#
+            r#"requires iOS or macOS. Write toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : ""). Here the tablist stays a row; show ordinary links to the tabs beside the page in a wide window."#
         } else {
             continue;
         };

@@ -91,6 +91,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !DATA {
             return Vec::new();
         }
+        #[cfg(all(
+            not(exact_core_no_std),
+            any(not(exact_core_product), exact_text_ranges)
+        ))]
+        self.collect_range_commits();
         let calls = self
             .session
             .as_mut()

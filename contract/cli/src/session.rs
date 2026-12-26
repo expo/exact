@@ -34,6 +34,8 @@ pub struct CompileSession {
     workspace_policy: Option<WorkspacePolicy>,
     retained: Option<Kept>,
     pub(crate) cache: SessionCache,
+    /// The target whose files a call reads when it names none.
+    target: Option<String>,
     /// What the last call selected, if it was a language check for a target.
     checked: Option<CheckedSelection>,
     target_warnings: Vec<CompileError>,
@@ -68,6 +70,14 @@ impl CompileSession {
     /// Creates an empty compiler session with no overlays, no workspace policy, and an empty cache.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates a session that reads the sources of a page for `target` (LLP 1091).
+    pub fn for_target(target: Option<&str>) -> Self {
+        Self {
+            target: target.map(str::to_owned),
+            ..Self::default()
+        }
     }
 
     /// Creates a compiler session governed by an explicit [`WorkspacePolicy`] (`LLP 1238.001`).
@@ -185,7 +195,7 @@ impl CompileSession {
             retention: None,
             authored_test: false,
             verification_entry: None,
-            page_target: None,
+            page_target: self.target.clone(),
             selected: None,
             checked: None,
             target_warnings: Vec::new(),
@@ -365,7 +375,8 @@ impl CompileSession {
         value: &str,
         publish: impl FnOnce(Plan, SourceMap) -> Result<(), String>,
     ) -> Result<exact_forma::FileEdit, String> {
-        self.edit_design_token_for_target(app, name, value, None, false, publish)
+        let target = self.target.clone();
+        self.edit_design_token_for_target(app, name, value, target.as_deref(), false, publish)
     }
 
     /// Recompile with the platform used for the current design.
@@ -426,7 +437,8 @@ impl CompileSession {
     /// Check `src` at `path` under this session's workspace policy, overlays, and Layer 1 cache
     /// (`LLP 1238.001`, `LLP 1243.003` D3).
     pub fn check_path_source(&mut self, path: &Path, src: &str) -> CheckReport {
-        self.check_path_source_for_target(path, src, None)
+        let target = self.target.clone();
+        self.check_path_source_for_target(path, src, target.as_deref())
     }
 
     /// Check the same page answers as the target's subsequent admission.

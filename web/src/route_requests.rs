@@ -258,7 +258,12 @@ pub(crate) fn document(
         super::ROUTE_ENCODER.trim_end(),
     );
     let definitions = super::url_prelude(plan) + encoder;
-    let options = request_options(",referrer", plan.has_timeouts(), false);
+    let options = request_options(
+        ",referrer",
+        plan.has_timeouts(),
+        false,
+        plan.facts.development,
+    );
     let send = if eager {
         let response = response_body(RESPONSE, true, keep_headers)?;
         let response = crate::live_reads::tagged(plan, response);
@@ -613,7 +618,41 @@ pub(crate) fn guard_opening(foreign: bool, waits: bool, part: bool) -> String {
         "||routeHolding&&routeGuards.get(top[1])?.some(g=>g[3].length)",
     );
     let keep = pick(part, "if(routeHolding&&!part)routePart=[top,hash];");
-    format!("{{const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;{keep}const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
+    let ask = ask_guards(hash);
+    format!("{{{ask}{keep}const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
+}
+
+/// Asks the guards about the page at the address, whose fragment is `hash`.
+fn ask_guards(hash: &str) -> String {
+    format!("const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;")
+}
+
+/// The start of a split client shell with guards takes a third argument when it is only asked for
+/// the views to load (`data_split::GUARDED_START`).
+pub(crate) const OPENING: &str = "if(arguments[2])";
+
+/// Answers with the routes that the page will draw, from what the guards say now. A page whose own
+/// guard waits for an answer draws none. The start that is asked is dropped, so its router can keep
+/// what the guards did to it.
+pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool) -> String {
+    let ask = ask_guards("location.hash");
+    let visits = if crate::regions::every_tab(plan) {
+        "nav.tabs.flatMap(t=>t[1])"
+    } else if crate::regions::draws_stack(plan) {
+        "nav.stack"
+    } else {
+        "[routeTop()]"
+    };
+    let (waits, allowed) = if crate::resource::sources::guards_wait(plan) {
+        (
+            "const waits=e=>routeHolding&&routeGuards.get(e[1])?.some(g=>g[3].length);if(waits(top))return[];",
+            ".filter(e=>!waits(e))",
+        )
+    } else {
+        ("", "")
+    };
+    let open = pick(startup, "if(routeOpen())return[];");
+    format!("{OPENING}{{{open}{ask}{waits}return {visits}{allowed}.map(e=>e[1]);}}routeAfBc=routeAfOpenBc();turn.listen();")
 }
 
 /// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll
@@ -647,6 +686,7 @@ pub(crate) fn startup_activation(
     replay_locals: bool,
     controls: &crate::control::Hooks,
     (before, after): (&str, &str),
+    tools: &str,
 ) -> usize {
     let cold_patch = first.is_some();
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
@@ -753,7 +793,9 @@ pub(crate) fn startup_activation(
     js.push_if(scroll, "startupScroll=undefined;");
     js.push_if(restore_controls, "controlRestored=undefined;");
     js.push_if(launch, RETIRE_LAUNCH);
-    js.push_str("}}if(");
+    js.push('}');
+    js.push_str(tools);
+    js.push_str("}if(");
     js.push_if(development, "globalThis.exactSessionCold||");
     let call = js.len();
     js.push_str("!startupBoundary(activate))activate();");
@@ -829,7 +871,12 @@ pub(crate) fn wire_transport(
         let sender = if launch {
             format!("function sendRequest(entry,referrer,held){{const {{capability,request,forced=false}}=entry;(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)){response};}}")
         } else {
-            let options = request_options(",referrer", transport.timeouts, transport.bare);
+            let options = request_options(
+                ",referrer",
+                transport.timeouts,
+                transport.bare,
+                transport.development,
+            );
             format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}fetch(request.url,options){response};}}")
         };
         startup_carrier(&sender, launch, transport)
@@ -842,7 +889,12 @@ pub(crate) fn wire_transport(
             };
             format!("const e=book.get(capability),held=launch?.take({target},request,forced,routeTop()[2]);if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,forced))")
         } else {
-            let options = request_options("", transport.timeouts, transport.bare);
+            let options = request_options(
+                "",
+                transport.timeouts,
+                transport.bare,
+                transport.development,
+            );
             format!("{options}fetch(request.url,options)")
         };
         format!("function carry(capability,request,controller,forced){{{send}{response};}}")
@@ -933,8 +985,12 @@ const TIME_LIMIT: &str = concat!(
 /// WebKit's `fetch` rejects with an `AbortError`, whatever the reason of the abort.
 const OWN_LIMIT: &str = "const why=entry.controller?.signal.reason;if(reply.kind==='Refused'&&why?.name==='TimeoutError')Object.assign(reply,{kind:'Timeout',message:why.message});";
 
-fn request_options(referrer: &str, timeouts: bool, bare: bool) -> String {
-    let limit = pick(timeouts, TIME_LIMIT);
+fn request_options(referrer: &str, timeouts: bool, bare: bool, development: bool) -> String {
+    let limit = pick(timeouts, TIME_LIMIT).replacen(
+        "setTimeout",
+        crate::admission::clock::deadline(development),
+        1,
+    );
     let cache = pick(
         !bare,
         "if(request.method==='GET')options.cache=forced?'reload':'default';",

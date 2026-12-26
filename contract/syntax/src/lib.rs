@@ -85,7 +85,9 @@ pub use platform_arms::select_platform;
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
-pub use test_steps::{CallFailure, CallFailureKind, FetchFailure, SecretValue, StreamEvent};
+pub use test_steps::{
+    CallFailure, CallFailureKind, FetchFailure, SecretValue, StreamEvent, LAYOUT_MEASURES,
+};
 pub use walk::{Binds, ChildLists, ChildListsMut, ScopedChildLists, ScopedChildListsMut, Walk};
 
 /// A token range in one source file. Lines and byte columns are 1-based.
@@ -376,13 +378,15 @@ impl std::fmt::Display for TypeExpr {
 }
 
 /// The event a handler's payload and record are typed by, on a node whose
-/// [`ast::payload_control`] is `control`: a text field's `selectionchange` is
-/// its `beforeinput`'s (an `InputEvent`), and an iframe's `navigate` is
-/// `framenavigate`, a `FrameNavigation` with no location (LLP 1020.002 D2).
+/// [`ast::payload_control`] is `control`: a text field's `selectionchange` and
+/// the `press` of a button in a field's selection menu can carry a `TextRange`,
+/// and an iframe's `navigate` is `framenavigate`, a `FrameNavigation` with no
+/// location (LLP 1020.002 D2).
 /// Every other event is itself.
 pub fn typed_event<'a>(event: &'a str, control: Option<&str>) -> &'a str {
     match event {
-        "selectionchange" if ast::edits_text(control) => "beforeinput",
+        "selectionchange" if ast::edits_text(control) => "fieldselection",
+        "press" if control == Some("selection") => "selectionpress",
         "navigate" if control == Some("iframe") => "framenavigate",
         _ => event,
     }

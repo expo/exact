@@ -339,3 +339,59 @@ export function countLetters(text: string) { return text.length + word.length + 
         },
     );
 }
+
+#[test]
+fn a_swapped_id_is_refused_and_ids_add_nothing_to_the_bundle() {
+    use exact_js_ts_build::build_with_hoisted_packages;
+    use std::fs;
+    if resolve_tools_or_skip("swapped_ids").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().canonicalize().unwrap();
+    let module = app.join("modules/cards");
+    fs::create_dir_all(&module).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.cards","name":"Cards"},"packages":["local/cards"]}"#,
+    )
+    .unwrap();
+    let declare = |card: &str, deck: &str| {
+        let source = format!(
+            "type Moved = {{ card: {card}, deck: {deck}, rest: {card}[], last: {card}? }}
+module:
+  async move(card: {card}, destination: {deck}) -> Moved
+"
+        );
+        fs::write(module.join("module.contract"), source).unwrap();
+    };
+    let build = |types: &str, card: &str, deck: &str, again: &str| {
+        let source = format!(
+            r#"
+import {{ move{types} }} from "local/cards";
+export async function countLetters(text: string): Promise<number> {{
+  const moved = await move({{ card: text{card}, destination: "d1"{deck} }});
+  const back = await move({again});
+  return back.rest.length + (moved.last ?? moved.card).length;
+}}
+"#
+        );
+        let mut result = None;
+        with_source(&app, &source, |req| {
+            result = Some(build_with_hoisted_packages(&req).map(|bundle| bundle.bundle_mjs));
+        });
+        result.unwrap()
+    };
+    let again = "{ card: moved.rest[0], destination: moved.deck }";
+    declare("string", "string");
+    let plain = build("", "", "", again).unwrap();
+    declare("Id<Card>", "Id<Deck>");
+    let types = ", type ExactId_Card, type ExactId_Deck";
+    let (card, deck) = (" as ExactId_Card", " as ExactId_Deck");
+    assert_eq!(build(types, card, deck, again).unwrap(), plain);
+    let swapped = "{ card: moved.deck, destination: moved.card }";
+    for (deck, again) in [(deck, swapped), ("", again)] {
+        let error = build(types, card, deck, again).unwrap_err();
+        assert!(error.message.contains("ExactId_Deck"), "{error}");
+    }
+}

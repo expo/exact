@@ -342,6 +342,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_arrangement",
         "exact_date_input",
         "exact_wall_clock",
+        "exact_page",
         "exact_live_options",
     ] {
         assert_eq!(flags.matches(&format!("'{cfg}'")).count(), 1, "{flags}");
@@ -818,7 +819,12 @@ fn register(
     (header, registry)
 }
 
-fn registered_product(plan: &exact_plan::Plan, own: Own, hints: bool, admission: bool) -> Selected {
+pub(in crate::build) fn registered_product(
+    plan: &exact_plan::Plan,
+    own: Own,
+    hints: bool,
+    admission: bool,
+) -> Selected {
     let mut product = Selected::of(&BuildAction::LinkOwn(own));
     register(&mut product, plan, false, hints, admission, ("", ""));
     product
@@ -1045,24 +1051,12 @@ component App:
 "#,
     )
     .unwrap();
-    let live = contract::compile(
-        r#"source title() -> string:
-  url "https://rooms.example/title"
-  live
-component App:
-  resource room = title()
-  view:
-    text room
-"#,
-    )
-    .unwrap();
     let catalog =
         contract::compile_path(&root().join("semantics/corpus/localized/texts.contract")).unwrap();
     for (app, selected) in [
         (&hello, false),
         (&viewport, false),
         (&wall, true),
-        (&live, true),
         (&place, true),
         (&catalog, true),
     ] {

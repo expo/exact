@@ -184,6 +184,7 @@ extension MacInsetCell {
     let editing = field.currentEditor() != nil
     if !editing { field.history.reset() }
     write(text)
+    macTextChanged(field)
     if !editing, let host = field.host { _ = field.commitDraft(to: host, id: field.nodeId) }
   }
 
@@ -421,6 +422,7 @@ extension MacSingleLine {
       stringValue = value
     }
     writingValue = false
+    macTextChanged(self)
   }
 
   func lineChanged() {
@@ -706,6 +708,7 @@ class SceneTextAreaView: NSTextView {
     selectionWatch.reset()
     restoreSelection(prev, of: length)
     writingValue = false
+    macTextChanged(self)
     syncPlaceholderVisibility()
     restyle()
   }
@@ -1078,6 +1081,7 @@ extension MacTextDraft {
     if complete == nil { pendingValue = nil }
     if !changeOnly, let host { _ = commitDraft(to: host, id: nodeId) }
     complete?()
+    macTextChanged(self)
     selectionWatch.edited()
   }
 }

@@ -71,6 +71,40 @@ pub fn bundled_tab_icon(src: &str) -> bool {
         && !src.split('/').any(|part| matches!(part, "" | "." | ".."))
 }
 
+/// HTTPS tab icons must keep their spelling across Foundation URL conversion (LLP 1172.007 E7).
+pub fn remote_tab_icon(src: &str) -> bool {
+    let Some(rest) = src.strip_prefix("https://") else {
+        return false;
+    };
+    let (authority, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let host = match authority.split_once(':') {
+        Some((host, port)) if !port.starts_with('+') && port.parse::<u16>().is_ok() => host,
+        Some(_) => return false,
+        None => authority,
+    };
+    if !host.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }) {
+        return false;
+    }
+    let mut bytes = tail.bytes();
+    while let Some(b) = bytes.next() {
+        let kept = match b {
+            b'%' => (0..2).all(|_| bytes.next().is_some_and(|c| c.is_ascii_hexdigit())),
+            _ => b.is_ascii_alphanumeric() || b"/?-._~!$&'()*+,;=:@".contains(&b),
+        };
+        if !kept {
+            return false;
+        }
+    }
+    true
+}
+
 /// Native fields accept a password or a keyboard from the scene table.
 /// Live type changes use the field hint reader's fallback (LLP 1246.000).
 pub fn unsupported_field_type<'a>(p: &'a Plan, b: &BindingsRow) -> Option<&'a str> {
@@ -171,23 +205,26 @@ fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool
 }
 
 pub fn plan_uses_menu_placement(plan: &Plan, token: &str) -> bool {
-    plan.bindings.iter().any(|binding| {
-        if !binding.is_prop(PropId::MenuPlacement) {
-            return false;
-        }
-        let Some(value) = literal_string(plan, binding.expr) else {
-            return true;
-        };
-        // A custom title can itself contain a placement token.
-        let (before, after) = match value.split_once("menu(") {
-            Some((head, title)) => (head, title.split_once(')').map_or("", |(_, tail)| tail)),
-            None => (value, ""),
-        };
-        before
-            .split_whitespace()
-            .chain(after.split_whitespace())
-            .any(|id| id == token)
-    })
+    let mut bindings = plan.bindings.iter();
+    bindings.any(|binding| binding_uses_menu_placement(plan, &binding, token))
+}
+
+pub fn binding_uses_menu_placement(plan: &Plan, binding: &BindingsRow, token: &str) -> bool {
+    if !binding.is_prop(PropId::MenuPlacement) {
+        return false;
+    }
+    let Some(value) = literal_string(plan, binding.expr) else {
+        return true;
+    };
+    // A custom title can itself contain a placement token.
+    let (before, after) = match value.split_once("menu(") {
+        Some((head, title)) => (head, title.split_once(')').map_or("", |(_, tail)| tail)),
+        None => (value, ""),
+    };
+    before
+        .split_whitespace()
+        .chain(after.split_whitespace())
+        .any(|id| id == token)
 }
 
 #[derive(Default)]
@@ -316,6 +353,12 @@ pub fn is_alertdialog_role(role: &str) -> bool {
 #[inline]
 pub fn is_popover_command(cmd: &str) -> bool {
     cmd.to_ascii_lowercase().ends_with("-popover")
+}
+
+/// A menu row with this command opens a dialog when it is chosen.
+#[inline]
+pub fn is_show_modal_command(cmd: &str) -> bool {
+    cmd.eq_ignore_ascii_case("show-modal")
 }
 
 #[inline]
@@ -449,7 +492,7 @@ const DIALOG: u8 = 16;
 const DIALOG_PART: u8 = 32;
 const SNAP: u8 = 64;
 #[cfg(not(exact_core_no_std))]
-const PRESENTATION: u8 = 128;
+pub const PRESENTATION: u8 = 128;
 
 fn view_root(plan: &Plan) -> Option<NodesRow> {
     plan.nodes.iter().find(|node| {
@@ -477,7 +520,9 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
 
 pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     #[cfg(not(exact_core_no_std))]
-    if crate::presentation::hears_pan(plan) || (selection && crate::uses_selection_group(plan)) {
+    if crate::presentation::hears_pan(plan)
+        || (selection && crate::uses_selection_group(plan, false))
+    {
         return PRESENTATION;
     }
     let _ = (plan, selection);
