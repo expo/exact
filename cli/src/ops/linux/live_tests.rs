@@ -208,7 +208,7 @@ fn seeded_an_edit_outside_the_app_that_decides_its_worker_builds_again() {
     for (path, text, expected) in [
         ("clock/src/lib.rs", "mod hour;\n", 1),
         ("clock/src/hour.rs", "", 1),
-        ("clock/target/debug/clock.d", "", 0),
+        ("clock/target/clock.d", "", 0),
         ("notes.txt", "", 0),
         ("clock/Cargo.toml", "[package", 1),
         ("clock/Cargo.toml", "[package]\nname = \"clock\"\n", 1),

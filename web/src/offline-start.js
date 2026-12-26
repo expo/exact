@@ -1,4 +1,4 @@
-<script>addEventListener('load', async () => {
+addEventListener('load', async () => {
   const workers = navigator.serviceWorker, failed = why => console.error('This version of the site is not stored for use offline. ' + why);
   if (!workers) return failed('Use HTTPS and a browser with service workers.');
   const site = await workers.register('/exact-offline.js').catch(failed);
@@ -6,4 +6,4 @@
   const watch = () => site?.installing?.addEventListener('statechange', changed, {once: true});
   site?.addEventListener('updatefound', watch);
   watch();
-});</script>
+});

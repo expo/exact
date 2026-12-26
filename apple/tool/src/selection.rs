@@ -13,6 +13,7 @@ use exact_engine_origin::ClockEntries;
 use exact_plan::bytecode::instructions_of;
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_plan::{BindingKind, BindingsRow, Code, EventKind, NodesId, NodesRow, Plan};
+use exact_scene::Role;
 use exact_schema::{ControlKind, NodeType, PropId, StyleId, StyleMask};
 include!("../../link_table.rs");
 
@@ -436,7 +437,7 @@ pub fn appearance(plan: &Plan) -> bool {
                     StyleId::OutlineStyle | StyleId::PositionArea | StyleId::ScrollBehavior
                 ))
                 || field.starts_with("border_")
-                || ["overflow_x", "overflow_y"].contains(&field)
+                || ["order", "overflow_x", "overflow_y"].contains(&field)
         })
 }
 
@@ -897,23 +898,29 @@ pub fn has_role(plan: &Plan, roles: &[&str]) -> bool {
 
 fn appearance_none(plan: &Plan, node: &NodesRow) -> bool {
     node_styles(plan, node)
-        .any(|b| b.is_style(StyleId::Appearance) && literal_string(plan, b.expr) == Some("none"))
+        .filter(|b| b.is_style(StyleId::Appearance))
+        .last()
+        .is_some_and(|b| literal_string(plan, b.expr) == Some("none"))
 }
 
-pub(crate) fn radio_segments(plan: &Plan) -> bool {
-    use exact_scene::Role;
+/// Whether the plan can have a segmented control: a `group`, native `item` buttons and the
+/// `state` that chooses one. The host then decides on each group of the scene by itself.
+pub fn segments(plan: &Plan, group: Role, item: Role, state: PropId) -> bool {
     let has = |role: Role| {
         plan.nodes.iter().any(|node| {
             crate::admit::last_prop(plan, &node, PropId::AccessibilityRole)
                 .is_some_and(|b| names_role(plan, b.expr, &[role.name()]))
                 && !appearance_none(plan, &node)
-                && (role == Role::Radiogroup
+                && (role == group
                     || native_kind(plan, &node) == Some(exact_scene_images::Kind::Button))
         })
     };
-    native_property(plan, &[PropId::AccessibilityChecked])
-        && has(Role::Radiogroup)
-        && has(Role::Radio)
+    native_property(plan, &[state]) && has(group) && has(item)
+}
+
+pub(crate) fn radio_segments(plan: &Plan) -> bool {
+    let checked = PropId::AccessibilityChecked;
+    segments(plan, Role::Radiogroup, Role::Radio, checked)
 }
 
 fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
