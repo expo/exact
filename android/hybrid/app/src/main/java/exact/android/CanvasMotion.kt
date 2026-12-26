@@ -14,11 +14,13 @@ internal data class CanvasMotion(
     val opacityTiming: CanvasTiming? = null,
     val translateTiming: CanvasTiming? = null, val txPct: Float = 0f, val tyPct: Float = 0f,
     val immediate: Int = 0, val rotateTiming: CanvasTiming? = null, val rotate: Float = 0f,
-    val scaleY: Float = scale,
+    val scaleY: Float = scale, val keyframes: String? = null,
 ) {
     // Only the low two bits restrict scrolling. Layout pan listeners occupy bits 2–4.
     val touch get() = policy and 3
     val hasScale get() = scale != 1f || scaleY != 1f || timing != null
+    /** Whether the drawn opacity can differ from the box's own. */
+    val fades get() = opacityTiming != null || KEYFRAMES && keyframes != null
     val observesOpacity get() = opacityTiming != null || immediate and 16 != 0
     val observesTranslate get() = translateTiming != null || immediate and 32 != 0
     val observesRotate get() = rotateTiming != null || immediate and 256 != 0
@@ -57,6 +59,15 @@ private fun ByteBuffer.skipTiming() {
     check(curve != 6 || (p1 in 0f..1f && p3 in 0f..1f))
 }
 
+/** A box at zero opacity takes no press, unless its keyframes can show it. */
+internal val SceneNode.unseen get() = opacity <= 0f && !hasKeyframes
+
+internal val SceneNode.hasKeyframes get() = KEYFRAMES && motion?.keyframes != null
+
+/** The opacity by which touch and TalkBack find a box: the one that keyframes draw, but the end of a transition. */
+internal fun SceneNode.foundOpacity(sample: GestureController.TransformState?): Float =
+    if (hasKeyframes) sample.drawnOpacity(opacity) else opacity * (sample?.opacity ?: 1f)
+
 internal val SceneNode.hasGesture get() = gestureSpec.isNotEmpty() || motion?.kind == HEIGHT_HANDLE
 
 // LLP 1215.005.000 D1. A missing key retains its value. An identity record clears it.
@@ -83,7 +94,7 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val scale = buf.float
         val scaleY = buf.float
         val timed = buf.int
-        check(tx.isFinite() && ty.isFinite() && scale.isFinite() && scaleY.isFinite() && timed and 383.inv() == 0)
+        check(tx.isFinite() && ty.isFinite() && scale.isFinite() && scaleY.isFinite() && timed and (if (KEYFRAMES) 511 else 383).inv() == 0)
         // Only layout timing is valid without the gesture controller.
         if (!GESTURE_TRANSFORMS) check(timed == 0 || timed == 2) { "Rebuild with the gesture controller for transitions" }
         val style = if (GESTURE_TRANSFORMS) timed else 0
@@ -106,18 +117,19 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         check(!turns || buf.remaining() >= 4) { "Missing rotation" }
         val rotate = if (turns) buf.float else 0f
         check(rotate.isFinite())
+        val keyframes = if (KEYFRAMES && style and 128 != 0) readUtf8(buf) else null
         val empty = kind == 0 && policy == 0 && scale == 1f && scaleY == 1f && timing == null && tx == 0f && ty == 0f &&
             opacity == null && translate == null && rotateTiming == null && immediate == 0
         val prev = node.motion
         val sameBinding = prev != null && prev.kind == kind && prev.depth == depth &&
             prev.policy == policy && prev.scale == scale && prev.scaleY == scaleY && prev.timing == timing &&
             prev.opacityTiming == opacity && prev.translateTiming == translate && prev.immediate == immediate &&
-            prev.rotateTiming == rotateTiming && prev.rotate == rotate
+            prev.rotateTiming == rotateTiming && prev.rotate == rotate && prev.keyframes == keyframes
         if (empty && prev == null) return@repeat
         if (sameBinding && prev.tx == tx && prev.ty == ty && prev.txPct == txPct && prev.tyPct == tyPct) return@repeat
 
         val next = if (empty) null else CanvasMotion(
-            kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct, immediate, rotateTiming, rotate, scaleY,
+            kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct, immediate, rotateTiming, rotate, scaleY, keyframes,
         )
         node.motion = next
         if (next == null) motionIds.remove(id) else motionIds.add(id)

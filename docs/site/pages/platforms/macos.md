@@ -942,6 +942,20 @@ An `iframe` with a local HTML file or a `data:text/html` URL runs the scripts of
 
 `reload("board")` starts the document in the `iframe` with the `id` `board` again. Its `load` action runs again, and a `postMessage` after it in the same action goes to the new start.
 
+## Keep a folder for each kind of file
+
+Give an `input type="file"` an `id`. macOS then opens its panel in the folder and the view (icons, list or columns) that the person last used under this `id`, also after the app was quit.
+
+```contract
+component App:
+  view:
+    column gap=8:
+      input type="file" id="artwork" accept="image/png" aria-label="Choose artwork"
+      input type="file" id="vocabulary" accept=".txt" aria-label="Import vocabulary"
+```
+
+Inputs with the same `id` share a folder, also in different routes and windows. An input without an `id` opens in the folder that the app used last. `saveFile` keeps a folder in the same way under the `id` that is its first argument.
+
 ## Export a text file
 
 In a standalone Mac app, add `"fs.write doc:/"` to the `grants` array in `app.json`. Call `saveFile` with `text` in a button's press action.

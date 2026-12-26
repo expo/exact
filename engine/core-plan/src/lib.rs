@@ -516,6 +516,11 @@ pub fn button_role(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ButtonRole)
 }
 
+/// Whether an alert asks for the platform's caution symbol.
+pub fn critical_alert(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Severity)
+}
+
 /// Whether a native button shows the system's spinner.
 pub fn button_spinner(plan: &Plan) -> bool {
     let spinner = |s: &str| s.starts_with(exact_schema::BUTTON_SPINNER);
@@ -525,6 +530,11 @@ pub fn button_spinner(plan: &Plan) -> bool {
 /// Whether an element asks to be a window's first accessibility target.
 pub fn default_focus(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityDefaultFocus)
+}
+
+/// Whether an element names keys that press it.
+pub fn key_shortcuts(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
 /// Whether a slider's fill starts at a neutral value.

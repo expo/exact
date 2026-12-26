@@ -40,7 +40,7 @@ internal fun isCanvasTargetLive(
     while (steps <= maxSteps) {
         val allowDialogRoot = rootOverride != 0 && node.id == rootOverride
         if (node.isDialogRoot && !allowDialogRoot) return false
-        if (!captured && (node.isCovered || node.opacity <= 0f)) return false
+        if (!captured && (node.isCovered || node.unseen)) return false
         if (allowDialogRoot) return true
         val pid = node.parentId
         if (pid == 0) return rootOverride == 0 && node.id in scene.roots

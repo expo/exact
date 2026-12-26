@@ -278,6 +278,11 @@ pub fn animation_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '_ {
     active_bindings(p, &[StyleId::Animation, StyleId::ExitAnimation])
 }
 
+/// Whether an entry animation can play, so an Android host needs its player.
+pub fn plan_uses_entry_keyframes(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::Animation]).next().is_some()
+}
+
 pub(super) fn timeline(
     p: &Plan,
     binding: &BindingsRow,
