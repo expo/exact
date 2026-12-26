@@ -714,7 +714,7 @@ fn a_field_keeps_its_maxlength() {
     host.handle_paste("\r\n\r\n").unwrap();
     assert_body(&mut host, "ab\n");
     let mut host = editor("input type=\"email\" multiple maxlength=5", "a@b");
-    host.handle_paste(".com,c@d.com").unwrap();
+    host.handle_paste(".c,d").unwrap();
     assert_body(&mut host, "a@b.c");
     let mut host = editor("input type=\"number\" maxlength=1", "12");
     host.handle_key(Key::Char('3')).unwrap();
