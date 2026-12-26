@@ -4491,6 +4491,7 @@ grow = [
   [1, "Keep fractional native edges across open for viewport resources (LLP 1245.000 S1)."],
   [7, "Split four layout steps that grew with a text or a list. One call of a layout job may take 1,000,000 instructions at every size a product reaches (LLP 1186, bounded runs)."],
   [6, "A flex line, a dropped grid and a paragraph with many spans or a directional override are laid out in parts, so that no call grows with their size."],
+  [22, "Wrapped serif and monospace paragraphs keep their font family, weight and slant in Android apps with balanced or justified text."],
 ]
 
 [[piece]]
