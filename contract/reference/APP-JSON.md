@@ -95,7 +95,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. A web page offers its tools to the browser's assistant. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. |
 | `controls` | one entry with `kind`, `title`, `symbol`, `tool` and `authentication` | A [recording button](#recording-control-on-ios) and its Live Activity for a standalone iOS 18 or later development app. |
-| `widgets` | list of widget entries | Home Screen and Lock Screen widgets: each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. |
+| `widgets` | list of widget entries | [Home Screen and Lock Screen widgets](#iphone-widgets) of a standalone iOS app: each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. |
 | `live_activities` | list of Live Activity entries | Live Activities: each a `kind`, the `component` that draws it, its `state` and `preview`, with `push` for updates by push, and [starts by push on iOS](../../modules/BUILTINS.md#start-an-activity-by-push-on-ios). |
 | `watch` | `{ source, component, sync? }` | The [Apple Watch app](#an-apple-watch-app) that `exact build ios` puts in the iPhone app. |
 | `purchases` | `{ catalog }` | In-app purchases: `catalog` is a JSON file of products, relative to `app.json`, whose ids are the products set up in App Store Connect and Play Console. |
@@ -127,6 +127,42 @@ Set `host.ios.minimumOS` to `"18.0"` or later and include `"audio"` in `host.ios
 Use `startAudioRecording()` and `stopAudioRecording()` from `@exact/media` in a single-window app with the `media.microphone` grant and `apple.permissions.NSMicrophoneUsageDescription`. Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. The builder supplies the button, intent and timer. Omit `widgets` and `live_activities`. Use `stopAudioRecording()` to collect the clip before another press.
 
 For an unsigned device build, provision the app and its `<bundle-id>.widgets` extension separately. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. The signing inputs for both bundles are in `product.json`.
+
+### iPhone widgets
+
+Each entry of `widgets` puts a component on the Home Screen or the Lock Screen of an iPhone with iOS 17 or later. The widget gallery shows it with the values of `preview`. A widget that a person has placed shows the app's name and opens the app: it cannot read values from the app yet.
+
+```json
+"widgets": [
+  {
+    "kind": "next-train",
+    "title": "Next train",
+    "description": "The next departure from your station.",
+    "families": ["systemSmall", "accessoryRectangular"],
+    "component": "NextTrain",
+    "props": "NextTrainProps",
+    "refresh": "nextTrain",
+    "preview": { "station": "Palo Alto", "leaves": 1798761600000 }
+  }
+]
+```
+
+```text
+type NextTrainProps = { station: string, leaves: number }
+
+component NextTrain:
+  props:
+    station: string
+    leaves: number
+  view:
+    column gap=4 background-color="light-dark(#ffffff, #101010)":
+      text station font-weight=600 line-clamp=1
+      time datetime=leaves format="countdown" font-size=22
+```
+
+The component can use `column`, `row`, `view`, `text` and `time`, `if` and `for`, colors for light and dark, one solid border on all sides, rounded corners, and the system's font families. A `text` has one style, so put words of another style beside it in a `row`. A `time` with a `format` that ticks keeps counting while the app is closed. The background of the outer element fills the widget to its edge. `exact check ios` names the line of anything the widget cannot draw.
+
+Build from source with `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`. For a device, provision the app and its `<bundle-id>.widgets` extension separately. Sign `PlugIns/ExactWidgets.appex` first with `widgets-entitlements.plist`, then sign the app with `entitlements.plist`. No other host shows these widgets, and `exact check` says so there.
 
 ### Receiving a share on iOS
 

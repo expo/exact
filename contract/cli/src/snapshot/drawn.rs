@@ -62,7 +62,7 @@ fn attributes<'a>(
         let rows = contract_lower::style_values(&attr.name, &attr.value).unwrap_or_default();
         if let Some(edit) = rows.iter().find_map(|(row, value)| style(tag, *row, value)) {
             let message = format!("`{}` on `{tag}`: {edit}", attr.name);
-            out.push(refusal("widget-undrawn", message, attr.span));
+            out.push(refusal("snapshot-undrawn", message, attr.span));
         }
     }
 }
@@ -81,14 +81,14 @@ fn component(file: &File, view: &[Node], out: &mut Vec<CompileError>) {
         };
         if let Some(edit) = element(tag) {
             let message = format!("the iPhone widget does not draw `{tag}`; {edit}");
-            out.push(refusal("widget-undrawn", message, *span));
+            out.push(refusal("snapshot-undrawn", message, *span));
             continue;
         }
         let nested = |n: &&Node| matches!(n, Node::Element { .. });
         if matches!(tag.as_str(), "text" | "time") {
             if let Some(Node::Element { span, .. }) = Node::walk(children).find(nested) {
                 let message = "the iPhone widget draws a `text` in one style; put the pieces beside each other in a `row`";
-                out.push(refusal("widget-undrawn", message, *span));
+                out.push(refusal("snapshot-undrawn", message, *span));
             }
         }
         attributes(tag, attrs, out);
@@ -131,7 +131,7 @@ pub fn compile_drawn(
                 "widget {}: `accessoryCorner` is a family of the watch; move it to `watchFamilies`",
                 widget.kind
             );
-            errors.push(refusal("widget-family", message, Span::default()));
+            errors.push(refusal("snapshot-family", message, Span::default()));
         }
         let kind = contract_syntax::scope::Kind::Component;
         let names = reached(&file, sources.entry_name(kind, &widget.component));

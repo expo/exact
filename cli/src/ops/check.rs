@@ -38,6 +38,7 @@ fn check_standalone(
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
     // A check that names no host pack also serves the store build of a sign-in app.
     let linked = request.verb == "build" || arg("host-pack").is_some();
+    let widgets = |m: &contract::Manifest| m.json["widgets"].get(0).is_some();
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
             || !m.data_actor().is_empty()
@@ -45,7 +46,8 @@ fn check_standalone(
             || m.json.get("share_target").is_some()
             || (host == "ios"
                 && (m.json.get("watch").is_some()
-                    || (linked && (m.json.get("auth").is_some() || m.runs_at_launch()))))
+                    || (linked
+                        && (m.json.get("auth").is_some() || m.runs_at_launch() || widgets(m)))))
     }) else {
         return Ok(None);
     };
@@ -69,6 +71,7 @@ fn check_standalone(
         let mut features = [
             ("auth", manifest.json.get("auth").is_some()),
             ("share_target", manifest.json.get("share_target").is_some()),
+            ("widgets", widgets(manifest)),
             (LAUNCH, manifest.runs_at_launch()),
         ]
         .into_iter();
@@ -712,6 +715,10 @@ fn check_report(
                     format!("`{key}` in app.json has no effect on {host}. Only a web app uses it.");
                 findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
             }
+        }
+        if host != "ios" && settings.is_some_and(|m| m["widgets"].get(0).is_some()) {
+            let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app has them: run `exact build ios`.");
+            findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"));
         }
         let instead = match host {
             "web" | "android" => None,
