@@ -1371,8 +1371,9 @@ component App:
 
 `exact check` refuses both calls on Android, where a launcher counts the app's
 notifications itself, and on Linux and Windows. An app that also ships there
-makes the calls under
-`if page.platform == "ios" || page.platform == "macos" || page.platform == "web":`.
+puts the calls in a component and gives such a platform a file without them,
+such as `review.android.contract` beside `review.contract`, chosen with
+[`by platform`](../docs/site/pages/contract.md#use-another-file-on-one-platform).
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
 it and tell the page:
