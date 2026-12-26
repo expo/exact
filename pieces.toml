@@ -3520,6 +3520,7 @@ grow = [
   [37, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
   [20, "An app can send an app file, or a range of it, as a request body without holding it in memory."],
   [6, "Read private keyword names and for await headers as JavaScript does in admission. Admission splits JavaScript into tokens before it looks for forbidden calls."],
+  [20, "Admission asks the parsed module whether a package reads a host global inside a function, because its token scan cannot tell the body of a method from a block."],
 ]
 
 [[piece]]
