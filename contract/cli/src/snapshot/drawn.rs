@@ -208,7 +208,7 @@ mod tests {
                 8,
                 "in a `row`",
             ),
-            ("text title class=\"Faint\"", 8, "`opacity` on `text`"),
+            ("text title class=Faint", 8, "`opacity` on `text`"),
             (
                 "text title padding=4",
                 6,
