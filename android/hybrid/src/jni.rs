@@ -63,6 +63,8 @@ macro_rules! launch_jni {
     };
 }
 
+#[cfg(exact_app_http)]
+mod app_http;
 #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
 mod clipboard;
 #[cfg(exact_dynamic_colours)]
@@ -77,8 +79,6 @@ mod page;
 mod placement;
 #[cfg(all(exact_native, exact_audio_reports))]
 mod player;
-#[cfg(exact_app_http)]
-mod app_http;
 mod raw;
 #[cfg(test)]
 mod strings_tests;
