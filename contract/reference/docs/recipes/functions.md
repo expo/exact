@@ -6,6 +6,7 @@ what to write for a name Contract lacks. The web's methods are called on their v
 
 - **Text:** `s.trim()` · `s.toLowerCase()` · `s.toUpperCase()` ·
   `s.normalize("NFKC")` · `foldAccents(s)`, a key without accents ·
+  `graphemes(s)`, a list of `{ segment, index }` · `isIdeographic(s)` ·
   `s.includes(t)` · `s.startsWith(t)` · `s.endsWith(t)` · `s.indexOf(t)` ·
   `s.slice(start, end?)` · `firstGraphemes(s, n)`, characters as people see them ·
   `s.split(sep)` · `s.replaceAll(find, with)` ·
@@ -84,6 +85,39 @@ test "a key ignores accents and width, and the voicing mark still counts":
   and keeps `ガ` apart from `カ`. Use it for readings.
 - `foldAccents` makes `Café` into `Cafe`, and also `ガ` into `カ`. Use it where a
   match without accents is wanted, such as a definition.
+
+## Act on each character of a word
+
+`graphemes` keeps a variation selector, a voicing mark or a surrogate pair with its
+character, and `index` and `segment.length` say which part of the text to act on. Each character is
+a row, so give a text of any length an end with `slice`.
+
+```contract
+component App:
+  state word = "葛\u{E0100}か\u{3099}𠮷葛"
+  state picked = ""
+  action look(at: number, length: number):
+    picked = `${at}, ${length}`
+  view:
+    column:
+      row:
+        for g in graphemes(word.slice(0, 64)) key=g.index:
+          if isIdeographic(g.segment):
+            button g.segment testId=`han-${g.index}` press=look(g.index, g.segment.length)
+          else:
+            text g.segment testId=`other-${g.index}`
+      text picked testId="picked"
+```
+
+```contract-test
+test "each Han character is a button for its own part of the word":
+  expect text "han-0" == "葛\u{E0100}"
+  expect text "other-3" == "か\u{3099}"
+  tap "han-5"
+  expect text "picked" == "5, 2"
+  tap "han-7"
+  expect text "picked" == "7, 1"
+```
 
 If you declare `fn log`, calls to `log(x)` use your function. Rename it to call
 the natural logarithm. You can still use `log` as a page source in

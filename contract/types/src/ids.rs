@@ -168,6 +168,7 @@ pub(crate) fn from_roster_ty(spec: &str) -> Ty {
         "string" => Ty::String,
         "bool" => Ty::Bool,
         "Router" | "Entry" | "Geometry" | "SharedFiles" => Ty::Record(spec.into()),
+        "list<Grapheme>" => Ty::List(Box::new(Ty::Record("Grapheme".into()))),
         "list<Entry>" => Ty::List(Box::new(Ty::Record("Entry".into()))),
         "list<string>" => Ty::List(Box::new(Ty::String)),
         "list<number>" => Ty::List(Box::new(Ty::Number)),

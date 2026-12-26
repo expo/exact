@@ -119,6 +119,7 @@ fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
         "Router" => "(Record, router(plan)?)",
         "Entry" => "(Record, entry(plan)?)",
         "list<Entry>" => "(List, entry(plan)?)",
+        "list<Grapheme>" => "(List, grapheme(plan)?)",
         "list<number>" => "(List, Scalar(Number))",
         "list<string>" => "(List, Scalar(String))",
         "option<number>" => "(Optional, Scalar(Number))",
@@ -486,6 +487,7 @@ fn validate(schema: &Schema) {
                             | "SharedFiles"
                             | "list<Router>"
                             | "list<Entry>"
+                            | "list<Grapheme>"
                             | "list<string>"
                             | "list<number>"
                             | "option<string>"
@@ -723,7 +725,7 @@ fn main() {
             let _ = writeln!(
                 w,
                 "    pub(crate) fn fixed_result(self, plan: &Plan, mut pop: impl FnMut() -> Option<crate::bytecode::stack::Operand>) -> Option<crate::bytecode::stack::Operand> {{
-        use crate::bytecode::stack::{{entry, router, Detail::{{Empty, Plain, Scalar}}}};
+        use crate::bytecode::stack::{{entry, grapheme, router, Detail::{{Empty, Plain, Scalar}}}};
         use TypeKind::{{Bool, List, Number, Option as Optional, Record, String}};
         match self {{"
             );

@@ -685,6 +685,15 @@ impl Pass<'_> {
                 let item = Value::measured(first.size, Form::Text, input);
                 self.list(count, item, input)
             }
+            // At most one cluster for each UTF-16 unit, and all of the text in one.
+            Graphemes => {
+                let count = self.graph.split_text(first.size);
+                steps = Some(count);
+                let segment = Value::measured(count, Form::Text, input);
+                let index = Value::measured(count, Form::Nonnegative, input);
+                let item = self.record(vec![segment, index]);
+                self.list(count, item, input)
+            }
             Join => {
                 steps = Some(first.size);
                 let item = self.element(first);
@@ -887,7 +896,7 @@ impl Pass<'_> {
             }
             Fragment => self.unknown(Form::Text, Input::Route),
             PerformanceNow => self.unknown(Form::Number, Input::Clock),
-            IsEmpty | StartsWith | EndsWith => self.other(),
+            IsEmpty | StartsWith | EndsWith | IsIdeographic => self.other(),
             ToString if self.kind(first) == Some(exact_plan::TypeKind::String) => first,
             ToString if self.kind(first) == Some(exact_plan::TypeKind::Number) => {
                 Value::measured(self.graph.number(PRINTED_SCALAR), Form::Text, input)
@@ -906,7 +915,7 @@ impl Pass<'_> {
         };
         let remedy = match f {
             Range => Remedy::Range,
-            Split => Remedy::Split,
+            Split | Graphemes => Remedy::Split,
             Flat => Remedy::Flat,
             _ => Remedy::List,
         };

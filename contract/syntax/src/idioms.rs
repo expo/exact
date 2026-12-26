@@ -79,7 +79,9 @@ pub fn method_fix(name: &str) -> String {
         // @ref LLP 1116.016 §5 — Exact's function, as `sum` is.
         "sortBy" => "write `sortBy(xs, x => key)`: Exact's own function, not a method of the list (a method is TypeScript's, and TypeScript has no `sortBy`)".into(),
         "firstGraphemes" => "write `firstGraphemes(text, n)`: Exact's own function, not a method of the text".into(),
-        "foldAccents" => "write `foldAccents(text)`: Exact's own function, not a method of the text".into(),
+        "foldAccents" | "graphemes" | "isIdeographic" => {
+            format!("write `{name}(text)`: Exact's own function, not a method of the text")
+        }
         _ => match refusal(name) {
             Some(why) => why,
             None => match nearest_method(name) {
@@ -204,7 +206,7 @@ pub fn refusal(name: &str) -> Option<String> {
         "substring" | "substr" => format!(
             "`{name}` is not in Contract: write `s.slice(start, end)`, the web's `String.prototype.slice`"
         ),
-        "prefix" | "take" | "graphemes" => "write `firstGraphemes(text, n)` for the first n characters of a text as people see them, or `xs.slice(0, n)` for the first n items of a list".into(),
+        "prefix" | "take" => "write `firstGraphemes(text, n)` for the first n characters of a text as people see them, or `xs.slice(0, n)` for the first n items of a list".into(),
         "charAt" => "write `firstGraphemes(text, 1)` for the first character of a text as people see it, or `text.slice(i, i + 1)` for the UTF-16 code unit at an `i` of 0 or more".into(),
         "padStart" | "padEnd" => format!(
             "`{name}` is not in Contract: pad in the data module, or align with CSS (`text-align`, a fixed `width`)"

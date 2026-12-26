@@ -430,6 +430,7 @@ fn callable(f: Stdlib) -> bool {
                 | FirstGraphemes
                 | Normalize
                 | FoldAccents
+                | IsIdeographic
                 | Includes
         );
     (scalar || f.localized()) && matches!(expr::function(f), Disposition::Lowered(_))

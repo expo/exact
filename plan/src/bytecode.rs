@@ -401,7 +401,7 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
         | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
         | TimestampAt | Open | Push | Replace | Back | Select | Go | Reset | FormatShortcut
         | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes
-        | Normalize | FoldAccents | Fragment => true,
+        | Normalize | FoldAccents | Graphemes | IsIdeographic | Fragment => true,
     }
 }
 
@@ -411,7 +411,7 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
 pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
     use Stdlib::*;
     match function {
-        Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat => true,
+        Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | Graphemes => true,
         SortBy | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml
         | ToLowerCase | ToUpperCase | T | ToFixed | FormatNumber | FormatDecimal | Map | Filter
         | Frame | RangeFrame | Measure | ElementFromPoint | ElementsFromPoint
@@ -421,7 +421,7 @@ pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
         | FormatDateRange | FormatDuration | StartsWith | EndsWith | ParseNumber | Ceil | Round
         | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | FormatShortcut | FormatDay
         | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Normalize
-        | FoldAccents | Fragment => false,
+        | FoldAccents | IsIdeographic | Fragment => false,
     }
 }
 
@@ -441,7 +441,7 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
         | SearchParam | Trim | First | At | FormatDate | FormatDateRange | FormatDuration
         | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd
         | UtcOffsetAt | TimestampAt | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt
-        | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => false,
+        | Atan2 | Exp | Log | Pow | FirstGraphemes | Graphemes | IsIdeographic | Fragment => false,
     }
 }
 
@@ -459,7 +459,9 @@ pub const fn stdlib_returns_option(function: Stdlib) -> bool {
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
         | Trim | FormatDate | FormatDateRange | FormatDuration | StartsWith | EndsWith | Ceil
         | Round | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log
-        | Pow | FirstGraphemes | Normalize | FoldAccents | Fragment => false,
+        | Pow | FirstGraphemes | Normalize | FoldAccents | Graphemes | IsIdeographic | Fragment => {
+            false
+        }
     }
 }
 

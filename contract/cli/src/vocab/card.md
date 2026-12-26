@@ -32,8 +32,9 @@ formatDateRange: formatDateRange(from, to, "medium"|"month-year"|"month-day") ->
 formatDay: formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
 formatDecimal: (cents to "12.34")
 formatNumber: formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
-formatTime: formatTime(ms, offset|zone, "short"|"2-digit") -> string  ("2:13 PM"; min east | IANA name)
+formatTime: formatTime(ms, offset|zone, "short"|"2-digit") -> string  (min east | IANA name)
 frame: (action)
+graphemes: graphemes(text) -> {segment, index}[]
 includes: s.includes(x) -> bool  (text|list)
 indexOf: s.indexOf(x) -> number
 isEmpty: s.isEmpty() -> bool
@@ -44,7 +45,7 @@ measure: (action)
 normalize: text.normalize("NFKC"?) -> string
 params: params(router, name) -> string[]
 parseNumber: parseNumber(text) -> number?  ("12px": none)
-performanceNow: (ms since launch)
+performanceNow: (since launch)
 rangeFrame: (action)
 reset: reset(r, url) -> Router
 round: (half up)
@@ -55,7 +56,6 @@ sortBy: sortBy(xs, x => key, "desc"?) -> T[]
 split: text.split(sep) -> string[]
 t: t("key", name=value) -> string
 timestampAt: timestampAt(day, "05:00", timeZone) -> number?
-toFixed: (literal digits)
 toString: x.toString() -> string
 utcOffsetAt: utcOffsetAt(ms, timeZone) -> number?
 
@@ -184,7 +184,7 @@ column:
     text("Failed")
 ```
 ### a dated record
-Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone`. Tests pin `epoch` and `time-zone`.
+`formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone`. Tests pin `epoch` and `time-zone`.
 ```contract
 state days = []
 resource time = exactTime()

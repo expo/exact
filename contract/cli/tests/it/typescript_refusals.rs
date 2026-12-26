@@ -91,6 +91,20 @@ fn a_prefix_of_characters_is_one_function_and_a_whole_count() {
 }
 
 #[test]
+fn graphemes_lists_records_and_leaves_an_apps_own_type() {
+    let parts = "graphemes(s).map(g => g.segment + g.index.toString()).join(\"\")";
+    contract::compile(&app(parts)).unwrap();
+    contract::compile(&app("isIdeographic(s)")).unwrap();
+    let own = "type Grapheme = { text: string }\n";
+    contract::compile(&format!("{own}{}", app("s"))).unwrap();
+    let refused = contract::compile(&format!("{own}{}", app(parts))).unwrap_err();
+    assert_eq!(refused.id, "type-duplicate-shape", "{}", refused.message);
+    // The same fields under another name are another type.
+    let same = "type Piece = { segment: string, index: number }\n";
+    contract::compile(&format!("{same}{}", app(parts))).unwrap();
+}
+
+#[test]
 fn normalize_takes_a_unicode_form_written_as_a_literal() {
     for call in [
         "s.normalize()",

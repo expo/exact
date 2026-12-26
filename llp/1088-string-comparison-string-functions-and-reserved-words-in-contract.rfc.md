@@ -11,4 +11,6 @@ It makes strings compare in UTF-16 code-unit order, adds `slice`, `replaceAll`, 
 
 `foldAccents(text)` gives a key to match on: canonical decomposition with every nonspacing mark (`Mn`) removed and Hangul syllables as written. It has no locale and changes no case. Letters without a decomposition (`ß`, `ø`, `ł`) and compatibility forms stay. It is a function, because JavaScript's strings have no such method. It folds `が` to `か`, so an app names it only for the fields where that is wanted.
 
+`graphemes(text)` lists the extended grapheme clusters of [UAX #29](https://www.unicode.org/reports/tr29/) as records `Grapheme { segment, index }`, the names of `Intl.Segmenter`'s segment data; `index` counts UTF-16 units, as `slice` does. Each cluster is a list step, so a long text needs a bound, as with `split`. `isIdeographic(text)` is true when a scalar of the text has Unicode's `Ideographic` property.
+
 Its public text has not been written. Cite it by number, and do not rely on content it does not yet have.

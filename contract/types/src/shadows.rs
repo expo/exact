@@ -13,7 +13,17 @@ pub(crate) fn stdlib_reserves_name(name: &str) -> bool {
     use Stdlib::*;
     !matches!(
         Stdlib::from_name(name),
-        None | Some(Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Normalize | FoldAccents)
+        None | Some(
+            Cbrt | Atan2
+                | Exp
+                | Log
+                | Pow
+                | FirstGraphemes
+                | Normalize
+                | FoldAccents
+                | Graphemes
+                | IsIdeographic
+        )
     )
 }
 

@@ -181,6 +181,8 @@ roster! {
         FirstGraphemes => first_graphemes,
         Normalize => normalize,
         FoldAccents => fold_accents,
+        Graphemes => graphemes,
+        IsIdeographic => is_ideographic,
         Sin => sin,
         Cos => cos,
         Sqrt => sqrt,
@@ -627,6 +629,22 @@ impl Args<'_> {
             self.text(0)?,
             MAX_STRING,
         ))
+    }
+    fn graphemes(&mut self) -> Result<Value, Trap> {
+        use exact_stdlib::text::graphemes;
+        self.step(graphemes(self.text(0)?).count())?;
+        let mut index = 0;
+        let segments = graphemes(self.text(0)?).map(|segment| {
+            let at = index;
+            index += segment.encode_utf16().count();
+            Value::record(vec![Value::str(segment), Value::Number(at as f64)])
+        });
+        keep_list(segments.collect(), self.pc)
+    }
+    fn is_ideographic(&mut self) -> Result<Value, Trap> {
+        Ok(Value::Bool(exact_stdlib::unicode::is_ideographic(
+            self.text(0)?,
+        )))
     }
     /// Text made from the first argument within `MAX_STRING`. An equal text keeps its storage.
     fn same_or(&self, made: Option<alloc::borrow::Cow<'_, str>>) -> Result<Value, Trap> {

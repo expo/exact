@@ -2,7 +2,10 @@
 //! only when its plan calls that function.
 use alloc::{borrow::Cow, string::String};
 use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
-use icu_properties::{props::GeneralCategory, CodePointMapData};
+use icu_properties::{
+    props::{GeneralCategory, Ideographic},
+    CodePointMapData, CodePointSetData,
+};
 
 /// A normalization form of UAX #15.
 #[derive(Clone, Copy)]
@@ -64,6 +67,12 @@ pub fn fold_accents(text: &str, max_bytes: usize) -> Option<Cow<'_, str>> {
             .chain(syllable)
     });
     collect_bounded(folded, max_bytes).map(Cow::Owned)
+}
+
+/// Whether a scalar of `text` has Unicode's `Ideographic` property (LLP 1088).
+pub fn is_ideographic(text: &str) -> bool {
+    let set = CodePointSetData::new::<Ideographic>();
+    !text.is_ascii() && text.chars().any(|c| set.contains(c))
 }
 
 fn collect_bounded(chars: impl Iterator<Item = char>, max_bytes: usize) -> Option<String> {

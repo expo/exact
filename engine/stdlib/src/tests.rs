@@ -181,6 +181,36 @@ fn fold_accents_removes_nonspacing_marks_and_nothing_else() {
 }
 
 #[test]
+fn graphemes_partition_a_text_as_people_see_it() {
+    for (text, want) in [
+        (
+            "葛\u{e0100}か\u{3099}𠮷葛",
+            &["葛\u{e0100}", "か\u{3099}", "𠮷", "葛"][..],
+        ),
+        ("👩‍💻🇯🇵🇫🇷🇮a", &["👩‍💻", "🇯🇵", "🇫🇷", "🇮", "a"]),
+        ("e\u{301}\r\nक्षि", &["e\u{301}", "\r\n", "क्षि"]),
+        ("\u{301}x", &["\u{301}", "x"]),
+        ("", &[]),
+    ] {
+        assert_eq!(graphemes(text).collect::<Vec<_>>(), want, "{text:?}");
+    }
+    assert_eq!(
+        [
+            "葛\u{e0100}",
+            "か\u{3099}",
+            "𠮷",
+            "a葛",
+            "々",
+            "〇",
+            "",
+            "a"
+        ]
+        .map(is_ideographic),
+        [true, false, true, true, false, true, false, false]
+    );
+}
+
+#[test]
 fn a_calendar_count_completes_when_the_later_day_reaches_the_earlier() {
     use CalendarUnit::*;
     for (from, to, unit, expected) in [

@@ -36,13 +36,15 @@ formatDecimal(units, digits) -> string  (cents to "12.34")
 formatDuration(ms, "short" or "long", units) -> string
 formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatShortcut(chord) -> string
-formatTime(ms, offset|zone, "short"|"2-digit") -> string  ("2:13 PM"; min east | IANA name)
+formatTime(ms, offset|zone, "short"|"2-digit") -> string  (min east | IANA name)
 fragment(entry) -> string
 frame(id) -> Geometry  (action)
 go(router, location) -> Router
+graphemes(text) -> {segment, index}[]
 s.includes(x) -> bool  (text|list)
 s.indexOf(x) -> number
 s.isEmpty() -> bool
+isIdeographic(text) -> bool
 xs.join(sep) -> string
 s.length -> number  (text|list)
 log(x) -> number
@@ -54,7 +56,7 @@ text.normalize("NFKC"?) -> string
 open(router, location) -> Router
 params(router, name) -> string[]
 parseNumber(text) -> number?  ("12px": none)
-performanceNow() -> number  (ms since launch)
+performanceNow() -> number  (since launch)
 pow(x, y) -> number
 push(router, location) -> Router
 querySelectorAll(selector) -> string[]
@@ -78,7 +80,7 @@ text.startsWith(prefix) -> bool
 sum(xs) -> number
 t("key", name=value) -> string
 timestampAt(day, "05:00", timeZone) -> number?
-n.toFixed(digits) -> string  (literal digits)
+n.toFixed(digits) -> string
 text.toLowerCase() -> string
 top(router) -> Entry
 x.toString() -> string
@@ -205,7 +207,7 @@ reading and writing data: Draw rows while `current(x)`; `match` (`Ok`, `Pending`
       text(items.join(", "))
     if failed(items):
       text("Failed")
-a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone`. Tests pin `epoch` and `time-zone`.
+a dated record: `formatDay` says Today/Yesterday, `time.utcOffset` is now's: a stored time takes `time.timeZone`. Tests pin `epoch` and `time-zone`.
   state days = []
   resource time = exactTime()
   action log:

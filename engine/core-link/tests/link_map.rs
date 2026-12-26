@@ -347,8 +347,8 @@ const FAMILIES: &[Family] = &[
         users: &[],
         bound: None,
     },
-    // `normalize` and `foldAccents` read their data by the call, and no product here
-    // makes one.
+    // `normalize`, `foldAccents` and `isIdeographic` read their data by the call, and no
+    // product here makes one.
     Family {
         path: &["icu_normalizer"],
         named: &[],

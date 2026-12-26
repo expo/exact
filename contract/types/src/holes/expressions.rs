@@ -426,7 +426,8 @@ impl HoleWalker<'_, '_> {
                 return;
             }
             "trim" | "toLowerCase" | "toUpperCase" | "parseNumber" | "startsWith" | "endsWith"
-            | "split" | "replaceAll" | "normalize" | "foldAccents" => {
+            | "split" | "replaceAll" | "normalize" | "foldAccents" | "graphemes"
+            | "isIdeographic" => {
                 for arg in args {
                     self.check_expr(
                         arg,
