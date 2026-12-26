@@ -72,6 +72,7 @@ component Search:
 
 - The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
+- `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. The web, iOS, Android and macOS cut a paste to fit and never keep half an emoji. Text that an input method composes is cut when it is committed. An action can still assign a longer value. Windows takes a limit from 1 to 4,096 and refuses a whole edit that does not fit. Linux refuses `maxlength`, so check the length in the `input` action there. A field with `type="email" multiple` has no limit in a native app.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only. For text that arrives later, such as a transcript, [replace the range it was asked for](contract-grammar.md#replace-a-range-later).
 - Set `user-select="text"` on a standalone `text` to let readers select and copy words on iOS, macOS, Android and the web. [Android](platforms/android.md#known-limits) takes it on fewer texts. On macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text).
 
@@ -135,13 +136,13 @@ On macOS, a chord with Command or Control, such as `Mod+D`, can still press a bu
 
 A browser ignores the chord until `app.json` has `"web_shortcuts": {}`. `exact check web` warns when it is missing. `formatShortcut(chord)` shows the same chord in a menu or tooltip, also while the shortcut is off.
 
-```contract
+```text
 button "Open" aria-keyshortcuts="Mod+Shift+O" title=formatShortcut("Mod+Shift+O")
 ```
 
 The label reads `⇧⌘O` on macOS, iOS and iPadOS and `Ctrl+Shift+O` on Windows, Linux and Android. Pass one chord at a time. An invalid chord or a list gives `""`. On the web the published HTML leaves the label empty until the page starts and reads the reader’s platform. Set a `min-width` on a visible label to reserve its space.
 
-[Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Linux and Windows support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`. Android does not dispatch these shortcuts.
+[Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Linux, Windows and [terminal apps](platforms/terminal.md#add-keyboard-shortcuts) support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`. Android does not dispatch these shortcuts.
 
 ## Dialogs, menus and sheets
 
@@ -647,17 +648,17 @@ component Groceries:
 A row with a title and a value, each a direct `text` child, gets the platform's layout: side by side, or stacked at large text sizes. A wrapper around one of them turns the row into a layout of your own. Add `requires="value-row"` to be told when a refactor does that. `exact check` then names the child that no longer fits. An `if` can still show the value. The attribute checks the layout only and adds nothing to the app.
 
 ```contract
-component Setting(name: string, value: string):
-  view:
-    row requires="value-row":
-      text name
-      text value
-
 component App:
   view:
     list listStyle="inset-grouped":
       section:
         Setting(name="Meaning", value="Cat")
+
+component Setting(name: string, value: string):
+  view:
+    row requires="value-row":
+      text name
+      text value
 ```
 
 For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads as a unit, including its header, all its rows and any footer. A single long section still builds every row. Use the section key for `scrollIntoView` and estimate the height of the whole section, including the space between cards.
@@ -679,7 +680,7 @@ To keep a title and a source line above the card, put a column of text
 labels in the section header. Each label can have its own font and colour.
 For a picture beside a label, put one `text` and its images in a `row`.
 
-```contract
+```text
 section:
   header:
     column:
@@ -800,7 +801,7 @@ On iOS and the web, a `grouped` or `inset-grouped` settings list can reorder one
 
 A `row`, `button` or `link` without a grip keeps its place. It can stand before or after the loop, like “Add…” here, or in another section.
 
-```contract
+```text
 list id="choices" height=360 listStyle="inset-grouped" reorderdrop=drop:
   section:
     header:

@@ -1,6 +1,33 @@
 use crate::tests::addressed;
 
 #[test]
+fn a_module_file_beyond_the_split_policy_is_named() {
+    for (path, js, beyond) in [
+        ("a.js", "export const twice=n=>n*2", false),
+        ("a.js", "const evaluate=1,functional=2,Workers=3", false),
+        ("a.js", "new Worker(url)", true),
+        ("a.js", "navigator.serviceWorker.register(url)", true),
+        ("a.js", "await WebAssembly.instantiate(bytes)", true),
+        ("a.js", "new Function('return 1')", true),
+        ("a.js", "document.createElement('script')", true),
+        ("a.js", "document.createElement('SCRIPT')", true),
+        ("a.js", "import x from 'https://cdn.example/x.js'", true),
+        ("a.js", "await import(`https://cdn.example/x.js`)", true),
+        ("a.js", "await import('//cdn.example/x.js')", true),
+        ("a.js", "import x from 'HTTPS://cdn.example/x.js'", true),
+        ("a.js", "await fetch('https://api.example/x')", false),
+        ("a.js", "import x from './x.js' // the local one", false),
+        ("a.wasm", "", true),
+    ] {
+        let named = |workers| super::beyond_policy(path, js.as_bytes(), workers);
+        assert_eq!(named(false), beyond, "{path} {js}");
+        // The policy of an app with workers of its own admits them.
+        let worker = js.contains("Worker(") || js.contains("serviceWorker");
+        assert_eq!(named(true), beyond && !worker, "{path} {js}");
+    }
+}
+
+#[test]
 fn beta_package_keyboard_and_clipboard_bundle_pay_for_use() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
