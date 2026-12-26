@@ -79,14 +79,20 @@ impl App {
     }
 
     fn rest_at(&mut self, id: u32, offset: f32) {
+        assert!(self.report(id, offset));
+    }
+
+    /// Whether the engine took the turn of a scroll that came to rest.
+    fn report(&mut self, id: u32, offset: f32) -> bool {
         self.now += 1;
         let (revision, generation) = (self.scene.revision, self.scene.nodes[&id].generation);
         // As the canvas prints its floats.
         let range = format!("{offset:?}/100.0");
-        assert!(self
+        let taken = self
             .session
-            .native_event(revision, id, generation, 255, range, self.now));
+            .native_event(revision, id, generation, 255, range, self.now);
         self.show();
+        taken
     }
 }
 
@@ -113,6 +119,38 @@ fn a_row_says_once_that_its_delete_opened_and_once_that_it_closed() {
         app.rest_at(app.swipe("a").0, 0.);
         assert_eq!(app.log(), format!("{both} a:closed>open a:open>closed"));
     }
+}
+
+/// A refused action changed nothing, so the row's next rest at that end asks again.
+#[test]
+fn a_refused_action_runs_again_at_the_next_rest() {
+    let source = app(PLAIN, TOGGLE)
+        .replace("state log = \"\"", "state log = \"\"\n  state parts = 1.5\n  action mend:\n    parts = parts == 1 ? 1.5 : 1")
+        .replace("= `${log}", "= `${range(parts).length > 0 ? log : `none`}")
+        .replace(
+            "      text `log",
+            "      button \"Mend\" press=mend testId=\"mend\"\n      text `log",
+        );
+    let mut app = App::new(&source);
+    let mend = |app: &mut App| {
+        app.now += 1;
+        let button = app.scene.by_test_id("mend").unwrap();
+        let generation = app.scene.nodes[&button].generation;
+        assert!(app
+            .session
+            .press(app.scene.revision, button, generation, app.now));
+        app.show();
+    };
+    let (row, closed, opened) = app.swipe("a");
+    assert!(!app.report(row, opened) && app.log() == "log");
+    mend(&mut app);
+    app.rest("a", true);
+    assert_eq!(app.log(), "log a:closed>open");
+    mend(&mut app);
+    assert!(!app.report(row, closed) && app.log() == "log a:closed>open");
+    mend(&mut app);
+    app.rest("a", false);
+    assert_eq!(app.log(), "log a:closed>open a:open>closed");
 }
 
 #[test]

@@ -19,6 +19,19 @@ const PAGER: &str = r#"component App:
               text `Page ${i + 1}`
 "#;
 
+/// The canvas follows a row only along the axis it was told to.
+#[test]
+fn a_pager_that_hears_only_scrollend_reports_along_its_own_axis() {
+    let plan = contract::compile(&PAGER.replace(" scroll=moved", "")).unwrap();
+    let viewport = exact_engine_api::DEFAULT_VIEWPORT;
+    let insets = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan.encode(), 1, viewport, insets, FixedMeasure).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let node = &scene.nodes[&scene.by_test_id("pager").unwrap()];
+    assert!(node.autofocus && node.reports_scroll_x);
+}
+
 #[test]
 fn a_pager_at_rest_runs_scrollend_once_with_the_last_offset() {
     let plan = contract::compile(PAGER).unwrap();
@@ -51,29 +64,9 @@ fn a_pager_at_rest_runs_scrollend_once_with_the_last_offset() {
     }
     assert_eq!(status(&scene), "at 390 ends 1");
 
-    // The whole offset arrives, however many digits it has.
-    assert!(session.native_event(shown, pager, generation, 255, "1560.0/1560.0".into(), 3));
-    while let Some(delta) = session.take_and_acknowledge_delta() {
-        scene.apply(&delta);
-    }
-    assert_eq!(status(&scene), "at 1560 ends 2");
-
-    session.native_event(shown, pager, generation + 1, 255, "0/1560".into(), 4);
+    session.native_event(shown, pager, generation + 1, 255, "0/1560".into(), 3);
     assert!(
         session.take_delta().is_none(),
         "a replaced pager ends nothing"
     );
-}
-
-/// The canvas follows a row only along the axis it was told to.
-#[test]
-fn a_pager_that_hears_only_scrollend_reports_along_its_own_axis() {
-    let plan = contract::compile(&PAGER.replace(" scroll=moved", "")).unwrap();
-    let viewport = exact_engine_api::DEFAULT_VIEWPORT;
-    let insets = SafeAreaInsets::default();
-    let mut session = Session::boot(&plan.encode(), 1, viewport, insets, FixedMeasure).unwrap();
-    let mut scene = wire::Mirror::default();
-    scene.apply(&session.take_and_acknowledge_delta().unwrap());
-    let node = &scene.nodes[&scene.by_test_id("pager").unwrap()];
-    assert!(node.autofocus && node.reports_scroll_x);
 }

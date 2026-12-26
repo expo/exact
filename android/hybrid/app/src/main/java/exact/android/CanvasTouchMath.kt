@@ -654,6 +654,7 @@ internal class CanvasScrollReports(
     private val onScrollReport: (Int, Float) -> Unit,
 ) {
     private val moved = ArrayList<ScrollOwner>(1)
+    val owesEnd get() = moved.isNotEmpty()
     private var deferred: ScrollOwner? = null
     private var pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, ScrollOwner>() else null
     private var lastReported: ScrollOwner? = null
@@ -694,13 +695,10 @@ internal class CanvasScrollReports(
         pendingScrolls?.values?.removeAll { scene.replaceDeferredScroll(it.id, it.generation, it.across) }
     }
 
-    /** Whether an offset that the app wrote is the first to owe a `scrollend`. */
-    fun queueWrites(root: Int): Boolean {
-        var owes = false
-        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root) { owes = moved(it) || owes }
+    fun queueWrites(root: Int) {
+        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root) { moved(it) }
         deferred = deferred?.takeUnless { pendingScrolls?.containsKey(it.id) == true }
         writesQueuedAt = scene.applyStamp
-        return owes
     }
 
     fun discardDeferred(id: Int) {

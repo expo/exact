@@ -505,12 +505,57 @@ final class CanvasHandoffTest {
         scrollFrame(false);
         // The app closes a row that it keeps by writing the offset.
         rests.clear();
+        write(list, 4, 0);
+        expect(rests.equals(List.of("0.0/96.0")), "a written offset owes one end " + rests);
+    }
+
+    private void write(SceneNode node, int axis, float offset) {
         scene.setRevision(scene.getRevision() + 1);
-        var write = SceneMetadataKt.readScrollRequest(scene, list, 4, ByteBuffer.allocate(4).putFloat(0).flip());
-        SceneMetadataKt.applyScrollBounds(list, null, write, false);
+        var write = SceneMetadataKt.readScrollRequest(scene, node, axis, ByteBuffer.allocate(4).putFloat(offset).flip());
+        SceneMetadataKt.applyScrollBounds(node, null, write, false);
         canvas.applyAuthoredScroll$main();
         canvas.onSceneUpdated();
-        expect(rests.equals(List.of("0.0/96.0")), "a written offset owes one end " + rests);
+    }
+
+    // An offset that the app writes while another scroller moves ends with that movement.
+    private void writeDuringScroll(boolean wheel) {
+        list.scrollFlags = 0;
+        var row = new SceneNode(5);
+        row.setParentId(3);
+        row.setKind(KIND_SCROLL);
+        row.setFlags(FLAG_SCROLLS);
+        row.setY(600);
+        row.setWidth(400);
+        row.setHeight(48);
+        row.setContentWidth(496);
+        row.setContentHeight(48);
+        row.scrollFlags = 2 | 16;
+        row.setScrollX(96);
+        list.setChildren(new int[]{5});
+        scene.getNodes().put(5, row);
+        if (wheel) wheel(-40);
+        else {
+            owner(ACTION_DOWN, 316);
+            owner(ACTION_MOVE, 260);
+        }
+        write(row, 4, 0);
+        expect(rests.isEmpty() && list.getScrollY() == 40, "said an end while the list moved " + rests);
+        if (wheel) canvas.stopScroll$main(true, false);
+        else canvas.cancelActiveInteractionForPredictiveBack$main();
+        expect(rests.equals(List.of("0.0/96.0")), "the stop lost the row's end " + rests);
+    }
+
+    private void writeStopsItsOwnScroll(boolean wheel) {
+        list.scrollFlags = 16;
+        VelocityTracker.yForTest.put(7, -1200f);
+        if (wheel) wheel(-40);
+        else {
+            drag();
+            owner(ACTION_UP, 260);
+            expect(canvas.frameForTest != null, "missing fling");
+        }
+        write(list, 8, 10);
+        expect(rests.equals(List.of("10.0/300.0")), "a written offset owes one end " + rests);
     }
 
     // A wheel run counts the stops from its own start, not from the start of an earlier drag.
@@ -1498,6 +1543,10 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest().horizontalSnap();
         new CanvasHandoffTest(false).interruptedHorizontalSnap();
         new CanvasHandoffTest(false).rowSwipe();
+        for (var wheel : List.of(false, true)) {
+            new CanvasHandoffTest(false).writeDuringScroll(wheel);
+            new CanvasHandoffTest(false).writeStopsItsOwnScroll(wheel);
+        }
         new CanvasHandoffTest(false).wheelAfterSnappedDrag();
         for (var action : Interruption.values()) new CanvasHandoffTest(false).interruptedSnap(action);
         new CanvasHandoffTest().sheetOverCoveredPage();

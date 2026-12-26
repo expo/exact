@@ -28,46 +28,48 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         node: u32,
         generation: u32,
         offset: f64,
+        hostless: bool,
         writes: &mut Vec<Write>,
     ) -> Verdict {
         let Some(session) = self.session.as_ref() else {
             return Verdict::Ended;
         };
-        let row = session.shown_target(&self.view.numbers, node, generation);
+        let row = self.rested_target(node, generation, hostless);
         let Some(row) = row.filter(|&row| session.handler(row, Toggle).is_some()) else {
             return Verdict::Accepted;
         };
-        let Some([low, high]) = self.closed_offsets(row, node) else {
+        let Some([low, high]) = self.closed_offsets(row) else {
             return Verdict::Accepted;
         };
         let open = offset <= low - 1. || offset >= high + 1.;
-        let held = self
-            .swipes
-            .iter()
-            .position(|s| s.row == row && s.generation == generation);
-        match held {
-            None if open => {
-                let closed = session.hold(row, Toggle, states(false));
-                self.swipes.extend(closed.map(|closed| OpenSwipe {
-                    row,
-                    generation,
-                    closed,
-                }));
-            }
-            Some(at) if !open => drop(self.swipes.swap_remove(at)),
-            _ => return Verdict::Accepted,
+        let held = |s: &OpenSwipe| s.row == row && s.generation == generation;
+        if open == self.swipes.iter().any(held) {
+            return Verdict::Accepted;
         }
-        self.deliver_action(row, Toggle, Some(states(open)), writes)
+        // The action can take the row away, so its closing call is read first.
+        let closed = session.hold(row, Toggle, states(false)).filter(|_| open);
+        let verdict = self.deliver_action(row, Toggle, Some(states(open)), writes);
+        // After a refusal the row's next rest at this end tries again.
+        if verdict == Verdict::Accepted {
+            self.swipes.retain(|s| !held(s));
+            self.swipes.extend(closed.map(|closed| OpenSwipe {
+                row,
+                generation,
+                closed,
+            }));
+        }
+        verdict
     }
 
     /// The range of offsets at which the row shows its content and none of its actions. A drag
     /// back ends at the content. A row without leading actions starts at 0, before any inset.
-    fn closed_offsets(&self, row: SlotId, node: u32) -> Option<[f64; 2]> {
-        let site = self.session.as_ref()?.node_site(row)?;
+    fn closed_offsets(&self, row: SlotId) -> Option<[f64; 2]> {
+        let session = self.session.as_ref()?;
+        let site = session.node_site(row)?;
         let before = exact_core_plan::presentation::swipe_content(&self.plan, site)?;
-        let scene = self.view.scene.snapshot();
-        let content = *scene.item(node)?.children.get(before)?;
-        let content = f64::from(scene.item(content)?.node.x);
+        // An authored test publishes no scene, so read the box that layout settled.
+        let content = session.reader().child_order(row).get(before as u32)?;
+        let content = f64::from(session.core().layout_output(content)?.rect.x) / 64.;
         let start = if before == 0 { 0. } else { content };
         Some([start.min(content), start.max(content)])
     }

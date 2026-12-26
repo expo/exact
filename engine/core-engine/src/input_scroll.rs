@@ -354,13 +354,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     // A scroll or edge action can retire the original row. Hostless input
     // also checks that the target is still interactive before delivery.
-    fn scrollend_target(&self, node: u32, generation: u32, hostless: bool) -> Option<SlotId> {
+    pub(crate) fn rested_target(
+        &self,
+        node: u32,
+        generation: u32,
+        hostless: bool,
+    ) -> Option<SlotId> {
         let session = self.session.as_ref()?;
         let id = session.shown_target(&self.view.numbers, node, generation)?;
-        if hostless && (self.slot_inert(&session.reader(), id) || self.covers(id, node)) {
-            return None;
-        }
-        session.handler(id, Scrollend).map(|_| id)
+        let blocked = hostless && (self.slot_inert(&session.reader(), id) || self.covers(id, node));
+        (!blocked).then_some(id)
+    }
+
+    fn scrollend_target(&self, node: u32, generation: u32, hostless: bool) -> Option<SlotId> {
+        let id = self.rested_target(node, generation, hostless)?;
+        self.session.as_ref()?.handler(id, Scrollend).map(|_| id)
     }
 
     pub(crate) fn scroll_event(
@@ -376,22 +384,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         #[cfg(any(not(exact_native), not(exact_core_product)))]
         if const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 } {
-            if let Some((generation, prior_action)) = outcome.scrollend {
-                if let Some(id) = self.scrollend_target(node, generation, true) {
-                    let refused_before = self.log.refused.len();
-                    let verdict = self.deliver_action(id, Scrollend, None, writes);
-                    if verdict != Verdict::Accepted {
-                        // Reopening a checkpoint must retain an earlier scroll or edge commit.
-                        if !prior_action && writes.len() <= writes_before {
-                            return Err(verdict);
-                        }
-                        self.log.refused.truncate(refused_before);
+            if let Some((generation, mut committed)) = outcome.scrollend {
+                let refused_before = self.log.refused.len();
+                // Reopening a checkpoint must retain an earlier commit of this scroll.
+                let mut settle = |engine: &mut Self, verdict, writes: &[Write]| {
+                    if verdict == Verdict::Accepted {
+                        committed = true;
+                    } else if committed || writes.len() > writes_before {
+                        engine.log.refused.truncate(refused_before);
+                    } else {
+                        return Err(verdict);
                     }
+                    Ok(())
+                };
+                if let Some(id) = self.scrollend_target(node, generation, true) {
+                    let verdict = self.deliver_action(id, Scrollend, None, writes);
+                    settle(self, verdict, writes)?;
                 }
                 #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-                match self.swipe_rested(node, generation, outcome.position.offset, writes) {
-                    Verdict::Accepted => {}
-                    refused => return Err(refused),
+                {
+                    let offset = outcome.position.offset;
+                    let verdict = self.swipe_rested(node, generation, offset, true, writes);
+                    settle(self, verdict, writes)?;
                 }
             }
         }
@@ -856,7 +870,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-            return self.swipe_rested(node, generation, offset, writes);
+            return self.swipe_rested(node, generation, offset, false, writes);
         }
         Verdict::Accepted
     }
