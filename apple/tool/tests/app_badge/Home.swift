@@ -12,16 +12,21 @@ final class Observe: XCTestCase {
     choice.tap()
   }
 
-  /// The icon's value is "3 new items", or empty without a number.
+  /// Reads the icon on the Home Screen and returns to the app. Its value is "3 new items", or
+  /// empty without a number.
   @MainActor private func icon(_ number: String, line: UInt = #line) {
+    XCUIDevice.shared.press(.home)
+    XCUIDevice.shared.press(.home)
     let icon = home.icons["Badge"]
+    XCTAssertTrue(icon.waitForExistence(timeout: 20), home.debugDescription, line: line)
     let shown = NSPredicate { _, _ in
       let value = icon.value as? String ?? ""
       return number.isEmpty ? value.isEmpty : value.hasPrefix(number + " ")
     }
     let wait = XCTNSPredicateExpectation(predicate: shown, object: nil)
-    let found = XCTWaiter.wait(for: [wait], timeout: 30)
-    XCTAssertEqual(found, .completed, "\(String(describing: icon.value))", line: line)
+    let found = XCTWaiter.wait(for: [wait], timeout: 20)
+    XCTAssertEqual(found, .completed, "\(icon.debugDescription)", line: line)
+    app.activate()
   }
 
   @MainActor private func shows(_ text: String, line: UInt = #line) {
@@ -42,7 +47,6 @@ final class Observe: XCTestCase {
     icon("12")
     app.terminate()
     icon("12")
-    app.launch()
     app.buttons["Clear"].tap()
     icon("")
   }
@@ -55,6 +59,17 @@ final class Observe: XCTestCase {
     app.buttons["Three"].tap()
     icon("3")
     XCTAssertFalse(home.alerts.firstMatch.exists)
+  }
+
+  /// The number asked alone, and a reminder still shows its banner.
+  @MainActor func BeforeReminder() {
+    app.launch()
+    app.buttons["Three"].tap()
+    answer("Allow")
+    icon("3")
+    app.buttons["Remind"].tap()
+    let banner = home.descendants(matching: .any)["NotificationShortLookView"]
+    XCTAssertTrue(banner.waitForExistence(timeout: 20), home.debugDescription)
   }
 
   @MainActor func Refused() {

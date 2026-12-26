@@ -34,7 +34,12 @@ fn the_icon_shows_the_number_only_with_the_permission() -> Result<()> {
     ])?);
     simctl(&["bootstatus", &phone.0, "-b"])?;
     // Each case answers the request of a new installation.
-    for case in ["testGranted", "testAfterReminder", "testRefused"] {
+    for case in [
+        "testGranted",
+        "testAfterReminder",
+        "testBeforeReminder",
+        "testRefused",
+    ] {
         let _ = simctl(&["uninstall", &phone.0, &product.identifier]);
         observer::install(&phone.0, &product.bundle)?;
         let source = include_str!("app_badge/Home.swift")
