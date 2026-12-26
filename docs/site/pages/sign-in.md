@@ -270,15 +270,15 @@ separately.
 
 ### Use another secret in a header
 
-On iOS, a request can use a second header such as `header "X-Device-Key" "{secret:device.key}"`. Declare `secret.keep device.key` in the app's data module. If you put the grant only in `app.json`, the compiler reports `app-auth-source-secret`. The grant lets the host read the secret. The value must already be in the Keychain when the request leaves.
+On iOS and macOS, a request can use a second header such as `header "X-Device-Key" "{secret:device.key}"`. Declare `secret.keep device.key` in the app's data module. If you put the grant only in `app.json`, the compiler reports `app-auth-source-secret`. The grant lets the host read the secret. The value must already be in the Keychain when the request leaves.
 
-In `app.ts`, export the grants as a single string literal, with one grant per line.
+On iOS, export the grants in `app.ts` as one plain string literal or one template without `${…}`, with one grant per line. The compiler also reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant, or if it has a `clock` or `crypto.random` line.
 
 ```ts app.ts
 export const grants = "secret.keep device.key";
 ```
 
-If the app has no `app.ts` and uses a Rust data crate (`data/Cargo.toml`), return the literal from `grants()` in `data/src/lib.rs`.
+On macOS (which refuses `app.ts` in an account collection), or on iOS without `app.ts`, use a Rust data crate (`data/Cargo.toml`) and return the literal from `grants()` in `data/src/lib.rs`.
 
 ```rust data/src/lib.rs
 pub fn grants() -> &'static str {

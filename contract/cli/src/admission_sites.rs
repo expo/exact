@@ -26,7 +26,7 @@ pub fn by_message(uses: Vec<(AdmissionSite, String)>) -> Vec<(BTreeSet<Admission
 
 /// What `target` accepts and does nothing with, and rows its window cannot reach.
 pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
-    use exact_core_plan::BindingKey as _;
+    use exact_core_plan::{presentation, BindingKey as _, Declaration};
     let native = matches!(target, "android" | "ios" | "macos");
     let rows = native.then(|| crate::page_growth::unscrolled_rows(plan));
     let mut uses = Vec::from_iter(rows.flatten());
@@ -39,9 +39,46 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             }
         }
     }
+    let reader = match target {
+        "ios" => "iOS",
+        "macos" => "macOS",
+        "android" => "Android",
+        "linux" => "Linux",
+        _ => return uses,
+    };
+    let silent = |prop| match target {
+        // Android has no field for it.
+        "android" => prop == PropId::AccessibilityReadOnly,
+        // Neither GTK nor AccessKit passes these numbers to AT-SPI.
+        "linux" => matches!(
+            prop,
+            PropId::AccessibilityRowCount
+                | PropId::AccessibilityColCount
+                | PropId::AccessibilityRowIndex
+                | PropId::AccessibilityColIndex
+        ),
+        _ => true,
+    };
+    for (index, node) in plan.nodes.iter().enumerate() {
+        for id in node.bindings.iter() {
+            let binding = plan.binding(id);
+            let Some(prop) = PropId::from_wire(binding.id).filter(|&prop| binding.is_prop(prop))
+            else {
+                continue;
+            };
+            if let Some(attr) = prop.widget_aria().filter(|_| silent(prop)) {
+                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+                uses.push((site, format!("{reader} does not tell its screen reader about `{}`. What people need to know there belongs in the `aria-label` of the element.", attr.name)));
+            }
+        }
+    }
     if target != "android" {
         return uses;
     }
+    let photos: BTreeSet<_> = (0..plan.nodes.len() as u32)
+        .filter_map(|id| presentation::drag(plan, NodesId(id), true))
+        .map(|(target, _)| target)
+        .collect();
     let heard = heard_keys(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
         for id in node.handlers.iter() {
@@ -63,20 +100,30 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
                 .into_iter()
                 .find(|&style| binding.is_style(style));
             let Some(style) = style else { continue };
-            let mut plays = false;
+            let exit = style == StyleId::ExitAnimation;
+            let (mut plays, mut paints) = (false, false);
             let known = exact_core_plan::binding_closed_values(plan, &binding, |value| {
-                plays |= value.as_str() != Some("none");
+                let list = exact_core_plan::parse_keyframe_animation(plan, exit, &value)?;
+                if let Declaration::KeyframeAnims(list) = list {
+                    plays = true;
+                    let mut stops = list.entries().iter().flat_map(|a| a.stops.iter());
+                    paints |= stops.any(|stop| stop.background.is_some());
+                }
                 Some(())
             });
-            if plays || known.is_none() {
-                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-                let message = if style == StyleId::Animation {
-                    "Android does not play `animation`. The view shows its resting styles. To animate a change of `opacity`, `scale` or `translate`, use `transition`."
-                } else {
-                    "Android does not play `-exact-exit-animation`. The view disappears at once."
-                };
-                uses.push((site, message.into()));
-            }
+            let owner = NodesId(index as u32);
+            let message = if !plays && known.is_some() {
+                continue;
+            } else if exit {
+                "Android does not play `-exact-exit-animation`. The view disappears at once."
+            } else if presentation::may_have_gesture(plan, &node) || photos.contains(&owner) {
+                "Android does not play `animation` on a box that a `gesture` or `transformDragFor` moves. Put the animation on a box around it or inside it."
+            } else if paints {
+                "Android does not play `background-color` keyframes. The view keeps its resting background."
+            } else {
+                continue;
+            };
+            uses.push((AdmissionSite::NodeBinding(owner, id), message.into()));
         }
     }
     uses
@@ -88,7 +135,7 @@ fn heard_keys(plan: &Plan) -> BTreeSet<HandlersId> {
     let mounts = exact_core_plan::Mounts::new(plan, &mut index);
     let bubbling = exact_core_plan::bubbling_keys(plan);
     let mut heard = BTreeSet::new();
-    for surface in exact_core_plan::key_surfaces(plan) {
+    for surface in exact_core_plan::key_surfaces(plan, &[EventKind::Key]) {
         let around = mounts.ancestors(&surface);
         let mut bubbles = true;
         for node in [surface]
@@ -222,6 +269,55 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
         Some(refusal.into())
     };
     plan.nodes.iter().enumerate().filter_map(refusal).collect()
+}
+
+/// A button in the menu bar or the tray has no place in a window that these rows could change.
+fn status_place_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    use exact_core_plan::{native_tables::binding_uses_menu_placement, node_bindings, BindingKey};
+    const MOVES: [(StyleId, &str); 9] = [
+        (StyleId::PositionType, "position"),
+        (StyleId::Top, "top"),
+        (StyleId::Right, "right"),
+        (StyleId::Bottom, "bottom"),
+        (StyleId::Left, "left"),
+        (StyleId::InsetBlockStart, "inset-block-start"),
+        (StyleId::InsetBlockEnd, "inset-block-end"),
+        (StyleId::InsetInlineStart, "inset-inline-start"),
+        (StyleId::InsetInlineEnd, "inset-inline-end"),
+    ];
+    let place = match target {
+        "macos" => "the menu bar",
+        "linux" | "windows" => "the tray",
+        _ => return Vec::new(),
+    };
+    let mut errors = Vec::new();
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let mut bindings = node_bindings(plan, &node);
+        if !bindings.any(|b| binding_uses_menu_placement(plan, &b, "status")) {
+            continue;
+        }
+        let mut places: Vec<(Option<Span>, &str)> = Vec::new();
+        for (row, name) in MOVES {
+            if !node_bindings(plan, &node).any(|b| b.is_style(row)) {
+                continue;
+            }
+            let source = map.and_then(|m| m.binding_source(index, BindingKind::Style, row as u16));
+            let span = source.map(|(_, span)| span);
+            match places.last_mut() {
+                // One `inset` sets all four sides.
+                Some((at, said)) if span.is_some() && *at == span => *said = "inset",
+                _ => places.push((span, name)),
+            }
+        }
+        errors.extend(places.into_iter().map(|(span, name)| {
+            CompileError::from(contract_lower::LowerError {
+                id: "lower-attr-value",
+                span: span.unwrap_or_default(),
+                message: format!("`{target}` shows a button with `-exact-menu=\"status\"` in {place}, and it takes no room in a window. Remove `{name}`, or remove `-exact-menu` to place the button in the window."),
+            })
+        }));
+    }
+    errors
 }
 
 fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
@@ -437,8 +533,11 @@ pub(crate) fn check_saved_host_support(
     errors.extend(pressed_child_refusal(plan, target, None));
     errors.extend(second_press_refusal(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
+    errors.extend(crate::share::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
+    errors.extend(group_drop_refusals(plan, target, None));
+    errors.extend(status_place_refusals(plan, target, None));
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -488,6 +587,30 @@ fn route_result_refusal(
         message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
         span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
     }.into())
+}
+
+/// Only the lists of iOS and macOS lift their selected rows together.
+fn group_drop_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    let refusal = |(index, node): (usize, exact_plan::NodesRow)| {
+        let drops = |id: &_| plan.handler(*id).event == exact_plan::EventKind::Reorderdrop;
+        let id = node.handlers.iter().find(drops)?;
+        if !exact_core_plan::lists::drops_several(plan, &node) {
+            return None;
+        }
+        let name = plan.str(plan.action(plan.handler(id).action).name);
+        let site = exact_core_plan::AdmissionSite::Handler(NodesId(index as u32), id);
+        let source = map.and_then(|m| m.admission_source(plan, site));
+        let refusal = contract_lower::LowerError {
+            id: "lower-handler-type",
+            span: source.map_or(Span::default(), |(_, span)| span),
+            message: format!("`{target}` moves one row at a time, so `reorderdrop={name}` cannot take `string[]`. Take the key of the row, `action {name}(key: string, before: string?)`, or target iOS or macOS."),
+        };
+        Some(refusal.into())
+    };
+    if matches!(target, "ios" | "macos") {
+        return Vec::new();
+    }
+    plan.nodes.iter().enumerate().filter_map(refusal).collect()
 }
 
 fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
@@ -577,7 +700,10 @@ impl SourceMap {
         errors.extend(second_press_refusal(full, target, Some(map)));
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
+        errors.extend(crate::share::refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));
+        errors.extend(group_drop_refusals(full, target, Some(map)));
+        errors.extend(status_place_refusals(full, target, Some(map)));
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -782,12 +908,12 @@ impl SourceMap {
                 ));
             }
         }
-        let plays_axes = matches!(target, "ios" | "macos" | "linux");
+        let plays_axes = matches!(target, "android" | "ios" | "macos" | "linux");
         if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(
                 "lower-keyframes",
                 span,
-                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS or Linux."),
+                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android or Linux."),
             ));
         }
         if let Some((span, name)) = sites.transform.as_ref().filter(|_| target != "web") {
@@ -1029,7 +1155,7 @@ impl SourceMap {
     }
 
     /// Each authored call once, including uses of an imported alias.
-    fn call_sites(
+    pub(crate) fn call_sites(
         &self,
         plan: &Plan,
         actions: impl Iterator<Item = ActionsId>,

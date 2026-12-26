@@ -31,25 +31,28 @@ pub(crate) fn separator_keys(plan: &Plan) -> bool {
     })
 }
 
+/// What a box or canvas can hear once it has the focus.
+const KEYS: &[EventKind] = &[EventKind::Key, EventKind::Keyup];
+
 // A lone separator adjusts through accessibility, without the window's key route.
 fn key_surfaces(plan: &Plan, kind: NodeType) -> impl Iterator<Item = NodesRow> + '_ {
-    exact_core_plan::key_surfaces(plan)
+    exact_core_plan::key_surfaces(plan, KEYS)
         .filter(move |node| node.node_type == kind as u8 && window_keys(plan))
 }
 
-/// A box with `tabindex` and `keydown` takes the focus.
+/// A box with `tabindex` and `keydown` or `keyup` takes the focus.
 pub(crate) fn key_box(plan: &Plan) -> bool {
     key_surfaces(plan, NodeType::View).next().is_some()
 }
 
-/// A canvas with `tabindex` and `keydown` takes the focus and hears both keyboards.
+/// A canvas with `tabindex` and `keydown` or `keyup` takes the focus and hears both keyboards.
 pub(crate) fn key_canvas(plan: &Plan) -> bool {
     key_surfaces(plan, NodeType::Canvas).next().is_some()
 }
 
 /// The software keyboard of a canvas makes the page shorter, as a field's does.
 pub(crate) fn canvas_keyboard(plan: &Plan) -> bool {
-    window_keys(plan) && exact_core_plan::canvas_keyboard(plan)
+    window_keys(plan) && exact_core_plan::canvas_keyboard(plan, KEYS)
 }
 
 /// The class whose boxes VoiceOver can adjust. One that takes the focus also hears its keys.
@@ -101,6 +104,7 @@ fn a_box_or_canvas_needs_a_tab_stop_and_a_key_handler() {
     // The key box, the key canvas, and the canvas that resizes the page.
     for (body, chosen) in [
         ("view tabindex=0 keydown=hear", (true, false, false)),
+        ("view tabindex=0 keyup=hear", (true, false, false)),
         ("view keydown=hear", (false, false, false)),
         (
             "view role=\"separator\" tabindex=0 keydown=hear",
@@ -112,6 +116,11 @@ fn a_box_or_canvas_needs_a_tab_stop_and_a_key_handler() {
             (false, false, false),
         ),
         ("canvas tabindex=0 keydown=hear", (false, true, false)),
+        ("canvas tabindex=0 keyup=hear", (false, true, false)),
+        (
+            "canvas tabindex=0 inputmode=\"text\" keyup=hear",
+            (false, true, true),
+        ),
         (
             "canvas tabindex=0 inputmode=\"text\"",
             (false, false, false),

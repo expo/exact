@@ -60,13 +60,14 @@ pub fn needs_gestures(plan: &Plan) -> bool {
                 || b.is_prop(PropId::HeightDragFor)
                 || matches!(b.style_id(), Some(StyleId::Scale | StyleId::Transition))
         })
+        || exact_core_link::plan_uses_entry_keyframes(plan)
 }
 
 /// Whether the app has a field or a canvas that can raise the software keyboard.
 pub fn uses_ime(plan: &Plan) -> bool {
     use exact_core_plan::vocab::NodeType::TextInput;
     plan.nodes.iter().any(|n| n.node_type == TextInput as u8)
-        || exact_core_plan::canvas_keyboard(plan)
+        || exact_core_plan::canvas_keyboard(plan, &[exact_plan::EventKind::Key])
 }
 
 pub fn reads_viewport_scheme(plan: &Plan) -> bool {
@@ -125,9 +126,13 @@ mod tests {
             (r#"rotate="30deg""#, false),
             (r#"translate="0px 10px""#, false),
             (r#"transition="scale 200ms ease""#, true),
+            (r#"animation="show 200ms""#, true),
+            (r#"animation="none""#, false),
+            (r#"-exact-exit-animation="show 200ms""#, false),
         ] {
-            let src =
-                format!("component App:\n  view:\n    column {binding}:\n      text \"Row\"\n");
+            let src = format!(
+                "keyframes show:\n  from opacity=0\n  to opacity=1\ncomponent App:\n  view:\n    column {binding}:\n      text \"Row\"\n"
+            );
             let plan = contract::compile(&src).unwrap();
             assert_eq!(needs_gestures(&plan), expected, "{binding}");
         }

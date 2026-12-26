@@ -4,7 +4,7 @@
 mod support;
 use exact_gpu_cells::{Cell, Cursor, Grid, Selection, Shape, cell_flag::*};
 use exact_gpu_device::*;
-use exact_gpu_surface::Runner;
+use exact_gpu_surface::{Boxes, Link, Runner};
 use exact_gpu_wgpu::WgpuDevice;
 use std::time::{Duration, Instant};
 use support::*;
@@ -24,7 +24,8 @@ impl Screen {
     fn new() -> Self {
         let device = pollster::block_on(WgpuDevice::new(Capabilities::default()))
             .unwrap_or_else(|e| panic!("NOT RUN: a grid's pixels need a graphics adapter: {e}"));
-        let mut runner = Runner::new(|| {}).unwrap();
+        let link = Link::new(std::sync::Arc::new(|| {}));
+        let mut runner = Runner::new(|| {}, link, || Box::new(Boxes)).unwrap();
         runner.device(device.generation(), Format::Rgba8Unorm, None);
         Self {
             device,

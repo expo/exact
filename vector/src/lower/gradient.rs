@@ -166,7 +166,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                     BindingKind::Style,
                     id,
                     format!("{} {v:?} on <stop>", s.map_or_else(|| format!("style id {id}"), attribute_name)),
-                    "Write a literal stop-color and a literal stop-opacity from 0 to 1",
+                    "Write a literal stop-color and a literal stop-opacity from 0 to 1. For a color that changes, write stop-color=\"currentColor\" and set color on the svg",
                 ),
             }
         }

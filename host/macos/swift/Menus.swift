@@ -4,6 +4,7 @@ import Foundation
 /// Menu key equivalents and event dispatch use the same logical key and modifiers (LLP 1253.001).
 struct MacKeyChord: Hashable {
   static let settings = MacKeyChord(key: ",", modifiers: .command)
+  static let sidebar = MacKeyChord(key: "s", modifiers: [.command, .control])
   let key: String
   let modifiers: NSEvent.ModifierFlags
 
@@ -122,7 +123,7 @@ struct MacKeyChord: Hashable {
     default:
       guard name.first == "f", let n = Int(name.dropFirst()), (1...35).contains(n),
         name == "f\(n)"
-      else { return nil }
+      else { return macPadKey(name) }
       code = NSF1FunctionKey + n - 1
     }
     return UnicodeScalar(code).map(String.init)
@@ -233,6 +234,7 @@ final class MacMainMenuController: NSObject {
     if activeHost !== menuHost {
       activeHost?.removeProjectedMenusFromMainMenu()
       activeHost = menuHost
+      menuHost.offerSidebarKey(main)
       activateMacDock(self, menuHost)
     }
     menuHost.syncMountedProjection()
@@ -375,13 +377,13 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
   @MainActor private func installProjectionOnMainMenu() {
     guard let mainMenu = NSApp?.mainMenu else { return }
     removeProjectedMenusFromMainMenu()
+    offerSidebarKey(mainMenu)
     guard !projectedItems.isEmpty else { return }
     // Only a command with a shortcut can take one from a standard item.
     var standard: [NSMenuItem] = []
     if projectedItems.contains(where: { $0.chord != nil }) {
       let edit = mainMenu.items.first { $0.identifier?.rawValue == "Edit" }
       standard = [mainMenu.items.first, edit].flatMap { $0?.submenu?.items ?? [] }
-      if let view = macSidebarMenu(mainMenu) { standard += view.items }
     }
     let sections = Dictionary(grouping: projectedItems, by: \.menuTitle)
     var seen = Set<String>()
@@ -456,6 +458,13 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       keyItems[chord, default: KeyItems()].commands.append(item)
     }
     syncEditorKeys(refresh: true)
+  }
+
+  // A command of the app takes the sidebar's shortcut also when it has no menu item.
+  @MainActor func offerSidebarKey(_ mainMenu: NSMenu) {
+    guard let item = macSidebarItem(mainMenu) else { return }
+    keyItems[.sidebar] = KeyItems(standard: item)
+    syncKey(.sidebar)
   }
 
   // The menus stay in the bar while the app is inactive and the window is not key.
@@ -587,7 +596,7 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
     if typing && pageHasFocus(responder) { return false }
     return nodes.contains { id in
       guard let node = snapshot.node(id), !snapshot.inert(id) || macBarShortcut(snapshot, node),
-        (node.flags & SceneFlag.disabled) == 0
+        (node.flags & SceneFlag.disabled) == 0, macPadReaches(host, id, chord, snapshot)
       else { return false }
       // A closed popover retains its layout, so a frame alone cannot make its letters active.
       if typing && macosHasDialogs {

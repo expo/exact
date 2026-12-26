@@ -1431,4 +1431,37 @@ component App
             "switching dynamic animation to none must clear Table::KeyframeAnim"
         );
     }
+
+    #[test]
+    fn a_drag_timeline_of_none_leaves_the_scroll_timeline_of_its_element() {
+        for styles in [
+            r#"scroll-timeline="--feed x" -exact-drag-timeline="none""#,
+            r#"-exact-drag-timeline="none" scroll-timeline="--feed x""#,
+        ] {
+            let plan = compile(&format!(
+                "component App\n  view\n    scroll height=100 testId=\"feed\" {styles}\n      text \"Row\"\n"
+            ));
+            let host = HostInputs {
+                viewport: Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 16.0,
+                },
+                platform: Box::new(FixedMeasure),
+                column: StyleColumn::Ios,
+            };
+            let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+            let mut snapshot = Snapshot::default();
+            engine.open("/").unwrap();
+            apply_next(&mut engine, &mut snapshot);
+            let feed = find_by_test_id(&mut engine, "feed");
+            let (_, wire) = snapshot.row::<KeyframeAnim>(feed).expect(styles);
+            let timeline = exact_scene::motion::decode_base64_wire(wire)
+                .unwrap()
+                .timeline
+                .unwrap();
+            assert_ne!(timeline.source, 0, "{styles}");
+            assert!(timeline.horizontal && !timeline.drag, "{styles}");
+        }
+    }
 }

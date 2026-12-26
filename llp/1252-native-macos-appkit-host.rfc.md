@@ -25,6 +25,7 @@
 | `1252/opacity-keyframes` | D3 keeps a fade continuous through a safe-area change, rotates and scales about the view centre while translating and removes the interactive view before its exit finishes. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/layout-motion` | D3 moves retained cards with a native spring. Reversing during scale preserves their presented edges. Safe-area changes place the grid immediately. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/transition` | D3 keeps the scaled corner fixed on presented frames, reverses from the displayed pose, runs independent translation, opacity and background color clocks, and stops at the model values on `none`. | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
+| `1252/height-and-turn` | D3 shows a box that moves, turns and grows on three clocks at the pose that Core Animation gives each clock alone, carries what stands below it, and turns back from the displayed pose. | `cargo test -p exact-macos --test appkit_hardware mail::dialog::flip_transitions -- --ignored` | holds |
 | `1252/collection-sides` | A change to the safe sides of a covering window changes column count while preserving the vertical reading position, zero horizontal travel and the cover’s drawing and hit area (D3). | `cargo test -p exact-macos --test appkit_hardware mail::collection_sides -- --ignored --test-threads=1` | holds |
 | `1252/navigation-scroll` | A named primary scroll view keeps its first row and indicator clear of window chrome once. Its resting position reports zero (D3). | `cargo test -p exact-macos --test navigation_insets appkit_navigation_scroll_keeps_native_range_and_indicator_clearance` | holds |
 | `1252/sheet-scroll-clearance` | A nested sheet keeps the same visible row and clears its indicator once as its top inset grows from zero. Both session owners preserve the scene revision (D3). | `cargo test -p exact-macos --test appkit_hardware mail::list_navigation_on_ -- --ignored --test-threads=1` | holds |
@@ -1156,6 +1157,19 @@ pivot, the placed centre also moves. On reversal take the displayed
 position and subtract the offset the new keyframe sample supplies. Once
 a keyframe ends without a fill, only the ordinary transition contributes.
 Translations add. Resizing a view during a scale track can still move its centre.
+
+A transition list that names `rotate`, or `height` with `scale`, plays one
+sampled `transform` track. Each keyframe scales the box, then turns it about
+the centre that it has at its size in that frame, so both presentation layers
+show the same order. The angle, the pair of factors and the size keep their
+own clocks, and each clock can be a spring. A change adds what its last clock
+has left to go. A translation adds to the track.
+
+A `height` transition places the new layout at once and plays the way to it.
+The views that the same revision moves beside the box, and each enclosing
+view that it resizes, run on the clock of the box, up to the first enclosing
+view that keeps its size. A view whose layer holds a drawn picture takes its
+new height at once, because the picture would stretch.
 
 The collection window reverses a 350 ms transition about the bottom-right
 corner after 70 ms with a running, held or finished scale track. The

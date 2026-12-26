@@ -64,7 +64,12 @@ pub struct Node {
     pub context: Option<(bool, u32)>,
     /// The buttons whose presses the element offers.
     pub actions: Vec<u32>,
+    /// The position, the totals and the indexes in an app's own list, tree or grid, whether
+    /// people can select several items, and the name of the role.
+    pub set: Option<([i32; 6], u32, String)>,
     pub shared_element: String,
+    /// The keys that press the button, each with its modifier bits.
+    pub chords: Vec<(u8, String)>,
     pub press: Option<(u8, [f32; 2], u32)>,
     /// The control whose press the row shows, or zero for the node itself.
     pub press_control: u32,
@@ -466,9 +471,20 @@ impl Mirror {
                     node.actions = r.ids();
                     has_hints = r.u8();
                 }
+                node.set = (has_hints == 0x28).then(|| {
+                    let numbers = std::array::from_fn(|_| r.u32() as i32);
+                    let set = (numbers, r.u32(), r.string());
+                    has_hints = r.u8();
+                    set
+                });
                 node.shared_element = String::new();
                 if has_hints == 0x26 {
                     node.shared_element = r.string();
+                    has_hints = r.u8();
+                }
+                node.chords = Vec::new();
+                if has_hints == 0x27 {
+                    node.chords = (0..r.u8()).map(|_| (r.u8(), r.string())).collect();
                     has_hints = r.u8();
                 }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
@@ -549,6 +565,9 @@ impl Mirror {
                 }
                 if timing & (64 | 256) != 0 {
                     r.take(4);
+                }
+                if timing & 128 != 0 {
+                    let _ = r.string();
                 }
             }
         }
