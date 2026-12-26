@@ -75,6 +75,8 @@ mod gestures;
 mod layout;
 #[cfg(exact_page)]
 mod page;
+#[cfg(exact_orientationlock)]
+mod orientation;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
 #[cfg(all(exact_native, exact_audio_reports))]

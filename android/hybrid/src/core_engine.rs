@@ -272,6 +272,7 @@ fn from_plan(
     let mut engine = {
         let mut links = exact_core_link::ANDROID_STYLES
             .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
+            .with_orientationlock(cfg!(exact_orientationlock))
             .with_wakelock(cfg!(exact_wakelock));
         #[cfg(exact_local_calls)]
         {

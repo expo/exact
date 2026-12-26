@@ -621,14 +621,16 @@ fn android_placement_keeps_the_screen_and_clipboard_providers() {
   action copy:
     copyText("hi")
   view:
-    column wakelock="screen"
+    column wakelock="screen" orientationlock="landscape"
       button "Copy" press=copy
 "#,
     )
     .unwrap();
     assert_eq!(
         provider_mask(AdmissionHost::AndroidCanvas, &plan),
-        exact_core_plan::WAKELOCK | exact_core_plan::CLIPBOARD_WRITER
+        exact_core_plan::WAKELOCK
+            | exact_core_plan::ORIENTATIONLOCK
+            | exact_core_plan::CLIPBOARD_WRITER
     );
     // A build without screen support must refuse the same plan on both targets.
     let [canvas, hybrid] = android_targets()

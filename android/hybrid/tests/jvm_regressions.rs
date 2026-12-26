@@ -12,7 +12,7 @@ mod tools;
 #[path = "../../../engine/core-engine/tests/scroll_placement/shown.rs"]
 mod shown;
 
-#[cfg(all(exact_android_share, exact_android_haptics))]
+#[cfg(any(exact_orientationlock, all(exact_android_share, exact_android_haptics)))]
 mod wire;
 
 use std::fs;
@@ -26,6 +26,9 @@ mod links;
 mod app_files;
 #[path = "jvm/app_http.rs"]
 mod app_http;
+#[cfg(exact_orientationlock)]
+#[path = "jvm/orientation.rs"]
+mod orientation;
 #[path = "jvm/pan.rs"]
 mod pan;
 

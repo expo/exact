@@ -245,12 +245,10 @@ fn check_pairs_unsupported_bindings_with_their_own_repairs() {
         };
         admitted("list.window-policy");
         admitted("prop.wakelock");
-        if host == "ios" {
+        if host != "macos" {
             admitted("prop.orientationlock");
         } else {
             refused("prop.orientationlock", "orientationlock", "orientation");
-        }
-        if host == "macos" {
             refused("value.style.resize", "resize", "textarea");
         }
         refused(
