@@ -402,8 +402,9 @@ impl Engine {
         (self.links.end_hold)(self, token, now_s, end)
     }
 
-    /// Like [`Engine::end_hold`], using `fallback_spring` when the node has no
-    /// matching starting transition for `token.property` (LLP 1215.001 D2).
+    /// Like [`Engine::end_hold`], using `fallback_spring` when no transition of
+    /// the node covers `token.property` (LLP 1215.001 D2). One without a
+    /// duration releases at once.
     /// Honors session-scoped stillness (`is_still()`).
     pub fn end_hold_with_fallback(
         &mut self,
@@ -461,12 +462,12 @@ impl Engine {
             self.transitions
                 .get(&token.node)
                 .and_then(|transitions| transitions.matching(token.property))
-                .filter(|transition| transition.starts())
                 .or(fallback_decl.as_ref())
                 .filter(|transition| {
-                    from != slot.target
-                        || (velocity != Value::ZERO
-                            && matches!(transition.timing, TimingFunction::Spring(_)))
+                    transition.starts()
+                        && (from != slot.target
+                            || (velocity != Value::ZERO
+                                && matches!(transition.timing, TimingFunction::Spring(_))))
                 })
         };
         // Do not use observe: its unchanged-target fast path deliberately

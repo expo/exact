@@ -350,7 +350,7 @@ component Badge(label: string):
         FixedMeasure,
     )
     .unwrap();
-    let immediate = 16 | 32 | 256;
+    let immediate = 16 | 32 | 256 | 512;
     let check = |session: &mut Session, flags| {
         let bytes = session.take_and_acknowledge_delta().unwrap();
         let start = bytes.windows(4).position(|w| w == b"MOTN").unwrap();
@@ -913,4 +913,111 @@ fn a_still_update_leaves_the_other_properties_of_its_element_moving() {
             "the next one plays"
         );
     }
+}
+
+/// A photo with one row for translation, scale and rotation: its curve, seconds and spring.
+fn clock(s: &mut HybridGestureSession, [pan, zoom, turn]: [[f64; 5]; 3], now: f64) {
+    let row = |[curve, seconds, p1, p2, p3]: [f64; 5]| [curve, seconds, 0., p1, p2, p3, 0.];
+    let rows = [row(pan), row(zoom), row(turn)].concat();
+    assert!(s.set_clocks(8, Some(&rows.try_into().unwrap()), now));
+}
+
+fn photo() -> HybridGestureSession {
+    let mut s = HybridGestureSession::new(8.);
+    assert_ne!(s.register_dsl(8, "photo-transform()"), 0);
+    s
+}
+
+const OWN: [f64; 5] = [CLOCK_SPRING as f64, 0., 0., 0., 0.];
+const NONE: [f64; 5] = [CLOCK_NONE as f64, 0., 0., 0., 0.];
+const LINEAR: [f64; 5] = [0., 0.4, 0., 0., 0.];
+const SPRING: [f64; 5] = [5., 0., 654., 41., 1.];
+
+#[test]
+fn an_authored_timing_moves_pan_and_zoom_together() {
+    let spring = exact_motion::SpringConfig {
+        stiffness: 654.,
+        damping: 41.,
+        mass: 1.,
+    };
+    let mut s = photo();
+    clock(&mut s, [SPRING, SPRING, LINEAR], 0.);
+    assert!(s.observe_style(8, 0, 80., -20., 0.));
+    assert!(s.observe_style(8, 1, 2., 0., 0.));
+    assert!(s.observe_style(8, 2, 90., 0., 0.));
+    for t in [0.05, 0.1, 0.2] {
+        let ([x, y, zoom, turn, ..], active) = s.sample_transform(8, t);
+        let expected = 1. - spring.sample(1., 0., t).displacement;
+        assert!(active);
+        for progress in [x / 80., y / -20., zoom - 1.] {
+            assert!((expected - progress).abs() < 1e-5, "{progress} at {t}");
+        }
+        assert!((turn - 90. * t / 0.4).abs() < 1e-5, "{turn} at {t}");
+    }
+    // `none` ends all three at values that the app does not write again.
+    clock(&mut s, [NONE; 3], 0.2);
+    let ([x, y, zoom, turn, ..], active) = s.sample_transform(8, 0.2);
+    assert_eq!((x, y, zoom, turn, active), (80., -20., 2., 90., false));
+    assert!(s.observe_style(8, 0, 10., 0., 0.3));
+    assert_eq!(s.sample_transform(8, 0.3).0[0], 10.);
+}
+
+#[test]
+fn a_property_without_a_timing_keeps_the_gestures_spring() {
+    let mut plain = photo();
+    let mut timed = photo();
+    clock(&mut timed, [OWN, LINEAR, OWN], 0.);
+    for s in [&mut plain, &mut timed] {
+        assert!(s.observe_style(8, 0, 80., 0., 0.));
+        assert!(s.observe_style(8, 1, 2., 0., 0.));
+    }
+    let [(a, _), (b, _)] = [plain, timed].map(|mut s| s.sample_transform(8, 0.1));
+    assert_eq!(a[0], b[0]);
+    assert!((b[2] - 1.25).abs() < 1e-5 && (a[2] - 1.25).abs() > 0.01);
+}
+
+#[test]
+fn the_first_pose_of_a_gesture_takes_no_time() {
+    let mut s = photo();
+    assert!(s.set_clocks(8, None, 0.));
+    assert!(s.observe_style(8, 0, 160., 0., 0.));
+    clock(&mut s, [OWN; 3], 0.);
+    let (pose, active) = s.sample_transform(8, 0.02);
+    assert_eq!((pose[0], active), (160., false));
+    assert!(s.observe_style(8, 0, 40., 0., 0.02));
+    assert!(s.sample_transform(8, 0.05).1);
+}
+
+#[test]
+fn none_during_a_hold_leaves_the_finger_and_releases_at_once() {
+    for row in [NONE, SPRING] {
+        let mut s = photo();
+        clock(&mut s, [SPRING; 3], 0.);
+        for (phase, x, now) in [(0, 20., 0.), (1, 40., 0.02), (1, 70., 0.04)] {
+            s.step_pointer(7, phase, x, 55., now, 100., 100., &[8]);
+        }
+        let held = s.sample_transform(8, 0.04).0[0];
+        assert!(held > 0.);
+        clock(&mut s, [row; 3], 0.04);
+        assert_eq!(s.sample_transform(8, 0.04).0[0], held);
+        s.step_pointer(7, 2, 70., 55., 0.05, 100., 100., &[8]);
+        assert_eq!(s.take_commits().len(), 1);
+        let (pose, active) = s.sample_transform(8, 0.06);
+        assert_eq!((pose[0] == held, active), (row == NONE, row == SPRING));
+    }
+}
+
+#[test]
+fn keyframes_that_follow_a_drag_leave_the_timing_of_its_source() {
+    let mut s = photo();
+    clock(&mut s, [LINEAR; 3], 0.);
+    let follow = crate::keyframes::Follow {
+        source: Some(8),
+        horizontal: true,
+        range: [0., 100.],
+    };
+    s.follow(9, Some(follow));
+    s.sample_transform(9, 0.);
+    assert!(s.observe_style(8, 0, 80., 0., 0.));
+    assert!((s.sample_transform(8, 0.1).0[0] - 20.).abs() < 1e-5);
 }

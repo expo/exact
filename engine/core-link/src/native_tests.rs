@@ -436,9 +436,8 @@ fn android_links_refuse_missing_canvas_effects() {
 }
 
 #[test]
-fn android_links_refuse_a_transition_on_a_dragged_photo() {
-    let plan = contract::compile(
-        r#"component App:
+fn android_links_time_the_pan_and_zoom_of_a_dragged_photo() {
+    let source = r#"component App:
   state width = 0
   action measure(cw: number, ch: number, pw: number, ph: number):
     width = cw
@@ -448,12 +447,13 @@ fn android_links_refuse_a_transition_on_a_dragged_photo() {
     column overflow="hidden":
       column id="photo" transition="translate 1s":
         column transformDragFor="photo" transformgeometry=measure transformrelease=place
-"#,
-    )
-    .unwrap();
+"#;
+    let timed = contract::compile(source).unwrap();
+    let turned = contract::compile(&source.replace("translate 1s", "scale 1s, rotate 1s")).unwrap();
     for target in android_targets() {
-        let message = require_presenters(&plan, Some(target)).unwrap_err();
-        assert!(message.contains("translate"), "{message}");
+        require_presenters(&timed, Some(target)).unwrap();
+        let message = require_presenters(&turned, Some(target)).unwrap_err();
+        assert!(message.contains("rotate"), "{message}");
     }
 }
 

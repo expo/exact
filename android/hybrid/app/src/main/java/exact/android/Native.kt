@@ -126,6 +126,7 @@ object Native {
     @JvmStatic external fun gestureHandoffBounds(handle: Long, nodeId: Long, out2: DoubleArray): Boolean
     @JvmStatic external fun gestureTakeHaptics(handle: Long): IntArray?
     @JvmStatic external fun gestureTakeCommits(handle: Long): Array<String>?
+    @JvmStatic external fun gestureSetClocks(handle: Long, nodeId: Long, rows: DoubleArray?, nowS: Double): Boolean
     @JvmStatic external fun gestureObserveStyle(handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, nowS: Double): Boolean
     @JvmStatic external fun gestureSyncReorder(handle: Long, data: ByteArray, nowS: Double): Boolean
     @JvmStatic external fun gestureReorderStepPointer(

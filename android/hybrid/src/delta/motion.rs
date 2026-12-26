@@ -110,7 +110,8 @@ pub(super) fn encode_motion(
             | opacity.map_or(0, |t| flag(t.opacity_timing.curve, 4))
             | translate.map_or(0, |t| flag(t.translate_timing.curve, 8))
             | rotate.map_or(0, |t| flag(t.rotate_timing.curve, 64))
-            | keyframes.map_or(0, |_| 128);
+            | keyframes.map_or(0, |_| 128)
+            | style(1).filter(|_| scale.is_none()).map_or(0, |_| 512);
         push_u32(buf, flags);
         encode_timing(buf, scale.map(|t| t.scale_timing).unwrap_or_default());
         if let Some(t) = layout {
