@@ -14,7 +14,13 @@ final class Center: ExactNotificationCenter, @unchecked Sendable {
   var addsEntered = 0
   var held: [CheckedContinuation<Void, Never>] = []
 
-  func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { true }
+  /// Runs while the person reads the question.
+  var whileAsking: (@Sendable () -> Void)?
+
+  func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+    lock.withLock { whileAsking }?()
+    return true
+  }
 
   func add(_ request: UNNotificationRequest) async throws {
     let hold = lock.withLock {
@@ -93,11 +99,13 @@ func open(_ id: UInt64, _ center: Center) -> ExactNotificationsSession {
 @MainActor
 func lasting(_ checks: Checks) async {
   func schedule(
-    _ session: ExactNotificationsSession, _ number: UInt64, at: Double? = nil, daily: String? = nil
+    _ session: ExactNotificationsSession, _ number: UInt64, at: Double? = nil, daily: String? = nil,
+    asks: Bool? = nil
   ) async throws {
     try await session.scheduleLocal(
-      context: context(session: number),
-      args: ExactNotifications_ScheduleLocalArgs(id: "fast", title: "t", at: at, daily: daily))
+      context: context(session: number, gesture: asks == true),
+      args: ExactNotifications_ScheduleLocalArgs(
+        id: "fast", title: "t", at: at, daily: daily, requestPermission: asks))
   }
   let center = Center()
   let a = open(1, center)
@@ -149,6 +157,16 @@ func lasting(_ checks: Checks) async {
       center.pendingIds == Set(expected),
       "after a session that ended \(cancels ? "and cancelled" : "early"): \(center.pendingIds)")
   }
+
+  // `cancelLocal` also ends a call whose question is still open.
+  let asking = open(6, center)
+  center.whileAsking = { try? asking.cancelLocal(id: "fast", context: context(session: 6)) }
+  try? await schedule(asking, 6, at: soon * 1000, asks: true)
+  checks.that(center.pendingIds.isEmpty, "a reminder came back after the question")
+  center.whileAsking = nil
+  try? await schedule(asking, 6, at: soon * 1000, asks: true)
+  checks.that(
+    center.pendingIds == ["exact.app.fast"], "a reminder was lost after the question")
 
   let d = open(5, center)
   try? await schedule(d, 5, at: 1000)

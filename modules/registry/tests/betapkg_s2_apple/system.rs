@@ -436,6 +436,15 @@ pub const SEEDS: &[Seed] = &[
         )],
         message: "another window could not cancel the reminder",
     },
+    // A call that asked first does not see that the app cancelled it meanwhile.
+    Seed {
+        tag: "notifications-asked",
+        probe: "notifications",
+        dir: "notifications",
+        file: "ExactNotifications.swift",
+        edits: &[("if destroyed || overtaken {", "if destroyed {")],
+        message: "a reminder came back after the question",
+    },
     Seed {
         tag: "notifications-host-allowlist",
         probe: "notifications",

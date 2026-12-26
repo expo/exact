@@ -458,9 +458,25 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     "exact.\(sessionId).\(generation).\(id)"
   }
 
+  /// The identifier of the request that a call adds, and the one of the other kind, whose place
+  /// it takes: an id names one reminder.
+  private func identifiers(for id: String, lasting: Bool) -> (added: String, replaced: String) {
+    let (own, app) = (scopedIdentifier(for: id), exactAppReminder(id))
+    return lasting ? (app, own) : (own, app)
+  }
+
+  /// Makes a call the newest for its reminder. Runs under the lock.
+  private func claim(_ id: String, lasting: Bool) -> UInt64 {
+    nextOpGeneration &+= 1
+    newest[id] = (nextOpGeneration, identifiers(for: id, lasting: lasting).added)
+    return nextOpGeneration
+  }
+
+  /// `claimed` is the number of a call that asked for the permission first.
   public func scheduleLocal(
     _ reminder: ExactLocalReminder,
-    context: CallContext
+    context: CallContext,
+    claimed: UInt64? = nil
   ) async throws {
     guard context.sessionId == sessionId, context.generation == generation else {
       throw ModuleCallError.staleLease(leaseId: context.requestId)
@@ -480,18 +496,15 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       ).absoluteString
     }
 
-    // An id names one reminder, so the new request takes the place of the other kind too.
-    let own = scopedIdentifier(for: reminder.id)
-    let lasting = exactAppReminder(reminder.id)
-    let (added, replaced) = reminder.time == nil ? (own, lasting) : (lasting, own)
+    let (added, replaced) = identifiers(for: reminder.id, lasting: reminder.time != nil)
     let (targetCenter, call): ((any ExactNotificationCenter)?, UInt64) = try lock.withLock {
-      if destroyed {
+      // A later call for the id, or `cancelLocal`, came while the person read the question.
+      let overtaken = claimed.map { newest[reminder.id]?.call != $0 } ?? false
+      if destroyed || overtaken {
         throw ModuleCallError.cancelled(requestId: context.requestId)
       }
       postsInFlight += 1
-      nextOpGeneration &+= 1
-      newest[reminder.id] = (nextOpGeneration, added)
-      return (center, nextOpGeneration)
+      return (center, claimed ?? claim(reminder.id, lasting: reminder.time != nil))
     }
     defer { postSettled() }
 
@@ -567,6 +580,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
   ) async throws {
     try args.validate()
     let time = try ExactReminderTime(at: args.at, daily: args.daily)
+    var claimed: UInt64?
     if args.requestPermission == true {
       guard context.sessionId == sessionId, context.generation == generation else {
         throw ModuleCallError.staleLease(leaseId: context.requestId)
@@ -577,6 +591,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
       guard let target = lock.withLock({ center }) else {
         throw ModuleCallError.cancelled(requestId: context.requestId)
       }
+      claimed = lock.withLock { claim(args.id, lasting: time != nil) }
       guard try await target.requestAuthorization(options: [.alert, .sound]) else {
         throw ModuleCallError.custom(code: "PermissionDenied", message: "Notifications are off.")
       }
@@ -584,7 +599,7 @@ public final class ExactNotificationsSession: ExactNotificationsLocalSlice, @unc
     }
     try await scheduleLocal(
       ExactLocalReminder(id: args.id, title: args.title, body: args.body ?? "", time: time),
-      context: context
+      context: context, claimed: claimed
     )
   }
 

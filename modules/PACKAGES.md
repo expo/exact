@@ -1256,10 +1256,10 @@ also shows while the app is in front.
 - iOS keeps [the 64 reminders](https://developer.apple.com/documentation/uikit/uilocalnotification)
   of an app that are due first. One with `daily` counts once.
 
-`exact check` refuses `at` and `daily` for Android, Linux, Windows and the web.
-There a reminder shows when the call runs. An app that also ships for one of
-them makes the call in a component's own file for iOS or macOS, such as
-`fast.ios.contract`, and chooses the file with
+`exact check` refuses `at` and `daily` for Android, Linux and the web, where a
+reminder shows when the call runs. Windows has no `scheduleLocal`. An app that
+also ships for one of them makes the call in a component's own file for iOS or
+macOS, such as `fast.ios.contract`, and chooses the file with
 [`by platform`](../docs/site/pages/contract.md#use-another-file-on-one-platform).
 
 For `scheduleLocal` on Android, explain `android.permission.POST_NOTIFICATIONS`
@@ -1373,8 +1373,8 @@ To dismiss a reminder on iOS, macOS, Android or Linux, import `cancelLocal`
 from the same package and call `cancelLocal(id="review")`. It uses the same
 grant and removes a reminder that waits or shows. On Android it also removes a
 reminder that an earlier run of the app posted, and on iOS and macOS one [with
-a time](#remind-at-a-set-time). On Linux it withdraws only the current
-session's post. An unknown or already withdrawn id has no effect. The app can
+a time](#remind-at-a-set-time). A reminder without a time belongs there to the
+window that posted it. On Linux it withdraws only the current session's post. An unknown or already withdrawn id has no effect. The app can
 reuse the id to post again.
 
 In `exact test`, put `prefer permission.notifications granted` or

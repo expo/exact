@@ -6,7 +6,8 @@ final class ExactNotificationsModule: ExactModule {
   var cancelPush: (() -> Void)?
   private var session: ExactNotificationsSession?
   /// Shows reminders in front from the start of the window, also those of an earlier run.
-  private let router = ExactNotificationsCenterRouter.attach(to: UNUserNotificationCenter.current())
+  private var router: ExactNotificationsCenterRouter? = .attach(
+    to: UNUserNotificationCenter.current())
 
   private func session(for call: CallContext) -> ExactNotificationsSession {
     let current =
@@ -32,6 +33,7 @@ final class ExactNotificationsModule: ExactModule {
     cancelPush?()
     session?.destroy()
     session = nil
-    router.detach(from: UNUserNotificationCenter.current())
+    router?.detach(from: UNUserNotificationCenter.current())
+    router = nil
   }
 }

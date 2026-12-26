@@ -293,11 +293,15 @@ component App:
         }
         for host in ["android", "linux", "web"] {
             let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
-            let expected = format!("Remove `{option}` from scheduleLocal on {host}.");
+            let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
             assert!(errors[0].message.starts_with(&expected), "{errors:?}");
         }
         let errors = contract::check_plan_target(&plan, "windows", Some(&map), path).unwrap_err();
-        assert!(errors[0].message.contains("windows"), "{errors:?}");
+        let message = &errors[0].message;
+        assert!(
+            message.contains("windows") && !message.contains(option),
+            "{errors:?}"
+        );
     }
 }
 

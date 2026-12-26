@@ -267,11 +267,11 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     let message = if !matches!(target, "android" | "linux") && local::routed_reminders(plan) {
         format!("Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths.")
     } else {
+        // Another target has no `scheduleLocal`, which its own refusal names.
+        let shows_at_once = matches!(target, "android" | "linux" | "web");
         let mut times = local::REMINDER_TIMES.iter();
-        let time = times
-            .find(|option| local::reminds_with(plan, option))
-            .filter(|_| !matches!(target, "ios" | "macos"))?;
-        format!("Remove `{time}` from scheduleLocal on {target}. There a reminder shows when the call runs. Only iOS and macOS show one at a set time.")
+        let time = times.find(|option| shows_at_once && local::reminds_with(plan, option))?;
+        format!("Remove `{time}` from scheduleLocal on {target}, or make the call in a component file for iOS or macOS chosen with `by platform`. On {target} a reminder shows when the call runs.")
     };
     Some(name_error(
         "contract-module-target-unsupported",
