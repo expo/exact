@@ -31,9 +31,10 @@ pub fn text_input_hints(selection: bool, smart_typing: bool) -> String {
     var correction: UITextAutocorrectionType = r.correction_off != 0 ? .no : .default
     if let field = input as? UITextField { searchKeyboardDefaults(field, &keyboard, &correction) }
 ";
+    // UIKit turns both off when a secure field takes focus.
     out += swift(
         smart_typing,
-        "    let typing = applySmartTyping(input, r.substitutions_off)\n    return ",
+        "    let typing = applySmartTyping(input, r.secure != 0 ? 3 : r.substitutions_off)\n    return ",
         "    return ",
     );
     out += r"input.textInputApplyTraits(
