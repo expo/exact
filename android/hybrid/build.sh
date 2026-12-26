@@ -415,6 +415,10 @@ fi
 if [ "$has_text_decoration" = 1 ]; then
     rustflags="--cfg exact_text_decoration $rustflags"
 fi
+if [ "$has_text_language" = 1 ]; then
+    has_font_typography=1
+    rustflags="--cfg exact_text_language $rustflags"
+fi
 # A pill stands among styled runs, and its icon can be a picture that only the running app names.
 if [ "$has_atoms" = 1 ]; then
     has_images=1
@@ -681,7 +685,7 @@ fi
 if [ "$has_colour_roles" != "1" ]; then
     link_cfg="$link_cfg --cfg exact_no_scene_colours"
 fi
-selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_placement}"
+selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_placement}"
 if [ "$has_open_url" = 1 ]; then
     link_cfg="$link_cfg --cfg exact_android_open_url"
     selection="$selection-url"
@@ -870,6 +874,7 @@ for f in "$host_dir"/*.kt; do
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
+        TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
         TextSelectionStub.kt) [ "$has_text_selection" = 0 ] || f="$host_dir/text/TextSelection.kt" ;;
         WheelScrollStub.kt)
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
@@ -1178,7 +1183,7 @@ compile_host() {
             PopoverAnchorStubKt.class PopoverStubKt.class RouteSheetsStubKt.class RouteZoomStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
             InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class AtomsStubKt.class \
             ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
-            TextBoxStubKt.class TextSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
+            TextBoxStubKt.class TextSelectionStubKt.class TextDecorationStubKt.class TextDecorationKt.class TextLanguageStubKt.class CaretStubKt.class \
             TapPositionsStubKt.class ExactPickerHostStubKt.class CompositionStubKt.class DisclosureStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
             SelectMenuStubKt.class \
             ExactLocalCallsStubKt.class ExactAudioHostStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class PreferredLanguagesStubKt.class \

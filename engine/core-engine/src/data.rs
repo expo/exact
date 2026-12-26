@@ -291,7 +291,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .update_host_facts(next.clone())
                 .map_err(|_| "host facts refused; check the observing resources")?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
         }
         self.host.facts = Some(Box::new(next));
@@ -372,7 +372,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let changed = if let Some(session) = self.session.as_mut() {
             let changed = session.set_window_page(page)?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
             changed
         } else {

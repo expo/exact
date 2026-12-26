@@ -1360,6 +1360,28 @@ fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
 }
 
 #[test]
+fn only_a_declared_language_or_a_replaceable_plan_selects_text_language() {
+    use exact_plan::code_links::TEXT_LANGUAGE;
+    for (attribute, selected) in [("", false), (r#"lang="ja""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"骨\" {attribute}\n"
+        ))
+        .unwrap();
+        assert_eq!(crate::archive_code(&plan).links(TEXT_LANGUAGE), selected);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(TEXT_LANGUAGE), selected);
+            assert_eq!(
+                links.contains("exact_core_layout::with_typography"),
+                selected
+            );
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_LANGUAGE).count(), 1);
+        }
+    }
+}
+
+#[test]
 fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
     use exact_plan::code_links::TEXT_FIT;
     for (style, measures, shrinks) in [

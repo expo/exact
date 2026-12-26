@@ -371,6 +371,17 @@ impl ComputedStyle {
         }
     }
 
+    /// Whether a scroll container starts at the right edge of its content and continues to the
+    /// left (CSS Overflow 3 §2.2). Of the reversed containers, only the ones that can scroll count.
+    /// Content that is hidden at the left stays there.
+    pub fn scrolls_left(&self) -> bool {
+        use super::{Direction, FlexDirection};
+        let wraps_back = self.display == Display::Flex
+            && self.flex_direction == FlexDirection::Column
+            && self.wrap == 2;
+        !matches!(self.overflow[0], 1 | 4) && (self.direction == Direction::Rtl) != wraps_back
+    }
+
     pub fn justify_items(&self) -> Option<u16> {
         match self.extension(StylePropId::JUSTIFY_ITEMS) {
             Some(StyleValue::Keyword(code)) => Some(code),

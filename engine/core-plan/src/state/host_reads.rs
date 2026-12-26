@@ -212,20 +212,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Evaluate `route_guards` against `router` across ALL visits on ALL retained tabs
     /// (`LLP 1212.000` D4, `LLP 1212.001` D1/D2).
     pub fn check_guards_all_tabs(
-        &self,
+        &mut self,
         router: &exact_core_eval::routes::Router,
     ) -> TabGuardVerdict {
-        let Some(state) = self.state.as_ref() else {
+        let Some(state) = self.state.as_mut() else {
             return TabGuardVerdict::Allow;
         };
-        let empty = BTreeMap::new();
-        guards::check_all_tabs::<DATA>(
-            &self.plan,
-            state,
-            &empty,
-            &state.settled_guard_resources,
-            router,
-        )
+        let (empty, settled) = (BTreeMap::new(), &state.settled.resources);
+        let visits = router.tabs.iter().flat_map(|tab| &tab.stack);
+        let verdict = guards::check_visits::<DATA>(&self.plan, state, &empty, settled, visits);
+        // A place that waits for an answer can hold what the last person opened.
+        if verdict == TabGuardVerdict::Hold {
+            state.settled.clean = Some(BTreeSet::new());
+        }
+        verdict
     }
     /// Update or clear a replaced image box's host-reported natural size in points.
     pub fn set_intrinsic_size(

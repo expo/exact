@@ -998,6 +998,31 @@ fn only_a_page_that_builds_all_its_rows_gets_the_far_ones_later() {
 }
 
 #[test]
+fn only_an_app_that_can_scroll_to_the_left_links_that_start() {
+    use exact_core_plan::lists::scrolls_left;
+    for (attrs, links) in [
+        ("", false),
+        (" direction=\"ltr\"", false),
+        (" direction=\"rtl\"", true),
+        (" direction=(turned ? \"rtl\" : \"ltr\")", true),
+        (
+            " display=\"flex\" flex-direction=\"column\" flex-wrap=\"wrap\"",
+            false,
+        ),
+        (
+            " display=\"flex\" flex-direction=\"column\" flex-wrap=\"wrap-reverse\"",
+            true,
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  state turned = false\n  view:\n    scroll height=40 overflow-x=\"auto\"{attrs}:\n      text \"One\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(scrolls_left(&plan), links, "{attrs}");
+    }
+}
+
+#[test]
 fn only_an_app_with_the_systems_gap_links_its_distances() {
     for (gap, links) in [("8", false), ("\"-exact-system\"", true)] {
         let source = format!(

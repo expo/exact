@@ -692,6 +692,11 @@ impl Lowerer<'_> {
                         sites.default_focus.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::Lang {
+                    if let Some(sites) = &mut self.sites {
+                        sites.text_language.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::NeutralValue {
                     if let Some(sites) = &mut self.sites {
                         sites.neutral_value.get_or_insert(a.span);

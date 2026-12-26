@@ -430,7 +430,23 @@ Below `minWidth`, the app shows one screen at a time, and the message opens on t
 - A split can hold one more split, for three columns.
 - Linux refuses `empty`.
 
-`navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux refuses it.
+A page can change its own column while the split is open. In a hand-written stack, give the list's pane a computed `navigationSplit`:
+
+```text
+derive pane = closed ? "collapsed" : wide > 0 ? `${wide}` : "none"
+```
+
+```text
+column navigationKey=`${e.id}` navigationSplit=pane:
+```
+
+- `"collapsed"` hides the column, and the page above it takes the room. The list keeps its state. With three columns, the second list stays beside the detail.
+- A width such as `"280"` replaces `width`, between `minPane` and `maxPane` if the route has them. If the columns ask for more than the window has, the later ones get what is left. The list cannot be dragged while its page sets the width.
+- `"none"` returns to `width`, or to the width the person chose.
+
+The columns move at once, and the URL stays the same. Each visit to the list has its own value. `splitCollapsed` does not change when a page hides its column.
+
+`navigationSplit="split"` on the first pane of a hand-written stack means the same as the route line. Without a split route, `navigationSplit=320`, with a number, splits only the published web page, from 900 pixels. iOS, macOS and Android ignore it, and Linux refuses it.
 
 ## Sheets
 

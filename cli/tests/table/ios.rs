@@ -62,6 +62,27 @@ fn native_targets_shrink_one_line_of_plain_text() {
 }
 
 #[test]
+fn a_host_typesets_a_text_in_its_language_or_names_lang() {
+    let source = "component App:\n  view:\n    text \"骨\" lang=\"ja\"\n";
+    let manifest = br#"{"app":{"id":"org.example.language","name":"Language"}}"#;
+    let files = [
+        ("app.contract", source.as_bytes()),
+        ("app.json", manifest.as_slice()),
+    ];
+    for host in ["web", "android", "linux", "ios", "macos", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        if matches!(host, "web" | "android" | "linux") {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+            continue;
+        }
+        let [error] = &out.findings[..] else {
+            panic!("{host}: {:?}", out.findings)
+        };
+        assert!(error.message.contains("Remove `lang`"), "{}", error.message);
+    }
+}
+
+#[test]
 fn the_choice_guides_checklist_passes_the_ios_check() {
     let guide = include_str!("../../../contract/cli/src/vocab/concepts.md");
     let (_, example) = guide.split_once("A checklist every host accepts:").unwrap();

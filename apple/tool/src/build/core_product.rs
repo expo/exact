@@ -413,6 +413,7 @@ impl Selected {
         sources.swift(self.observed, "swift/LaunchMark");
         if self.is_tier2() {
             sources.push(root().join("apple/selection/GlyphLayout.swift"));
+            sources.push(root().join("apple/selection/GlyphInks.swift"));
             sources.push(root().join("apple/swift/GlyphTextView.swift"));
             sources.swift(self.has_tier2_stress_lab(), "tests/swift/Tier2StressLab");
         }

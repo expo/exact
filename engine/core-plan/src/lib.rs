@@ -186,12 +186,12 @@ pub use exact_scroll_placement::{
 pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSettings};
 #[cfg(not(exact_core_product))]
 pub use state::DevelopmentLaunch;
-#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-pub use state::HeldCall;
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 #[cfg(not(exact_core_no_std))]
 pub use state::LayoutReads;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+pub use state::OpenSwipe;
 pub use state::{
     boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
     geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
@@ -506,6 +506,11 @@ pub fn access_actions(plan: &Plan) -> bool {
 /// Whether an element can fly in from another place (LLP 1013.000).
 pub fn shared_elements(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SharedElement)
+}
+
+/// Whether an element declares the language of the texts in it.
+pub fn text_language(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::Lang)
 }
 
 fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
@@ -858,7 +863,7 @@ impl Links {
                     "command.fastSeek" => apple && AUDIO_REPORTS,
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
-                    "command.scrollIntoView.then" => apple && REVEAL_RESULTS,
+                    "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,

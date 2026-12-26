@@ -331,7 +331,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.retire_clock_arm();
         }
         self.timing.arm.commit_arrival(arrival);
-        self.view.status.changed(false);
+        self.publish_turn(false);
         verdict
     }
 
