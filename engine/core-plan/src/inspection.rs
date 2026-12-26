@@ -830,6 +830,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.submit-target")
                 }
+                // Only GTK reports a failed import. A session without a presenter takes any plan.
+                #[cfg(any(not(exact_core_product), target_os = "linux"))]
+                E::Error if sites::file_input(p, &n) => {
+                    (host != AdmissionHost::Gtk && !preview).then_some("handlers.file-error")
+                }
                 #[cfg(feature = "desktop-audio")]
                 E::Error
                     if media.is_some() && !listening && links.property_mask & IMAGE_ERRORS == 0 =>

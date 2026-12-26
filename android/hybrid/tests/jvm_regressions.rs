@@ -12,7 +12,7 @@ mod tools;
 #[path = "../../../engine/core-engine/tests/scroll_placement/shown.rs"]
 mod shown;
 
-#[cfg(all(exact_android_share, exact_android_haptics))]
+#[cfg(any(exact_orientationlock, all(exact_android_share, exact_android_haptics)))]
 mod wire;
 
 use std::fs;
@@ -26,6 +26,9 @@ mod links;
 mod app_files;
 #[path = "jvm/app_http.rs"]
 mod app_http;
+#[cfg(exact_orientationlock)]
+#[path = "jvm/orientation.rs"]
+mod orientation;
 #[path = "jvm/pan.rs"]
 mod pan;
 
@@ -892,6 +895,8 @@ object PlainStubParityTest {
         assert_eq!(activity.contains("ExactAudioHostKt.seekAudio"), selected);
         assert!(!activity.contains("MediaSeekStubKt."));
         assert!(!activity.contains("PlaybackLevelStubKt."));
+        assert_eq!(activity.contains("Method exchangeOrientation"), selected);
+        assert!(!activity.contains("OrientationActivityStubKt."));
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));
         assert!(!activity.contains("MotionPreferenceStubKt."));
