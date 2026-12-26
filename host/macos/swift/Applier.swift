@@ -556,7 +556,8 @@ extension SessionView {
         continue
       }
       let (targetParent, frame, absOrigin, surface) = cachedPlacement(id, node)
-      let snapped = surface.snapRect(frame, origin: absOrigin, in: targetParent)
+      let snapped = swiped(
+        surface.snapRect(frame, origin: absOrigin, in: targetParent), id, snapshot)
       if !whole { transitions.placing(self, snapshot, id) }
       var attachedOrMoved = false
       var placedBeforeAttachment = false
