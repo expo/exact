@@ -242,7 +242,10 @@ pub(super) fn bundle(
     let (slug, schema) = if scanner {
         ("barcode-scanner", local::scanner::schema())
     } else if standard {
-        ("maps", local::maps::projected(layers))
+        let mut schema = local::maps::projected(layers);
+        // A web app cannot set it.
+        schema.views[0].props.retain(|p| p.name != "mapType");
+        ("maps", schema)
     } else {
         (local::slug(pkg)?, local::load(app, pkg, Target::Web)?)
     };
@@ -421,10 +424,13 @@ fn wire_type(schema: &ModuleSchema, ty: &TypeRef) -> TypeRef {
 pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
     let wire_type = |ty: &TypeRef| wire_type(schema, ty);
     let fields = |fields: &[FieldDecl]| -> BTreeMap<String, TypeRef> {
-        fields
-            .iter()
-            .map(|f| (f.name.clone(), wire_type(&f.ty)))
-            .collect()
+        let wire = |f: &FieldDecl| match wire_type(&f.ty) {
+            inner if f.optional && !matches!(inner, TypeRef::Option { .. }) => TypeRef::Option {
+                inner: Box::new(inner),
+            },
+            ty => ty,
+        };
+        fields.iter().map(|f| (f.name.clone(), wire(f))).collect()
     };
     let mut api = serde_json::json!({"ops":{},"events":{},"commands":{},"streams":{},"props":{},"values":{},"types":{},"grants":schema.slices[0].grants});
     for op in &schema.operations {
