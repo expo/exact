@@ -404,9 +404,10 @@ final class Observe: XCTestCase {
                 } else {
                     try tap(voices.buttons.firstMatch, in: app)
                 }
-                try require(voices.waitForNonExistence(timeout: 4), "voice-list", "The voices stayed open")
-                let shown = voice.value as? String
-                try require(shown == choice ?? "Voice 2", "voice-choice", "The row shows \(shown ?? "no voice")")
+                let closed = voices.waitForNonExistence(timeout: 4)
+                try require(closed, "voice-list", "The voices stayed open")
+                let shown = voice.value as? String ?? "no voice"
+                try require(shown == choice ?? "Voice 2", "voice-choice", "The row shows \(shown)")
             }
             try press(app, "Items", "items-tab")
             let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Pencils")).firstMatch
