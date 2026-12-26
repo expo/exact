@@ -24,6 +24,7 @@ pub mod presentation;
 pub mod remote;
 #[cfg(not(exact_core_no_std))]
 pub mod stream;
+pub mod swipes;
 pub use catalog::AdmissionHost;
 /// Whether the selected scene catalogue publishes image nodes.
 pub use catalog::IMAGE_NODES;

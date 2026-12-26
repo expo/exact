@@ -69,19 +69,6 @@ pub(super) fn reserve_list(controls: &mut Vec<Control>, mounted: usize) {
     controls.reserve(slots.saturating_sub(controls.len()));
 }
 
-/// A box cuts off what moves inside it only where the app asks for that.
-fn spill(controls: &mut [Control], scene: &exact_scene::Snapshot) {
-    let at: HashMap<_, _> = controls.iter().map(|c| c.target).zip(0..).collect();
-    for i in 0..controls.len() {
-        let mut parent = controls[i].parent.filter(|_| controls[i].motion.is_some());
-        while let Some(&owner) = parent.and_then(|target| at.get(&target)) {
-            let c: &mut Control = &mut controls[owner];
-            c.spills = scene.row::<exact_scene::ClipRect>(c.target.node).is_none();
-            parent = c.parent.filter(|_| c.spills);
-        }
-    }
-}
-
 pub(super) fn project<const MOTION: bool>(
     fills: &mut Vec<paint::Quad>,
     host: &Surface<'_>,
@@ -495,7 +482,9 @@ pub(super) fn project<const MOTION: bool>(
                 return false;
             }
         };
-        if rect.is_empty() {
+        let spills = MOTION && scene.row::<exact_scene::ClipRect>(node).is_none();
+        // A box that has lost its last child still holds that child's exit.
+        if rect.is_empty() && !(spills && group && kind == Kind::Box) {
             return true;
         }
         let mut ancestor = scene.parent(node).filter(|_| !root);
@@ -661,7 +650,8 @@ pub(super) fn project<const MOTION: bool>(
                 }
                 None => None,
             },
-            spills: false,
+            // What moves in a box, or leaves it, is cut off only where the app asks for that.
+            spills,
         });
         true
     };
@@ -698,9 +688,6 @@ pub(super) fn project<const MOTION: bool>(
     }
     if let Some(why) = unread {
         return Err(why);
-    }
-    if !movers.is_empty() {
-        spill(&mut controls, scene);
     }
     if let Some(kind) = unsupported {
         return Err(format!("Linux cannot present {kind:?}"));

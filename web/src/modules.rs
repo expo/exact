@@ -34,6 +34,8 @@ const APP_FILES: &str = "exact-app-modules/";
 pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
 const PICTURES: [&str; 8] = ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"];
 const BROWSER: &str = "in-app-browser";
+/// The standard packages whose calls wait for a person.
+const WAITS: [&str; 4] = ["auth-session", "contacts", "location", "passkeys"];
 const BETA: &[(&str, &[Adapter])] = &[
     package!("auth-session"),
     package!("background"),
@@ -463,15 +465,9 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
-        // The packages of this app whose calls wait for a person.
-        let waits: Vec<_> = ["contacts", "location", "passkeys"]
+        let waits: Vec<_> = WAITS
             .into_iter()
-            .filter(|name| {
-                let standard = format!("exact-pkg/{name}/");
-                loaders
-                    .get(*name)
-                    .is_some_and(|path| path.starts_with(&standard))
-            })
+            .filter(|name| waits(&loaders, name))
             .map(|name| format!("extension === \"{name}\""))
             .collect();
         runtime = select_template(&runtime, "waits", !waits.is_empty())
@@ -615,6 +611,10 @@ impl Modules {
             .filter(|name| self.has_operation(name) && !self.uses_module_request(plan, name))
             .map(str::to_owned)
             .collect()
+    }
+
+    pub(crate) fn waits(&self, extension: &str) -> bool {
+        WAITS.contains(&extension) && waits(&self.loaders, extension)
     }
 
     pub(crate) fn uses_module_request(&self, plan: &Plan, name: &str) -> bool {
@@ -785,6 +785,14 @@ pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts
         .modules
         .uses_module_request(plan, plan.str(row.source))
+}
+
+/// Whether the app loads the standard package of this name.
+fn waits(loaders: &BTreeMap<String, String>, extension: &str) -> bool {
+    let standard = format!("exact-pkg/{extension}/");
+    loaders
+        .get(extension)
+        .is_some_and(|path| path.starts_with(&standard))
 }
 
 pub(crate) fn is_file_input(plan: &Plan, site: usize, node: &NodesRow) -> bool {

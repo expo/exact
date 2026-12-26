@@ -653,6 +653,7 @@ fn scroll_commands_take_a_computed_list_and_the_page() {
     for own in [
         "type ScrollMetrics = {\n  scrollTop: number,\n}",
         "enum ScrollMetrics = Ready | Waiting",
+        "enum ScrollMetrics = \"ready\" | \"waiting\"",
         "data ScrollMetrics: number = 12",
     ] {
         assert_eq!(check(own, "scrollBy(0, 200)"), None, "{own}");

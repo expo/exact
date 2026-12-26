@@ -186,16 +186,18 @@ macro_rules! appkit_window_entries {
     ($prefix:literal, $insets:ident, $sample:ident, $submit:ident) => {
         $crate::appkit_window_entries!(
             $prefix, "resize_with_window_insets", $insets, $submit,
-            () => (None, None, None)
+            () => (None, None, None, None)
         );
         $crate::appkit_window_entries!(
             $prefix, "resize_with_window_insets_and_preferences", $sample, $submit,
-            (has_scheme, dark, has_reader, reader, fullscreen) =>
-                (has_scheme.then_some(dark), has_reader.then_some(reader), Some(fullscreen))
+            (has_scheme: bool, dark: bool, has_reader: bool, reader: bool, fullscreen: bool,
+                display: u32) =>
+                (has_scheme.then_some(dark), has_reader.then_some(reader), Some(fullscreen),
+                    Some(display))
         );
     };
     ($prefix:literal, $suffix:literal, $entry:ident, $submit:ident,
-        ($($flag:ident),*) => $scheme:expr) => {
+        ($($flag:ident: $ty:ty),*) => $scheme:expr) => {
         /// # Safety
         /// The session is live and exclusive. Non-null frames are readable.
         #[export_name = concat!($prefix, $suffix)]
@@ -210,9 +212,9 @@ macro_rules! appkit_window_entries {
             has_screen: bool,
             screen: SafeAreaInsets,
             frames: *const exact_engine_api::WindowFrames,
-            $($flag: bool,)*
+            $($flag: $ty,)*
         ) -> i32 {
-            let (system_dark, screen_reader, fullscreen) = $scheme;
+            let (system_dark, screen_reader, fullscreen, display) = $scheme;
             let window = exact_engine_api::WindowInsets {
                 content: has_content.then_some(content),
                 screen: has_screen.then_some(screen),
@@ -220,6 +222,7 @@ macro_rules! appkit_window_entries {
                 system_dark,
                 screen_reader,
                 fullscreen,
+                display,
             };
             let viewport = $crate::host_viewport(width, height, font);
             $submit(raw, viewport, insets, window)

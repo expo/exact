@@ -531,6 +531,8 @@ fn viewport_shape(
             "fullscreen"
             | "prefersReducedMotion"
             | "prefersReducedTransparency"
+            | "differentiateWithoutColor"
+            | "showBorders"
             | "accessibilityTextSize"
             | "arrangementAvailable" => "bool",
             "devicePixelRatio" => "option<number>",

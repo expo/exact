@@ -96,17 +96,7 @@ pub(super) fn boxed(
         Node::Element { instance, .. } => *instance,
         _ => 0,
     };
-    let mut attrs = vec![
-        s("display", "flex", span),
-        s("flex-direction", "row", span),
-        m("flex-wrap", "value-wrap", span),
-        s("align-items", "center", span),
-        m("column-gap", "value-gap", span),
-        m("row-gap", "stack-gap", span),
-        attr("flex-grow", grow, span),
-        n("flex-shrink", 1.0, span),
-        n("min-width", 0.0, span),
-    ];
+    let mut attrs = box_rows(grow, span);
     if lines && !moved.iter().any(|a| a.name.starts_with("margin")) {
         attrs.extend([
             m("margin-top", "lines-padding-block", span),
@@ -129,6 +119,21 @@ pub(super) fn boxed(
     parts
 }
 
+/// The box around a title and its value.
+pub(super) fn box_rows(grow: Expr, span: Span) -> Vec<Attr> {
+    vec![
+        s("display", "flex", span),
+        s("flex-direction", "row", span),
+        m("flex-wrap", "value-wrap", span),
+        s("align-items", "center", span),
+        m("column-gap", "value-gap", span),
+        m("row-gap", "stack-gap", span),
+        attr("flex-grow", grow, span),
+        n("flex-shrink", 1.0, span),
+        n("min-width", 0.0, span),
+    ]
+}
+
 /// Whether an attribute says how wide its element is in its row.
 fn width(a: &Attr) -> bool {
     matches!(
@@ -138,7 +143,7 @@ fn width(a: &Attr) -> bool {
 }
 
 /// What the author wrote on `node`, or on the texts that an `if` chooses from.
-fn written(node: &Node, class: ClassRows<'_>) -> Vec<Attr> {
+pub(super) fn written(node: &Node, class: ClassRows<'_>) -> Vec<Attr> {
     match node {
         Node::Element { attrs, .. } => class.written(attrs),
         _ => node
@@ -150,7 +155,7 @@ fn written(node: &Node, class: ClassRows<'_>) -> Vec<Attr> {
 }
 
 /// Whether a text with these rows is cut where it is longer than its line or lines.
-fn cut(rows: &[Attr]) -> bool {
+pub(super) fn cut(rows: &[Attr]) -> bool {
     let last = |name: &str| rows.iter().rfind(|a| a.name == name).map(|a| &a.value);
     matches!(last("white-space"), Some(Expr::Str(v, _)) if v == "nowrap" || v == "pre")
         || last("line-clamp").is_some_and(|v| {

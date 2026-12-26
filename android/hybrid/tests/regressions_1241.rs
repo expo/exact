@@ -1308,6 +1308,10 @@ component App:
             exact_android::wire_role(exact_scene::Role::Alert)
         ),
         format!(
+            "const val ROLE_GROUP = {}",
+            exact_android::wire_role(exact_scene::Role::Group)
+        ),
+        format!(
             "const val ROLE_LOG = {}",
             exact_android::wire_role(exact_scene::Role::Log)
         ),

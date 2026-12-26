@@ -6,6 +6,8 @@ struct SchemeReading: Equatable {
   var reader: Bool?
   /// Whether the window has the full screen, in an app that asks for it.
   var fullscreen = false
+  /// The bits of the display settings that the app asks for.
+  var display: UInt32 = 0
 
   mutating func read(fullscreen: Bool) { self.fullscreen = fullscreen }
 }
@@ -13,6 +15,7 @@ struct SchemeReading: Equatable {
 struct SchemeObservation {
   var observation: NSKeyValueObservation?
   var readerObservation: NSKeyValueObservation?
+  var borders: NSObject?
   var reading = SchemeReading()
 }
 
@@ -24,7 +27,7 @@ extension WindowSample {
     reportWindowInsets(
       session, width, height, font, insets, content != nil, edges(content), screen != nil,
       edges(screen), frames, scheme.dark != nil, scheme.dark ?? false,
-      scheme.reader != nil, scheme.reader ?? false, scheme.fullscreen)
+      scheme.reader != nil, scheme.reader ?? false, scheme.fullscreen, scheme.display)
   }
 }
 
@@ -33,6 +36,8 @@ extension WindowSource {
   // Exact's own overrides apply only to windows and their descendants.
   func followSystem(_ view: SessionView) {
     if readsScreenReader { followReader(view) }
+    followDisplay()
+    guard readsColorScheme else { return }
     if let macLaunchAppearance {
       scheme.reading.dark = macLaunchAppearance.name == .darkAqua
       return

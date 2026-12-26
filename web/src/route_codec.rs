@@ -54,6 +54,8 @@ pub(crate) struct Options {
     numbered_queries: Vec<String>,
     /// Routes the author requires to load separately (LLP 1177.022.000 D3).
     pub(crate) separate: Vec<String>,
+    /// The head script `past-page.js`, in an app that calls `reset` and owns its page.
+    pub(crate) fresh: Option<String>,
 }
 
 pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), String> {
