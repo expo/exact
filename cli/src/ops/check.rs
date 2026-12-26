@@ -713,6 +713,18 @@ fn check_report(
                 findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
             }
         }
+        let instead = match host {
+            "web" | "android" => None,
+            "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
+            _ => Some("A world there receives one pointer, which its game reads with `pointers()`: remove this key."),
+        };
+        if let Some(instead) =
+            instead.filter(|_| settings.is_some_and(|m| m["multiTouchWorlds"].get(0).is_some()))
+        {
+            let message =
+                format!("`multiTouchWorlds` in app.json is not supported on {host}. {instead}");
+            findings.push(Diagnostic::new(ids::CHECK_FINDING, message).actual("multiTouchWorlds"));
+        }
         let watch = map
             .admitted_manifest()
             .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))

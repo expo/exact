@@ -211,6 +211,14 @@ pub struct Pump<W: Send + Clone + 'static> {
     woken: Arc<AtomicBool>,
 }
 
+/// A held contact would keep its slot, so its release waits for room.
+#[cfg(exact_game_multi_touch)]
+fn releases_contact(value: &Posted<DeviceEvent>) -> bool {
+    use exact_game_core::PointerPhase::{Cancel, Up};
+    matches!(value, Posted::Device { event: DeviceEvent::Contact(_, at), .. }
+        if matches!(at.phase, Up | Cancel))
+}
+
 impl<W: Send + Clone + 'static> Pump<W> {
     /// `api_level` chooses the memory trim mapping (N8).
     pub fn new(api_level: u32) -> Self {
@@ -520,6 +528,11 @@ impl<W: Send + Clone + 'static> Pump<W> {
                         // A gain the world never saw leaves its focus unknown.
                         if matches!(value, Posted::Focus { focused: true, .. }) {
                             self.input.forget_world_focus();
+                        }
+                        #[cfg(exact_game_multi_touch)]
+                        if releases_contact(&value) {
+                            self.removals.push_back(value);
+                            continue;
                         }
                         self.dropped += 1;
                     } else if let Some(id) = pad {

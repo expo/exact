@@ -700,6 +700,13 @@
       "description": "Named 3D game world surfaces mounted through the iOS UIKit World Host link unit (LLP 1187.000): maps each Contract canvas surface name to its Rust world crate.",
       "x-ios-impact": "native-binary"
     },
+    "multiTouchWorlds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Surfaces of `worlds` whose game receives every finger, up to sixteen, each in a slot it keeps until it lifts. Android. A web page opts in with `multiTouch: true` in its page.mjs.",
+      "x-ios-impact": "native-binary"
+    },
     "$schema": {
       "description": "The path or URL of this schema (tools/browser/app.schema.json). Editors use it to complete and explain manifest keys. Builds ignore it.",
       "type": "string",

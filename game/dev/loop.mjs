@@ -649,6 +649,8 @@ export async function open(canvas, options = {}) {
   return shell.ready;
 }
 function bind({ canvas, options, keys, BRIDGE, held, contacts, buttons, listen, request, failure }) {
+  // The preview builds the game for one pointer, whatever page.mjs says.
+  const MULTI_TOUCH = false;
   ${section('const editing =', 'PAGE_KEYS_SETUP')}
   ${section('/* PAGE_KEYS */', '/* PAGE_KEYS_END */')}
   listen(document, 'visibilitychange', e => { if (document.hidden) release(e); });
