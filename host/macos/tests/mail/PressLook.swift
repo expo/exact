@@ -21,6 +21,7 @@ extension ExactMacAppDelegate {
       class_getClassMethod(NSHapticFeedbackManager.self, performer)!,
       imp_implementationWithBlock(answer))
     window.alphaValue = 0
+    window.appearance = NSAppearance(named: .aqua)
     window.makeKeyAndOrderFront(nil)
     let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
@@ -66,6 +67,10 @@ extension ExactMacAppDelegate {
     func held(_ view: NSView, _ part: String) -> Any? {
       running(view, part).flatMap { $0.isRemovedOnCompletion ? nil : $0.toValue }
     }
+    /// The opacity that a held control shows.
+    func faded(_ view: NSView) -> CGFloat? {
+      (held(view, "opacity") as? CGFloat).map { $0 + view.alphaValue }
+    }
     /// The held size as a part of the size at rest, and how far the centre moved.
     func pose(_ view: NSView, _ centre: NSView) -> (width: CGFloat, shift: CGFloat)? {
       guard let layer = view.layer,
@@ -78,8 +83,8 @@ extension ExactMacAppDelegate {
       }
       let middle = view.convert(
         CGPoint(x: centre.bounds.midX, y: centre.bounds.midY), from: centre)
-      let (rest, now) = (place(middle, layer.transform), place(middle, to))
-      return (to.m11 / layer.transform.m11, hypot(now.x - rest.x, now.y - rest.y))
+      let (rest, now) = (place(middle, CATransform3DIdentity), place(middle, to))
+      return (to.m11, hypot(now.x - rest.x, now.y - rest.y))
     }
     func near(_ a: CGFloat?, _ b: CGFloat) -> Bool { a.map { abs($0 - b) < 0.001 } ?? false }
 
@@ -94,8 +99,8 @@ extension ExactMacAppDelegate {
       guard let pose = pose(part, card), near(pose.width, 0.8), pose.shift < 0.01 else {
         fatalError("\(part) scales to \(String(describing: pose(part, card)))")
       }
-      guard near(held(part, "opacity") as? CGFloat, 0.6), near(part.alphaValue, 0.8) else {
-        fatalError("\(part) fades to \(String(describing: held(part, "opacity")))")
+      guard near(faded(part), 0.6), near(part.alphaValue, 0.8) else {
+        fatalError("\(part) fades to \(String(describing: faded(part)))")
       }
     }
     guard let red = held(card, "background"),
@@ -118,8 +123,7 @@ extension ExactMacAppDelegate {
     send(.leftMouseDown, kept)
     until("the wider button") { kept.frame.width == width + 20 }
     guard let pose = pose(kept, kept), near(pose.width, 0.9), pose.shift < 0.01,
-      near(held(kept, "opacity") as? CGFloat, 0.25),
-      calm || near(running(kept, "opacity")?.fromValue as? CGFloat, 0.5)
+      near(faded(kept), 0.25)
     else { fatalError("the revision changed the look: \(String(describing: pose(kept, kept)))") }
     send(.leftMouseUp, kept)
     guard held(kept, "transform") == nil, held(kept, "opacity") == nil
@@ -144,6 +148,86 @@ extension ExactMacAppDelegate {
     guard held(card, "transform") == nil
     else { fatalError("the look stays in a window that lost the keyboard") }
     send(.leftMouseUp, card)
+
+    // Dark mode can begin during a press, and a route can cover the control.
+    send(.leftMouseDown, card)
+    window.appearance = NSAppearance(named: .darkAqua)
+    guard let green = held(card, "background"),
+      CFEqual(green as AnyObject, packedCGColor(0x00ff_00ff))
+    else { fatalError("dark \(String(describing: held(card, "background")))") }
+    window.appearance = NSAppearance(named: .aqua)
+    // A revision can start a transition of the scale during a press. The press stays above it.
+    let later = CABasicAnimation(keyPath: "transform.scale.x")
+    later.duration = 9
+    later.beginTime = card.layer!.convertTime(CACurrentMediaTime(), from: nil)
+    card.layer?.add(later, forKey: "later")
+    host.press.refresh(host)
+    for (part, layer) in [
+      ("transform", card.layer!), ("background", (card as! SceneBoxView).fillLayer ?? card.layer!),
+    ] {
+      let press = layer.animation(forKey: "exact.press.\(part)")!
+      guard press.beginTime >= later.beginTime
+      else { fatalError("the \(part) of the press is below a later animation") }
+    }
+    card.layer?.removeAnimation(forKey: "later")
+    card.isHidden = true
+    host.press.refresh(host)
+    guard running(card, "transform") == nil, running(card, "background") == nil
+    else { fatalError("a hidden button keeps its look") }
+    card.isHidden = false
+    send(.leftMouseUp, card)
+
+    // An animation goes on below the press. The clock of the window stands still from here to the
+    // end of this part.
+    let pulse = view("pulse")
+    var root = pulse.layer!
+    while let parent = root.superlayer { root = parent }
+    func at(_ time: Double) -> (scale: CGFloat, opacity: CGFloat) {
+      root.timeOffset = time
+      CATransaction.flush()
+      let live = pulse.layer!.presentation()!
+      return (live.affineTransform().a, CGFloat(live.opacity))
+    }
+    if !calm {
+      until("the pulse") {
+        pulse.layer?.animationKeys()?.contains { $0.hasPrefix("exact.keyframe") } == true
+      }
+      let start = root.convertTime(CACurrentMediaTime(), from: nil)
+      root.speed = 0
+      func same(
+        _ label: String, _ time: Double, scale: CGFloat = 1, less: CGFloat = 0,
+        _ alone: (scale: CGFloat, opacity: CGFloat)
+      ) {
+        let shown = at(time)
+        guard abs(shown.scale - alone.scale * scale) < 0.01,
+          abs(shown.opacity - alone.opacity + less) < 0.01
+        else { fatalError("\(label): \(shown), without a press \(alone)") }
+      }
+      let alone = [0, 0.05, 1, 1.05, 2].map { at(start + $0) }
+      guard alone[4].scale > alone[0].scale + 0.3 else { fatalError("no pulse \(alone)") }
+      _ = at(start)
+      send(.leftMouseDown, pulse)
+      same("pressed", start, alone[0])
+      // A revision on the way does not start the look again.
+      let part = at(start + 0.05)
+      host.press.refresh(host)
+      same("a revision", start + 0.05, part)
+      same("held", start + 1, scale: 0.5, less: 0.3, alone[2])
+      send(.leftMouseUp, pulse)
+      same("released", start + 1, scale: 0.5, less: 0.3, alone[2])
+      let half = at(start + 1.05)
+      guard half.scale > alone[3].scale * 0.6, half.scale < alone[3].scale * 0.9
+      else { fatalError("on the way back \(half)") }
+      // A second press starts from what is on the screen.
+      send(.leftMouseDown, pulse)
+      let again = at(start + 1.05)
+      guard abs(again.scale - half.scale) < 0.01, abs(again.opacity - half.opacity) < 0.01
+      else { fatalError("the second press jumps from \(half) to \(again)") }
+      send(.leftMouseUp, pulse)
+      same("at rest", start + 2, alone[4])
+      (root.speed, root.timeOffset) = (1, 0)
+      CATransaction.flush()
+    }
 
     // A control that becomes disabled or goes away lets go of its look.
     let lock = view("lock")

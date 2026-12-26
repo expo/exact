@@ -1,3 +1,7 @@
+keyframes pulse:
+  from scale=1 opacity=1
+  to scale=3 opacity=0.6
+
 component App:
   state presses = 0
   state steps = 0
@@ -26,7 +30,7 @@ component App:
         :active:
           scale=0.4
           opacity=0.6
-          background-color="#ff0000"
+          background-color="light-dark(#ff0000, #00ff00)"
         text "Card"
       button appearance="none" press=press pointerdown=step testId="kept" width=(100 + steps * 20) height=40:
         opacity=0.5
@@ -39,6 +43,11 @@ component App:
           scale=0.9
           background-color="#ff0000"
         text "Round"
+      button appearance="none" press=press testId="pulse" width=100 height=40 animation="pulse 10s linear infinite":
+        :active:
+          scale=0.5
+          opacity=0.7
+        text "Pulse"
       button appearance="none" press=press pointerdown=lock disabled=off testId="lock" width=100 height=40:
         :active:
           scale=0.9
