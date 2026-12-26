@@ -373,7 +373,7 @@ impl Lowerer<'_> {
             && !(tag == "canvas" && a.name == "message")
             && !(tag == "image" && a.name == "load")
             && !module)
-            || (!matches!(tag, "iframe" | "video" | "audio") && a.name == "src")
+            || (!matches!(tag, "iframe" | "video" | "audio" | "source") && a.name == "src")
         {
             // HTML's `img src`: an `image`'s source is its argument.
             if tag == "image" && a.name == "src" {
@@ -718,6 +718,11 @@ impl Lowerer<'_> {
                 if prop == PropId::Lang {
                     if let Some(sites) = &mut self.sites {
                         sites.text_language.get_or_insert(a.span);
+                    }
+                }
+                if prop == PropId::ScrollClipMargin {
+                    if let Some(sites) = &mut self.sites {
+                        sites.scroll_clip_margin.get_or_insert(a.span);
                     }
                 }
                 if prop == PropId::NeutralValue {
