@@ -60,12 +60,12 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   // The view can receive new geometry while its layers are absent.
   private struct BoundShape {
     var wire: String?, radius: CGFloat?, strokeWidth: CGFloat?, strokeOpacity: CGFloat?,
-      dashOffset: CGFloat?, path: CGPath?
+      dashOffset: CGFloat?, dashes: String?, path: CGPath?
   }
   private static let noActions: NSDictionary = [
     "transform": NSNull(), "sublayerTransform": NSNull(),
     "fillColor": NSNull(), "strokeColor": NSNull(), "path": NSNull(), "lineWidth": NSNull(),
-    "lineDashPattern": NSNull(), "lineDashPhase": NSNull(),
+    "lineDashPattern": NSNull(), "lineDashPhase": NSNull(), "hidden": NSNull(),
   ]
 
   private var store: MacVectorStore?
@@ -140,23 +140,42 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
   #if VECTOR_DASHES
     private func bakedNode(_ node: Int) -> VectorNode? { store?.records[site]?.record.nodes[node] }
 
-    /// Cuts the dashes of a shape along the outline that it has now.
-    private func dash(_ node: Int, _ baked: VectorNode, _ layer: CAShapeLayer) {
-      guard var s = baked.shape, baked.dashed else { return }
+    /// The shape with the values that its bindings have now.
+    private func boundShape(_ node: Int, _ baked: VectorShape) -> VectorShape {
       let bound = bindings[node]
+      var s = baked
       s.width = bound?.strokeWidth ?? s.width
       s.dashOffset = bound?.dashOffset ?? s.dashOffset
-      layer.dash(s, along: bound?.path ?? s.path)
+      if let list = bound?.dashes { s.setDashes(list) }
+      return s
+    }
+
+    /// Cuts the dashes of a shape along the outline that it has now.
+    private func dash(_ node: Int, _ baked: VectorNode, _ layer: CAShapeLayer) {
+      guard let s = baked.shape, baked.dashed else { return }
+      layer.dash(boundShape(node, s), along: bindings[node]?.path ?? s.path)
     }
 
     func setDashOffset(_ node: Int, _ offset: CGFloat) {
       guard bindings[node]?.dashOffset != offset, let shape = bakedNode(node)?.shape else { return }
       bindings[node, default: BoundShape()].dashOffset = offset
-      if let layer = shapeLayer(node) { layer.lineDashPhase = shape.phase(offset) * layer.dashUnit }
+      guard let layer = shapeLayer(node) else { return }
+      layer.lineDashPhase = boundShape(node, shape).phase(offset) * layer.dashUnit
+    }
+
+    /// Set the dash list after the outline in the text of a scene row.
+    func setDashes(_ node: Int, _ text: String) {
+      let list = outlineAndDashes(text).1
+      guard bindings[node]?.dashes != list, let shape = bakedNode(node)?.shape else { return }
+      bindings[node, default: BoundShape()].dashes = list
+      shapeLayer(node)?.setDashes(boundShape(node, shape))
     }
   #endif
 
   func setPath(_ node: Int, _ wire: String) {
+    #if VECTOR_DASHES
+      let wire = bindings[node]?.dashes == nil ? wire : outlineAndDashes(wire).0
+    #endif
     guard bindings[node]?.wire != wire else { return }
     bindings[node, default: BoundShape()].wire = wire
     guard let data = Data(base64Encoded: wire), let decoded = try? VectorRecord.decodeRuntime(data),

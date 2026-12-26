@@ -665,13 +665,20 @@ impl<const SELECT: u32> Sites<SELECT> {
                 && row
                     .layout
                     .is_some_and(|l| l.direction == exact_core_plan::Direction::Rtl));
+        // A scroller whose content continues to the left starts at its right end.
+        let rtl = rtl
+            || kind == Kind::Scroll
+                && computed_style.as_ref().is_some_and(|s| s.scrolls_left())
+                && extended
+                    .and_then(|e| e.scroll())
+                    .is_some_and(|s| s.travel().0 > 0.);
         let indicators = match extended.map(|e| e.scrollbar_width()) {
             Some(1) => exact_scene::flag::SCROLLBARTHIN,
             Some(2) => exact_scene::flag::SCROLLBARHIDDEN,
             _ => 0,
         };
         let mut listeners = 0;
-        let mut drag_start = false;
+        let mut drags = false;
         if SELECT & exact_core_plan::SCROLL_ACTIONS != 0
             && kind == Kind::Scroll
             && site.declaration != exact_core_plan::lists::VIEW
@@ -679,14 +686,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
             for id in declaration.handlers.iter() {
                 match self.plan.handler(id).event {
-                    exact_plan::EventKind::Scrolldragstart => drag_start = true,
+                    exact_plan::EventKind::Scrolldragstart
+                    | exact_plan::EventKind::Scrolldragend => drags = true,
                     exact_plan::EventKind::Scroll => listeners |= exact_scene::flag::SCROLLCHANGES,
                     exact_plan::EventKind::Scrollend => {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
                     #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
                     exact_plan::EventKind::Toggle
-                        if exact_core_plan::presentation::has_swipe(&self.plan, &declaration) =>
+                        if exact_core_plan::swipes::has_swipe(&self.plan, &declaration) =>
                     {
                         listeners |= exact_scene::flag::SCROLLCOMPLETION
                     }
@@ -877,7 +885,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 sides,
                 &host,
                 site.clips,
-                drag_start,
+                drags,
                 extended,
                 &item,
                 computed_style.as_deref(),
@@ -1190,6 +1198,20 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             if let Some([l, d]) = text.color {
                 side(sides, TextColour::new(node, l, d));
+            }
+            #[cfg(any(
+                exact_text_language,
+                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
+            ))]
+            if let Some(language) = extended
+                .filter(|_| kind != Kind::Field)
+                .map(|e| e.typography.language)
+            {
+                let language = exact_schema::Language::from_bytes(language.bytes());
+                if !language.tag().is_empty() {
+                    let row = exact_scene::TextLanguage::new(node);
+                    insert(sides, row, language.tag().into());
+                }
             }
             if text.weight != 0 || text.alignment != 0 || is_markdown || cfg!(exact_typography) {
                 let style = TextStyle {

@@ -191,6 +191,16 @@ pub(crate) fn bind(
     Vec<ThemeEntry>,
     exact_kernel_style::style::theme::ThemeScope,
 ) {
+    for d in folding.design.dials.iter().filter(|d| d.runtime) {
+        sink.push(LowerError {
+            id: "forma-dial-runtime",
+            message: format!(
+                "`{}` changes while the app runs, which no host shows yet. Remove `runtime`",
+                d.name.value
+            ),
+            span: sink.span(origin, d.name.line, d.name.col),
+        });
+    }
     let mut entries = Vec::new();
     for (i, t) in folding.tokens.iter().enumerate() {
         let Some(value) = t.values.first() else {

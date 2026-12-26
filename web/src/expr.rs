@@ -128,6 +128,8 @@ pub(crate) struct Scope {
     /// The body runs in a component's callback, whose last parameter is the event `e`.
     pub(crate) callback_event: bool,
     command_args: Option<exact_plan::ArgsRange>,
+    /// The actions of `then=` around this body.
+    results: Vec<u32>,
     authored_data: dataset::Scope,
     pub(crate) guarded_resource: bool,
     /// Active compiled-once component def `(def_id, props_start, props_len, carrier_region)`
@@ -1284,9 +1286,26 @@ fn lower_ops(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    if scope.tool && contract_lower::TOOL_SKIPS.contains(&command) {
-                        statements.push_str(&format!("$skipped.push({});", quote(command)));
-                    } else if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
+                    let after = exact_plan::command_result(command).is_some();
+                    if scope.tool && (after || contract_lower::TOOL_SKIPS.contains(&command)) {
+                        if !after {
+                            statements.push_str(&format!("$skipped.push({});", quote(command)));
+                        }
+                    } else if exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
+                        // The branch that makes the call never runs on the web.
+                    } else if command.starts_with(exact_plan::SELECTION_THEN) {
+                        let action = plan.result_action(command).ok_or("the action of `then=`")?;
+                        if scope.results.contains(&action.0) {
+                            return Err("The action that `then=` names cannot make the same call again. Call `setSelectionRange` from an event of the field, such as `compositionend`.".into());
+                        }
+                        let mut own = scope.clone();
+                        own.results.push(action.0);
+                        (own.command_site, own.command_args) = (None, None);
+                        own.callback_event = false;
+                        let run = lower(plan, plan.action(action).body, &own)?;
+                        statements
+                            .push_str(&crate::commands::selection_then(plan, action, &args, &run));
+                    } else {
                         statements.push_str(&crate::commands::lower(
                             plan,
                             command,

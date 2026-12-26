@@ -48,6 +48,12 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
                             && !swift.contains("MacTransportHost")))
             };
             assert!(matches(&selected), "{name}, release={release}");
+            if selected.origin {
+                selected.haptic_commands = true;
+                let owner = if expected { "account" } else { "origin" };
+                let drain = format!("let takeHapticCommands = exact_{owner}_view_take_haptics\n");
+                assert!(emit_links(&selected).1.contains(&drain), "{name}");
+            }
             // Drop the hooks from the account build or leak them into another product.
             selected.account = if expected { None } else { account.clone() };
             assert!(!matches(&selected), "{name}");

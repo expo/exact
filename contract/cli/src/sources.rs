@@ -2,6 +2,8 @@
 //! @ref LLP 1017.000 P8; LLP 1035.005 D2/D3; LLP 1091 (module scope).
 
 mod data;
+#[cfg(feature = "ts-imports")]
+pub(crate) use data::line_span;
 mod entry_file;
 mod helpers;
 mod home;

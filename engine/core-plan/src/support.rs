@@ -88,6 +88,7 @@ const HOST_TOOL: bool = !cfg!(any(
 pub(crate) const URL_ROWS: bool = HOST_TOOL || crate::ANDROID_URL_BRIDGE;
 pub(crate) const SHARE_ROWS: bool = HOST_TOOL || crate::host_facts::NATIVE_SHARE;
 pub(crate) const FRAME_ROWS: bool = HOST_TOOL || cfg!(exact_android_frames);
+pub(crate) const SEEK_ROWS: bool = HOST_TOOL || cfg!(exact_media_seek);
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
 pub(crate) const INLINE_ATOMS: bool = HOST_TOOL || cfg!(exact_inline_atoms);
@@ -233,7 +234,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             None
         }
         "style.scroll_snap_stop" if !uikit && !canvas => None,
-        "style.press_haptic" if host != crate::AdmissionHost::UIKit => Some(Metadata),
+        "style.press_haptic" if !apple => Some(Metadata),
         _ => lookup(key),
     }
 }
@@ -289,9 +290,10 @@ pub(crate) fn node(id: u8) -> Option<Lower> {
 pub(crate) fn lookup(key: &str) -> Option<Lower> {
     if let Some(name) = key.strip_prefix("stdlib.") {
         return exact_plan::Stdlib::from_name(name)
-            // Only the AppKit selection presenter supplies measured ranges.
+            // Only a host that reports scrollers and reads fields answers these two.
             .filter(|f| {
-                *f != exact_plan::Stdlib::RangeFrame && exact_core_eval::calls::supports(*f)
+                use exact_plan::Stdlib::{RangeFrame, ScrollMetrics};
+                !matches!(f, RangeFrame | ScrollMetrics) && exact_core_eval::calls::supports(*f)
             })
             .map(|_| Literal);
     }

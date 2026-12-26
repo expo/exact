@@ -29,20 +29,23 @@ first(xs) -> T?
 firstGraphemes(text, n) -> string
 xs.flat() -> T[]
 floor(n) -> number
+foldAccents(text) -> string
 formatDate(msOrDay, offset|zone, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short"|"full") -> string
 formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
-formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
+formatDecimal(units, digits) -> string  (cents to "12.34")
 formatDuration(ms, "short"|"long", units?) -> string
 formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatShortcut(chord) -> string
-formatTime(ms, offset|zone, "short"|"2-digit") -> string  ("2:13 PM"; min east | IANA name)
+formatTime(ms, offset|zone, "short"|"2-digit") -> string  (min east | IANA)
 fragment(entry) -> string
 frame(id) -> Geometry  (action)
 go(router, location) -> Router
+graphemes(text) -> {segment, index}[]
 s.includes(x) -> bool  (text|list)
 s.indexOf(x) -> number
 s.isEmpty() -> bool
+isIdeographic(text) -> bool
 xs.join(sep) -> string
 langOf(id) -> string
 s.length -> number  (text|list)
@@ -51,10 +54,11 @@ xs.map(x => U) -> U[]
 max(a, b) -> number
 measure("id") -> Geometry  (action)
 min(a, b) -> number
+text.normalize("NFKC"?) -> string
 open(router, location) -> Router
 params(router, name) -> string[]
 parseNumber(text) -> number?  ("12px": none)
-performanceNow() -> number  (ms since launch)
+performanceNow() -> number  (since launch)
 pow(x, y) -> number
 push(router, location) -> Router
 querySelectorAll(selector) -> string[]
@@ -71,7 +75,7 @@ select(router, tab) -> Router
 sharedFiles(entry, name) -> SharedFiles
 sin(rad) -> number
 s.slice(start, end?) -> text|list
-sortBy(xs, x => key, "desc"?) -> T[]  (stable)
+sortBy(xs, x => key, "desc"?) -> T[]
 text.split(sep) -> string[]
 sqrt(x) -> number
 stack(router) -> Entry[]
@@ -79,7 +83,7 @@ text.startsWith(prefix) -> bool
 sum(xs) -> number
 t("key", name=value) -> string
 timestampAt(day, "05:00", timeZone) -> number?
-n.toFixed(digits) -> string  (literal digits)
+n.toFixed(digits) -> string
 text.toLowerCase() -> string
 top(router) -> Entry
 x.toString() -> string
@@ -165,7 +169,7 @@ a second screen, a sheet: Bind Cancel to `navigationBack` (`pattern list-detail`
             text("New", role="heading")
             button(press=save, buttonStyle="bordered-prominent", aria-label="Save"):
               image("symbol:checkmark")
-a confirmation: Or open with `showModal(id)`. Cancel needs no `press`.
+a confirmation: Or open with `showModal(id)`.
   state n = 1
   action remove:
     n = 0
@@ -206,7 +210,7 @@ reading and writing data: Draw rows while `current(x)`; `match` (`Ok`, `Pending`
       text(items.join(", "))
     if failed(items):
       text("Failed")
-a dated record: Log an `"iso"` day key. `formatDay` says Today. `time.utcOffset` is now's: stored times take `time.timeZone`. Tests pin `epoch`, `time-zone`.
+a dated record: `formatDay` says Today. `time.utcOffset` is now's: stored times take `time.timeZone`. Tests pin `epoch`, `time-zone`.
   state days = []
   resource time = exactTime()
   action log:
@@ -243,7 +247,7 @@ component App:
 ```
 - `select(value=v, change=set)` holds `option("Label", value="x")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
 - A negative `min` adds ± to `inputmode="decimal"`.
-- `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
+- `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
 idioms (vocab): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist form guard swipe task mutation resource source match for if let fn shape props inject derive action stepper native-stepper color-picker gradients menu search keyboard menubar icon-menu selection-menu text-range ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members camera svg env safe-area var media css cache rtl data pages aria aria-actions

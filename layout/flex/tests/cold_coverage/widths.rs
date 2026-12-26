@@ -361,6 +361,39 @@ fn an_item_under_its_minimum_leaves_the_shrinking_to_the_others() {
     }
 }
 
+/// An item under its minimum has no part in the rounding of a shrinking line either: the last
+/// item gives up the one layout unit that is missing. The sizes are Chromium's.
+#[test]
+fn an_item_under_its_minimum_leaves_the_last_unit_to_the_others() {
+    let unit = 1. / 64.;
+    for a in [0, 1] {
+        let (fast, reference, _) = solve(|| {
+            let mut tree = SimpleTree::default();
+            let style = flex([FlexDirection::Row, FlexDirection::Column][a], |s| {
+                s.size[a] = LengthValue::Px(401. - unit);
+            });
+            let root = tree.insert(None, style);
+            for (size, least) in [(Some(200.), 0.), (None, 1.), (Some(200.), 0.)] {
+                let item = column(|s| {
+                    s.flex_shrink = 1.;
+                    s.flex_basis = size.map_or(LengthValue::Auto, LengthValue::Px);
+                    s.min_size[a] = LengthValue::Px(least);
+                });
+                let item = tree.insert(Some(root), item);
+                tree.insert(Some(item), column(|_| {}));
+            }
+            (tree, root)
+        });
+        assert_eq!(shapes(&fast), shapes(&reference), "{a}");
+        let children = &fast.fragments[fast.root.0 as usize].children;
+        let sizes: Vec<_> = (children.iter())
+            .map(|c| fast.fragments[c.fragment.0 as usize].size)
+            .map(|size| [size.width, size.height][a].to_f64())
+            .collect();
+        assert_eq!(sizes, [200., 1., 200. - f64::from(unit)], "{a}");
+    }
+}
+
 /// An item narrower than its content is laid out at that width only, not at its content's first.
 #[test]
 fn a_line_that_shrinks_its_item_costs_what_one_with_room_does() {

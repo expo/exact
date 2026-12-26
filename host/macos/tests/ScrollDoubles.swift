@@ -44,6 +44,7 @@ enum SceneFlag {
   static let stickyTopHeader: UInt32 = 1 << 30
   static let nativeHover: UInt32 = 1, disabled: UInt32 = 2, scrollCompletion: UInt32 = 4
   static let scrolls: UInt32 = 8
+  static let layoutRtl: UInt32 = 1 << 18
 }
 final class Snapshot {
   var entries: [InspectorEntry] = []
@@ -62,11 +63,13 @@ final class Snapshot {
   var refresh: ExactSceneRefresh?
   var groupInert = false
   var hidden: UInt32?
+  var leftward: UInt32?
   var pin = (enabled: true, name: "Pin")
   func node(_ id: UInt32) -> ExactSceneNode? {
     let rect = frames[id] ?? .zero
     let (x, y, height) = (Float(rect.minX), Float(rect.minY), Float(rect.height))
     if id == 34 { return (SceneFlag.nativeHover, generation, rect, x, y, height) }
+    if id == leftward { return (SceneFlag.layoutRtl, generation, rect, x, y, height) }
     if id == 24 { return (SceneFlag.scrolls, generation, rect, x, y, height) }
     return (
       id == 23 ? SceneFlag.stickyTopHeader : (id == 5 || id == 8 ? 0 : SceneFlag.scrollCompletion),

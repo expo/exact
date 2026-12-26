@@ -321,6 +321,8 @@ impl CoreLeaf {
                 m.has_natural_size = natural.is_some();
                 if native {
                     m.contributions[0].min_content = LayoutUnit::ZERO;
+                    let reported = self.extras.as_ref().and_then(|e| e.native_baseline);
+                    m.baseline = reported.map(|b| b.min(m.size[1]));
                 }
                 m.ratio = self.ratio();
                 return Ok(m);
@@ -635,6 +637,12 @@ impl super::CoreLayoutDriver {
             self.asked.clone(),
         );
         leaf.set_authored_ratio(style);
+        if cfg!(any(not(exact_core_product), exact_native)) && kind == LayoutKind::NativeView {
+            if let Some(extras) = &mut leaf.extras {
+                let meta = self.nodes.find(&super::slot_key(id));
+                extras.native_baseline = meta.and_then(|meta| meta.native_baseline);
+            }
+        }
         if let Some(runs) = self.text_runs.get(&id).filter(|_| label) {
             let typography = self.typography.and_then(|_| style.measurement_typography());
             Rc::new(TypographicLeaf {

@@ -115,6 +115,7 @@ class ExactCanvasView(
     internal val primitives = CanvasPrimitives(density, measurer, vectors, themeState)
 
     private val scroller = OverScroller(context)
+    private val drags = if (SCROLL_DRAGS) scrollDrags(this, scene) else null
     internal val edges = ScrollEdges(context)
     private var velocityTracker: VelocityTracker? = null
 
@@ -262,6 +263,7 @@ class ExactCanvasView(
 
     internal fun cancelActiveInteractionForPredictiveBack() {
         if (KEYBOARD_DISMISSAL) scene.keyboardDismissal.dragEnded(0f)
+        if (SCROLL_DRAGS) drags?.ended()
         if (SLIDERS) scene.cancelSlide(this)
         if (PULL_REFRESH) scene.cancelPull(this)
         if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
@@ -462,7 +464,7 @@ class ExactCanvasView(
             val landing = if (LIST_REVEALS) downHit?.landing else null
             val end = if (landing != null && scroller.isFinished) landing() ?: return stopFling() else null
             val across = activeScrollAxis == SCROLL_AXIS_X
-            val newX = end?.first ?: if (across || landing != null) (scroller.currX / density).coerceIn(0f, node.maxScrollX) else node.scrollX
+            val newX = end?.first ?: if (across || landing != null) (scroller.currX / density + node.glideX).coerceIn(0f, node.maxScrollX) else node.scrollX
             val newY = end?.second ?: if (!across || landing != null) {
                 // A reveal animates toward an offset in the new document.
                 val start = if (landing != null) 0f else scene.scrollStart(node, false)
@@ -543,6 +545,9 @@ class ExactCanvasView(
                     scene.backdrops.prepare(scene, 0, this, density, drawPbFrame == null, themeState.surfaceArgb(isDarkMode)) { drawPage(it) }
                 }
                 drawPage(canvas)
+                if (SHARED_ELEMENTS) scene.shared.draw(scene, canvas, density) { node, w, h ->
+                    drawNodeBody(canvas, node, w, h, childrenCanCache = false, childCacheDepth = 1)
+                }
                 if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
                     pbRender?.drawCommitExitOverlay(canvas, density, pb)
                 }
@@ -622,7 +627,8 @@ class ExactCanvasView(
         // A mounted overlay needs its hole even during a fade-in delay.
         if (opacity <= 0f && (node.opacity <= 0f || !nodeHasRenderOverlay(node.id)) || gt != null && gt.collapsed) return
         if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot) ||
-            (NATIVE_CONTROLS && node.nativeControl) || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene)) return
+            (NATIVE_CONTROLS && node.nativeControl) || node.id == gestures.hiddenReorderRowId || primitives.isInvisibleLeaf(node, scene) ||
+            (SHARED_ELEMENTS && scene.shared.hides(node))) return
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
         val xPx = (node.shownX + scene.transforms.dx(node)) * density + colOffsetXPx
@@ -828,7 +834,8 @@ class ExactCanvasView(
                 val requestH = scene.keyboardMotion.imageHeight(node)?.times(density) ?: if (node.animatingLayout) node.height * density else hPx
                 val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
                 val ready = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), fit)
-                val bmp = if (IMAGE_BLUR) scene.shownImage(node, ready) else ready
+                val sharp = if (SHARED_ELEMENTS) scene.shared.picture(node, ready) else ready
+                val bmp = if (IMAGE_BLUR) scene.shownImage(node, sharp) else sharp
                 if (bmp != null) {
                     primitives.drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
                 }
@@ -1145,6 +1152,7 @@ class ExactCanvasView(
                         if (KEYBOARD_DISMISSAL) scene.nodes[lock.nodeId]?.let {
                             scene.keyboardDismissal.dragBegan(this, it, lock.axis == SCROLL_AXIS_X)
                         }
+                        if (SCROLL_DRAGS) scene.nodes[lock.nodeId]?.let { drags?.began(it) }
                         if (LIST_PLACEMENT && lock.axis == SCROLL_AXIS_Y) {
                             downHit?.let { scene.placements.begin(scene, activeScrollId, it) }
                         }
@@ -1275,10 +1283,12 @@ class ExactCanvasView(
             reportVelocity(0f)
             reports.flush(renderRootOverride, captured = capturedScroll)
         }
+        if (SCROLL_DRAGS) drags?.ended(across, velocity, scroller.takeIf { flinging })
     }
 
     private fun cancelScroll() {
         if (KEYBOARD_DISMISSAL) scene.keyboardDismissal.dragEnded(0f)
+        if (SCROLL_DRAGS) drags?.ended()
         if (PULL_REFRESH) scene.cancelPull(this)
         if (LIST_PLACEMENT && activeScrollAxis == SCROLL_AXIS_Y) scene.placements.rest(scene, activeScrollId, downHit)
         val captured = capturedScroll

@@ -129,6 +129,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android node.Audio requires --cfg exact_audio"
     } else if !(native && cfg!(exact_audio_reports)) && native_tables::uses_player_events(plan) {
         "Android video and audio handlers require --cfg exact_native --cfg exact_audio_reports"
+    } else if !cfg!(exact_media_seek) && exact_core_plan::uses_media_seek(plan) {
+        "fastSeek requires --cfg exact_media_seek"
     } else if !(native && cfg!(exact_select_control)) && link::plan_uses_select(plan) {
         "select requires --cfg exact_native --cfg exact_select_control"
     } else if !(native && cfg!(exact_android_toggles)) && exact_core_plan::needs_toggle(plan) {

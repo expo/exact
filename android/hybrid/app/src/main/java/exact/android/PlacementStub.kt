@@ -14,6 +14,7 @@ internal object PlacementStub {
     fun resetOnDecodeFailure() {}
     fun owns(node: SceneNode) = false
     fun remember(node: SceneNode, y: Float, height: Float, retiring: Boolean = false) {}
+    fun shownScrollY(scene: SceneState, node: SceneNode, offset: Float) = offset
     fun gestureMinY(node: SceneNode) = 0f
     fun gestureMaxY(node: SceneNode) = node.maxScrollY
     fun commit(scene: SceneState) {}

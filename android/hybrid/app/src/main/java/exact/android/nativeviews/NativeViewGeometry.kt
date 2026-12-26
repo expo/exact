@@ -979,7 +979,7 @@ internal fun computeNativeViewTraversalNeighbors(
             }
             waitingForNext.add(id)
             lastNative = id
-        } else if (!node.inert && (exposedCanvasIds?.contains(id) ?: CanvasAccessibility.isExposableNode(node))) {
+        } else if (!node.inert && (exposedCanvasIds?.contains(id) ?: CanvasAccessibility.exposes(scene, node))) {
             if (waitingForNext.isNotEmpty()) {
                 val first = waitingForNext[0]
                 val last = waitingForNext[waitingForNext.size - 1]

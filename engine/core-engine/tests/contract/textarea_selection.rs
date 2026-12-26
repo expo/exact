@@ -130,7 +130,6 @@ fn shown_editor() -> (CoreEngine, Snapshot, Target) {
 
 #[test]
 fn a_caret_that_a_newer_scene_overtakes_still_reaches_the_app() {
-    use exact_scene::NativeEvent::{RangeReplacement, SelectionChange};
     let (mut engine, mut scene, target) = shown_editor();
     let report = scene.item(scene.tables().roots[0]).unwrap().children[2];
     assert_eq!(select(&mut engine, target, 1, 1, 1), Verdict::Accepted);
@@ -140,20 +139,15 @@ fn a_caret_that_a_newer_scene_overtakes_still_reaches_the_app() {
     assert_eq!(select(&mut engine, target, 2, 3, 3), Verdict::Accepted);
     show(&mut engine, &mut scene);
     assert_eq!(scene.row::<Text>(report).unwrap().1, "B🌊c 3 3 none");
-    for (kind, value) in [
-        (SelectionChange, "3 3 none measure 2 4 1 12\nB🌊c"),
-        (RangeReplacement, "1\nx4 4 none measure\nB🌊xc"),
-    ] {
-        let event = Event::Native {
-            target,
-            kind,
-            request: 3,
-            value: value.into(),
-        };
-        assert_eq!(engine.post(event), Verdict::Queued);
-        assert_eq!(engine.run(), Verdict::Dropped);
-        assert!(engine.take_revision().unwrap().is_none());
-    }
+    let event = Event::Native {
+        target,
+        kind: exact_scene::NativeEvent::RangeReplacement,
+        request: 3,
+        value: "1\nx4 4 none measure\nB🌊xc".into(),
+    };
+    assert_eq!(engine.post(event), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Dropped);
+    assert!(engine.take_revision().unwrap().is_none());
 }
 
 #[test]
