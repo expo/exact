@@ -153,13 +153,15 @@ private final class HoverSample: UIEvent {
       check(false, "a border in two lines paints \(edges) around \(fills)")
       return finish()
     }
-    for (line, sides) in [(left: 2.0, right: 0.0), (0, 2)].enumerated() {
+    let open: [(left: CGFloat, right: CGFloat)] = [(2, 0), (0, 2)]
+    for (line, sides) in open.enumerated() {
       let (fill, edge) = (fills[line], edges[line])
+      let insets: [CGFloat] = [
+        fill.minX - edge.minX - sides.left, edge.maxX - fill.maxX - sides.right,
+        fill.minY - edge.minY - 2, edge.maxY - fill.maxY - 2,
+      ]
       check(
-        [
-          fill.minX - edge.minX - sides.left, edge.maxX - fill.maxX - sides.right,
-          fill.minY - edge.minY - 2, edge.maxY - fill.maxY - 2,
-        ].allSatisfy { abs($0) <= 0.75 }, "line \(line) has the border \(edge) around \(fill)")
+        insets.allSatisfy { abs($0) <= 0.75 }, "line \(line) has the border \(edge) around \(fill)")
     }
     hover(edges)
   }

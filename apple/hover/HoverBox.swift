@@ -7,5 +7,8 @@ import UIKit
 ) -> String {
   // A modal has a window of its own.
   let box = view.convert(part ?? view.bounds, to: host.window === view.window ? host : nil)
-  return "\(box.minX),\(box.minY),\(box.width),\(box.height),\(sample.zOffset > 0 ? 1 : 0)"
+  // The system tells of a pencil above the screen from 16.1 on.
+  var pencil = false
+  if #available(iOS 16.1, *) { pencil = sample.zOffset > 0 }
+  return "\(box.minX),\(box.minY),\(box.width),\(box.height),\(pencil ? 1 : 0)"
 }
