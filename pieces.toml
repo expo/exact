@@ -3418,6 +3418,7 @@ grow = [
   [3, "Give the Android admission of a plan its own file. `engine/core-link/src/native.rs` held 1,439 of the 1,500 lines that a file may have."],
   [36, "An Android panel, menu or hint opens beside the box that position-anchor names, follows it and moves to its button when the box is gone."],
   [14, "Link no navigation bar into an app that has none. The native engine asked while running whether a plan has a bar."],
+  [3, "Give the facts of a terminal node their own file. `engine/core-engine/src/terminal_companion.rs` held 1,488 of the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
