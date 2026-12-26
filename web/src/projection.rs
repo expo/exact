@@ -283,7 +283,7 @@ pub(crate) fn project_plan<'p>(
     if plan.facts.local_actions {
         if plan.facts.local_turn() {
             // A live length or document head already needs the full view.
-            plan.facts.route_arms = None;
+            plan.facts.route_arms = None.into();
         } else if crate::active::needs_turns(&plan) {
             plan.facts.mounted_turn = true;
         } else {
