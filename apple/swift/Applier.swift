@@ -1169,7 +1169,9 @@ final class SessionView: UIView {
   // UIKit needs a drag even when the content fits.
   let bounce = mode != .none || refresh()
   if scroll.alwaysBounceVertical != bounce { scroll.alwaysBounceVertical = bounce }
+  followKeyboardDrag(scroll)
 }
+private func followKeyboardDrag<T: UIScrollView>(_: T) {}
 
 #if SCROLL && VIEWPORT
   @MainActor func refitScrollWidth(_ view: SessionView, _ scroll: UIScrollView, _ id: UInt32) {
