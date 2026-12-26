@@ -6,7 +6,7 @@
 
 use super::{after_metadata, computed, has, header_bar, literal, nested_header, routeless_header};
 use crate::{grouped::REQUIRES, menus::BUTTON_ROLE, routes::NavPlace, LowerError};
-use contract_syntax::inline::routes::{declared_router, ROUTE_ENTRY_VAR};
+use contract_syntax::inline::routes::ROUTE_ENTRY_VAR;
 use contract_syntax::{Attr, File, Node, Span, StyleDecl};
 use std::collections::BTreeSet;
 
@@ -18,7 +18,7 @@ pub(super) fn refusals(view: &[Node], file: &File) -> Vec<LowerError> {
     }
     let mut check = Check {
         styles: &file.styles,
-        routed: declared_router(file).is_some(),
+        routed: file.routes.is_some(),
         out: Vec::new(),
     };
     check.walk(
@@ -93,7 +93,8 @@ enum Spot {
 
 struct Check<'a> {
     styles: &'a [StyleDecl],
-    /// Whether the app declares `routes`. Without them a release build links no bar.
+    /// Whether the app declares `routes`, in any form. Without them the plan has no router,
+    /// and a release build links no bar.
     routed: bool,
     out: Vec<LowerError>,
 }
@@ -133,9 +134,10 @@ impl Check<'_> {
                 continue;
             };
             if let Some(asks) = asks(node, self.styles) {
-                let route = match asks {
-                    Asks::Role if !self.routed => Err("the app declares no `routes`"),
-                    _ => route,
+                let route = if self.routed {
+                    route
+                } else {
+                    Err("the app declares no `routes`")
                 };
                 if let Err((span, why)) = bar(node, attrs, children, route, self.styles) {
                     self.out.push(LowerError {
