@@ -593,6 +593,7 @@ component App:
     }
     let local_keys = admission_drawing_tests::local_drawing_rows();
     keys.extend(local_keys.map(String::from));
+    keys.insert("command.setMode".into());
     let mut positive = BTreeSet::new();
     let stale: Vec<_> = support::keys().filter(|key| !keys.contains(*key)).collect();
     assert!(stale.is_empty(), "stale support declarations {stale:?}");

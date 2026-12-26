@@ -11,6 +11,8 @@ impl SwiftHooks {
                 exact_scene::state::DISPLAYNONE
             );
         }
+        // A fullscreen route takes the host out of the window. Menus and undo still work above it.
+        let covered = self.window_host && (self.menu_commands || self.undo_button);
         swift_sources! { out;
             self.surfaces => ["@MainActor @inline(__always) func isSpokenSurface(_ view: SessionView, _ child: UIView) -> Bool { child is SurfaceView && child.isAccessibilityElement }\n"];
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
@@ -21,14 +23,15 @@ impl SwiftHooks {
             self.shortcuts => [
                 include_str!("../../../keyboard/Shortcuts.swift"),
                 swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
+                swift(self.undo_button, include_str!("../../../keyboard/UndoButton.swift"), ""),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
                 " }\nprivate func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.selection_actions, "scene.isMenuOnly(id)", "false"),
                 " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
-                swift(self.menu_commands && self.window_host, " ?? soleSession?.modals.presentedWindow", ""),
+                swift(covered, " ?? soleSession?.modals.presentedWindow", ""),
                 " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
-                swift(self.field, swift(self.menu_commands && self.window_host,
+                swift(self.field, swift(covered,
                     "KeyboardHost.firstResponder(in: host.window ?? host.modals.presentedWindow ?? host) as? UITextInput",
                     "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
                 " }\n"

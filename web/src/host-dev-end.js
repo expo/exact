@@ -34,7 +34,7 @@
     const rows=typeof resources==='undefined'?[]:resources;
     return [...capabilities.filter(c=>{
       const {status,request,resource}=book.get(c)??{};
-      return status==='Pending'&&(request?.appSource!==undefined||request?.module&&(rows[resource]?.pending??true));
+      return status==='Pending'&&(request?.appSource!==undefined||request?.share||request?.module&&(rows[resource]?.pending??true));
     }),...rows.filter(row=>row.pending||row.pendingMore).flatMap(row=>row.active?row.active.request?.pageArgs?[row.active]:[]:row.appEsm||row.appMember&&!row.members?[row.seq]:[])];
   },
   refusal:()=>turn.error,

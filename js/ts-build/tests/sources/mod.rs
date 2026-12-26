@@ -149,17 +149,19 @@ export async function countLetters(text: string): Promise<number> {{
         let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
         assert!(error.contains("TS2367"), "{error}");
     });
-    // Only a Contract call can pass this option.
+    // Only a Contract call can pass these options.
     let tap = r#"import { scheduleLocal } from "@exact/notifications";
 export async function countLetters(text: string): Promise<number> {
   await scheduleLocal({ id: text, title: text, tapUrl: "/" });
   return text.length;
 }
 "#;
-    with_source(dir.path(), tap, |req| {
-        let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
-        assert!(error.contains("TS2353"), "{error}");
-    });
+    for option in ["tapUrl: \"/\"", "at: 0", "daily: \"08:30\""] {
+        with_source(dir.path(), &tap.replace("tapUrl: \"/\"", option), |req| {
+            let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
+            assert!(error.contains("TS2353"), "{error}");
+        });
+    }
     with_source(dir.path(), &tap.replace(", tapUrl: \"/\"", ""), |req| {
         let bundle = build_with_hoisted_packages(&req).unwrap();
         assert!(bundle.bundle_mjs.contains("tapUrl"));

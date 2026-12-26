@@ -66,7 +66,8 @@ fn declined_boxes() -> Vec<(Node, usize, BoxStyle)> {
     ]
 }
 
-/// A resize tries the columns around the box once. The next resizes do not, until its style changes.
+/// A resize leaves only the box to the general solver, from the first resize on, and an edit that
+/// lets the fast path take the box is seen.
 #[test]
 fn resizes_try_the_boxes_around_a_declined_one_again_only_after_an_edit() {
     let page = |width| {
@@ -87,19 +88,18 @@ fn resizes_try_the_boxes_around_a_declined_one_again_only_after_an_edit() {
         let mut edits: Vec<_> = resizes().into();
         edits.push(edit());
         edits.extend([240., 230.].map(resize));
-        let [work, steps] = assert_fresh(root.clone(), &edits);
-        assert!(
-            work[2] * 5 < work[1] * 4 && work[1] < steps[1],
-            "{n} {work:?}"
-        );
+        let [work, _] = assert_fresh(root.clone(), &edits);
+        assert_eq!(work[1..5], work[2..6], "{n}");
         edits.rotate_left(5);
         let [plain, _] = assert_fresh(root, &edits);
+        assert!(work[1] * 3 < plain[8] * 4, "{n} {work:?} {plain:?}");
         assert!(work[8] <= plain[3], "{n} {work:?} {plain:?}");
     }
 }
 
 /// A resize lays out the columns twice, the second time at the height that the grid gave them. The
-/// fast path tries them then, but stops at a box that it would have to size again.
+/// fast path leaves out the innermost one then, which it would have to size again, and in the next
+/// resize still takes it at its content height.
 #[test]
 fn a_declined_column_is_not_tried_at_another_height_for_what_it_would_size() {
     let words = |n| text(style(Display::Block), n);
@@ -126,11 +126,10 @@ fn a_declined_column_is_not_tried_at_another_height_for_what_it_would_size() {
             inside.push(declined);
             let nested = (0..4).fold(inside, |inside, _| vec![node(column(), inside)]);
             let [work, _] = assert_fresh(node(page(400.), nested), &edits);
-            assert!(work[2] * 10 < work[1] * 9, "{n} {work:?}");
-            assert!(
-                work[3..].iter().all(|&later| later == work[2]),
-                "{n} {work:?}"
-            );
+            assert!(work[1] * 4 < work[0] * 5, "{n} {work:?}");
+            // The first resize also asks for the widths of the blocks, and keeps them.
+            assert_eq!(work[2..5], work[3..], "{n}");
+            assert!(work[2] <= work[1], "{n} {work:?}");
         }
     }
 }
@@ -183,4 +182,254 @@ fn resizes_find_a_width_that_the_edit_before_them_did_not() {
         "{named:?} {unnamed:?}"
     );
     assert_eq!(named[29..], unnamed[29..], "{named:?} {unnamed:?}");
+}
+
+/// Two boxes of one resize are left to the general solver. The second goes on with a scrolled
+/// layout, so it starts with its text and must not count that to the run of the first.
+#[test]
+fn a_box_handed_over_after_another_has_a_run_of_its_own() {
+    let port = BoxStyle {
+        overflow: [Overflow::Hidden; 2],
+        ..sized(LengthValue::Auto, px(85.))
+    };
+    let narrow = BoxStyle {
+        max_size: [px(74.), LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    let ratio = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(0.5, 1.)),
+        ..style(Display::Block)
+    };
+    let column = |width| BoxStyle {
+        size: [width, LengthValue::Auto],
+        ..flex(FlexDirection::Column)
+    };
+    let rest = node(style(Display::Block), vec![node(ratio, vec![])]);
+    let root = node(
+        column(LengthValue::Auto),
+        vec![node(port, vec![text(narrow, 5)]), rest],
+    );
+    assert_fresh(root, &[Edit::Text(2, 6), Edit::Style(0, column(px(500.)))]);
+}
+
+/// The resize right after an edit still leaves the boxes around a declined one to the general
+/// solver. Those after it leave it only the declined box, as if there had been no edit.
+#[test]
+fn resizes_hand_over_one_box_again_soon_after_an_edit() {
+    let page = |width| {
+        let size = [px(width), LengthValue::Auto];
+        BoxStyle { size, ..column() }
+    };
+    for (n, (declined, ..)) in declined_boxes().into_iter().enumerate() {
+        let port = node(
+            sized(px(50.), px(30.)),
+            vec![text(style(Display::Block), 1)],
+        );
+        let nested = (0..6).fold(declined, |inner, _| {
+            let list = (0..10).map(|_| text(style(Display::Block), 3)).collect();
+            node(column(), vec![node(column(), list), inner])
+        });
+        let root = node(page(300.), vec![port, nested]);
+        let resizes = || [290., 280., 270., 260., 250.].map(|width| Edit::Style(0, page(width)));
+        let [plain, _] = assert_fresh(root.clone(), &resizes());
+        let mut edits: Vec<_> = (0..5).map(|n| Edit::Text(2, 2 + n)).collect();
+        edits.extend(resizes());
+        let [edited, _] = assert_fresh(root, &edits);
+        assert_eq!(edited[7..], plain[2..], "{n} {edited:?} {plain:?}");
+    }
+}
+
+/// A column keeps no layout that the general solver made of vertical text at its content height:
+/// the padding reads the height, once that is definite.
+#[test]
+fn a_resize_lays_out_vertical_text_at_a_height_that_becomes_definite() {
+    let mut vertical = flex(FlexDirection::Column);
+    vertical.writing.mode = WritingMode::VerticalRl;
+    let mut padded = style(Display::Block);
+    padded.padding[3] = LengthValue::Percent(0.05);
+    let words = block(vec![text(style(Display::Block), 1)]);
+    let line = row(vec![node(vertical, vec![node(padded, vec![]), words])]);
+    let root = block(vec![node(flex(FlexDirection::Column), vec![line])]);
+    let page = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    assert_fresh(root, &[page(300.), page(200.)]);
+}
+
+/// Resizes that find no box like the vertical one above look for none again. They do once a box
+/// changes its style, is shown, becomes an image or is added, and after a turn is taken back.
+#[test]
+fn resizes_look_again_for_a_box_that_reads_its_height_after_an_edit() {
+    let page = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    let plain = flex(FlexDirection::Column);
+    let mut vertical = plain.clone();
+    vertical.writing.mode = WritingMode::VerticalRl;
+    let hidden = BoxStyle {
+        display: Display::None,
+        ..plain.clone()
+    };
+    let mut padded = style(Display::Block);
+    padded.padding[3] = LengthValue::Percent(0.05);
+    let mut image = style(Display::Block);
+    image.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    let tree = |of: &BoxStyle| {
+        let words = block(vec![text(style(Display::Block), 1)]);
+        let line = row(vec![node(
+            of.clone(),
+            vec![node(padded.clone(), vec![]), words],
+        )]);
+        let inside = vec![line, declined_boxes().remove(0).0];
+        block(vec![node(plain.clone(), inside)])
+    };
+    let set = |of: &BoxStyle| Edit::Style(3, of.clone());
+    let undone = Edit::Undone(vec![set(&plain), page(250.), page(240.)]);
+    let added = vec![
+        Edit::Add(2, vertical.clone()),
+        Edit::Move(4, 10, 0),
+        Edit::Move(5, 10, 1),
+    ];
+    for (first, edit) in [
+        (&plain, set(&vertical)),
+        (&hidden, set(&vertical)),
+        (&vertical, undone),
+        (&plain, Edit::AtOnce(added)),
+        (&plain, Edit::Style(6, image)),
+    ] {
+        let edits = [page(300.), page(280.), edit, page(200.), page(180.)];
+        assert_fresh(tree(first), &edits);
+    }
+}
+
+/// A word wider than its box is left to the general solver, which reports how far it shows. It is
+/// laid out at its content height and again at the height of the row, the second time without a
+/// pass of its own. That run must not be the one of the box around it, recorded in between.
+#[test]
+fn a_text_handed_over_twice_has_a_run_of_its_own() {
+    let item = |children| {
+        let grows = BoxStyle {
+            flex_grow: 1.,
+            ..sized(px(30.), LengthValue::Auto)
+        };
+        node(grows, children)
+    };
+    let tall = block(vec![
+        text(style(Display::Block), 0),
+        node(sized(LengthValue::Auto, px(26.)), vec![]),
+    ]);
+    let mut items = vec![item(vec![]); 4];
+    items.push(item(vec![text(style(Display::Block), 1)]));
+    items.push(item(vec![tall]));
+    let root = block(vec![block(vec![node(flex(FlexDirection::Row), items)])]);
+    let page = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    assert_fresh(root, &[page(230.), page(250.), page(230.)]);
+}
+
+/// A block that has recorded a child finds that the next, left to the general solver, has an
+/// absolute box of the block's own. The block then declines too and is left to that solver whole,
+/// so nothing that it recorded may stay.
+#[test]
+fn a_block_left_to_the_general_solver_takes_its_records_back() {
+    for (Node(s, source, mut inside), ..) in declined_boxes() {
+        let mut absolute = sized(px(10.), px(10.));
+        absolute.position = Position::Absolute;
+        inside.push(node(absolute, vec![]));
+        let mut holds = style(Display::Block);
+        holds.position = Position::Relative;
+        let first = block(vec![text(style(Display::Block), 2)]);
+        let root = block(vec![
+            block(vec![text(style(Display::Block), 1)]),
+            node(holds, vec![first, Node(s, source, inside)]),
+        ]);
+        let page = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+        let edits = [page(230.), page(250.), Edit::Text(5, 4), page(230.)];
+        assert_fresh(root, &edits);
+    }
+}
+
+/// An edit in a scrolled box stops there, also after a resize that left the box around it to the
+/// general solver: that box and what it recorded name the same run.
+#[test]
+fn an_edit_in_a_box_handed_over_stops_at_a_scrolled_box_in_it() {
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..column()
+    };
+    for (n, (Node(s, source, mut inside), ..)) in declined_boxes().into_iter().enumerate() {
+        let port = BoxStyle {
+            overflow: [Overflow::Hidden; 2],
+            ..sized(px(50.), px(30.))
+        };
+        inside.insert(0, node(port, vec![text(style(Display::Block), 1)]));
+        let list = (0..30).map(|_| text(style(Display::Block), 3)).collect();
+        let root = node(
+            page(300.),
+            vec![Node(s, source, inside), node(column(), list)],
+        );
+        let resize = Edit::Style(0, page(290.));
+        let [alone, _] = assert_fresh(root.clone(), &[Edit::Text(3, 2)]);
+        let [after, _] = assert_fresh(root, &[resize, Edit::Text(3, 2)]);
+        assert_eq!(after.last(), alone.last(), "{n}");
+    }
+}
+
+/// An edit in a card of a fixed size stops there, so the layouts of the boxes around it still hold
+/// the old text. With so many boxes beside the card they are not brought up to date, and a resize
+/// must not leave the declined one to the general solver, which would take its layout as it is.
+#[test]
+fn a_resize_after_an_edit_shows_the_new_text_in_a_declined_box() {
+    let page = |width| sized(px(width), LengthValue::Auto);
+    let ratio = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(3., 1.)),
+        ..style(Display::Block)
+    };
+    let card = node(
+        sized(px(90.), px(50.)),
+        vec![text(style(Display::Block), 1)],
+    );
+    let mut list = vec![card];
+    list.resize(600, node(style(Display::Block), vec![]));
+    let half = node(page(150.), vec![node(ratio, vec![block(list)])]);
+    let edits = [Edit::Text(5, 3), Edit::Style(0, page(200.))];
+    assert_fresh(node(page(300.), vec![half]), &edits);
+}
+
+/// Around an edited text stand more boxes than are renewed for a resize. The next one is at a
+/// width at which the fast path declines the grid around them.
+#[test]
+fn a_box_handed_over_after_many_boxes_around_an_edit_were_laid_out_again() {
+    let width = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    let words = |words| text(style(Display::Block), words);
+    for levels in 10..20 {
+        let nest = (0..levels).fold(words(997), |inner, _| block(vec![inner]));
+        let page = block(vec![node(grid(Display::Grid, 2), vec![nest, words(1)])]);
+        assert_fresh(page, &[Edit::Text(levels + 2, -2), width(145.), width(60.)]);
+    }
+}
+
+/// The first resize after an edit leaves its records for the next one, which hands the column over.
+#[test]
+fn a_box_handed_over_soon_after_an_edit_in_it_shows_the_edit() {
+    let width = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
+    let column = || flex(FlexDirection::Column);
+    let words = |words| text(style(Display::Block), words);
+    let held = || node(sized(LengthValue::Auto, px(20.)), vec![words(9)]);
+    for (inside, at) in [(words(9), 2), (held(), 3)] {
+        for (first, last) in [(300., 200.), (200., 200.), (500., 200.)] {
+            let page = node(
+                sized(px(first), LengthValue::Auto),
+                vec![node(flex(FlexDirection::Row), vec![inside.clone()])],
+            );
+            let edits = [
+                Edit::Style(1, column()),
+                Edit::Text(at, 2),
+                Edit::Text(at, 7),
+                width(400.),
+                width(last),
+                Edit::Text(at, 3),
+                width(500.),
+                width(last),
+            ];
+            assert_fresh(page, &edits);
+        }
+    }
 }

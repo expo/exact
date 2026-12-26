@@ -256,14 +256,14 @@ function styledEditor(){
     return block;
   }
   function input(type,data=null){
-    n.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:type,data}));
+    n.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:type,data/*task{*/,isComposing:!!composing/*}else{*//*}task*/}));
   }
   // A saved draft may already exceed the limit. Let each edit shorten it.
   function overLimit(text){
     const max=n.maxLength;
     return max>=0&&text.length>max&&text.length>=value.length;
   }
-  function write(text,a,b,type,data,prior=snapshot()){
+  function write(text,a,b,type,data,prior=snapshot()/*task{*/,box/*}else{*//*}task*/){
     if(closed()||overLimit(text))return false;
     const now=performance.now(),simple=type==='insertText'&&data?.length===1&&prior[1]===prior[2];
     if(!simple||!typing||typing.pos!==prior[1]||now-typing.at>1000){
@@ -274,7 +274,7 @@ function styledEditor(){
     typing=simple?{pos:b,at:now}:null;
     redo.length=0;
     value=text;start=a;end=b;back=false;
-    draw();return true;
+    /*task{*/if(!box)/*}else{*//*}task*/draw();return true;
   }
   // Expand deletions of complete labels to include their hidden syntax.
   // For partial labels crossing a boundary keep the surviving opener or closer.
@@ -311,7 +311,47 @@ function styledEditor(){
 /*}else{*//*}beforeinput*/    read();
     if(splice(start,end,data,type))input(type,data);
   }
-  function history(reverse){
+/*task{*/  // The box of a task under the pointer, or beside it before the words of its first line.
+  function boxAt(e){
+    const line=e.target.closest('[data-exact-line=task],[data-exact-line=done]');
+    const run=line&&runs.find(([,,text,,node])=>/^[☐☑]$/.test(text)&&line.contains(node)&&
+      // A composition can replace the sign.
+      node.lastChild?.data?.includes(text));
+    if(!run||closed())return;
+    const marker=run[4].parentNode;
+    // Words of a second row can stand below the box.
+    if(e.target!==line&&!marker.contains(e.target))return;
+    const mark=marker.getBoundingClientRect(),{top}=line.getBoundingClientRect();
+    const {direction,paddingTop}=getComputedStyle(line),first=top+line.clientTop+parseFloat(paddingTop);
+    // As tall as the first line, and at least 24px where the item is.
+    if(e.clientY<Math.max(top+24,mark.top+mark.bottom-first)&&
+      (direction==='rtl'?e.clientX>mark.left:e.clientX<mark.right))return run;
+  }
+  // The source keeps its length, so the box alone is drawn anew. The caret, a selection and a
+  // composition stay in their nodes.
+  function tick(run){
+    read();
+    const type='insertReplacementText',at=run[0]+1,data=run[2]==='☐'?'x':' ';
+/*beforeinput{*/    // The action can replace the value or lock the field.
+    if(!propose(type,data)||!runs.includes(run))return;
+/*}else{*//*}beforeinput*/    const text=value.slice(0,at)+data+value.slice(at+1),prior=snapshot();
+    if(!write(text,start,end,type,data,prior,true))return;
+    back=prior[3];
+    // A word composed at the start of the line stands before the sign in the same node.
+    const node=run[4].lastChild,sign=data==='x'?'☑':'☐';
+    node.replaceData(node.data.lastIndexOf(run[2]),1,sign);
+    run[2]=sign;
+    run[4].closest('[data-exact-line]').setAttribute('data-exact-line',data==='x'?'done':'task');
+    if(composing){
+      composing[0]=text;
+      if(composing.pending)composing.pending=replace(composing[1],composing[2],composing.data??'');
+    }
+    // Without the focus no blur follows to report the change. The action can move the focus.
+    const away=document.activeElement!==n;
+    restore();notify();input(type,data);
+    if(away&&value!==prior[0])n.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+/*}else{*//*}task*/  function history(reverse){
     if(closed()||composing)return;
     const state=(reverse?undo:redo).pop();
     if(!state)return;
@@ -387,7 +427,32 @@ function styledEditor(){
     e.clipboardData.setData('text/plain',value.slice(start,end));
     if(type==='cut'&&/*beforeinput{*/propose('deleteByCut')&&/*}else{*//*}beforeinput*/splice(start,end,'','deleteByCut'))input('deleteByCut');
   });
-/*}else{*//*}atoms*/  n.addEventListener('paste',e=>{
+/*}else{*//*}atoms*//*task{*/  let pressed,touch;
+  // In a focused field iOS moves the caret for a tap whatever becomes of its mousedown.
+  n.addEventListener('touchstart',e=>{
+    touch=document.activeElement===n&&e.cancelable&&!e.defaultPrevented&&!e.touches[1]&&boxAt(e.touches[0])&&e.touches[0];
+    if(touch)e.preventDefault();
+  },{passive:false});
+  n.addEventListener('touchend',e=>{
+    const [{target,clientX,clientY}]=e.changedTouches;
+    // A swipe is no press.
+    pressed=touch&&Math.hypot(clientX-touch.clientX,clientY-touch.clientY)<10;
+    touch=null;
+    // No click follows a canceled touch.
+    if(pressed)target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,detail:1,clientX,clientY}));
+  });
+  n.addEventListener('mousedown',e=>{
+    pressed=!e.button&&!e.defaultPrevented&&boxAt(e);
+    // The focus and the caret stay where they are.
+    if(pressed)e.preventDefault();
+  });
+  n.addEventListener('click',e=>{
+    // A click without a pointer has no detail and no place.
+    const run=pressed&&e.detail&&boxAt(e);
+    pressed=null;
+    if(run)tick(run);
+  });
+/*}else{*//*}task*/  n.addEventListener('paste',e=>{
     if(e.defaultPrevented||composing||!e.clipboardData)return;
     e.preventDefault();insert(e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n'),'insertFromPaste');
   });
@@ -453,7 +518,9 @@ function styledEditor(){
   // cancelable beforeinput. Map only the changed visible text to source.
   n.addEventListener('input',e=>{
     if(composing){
-      if(e.isComposing){
+/*task{*/      // A press on a box does not end the composition.
+      if(!e.isTrusted&&e.inputType==='insertReplacementText')return;
+/*}else{*//*}task*/      if(e.isComposing){
         composing.data=e.data;
         composing.pending=replace(composing[1],composing[2],e.data??'');
         return;

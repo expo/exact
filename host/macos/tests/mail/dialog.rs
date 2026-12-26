@@ -155,6 +155,19 @@ fn access_shown() {
 }
 
 #[test]
+#[ignore = "opens a real AppKit window"]
+fn flip_transitions() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Flip",
+            include_str!("flip.contract"),
+            include_str!("FlipWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "holds buttons in an AppKit window and records their look and cues"]
 fn press_look() {
     for worker in [false, true] {

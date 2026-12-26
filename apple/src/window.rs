@@ -786,13 +786,15 @@ macro_rules! window_entries {
         );
 
         /// # Safety
-        /// The session is live and exclusive. Returns true after a cross-window reset.
+        /// The session is live and exclusive. Returns true after a cross-window reset, and
+        /// after this window took a setting that another one saved.
         #[cfg_attr($export, export_name = concat!($prefix, "sync_auth_fence"))]
         pub unsafe extern "C" fn exact_session_sync_auth_fence(raw: *mut c_void) -> bool {
             let s = &mut *raw.cast::<$session>();
             #[cfg(exact_core_product)]
             if let Ok(loaded) = s.engine() {
-                return loaded.engine.sync_auth_fence();
+                let fenced = loaded.engine.sync_auth_fence();
+                return loaded.engine.take_adopted_settings() || fenced;
             }
             #[cfg(not(exact_core_product))]
             let _ = s;

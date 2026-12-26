@@ -427,7 +427,7 @@ fn only_atom_faces_link_the_pill_and_the_image_loader() {
         own.select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
         let mut sources = Vec::new();
-        crate::build::swift_link::text_sources(&mut sources, true, true, &plan, false);
+        crate::build::swift_link::text_sources(&mut sources, true, true, &plan, None);
         let copied = &mut SwiftHooks::default();
         crate::build::swift_hooks::window_hooks::attach_effect_hosts(
             copied,

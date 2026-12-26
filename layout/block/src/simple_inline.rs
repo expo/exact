@@ -13,8 +13,6 @@ use alloc::rc::Rc;
 use exact_layout::*;
 use patch::try_patch_prev_block;
 
-const MAX_BLOCK_INLINE_DEPTH: u8 = 12;
-
 #[inline]
 pub(super) fn zero_gutter_overflow(s: &BoxStyle) -> bool {
     !s.has_gutter()
@@ -59,7 +57,6 @@ fn simple_child<'a>(
     tree: &'a dyn LayoutTree,
     ch: NodeKey,
     info: &NodeInfo<'_>,
-    depth: u8,
     cold: &mut ColdContext<'_>,
 ) -> Option<Source<'a>> {
     let cs = info.style;
@@ -75,8 +72,7 @@ fn simple_child<'a>(
                 return None;
             }
             if !info.children.is_empty() {
-                let simple = depth < MAX_BLOCK_INLINE_DEPTH
-                    && !info.has_leaf
+                let simple = !info.has_leaf
                     && plain_justify_items(cs)
                     && !content_alignment::Alignment::new(cs).is_active();
                 return simple.then_some(None);
@@ -98,11 +94,7 @@ fn simple_child<'a>(
         }
         _ => false,
     };
-    let simple = supported
-        && depth < MAX_BLOCK_INLINE_DEPTH
-        && !info.has_leaf
-        && !info.children.is_empty()
-        && !cs.uses_ratio();
+    let simple = supported && !info.has_leaf && !info.children.is_empty() && !cs.uses_ratio();
     simple.then_some(None)
 }
 
@@ -126,7 +118,7 @@ pub(crate) fn try_answer_cold_block(
         )?;
         return Some(Ok(FrameAnswer::Intrinsic(sizes)));
     }
-    if cold.is_declined(ctx.node) {
+    if cold.is_declined(ctx.node, || gives_height(kind)) {
         return None;
     }
     let (QuestionKind::Layout(sp) | QuestionKind::Measure(sp)) = kind else {
@@ -263,7 +255,7 @@ fn try_answer_cold_block_inner(
                 if cs.display != Display::Block
                     || !cinfo.children.is_empty()
                     || sidx == shrink_intrinsics.len()
-                    || simple_child(tree, ch, &cinfo, depth, cold).is_none()
+                    || simple_child(tree, ch, &cinfo, cold).is_none()
                 {
                     return None;
                 }
@@ -399,22 +391,20 @@ fn try_answer_cold_block_inner(
         }
         let solved = match reused {
             Ok((id, _))
-                if prev.is_none() && simple_child(tree, ch, cinfo, depth, cold).is_none()
+                if prev.is_none() && simple_child(tree, ch, cinfo, cold).is_none()
                     || !reusable_child_style_ok(cs, cinfo) =>
             {
                 ctx.arena.release(id);
                 None
             }
             Ok((id, _)) => ctx.arena.read_child(id, cs).map(|child| (id, 0, child)),
-            Err(earlier) => match simple_child(tree, ch, cinfo, depth, cold) {
+            Err(earlier) => match simple_child(tree, ch, cinfo, cold) {
                 Some(source) => {
                     let child = (ch, cinfo, source);
                     solve_simple_child(child, &child_space, earlier, ctx, cold, budget, depth)
                 }
                 None => {
-                    if depth < MAX_BLOCK_INLINE_DEPTH {
-                        cold.note_misfit(node);
-                    }
+                    cold.note_misfit(node);
                     None
                 }
             },
@@ -711,15 +701,22 @@ fn solve_container(
     let (ch, cinfo) = child;
     let solved = match cinfo.style.display {
         _ if cinfo.children.is_empty() => None,
-        Display::Block if !cold.is_declined(ch) => {
+        Display::Block
+            if depth + 1 < cold.depth()
+                && !cold.is_declined(ch, || child_space.fixed[1].is_some()) =>
+        {
             let saved = core::mem::replace(&mut cold.prev, child_prev);
+            let mark = cold.obs_mark();
             let res =
                 try_answer_cold_block_inner(child, child_space, None, ctx, cold, budget, depth + 1);
             cold.prev = saved;
+            if res.is_none() {
+                // The run that it recorded its children in does not end.
+                cold.truncate_obs(mark);
+            }
             let transient = cold.take_transient_decline();
             if res.is_none()
                 && !transient
-                && depth + 1 < MAX_BLOCK_INLINE_DEPTH
                 && child_space.available[0] != Available::MinContent
                 && child_space.available[1] != Available::MinContent
             {

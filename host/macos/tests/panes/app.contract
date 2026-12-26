@@ -6,10 +6,15 @@ routes nav:
 component Panes:
   state heard = ""
   state owns = false
+  state quiet = false
   action own:
     owns = !owns
   action save:
     heard = "saved"
+  action hush:
+    quiet = !quiet
+  action keep:
+    heard = "kept"
   action follow(url: string):
     nav = go(nav, url)
   view:
@@ -18,7 +23,10 @@ component Panes:
       text heard testId="heard"
       if owns:
         button "Save" -exact-menu="go" aria-keyshortcuts="Control+Meta+S" press=save
+      if quiet:
+        button "Keep" aria-keyshortcuts="Control+Meta+S" press=keep
       button "Own" press=own testId="own"
+      button "Hush" press=hush testId="hush"
 
 component Library:
   action open:
@@ -27,6 +35,11 @@ component Library:
     column position="absolute" inset=0 testId="library":
       input type="search" aria-label="Search" testId="search"
       button "Open" press=open testId="open"
+      // A virtual list puts the engine on a worker.
+      list virtualized=true height=200 estimated-item-height=20:
+        for n in range(50) key=n:
+          row height=20:
+            text `${n}`
       link href="/" target="notes" testId="second":
         text "Open another window"
 

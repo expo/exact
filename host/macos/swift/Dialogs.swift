@@ -65,12 +65,13 @@ struct MacDialogSpec {
   let title, detents, message: String
   let size: NSSize
   let actions: [MacDialogActionSpec]
+  var critical = false
 
   func makeAlert() -> NSAlert {
     let alert = NSAlert()
     alert.messageText = title.isEmpty ? "Alert" : title
     alert.informativeText = message
-    alert.alertStyle = .informational
+    alert.alertStyle = critical ? .critical : .informational
     for action in actions {
       let button = alert.addButton(withTitle: action.title)
       button.isEnabled = action.enabled
