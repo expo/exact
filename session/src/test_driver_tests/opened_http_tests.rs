@@ -137,7 +137,10 @@ fn an_opened_session_answers_the_requests_of_a_script() {
         "{calls:?}"
     );
 
+    let started = std::time::Instant::now();
     assert_eq!(app.press("two"), ["2 GET /item/1"]);
+    let held = started.elapsed() >= crate::serve::HOLD;
+    assert!(!held, "a press does not wait for the reply");
     assert_eq!(
         app.press("panel"),
         [""; 0],
@@ -269,4 +272,12 @@ fn a_module_call_of_a_script_fails_with_what_the_session_lacks() {
         calls[0].contains("no host whose `local/item-code` can answer `normalize`"),
         "{calls:?}"
     );
+}
+
+#[test]
+fn a_session_that_does_not_start_says_why_in_full() {
+    let started = |out: &str| crate::cli::started(out.as_bytes());
+    assert_eq!(started("ready\n"), Ok(()));
+    let why = "refused: app.ts:\napp.ts(1,2) no name\napp.ts(3,4) no type";
+    assert_eq!(started(&format!("{why}\n")), Err(why.into()));
 }
