@@ -54,10 +54,10 @@ mod development;
 mod dialogs;
 #[cfg(not(exact_core_no_std))]
 pub use clock_arm::PostedInputs;
+#[cfg(any(exact_engine_development, exact_event_streams))]
+pub use data::events::{StreamCommand, StreamInput, StreamTurn};
 #[cfg(exact_engine_development)]
-pub use development::{
-    Compiled, Declaration, Detail, Exclusion, Place, SelectionMount, TestStream,
-};
+pub use development::{Compiled, Declaration, Detail, Exclusion, Place, SelectionMount};
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::{
     app_sources, back_guards_required, deferred_evaluation_order, derive_evaluation_order,

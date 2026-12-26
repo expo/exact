@@ -1,4 +1,4 @@
-//! Turns of a subscription in an authored test.
+//! Turns of a declared stream's request (LLP 1016.000 D2, D7, D8).
 use super::actions::Call;
 use super::data::Sample;
 use super::*;

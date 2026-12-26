@@ -451,7 +451,10 @@ impl Staging<'_> {
     }
 
     /// Settle an ended stream's flags and keep its last value.
-    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    #[cfg(all(
+        feature = "app-modules",
+        any(not(exact_core_product), exact_event_streams)
+    ))]
     pub fn end(
         &mut self,
         turn: &mut Turn<'_>,
@@ -508,12 +511,12 @@ impl Staging<'_> {
 pub(super) enum Sample {
     Value(Value),
     /// Show the placeholder. The request stays pending.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     Clear,
     /// Wait for another connection and keep the last value.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     Lost,
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     End {
         failure: Option<Failure>,
         current: bool,

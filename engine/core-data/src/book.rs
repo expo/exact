@@ -384,7 +384,7 @@ book! {
     }
 
     /// Keep a stream's last event `current` through a refresh or a failure of the same arguments.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     fn confirm_event(&mut self, index: usize, cap: Capability) {
         let held = &mut self.resources[index].held;
         if held.active == Some(cap) {
@@ -393,13 +393,13 @@ book! {
     }
 
     /// Whether the value on screen is an answer, perhaps to earlier arguments.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     fn has_answer(&self, index: usize) -> bool {
         self.resources[index].held.answered.is_some()
     }
 
     /// The value went back to its placeholder, so the arguments it answered are not `current`.
-    #[cfg(not(exact_core_product))]
+    #[cfg(any(not(exact_core_product), exact_event_streams))]
     fn forget_answer(&mut self, index: usize) {
         self.resources[index].held.answered = None;
     }
