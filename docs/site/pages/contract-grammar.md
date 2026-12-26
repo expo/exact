@@ -1291,9 +1291,11 @@ component App:
 
 A text uses the nearest `lang`, its own or that of an element around it. `lang=""` leaves the language unspecified there, and the platform chooses as it does without `lang`. The device needs a font with the shapes of the language. Without one, the platform falls back to a font it has.
 
-`lang` works on the web, Android and Linux. `exact check` refuses it for iOS, macOS and Windows. For an app that also runs on those hosts, put the text in a component and give each of them [its own file](contract.md#use-another-file-on-one-platform) without `lang`.
+A screen reader also uses `lang` to choose its voice. See [Name the language of a word](accessibility.md#name-the-language-of-a-word).
 
-Android and Linux read the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. On these two hosts, the text in an editable field stays in the system's language.
+`lang` works on the web, iOS, macOS, Android and Linux. `exact check` refuses it for Windows and tvOS. For an app that also runs there, put the text in a component and give each of those hosts [its own file](contract.md#use-another-file-on-one-platform) without `lang`.
+
+An app reads the first 11 characters of a tag, up to a whole subtag, so `zh-cmn-Hans-CN` is `zh-cmn-Hans`. The text in an editable field stays in the system's language. On iOS and macOS so do the options of a `select` and the titles in bars and tabs.
 
 #### Vertical text on the web
 

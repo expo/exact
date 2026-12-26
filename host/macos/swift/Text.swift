@@ -107,7 +107,7 @@ func measureStyledTextMac(
     }
     func runText(_ run: ExactSceneMeasureRun) -> String {
       let start = Int(run.text_offset)
-      let end = start + Int(run.text_count)
+      let end = start + Int(wordCount(run, arena))
       return end <= arena.count ? String(decoding: arena[start..<end], as: UTF8.self) : ""
     }
     if !holdsAtom(runBuf, arena) && !holdsRoom(runBuf, arena) && runBuf.count == 1 {
@@ -119,9 +119,9 @@ func measureStyledTextMac(
         ? [kCTFontAttributeName: font] as CFDictionary
         : [kCTFontAttributeName: font, kCTKernAttributeName: CGFloat(run.style.spacing)]
           as CFDictionary
+      let content = CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString
       let label = strutted(
-        CFAttributedStringCreate(nil, text as CFString, attrs)! as NSAttributedString,
-        font as CTFont, field: p.field != 0)
+        inLanguage(content, run, arena), font as CTFont, field: p.field != 0)
       let width = fittingWidth(offer, label, p.wrap, &breaks)
       let measured = measureMacLabel(
         text, label, font: font, spacing: run.style.spacing,
@@ -139,7 +139,7 @@ func measureStyledTextMac(
       if run.style.spacing != 0 { attrs[.kern] = CGFloat(run.style.spacing) }
       if let paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
       let text = NSAttributedString(string: runText(run), attributes: attrs)
-      composed.append(atomRun(roomRun(text, idx)))
+      composed.append(atomRun(roomRun(inLanguage(text, run, arena), idx)))
     }
     holdRooms(composed)
     adviseAtoms(composed)
@@ -150,6 +150,15 @@ func measureStyledTextMac(
         width: width, lineHeight: lineHeight, clamp: clamp), width)
   }
 }
+
+// An app with `lang` links the concrete overloads.
+@inline(__always) private func wordCount<T>(_ run: ExactSceneMeasureRun, _: T) -> UInt32 {
+  run.text_count
+}
+@inline(__always) private func inLanguage<T>(
+  _ text: T, _: ExactSceneMeasureRun, _: UnsafeBufferPointer<UInt8>
+) -> T { text }
+@inline(__always) private func inLanguage<T>(_ text: T, _: some Hashable) -> T { text }
 
 // A text with inline atoms links the concrete overloads.
 @inline(__always) private func holdsAtom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
@@ -635,6 +644,7 @@ struct MacLabel: Hashable {
   let insetSize: CGSize
   let font: NSFont
   let smoothing: MacSmoothing
+  let language: TextLanguage
   fileprivate let source: MacLabelText
   let runs: MacInlineRuns
   var text: String { source.value }
@@ -704,7 +714,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     clamp: Int, ellipsis: Bool, keepsEnd: Bool = false, whitespace: UInt32,
     paint: ExactScenePaint? = nil,
     runs: MacInlineRuns = MacInlineRuns(), insets: NSEdgeInsets = NSEdgeInsets(),
-    smoothing: MacSmoothing = MacSmoothing()
+    smoothing: MacSmoothing = MacSmoothing(), language: TextLanguage = TextLanguage()
   ) {
     let displayed = shownText(runs.joined) ?? normalizeMacWhitespace(text, whitespace: whitespace)
     let effectiveClamp = macWhitespaceIsNowrap(whitespace) ? 1 : clamp
@@ -714,7 +724,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       clips: !macWhitespaceWraps(whitespace) && !(ellipsis && effectiveClamp == 1),
       ellipsis: ellipsis, keepsEnd: keepsEnd, inset: CGPoint(x: insets.left, y: insets.top),
       insetSize: CGSize(width: insets.left + insets.right, height: insets.top + insets.bottom),
-      font: font, smoothing: smoothing, source: MacLabelText(value: displayed), runs: runs)
+      font: font, smoothing: smoothing, language: language,
+      source: MacLabelText(value: displayed), runs: runs)
     if label == next && lightInk == self.lightInk && darkInk == self.darkInk
       && hasInk == hasAuthoredInk && (boxPaint == nil) == (paint == nil)
     {
@@ -762,8 +773,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     if macosHasTypography && label.decoration != 0 {
       for (k, v) in macTextDecoration(label.decoration) { attrs[k] = v }
     }
-    return strutted(
-      NSAttributedString(string: label.text, attributes: attrs), label.font as CTFont)
+    let content = NSAttributedString(string: label.text, attributes: attrs)
+    return strutted(inLanguage(content, label.language), label.font as CTFont)
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
@@ -885,9 +896,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         kCTFontAttributeName: label.font, kCTForegroundColorAttributeName: ink,
         kCTKernAttributeName: CGFloat(label.spacing),
       ] as CFDictionary
-    let content = strutted(
-      CFAttributedStringCreate(nil, label.text as CFString, attrs)! as NSAttributedString,
-      label.font as CTFont)
+    let plain = CFAttributedStringCreate(nil, label.text as CFString, attrs)! as NSAttributedString
+    let content = strutted(inLanguage(plain, label.language), label.font as CTFont)
     let line = CTLineCreateWithAttributedString(content)
     let (width, height, ascent) = macLineMetrics(line, nil)
     let rect = label.contentRect(bounds)

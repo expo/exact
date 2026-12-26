@@ -338,6 +338,26 @@ VoiceOver on iOS and macOS says "猫, Cat" and that there is more content. The p
 - Add `aria-actions` to the same element for what the person can do there. Actions and details have separate places in VoiceOver.
 - Few browsers announce `aria-details`. On the web, set `"web_mounted_references": true` in `app.json` if the list is not always there. Android, Linux and Windows refuse the attribute, and `exact check` names the line to change.
 
+### Name the language of a word
+
+A voice for one language reads the words of another badly. Write [`lang`](contract-grammar.md#the-language-of-a-text) on the words:
+
+```contract
+component App:
+  view:
+    column gap=12:
+      text lang="en":
+        text "Read "
+        text "東京" lang="ja"
+        text " aloud."
+      button "東京" lang="ja"
+```
+
+- The sentence stays one stop. VoiceOver on iOS and macOS gets it whole, with `ja` on 東京 and `en` on the words around it, and changes its voice at each. The device needs a voice for the language.
+- The same holds for the name of a button, a link, a box with `a11y-merge=true` or an element with `aria-label`. When only `lang` changes, the next reading has the new language.
+- Words without a `lang` around them, or with `lang=""`, have the voice that the person chose. On macOS so does a heading.
+- On the web, `lang` is the HTML attribute, which browsers give to screen readers. On Android and Linux it chooses the shapes of the characters and leaves the voice as it is.
+
 ### Spell a word or read its punctuation
 
 `speak-as` is the CSS property of that name, written on a `text` or on a `text` inside one:
