@@ -15,6 +15,13 @@ struct AppShortcutInput {
   }
   private var events: ArraySlice<Input> = []
 
+  func queues(_ matches: (NSEvent) -> Bool) -> Bool {
+    events.contains {
+      guard case .key(let event) = $0 else { return false }
+      return matches(event)
+    }
+  }
+
   private mutating func waiting(_ session: UnsafeMutableRawPointer) -> Bool {
     guard let request = pending else { return false }
     if exact_worker_key_needs_wake(session, request) { return !late }
@@ -153,6 +160,7 @@ struct AppShortcutInput {
       return true
     case .leftMouseDown, .rightMouseDown, .otherMouseDown:
       if macFocusEvents && focusPending { events.removeAll() } else { cancel() }
+      host.heldKeys.queueMoved(host)
     default:
       break
     }
@@ -164,6 +172,7 @@ struct AppShortcutInput {
     guard pending == request else { return }
     guard !events.isEmpty, let window = Self.keyWindow(host) else {
       cancel()
+      host.heldKeys.queueMoved(host)
       return
     }
     DispatchQueue.main.async { [weak host, weak window] in
@@ -186,6 +195,7 @@ struct AppShortcutInput {
       } else if !host.shortcutInput.events.isEmpty {
         host.shortcutInput.limitWait(host)
       }
+      host.heldKeys.queueMoved(host)
     }
     while !blocked, let input = host.shortcutInput.events.popFirst() {
       guard !host.retired, keyWindow(host) === window else { return }

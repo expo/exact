@@ -57,7 +57,7 @@ fn fullscreen_commands_and_changes_name_their_supported_hosts() {
 }
 
 #[test]
-fn the_page_and_the_mac_window_take_the_full_screen() {
+fn the_page_and_the_desktop_window_take_the_full_screen() {
     let app = br#"type Window = { fullscreen: bool }
 component App:
   resource view = exactViewport() as shape Window
@@ -78,15 +78,12 @@ component App:
     ];
     for host in ["ios", "android", "linux", "windows", "macos", "web"] {
         let (out, _) = run(&format!("exact check {host}"), files);
-        let supported = matches!(host, "macos" | "web");
+        let supported = matches!(host, "macos" | "web" | "windows");
         assert_eq!(out.exit_code == 0, supported, "{host}: {:?}", out.findings);
-        let words = match host {
-            "windows" => "Windows does not run the command",
-            _ => "Only the web and macOS can show",
-        };
         for name in ["requestFullscreen", "exitFullscreen"] {
             let mut messages = out.findings.iter().map(|f| &f.message);
-            let refused = messages.any(|m| m.contains(name) && m.contains(words));
+            let refused =
+                messages.any(|m| m.contains(name) && m.contains("Only the web, macOS and Windows"));
             assert_eq!(refused, !supported, "{host}: {name} {:?}", out.findings);
         }
     }

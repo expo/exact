@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 internal const val FIELD_COMMANDS = true
 
 // One counter per surface invalidates requests still waiting for window focus.
-internal open class FieldCommandHost {
+internal open class FieldCommandHost : DisclosureHost() {
     var focusCommand = 0L
 }
 

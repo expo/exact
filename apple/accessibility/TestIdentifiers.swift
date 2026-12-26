@@ -191,3 +191,23 @@ private func viewlessAutomationList<T: UIView>(
 ) -> [Any] {
   elements
 }
+
+#if SNAP && !os(tvOS)
+  extension SnapScroll {
+    // UIKit leaves a child that has scrolled off out of a view that pages. A row can be one page
+    // wide, and the pages that overflow it would go with it. The host tags its own children.
+    @available(iOS 17.0, *)
+    override var automationElements: [Any]? {
+      get {
+        guard isPagingEnabled, let shown = super.automationElements else {
+          return super.automationElements
+        }
+        return shown
+          + subviews.filter { child in
+            child.tag != 0 && !child.isHidden && !shown.contains { $0 as? UIView === child }
+          }
+      }
+      set { super.automationElements = newValue }
+    }
+  }
+#endif

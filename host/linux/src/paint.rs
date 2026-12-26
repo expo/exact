@@ -422,12 +422,32 @@ fn flush<const HARDWARE: bool>(frame: &mut Frame, batch: &mut Option<&mut Vec<Qu
 
 /// Presentation changes for one node in the current snapshot.
 /// Translation carries descendants. Background replaces an existing fill only.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Effect {
     pub dx: i16,
     pub dy: i16,
     /// Red in the high byte and alpha in the low byte.
     pub background: Option<u32>,
+    /// The node's own opacity, in place of the one in its revision.
+    #[cfg(feature = "frames")]
+    pub opacity: Option<f32>,
+}
+
+#[cfg(feature = "frames")]
+impl Effect {
+    /// `alpha`, unless this effect gives the node an opacity over its `parent`.
+    fn alpha(
+        self,
+        alpha: u32,
+        parent: u32,
+        node: &exact_scene::Node,
+        meta: Option<&TerminalNodeMeta>,
+    ) -> u32 {
+        let styled = meta.is_some_and(|m| m.disabled_styled);
+        self.opacity.map_or(alpha, |own| {
+            (parent as f32 * node.drawn_opacity(own, styled).clamp(0., 1.)).round() as u32
+        })
+    }
 }
 
 pub(crate) fn paint_with<const HARDWARE: bool>(
@@ -660,6 +680,11 @@ fn node<'scene, const HARDWARE: bool>(
     out.visited += 1;
     let record = item.node;
     let (change, fill) = sample(id);
+    #[cfg(feature = "frames")]
+    let blank = Paint::default();
+    // A background can fade in on a box that has no paint of its own.
+    #[cfg(feature = "frames")]
+    let fill = fill.or(change.background.map(|_| &blank));
     let (x, y) = (
         from.origin.0 + record.x + f32::from(change.dx),
         from.origin.1 + record.y + f32::from(change.dy),
@@ -681,6 +706,8 @@ fn node<'scene, const HARDWARE: bool>(
         _ => palette,
     };
     let alpha = palette.opacity(from.alpha, &record, meta);
+    #[cfg(feature = "frames")]
+    let alpha = change.alpha(alpha, from.alpha, &record, meta);
     let ink = || palette.text_ink(snapshot, id).or(from.ink);
     let label_ink = || ink().unwrap_or_else(|| palette.canvas_text());
     let delegated = native.delegate_scoped(id, kind, rect, palette);

@@ -245,6 +245,28 @@ fn only_translucent_glass_selects_the_backdrop_renderer() {
 }
 
 #[test]
+fn only_a_text_with_faces_selects_the_pills() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let text = r#"text "Ask [Sam](who:1)" markup="markdown" atoms="who""#;
+    for (body, faces) in [
+        (text.to_owned(), false),
+        (format!("{text} atomFaces=[]"), true),
+    ] {
+        let source = format!("atom who link=\"who:\"\ncomponent Hello:\n  view:\n    {body}\n");
+        let plan = contract::compile(&source).unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("atoms/Atoms.kt"), faces, "{body}");
+        assert_eq!(has("AtomsStub.kt"), !faces, "{body}");
+        for name in ["images/ImageStore.kt", "paragraph/Paragraph.kt"] {
+            assert_eq!(has(name), faces, "{body}: {name}");
+        }
+    }
+}
+
+#[test]
 fn seeded_source_selects_visuals_independently() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -1004,6 +1026,39 @@ fn a_button_that_names_its_titles_selects_their_layout() {
         let plan = hello_plan(dir.path(), &format!(r#"button "Show"{titles}"#));
         let flags = Features::for_plan(&plan).link_flags;
         assert_eq!(flags.contains(&"--cfg=exact_sizing_titles"), selected);
+    }
+}
+
+#[test]
+fn only_a_section_that_closes_selects_the_host_code_that_puts_its_editors_away() {
+    use crate::hybrid_fixture::compile_android_plan_bytes;
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (view, closes) in [
+        (
+            "details open=shown toggle=heard:\n      summary \"Note\"\n      input aria-label=\"Note\"",
+            true,
+        ),
+        // The content of this button leaves the scene.
+        (
+            "column:\n      button \"Note\" aria-expanded=shown press=flip\n      text \"Below\"\n      if shown:\n        input aria-label=\"Note\"",
+            false,
+        ),
+        // Nothing tells what opens this content.
+        (
+            "column:\n      button \"Note\" press=flip\n      column display=(shown ? \"flex\" : \"none\"):\n        input aria-label=\"Note\"",
+            false,
+        ),
+    ] {
+        let plan = compile_android_plan_bytes(&format!(
+            "component App:\n  state shown = false\n  action flip:\n    shown = !shown\n  \
+             action heard(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    {view}\n"
+        ));
+        let features = Features::for_plan(&Plan::decode(&plan).unwrap());
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("fields/Disclosure.kt"), closes, "{view}");
+        assert_eq!(has("DisclosureStub.kt"), !closes, "{view}");
     }
 }
 

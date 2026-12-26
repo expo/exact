@@ -771,6 +771,11 @@ extension SessionView {{
             "",
             "a header closed its search without a report",
         ),
+        (
+            "      self.report(false, host)\n    }\n",
+            "    }\n",
+            "a replaced search never reported its close",
+        ),
     ] {
         assert_eq!(defaults.matches(from).count(), 1);
         fs::write(&changed, defaults.replace(from, to)).unwrap();

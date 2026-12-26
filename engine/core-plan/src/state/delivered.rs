@@ -406,6 +406,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.http_answer(cap, body).ok()
     }
 
+    /// Whether `body` decodes for the target of `cap`. The session keeps nothing of it.
+    pub fn reads_http(&self, cap: Capability, body: &[u8]) -> bool {
+        let data = self.state.as_ref().and_then(|state| state.data.as_ref());
+        (self.work_target(cap).zip(data))
+            .is_some_and(|(target, data)| data.decode(&self.plan, target, body, None).is_ok())
+    }
+
     pub fn http_answer(&mut self, cap: Capability, body: &[u8]) -> Answer {
         let missing = exact_core_data::Failure::unspecified;
         let target = self.work_target(cap).ok_or_else(missing)?;

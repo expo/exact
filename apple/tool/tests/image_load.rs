@@ -266,6 +266,11 @@ private final class EventLog {
 private final class LogKey { static let token = LogKey() }
 
 extension SessionView {
+  func buttonSymbol(_ snapshot: Snapshot, _ ids: inout [UInt32]) -> (UInt32, UIImage)? {
+    guard let (id, source, style) = buttonSymbolEntry(snapshot, &ids) else { return nil }
+    return styledButtonSymbol(source, style).map { (id, $0) }
+  }
+
   private var logBox: EventLog {
     let key = Unmanaged.passUnretained(LogKey.token).toOpaque()
     if let existing = objc_getAssociatedObject(self, key) as? EventLog { return existing }

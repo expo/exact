@@ -18,6 +18,7 @@ pub(crate) struct Features {
     field_length: bool,
     field_scheme: bool,
     caret: bool,
+    disclosures: bool,
     keyboard: bool,
     keyboard_dismissal: bool,
     tap_positions: bool,
@@ -33,6 +34,8 @@ pub(crate) struct Features {
     scroll_snap: bool,
     rounded_clips: bool,
     gradients: bool,
+    atoms: bool,
+    atom_press: bool,
     backdrop_blur: bool,
     material_backdrop: bool,
     child_order: bool,
@@ -68,7 +71,9 @@ fn kotlin_files(src: &Path) -> Result<Vec<PathBuf>> {
 
 impl Features {
     pub(crate) fn for_plan(plan: &Plan) -> Self {
-        let images = link::plan_uses_images(plan);
+        let atoms = exact_core_plan::atom_faces(plan);
+        // An icon can be a picture that only the running app names.
+        let images = atoms || link::plan_uses_images(plan);
         let image_sizes = exact_core_plan::native_tables::uses_image_sizes(plan);
         let tier2 = link::plan_needs_tier2_text(plan);
         let colours = link::plan_uses_android_palette(plan);
@@ -114,12 +119,15 @@ impl Features {
             keyboard_dismissal,
             field_scheme: scheme && keyboard,
             caret,
+            disclosures: exact_core_plan::disclosures(plan),
             tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record() || context,
             images,
             image_sizes,
             image_data: images && contract::uses_image_data(plan),
             tier2,
             gradients: link::plan_uses_gradient(plan),
+            atoms,
+            atom_press: exact_core_plan::atom_press(plan),
             backdrop_blur: link::plan_uses_progressive_blur(plan),
             material_backdrop: crate::needs_material_backdrop(plan),
             overflow: link::plan_uses_android_overflow(plan),
@@ -137,7 +145,7 @@ impl Features {
             hit_slop: link::plan_uses_hit_slop(plan),
             press: link::plan_uses_press_feedback(plan),
             access_actions: exact_core_plan::access_actions(plan),
-            paragraphs: link::plan_uses_paragraphs(plan),
+            paragraphs: atoms || link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             link_role: link::plan_uses_link_role(plan),
             progress: link::plan_uses_android_progress(plan),
@@ -209,6 +217,7 @@ impl Features {
             (self.context, "press", "ContextPress"),
             (self.access_actions, "press", "ElementActions"),
             (self.gradients, "gradients", "ExactGradients"),
+            (self.atoms, "atoms", "Atoms"),
             (self.material_backdrop, "glass", "MaterialBackdrop"),
             (self.progress, "controls", "Progress"),
             (self.toggles, "controls", "Toggles"),
@@ -236,6 +245,7 @@ impl Features {
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),
             (self.caret, "fields", "Caret"),
+            (self.disclosures, "fields", "Disclosure"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");
@@ -453,6 +463,9 @@ pub(crate) fn compile_rust(
         (features.slider, "--cfg=exact_android_slider"),
         (features.slider, "--cfg=exact_slider_text"),
         (features.gradients, "--cfg=exact_gradients"),
+        (features.atoms, "--cfg=exact_inline_atoms"),
+        (features.atoms, "--cfg=exact_markdown_labels"),
+        (features.atom_press, "--cfg=exact_atom_press"),
         (features.material_backdrop, "--cfg=exact_material_backdrop"),
         (features.backdrop_blur, "--cfg=exact_backdrop_blur"),
         (features.material.is_some(), "--cfg=exact_material_type"),

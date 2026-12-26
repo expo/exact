@@ -683,7 +683,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.session.is_none() {
             return;
         }
-        let routed = self.router_changed(changed);
+        let routed = self.router_changed(changed) || self.requests_changed();
         if routed {
             self.reproject(self.window.split_geometry());
         }

@@ -43,6 +43,27 @@ component App:
       button "Leave" press=leave testId="leave"
 "#;
 
+#[test]
+fn seeded_a_status_item_takes_no_room_in_the_page() {
+    let source = r#"component App:
+  view:
+    column gap=8:
+      text "First"
+      button "Item" -exact-menu="status" width=30 height=30
+      text "Next" testId="next"
+"#;
+    let item = source.lines().find(|line| line.contains("Item")).unwrap();
+    let next = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let links = api::window_links(&plan);
+        let host = crate::Host::boot_product(plan, "/", (), (), (400, 300), links);
+        let host: crate::Host = host.unwrap();
+        let next = host.find("next").unwrap();
+        host.snapshot().window_frame(next).unwrap()
+    };
+    assert_eq!(next(source), next(&source.replace(item, "")));
+}
+
 /// A panel on the session bus.
 struct Panel {
     bus: DBusConnection,

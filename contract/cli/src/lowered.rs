@@ -169,8 +169,8 @@ fn compile_path_lowered(
             PathMode::Compile(tier) => (tier, false, None),
             PathMode::Check(checked) => (ComponentTier::Frames, true, Some(&mut checked.holes)),
         };
-        sources.allow_web_options = checking;
         let host = cx.page_target.clone();
+        sources.allow_web_options = checking || cx.authored_test && host.as_deref() == Some("web");
         let target = (capture, surfaces, profile, checking, tier, host.as_deref());
         compile_loaded_lowered_with_holes(
             cx,
@@ -599,6 +599,7 @@ fn compile_loaded_once(
     }
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let checking = holes_out.is_some();
+    let answers = host.or(cx.hostless.then_some("web"));
     let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
         if matches!(
             host,
@@ -701,7 +702,7 @@ fn compile_loaded_once(
                 return Err(vec![sources.resolve(err.into())]);
             }
         }
-        if let Some(target) = host {
+        if let Some(target) = answers {
             plan.bind_page_target(target)
                 .map_err(|why| invalid_manifest(why.to_owned(), path))?;
         }
@@ -1177,6 +1178,7 @@ fn compile_file_as_shared<'a>(
         .find(|&p| Some(p) == host);
     let mut lower_options = LowerOptions {
         shortcut_platform: platform,
+        hostless: cx.hostless,
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,
@@ -1293,11 +1295,4 @@ fn compile_file_as_shared<'a>(
         ret.keep(file, &held, mapped, checked);
     }
     result
-}
-
-/// Lower one-shot module operations onto the test session's call carrier.
-pub fn compile_path_for_authored_test(path: &Path) -> Result<(Plan, SourceMap), CompileError> {
-    let mut cx = CompileCx::empty();
-    cx.authored_test = true;
-    compile_path_mapped_in(&mut cx, path)
 }

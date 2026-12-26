@@ -324,7 +324,7 @@ fn computed(attrs: &[Attr], name: &str) -> bool {
 }
 
 /// The plain boxes a bar's walk looks inside (LLP 1075.003 §9.10).
-const BOXES: &[&str] = &[
+pub(crate) const BOXES: &[&str] = &[
     "view", "box", "column", "row", "header", "nav", "section", "footer", "article", "aside",
     "main",
 ];

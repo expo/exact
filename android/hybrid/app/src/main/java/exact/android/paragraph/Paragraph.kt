@@ -37,7 +37,7 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
             return
         }
         val paint = paintFor(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
-        val styled = styledText(text, runs)
+        val styled = styledText(text, runs, if (isMinContent(maxWidth)) Float.POSITIVE_INFINITY else maxWidth)
         val width = offerPx(maxWidth, styled, paint)
         measureLines(styled, paint, width, lineHeight, maxLines, out, isMinContent(maxWidth))
         val boxes = styled.getSpans(0, styled.length, LineBoxes::class.java).firstOrNull()
@@ -48,8 +48,8 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
         }
     }
 
-    private fun styledText(text: String, runs: ByteArray): SpannableString {
-        val result = SpannableString(text)
+    private fun styledText(text: String, runs: ByteArray, maxWidth: Float): Spannable {
+        val result = if (INLINE_ATOMS) SpannableStringBuilder() else SpannableString(text)
         val buf = ByteBuffer.wrap(runs).order(ByteOrder.LITTLE_ENDIAN)
         var start = 0
         while (buf.hasRemaining()) {
@@ -60,7 +60,9 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
             val italic = buf.get().toInt() != 0
             val tabular = buf.get().toInt() != 0
             val paint = paintFor(size, weight, family, italic, tabular, buf.float)
-            if (end > start) result.setSpan(InlineStyle(paint), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (INLINE_ATOMS) {
+                (result as SpannableStringBuilder).appendMeasured(text.substring(start, end), paint, offerPx(maxWidth, "", paint), density)
+            } else if (end > start) result.setSpan(InlineStyle(paint), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             start = end
         }
         return result

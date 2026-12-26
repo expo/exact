@@ -152,8 +152,10 @@ pub struct Sites {
     pub pressed_children: Vec<(Span, String)>,
     /// First node with inline atoms, for host admission.
     pub atoms: Option<Span>,
-    /// First node whose atoms no Apple host draws: those without `atomFaces`.
+    /// First node whose atoms no native host draws: those without `atomFaces`.
     pub undrawn_atoms: Option<Span>,
+    /// First node whose atoms no Android canvas draws: a `textarea`, or a `text` inside another.
+    pub apple_atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
@@ -174,8 +176,6 @@ pub struct Sites {
     pub button_role: Option<Span>,
     /// Native buttons outside a menu that can stack two texts, for host admission.
     pub button_subtitles: std::collections::BTreeSet<Span>,
-    /// The `-exact-sizing-titles` of each native button that shows a symbol beside its title.
-    pub titles_beside_symbol: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.
     pub scale_pair: Option<Span>,
     /// First `transform` list on a box or in a keyframe that no row expresses,
@@ -602,6 +602,7 @@ impl Sites {
             pressed_children: Vec::new(),
             atoms: None,
             undrawn_atoms: None,
+            apple_atoms: None,
             backdrop: None,
             section_reorder: None,
             textarea_dismissal: None,
@@ -612,7 +613,6 @@ impl Sites {
             return_default: None,
             button_role: None,
             button_subtitles: Default::default(),
-            titles_beside_symbol: Default::default(),
             scale_pair: None,
             transform: None,
             system_spacing: None,

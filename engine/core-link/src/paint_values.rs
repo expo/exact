@@ -408,6 +408,11 @@ pub(super) fn parse(
             return Some(PaintOp::vector_metric(i, 0));
         }
     }
+    // The catalogue also reads the units of a literal `stroke-dashoffset`, and names one it cannot.
+    #[cfg(any(not(exact_core_product), exact_vectors))]
+    if let (PaintField::VectorMetric(9), Some(_)) = (f, baked) {
+        return Some(PaintOp::vector_metric(9, 0));
+    }
     if matches!(f, PaintField::VectorMetric(_)) {
         return match super::super::parse_scalar_open(p, b, v)? {
             super::super::Declaration::Paint(op) => Some(op),
@@ -610,10 +615,7 @@ fn parse_row(
 }
 
 fn presents(p: &Plan) -> bool {
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
     exact_core_plan::dialog_commands_required(p)
         || exact_core_plan::needs_dialogs(p)
-        || p.routes
-            .iter()
-            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact))
+        || exact_core_plan::route_sheets(p)
 }

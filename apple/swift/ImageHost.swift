@@ -153,11 +153,6 @@ extension SessionView {
     return tint.map { symbol.withTintColor($0, renderingMode: .alwaysOriginal) } ?? symbol
   }
 
-  func buttonSymbol(_ snapshot: Snapshot, _ ids: inout [UInt32]) -> (UInt32, UIImage)? {
-    guard let (id, source, style) = buttonSymbolEntry(snapshot, &ids) else { return nil }
-    return styledButtonSymbol(source, style).map { (id, $0) }
-  }
-
   private func imageTint(_ style: ExactSceneImageStyle?) -> UIColor? {
     if let ink = symbolForeground(style) { return ink }
     guard let style, style.tint == 1 else { return nil }

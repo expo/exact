@@ -600,7 +600,7 @@ internal class CanvasPrimitives(
             }
         }
         val layout = obtainLayout(node, wPx, color) { node.text }
-        val shiftPx = leading(node, layout.paint as LabelPaint)
+        val shiftPx = textLeading(node, layout)
         if (shiftPx != 0f) {
             val save = canvas.save()
             canvas.translate(0f, shiftPx)
@@ -620,7 +620,7 @@ internal class CanvasPrimitives(
             node.singleLineState == 0 && fitsLine(node, measurer.drawPaintFor(node, color), box)
         // A pixel more keeps a single line from wrapping. The layout can put it at either end of this width.
         val layout = obtainLayout(node, if (single) node.singleLineWidthPx + 1f else box, color) { node.text }
-        at(if (single) lineLeft(node, box) - layout.getLineLeft(0) else 0f, leading(node, layout.paint as LabelPaint))
+        at(if (single) lineLeft(node, box) - layout.getLineLeft(0) else 0f, textLeading(node, layout))
         return layout
     }
 
@@ -650,7 +650,7 @@ internal class CanvasPrimitives(
         if (cached != null && node.cachedLayoutWidthPx == widthInt) {
             return cached
         }
-        val drawPaint = measurer.drawPaintFor(node, color)
+        val drawPaint = (if (INLINE_ATOMS) node.atomPaint(measurer, color) else null) ?: measurer.drawPaintFor(node, color)
         val align = when (node.textAlign) {
             1 -> Layout.Alignment.ALIGN_CENTER
             // The SDK hides the physical edges. ALIGN_OPPOSITE turns with each paragraph's direction.

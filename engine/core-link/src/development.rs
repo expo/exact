@@ -5,7 +5,7 @@ use exact_core_plan::{
 };
 use exact_plan::Plan;
 
-pub(super) const DATA: SourceLinks = DYNAMIC_SOURCES
+pub const DATA: SourceLinks = DYNAMIC_SOURCES
     .with_viewport()
     .with_geometry()
     .with_host_facts()

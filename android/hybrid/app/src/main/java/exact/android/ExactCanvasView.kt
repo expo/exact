@@ -21,7 +21,7 @@ class ExactCanvasView(
     context: Context,
     internal val scene: SceneState,
     private val measurer: TextMeasurer,
-    private val images: ImageStore,
+    @JvmField internal val images: ImageStore,
     private val vectors: ExactVectorRenderer,
     private val themeState: ExactThemeState,
     private val onPress: (Long, Int, Int) -> Unit,
@@ -31,7 +31,7 @@ class ExactCanvasView(
     private val onLocalScroll: () -> Unit,
 ) : ControlCanvas(context) {
     internal val density = resources.displayMetrics.density
-    private val symbols = ExactSymbolRenderer()
+    @JvmField internal val symbols = ExactSymbolRenderer()
     internal fun releaseSettlement(id: Int, wireKind: Int) =
         (if (SLIDERS) scene.sliderSettlement(this, id, wireKind) else null) ?: gestures.releaseSettlement(id, wireKind)
     /** Where the node takes touches. A pressed control is drawn with [gestureTransform]. */
@@ -832,6 +832,7 @@ class ExactCanvasView(
         }
         if (node.kind == KIND_TEXT && wPx > 0f) {
             canvas.drawLabel(node, density, wPx, hPx, overflows = {
+                if (INLINE_ATOMS) layAtoms(node, it)
                 primitives.overflows(scene, node, it, ink())
             }, drawGlyphs = {
                 scene.tier2.draw(canvas, scene, node, density, isDarkMode)
@@ -839,6 +840,7 @@ class ExactCanvasView(
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink())
                     node.text.isNotEmpty() -> {
+                        if (INLINE_ATOMS) layAtoms(node, textWidth)
                         if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node)
                         primitives.drawTextFast(canvas, node, textWidth, ink())
                     }
@@ -1191,7 +1193,10 @@ class ExactCanvasView(
                     } else {
                         ripple.release()
                         if (PRESS_FEEDBACK) press?.release()
-                        if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && scene.recordsPress(downTargetId)) {
+                        val atom = if (INLINE_ATOMS) downHit?.atom else null
+                        if (INLINE_ATOMS && atom != null) {
+                            pressAtom(downTargetId, atom, event.metaState)
+                        } else if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && scene.recordsPress(downTargetId)) {
                             val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
                             val sample = gestures.pressSample(this, event, index, downTargetId, detail)
                             onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, sample)

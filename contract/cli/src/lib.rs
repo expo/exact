@@ -59,7 +59,7 @@ pub mod lean;
 pub use exact_module_schema::local::{
     app_owned as app_owned_module, linked::module as module_folder, test_permission,
 };
-pub use lowered::{answers_in_tests, compile_native, compile_path_for_authored_test};
+pub use lowered::{answers_in_tests, compile_native};
 mod lowered;
 use lowered::{
     compile_file_inline, compile_file_once, compile_loaded, compile_path_warned,
@@ -70,7 +70,7 @@ mod migration;
 pub use contract_syntax::migrate::migrate as migrate_source;
 pub use migration::migration_refusals;
 mod preflight;
-pub use preflight::{module_findings, preflight, PreflightDiagnostic};
+pub use preflight::{module_findings, preflight, undeclared_host, PreflightDiagnostic};
 /// Multi-file preview listing and hostless layout + a11y verification (`LLP 1223.003` D3).
 pub mod previews;
 pub use previews::{previews_path_json, verify_previews_path_json};

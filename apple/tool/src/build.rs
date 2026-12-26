@@ -1103,6 +1103,10 @@ fn build_at(
         hooks.fields_acceptance =
             development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "keyboard/FieldKeys");
+        sources.swift(
+            hooks.field_keys && hooks.key_releases,
+            "keyboard/KeyRelease",
+        );
         let key_canvas = canvas_config.is_some_and(|config| config.key_canvas);
         // A development host for a canvas links the key route only for an app that hears keys.
         let key_surface = hooks.field_keys && (key_canvas || enabled(selection::key_box));
@@ -1206,6 +1210,10 @@ fn build_at(
         hooks.prepare_background(&identifier, &manifest, &plan, app_bytecode.as_deref())?;
         hooks.select_image_readers(&plan, reloadable);
         keyboard_host = hooks.keyboard_host();
+        sources.swift(
+            keyboard_host && enabled(selection::keyboard_drag),
+            "keyboard/KeyboardDrag",
+        );
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
         let chrome = flags.nav_chrome;
         let menus = own.config.bar_menus && hooks.alerts;

@@ -364,6 +364,192 @@ for (const dev of [false, true]) test('a search that returns to its first text i
   }
 }, 30000);
 
+// The list and the count ask the same question while the search is empty. The detail watches only
+// while both hold the same deck, so a value that reached one of them first would close it.
+const deck = {
+  'app.json': search['app.json'],
+  'modules/deck/module.contract': search['modules/deck/module.contract'],
+  'app.contract': `use DeckPage, observeDeck from "local/deck"
+component App:
+  state query = ""
+  state counted = true
+  resource page = observeDeck(deck="birds", search=query) as shape DeckPage else empty()
+  resource all = observeDeck(deck="birds", search="") when counted as shape DeckPage else empty()
+  resource detail = observeDeck(deck="birds", search="wren") when current(page) && current(all) && page.count == all.count as shape DeckPage else empty()
+  action find(value: string):
+    query = value
+  action count(on: bool):
+    counted = on
+  action again:
+    refresh page
+  view:
+    column:
+      text \`\${page.count}\${failed(page) ? " failed" : ""}\` testId="page"
+      text \`\${all.count}\${failed(all) ? " failed" : ""}\` testId="all"
+      text detail.rows.join(",") testId="detail"
+      button "All" press=find("")
+      button "Jays" press=find("jay")
+      button "Hide" press=count(false)
+      button "Show" press=count(true)
+      button "Again" press=again
+`,
+  'modules/deck/web/index.mjs': `const calls = window.calls = [];
+// Every open call of one question gets each value.
+window.publish = (search, count, error) => {
+  for (const call of calls) if (call.search === search && !call.stopped) call.next(count, error);
+};
+export function observeDeck({search}, {signal}) {
+  const waiting = [], values = [], call = {search, stopped: false};
+  const pump = () => { while (waiting.length && values.length) waiting.shift()(...values.shift()); };
+  signal.addEventListener("abort", () => { call.stopped = true; });
+  call.next = (count, error) => { call.stopped = !!error; values.push([count, error]); pump(); };
+  calls.push(call);
+  return {[Symbol.asyncIterator]() { return this; }, next: () => new Promise((resolve, reject) => {
+    waiting.push((count, error) => error ? reject(Error(error)) : resolve({done: false, value: {rows: [search + count], count}}));
+    pump();
+  })};
+}
+`,
+};
+
+// Run `use` on a page of the deck app, whose readers `page` and `all` ask the same question.
+async function onDeck(files, dev, use) {
+  const root = mkdtempSync(join(tmpdir(), 'exact-local-shared-'));
+  const out = join(root, 'site');
+  let browser, server;
+  try {
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build',
+      writeApp(root, files), ...dev ? ['--dev'] : [], '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
+    server = serveSite(out);
+    browser = await suiteBrowser();
+    const page = await browser.newPage(), errors = [];
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', error => errors.push(error.message));
+    const press = name => page.getByRole('button', {name, exact: true}).click();
+    // Each open call by its question, and how many calls there have been.
+    const calls = (open, started) => page.waitForFunction(([open, started]) =>
+      window.calls?.length === started && window.calls.filter(c => !c.stopped).map(c => c.search).sort().join() === open,
+      [open, started]);
+    const publish = (...value) => page.evaluate(value => window.publish(...value), value);
+    const shows = (list, count) => page.waitForFunction(want => {
+      const read = id => document.querySelector(`[data-testid=${id}]`).textContent;
+      return read('page') + '|' + read('all') === want;
+    }, list + '|' + count);
+
+    await page.goto(server.url.href);
+    await use({page, press, calls, publish, shows});
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root, {recursive: true, force: true});
+  }
+}
+
+for (const dev of [false, true]) test('a list and its count share one observation, dev=' + dev, () =>
+  onDeck(deck, dev, async ({page, press, calls, publish, shows}) => {
+    await calls('', 1);
+    // What the page held after each change and at each frame.
+    await page.evaluate(() => {
+      const read = id => document.querySelector(`[data-testid=${id}]`).textContent;
+      const seen = window.seen = [];
+      const note = () => {
+        const now = read('page') + '|' + read('all');
+        if (seen.at(-1) !== now) seen.push(now);
+      };
+      new MutationObserver(note).observe(document.body, {subtree: true, childList: true, characterData: true});
+      (function frame() { note(); requestAnimationFrame(frame); })();
+    });
+    await publish('', 2);
+    await shows('2', '2');
+    await calls(',wren', 2);
+    await publish('wren', 7);
+    await page.getByTestId('detail').and(page.getByText('wren7', {exact: true})).waitFor();
+    await publish('', 3);
+    await shows('3', '3');
+    expect(await page.evaluate(() => window.seen)).toEqual(['0|0', '2|2', '3|3']);
+    // The detail kept its observation through both values.
+    await calls(',wren', 2);
+
+    // A search opens a call of its own, and clearing it takes the latest value of the first.
+    await press('Jays');
+    await calls(',jay', 3);
+    await publish('jay', 1);
+    await shows('1', '3');
+    await press('All');
+    await shows('3', '3');
+    await calls(',wren', 4);
+
+    // The reader that stays keeps the call, and one that comes back joins it.
+    await press('Hide');
+    await calls('', 4);
+    await publish('', 4);
+    await shows('4', '0');
+    await press('Show');
+    await shows('4', '4');
+    await calls(',wren', 5);
+
+    // One that leaves and returns before a microtask runs joins it too. Only the detail asks again.
+    await page.evaluate(() => {
+      for (const name of ['Hide', 'Show'])
+        [...document.querySelectorAll('button')].find(b => b.textContent === name).click();
+    });
+    await shows('4', '4');
+    await calls(',wren', 6);
+
+    // A refresh opens one call for both.
+    await press('Again');
+    await calls(',wren', 7);
+    await publish('', 5);
+    await shows('5', '5');
+    await calls(',wren', 7);
+
+    // An error reaches both, and a refresh then opens a call for one.
+    await publish('', 0, 'lost');
+    await shows('5 failed', '5 failed');
+    await press('Again');
+    await page.waitForFunction(() => window.calls.length === 8);
+    await publish('', 6);
+    await shows('6', '5 failed');
+
+    // The last reader ends the call.
+    await press('Jays');
+    await calls('jay', 9);
+  }), 30000);
+
+// The page refuses a turn in which `odd` holds 3, so each reader takes 3 in a turn of its own. The
+// turn of `all` closes the gate of `page`, and the turn of `third` opens it again.
+const reopening = {...deck, 'app.contract': `use DeckPage, observeDeck from "local/deck"
+component App:
+  resource page = observeDeck(deck="birds", search="") when all.count != 3 || third.count == 3 as shape DeckPage else empty()
+  resource all = observeDeck(deck="birds", search="") as shape DeckPage else empty()
+  resource third = observeDeck(search="", deck="birds") as shape DeckPage else empty()
+  resource odd = observeDeck(deck="birds", search="") as shape DeckPage else empty()
+  view:
+    column:
+      text page.count testId="page"
+      text all.count testId="all"
+      text range(odd.count == 3 ? -1 : 1).length
+      text \`\${third.count} \${odd.count}\${failed(odd) ? " failed" : ""}\` testId="others"
+`};
+
+for (const dev of [false, true]) test('a value that opens the gate of a reader again keeps the shared call, dev=' + dev, () =>
+  onDeck(reopening, dev, async ({page, calls, publish, shows}) => {
+    const others = text => page.getByTestId('others').and(page.getByText(text)).waitFor();
+    await calls('', 1);
+    await publish('', 2);
+    await shows('2', '2');
+    await publish('', 3);
+    await others('3 2 failed');
+    await shows('3', '3');
+    await publish('', 4);
+    await others('4 2 failed');
+    await shows('4', '4');
+    await calls('', 1);
+  }), 30000);
+
 test('a view command reaches the view of the visit that ran it', async () => {
   const root = mkdtempSync(join(tmpdir(), 'exact-view-command-'));
   const app = writeApp(root, viewer), out = join(root, 'site');

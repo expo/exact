@@ -80,6 +80,7 @@ final class SessionView: SessionViewBase {
   let protocolOpens = AppProtocolOpens()
   var openingKeys = AppOpeningKeys()
   var shortcutInput = AppShortcutInput()
+  let heldKeys = MacHeldKeys()
   let readerPreparation = AppReaderPreparation()
   var externalLinks = AppExternalLinks()
   var installedColourScopes: Set<UInt32> = []
@@ -100,7 +101,7 @@ final class SessionView: SessionViewBase {
         editorIdle = AppEditorIdle()
         interest.update(self, nil, keyboard: true)
         openingKeys.cancel()
-        shortcutInput.cancel()
+        cancelQueuedKeys()
         if pointerRoot === self {
           pointerInput.end(self)
           // A popover that takes the keyboard on a click keeps the pointer it holds.
@@ -224,9 +225,13 @@ final class SessionView: SessionViewBase {
   private func installInputMonitor() {
     // Dispatch the pending blur before a keystroke can reach the next responder.
     localEventMonitor = NSEvent.addLocalMonitorForEvents(
-      matching: [.keyDown, .leftMouseDown, .rightMouseDown]
+      matching: macInputEvents
     ) { [weak self] event in
       guard let self else { return event }
+      if event.type == .keyUp {
+        heldKeys.release(event, self)
+        return event
+      }
       pendingContextMenu = nil
       if event.window === window { editorIdle.activity() }
       flushPendingFocusOut()

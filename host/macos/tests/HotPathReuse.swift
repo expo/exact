@@ -469,6 +469,8 @@ final class ReferenceDrawShadowView: NSView {
     ("underlined", paint(0, 8, 8), open.0, open.1),
   ]
   let host = SessionView(frame: NSRect(x: 0, y: 0, width: 80, height: 60))
+  // The paints below have light colors only, and the Mac may be in dark mode.
+  host.appearance = NSAppearance(named: .aqua)
   host.wantsLayer = true
   host.layer!.backgroundColor = packedCGColor(0xffff_ffff)
   let box = SceneBoxView(nodeId: 1, frame: NSRect(x: 10, y: 10, width: 60, height: 40))

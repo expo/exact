@@ -366,6 +366,7 @@ internal class ExactFieldHost(
 
     fun sync(darkMode: Boolean) {
         if (rootLayout is FieldScrollLayout) rootLayout.refreshPendingContact()
+        if (DISCLOSURES) dropClosed()
         if (scene.editableIds.isEmpty() && bindings.isEmpty()) return
         val density = context.resources.displayMetrics.density
         val rootOverride = canvasView?.renderRootOverride ?: 0
@@ -439,6 +440,7 @@ internal class ExactFieldHost(
             if (!place(node, rootOverride, density)) continue
             val axHidden = scene.isEffectivelyAxHidden(id)
             live.add(id)
+            if (DISCLOSURES) reopen(id)
             val existingBinding = bindings[id]
             val isNewBinding = existingBinding == null
             val binding = existingBinding ?: createBinding(id, node, axHidden)
@@ -489,6 +491,7 @@ internal class ExactFieldHost(
             }
         }
 
+        if (DISCLOSURES && !promptOnly) closeEditors(live, canvasView)
         retireExcept(live, rootOverride, promptOnly)
         pruneStaleFocusScopes()
         if (ExactPredictiveBack.ENABLED && !promptOnly && predictiveBackFrame != null) {
@@ -1263,6 +1266,7 @@ internal class ExactFieldHost(
         canvasView?.fieldHost = null
         clearPredictiveBackTransform()
         savedFocusByScope.clear()
+        if (DISCLOSURES) dropClosed(all = true)
         retireExcept(emptySet(), 0, promptOnly = true)
     }
 

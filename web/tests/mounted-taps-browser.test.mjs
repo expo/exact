@@ -840,3 +840,51 @@ test('hover gives the box of an inline element in the line under the pointer', a
     }
   });
 }, 60000);
+
+for (const [name, outer, clauses] of [
+  ['around a button', true, 'swipe(both, knee=64, cancel-press=knee)'],
+  ['on a button', false, 'tap(taps=2); swipe(both, cancel-press=knee, knee=25%)'],
+]) {
+  test('a swipe ' + name + ' with cancel-press=knee takes the press at its knee', async () => {
+    const swipe = ` gesture="${clauses}"` + ' swipeleft=grade("Again") swiperight=grade("Good")';
+    await withPhoto(`component App:
+  state log = "-"
+  action show:
+    log = log + " Answer"
+  action grade(value: string):
+    log = log + " " + value
+  view:
+    column padding-left=100:
+      box width=300 height=120${outer ? swipe : ''}:
+        button "Show answer" press=show width=300 height=120${outer ? '' : swipe}
+      text log testId="log"
+`, async (page, card) => {
+      const {x, y} = await card.boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      const lift = (x, y) => cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
+      let log = '-';
+      // The drag counts from its first move past 4 px, which is 5 px on either side.
+      for (const [way, added, up] of [
+        [[], ' Answer'],
+        [[5, 45], ' Answer'],
+        // The release itself can be the first sample past the knee, or short of it.
+        [[5, 45], ' Good', 95],
+        [[-5, -45], ' Again', -95],
+        [[5, 95], '', 25],
+        [[5, 95, 25], ''],
+        [[-5, -95, -5], ''],
+        [[5, 95], ' Good'],
+        [[-5, -95], ' Again'],
+        [[], ' Answer'],
+      ]) {
+        await page.mouse.move(x + 150, y + 60);
+        await page.mouse.down();
+        for (const at of way) await page.mouse.move(x + 150 + at, y + 60);
+        await lift(x + 150 + (up ?? way.at(-1) ?? 0), y + 60);
+        log += added;
+        expect(await page.getByTestId('log').textContent(), way.join()).toBe(log);
+        await card.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      }
+    });
+  }, 60000);
+}

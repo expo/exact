@@ -249,6 +249,11 @@ extension SessionView {
     requestAppContextMenu(self, nodeId, localPoint, event)
   }
 
+  func cancelQueuedKeys() {
+    shortcutInput.cancel()
+    heldKeys.queueMoved(self)
+  }
+
   override func keyDown(with event: NSEvent) {
     if dispatchMacKeyEvent(event) { return }
     super.keyDown(with: event)
@@ -259,29 +264,42 @@ extension SessionView {
     super.keyUp(with: event)
   }
 
-  func keyListener(_ id: UInt32, in snapshot: Snapshot, modalOpen: Bool) -> ExactSceneNode? {
+  func keyListener(
+    _ id: UInt32, in snapshot: Snapshot, modalOpen: Bool, flags: UInt32 = SceneFlag.fieldKey
+  ) -> ExactSceneNode? {
     guard let node = snapshot.node(id),
-      node.flags & (SceneFlag.fieldKey | SceneFlag.disabled) == SceneFlag.fieldKey,
+      node.flags & flags != 0, node.flags & SceneFlag.disabled == 0,
       !snapshot.inert(id), !modalOpen || isInsideOpenAppDialog(self, id, snapshot)
     else { return nil }
     return node
   }
 
-  private func keyListener(in snapshot: Snapshot, modalOpen: Bool) -> ExactSceneNode? {
+  /// The listener for a key, and whether the press goes to the scene. An element that hears only
+  /// the release leaves the press to the elements around it.
+  private func keyListener(
+    in snapshot: Snapshot, modalOpen: Bool
+  ) -> (node: ExactSceneNode, hearsPress: Bool)? {
     guard !keyListeners.order.isEmpty else { return nil }
     func eligible(_ id: UInt32) -> ExactSceneNode? {
-      keyListener(id, in: snapshot, modalOpen: modalOpen)
+      keyListener(id, in: snapshot, modalOpen: modalOpen, flags: macKeyFlags)
     }
     // Native superviews skip unpainted groups. Resolve focus once, then follow the scene.
     var current = activeFocusedMacNodeId()
+    var first: ExactSceneNode?
     while let id = current {
-      if let listener = eligible(id) { return listener }
+      if let listener = eligible(id) {
+        first = first ?? listener
+        if !macHearsOnlyRelease(listener.flags) { return (first!, true) }
+      }
       current = UInt32(exactly: snapshot.parent(id))
     }
+    if let first { return (first, false) }
     for id in keyListeners.order {
-      if let listener = eligible(id), listener.kind != SceneKind.field.rawValue { return listener }
+      guard let listener = eligible(id), listener.kind != SceneKind.field.rawValue else { continue }
+      if !macHearsOnlyRelease(listener.flags) { return (listener, true) }
+      first = first ?? listener
     }
-    return nil
+    return first.map { ($0, false) }
   }
 
   @discardableResult
@@ -302,10 +320,13 @@ extension SessionView {
     if !event.modifierFlags.contains(.command), dispatchAppMenuKeyEquivalent(self, event) {
       return true
     }
-    if let node = keyListener(in: snapshot, modalOpen: modalOpen) {
+    if let (node, hearsPress) = keyListener(in: snapshot, modalOpen: modalOpen) {
       let target = ExactSceneTarget(
         revision: snapshot.header.revision, node: node.node, generation: node.generation)
-      if shortcutInput.postKey(self, session, target, snapshot, event) {
+      if !hearsPress {
+        heldKeys.press(event, target, self)
+      } else if shortcutInput.postKey(self, session, target, snapshot, event) {
+        heldKeys.press(event, target, self)
         if let tabOrigin {
           editorData.delivered = event
           let held = shortcutInput.holdDefaultAction(self, event, tabOrigin, target)
@@ -398,7 +419,7 @@ func macMouseModifiers(_ event: NSEvent) -> Int {
 }
 
 // Keep the four keyboard fields in the same order as apple/keyboard/FieldKeys.swift.
-func macKeyboardPayload(_ event: NSEvent, composing: Bool) -> String {
+func macKeyboardPayload(_ event: NSEvent, composing: Bool, up: Bool = false) -> String {
   let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
   let (specialName, code) = macKeyCodeToW3C(event.keyCode)
   let c = mods.intersection([.command, .control]).isEmpty ? event.characters : nil
@@ -413,8 +434,9 @@ func macKeyboardPayload(_ event: NSEvent, composing: Bool) -> String {
   out.append(name)
   out.append("\n")
   out.append(code)
-  out.append(event.isARepeat ? "\ntrue\n" : "\nfalse\n")
+  out.append(event.isARepeat && !up ? "\ntrue\n" : "\nfalse\n")
   out.append(composing ? "true" : "false")
+  if up { out.append("\nup") }
   return out
 }
 
