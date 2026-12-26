@@ -59,7 +59,7 @@ internal object AudioPlaybackTest {
         fun seek(ms: Int) {
             val tail = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
             tail.putInt(0x4558534B).putInt(1).putInt(1).putInt(ms).putInt(7).flip()
-            tail.readSeeks(::seekAudio)
+            tail.readSeeks { node, ms -> seekAudio(node, ms) }
             check(tail.remaining() == 4) { "the reader takes its own words" }
         }
 

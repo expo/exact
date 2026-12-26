@@ -808,7 +808,7 @@ object PlainStubParityTest {
             selected
         );
         assert!(!activity.contains("PlayerReportsStubKt."));
-        assert_eq!(activity.contains("Method seekAudio"), selected);
+        assert_eq!(activity.contains("ExactAudioHostKt.seekAudio"), selected);
         assert!(!activity.contains("MediaSeekStubKt."));
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));

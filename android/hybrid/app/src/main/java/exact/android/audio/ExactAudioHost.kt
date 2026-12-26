@@ -10,7 +10,7 @@ internal const val EXACT_AUDIO = true
 
 /** Holds the sounds of the scene, so an activity without an `audio` has no field for them. */
 open class AudioActivity : HapticActivity() {
-    private var audio: ExactAudioHost? = null
+    @JvmField internal var audio: ExactAudioHost? = null
 
     /** `stories` is the transport of the scene's videos, if the app has any. */
     internal fun bindAudio(stories: StoryHost?, address: (String) -> String) {
@@ -19,10 +19,6 @@ open class AudioActivity : HapticActivity() {
 
     internal fun applyAudio(tail: ByteBuffer) {
         audio?.applyTail(tail)
-    }
-
-    internal fun seekAudio(node: Int, ms: Int) {
-        audio?.seek(node, ms)
     }
 
     internal fun clearAudio() {
@@ -43,6 +39,11 @@ open class AudioActivity : HapticActivity() {
         clearAudio()
         super.onDestroy()
     }
+}
+
+/** Not a member of the activity, whose methods R8 keeps also in an app that never calls them. */
+internal fun AudioActivity.seekAudio(node: Int, ms: Int) {
+    audio?.seek(node, ms)
 }
 
 /**
