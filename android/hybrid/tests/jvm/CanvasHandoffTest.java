@@ -18,13 +18,13 @@ import static exact.android.SceneKt.*;
 
 // Exercise hit testing, gesture arbitration, scroll reports and release on the production canvas.
 final class CanvasHandoffTest {
-    private static final class ScrollContext extends Context implements OverScroller.Frames {
+    static final class ScrollContext extends Context implements OverScroller.Frames {
         boolean halfway;
         public boolean halfway() { return halfway; }
     }
 
     private final ScrollContext context = new ScrollContext();
-    private final SceneState scene = new SceneState();
+    final SceneState scene = new SceneState();
     final SceneNode list = new SceneNode(3);
     final ExactCanvasView canvas;
     private final List<Float> reports = new ArrayList<>();
