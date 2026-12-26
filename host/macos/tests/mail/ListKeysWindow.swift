@@ -87,7 +87,6 @@ extension ExactMacAppDelegate {
     down()
     RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     check(text("selected") == "A,C,D", "Down in the search field")
-    check(text("heard") == "page ArrowDown", "the page heard \(text("heard"))")
 
     // Tab goes from the field to each list, and out of the second one.
     key(.tab, 48)

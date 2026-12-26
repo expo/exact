@@ -286,8 +286,8 @@ extension SessionView {
       keyListener(id, in: snapshot, modalOpen: modalOpen, flags: macKeyFlags)
     }
     // Native superviews skip unpainted groups. Resolve focus once, then follow the scene.
-    var current =
-      macListKeyNode(macInputWindow(self)?.firstResponder) ?? activeFocusedMacNodeId()
+    var current = activeFocusedMacNodeId()
+    if let list = macListKeyNode(macInputWindow(self)?.firstResponder) { current = list }
     var first: ExactSceneNode?
     while let id = current {
       if let listener = eligible(id) {
