@@ -26,9 +26,7 @@ use super::check_admit::{self as admit, check_source_fix, source_finding};
 use exact_apple_stamp::classify::{classify_with_manifest, ClassifyRequest, DevelopmentHost};
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
 use exact_apple_stamp::plist::{self, info_keys, BundleOverrides};
-use exact_apple_stamp::stamp::{
-    assemble, ArchiveBundle, LinkModules, PrepareSigner, StampRequest, Tools,
-};
+use exact_apple_stamp::stamp::{assemble, LinkModules, PrepareSigner, StampRequest, Tools};
 use exact_apple_stamp::{SdkTarget, StepEvent};
 use exact_apple_tool::build::module_pack;
 use exact_apple_tool::developer_dir::{self, has_sdk};
@@ -325,11 +323,17 @@ fn build_ios(
         );
     }
 
-    if (module_link || archive) && !cfg!(target_os = "macos") {
+    if module_link && !cfg!(target_os = "macos") {
         return Outcome::refused(vec![Diagnostic::new(
             ids::BUILD_HOST_UNAVAILABLE,
-            "Local iOS links and AppDrop device archives require macOS with Xcode.",
-        )]);
+            "An app that links local native code or a custom URL scheme needs macOS with Xcode.",
+        )
+        .lost("No iOS development bundle was produced.")
+        .fix(Fix::command(
+            "List what needs the link",
+            Applicability::None,
+            plan,
+        ))]);
     }
 
     let source_simulator = cfg!(target_os = "macos")
@@ -390,7 +394,7 @@ fn build_ios(
             link: module_link.then_some(&module_pack::link as &LinkModules),
             icons: Some(module_pack::stamp_icons),
             prepare_signer: (!unsigned).then_some(&prepare as &PrepareSigner),
-            archive: archive.then_some(&module_pack::archive as &ArchiveBundle),
+            archive,
         },
     ) {
         Err(e) if e.code == "stamp.signing" => {
