@@ -785,7 +785,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]
-        ("prop.writingSuggestions", "Only the web reads `writingsuggestions` so far. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
+        ("prop.writingSuggestions", "Only the web, iOS and macOS read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
         #[cfg(not(exact_core_product))]
         ("prop.textAxis", "Only Android wraps the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
         #[cfg(not(exact_core_product))]

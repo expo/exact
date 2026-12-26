@@ -552,7 +552,7 @@ fn build_at(
         hooks.selection_actions = hooks.field && enabled(selection::selection_actions);
         sources.swift(hooks.selection_actions, "scene/ActionButtons");
         sources.swift(hooks.selection_actions, "selection/SelectionActions");
-        hooks.smart_typing = hooks.field && enabled(selection::smart_typing);
+        own.config.writing_suggestions = hooks.select_typing(&plan, reloadable);
         own.config.composition = hooks.field
             && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
         let paste = reloadable && !canvas && origin.is_none();
@@ -1143,7 +1143,7 @@ fn build_at(
         sources.swift(hooks.hover && hover_event, "hover/HoverBox");
         let character = reloadable || plan.names_character();
         swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
-        sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
+        hooks.add_field_checks(&mut sources, commands.selection_results);
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
         sources.swift(hooks.group_opacity, "shadow/GroupOpacity");
