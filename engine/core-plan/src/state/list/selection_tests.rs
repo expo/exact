@@ -153,6 +153,8 @@ fn clicks_and_keys_select_what_appkits_table_selects() {
         ("3 ^9 ^6 UP UP UP", vec![2, 3, 4, 5, 6, 9]),
         ("3 ^9 ^6 ^6 DOWN", vec![3, 9, 10]),
         ("3 ^9 ^6 ^9 UP", vec![3, 5, 6]),
+        ("5 +7 ^3 DOWN down", vec![8]),
+        ("5 +7 ^3 DOWN DOWN", vec![3, 4, 5, 6, 7, 8]),
         ("5 +8 ^6 UP", vec![5, 7]),
         ("5 ^6 DOWN", vec![5, 6, 7]),
         ("5 ^6 UP", vec![5]),

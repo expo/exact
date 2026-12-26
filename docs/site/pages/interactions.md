@@ -741,7 +741,7 @@ component Move:
       button "Move" disabled=(destination == none)
 ```
 
-In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. The web, Android, Linux and Windows refuse `bind` on a list.
+In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, the arrow keys and Command-A do nothing. The web, Android, Linux and Windows refuse `bind` on a list.
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 

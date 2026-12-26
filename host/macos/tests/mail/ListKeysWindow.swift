@@ -87,6 +87,7 @@ extension ExactMacAppDelegate {
     down()
     RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     check(text("selected") == "A,C,D", "Down in the search field")
+    check(text("heard") == "page ArrowDown", "the page heard \(text("heard"))")
 
     // Tab goes from the field to each list, and out of the second one.
     key(.tab, 48)
@@ -113,8 +114,9 @@ extension ExactMacAppDelegate {
     check(selected(5) && !selected(4), "the selected state of deck 5")
     click("deck-4", .shift)
     until("Shift-click") { text("destination") == "4" && selected(4) && !selected(5) }
-    // The app hears each key first. It prevents Option-Up, which would go to the first deck.
-    check(text("heard") == "ArrowDown", "the app heard \(text("heard"))")
+    // The app hears each key first, at the list that has the focus. It prevents Option-Up, which
+    // would go to the first deck.
+    check(text("heard") == "decks ArrowDown", "the app heard \(text("heard"))")
     up(.option)
     down()
     until("Down after a prevented key") { text("destination") == "5" }
@@ -136,5 +138,14 @@ extension ExactMacAppDelegate {
     }
     click("deck-3", .command)
     until("Command-click clears") { text("destination") == "-" }
+
+    // While an optional list is `none`, the keys do nothing.
+    let error = host.sessionError()
+    check(window.makeFirstResponder(scroll("later")), "the list without a selection")
+    down()
+    check(selectAll(), "Select All without a selection")
+    until("the page hears the key") { text("heard") == "page ArrowDown" }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    check(host.sessionError() == error, "a key was refused: \(host.sessionError())")
   }
 }

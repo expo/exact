@@ -3,7 +3,7 @@
 //! carousel (LLP 1070 H2).
 use super::scroll_bounds::{flex_bounds, is_keyword, limits_height};
 use super::{err, tags, values::numeric_literal, LowerError, Lowerer};
-use contract_syntax::{Attr, Expr, Node, Span, TemplatePart};
+use contract_syntax::{Attr, Expr, IdCarrier, Node, Span, TemplatePart};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::style::{
     calc, metrics::Column, relative, scale, theme, Dimension, StyleValue,
@@ -931,8 +931,8 @@ impl Lowerer<'_> {
         };
         let shapes = &self.types.shapes;
         let kind = |t: &Ty| match t {
-            Ty::String | Ty::Enum(_) => Some("string"),
-            Ty::Number => Some("number"),
+            Ty::String | Ty::Enum(_) | Ty::Id(_, IdCarrier::String) => Some("string"),
+            Ty::Number | Ty::Id(_, IdCarrier::Number) => Some("number"),
             Ty::Bool => Some("bool"),
             _ => None,
         };

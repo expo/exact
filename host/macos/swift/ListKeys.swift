@@ -18,6 +18,12 @@ import AppKit
   return document?.selects == true ? document : nil
 }
 
+/// A list that has the focus. Its own `keydown` hears a key before one around it.
+@MainActor func macListKeyNode(_ focused: NSResponder?) -> UInt32? {
+  guard let document = focused as? FlippedDocumentView, document.selects else { return nil }
+  return document.scrollOwner?.nodeId
+}
+
 @MainActor private func selectionState(_ scene: Snapshot, _ id: UInt32) -> UInt32 {
   let authored: ExactSceneAuthored? = scene.row(id, .authored)
   return authored?.state ?? 0

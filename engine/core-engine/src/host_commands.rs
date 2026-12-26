@@ -596,7 +596,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.collect_range_commits();
     }
 
-    /// Answer a key of a focused list and show the row that it reached.
+    /// Answer a key of a focused list and show the row that it reached. While an optional state
+    /// is `none` the list selects nothing.
     #[cfg(exact_list_selection)]
     pub(super) fn move_list_selection(
         &mut self,
@@ -611,7 +612,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let now = self.prepare_input();
         let session = self.session.as_mut().expect("mounted target");
-        let (changed, reached) = session.move_selection(list, key, now)?;
+        let Some((changed, reached)) = session.move_selection(list, key, now) else {
+            return Some(Verdict::Idle);
+        };
         if let Some(row) = reached.filter(|_| changed.is_ok()) {
             self.view.forget_frames();
             if let Ok(Some(row)) = session.reveal_position(list, row) {
