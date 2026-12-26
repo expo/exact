@@ -395,6 +395,7 @@ selection_flags! {
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
         vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan)),
+        vector_loops: true derived(base.vectors && exact_vector::has_loops(plan)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
         frame_timers: true from plan.timers.iter().any(|t| t.frame),
@@ -638,6 +639,7 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
     [
         (shown, "CAPTURED_SHOWN"),
         (selected.vector_dashes, "VECTOR_DASHES"),
+        (selected.vector_loops, "VECTOR_LOOPS"),
     ]
     .into_iter()
     .filter(|(holds, _)| *holds)

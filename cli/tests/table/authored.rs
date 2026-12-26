@@ -382,12 +382,12 @@ fn conditional_root_drawing_names_a_parent_that_admits_the_same_shapes() {
     let fixed = format!("{view}    column:\n      svg{inside}\n");
     let accepted = check(&fixed);
     assert_eq!(accepted.exit_code, 0, "{accepted:?}");
-    // An unrelated region failure must not blame the already-parented drawing.
+    // The condition in another drawing must not blame the already-parented one.
     let group = "      svg width=20 height=20:\n        g:\n          if on:\n            circle cx=5 cy=5 r=4\n";
     let alone = check(&format!("{view}    column:\n{group}"));
     assert_eq!(
-        finding_sites(&alone, "regions.container"),
-        [("app.contract", 7)]
+        finding_sites(&alone, "host.ios.vector"),
+        [("app.contract", 6)]
     );
     let nested = check(&format!("{fixed}{group}"));
     assert_ne!(nested.exit_code, 0);

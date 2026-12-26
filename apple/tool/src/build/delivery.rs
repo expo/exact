@@ -295,6 +295,7 @@ fn vector_parts(plan: &exact_plan::Plan) -> impl Iterator<Item = String> {
         ("clips", has([SvgClipPath, SvgMask])),
         ("gradients", has([SvgLinearGradient, SvgRadialGradient])),
         ("moving", exact_vector::uikit_moves(plan)),
+        ("loops", exact_vector::has_loops(plan)),
     ];
     let parts = parts.into_iter().filter(|(_, used)| *used);
     let colours = exact_vector::uikit_system_colors(plan).into_iter();

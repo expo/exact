@@ -1335,17 +1335,29 @@ func configureMacVectorView(
   guard let vecView = view as? SceneVectorView,
     let row: ExactSceneVectorPaint = snapshot.row(id, .vectorpaint)
   else { return false }
-  lazy var subValues: [UInt32: ExactSceneVectorPaint] = Dictionary(
+"#,
+        if selected.vector_loops {
+            r#"  var subValues: [UInt32: ExactSceneVectorPaint] = [:]
+  vecView.scene = snapshot.subtree([id]).compactMap { n in
+    guard let part: ExactSceneVectorPaint = snapshot.row(n, .vectorpaint) else { return nil }
+    subValues[n] = part
+    return VectorPart(id: n, parent: snapshot.parent(n), site: part.site - row.site)
+  }
+"#
+        } else {
+            r#"  lazy var subValues: [UInt32: ExactSceneVectorPaint] = Dictionary(
     uniqueKeysWithValues: snapshot.subtree([id]).compactMap { n in
       (snapshot.row(n, .vectorpaint) as ExactSceneVectorPaint?).map { ($0.site - row.site, $0) }
     })
-  vecView.axHidden = snapshot.isAccessibilityHidden(id)
+"#
+        },
+        r#"  vecView.axHidden = snapshot.isAccessibilityHidden(id)
   vecView.configure(
     site: row.site, store: macVectorStore(host),
     currentLight: row.light, currentDark: row.dark, hasCurrent: row.current != 0,
     label: snapshot.name(id)
-  ) { relSite, what, node in
-    let row = subValues[relSite]
+  ) { source, what, node in
+    let row = subValues[source]
     let val = row ?? ExactSceneVectorPaint()
     switch (what, node) {
     case (0, _): return val.fill != 0 ? (val.fill_light, val.fill_dark) : nil
@@ -1375,8 +1387,8 @@ func configureMacVectorView(
   return true
 }
 func addVectorTouched(_ set: inout Set<UInt32>, _ revision: Revision, _ snapshot: Snapshot) {
-  for row in revision.vectors {
-    var at = Int64(row.node)
+  func add(_ node: UInt32) {
+    var at = Int64(node)
     while at >= 0 {
       if snapshot.node(at)?.kind == SceneKind.svg.rawValue {
         set.insert(UInt32(at))
@@ -1385,8 +1397,11 @@ func addVectorTouched(_ set: inout Set<UInt32>, _ revision: Revision, _ snapshot
       at = snapshot.parent(UInt32(at))
     }
   }
-}
-"#
+  for row in revision.vectors { add(row.node) }
+"#,
+        optional(selected.vector_loops, r#"  for row in revision.nodes where row.kind == SceneKind.svgpart.rawValue { add(row.node) }
+"#),
+        "}\n"
     ] else r#"@inline(__always) func configureMacVectorView(
   _ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?
 ) -> Bool { false }
