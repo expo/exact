@@ -25,6 +25,58 @@ fn each_entry_becomes_a_widget_of_the_bundle() {
     }
 }
 
+/// iOS keeps a person's choice under the generated names.
+#[test]
+fn the_names_of_the_choices_come_from_the_kind_and_the_parameter_alone() {
+    let row = |kind: &str| {
+        let values = json!([{"value": "a b", "title": "A"}, {"value": "a_b", "title": "\"B\""}]);
+        json!({"kind": kind, "component": "Card", "props": "Props", "refresh": "card",
+            "families": ["systemSmall"], "preview": {}, "configuration": {"title": "Card",
+                "parameters": [{"name": "size", "type": "enum", "title": "Size",
+                    "default": "a_b", "values": values}]}})
+    };
+    let read = |rows: [Value; 2]| {
+        let manifest = contract::Manifest {
+            json: json!({"widgets": rows}),
+            ..Default::default()
+        };
+        let widgets = manifest.widgets().unwrap();
+        widgets
+            .iter()
+            .map(|widget| choices::swift(widget, widget.configuration.as_ref().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let swift = read([row("plan-card"), row("plan_card")]);
+    let mut other = read([row("plan_card"), row("plan-card")]);
+    other.reverse();
+    assert_eq!(swift, other);
+    let dash = "\
+enum Choice_plan_2dcard_size: String, AppEnum {
+  case va_20b = \"a b\"
+  case va_5fb = \"a_b\"
+  static let typeDisplayRepresentation: TypeDisplayRepresentation = \"Size\"
+  static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+    .va_20b: \"A\",
+    .va_5fb: \"\\\"B\\\"\",
+  ]
+}
+struct Choices_plan_2dcard: WidgetConfigurationIntent, WidgetChoices {
+  static let title: LocalizedStringResource = \"Card\"
+  static let description = IntentDescription(\"Card\")
+  @Parameter(title: \"Size\", default: .va_5fb) var choice_size: Choice_plan_2dcard_size?
+  var choices: [(String, String?)] { [
+    (\"size\", choice_size?.rawValue),
+  ] }
+}
+";
+    assert_eq!(swift[0], dash);
+    assert!(
+        swift[1].contains("struct Choices_plan_5fcard:"),
+        "{}",
+        swift[1]
+    );
+}
+
 /// Each view that the check admits, with what the extension draws of it.
 const CARD: &str = r##"component Card
   props

@@ -10,6 +10,8 @@ struct WidgetEntry: TimelineEntry {
   let plan: Data?
   /// One entry that the app saved, or nil for the values of `preview`.
   var props: String?
+  /// The names and values of the Edit Widget sheet, separated by NUL.
+  var choices = ""
 }
 
 struct WidgetProvider: TimelineProvider {
@@ -27,7 +29,7 @@ struct WidgetProvider: TimelineProvider {
   }
 
   /// What the app saved (LLP 1126.000 D8), from the entry that is due now.
-  private func saved(_ context: Context) -> [WidgetEntry] {
+  func saved(_ context: Context) -> [WidgetEntry] {
     let folder = Bundle.main.bundleIdentifier.flatMap {
       FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.\($0)")
     }
@@ -50,8 +52,12 @@ struct WidgetProvider: TimelineProvider {
   func placeholder(in context: Context) -> WidgetEntry { entry(context, plan: true) }
 
   /// The gallery shows the values of `preview`. A placed widget never does.
+  func snapshot(_ context: Context) -> WidgetEntry {
+    context.isPreview ? entry(context, plan: true) : saved(context)[0]
+  }
+
   func getSnapshot(in context: Context, completion: @escaping (WidgetEntry) -> Void) {
-    completion(context.isPreview ? entry(context, plan: true) : saved(context)[0])
+    completion(snapshot(context))
   }
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<WidgetEntry>) -> Void) {

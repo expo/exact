@@ -5,6 +5,7 @@ use exact_module_schema::local::{self, media};
 use serde_json::{json, Value};
 use swift_link::SwiftLinkInputs;
 
+mod choices;
 pub(crate) mod declared;
 pub(crate) mod own;
 
@@ -108,7 +109,8 @@ pub(super) fn records_in_background(data: &Value) -> bool {
 }
 
 fn metadata(ctx: &SwiftLinkInputs<'_>, bundle: &Path, module: &str, target: &str) -> Result<()> {
-    extract(ctx, bundle, module, target, &[intent(ctx)])?;
+    let system = (ctx.minimum_os, ctx.triple);
+    extract(ctx, system, bundle, module, target, &[intent(ctx)])?;
     let data: Value = serde_json::from_slice(&fs::read(
         bundle.join("Metadata.appintents/extract.actionsdata"),
     )?)
@@ -118,9 +120,11 @@ fn metadata(ctx: &SwiftLinkInputs<'_>, bundle: &Path, module: &str, target: &str
     Ok(())
 }
 
-/// Write what the system reads of the App Intents in `files` into `bundle`.
+/// Write what the system reads of the App Intents in `files` into `bundle`, for the oldest system
+/// and the triple of its module.
 fn extract(
     ctx: &SwiftLinkInputs<'_>,
+    (minimum_os, triple): (&str, &str),
     bundle: &Path,
     module: &str,
     target: &str,
@@ -164,9 +168,9 @@ fn extract(
             "--platform-family",
             "iOS",
             "--deployment-target",
-            ctx.minimum_os,
+            minimum_os,
             "--target-triple",
-            ctx.triple,
+            triple,
             "--source-file-list",
             &sources.display().to_string(),
             "--swift-const-vals-list",

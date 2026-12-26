@@ -6,7 +6,7 @@ use exact_apple_stamp::{
 };
 
 /// What Xcode reads of App Intents in a Swift module.
-const INTENTS: &str = r#"["AnyResolverProviding", "AppEntity", "AppEnum", "AppIntent", "AppIntentsPackage", "AppShortcutProviding", "AppShortcutsProvider", "DynamicOptionsProvider", "EntityQuery", "IntentValueQuery", "Resolver", "TransientEntity"]"#;
+pub(super) const INTENTS: &str = r#"["AnyResolverProviding", "AppEntity", "AppEnum", "AppIntent", "AppIntentsPackage", "AppShortcutProviding", "AppShortcutsProvider", "DynamicOptionsProvider", "EntityQuery", "IntentValueQuery", "Resolver", "TransientEntity"]"#;
 
 /// The files of one extension: what Swift compiles, and what the bundle holds.
 #[derive(Debug, Default, PartialEq)]
@@ -120,7 +120,8 @@ pub(super) fn package(
     let intents = |file: &PathBuf| Ok(fs::read_to_string(file)?.contains("import AppIntents"));
     let intents: Result<Vec<bool>> = files.swift.iter().map(intents).collect();
     if intents?.contains(&true) {
-        extract(ctx, &extension, NAME, "widget", &files.swift)?;
+        let system = (ctx.minimum_os, ctx.triple);
+        extract(ctx, system, &extension, NAME, "widget", &files.swift)?;
     }
     publication::finish_extension(&extension, &executable, ctx.options.simulator)?;
     Ok(true)

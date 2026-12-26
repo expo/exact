@@ -60,10 +60,12 @@ private func row<Row>(_ snapshot: UnsafeRawPointer, _ node: UInt32, _ table: Sce
     .assumingMemoryBound(to: Row.self).pointee
 }
 
-/// Lay out `plan` once at `date`, with the `props` that the app saved or else those of `preview`.
+/// Lay out `plan` once at `date`, with the `props` that the app saved or else those of `preview`,
+/// and the `choices` of the person or else the defaults.
 /// The plan of a Live Activity holds every placement, and `place` is the one to draw.
 func widgetFrame(
-  plan: Data, props: String? = nil, size: CGSize, body: CGFloat, date: Date, place: Int? = nil
+  plan: Data, props: String? = nil, choices: String = "", size: CGSize, body: CGFloat, date: Date,
+  place: Int? = nil
 ) throws -> [WidgetItem] {
   let handle = plan.withUnsafeBytes {
     exact_session_create_styled(
@@ -75,9 +77,11 @@ func widgetFrame(
   let refusal = { WidgetRefusal(string { exact_session_error(session, $0) }) }
   let offset = Double(TimeZone.current.secondsFromGMT(for: date)) / 60
   let props = props.map { Array($0.utf8) }
+  let choices = Array(choices.utf8)
   guard exact_watch_time(session, date.timeIntervalSince1970 * 1000, offset),
     exact_session_open(session, "/", 1),
     props.map({ exact_widget_settle(session, $0, $0.count) }) ?? true,
+    choices.isEmpty || exact_widget_choose(session, choices, choices.count),
     let revision = exact_session_take(session)
   else { throw refusal() }
   defer { exact_revision_release(revision) }
