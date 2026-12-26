@@ -81,11 +81,7 @@ fn includes_keeps_border_colour_choices_closed_on_every_side() {
             assert!(plan_uses_colour_roles(&current), "{case}");
             assert!(plan_uses_colour_roles(&open), "{case}");
             for emit in [emit_uikit, emit_appkit] {
-                let refusal = emit(&current, false, false, true, false);
-                assert!(
-                    refusal.is_err_and(|error| error.contains("paint.border-current-colour")),
-                    "{case} should refuse currentcolor"
-                );
+                emit(&current, false, false, true, false).unwrap_or_else(|e| panic!("{case}: {e}"));
                 let links = emit(&explicit, false, false, true, false).unwrap();
                 assert!(!links.contains("parse_scalar_open"), "{case}");
                 assert_eq!(links.matches("PaintOp::border(").count(), 2, "{case}");

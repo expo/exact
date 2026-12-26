@@ -22,6 +22,7 @@ pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "clipboard",
     "contacts",
     "device",
+    "dictionary",
     "in-app-browser",
     "keyboard",
     "local-auth",
@@ -136,6 +137,7 @@ mod tests {
             names("@exact/clipboard"),
             ["writeHtml", "writePng", "writeText"]
         );
+        assert_eq!(names("@exact/dictionary"), ["hasDefinition"]);
         assert!(names("@exact/in-app-browser").is_empty());
         assert!(names("@exact/contacts").is_empty());
     }

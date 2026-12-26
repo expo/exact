@@ -1038,15 +1038,22 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       attributes: attrs)
   }
 
-  override func isAccessibilityElement() -> Bool { !axHidden && MacParagraph.reader(self) == nil }
-  override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+  override func isAccessibilityElement() -> Bool {
+    !axHidden && (headingLevel != nil || MacParagraph.reader(self) == nil)
+  }
+  private var headingLevel: Int? { macHeadingLevel(super.accessibilityValue()) }
+  override func accessibilityRole() -> NSAccessibility.Role? {
+    headingLevel == nil ? .staticText : headingRole(.staticText)
+  }
   override func accessibilityValue() -> Any? {
+    if let headingLevel { return headingLevel }
     if let speech = macName(super.accessibilityValue() as? String) ?? atomSpeech(self) {
       return speech
     }
     return label?.text ?? ""
   }
   override func accessibilityLabel() -> String? {
+    if headingLevel != nil { return nil }
     if let speech = macName(super.accessibilityLabel()) ?? atomSpeech(self) { return speech }
     return label?.text ?? ""
   }
@@ -1189,6 +1196,9 @@ class SceneBitmapView: SceneDrawingView {
 // A text with inline atoms links the concrete overloads.
 @inline(__always) private func shownText<T>(_ text: T) -> T { text }
 @inline(__always) private func atomSpeech<T>(_: T) -> String? { nil }
+// An app with a heading links the concrete overloads.
+@inline(__always) private func headingRole<T>(_ role: T) -> T { role }
+@inline(__always) private func macHeadingLevel<T>(_: @autoclosure () -> T) -> Int? { nil }
 // An app with a labelled text links the concrete overload.
 @inline(__always) func macName<T>(_: @autoclosure () -> T) -> String? { nil }
 // Pills that hear a press link these.

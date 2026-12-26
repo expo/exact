@@ -323,9 +323,12 @@ impl Modules {
         }
 
         let trusted = app_sources(manifest);
-        let file_drop = plan
-            .view_handlers()
-            .any(|h| h.event == EventKind::Drop && plan.action(h.action).params.len > h.args.len);
+        let file_drop = plan.view_nodes().any(|(_, node)| {
+            crate::events::drops::DropTokens::on(plan, &node).files
+                && node.handlers.iter().map(|h| plan.handler(h)).any(|h| {
+                    h.event == EventKind::Drop && plan.action(h.action).params.len > h.args.len
+                })
+        });
         let file_paste = plan.view_handlers().any(|h| plan.reads_paste_files(&h));
         let mut inputs = plan
             .view_nodes()
@@ -787,12 +790,15 @@ pub(crate) fn handler(
     if plan.action(h.action).params.len > h.args.len {
         match event.carried {
             Carried::Files => return Ok(format!("fileChange({handler})")),
-            Carried::Drag => {
-                return Ok(if marks_drop(plan) {
-                    format!("fileDrop({handler})")
-                } else {
-                    format!("fileChange({handler},readDrop)")
-                })
+            Carried::Drag(tokens) => {
+                let marks = marks_drop(plan);
+                return Ok(match (tokens.files, tokens.text) {
+                    (true, false) if marks => format!("fileDrop({handler})"),
+                    (true, false) => format!("fileChange({handler},readDrop)"),
+                    (true, true) if marks => format!("textDrop({handler},fileDrop)"),
+                    (true, true) => format!("textDrop({handler},h=>fileChange(h,readDrop))"),
+                    (false, _) => format!("textDrop({handler})"),
+                });
             }
             Carried::Paste(_) if plan.reads_paste_files(h) => {
                 return Ok(format!("filePaste({handler})"))

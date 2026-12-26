@@ -29,7 +29,7 @@ class ExactCanvasView(
     private val onGestureCommit: (Long, Int, Int, Int, String) -> Unit,
     // Sync native overlays after local scrolling or a change in glass coverage.
     private val onLocalScroll: () -> Unit,
-) : ControlCanvas(context) {
+) : KeyCanvas(context) {
     internal val density = resources.displayMetrics.density
     @JvmField internal val symbols = ExactSymbolRenderer()
     internal fun releaseSettlement(id: Int, wireKind: Int) =
@@ -84,7 +84,7 @@ class ExactCanvasView(
                 event.dispatchCancel { processTouch(it, null) }
             }
             // A moving pane can put an unrelated control at the original screen position.
-            val hit = if (EXACT_NATIVE_VIEWS_ENABLED && origin != 0 && event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val hit = if ((EXACT_NATIVE_VIEWS_ENABLED || WEB_FRAMES) && origin != 0 && event.actionMasked == MotionEvent.ACTION_DOWN) {
                 hitTest(event.x / density, event.y / density).also {
                     if (it.nativeViewId != origin) return@routeCanvasTouch false
                 }
@@ -149,7 +149,7 @@ class ExactCanvasView(
         }
     } else null
     private var rippleAt: FieldPlacement? = null
-    private val ax: CanvasAccessibility = CanvasAccessibility(
+    internal val ax: CanvasAccessibility = CanvasAccessibility(
         this,
         scene,
         gestures,
@@ -223,6 +223,7 @@ class ExactCanvasView(
         }
         ripple.dropDeadTarget(scene, renderRootOverride)
         if (PRESS_FEEDBACK) press?.sceneUpdated()
+        if (KEY_SURFACES) syncKeys()
         invalidate()
         ax.onSceneUpdated()
         reports.sendPending(renderRootOverride, capturedScroll, movingScroll)
@@ -268,6 +269,8 @@ class ExactCanvasView(
         activeScrollAxis = SCROLL_AXIS_NONE
         downHit = null
         edges.release()
+        // The rest of the drag never reaches the canvas.
+        reports.end()
     }
 
     internal fun currentPredictiveBackFrame(): ExactPredictiveBack.StackFrame? {
@@ -285,20 +288,21 @@ class ExactCanvasView(
 
     private fun stopForGesture() {
         if (SCROLL_SNAP && (!flinging || LIST_REVEALS && downHit?.landing != null)) scene.cancelSnapSettle()
-        if (flinging) stopFling(held = true) else stopScroll()
+        stopScroll(held = true)
     }
 
-    internal fun stopScroll(report: Boolean = true) {
-        if (flinging) return stopFling(report)
+    /** A finger, a wheel or a written offset that stops the scroll holds its `scrollend` until that ends. */
+    internal fun stopScroll(report: Boolean = true, held: Boolean = false) {
+        if (flinging) return stopFling(report, held)
         if (LIST_PLACEMENT) scene.placements.rest(scene, activeScrollId, downHit)
         if (wheeling) {
             removeCallbacks(wheelEnd)
             wheelEnd = null
             if (report) reports.finishWheel(renderRootOverride)
+            if (!held) reports.end()
         }
     }
 
-    /** A finger or a wheel that stops the fling holds its `scrollend` until it lets go. */
     private fun stopFling(report: Boolean = true, held: Boolean = false) {
         if (!flinging) return
         flinging = false
@@ -323,9 +327,10 @@ class ExactCanvasView(
         reports.discardAuthored(renderRootOverride, capturedScroll)
         reports.resetAuthored()
         if (flinging || wheeling) scene.interruptScroll(
-            activeScrollId, activeScrollAxis == SCROLL_AXIS_X, LIST_REVEALS && downHit?.landing != null, ::stopScroll,
-        )
+            activeScrollId, activeScrollAxis == SCROLL_AXIS_X, LIST_REVEALS && downHit?.landing != null,
+        ) { stopScroll(it, held = true) }
         reports.queueWrites(renderRootOverride)
+        if (reports.owesEnd) post { if (!isScrolling) reports.end() }
     }
 
     internal fun revealRows(buf: java.nio.ByteBuffer, finalBatch: Boolean) {
@@ -1079,6 +1084,8 @@ class ExactCanvasView(
                     !(CONTEXT_MENUS && hits.contextId != 0) &&
                     !(nativeViewsEnabled && hits.hitAny && hasVisibleNativeViewAt?.invoke(event.x, event.y) == true)
                 ) {
+                    // The game behind the page gets the touch, so its canvas takes the keys now.
+                    if (KEY_SURFACES) focusKeys(hits.keysId)
                     releaseVelocityTracker()
                     return false
                 }
@@ -1172,6 +1179,9 @@ class ExactCanvasView(
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                if (KEY_SURFACES && !dragging &&
+                    !exceededTouchSlop(abs(x - downX), abs(y - downY), touchSlop.toFloat())
+                ) downHit?.let { focusKeys(it.keysId) }
                 val video = if (EXACT_VIDEO_CONTROLS_ENABLED) downHit?.videoTap else null
                 if (draggingScroll) {
                     releaseScroll(owner, index)

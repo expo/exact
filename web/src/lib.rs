@@ -595,16 +595,20 @@ fn prepare_inner(
     inputs.extend(external_inputs);
     let literal_mode =
         !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
-    let turn_candidate = resource::has_live_style(&plan) || standalone && head::changing(&plan);
     let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
-    let drag = height_drag::admit(&plan, map, app, snapshot.is_some())?;
+    let runtime = resource::Runtime {
+        drag: height_drag::admit(&plan, map, app, snapshot.is_some())?,
+        literal_mode,
+        standalone,
+    };
+    let turn_candidate = runtime.turn_candidate(&plan);
     admission::admit(
         &plan,
         manifest,
         map,
         app,
         snapshot.is_some(),
-        turn_candidate || drag,
+        turn_candidate || runtime.drag,
         census,
     )?;
     page_scroll::admit(&plan, census, standalone, snapshot.is_some());
@@ -612,7 +616,7 @@ fn prepare_inner(
         previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_paired_paint = census.paired_paint;
-    let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
+    let base_live = runtime.page_live(&plan, snapshot.is_some());
     grouped::admit(&plan, map, app, census, &grouped_pointer);
     route_scroll::admit(&plan, census);
     let viewport_meta =
@@ -915,8 +919,7 @@ fn prepare_inner(
         client_shell,
         cache_session,
         routed,
-        drag,
-        literal_mode,
+        runtime,
         base_live,
         turn_candidate,
         development_view,

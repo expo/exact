@@ -24,6 +24,19 @@ pub struct Record {
     pub rows: Vec<Row>,
 }
 
+impl Record {
+    /// The shapes whose dashes follow a bound outline or offset. Core Animation cuts them as they
+    /// change. The host cuts other dashes into their outline once.
+    pub(crate) fn live_dashes(&self) -> std::collections::BTreeSet<u16> {
+        let bound = self.rows.iter().filter_map(|row| match row.what {
+            Dynamic::Path(n) | Dynamic::Radius(n) | Dynamic::DashOffset(n) => Some(n),
+            _ => None,
+        });
+        let shape = |n: u16| self.nodes.get(usize::from(n))?.shape.as_ref();
+        bound.filter(|&n| shape(n).is_some_and(|s| s.stroke != Paint::None && !s.dashes.is_empty())).collect()
+    }
+}
+
 /// `preserveAspectRatio`'s alignment: `none`, or x and y each min, mid or max.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Align {
@@ -444,13 +457,7 @@ pub(crate) fn try_encode_into(r: &Record, o: &mut Vec<u8>) -> Result<(), String>
         o.extend((label.len() as u16).to_le_bytes());
         o.extend(label.as_bytes());
     }
-    // The host cuts dashes that never move into the outline, and leaves these to Core Animation.
-    let moving: std::collections::BTreeSet<_> = r
-        .rows
-        .iter()
-        .filter(|row| matches!(row.what, Dynamic::DashOffset(_)))
-        .filter_map(|row| row.what.shape())
-        .collect();
+    let live = r.live_dashes();
     for (i, n) in r.nodes.iter().enumerate() {
         if n.parent == Some(u16::MAX) {
             return Err(
@@ -469,7 +476,7 @@ pub(crate) fn try_encode_into(r: &Record, o: &mut Vec<u8>) -> Result<(), String>
             | (dashed as u8) << 4
             | (s.is_some_and(|s| s.fill_opacity != 1.0) as u8) << 5
             | ((stroke && s.is_some_and(|s| s.stroke_opacity != 1.0)) as u8) << 6
-            | ((dashed && moving.contains(&(i as u16))) as u8) << 7;
+            | (live.contains(&(i as u16)) as u8) << 7;
         o.extend([kind, bits]);
         if let Some(t) = n.transform {
             push_f32s(o, &t);
@@ -565,6 +572,19 @@ pub(crate) fn append_motions(o: &mut Vec<u8>, motions: &[Motion]) -> Result<(), 
     Ok(())
 }
 
+/// Appends (shape, `pathLength`) and sets flag 128.
+pub(crate) fn append_path_lengths(o: &mut Vec<u8>, lengths: &[(u16, f32)]) -> Result<(), String> {
+    if !lengths.is_empty() {
+        o[0] |= 128;
+        o.extend(u16::try_from(lengths.len()).map_err(|_| "too many path lengths")?.to_le_bytes());
+        for (node, units) in lengths {
+            o.extend(node.to_le_bytes());
+            push_f32s(o, &[*units]);
+        }
+    }
+    Ok(())
+}
+
 /// Checked binary encoding; refuses any record that exceeds the wire format's integer limits.
 pub fn try_encode(r: &Record) -> Result<Vec<u8>, String> {
     let mut o = Vec::new();
@@ -623,6 +643,8 @@ pub fn estimate_path_length(g: &Geometry) -> f32 {
     }
 }
 
+const TOO_MANY_DASHES: &str = "stroke-dasharray exceeds maximum 1,000 computed dashes";
+
 fn check_dash_budget_parts(len: f32, count: usize, period: f32, bad: bool) -> Result<(), &'static str> {
     if count == 0 {
         Ok(())
@@ -633,9 +655,19 @@ fn check_dash_budget_parts(len: f32, count: usize, period: f32, bad: bool) -> Re
     } else if period < RUNTIME_MIN_DASH_PERIOD {
         Err("stroke-dasharray period is below minimum 0.25 user units")
     } else if !len.is_finite() || (len / period) * (count as f32) > RUNTIME_MAX_COMPUTED_DASHES as f32 {
-        Err("stroke-dasharray exceeds maximum 1,000 computed dashes")
+        Err(TOO_MANY_DASHES)
     } else {
         Ok(())
+    }
+}
+
+/// Counts the dashes along an outline of `path_length` dash units, whatever its length in user units.
+pub(crate) fn check_dash_count(path_length: f32, dashes: &[f32]) -> Result<(), &'static str> {
+    let count = path_length / dashes.iter().sum::<f32>() * dashes.len() as f32;
+    if count <= RUNTIME_MAX_COMPUTED_DASHES as f32 {
+        Ok(())
+    } else {
+        Err(TOO_MANY_DASHES)
     }
 }
 

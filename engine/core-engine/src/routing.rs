@@ -7,8 +7,6 @@ use exact_scene::Rows;
 #[derive(Default)]
 pub(super) struct Entries {
     pub rows: Rows<Entry>,
-    /// The session's count of request changes when these entries were projected.
-    request_changes: u32,
     #[cfg(all(exact_native, exact_host_appkit))]
     pub history: Option<Box<crate::input::wheel::History>>,
     inspector: Option<VisitPlacement>,
@@ -252,10 +250,7 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     };
     let router = routes.router(value).expect("validated router");
     let url = routes.spelled(value, |router| spelled(plan, router))??;
-    let mut entries = Entries {
-        request_changes: session.presentation_request_changes(),
-        ..Entries::default()
-    };
+    let mut entries = Entries::default();
     #[cfg(all(exact_native, exact_host_appkit))]
     if plan
         .handlers
@@ -461,10 +456,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Whether a mounted page has changed the presentation it requests since the entries were
     /// projected. The panes' layout already follows the new request.
     pub(super) fn requests_changed(&self) -> bool {
-        ROUTES
-            && self.session.as_ref().is_some_and(|session| {
-                session.presentation_request_changes() != self.view.entries.request_changes
-            })
+        let changed = |session: &Session<DATA, SELECT>| session.presentation_requests_changed();
+        ROUTES && self.session.as_ref().is_some_and(changed)
     }
 
     /// Route writes require a URL for the top entry. If the table cannot
@@ -512,6 +505,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 now.follow(*before);
             }
             (self.url, *entries) = (next_url, next);
+            session.presentation_requests_projected();
         }
     }
 

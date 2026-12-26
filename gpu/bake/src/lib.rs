@@ -38,6 +38,9 @@ mod dxil;
 #[cfg(target_os = "windows")]
 pub use dxil::{DxilCompiler, bake_dxil, translate_dxil};
 
+mod platform;
+pub use platform::{PlatformShader, ShaderPlatform, bake_platform};
+
 mod surface;
 pub use surface::{Call, REFUSED, bake_surface, write_surfaces};
 

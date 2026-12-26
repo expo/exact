@@ -107,6 +107,11 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   3,660,000 milliseconds the row shows `1 hr 1 min` and reads `1 hour, 1 minute`.
   Use `"hours-minutes-seconds"` as the third argument to add seconds, or
   `"minutes"` for minutes alone. Without it, seconds show only below a minute.
+- Say when something is due, or how long ago it was, with
+  `relativeTime(due - now)`: `in 5 minutes`, `now`, `5 minutes ago`. With a `ja`
+  table these are `5 分後`, `今` and `5 分前`. Keep `now` in one state that a timer
+  sets, so that all rows share it. If the timer ticks once a minute, round to
+  minutes and no row shows seconds: `relativeTime(round((due - now) / 60000) * 60000)`.
 - Move a week back with `calendarAdd(start, -7, "days")`. For each column
   `i` from 0 to 6, `calendarAdd(start, i, "days")` gives that day's key
   even if it has no entries. Use `"months"` or `"years"` to keep the day

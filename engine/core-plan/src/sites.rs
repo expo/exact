@@ -3,7 +3,8 @@ use crate::vocab::{NodeType, PropId, StyleId};
 use alloc::vec::Vec;
 use exact_core::layout_seam::LayoutKind;
 use exact_plan::{
-    ArmsId, BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId,
+    ArmsId, BindingKind, BindingsId, BindingsRow, EventKind, LooksRow, NodesId, NodesRow, Opcode,
+    Plan, StrId,
 };
 
 mod buttons;
@@ -40,6 +41,32 @@ impl BindingKey for BindingsRow {
     fn direct_text<'p>(&self, p: &'p Plan) -> Option<&'p str> {
         crate::direct(&p.code_at(self.expr), Opcode::Str).map(|id| p.str(StrId(id)))
     }
+}
+
+/// The look that a node takes while a control around it is pressed (LLP 1121 D8). A host shows
+/// one press on a node, and `exact check` refuses a second.
+pub fn pressed_look(p: &Plan, node: NodesId) -> Option<&LooksRow> {
+    let first = p.looks.partition_point(|look| look.node < node);
+    let mut looks = p.looks[first..].iter().take_while(|l| l.node == node);
+    looks.find(|look| look.held() == 3)
+}
+
+/// A row of a pressed look as the press paint that a node's own `:active` lowers to.
+pub fn pressed_row(mut b: BindingsRow) -> Option<BindingsRow> {
+    b.id = match b.style_id()? {
+        StyleId::BackgroundColor => StyleId::PressBackgroundColor,
+        StyleId::Opacity => StyleId::PressOpacityTo,
+        StyleId::Scale => StyleId::PressScale,
+        _ => return None,
+    } as u16;
+    Some(b)
+}
+
+/// The rows of every pressed look, each as [`pressed_row`] gives it.
+pub fn pressed_rows(p: &Plan) -> impl Iterator<Item = (BindingsId, BindingsRow)> + '_ {
+    let looks = p.looks.iter().filter(|look| look.held() == 3);
+    let rows = looks.flat_map(|look| look.bindings.iter());
+    rows.filter_map(|id| Some((id, pressed_row(p.binding(id))?)))
 }
 
 /// Parents that can gain children outside the direct node table.
@@ -376,6 +403,8 @@ pub struct Site {
     #[cfg(exact_native)]
     pub selection_change: bool,
     #[cfg(exact_native)]
+    pub composition_start: bool,
+    #[cfg(exact_native)]
     pub composition_end: bool,
     #[cfg(exact_native)]
     pub paste: bool,
@@ -447,6 +476,10 @@ impl Site {
             #[cfg(exact_native)]
             selection_change: node.node_type == NodeType::TextInput as u8
                 && handles(p, &node, EventKind::Selectionchange),
+            #[cfg(exact_native)]
+            composition_start: cfg!(any(not(exact_core_product), exact_composition))
+                && node.node_type == NodeType::TextInput as u8
+                && handles(p, &node, EventKind::Compositionstart),
             #[cfg(exact_native)]
             composition_end: cfg!(any(not(exact_core_product), exact_composition))
                 && node.node_type == NodeType::TextInput as u8
@@ -839,6 +872,24 @@ pub fn keyboard_dismissal(p: &Plan) -> bool {
         && p.bindings
             .iter()
             .any(|b| b.is_prop(PropId::KeyboardDismissMode))
+}
+
+/// The canvases and boxes that take keys: each has `tabindex` and `keydown`.
+pub fn key_surfaces(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    crate::native_tables::listeners(p, EventKind::Key)
+        .map(|(_, node)| node)
+        .filter(|node| {
+            [NodeType::View as u8, NodeType::Canvas as u8].contains(&node.node_type)
+                && node_bindings(p, node).any(|b| b.is_prop(PropId::TabIndex))
+        })
+}
+
+/// Whether a canvas that takes keys can open the software keyboard.
+pub fn canvas_keyboard(p: &Plan) -> bool {
+    key_surfaces(p).any(|node| {
+        node.node_type == NodeType::Canvas as u8
+            && node_bindings(p, &node).any(|b| b.is_prop(PropId::InputMode))
+    })
 }
 
 pub fn range_input(p: &Plan, node: &NodesRow) -> bool {
