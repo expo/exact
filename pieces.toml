@@ -2178,6 +2178,7 @@ grow = [
   [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
   [59, "A bar button or a page button on iOS runs its action on a tap and opens a menu on a hold."],
+  [191, "Lets VoiceOver offer the presses of other buttons as actions on an element, and read a merged group as one named item."],
 ]
 
 [[piece]]
@@ -3379,6 +3380,7 @@ grow = [
   [13, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
   [89, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
   [33, "A button with an action names the menu that a hold opens, and Android refuses such a button with the edit that works there."],
+  [54, "Lets VoiceOver offer the presses of other buttons as actions on an element, and read a merged group as one named item."],
 ]
 
 [[piece]]
@@ -6524,6 +6526,7 @@ grow = [
   [35, "A large paste into a macOS textarea is reported once, and AppKit's own edits have the names of a browser."],
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
   [45, "A right click or a Control-click on a toolbar button opens the button's menu."],
+  [131, "Lets VoiceOver offer the presses of other buttons as actions on an element, and read a merged group as one named item."],
 ]
 
 [[piece]]
