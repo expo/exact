@@ -8,8 +8,6 @@ use crate::sanitize::UrlSink;
 use exact_kernel_style::{NodeType, PropId, PropValue};
 use std::fmt::{Display, Write};
 
-#[path = "alert.rs"]
-mod alert;
 #[path = "destructive.rs"]
 pub(crate) mod destructive;
 #[path = "idref.rs"]
@@ -939,9 +937,6 @@ pub(crate) fn expression_scoped(
             let target = instance_id(plan, site, target, &name);
             out.push_str(&format!(",'{attr}':{target}"));
         }
-        if let Some(words) = alert::words(plan, site) {
-            out.push_str(&format!(",'{}':'{words}'", alert::MARK));
-        }
     }
     if id == PropId::ImageSource {
         out = image_attributes(plan, site, tag, &out, |out, name, value| {
@@ -1217,9 +1212,6 @@ pub(crate) fn attribute_at(
         for (attr, target) in alert_targets(plan, site)? {
             let name = alert_id(target, node.id)?;
             out.push_str(&html_attribute(attr, &reference(target, &name)?));
-        }
-        if let Some(words) = alert::words(plan, site) {
-            out.push_str(&html_attribute(alert::MARK, &words));
         }
     }
     if id == PropId::ImageSource {
