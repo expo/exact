@@ -822,6 +822,94 @@ test('latest-value coalesces a burst and leaves no idle frame when the lease end
   host.destroy();
 });
 
+// A page whose resources ask one stream the same question. `check` refuses a turn by throwing.
+function sharedStreams(count, check = () => {}) {
+  const resources = [], calls = [], log = [];
+  const turn = body => {
+    const saved = resources.map(row => ({...row}));
+    try { body(); check(resources.map(row => row.value)); return 'Accepted'; }
+    catch { resources.forEach((row, i) => Object.assign(row, saved[i])); return 'CommitRefused'; }
+  };
+  const moduleSample = (entry, v) => {
+    const row = resources[entry.resource];
+    if (turn(() => { row.value = v; }) !== 'Accepted') throw Error('refused');
+  };
+  const complete = (entry, reply) => log.push([entry.resource, reply.message ?? reply.body]);
+  const share = new Function('resources', 'turn', 'moduleSample', 'complete',
+    readFileSync(resolve(root, 'web/src/shared-streams.js'), 'utf8') + ';return moduleShare;')(resources, turn, moduleSample, complete);
+  const ask = resource => {
+    const entry = {resource, request: {module: ['local/deck', 'pages'], args: [{search: ''}]}, controller: new AbortController()};
+    entry.capability = entry;
+    share(entry, (signal, take) => new Promise((end, fail) => calls.push({signal, take, end, fail})));
+    return entry;
+  };
+  for (let i = 0; i < count; i++) resources.push({value: null, decode: v => v});
+  return {resources, calls, log, ask, values: () => resources.map(row => row.value)};
+}
+
+test('resources that join a shared stream together take its latest value in one turn', async () => {
+  const turns = [], {calls, ask, values} = sharedStreams(3, now => turns.push(now));
+  const first = ask(0);
+  calls[0].take('two');
+  ask(1);
+  ask(2);
+  await Promise.resolve();
+  expect(values()).toEqual(['two', 'two', 'two']);
+  expect(turns).toEqual([['two', null, null], ['two', 'two', 'two']]);
+  first.controller.abort();
+  expect([calls.length, calls[0].signal.aborted]).toEqual([1, false]);
+});
+
+test('a reader that cannot take a shared value fails alone, and one that no reader takes ends the call', async () => {
+  const {calls, log, ask, values} = sharedStreams(2, ([, second]) => { if (second === 'bad') throw Error('bad'); });
+  ask(0);
+  ask(1);
+  calls[0].take('good');
+  calls[0].take('bad');
+  expect(values()).toEqual(['bad', 'good']);
+  expect(log).toEqual([[1, 'refused']]);
+  calls[0].take('fine');
+  expect(values()).toEqual(['fine', 'good']);
+  // It asks again and joins the call that goes on.
+  ask(1);
+  await Promise.resolve();
+  expect([values(), calls.length]).toEqual([['fine', 'fine'], 1]);
+  const refusing = sharedStreams(2, now => { if (now.includes('bad')) throw Error('bad'); });
+  refusing.ask(0);
+  refusing.ask(1);
+  expect(() => refusing.calls[0].take('bad')).toThrow('refused');
+});
+
+test('a refresh replaces the shared call, whose late answers reach nobody', async () => {
+  const {calls, log, ask, values} = sharedStreams(2);
+  const first = ask(0);
+  ask(1);
+  calls[0].take('old');
+  first.controller.abort();
+  ask(0);
+  expect(calls.map(call => call.signal.aborted)).toEqual([true, false]);
+  calls[0].fail(Error('late'));
+  await Bun.sleep(0);
+  expect(log).toEqual([]);
+  calls[1].take('new');
+  expect(values()).toEqual(['new', 'new']);
+  calls[1].fail(Error('gone'));
+  await Bun.sleep(0);
+  expect(log).toEqual([[1, 'gone'], [0, 'gone']]);
+  ask(0);
+  expect(calls.length).toBe(3);
+});
+
+test('a resource that joins a shared call as it ends takes the error and no value after it', async () => {
+  const {calls, log, ask, values} = sharedStreams(2);
+  ask(0);
+  calls[0].take('old');
+  calls[0].fail(Error('gone'));
+  ask(1);
+  await Bun.sleep(0);
+  expect([values(), log]).toEqual([['old', null], [[0, 'gone'], [1, 'gone']]]);
+});
+
 test('a recovered widget replaces the fallback and retirement invalidates its retry', async () => {
   let attempts=0;
   const {host,node} = localFixture(()=>({
