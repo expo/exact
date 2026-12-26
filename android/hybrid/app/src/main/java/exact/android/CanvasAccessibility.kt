@@ -13,7 +13,6 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
-import android.view.accessibility.AccessibilityNodeProvider
 import exact.android.ExactCanvasView.Companion.SCROLL_AXIS_NONE
 import exact.android.ExactCanvasView.Companion.SCROLL_AXIS_X
 import exact.android.ExactCanvasView.Companion.SCROLL_AXIS_Y
@@ -33,7 +32,7 @@ internal class CanvasAccessibility(
     internal val gestures: GestureController,
     private val onPress: (Long, Int, Int) -> Unit,
     private val onScrollAction: (SceneNode, ExactCanvasView.ScrollStepResult) -> Unit,
-) : AccessibilityNodeProvider() {
+) : NodeViewProvider() {
     internal class VisibleRect(val parent: Int, val bounds: Rect)
 
     private val density = view.resources.displayMetrics.density
@@ -69,7 +68,7 @@ internal class CanvasAccessibility(
 
     internal val enabled: Boolean get() = axManager?.isEnabled == true
 
-    private fun isSurfaceExposed(): Boolean = view.isAnnouncementSurfaceActive()
+    internal fun isSurfaceExposed(): Boolean = view.isAnnouncementSurfaceActive()
 
     private fun isDeliverableSurface(): Boolean =
         enabled && view.isAttachedToWindow && view.windowVisibility == View.VISIBLE && isSurfaceExposed()
@@ -404,6 +403,7 @@ internal class CanvasAccessibility(
         liveReadingRank?.clear()
         absRects.clear()
         childIds.clear()
+        if (NODE_VIEWS) nodeViews.clear()
         view.getLocationOnScreen(screenLoc)
         val hasActiveModal = scene.hasActiveModalEntry()
         val onlyRoot = view.renderRootOverride
@@ -482,6 +482,10 @@ internal class CanvasAccessibility(
         fun first(parent: Int): SceneNode? {
             for (id in childIds[parent].orEmpty()) {
                 val node = scene.nodes[id] ?: continue
+                if (NODE_VIEWS && id !in absRects) {
+                    if (node.isEditable && nodeViews[id] != null) return node
+                    continue
+                }
                 if (node.isPressable || node.label.isNotEmpty() || node.kind == KIND_TEXT && node.text.isNotBlank()) {
                     return node
                 }
@@ -489,7 +493,13 @@ internal class CanvasAccessibility(
             }
             return null
         }
-        first(HOST_VIEW_ID)?.let { restoreFocusTarget(packTarget(it.id, it.generation)) }
+        first(HOST_VIEW_ID)?.let {
+            if (NODE_VIEWS && it.id !in absRects) {
+                nodeViews[it.id]?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+            } else {
+                restoreFocusTarget(packTarget(it.id, it.generation))
+            }
+        }
     }
 
     fun focusedTarget(): Long {
@@ -605,11 +615,12 @@ internal class CanvasAccessibility(
         val vr = minOf(r, ownR)
         val vb = minOf(b, ownB)
         if (ROUNDED_CLIPS) nodeMatrix.clipChildren(scene, node, h, density, ownL, ownT, ownR, ownB)
-        // An editable node's element is its native EditText, never a second virtual one.
+        // An editable node's element is its native EditText, listed below and never a second virtual one.
         // Likewise a mounted native view exposes its real Android View hierarchy.
         val controls = EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO &&
             scene.videoControls?.invoke(node.id)?.accessibilityView != null
-        val expose = !node.inert && vr > vl && vb > vt && (controls || isExposableNode(node)) && !scene.coveredByLaterSibling(
+        val hasView = NODE_VIEWS && node.id in nodeViews
+        val expose = !node.inert && vr > vl && vb > vt && (controls || hasView || isExposableNode(node)) && !scene.coveredByLaterSibling(
             node.id,
             vl / density,
             vt / density,
@@ -622,7 +633,12 @@ internal class CanvasAccessibility(
             forAccessibility = true,
         )
 
-        val nextAxParent = if (expose) {
+        val nextAxParent = if (expose && hasView && !isExposableNode(node)) {
+            nodeViews.place(node.id, axParent)
+            childIds.getOrPut(axParent) { ArrayList() }.add(node.id)
+            axParent
+        } else if (expose) {
+            if (hasView) nodeViews.place(node.id, node.id)
             val bounds = Rect(screenLoc[0] + vl, screenLoc[1] + vt, screenLoc[0] + vr, screenLoc[1] + vb)
             if (node.isAxLive) {
                 val list = exposedLiveIds ?: ArrayList<Int>(4).also { exposedLiveIds = it }
@@ -764,12 +780,14 @@ internal class CanvasAccessibility(
             @Suppress("DEPRECATION")
             val info = AccessibilityNodeInfo.obtain(view)
             view.onInitializeAccessibilityNodeInfo(info)
-            // The canvas takes keyboard focus. TalkBack needs to reach its text children separately.
+            // The canvas takes keyboard focus. TalkBack needs to reach its text children separately, also
+            // while a field has the focus. The view offers to take it then.
             info.isFocusable = false
+            info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_FOCUS)
             info.packageName = view.context.packageName
             info.className = "android.widget.FrameLayout"
             if (exposed) {
-                for (cid in childIds[HOST_VIEW_ID].orEmpty()) info.addChild(view, cid)
+                addChildren(info, HOST_VIEW_ID)
             }
             return info
         }
@@ -878,8 +896,15 @@ internal class CanvasAccessibility(
         if (EXACT_VIDEO_CONTROLS_ENABLED && node.kind == KIND_VIDEO) {
             scene.videoControls?.invoke(node.id)?.accessibilityView?.let { info.addChild(it) }
         }
-        for (cid in childIds[virtualViewId].orEmpty()) info.addChild(view, cid)
+        if (NODE_VIEWS) nodeViews[virtualViewId]?.let { info.addChild(it) }
+        addChildren(info, virtualViewId)
         return info
+    }
+
+    private fun addChildren(info: AccessibilityNodeInfo, parent: Int) {
+        for (id in childIds[parent].orEmpty()) {
+            if (!NODE_VIEWS || id in absRects) info.addChild(view, id) else nodeViews[id]?.let { info.addChild(it) }
+        }
     }
 
     private fun addReorderActions(info: AccessibilityNodeInfo, node: SceneNode) {

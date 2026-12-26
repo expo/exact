@@ -1106,8 +1106,14 @@ The publisher checks the expression with a sample value in each slot.
 The page accepts fractions and keeps the last valid length if a slot is
 negative or nonfinite, or if a divisor is zero.
 
-Use `translate` with one or two pixel lengths and `scale` with a number. Grid rows
-and columns accept up to 16 tracks in `px` or `fr`. Write the units in the
+Use `scale` with a number, or with a template of one or two factors, as in
+`` scale=`${x} 1` ``. One factor sets both axes. A factor can be a percentage,
+as in `` scale=`${x}%` ``. An element with a `gesture` takes a number, not a
+template. In an `:active` block, write one fixed number or a choice between
+fixed numbers.
+
+Use `translate` with one or two pixel lengths. Grid rows and columns
+accept up to 16 tracks in `px` or `fr`. Write the units in the
 template and interpolate only the numbers.
 
 The page publishes its initial lengths in markup. In an accepted turn the
