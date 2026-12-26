@@ -412,13 +412,6 @@ public final class BGTaskScheduler: @unchecked Sendable {
   }
 }
 public enum ModuleCallError: Error { case invalidArgument(field: String, detail: String) }
-public final class ExactBackgroundWakeAuthority: Sendable {
-  public let taskId = "refresh.a", accountId = "acct", accountPartitionEpoch: UInt64 = 1, registrationToken = "tok"
-  private let ok: Bool
-  public init(ok: Bool) { self.ok = ok }
-  public func isCurrent() -> Bool { ok }
-  public func claim<T>(_ work: () throws -> T) rethrows -> T? { ok ? try work() : nil }
-}
 public final class ExactBackgroundCoordinator: @unchecked Sendable {
   public let bundleId: String
   public let declarations: [ExactBackgroundTaskDeclaration]
@@ -491,8 +484,10 @@ import Foundation
       check(derived == pair.1, "rust-swift suffix parity mismatch for \(decl.id): \(derived) != \(pair.1)")
     }}
     let h = host1.handler(for: "refresh.a")!
-    check(h.run(context: ExactBackgroundWakeContext(authority: ExactBackgroundWakeAuthority(ok: false))) == .retry, "unauthorized context ran handler")
-    check(h.run(context: ExactBackgroundWakeContext(authority: ExactBackgroundWakeAuthority(ok: true))) == .done, "authorized context did not return done")
+    let wake = ExactBackgroundWakeContext(moduleTask: "refresh.a")
+    check(h.run(context: wake) == .done, "authorized context did not return done")
+    wake.expire()
+    check(h.run(context: wake) == .retry, "unauthorized context ran handler")
     print("HOST_PROBE_OK")
   }}
 }}
