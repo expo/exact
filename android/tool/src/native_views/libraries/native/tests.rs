@@ -235,6 +235,8 @@ fn seeded_r8_keeps_what_libraries_find_by_name() {
         .map(|f| f.file_name().into_string().unwrap())
         .find(|name| name.ends_with(".jar"))
         .unwrap();
+    // As the host's own rules say.
+    fs::write(out.join("host.pro"), "-dontobfuscate").unwrap();
     let r8 = std::env::var("R8_JAR").unwrap();
     run(
         &out,
@@ -249,6 +251,8 @@ fn seeded_r8_keeps_what_libraries_find_by_name() {
             &android,
             "--pg-conf",
             "consumer.pro",
+            "--pg-conf",
+            "host.pro",
             "--output",
             "out.jar",
             &jar,
