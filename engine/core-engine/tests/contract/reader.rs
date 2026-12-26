@@ -72,9 +72,10 @@ fn a_document_height_leaves_the_width_of_its_frame_alone() {
     };
     // The host measures again whenever the frame changes, so a second report has to change nothing.
     for _ in 0..2 {
-        for (&node, expected) in frames
-            .iter()
-            .zip([(300., 240.), (320., 500.), (600., 240.), (300., 500.)])
+        for (&node, expected) in
+            frames
+                .iter()
+                .zip([(300., 240.), (320., 500.), (600., 240.), (300., 500.)])
         {
             let row = scene.item(node).unwrap().node;
             let target = exact_scene::Target::new(scene.header.revision, node, row.generation);
