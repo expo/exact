@@ -1024,6 +1024,7 @@ pub(crate) fn verify_hybrid_with(
             tools.exported(entry, library)?,
         ])
     })?;
+    let recorded = native_views::push::recorded(&decoded_plan);
     let mut routes = BTreeMap::new();
     let mut local_calls = false;
     let mut local_views = false;
@@ -1041,15 +1042,15 @@ pub(crate) fn verify_hybrid_with(
                 _ => bail!("unsupported symbol in {MODULES}"),
             }
         }
-        reject_if!(local_ids.is_empty() || !ids.eq(local_ids) || release.target != Target::Android =>
+        reject_if!(recorded.is_empty() || !ids.eq(recorded) || release.target != Target::Android =>
             "{MODULES} disagrees with the linked Android providers");
         if let Some(app) = options.app_dir.as_deref() {
-            let expected = local::release(app, &decoded_plan, Target::Android)?;
+            let expected = native_views::push::record(app, &decoded_plan)?;
             reject_if!(expected.as_deref() != Some(bytes) =>
                 "{MODULES} disagrees with current Android provider inputs");
         }
         routes = release.protocol_routes;
-    } else if !local_ids.is_empty() {
+    } else if !recorded.is_empty() {
         bail!("missing {MODULES} for app-owned providers");
     } else if let Some(app) = options.app_dir.as_deref() {
         routes = local::protocol_routes(app)?;
@@ -1057,14 +1058,15 @@ pub(crate) fn verify_hybrid_with(
     let document = protocol::validate(&decoded_plan, &routes)?;
     reject_if!(dex_classes.contains(protocol::DOCUMENT) != document =>
         "Android protocol routes and windows disagree with the document activity in DEX");
-    if !routes.is_empty() {
+    let pushes = native_views::push::used(&decoded_plan);
+    if pushes || !routes.is_empty() {
         for required in [
             "Java_exact_android_Native_appCreate",
             NATIVE_IN_APP_EXPORT,
             "Java_exact_android_Native_open",
         ] {
             reject_if!(!android_exports.contains(required) =>
-                "Android protocol routes need {required} in {HYBRID_LIB}");
+                "Android protocol routes and push need {required} in {HYBRID_LIB}");
         }
     }
     {
@@ -1330,7 +1332,7 @@ pub(crate) fn verify_hybrid_with(
         &services,
         payload(KEEP),
     )?;
-    protocol::verify(&host, HYBRID_ACTIVITY, routes, document)?;
+    protocol::verify(&host, HYBRID_ACTIVITY, routes, document, pushes)?;
 
     let accounted = sizes.android_library
         + sizes.surface_library

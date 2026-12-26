@@ -328,6 +328,51 @@ fn a_failed_call_reaches_the_app() {
 
 #[cfg(feature = "app-modules")]
 #[test]
+fn an_answer_makes_room_for_the_next_of_some_thousand_calls() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native-calls-demo/app.contract");
+    let source = r#"use read from "local/counter"
+component App:
+  mutation answer as shape string parallel
+  state n = 0
+  action count:
+    send answer = read(label="next")
+    n = n + 1
+  view:
+    column:
+      button "Read" press=count testId="count"
+      text `Read ${n}` testId="reads"
+"#;
+    let plan = contract::compile_path_source(&path, source).unwrap();
+    let inset = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan.encode(), 79, viewport(), inset, FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let count = mirror.by_test_id("count").unwrap();
+    let answer = exact_plan::Value::from("done").to_bytes();
+    let mut waiting = std::collections::VecDeque::new();
+    for n in 0..3064 {
+        if n >= 64 {
+            let ticket = waiting.pop_front().unwrap();
+            assert!(session.complete_local_call(ticket, Some(answer.clone()), n));
+        }
+        assert!(session.press(mirror.revision, count, mirror.nodes[&count].generation, n));
+        let call = session.take_local_calls();
+        waiting.push_back(u64::from_le_bytes(call[4..12].try_into().unwrap()));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    }
+    let reads = mirror.by_test_id("reads").unwrap();
+    assert_eq!(mirror.nodes[&reads].text, "Read 3064");
+    assert!(!session.press(
+        mirror.revision,
+        count,
+        mirror.nodes[&count].generation,
+        3064
+    ));
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
 fn a_second_reader_takes_the_latest_sample_and_starts_no_call() {
     use super::wire::local_call;
     use exact_plan::{builder::PlanBuilder, SourcesId, Value};

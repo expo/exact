@@ -313,8 +313,10 @@ impl Anchors {
                 "anchor-name" | "position-anchor" => {}
                 _ => continue,
             }
-            if let Some(platform) = platform.filter(|p| !matches!(*p, "web" | "ios" | "macos")) {
-                return err("lower-attr-tag", format!("`{key}` works on the web, iOS and macOS, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+            if let Some(platform) =
+                platform.filter(|p| !matches!(*p, "web" | "ios" | "macos" | "linux"))
+            {
+                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS and Linux, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
             }
             if !has_box {
                 return err(

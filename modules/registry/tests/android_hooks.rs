@@ -107,12 +107,16 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/notifications",
         "push",
-        Refused("push delivery has no Android adapter"),
+        Called(
+            "PushProvider.kt",
+            &["android.permission.POST_NOTIFICATIONS"],
+            &[],
+        ),
     ),
     (
         "@exact/notifications",
         "events",
-        Refused("push delivery has no Android adapter"),
+        Refused("Remove pushEvents() on Android"),
     ),
     (
         "@exact/background",
