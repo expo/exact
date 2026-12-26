@@ -148,6 +148,7 @@
     "keeps-dialog-stack-private",
     "keeps-failure",
     "keeps-first-action-button",
+    "keeps-first-spoken",
     "keeps-inactive-dialog",
     "keeps-outgoing-backing",
     "keeps-outlet",
@@ -273,6 +274,15 @@
       "infrastructure": false,
       "find": "      let buttons = Self.buttons(id, in: scene)\n",
       "replace": "      var buttons = Self.buttons(id, in: scene)\n      if host.seeded(\"keeps-first-action-button\") {\n        buttons = first[id] ?? buttons\n        first[id] = buttons\n      }\n"
+    },
+    {
+      "file": "../accessibility/AccessDetails.swift",
+      "seeds": [
+        "keeps-first-spoken"
+      ],
+      "infrastructure": false,
+      "find": "      next[id] = (element, scene.accessDetails(id))\n",
+      "replace": "      let kept = host.seeded(\"keeps-first-spoken\") && elements[id] != nil\n      next[id] = (element, kept ? Self.stored(element) ?? [] : scene.accessDetails(id))\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",
@@ -2481,6 +2491,15 @@
       "infrastructure": false,
       "find": "  ) {\n    let previous =\n",
       "replace": "  ) {\n    #if DEVELOPMENT\n      if bytes == nil && seeded(\"keeps-removed-test-identifiers\") { return }\n      if testIdentifiers.names[id] != nil && seeded(\"keeps-renamed-test-identifiers\") { return }\n    #endif\n    let previous =\n"
+    },
+    {
+      "file": "../accessibility/SpokenText.swift",
+      "seeds": [
+        "keeps-first-spoken"
+      ],
+      "infrastructure": false,
+      "find": "      Self.clear(element)\n",
+      "replace": "      if !host.seeded(\"keeps-first-spoken\") { Self.clear(element) }\n"
     },
     {
       "file": "TextStyle.swift",

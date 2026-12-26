@@ -666,6 +666,7 @@ open class ExactActivity : AudioActivity() {
         worldHost.onResume()
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
+        if (DATE_PICKERS) namePickers()
         val paletteChanged = themeState.updateFrom(this)
         if (VIEWPORT_SCHEME || paletteChanged) {
             requestTheme(if (VIEWPORT_SCHEME || APP_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
@@ -909,6 +910,12 @@ open class ExactActivity : AudioActivity() {
         windowInsets.padded?.let(::padSafeArea)
     }
 
+    private fun namePickers() {
+        if (!scene.followReader(this)) return
+        canvasView.invalidate()
+        dialogHost.invalidateCanvases()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // Its button moves.
@@ -917,6 +924,8 @@ open class ExactActivity : AudioActivity() {
         windowInsets.resample()
         requestTheme(isNightMode(newConfig), themeState.updateFrom(this))
         if (EXACT_WALL_CLOCK) wallClock?.onConfigurationChanged()
+        if (DATE_PICKERS) namePickers()
+        if (DATE_PICKERS) scene.turnPicker(this)
         scene.tier2.onConfigChanged(
             newConfig.fontScale,
             newConfig.locales.toLanguageTags(),

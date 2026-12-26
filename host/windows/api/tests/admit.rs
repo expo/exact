@@ -583,6 +583,21 @@ fn changing_options_name_the_select_once_and_offer_fixed_options() {
 }
 
 #[test]
+fn a_heading_in_a_select_is_refused_by_name() {
+    let refusals = admit(
+        &view("select aria-label=\"Plan\":\n        optgroup label=\"Paid\":\n          option \"Team\""),
+        &App::default(),
+    )
+    .unwrap_err();
+    assert!(
+        refusals
+            .iter()
+            .any(|r| r.message.contains("select.optgroup")),
+        "{refusals:?}"
+    );
+}
+
+#[test]
 fn a_refusal_names_each_place_once() {
     let plan = plan(
         "component App:\n  view:\n    column:\n      text \"a\" box-shadow=\"0 1px 2px #000\"\n      text \"b\" box-shadow=\"none\"\n",

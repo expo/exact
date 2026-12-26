@@ -133,6 +133,7 @@ members = [
     "modules/packages/in-app-browser",
     "modules/packages/keyboard",
     "modules/packages/local-auth",
+    "modules/packages/local-network",
     "modules/packages/local-server",
     "modules/packages/location",
     "modules/packages/maps",

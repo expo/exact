@@ -188,9 +188,11 @@ impl Session {
             {
                 *entry |= MASK_TEXT_STYLE;
             }
-            // Each calendar button caption combines the ISO value and current bounds.
+            // The record of a date or time button combines the ISO value and current bounds.
             #[cfg(all(exact_native, exact_date_input))]
-            if _item.node.kind == Kind::Date as u32 && bit & (MASK_TEXT_STR | MASK_META_STR) != 0 {
+            if bit & (MASK_TEXT_STR | MASK_META_STR) != 0
+                && crate::fields::date_or_time(snapshot, id).is_some()
+            {
                 *entry |= MASK_META_STR | MASK_TEXT_STR;
             }
             #[cfg(all(exact_native, exact_select_control))]
@@ -446,7 +448,7 @@ impl Session {
             mark_rows!(images, MASK_META_STR | MASK_TEXT_STYLE);
             #[cfg(all(exact_native, exact_date_input))]
             for row in &rev.form_controls {
-                if crate::fields::is_date(snapshot, row.node) {
+                if crate::fields::date_or_time(snapshot, row.node).is_some() {
                     add_mask(row.node, MASK_META_STR);
                 }
             }
@@ -1312,8 +1314,20 @@ impl Session {
         );
         #[cfg(all(exact_native, exact_gradients))]
         self.encode_gradient_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
-        #[cfg(all(exact_native, exact_inline_atoms))]
-        self.encode_atom_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
+        #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+        {
+            let changes = crate::schemed_rows::Changes {
+                whole,
+                rev: _rev,
+                nodes: node_entries,
+                dark: self.dark,
+                ignore_colour_scope,
+            };
+            #[cfg(exact_inline_atoms)]
+            self.encode_atom_tail(&mut buf, &changes);
+            #[cfg(exact_field_decorations)]
+            self.encode_decoration_tail(&mut buf, &changes);
+        }
         #[cfg(all(exact_native, exact_backdrop_blur))]
         self.encode_backdrop_tail(&mut buf, whole);
         #[cfg(all(exact_native, exact_dialogs))]

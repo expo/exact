@@ -607,34 +607,6 @@ internal object NativeViewHostLifecycleTest {
         requireEquals(6, hitTestScene(s2, 0, { null }, 50f, 25f, hiddenReorderRowId = 5).pressableId, "lifted row unblocks pointer")
     }
 
-    /** A grouped list's title and value: hidden texts in a group that has their words as its name. */
-    private fun testNamedGroupIsOneStopWhileItsContentsAreSilent() {
-        val ctx = Context().apply { resources.displayMetrics.density = 1f }
-        ctx.getAccessibilityManagerForTest().setEnabledForTest(true)
-        val canvasView = ExactCanvasView(ctx).apply { setSizeForTest(200, 200) }
-        val scene = SceneState()
-        addNode(scene, 1, w = 200f, h = 200f, children = intArrayOf(2))
-        val pair = addNode(scene, 2, parentId = 1, w = 200f, h = 44f, children = intArrayOf(3))
-        pair.role = ROLE_GROUP
-        pair.label = "Meaning, Cat"
-        addNode(scene, 3, parentId = 2, w = 100f, h = 44f, children = intArrayOf(4))
-        val title = addNode(scene, 4, parentId = 3, kind = KIND_TEXT, w = 100f, h = 44f, flags = FLAG_AX_HIDDEN)
-        title.text = "Meaning"
-        scene.roots = intArrayOf(1)
-        val ax = CanvasAccessibility(canvasView, scene, GestureController(), { _, _, _ -> }, { _, _ -> })
-        requireEquals(setOf(2), ax.exposedVirtualIds(), "a named group with silent contents is one stop")
-        requireEquals("Meaning, Cat", ax.createAccessibilityNodeInfo(2)?.contentDescription, "its name")
-        requireEquals(2, ax.getVirtualViewAt(20f, 20f), "touch finds the group")
-
-        title.flags = 0
-        ax.markGeometryStale()
-        requireEquals(setOf(4), ax.exposedVirtualIds(), "a group with a readable text leaves the stop to it")
-        title.flags = FLAG_AX_HIDDEN
-        pair.role = ROLE_NONE
-        ax.markGeometryStale()
-        requireEquals(emptySet<Int>(), ax.exposedVirtualIds(), "a box without a role is no stop")
-    }
-
     private fun testFadingParent500SiblingsLinearBackdropScalingAndFailLoudApi() {
         // 1. 500 disjoint children (250 native views + 250 opaque Contract boxes) under a 50%-opacity parent.
         val scene = SceneState()

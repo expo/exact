@@ -34,10 +34,10 @@ pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink
         let Some(guard) = &row.guard else {
             continue;
         };
-        if let Some(span) = calls::split_read(file, &types.shapes, &guard.condition) {
+        if let Some((name, span)) = calls::split_read(file, &types.shapes, &guard.condition) {
             sink.push(TypeError::new(
                 "type-route-guard-scope",
-                "Route guards run before `splitCollapsed` is available. Read it in the view or in a `derive` that no route guard uses.".into(),
+                format!("Route guards run before `{name}` is available. Read it in the view or in a `derive` that no route guard uses."),
                 span,
             ));
             continue;

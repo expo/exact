@@ -233,7 +233,7 @@ impl Lowerer<'_> {
         font: &[FontUse],
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
-            "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            "decorations" => return self.bind_decorations(a, scope, locals, bindings),
             "markup"
                 if tag == "textarea"
                     && siblings.iter().any(|a| a.name == "atoms")
@@ -334,7 +334,15 @@ impl Lowerer<'_> {
             }
             _ => {}
         }
-        let Some(mut target) = tags::attr_valued(&a.name, &a.value) else {
+        let heading = tag == "optgroup" && a.name == "label";
+        let known = if heading {
+            Some(tags::AttrTarget::Prop(
+                exact_kernel_style::PropId::AccessibilityLabel,
+            ))
+        } else {
+            tags::attr_valued(&a.name, &a.value)
+        };
+        let Some(mut target) = known else {
             return Err(lint::unknown_attr(tag, a));
         };
         // A reset that writes no row (`tags::attr_valued`).
@@ -692,6 +700,20 @@ impl Lowerer<'_> {
                         sites.default_focus.get_or_insert(a.span);
                     }
                 }
+                if prop == PropId::AccessibilitySpeakAs {
+                    let text = tags::tag(tag)
+                        .is_some_and(|t| t.node_type == exact_kernel_style::NodeType::Text);
+                    if !text {
+                        return err(
+                            "lower-attr-tag",
+                            format!("`speak-as` says how the words of a `text` are read. Write it on the `text`, not on `{tag}`."),
+                            a.span,
+                        );
+                    }
+                    if let Some(sites) = &mut self.sites {
+                        sites.speak_as.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::Lang {
                     if let Some(sites) = &mut self.sites {
                         sites.text_language.get_or_insert(a.span);
@@ -838,6 +860,10 @@ impl Lowerer<'_> {
             tags::AttrTarget::DataTransfer => self.bind_transfer(a, scope, locals, bindings)?,
             // `check_required_row` has read it, before the row's other attributes.
             tags::AttrTarget::RequiredLayout => {}
+            // `bar_words` has taken it from a header button.
+            tags::AttrTarget::FallbackTitle => {
+                return err("lower-attr-tag", crate::bar_words::NEEDS_ROLE, a.span)
+            }
             tags::AttrTarget::MediaMetadata => self.media_metadata(a, scope, locals, bindings)?,
         }
         Ok(())

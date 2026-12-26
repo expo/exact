@@ -58,6 +58,7 @@ fn run() -> Result<()> {
                     );
                     println!("world_package={}", gen.spec.package);
                     println!("world_stem={}", gen.spec.stem);
+                    println!("world_multi_touch={}", u8::from(gen.spec.multi_touch));
                     println!("manifest={}", gen.manifest.display());
                 }
                 None => {

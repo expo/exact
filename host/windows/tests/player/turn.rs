@@ -35,6 +35,75 @@ fn seeded_opening_a_video_reconciles_the_latest_level_only_for_that_load() {
 }
 
 #[test]
+fn seeded_a_paused_frame_is_copied_once_for_each_seek_and_size_of_its_box() {
+    let picture = || display::Picture {
+        width: 1,
+        height: 1,
+        pixels: vec![0xffffffff],
+    };
+    let mut track = AudioTrack {
+        node: 3,
+        generation: 1,
+        source: "clip".into(),
+        paused: false,
+    };
+    let mut state = State::default();
+    state.video = true;
+    state.room = (1280, 720);
+    state.update(Some(&track));
+    let load = state.load;
+    assert!(!state.arrived(load), "the callback copies a playing frame");
+    assert!(state.wants_frame(load));
+    let playing = state.frame(load, picture());
+    assert!(playing);
+    track.paused = true;
+    state.update(Some(&track));
+    // The small copy that was under way when the person paused does not replace the sharp one.
+    state.take_frame("clip");
+    assert!(!state.frame(load, picture()));
+    assert_eq!(state.begin_still(load), Some((1280, 720)));
+    assert!(state.still(load, state.epoch(), picture()));
+    assert!(state.take_frame("clip").is_some());
+    assert_eq!(state.begin_still(load), None);
+
+    // The frame of a seek comes before the seek is complete.
+    state.sample(load, Sample::Duration(600_000_000));
+    state.seek(&track, 30.);
+    let before = state.epoch();
+    assert!(state.begin_seek(load).is_some());
+    assert!(!state.arrived(load));
+    assert_eq!(state.begin_still(load), None);
+    assert!(!state.still(load, before, picture()));
+    assert!(state.landed(load, 300_000_000));
+    assert!(!state.still(load, before, picture()));
+    assert!(state.wants_still(load));
+    assert_eq!(state.begin_still(load), Some((1280, 720)));
+    // A frame that comes during the copy asks for another one.
+    assert!(state.arrived(load));
+    assert!(state.still(load, state.epoch(), picture()));
+    assert!(state.wants_still(load));
+    assert!(state.begin_still(load).is_some());
+
+    state.room = (1920, 1080);
+    assert!(state.begin_still(load).is_some());
+    state.minimized = true;
+    assert!(!state.still(load, state.epoch(), picture()));
+    assert!(!state.wants_still(load));
+    state.minimized = false;
+    assert_eq!(state.begin_still(load), Some((1920, 1080)));
+    state.room = (0, 0);
+    assert!(!state.wants_still(load));
+
+    state.room = (640, 360);
+    track.generation += 1;
+    state.update(Some(&track));
+    assert!(!state.wants_still(state.load), "no frame of this load yet");
+    assert!(!state.arrived(load));
+    assert!(state.arrived(state.load));
+    assert!(!state.still(load, state.epoch(), picture()));
+}
+
+#[test]
 fn seeded_speed_refusal_only_reaches_the_current_request_and_does_not_seek() {
     let mut state = State::default();
     let mut track = AudioTrack {
@@ -295,7 +364,6 @@ fn seeded_seeks_rebase_the_clock_only_after_landing_on_the_current_load() {
     assert!(state.landed(load, 30 * second));
     assert_ne!(state.epoch(), before);
     assert!(!state.landed(load, 50 * second));
-    assert!(state.wants_frame(load));
     assert_eq!(state.begin_seek(load), Some(30 * second));
     state.minimized = true;
     assert!(state.landed(load, 30 * second));

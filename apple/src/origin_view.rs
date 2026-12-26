@@ -59,8 +59,7 @@ entry!(exact_origin_view_resize | exact_account_view_resize(s, width: f32, heigh
 });
 
 entry!(exact_origin_view_take | exact_account_view_take(s) -> *mut c_void {
-    s.call(Engine::take_revision)
-        .flatten()
+    s.take_revision()
         .map_or(ptr::null_mut(), |revision| Box::into_raw(Box::new(revision)).cast())
 });
 

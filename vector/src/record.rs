@@ -223,7 +223,7 @@ impl Dynamic {
     }
 
     /// The shape that a bound outline or stroke metric changes.
-    fn shape(self) -> Option<u16> {
+    pub fn shape(self) -> Option<u16> {
         match self {
             Self::Fill | Self::Stroke | Self::Color => None,
             Self::Path(n)
@@ -693,12 +693,20 @@ pub fn check_dash_budget(g: &Geometry, dashes: &[f32]) -> Result<(), &'static st
 
 /// Validates a binary vector record against runtime security ceilings without panicking.
 pub fn validate_runtime_wire(bytes: &[u8]) -> Result<(), &'static str> {
-    parse_runtime::<false>(bytes).map(|_| ())
+    parse_runtime::<false, false>(bytes).map(|_| ())
 }
 
 /// Decodes and validates a binary vector record against runtime security ceilings without panicking.
 pub fn decode_runtime(bytes: &[u8]) -> Result<Record, &'static str> {
-    parse_runtime::<true>(bytes).map(|r| r.expect("record built"))
+    parse_runtime::<true, false>(bytes).map(|r| r.expect("record built").0)
+}
+
+/// A record with the `pathLength` of its shapes that follow state.
+type Baked = (Record, Vec<(u16, f32)>);
+
+/// Reads a record of an app's own catalogue, which can bind its shapes, under the same ceilings.
+pub(crate) fn decode_drawing(bytes: &[u8]) -> Result<Baked, &'static str> {
+    parse_runtime::<true, true>(bytes).map(|r| r.expect("record built"))
 }
 
 #[inline]
@@ -723,7 +731,7 @@ fn read_coords<const N: usize>(bytes: &[u8], at: &mut usize) -> Result<[f32; N],
     Ok(out)
 }
 
-fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'static str> {
+fn parse_runtime<const BUILD: bool, const SHAPES: bool>(bytes: &[u8]) -> Result<Option<Baked>, &'static str> {
     if bytes.len() > RUNTIME_MAX_WIRE_BYTES {
         return Err("vector wire exceeds 64 KiB budget");
     }
@@ -736,7 +744,7 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
         v.is_finite().then_some(v).ok_or("non-finite float")
     };
     let flags = u8r(&mut at)?;
-    let align = match (flags, u8r(&mut at)?) {
+    let align = match (if SHAPES { flags & !128 } else { flags }, u8r(&mut at)?) {
         (0..=7, 0) => Align::None,
         (0..=7, b @ 1..=9) => Align::Fit((b - 1) % 3, (b - 1) / 3),
         _ => return Err("unknown flags or alignment"),
@@ -765,6 +773,7 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
     // Each parent needs only its depth and one high bit to mark a shape.
     let mut meta = [0u8; RUNTIME_MAX_NODES];
     let mut nodes: Vec<Node> = Vec::with_capacity(usize::from(BUILD) * count.min((bytes.len() - at) / 4));
+    let mut moving = std::collections::BTreeSet::new();
     let mut total_segs = 0usize;
     for i in 0..count {
         let parent_raw = u16r(&mut at)?;
@@ -805,7 +814,7 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
                 if !(1.0..=RUNTIME_MAX_MITER_LIMIT).contains(&s.miter) {
                     return Err("miter limit out of [1, 10]");
                 }
-                if bits & 128 != 0 {
+                if bits & 128 != 0 && !SHAPES {
                     return Err("moving dashes need a baked record");
                 }
                 if bits & 16 != 0 {
@@ -867,7 +876,14 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
                 }
                 _ => return Err("unknown node kind"),
             };
-            check_dash_budget_parts(path_len, dash_count, dash_period, neg_dash)?;
+            if bits & 128 == 0 {
+                check_dash_budget_parts(path_len, dash_count, dash_period, neg_dash)?;
+            } else if neg_dash {
+                return Err("stroke-dasharray entry must be finite and non-negative");
+            } else {
+                // They are counted with the values of the shape.
+                moving.insert(i as u16);
+            }
             s.geometry = geometry;
             BUILD.then_some(s)
         } else {
@@ -884,14 +900,48 @@ fn parse_runtime<const BUILD: bool>(bytes: &[u8]) -> Result<Option<Record>, &'st
     for _ in 0..row_count {
         let site = u32r(&mut at)?;
         const ROWS: [Dynamic; 3] = [Dynamic::Fill, Dynamic::Stroke, Dynamic::Color];
-        let what = ROWS.get(usize::from(u8r(&mut at)?)).copied().ok_or("invalid runtime vector row")?;
+        const SHAPE_ROWS: [fn(u16) -> Dynamic; 6] = [
+            Dynamic::Path,
+            Dynamic::Radius,
+            Dynamic::StrokeWidth,
+            Dynamic::StrokeOpacity,
+            Dynamic::DashOffset,
+            Dynamic::Dashes,
+        ];
+        let tag = usize::from(u8r(&mut at)?);
+        let what = match (ROWS.get(tag), SHAPE_ROWS.get(tag.wrapping_sub(3))) {
+            (Some(what), _) => *what,
+            (None, Some(what)) if SHAPES => {
+                let n = u16r(&mut at)?;
+                if usize::from(n) >= count || meta[usize::from(n)] & 0x80 == 0 {
+                    return Err("a row for no shape");
+                }
+                what(n)
+            }
+            _ => return Err("invalid runtime vector row"),
+        };
         if BUILD {
             rows.push(Row { site, what });
         }
     }
-    (at == bytes.len())
-        .then(|| BUILD.then_some(Record { view_box, align, slice: flags & 2 != 0, label, nodes, rows }))
-        .ok_or("trailing bytes")
+    let mut path_lengths = Vec::new();
+    if flags & 128 != 0 {
+        for _ in 0..u16r(&mut at)? {
+            let (n, units) = (u16r(&mut at)?, f32r(&mut at)?);
+            if !rows.iter().any(|row: &Row| row.what.shape() == Some(n)) || units <= 0.0 {
+                return Err("a path length for no bound shape");
+            }
+            path_lengths.push((n, units));
+        }
+    }
+    if at != bytes.len() {
+        return Err("trailing bytes");
+    }
+    let record = Record { view_box, align, slice: flags & 2 != 0, label, nodes, rows };
+    if SHAPES && moving != record.live_dashes() {
+        return Err("moving dashes need a row of their shape");
+    }
+    Ok(BUILD.then_some((record, path_lengths)))
 }
 
 /// `o` starts with the flags of the record.

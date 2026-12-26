@@ -53,6 +53,7 @@ pub(crate) fn prop_syntax(name: &str, prop: PropId) -> PropSyntax {
         PropId::Wakelock => PropSyntax::Words(&["screen", "none"], "`wakelock` takes \"screen\" (the display stays awake while this element is displayed) or \"none\" (the default)"),
         PropId::Orientationlock => PropSyntax::Words(&["portrait", "landscape", "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary", "natural", "any", "current", "none"], "`orientationlock` takes a Screen Orientation API lock type (\"portrait\", \"landscape\", \"portrait-primary\", \"portrait-secondary\", \"landscape-primary\", \"landscape-secondary\", \"natural\", \"any\"), \"current\" (the orientation the window has when the lock begins) or \"none\" (the default)"),
         PropId::AccessibilityLive => PropSyntax::Words(&["off", "polite", "assertive"], "`aria-live` takes \"off\", \"polite\" or \"assertive\""),
+        PropId::AccessibilitySpeakAs => PropSyntax::Words(&["normal", "spell-out", "literal-punctuation"], "`speak-as` takes \"normal\", \"spell-out\" or \"literal-punctuation\""),
         PropId::Atoms => PropSyntax::Atoms,
         PropId::Markup => PropSyntax::Words(&["markdown", "none"], "`markup` is \"markdown\" or \"none\""),
         PropId::GlassGroup => PropSyntax::GlassGroup,
