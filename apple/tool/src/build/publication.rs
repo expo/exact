@@ -514,6 +514,12 @@ pub(super) fn extension_info(
     })
 }
 
+pub(super) fn write_pretty(path: impl AsRef<Path>, value: &impl Serialize) -> Result<()> {
+    let json = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    fs::write(path, json).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub(super) fn prepare_extension(bundle: &Path, info: &serde_json::Value) -> Result<()> {
     fs::create_dir_all(bundle)?;
     let plist = bundle.join("Info.plist");
