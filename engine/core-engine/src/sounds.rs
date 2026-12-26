@@ -414,6 +414,9 @@ component App:
             [(3, Some(true)), (4, Some(true))]
         );
         assert_eq!(run(&["back"]), [(4, None)]);
+        // A modal can push a page of its own, and stays where it is.
+        assert_eq!(run(&["more", "song"]), []);
+        assert_eq!(run(&["back", "back"]), []);
         assert_eq!(run(&["back"]), [(3, None)]);
     }
 

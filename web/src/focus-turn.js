@@ -10,7 +10,8 @@ turn=(...args)=>{
   let result;
   try{result=commitBrowserTurn(...args);}
   finally{browserCommands=previous;}
-  if(result==='Accepted'){
+  if(result==='Accepted'){/*loop{*/
+    soundCommand.leave();/*}else{*//*}loop*/
     /*commit-blur{*/if(previous&&routeBlur.field)previous.push(...commands/*covered{*/.map(([apply,target,key,from=visit])=>[apply,target,key,from])/*}else{*//*}covered*/);else /*}else{*//*}commit-blur*/for(const [apply,target,key/*covered{*/,from=visit/*}else{*//*}covered*/] of commands)/*covered{*/{
       commandVisit=from;
       try/*}else{*//*}covered*//*kept{*/{
@@ -22,8 +23,7 @@ turn=(...args)=>{
       }
     }/*}else{*//*covered{*/{/*}else{*//*}covered*/apply(target,key);/*covered{*/}/*}else{*//*}covered*//*}kept*//*covered{*/
       finally{commandVisit=null;}
-    }/*}else{*//*}covered*//*loop{*/
-    soundCommand.leave();/*}else{*//*}loop*/
+    }/*}else{*//*}covered*/
   }
   return result;
 };

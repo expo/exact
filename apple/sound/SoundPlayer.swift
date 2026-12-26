@@ -320,8 +320,10 @@ final class SoundPlayer: @unchecked Sendable {
 
   /// Takes a unit, at best one that plays at the voice's rate already.
   private func begin(_ id: UInt64, _ buffer: AVAudioPCMBuffer) {
-    guard var voice = voices[id], let engine, engine.isRunning else {
-      voices[id] = nil
+    guard var voice = voices[id] else { return }
+    guard let engine, engine.isRunning else {
+      // A loop waits for the next output.
+      if !voice.looped { voices[id] = nil }
       return
     }
     let fits = pool.indices.filter { pool[$0].format == buffer.format }

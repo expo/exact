@@ -242,7 +242,14 @@ struct Render {
     try render(20)
     check(
       clock.starts == 1, "a burst asks once for an output that refuses, not \(clock.starts) times")
+    player.send([.play(id: 50, src: "loop.wav", at: clock.now, values: even, looped: true)])
+    try render(20)
     clock.refuses = false
+    player.send([.play(id: 51, src: "click.wav", at: clock.now, values: even)])
+    try render(200)
+    check(sounds(), "a loop starts with the next output")
+    player.send([.end(id: 50, at: clock.now)])
+    try render(5500)
 
     #if os(iOS)
       let center = NotificationCenter.default

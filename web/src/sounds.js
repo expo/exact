@@ -170,8 +170,8 @@ const soundCommand = (() => {
   }
   const clamp = (x,lo,hi) => x == null ? null : Math.max(lo,Math.min(hi,x));
   /*loop{*/
-  // The visits that a person has not left: the one in front, and beneath each modal the visit
-  // that it opened over.
+  // The visits that a person has not left: the one in front, and beneath each modal, with
+  // whatever it pushed, the visit that it opened over.
   function shown() {
     /*loop-routes{*/
     const visits = [];

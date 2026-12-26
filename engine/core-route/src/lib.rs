@@ -915,7 +915,7 @@ impl Routes {
     }
 
     /// The visits a person has not left, the one in front first: the top of the selected stack,
-    /// and beneath each modal the visit that it opened over.
+    /// and beneath each modal, with whatever it pushed, the visit that it opened over.
     pub fn shown_visits(&self, value: &Value) -> Vec<u64> {
         let (mut shown, mut open) = (Vec::new(), true);
         for entry in Self::current_stack(value).unwrap_or_default().iter().rev() {

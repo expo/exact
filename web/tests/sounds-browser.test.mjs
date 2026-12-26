@@ -86,6 +86,9 @@ component Pad:
     const played = publish(guarded('playSound("assets/pulse.wav", at=performanceNow() + 100, group="pad")'),'played');
     expect(played.wavs).toEqual(['pulse']);
     expect(played.html).not.toContain('assets/other');
+    // A page pays for loops only when its app writes `loop=`.
+    expect(played.html).not.toContain('OfflineAudioContext');
+    expect(publish(guarded('playSound("assets/pulse.wav", loop=page.platform == "web")'),'looped').html).toContain('OfflineAudioContext');
     expect(publish(guarded('playSound(page.platform == "ios" ? "assets/other.wav" : "assets/pulse.wav")'),'chosen').wavs)
       .toContain('other');
     expect(publish(guarded('playSounds([])'),'listed').wavs).toEqual(['other','pulse','unused']);
