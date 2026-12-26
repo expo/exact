@@ -518,7 +518,10 @@ struct MacSectionHeaders {
         &reading_order(selected, "ExactWindow", "sessionView")
     ]
         else "@inline(__always) func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?) -> [NSAccessibilityElementProtocol]? { sorted }\n");
-    swift_sources!(swift; selected.scroll && selected.reveal => [include_str!("../swift/Reveal.swift")]
+    swift_sources!(swift; selected.scroll && selected.reveal => [
+        include_str!("../../../apple/reveal/RevealOffset.swift"),
+        include_str!("../swift/Reveal.swift")
+    ]
         else "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
 @inline(__always) func carryMacReveal(_: NSView, by _: CGFloat, _ move: () -> Void) { move() }
 ");

@@ -1030,6 +1030,39 @@ fn a_button_that_names_its_titles_selects_their_layout() {
 }
 
 #[test]
+fn only_a_section_that_closes_selects_the_host_code_that_puts_its_editors_away() {
+    use crate::hybrid_fixture::compile_android_plan_bytes;
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (view, closes) in [
+        (
+            "details open=shown toggle=heard:\n      summary \"Note\"\n      input aria-label=\"Note\"",
+            true,
+        ),
+        // The content of this button leaves the scene.
+        (
+            "column:\n      button \"Note\" aria-expanded=shown press=flip\n      text \"Below\"\n      if shown:\n        input aria-label=\"Note\"",
+            false,
+        ),
+        // Nothing tells what opens this content.
+        (
+            "column:\n      button \"Note\" press=flip\n      column display=(shown ? \"flex\" : \"none\"):\n        input aria-label=\"Note\"",
+            false,
+        ),
+    ] {
+        let plan = compile_android_plan_bytes(&format!(
+            "component App:\n  state shown = false\n  action flip:\n    shown = !shown\n  \
+             action heard(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    {view}\n"
+        ));
+        let features = Features::for_plan(&Plan::decode(&plan).unwrap());
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("fields/Disclosure.kt"), closes, "{view}");
+        assert_eq!(has("DisclosureStub.kt"), !closes, "{view}");
+    }
+}
+
+#[test]
 fn a_document_head_selects_the_scene_that_admits_it() {
     let dir = tempfile::tempdir().unwrap();
     for (body, selected) in [(r#"text "Cart""#, false), (r#"head title="Cart""#, true)] {

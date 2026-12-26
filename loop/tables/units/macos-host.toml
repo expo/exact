@@ -27,6 +27,7 @@ gate = true
 package = "exact-macos"
 paths = [
     "host/macos",
+    "apple/reveal",
     "apple/scene/GeometryObservers.swift",
     "apple/scene/PasteHTML.swift",
     "apple/scene/PasteOrder.swift",
