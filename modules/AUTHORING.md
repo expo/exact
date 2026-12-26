@@ -1214,6 +1214,10 @@ with `androidx.core.app.CoreComponentFactory`.
 </application>
 ```
 
+A `<uses-library>` names a library that some devices have, such as
+`androidx.window.extensions` on foldables. Copy it with its `android:required`.
+Without the value `false`, only devices with that library can install the app.
+
 An exported service, receiver, activity alias or enabled provider needs an
 explicit permission. If you have not approved a component, or your copy
 differs, the error prints the element to add. Several libraries can declare
@@ -1257,10 +1261,14 @@ operation.
 Run `exact check android` or `exact build android --plan` to check selected
 module manifests and adjacent AARs and JARs. Archive inspection requires
 `python3`. Neither command runs Gradle. A full build also checks the libraries
-Gradle produces and resolves any remaining removals. Choose libraries
-without embedded assets. An AAR can hold AIDL files that only declare its
-own classes as parcelable, not interfaces. The builder leaves out a
-library’s baseline profile, which speeds up launches but changes no behavior.
+Gradle produces and resolves any remaining removals. An AAR can hold AIDL
+files that only declare its own classes as parcelable, not interfaces. The
+builder leaves out a library’s baseline profile, which speeds up launches but
+changes no behavior.
+
+The files that an AAR has under `assets/` go into the app at the same paths and
+need no approval. The build refuses two libraries with different files at one
+path, and a path that Exact uses itself, such as `assets/app.plan`.
 
 ### Approve native code in an Android library
 
@@ -1291,12 +1299,16 @@ It can load the [NDK libraries](https://developer.android.com/ndk/guides/stable_
 of Android 10 and other approved files. Two libraries can include the same
 file, such as `libc++_shared.so`, only if the bytes match.
 
-In an app with approved native code, the shrinker keeps `native` methods and
-everything marked `@Keep` from `androidx.annotation` in all Android libraries,
-as Android's default rules do. If native code finds another class or method by
-name, keep it with a consumer rule.
+The shrinker keeps `native` methods in every Android library. If native code
+finds another class or method by name, keep it with a consumer rule.
 
 ### Keep Android classes used through reflection
+
+Every Android library gets the rules of Android's default configuration. They
+keep `values()` and `valueOf` of enums, `CREATOR` of parcelables, the setters
+and getters of views, methods for `onClick` in layouts, methods marked
+`@JavascriptInterface`, and everything marked `@Keep` from
+`androidx.annotation`.
 
 Ship consumer rules in the AAR’s `proguard.txt` or under `META-INF/proguard/`
 in a JAR. For example, a library that calls `Bridge.ping` by name can keep
@@ -2186,6 +2198,12 @@ For widgets, follow [the web roster](../apps/shop/modules/item-entry/web/index.m
 [the Kotlin factory](../apps/shop/modules/item-entry/android/ItemEntry.kt),
 [the AppKit provider](../apps/shop/modules/item-entry/macos/ItemEntry.swift)
 or [the GTK provider](../apps/shop/modules/item-entry/linux/lib.rs).
+
+An event whose payload does not match its declaration never reaches the app. If
+an action does not run, look for the event's name in the browser console, in the
+log on iOS and Android, or in the terminal that runs the app on macOS and Linux.
+The message omits the payload.
+
 Explicit width and height work across hosts. On Android, a widget can
 call `events.intrinsicSize(width, height)` with positive dimensions in dp
 when its preferred size changes. The host ignores stale mount updates.
@@ -3042,15 +3060,26 @@ Embed a Mac development or Mac App Store provisioning profile that sets
 externally with the generated entitlements. A
 [Developer ID profile cannot authorize Sign in with Apple](https://developer.apple.com/help/account/reference/supported-capabilities-macos/).
 
-For these local iOS providers, use the bare grant in both `module.contract`
-and `app.json`. Put the purpose text in `apple.permissions`.
+For a protected device, use the bare grant in both `module.contract` and
+`app.json`. Put the purpose text in `apple.permissions`.
 
-| Grant | Purpose key |
-|---|---|
-| `device.photos-add` | `NSPhotoLibraryAddUsageDescription` |
-| `device.health-read` | `NSHealthShareUsageDescription` |
-| `device.health-write` | `NSHealthUpdateUsageDescription` |
-| `local-auth` | [`NSFaceIDUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsfaceidusagedescription) |
+| Grant | Purpose key | Hosts |
+|---|---|---|
+| `device.bluetooth` | [`NSBluetoothAlwaysUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsbluetoothalwaysusagedescription) | iOS, macOS |
+| `device.calendar` | `NSCalendarsFullAccessUsageDescription` | iOS, macOS |
+| `device.calendar-write-only` | `NSCalendarsWriteOnlyAccessUsageDescription` | iOS, macOS |
+| `device.local-network` | `NSLocalNetworkUsageDescription` | iOS, macOS |
+| `device.photos` | `NSPhotoLibraryUsageDescription` | iOS, macOS |
+| `device.photos-add` | `NSPhotoLibraryAddUsageDescription` | iOS |
+| `device.health-read` | `NSHealthShareUsageDescription` | iOS |
+| `device.health-write` | `NSHealthUpdateUsageDescription` | iOS |
+| `device.tracking` | `NSUserTrackingUsageDescription` | iOS |
+| `local-auth` | [`NSFaceIDUsageDescription`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsfaceidusagedescription) | iOS |
+
+The builder writes the text to `Info.plist`. A signed Mac app also gets the
+entitlement for the device: Bluetooth, calendars, contacts, photos, camera or
+microphone. A grant does not ask the person. Your provider does, through the
+platform's own API.
 
 Use `device.photos-add` alone to save photos without requesting library
 read access. When a selected iOS provider requires either health grant,
@@ -3066,6 +3095,38 @@ The builder then writes
 [`NSSupportsLiveActivities`](https://developer.apple.com/documentation/bundleresources/information-property-list/nssupportsliveactivities)
 to `Info.plist`. This needs no purpose text. The widget extension that draws the activity
 is not part of the build: add it to the finished app and sign the app again.
+
+For a heart rate strap or another Bluetooth device, the provider calls
+[Core Bluetooth](https://developer.apple.com/documentation/corebluetooth)
+itself. To keep receiving on iOS while the screen is locked, add the second
+grant in both files:
+
+```contract
+module:
+  requires device.bluetooth
+  requires device.bluetooth-background
+  async heartRate() -> string
+```
+
+```json
+{
+  "packages": ["local/strap"],
+  "grants": ["device.bluetooth", "device.bluetooth-background"],
+  "apple": {
+    "permissions": {
+      "NSBluetoothAlwaysUsageDescription": "Reads your heart rate from the strap."
+    }
+  }
+}
+```
+
+On iOS, the second grant adds `bluetooth-central` to
+[`UIBackgroundModes`](https://developer.apple.com/documentation/bundleresources/information-property-list/uibackgroundmodes).
+Exact does not restore Bluetooth state after iOS ends the app. A Linux module
+cannot require these grants. On Android, declare
+[`android.permission.BLUETOOTH_CONNECT` and `android.permission.BLUETOOTH_SCAN`](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)
+in the module's `android/AndroidManifest.xml` and approve them in
+`android.permissions`.
 
 Changing a selected purpose requires a new native release.
 
@@ -3117,8 +3178,9 @@ the host returns a fixed code without the URL or any parameter values.
   Other address differences give `CallbackMismatch`.
 
 On Android, `context.present(intent)` returns an `ExactActivityResult`
-with a result code and optional data. Use `context.onStop` to release
-observers. For a widget with a separate drawing surface, declare
+with a result code and optional data. If the screen with the pressed button
+goes away, the call ends and its activity finishes. Use `context.onStop` to
+release observers. For a widget with a separate drawing surface, declare
 `separateSurface = true` on the factory. See the
 [scanner trial](../android/hybrid/tests/fixtures/scanner/DEVICE.md)
 for the tested placements and the retry behavior.

@@ -739,6 +739,50 @@ fn seeded_url_keeps_the_authority_when_components_change() {
     });
 }
 
+#[test]
+fn url_relative_to_an_xn_base_in_its_own_scheme_keeps_the_ascii_host() {
+    let module = compile_module(
+        "relative.js",
+        r#"
+        export function check() {
+            const base = "http://xn--abc.com/a/b";
+            const out = [];
+            for (const text of ["http:/c", "http:c", "HTTP:c", "/c", "c?d", "http://xn__abc.com/x", "https:/c"]) {
+                const u = new URL(text, base);
+                out.push(u.href, u.host, u.origin);
+            }
+            out.push(new URL("http:c", "http://xn--abc.com:8080/a/b").host);
+            for (const text of ["http:xn__abc.com", "http:/\t/xn__abc.com/x", "/\t/xn__abc.com/x", "http:\\c", "ht\ntp:c"]) {
+                out.push(new URL(text, base).href);
+            }
+            const file = "file://xn--abc.com/a/b";
+            for (const text of ["file:c", "/c", "file://xn__abc.com/x"]) {
+                out.push(new URL(text, file).href);
+            }
+            return out.join("|");
+        }
+        "#,
+    )
+    .unwrap();
+    each_native_realm(&module, |call| {
+        assert_eq!(
+            call("check").unwrap(),
+            Value::str(concat!(
+                "http://xn--abc.com/c|xn--abc.com|http://xn--abc.com|",
+                "http://xn--abc.com/a/c|xn--abc.com|http://xn--abc.com|",
+                "http://xn--abc.com/a/c|xn--abc.com|http://xn--abc.com|",
+                "http://xn--abc.com/c|xn--abc.com|http://xn--abc.com|",
+                "http://xn--abc.com/a/c?d|xn--abc.com|http://xn--abc.com|",
+                "http://xn__abc.com/x|xn__abc.com|http://xn__abc.com|",
+                "https://c/|c|https://c|xn--abc.com:8080|",
+                "http://xn--abc.com/a/xn__abc.com|http://xn__abc.com/x|http://xn__abc.com/x|",
+                "http://xn--abc.com/c|http://xn--abc.com/a/c|",
+                "file://xn--abc.com/a/c|file://xn--abc.com/c|file://xn__abc.com/x"
+            ))
+        );
+    });
+}
+
 fn fixed_links(body: &str, grants: StatelessGrants) -> String {
     use exact_plan::code_links::NO_STATELESS_PROFILE;
 

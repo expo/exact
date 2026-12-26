@@ -872,10 +872,11 @@ fn menu_nodes(mounts: &Mounts<'_>, inactive_site: fn(&Plan, NodesId) -> bool) ->
         }
     }
     use exact_schema::bars::fact::{self, BarAttrs};
-    let leaf = crate::classify::leaf_test(plan);
+    let leaf = exact_core_plan::leaf_test(plan);
+    let hidden = mounts.hidden_content(&leaf);
     let read = |n| {
         let node = plan.node(n);
-        return_if!(mounts.hidden_content(n, &leaf) => fact::HIDDEN);
+        return_if!(hidden(n) => fact::HIDDEN);
         fact::from_attrs(BarAttrs {
             node_type: NodeType::from_wire(node.node_type),
             role: word(n, AccessibilityRole).as_deref(),

@@ -115,7 +115,7 @@ fn the_app_compiles_deterministically_and_bakes_its_first_frame() {
     assert_eq!(a.encode(), b.encode(), "compiling twice is byte-identical");
     assert_eq!(a.slots.len(), 22);
     assert_eq!(a.resources.len(), 11);
-    assert_eq!(a.actions.len(), 26);
+    assert_eq!(a.actions.len(), 29);
     assert_eq!(a.timers.len(), 3);
     assert!(
         a.resources.iter().all(|r| r.initial.len == 0),

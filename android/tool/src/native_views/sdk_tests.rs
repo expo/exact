@@ -60,15 +60,19 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::Command;
 
+pub(super) mod python;
+
 pub(super) fn run(dir: &Path, name: &str, args: &[&str]) -> Vec<u8> {
-    let out = Command::new(name)
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    finish(Command::new(name).args(args).current_dir(dir))
+}
+
+/// The output of a command that has to succeed.
+pub(super) fn finish(command: &mut Command) -> Vec<u8> {
+    let out = python::output(command).unwrap();
     assert!(
         out.status.success(),
-        "{name}: {}",
+        "{:?}: {}",
+        command.get_program(),
         String::from_utf8_lossy(&out.stderr)
     );
     out.stdout
@@ -852,6 +856,14 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.INSTALL"
 "#;
     assert!(component_tree("      E: permission (line=2)\n").0.is_some());
+    let device_library = |name: &str| {
+        let name =
+            format!("http://schemas.android.com/apk/res/android:name(0x01010003)=\"{name}\"");
+        format!("      E: application (line=2)\n          E: uses-library (line=3)\n            A: {name}\n")
+    };
+    assert!(component_tree(&device_library("sdk.scanner")).0.is_some());
+    let host = component_tree(&device_library("androidx.window.extensions"));
+    assert!(host.0.is_none());
     let (digest, host) = component_tree(tree);
     assert!(
         host.contains("example.store")

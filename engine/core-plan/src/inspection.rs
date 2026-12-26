@@ -185,6 +185,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     ("setSelectionRange", 4) if commands && uikit => {
                         record("command.setSelectionRange.direction", count)
                     }
+                    _ if name.starts_with(exact_plan::REVEAL_THEN) => {
+                        record("command.scrollIntoView.then", count)
+                    }
                     _ => record(&format!("command.{name}"), count),
                 }
             }
@@ -609,7 +612,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && !(matches!(rule, Lower::Metadata)
                             && b.kind == BindingKind::Style
                             && (b.id == exact_schema::StyleId::RotateAxis as u16
-                                || b.id == StyleId::Cursor as u16
+                                || b.is_style(StyleId::Cursor)
+                                || b.is_style(StyleId::FontSmoothing)
                                 || theme::contextual(links)
                                 || (SELECT & COMPONENTS != 0 && !p.component_defs.is_empty())))
                         && !(matches!(rule, Lower::ControlType) && theme::contextual(links))
@@ -760,6 +764,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     };
     let mut opt_outs = StyleOptOuts::new(mounts, if uikit { UIKit } else { host });
     opt_outs.preview = preview;
+    let leaf = |id: NodesId| is_leaf(id.0 as usize);
+    let hidden_content = opt_outs.mounts.hidden_content(&leaf);
     let filters = filters.filter(|_| (styled || controls()) && host == UIKit);
     let has_semantic_tag = words && has_prop(PropId::SemanticTag);
     let has_refreshing = has_prop(PropId::Refreshing);
@@ -1143,7 +1149,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let refused = match b.style_id() {
                 Some(StyleId::FieldSizing | StyleId::Resize) => !sites::editor_sizing(p, &n, &b),
                 #[cfg(exact_text_fit)]
-                Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b),
+                Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b, leaf),
                 _ => false,
             };
             if refused && rule.is_some() {
@@ -1243,7 +1249,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 && opt_out(&b) == Some(false)
                 && !(uikit
                     && links.native.is_some_and(|n| n.selection_groups)
-                    && selectable_group(p, node_id, &b))
+                    && selectable_group(p, node_id, &b, leaf))
                 && !((apple || host == AdmissionHost::AndroidCanvas)
                     && links.native.is_some_and(|n| n.selectable_paragraphs)
                     && selection_binding(p, &b)
@@ -1301,9 +1307,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             if SELECT & links.property_mask & HIDDEN_TEXT != 0
                 && visibility::declaration(&b)
-                && !opt_outs
-                    .mounts
-                    .hidden_content(node_id, &|id| is_leaf(id.0 as usize))
+                && !hidden_content(node_id)
             {
                 mark(
                     location,

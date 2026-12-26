@@ -704,9 +704,12 @@ impl NativeTables {
             #[cfg(feature = "kept-window")]
             "command.hideWindow" => self.kept_window,
             #[cfg(feature = "frame-moves")]
-            "command.navigate" | "command.traverseHistory" | "command.stopLoading" => {
-                self.frame_moves
-            }
+            "command.navigate"
+            | "command.traverseHistory"
+            | "command.stopLoading"
+            | "handlers.event.currententrychange"
+            | "handlers.event.navigatesuccess"
+            | "handlers.event.navigateerror" => self.frame_moves,
             _ => false,
         }
     }
@@ -799,7 +802,7 @@ impl NativeTables {
         self
     }
 
-    /// A portable presenter that moves the page of an `iframe`.
+    /// A portable presenter that moves the page of an `iframe` and hears what it does.
     #[cfg(feature = "frame-moves")]
     pub const fn with_frame_moves(mut self) -> Self {
         self.frame_moves = true;
@@ -1191,7 +1194,7 @@ pub(crate) fn picture_event(event: EventKind) -> bool {
 }
 
 /// Whether the app floats a video itself or hears of it.
-#[cfg(not(exact_core_product))]
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
 pub fn drives_picture(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| picture_event(h.event))
         || crate::any_command(plan, |name, _| {

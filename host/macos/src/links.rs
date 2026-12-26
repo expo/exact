@@ -172,7 +172,11 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         ]);
         swift_sources!(swift; selected.field_atoms => [
             include_str!("../../../apple/fonts/FieldAtoms.swift"),
-            include_str!("../swift/AtomTextArea.swift")
+            include_str!("../swift/AtomTextArea.swift"),
+            optional(selected.archive_plan.atom_press, concat!(
+                include_str!("../../../apple/fonts/FieldPress.swift"),
+                include_str!("../swift/AtomFieldPress.swift")
+            ))
         ]);
         swift_sources!(swift; selected.block_handles => [include_str!("../swift/BlockHandle.swift")]);
     } else {
@@ -467,12 +471,17 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
                 selected.archive_plan.geometry_observers && !selected.worker_engine,
                 ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT",
             );
+            // A reveal keeps its answer until the engine takes it.
+            let taken = optional(
+                selected.archive_plan.reveal_results,
+                " && (queued || kind != SceneNativeEvent.revealend.rawValue)",
+            );
             swift.push_str(&format!(
                 r#"func postAppNativeEventWithRequest(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32, _ request: UInt64, _ value: String, _ snapshot: Snapshot, requireRun: Bool = false) -> Bool {{
   postShownInput(session, target, snapshot, requireRun: requireRun{key}{accept}) {{ t, authority, queued in
     Array(value.utf8).withUnsafeBufferPointer {{
       exact_session_native(session, &t, authority, kind, request, $0.baseAddress, $0.count, &queued)
-    }}
+    }}{taken}
   }}
 }}
 "#
@@ -798,11 +807,13 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   var linePadding: CGFloat?
 
   override func drawInterior(withFrame rect: NSRect, in view: NSView) {
+    smoothMacCell(view)
     super.drawInterior(withFrame: stillFrame(rect, in: view), in: view)
   }
 
   override func endEditing(_ textObj: NSText) {
     restoreLinePadding(of: textObj)
+    smoothMacEditor(nil, textObj)
     super.endEditing(textObj)
     finishAlignment()
   }
@@ -861,6 +872,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
     let editor = super.setUpFieldEditorAttributes(textObj)
     removeLinePadding(of: editor)
+    smoothMacEditor(controlView, editor)
     return editor
   }
 "#;
@@ -886,6 +898,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
       MacWritingSettings(field.fieldHints).apply(to: view)
     }
     removeLinePadding(of: editor)
+    smoothMacEditor(controlView, editor)
     return editor
   }
 "#, ACCESSIBILITY, GEOMETRY,
@@ -1049,6 +1062,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     field.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
     (field as? SceneTextField)?.fieldHints = hints
 "#,
+        optional(selected.archive_plan.font_smoothing, "    smoothMacEditor(field, field.currentEditor())\n"),
         recipient("    (field as? SceneRecipientField)?.configure(snapshot, hints: hints)\n"),
         "    if hasValue, macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }\n",
         optional(selected.spaced_field, "    field.applyMacSpacing(CGFloat(ts?.spacing ?? 0))\n"),
@@ -1075,7 +1089,9 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
     if area.alignment != alignment { area.alignment = alignment }
     areaScroll.writingSettings = MacWritingSettings(hints)
     area.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark)
+    smoothMacEditor(area, area)
 "#,
+        optional(selected.archive_plan.font_smoothing, "    area.placeholderField?.needsDisplay = true\n"),
         optional(selected.growing_textarea, "    area.applyGrowingEditor(ts, grows: growing)\n"),
         r#"  }
   if disabled && view.alphaValue == 1 { view.alphaValue = 0.45 }
@@ -1107,6 +1123,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   guard let glyphView = view as? MacGlyphTextView else { return false }
   let ink = snapshot.textInk(id)
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
+  nameMacText(glyphView, snapshot, id)
   glyphView.pointerEventsNone = pointerNone
   glyphView.apply(
     wire: snapshot.sideText(id, .glyphlines),

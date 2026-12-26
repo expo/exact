@@ -60,6 +60,11 @@ fn a_literal_channel_is_one_that_the_app_declares() {
         // The error points at the id.
         assert_eq!((error.span.line, error.span.col), (6, 48), "{error:?}");
     }
+    for call in [", groupSummary=true", r#", groupSummary=kind == "alarms""#] {
+        let error = compile(channels, call).unwrap_err();
+        assert!(error.message.contains("Pass `group`"), "{error:?}");
+        compile(channels, &format!(r#"{call}, group="trip""#)).unwrap();
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

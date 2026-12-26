@@ -13,6 +13,7 @@ use exact_engine_origin::ClockEntries;
 use exact_plan::bytecode::instructions_of;
 use exact_plan::collection::{Admission, CollectionPlan};
 use exact_plan::{BindingKind, BindingsRow, Code, EventKind, NodesId, NodesRow, Plan};
+use exact_scene::Role;
 use exact_schema::{ControlKind, NodeType, PropId, StyleId, StyleMask};
 include!("../../link_table.rs");
 
@@ -342,6 +343,7 @@ pub(crate) fn uikit_native_hints(plan: &Plan, list_placement: bool) -> bool {
             exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
         })
         || exact_core_plan::field_decorations(plan)
+        || !plan.reveal_actions().is_empty()
 }
 
 // MenuCommand is in the native catalogue. A shortcut alone has a standalone row.
@@ -349,9 +351,12 @@ pub fn menu_commands(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         b.is_prop(PropId::MenuPlacement)
             && literal_string(plan, b.expr).is_none_or(|value| {
-                value
-                    .split_whitespace()
-                    .any(|word| !matches!(word, "none" | "dock" | "status" | "selection"))
+                value.split_whitespace().any(|word| {
+                    !matches!(
+                        word,
+                        "none" | "dock" | "status" | "selection" | "search" | "separator"
+                    )
+                })
             })
     })
 }
@@ -432,7 +437,7 @@ pub fn appearance(plan: &Plan) -> bool {
                     StyleId::OutlineStyle | StyleId::PositionArea | StyleId::ScrollBehavior
                 ))
                 || field.starts_with("border_")
-                || ["overflow_x", "overflow_y"].contains(&field)
+                || ["order", "overflow_x", "overflow_y"].contains(&field)
         })
 }
 
@@ -570,6 +575,10 @@ pub(crate) fn marked_input(plan: &Plan) -> bool {
 
 pub(crate) fn field_selection(plan: &Plan) -> bool {
     field_handles(plan, EventKind::Selectionchange)
+}
+
+pub(crate) fn smart_typing(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::SmartQuotes, PropId::SmartDashes])
 }
 
 pub(crate) fn next_on_pad(plan: &Plan) -> bool {
@@ -710,13 +719,14 @@ pub(crate) fn style_refusals_for_product(
             parents.extend(mounts.ancestors(&node).into_iter().map(|id| id.0));
         }
     }
-    let leaf = classify::leaf_test(plan);
+    let leaf = exact_core_plan::leaf_test(plan);
+    let hidden = mounts.hidden_content(&leaf);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
             let site = NodesId(i as u32);
-            let mut style = classify::uikit_node_style(site, &opt_outs, &leaf, &anchored);
+            let mut style = classify::uikit_node_style(site, &opt_outs, &leaf, &hidden, &anchored);
             let reorder_handle = has_prop(plan, &n, PropId::ReorderFor);
             let (parents, promoted) = (&parents, &promoted);
             let promoted_here = std::cell::LazyCell::new(move || {
@@ -889,23 +899,29 @@ pub fn has_role(plan: &Plan, roles: &[&str]) -> bool {
 
 fn appearance_none(plan: &Plan, node: &NodesRow) -> bool {
     node_styles(plan, node)
-        .any(|b| b.is_style(StyleId::Appearance) && literal_string(plan, b.expr) == Some("none"))
+        .filter(|b| b.is_style(StyleId::Appearance))
+        .last()
+        .is_some_and(|b| literal_string(plan, b.expr) == Some("none"))
 }
 
-pub(crate) fn radio_segments(plan: &Plan) -> bool {
-    use exact_scene::Role;
+/// Whether the plan can have a segmented control: a `group`, native `item` buttons and the
+/// `state` that chooses one. The host then decides on each group of the scene by itself.
+pub fn segments(plan: &Plan, group: Role, item: Role, state: PropId) -> bool {
     let has = |role: Role| {
         plan.nodes.iter().any(|node| {
             crate::admit::last_prop(plan, &node, PropId::AccessibilityRole)
                 .is_some_and(|b| names_role(plan, b.expr, &[role.name()]))
                 && !appearance_none(plan, &node)
-                && (role == Role::Radiogroup
+                && (role == group
                     || native_kind(plan, &node) == Some(exact_scene_images::Kind::Button))
         })
     };
-    native_property(plan, &[PropId::AccessibilityChecked])
-        && has(Role::Radiogroup)
-        && has(Role::Radio)
+    native_property(plan, &[state]) && has(group) && has(item)
+}
+
+pub(crate) fn radio_segments(plan: &Plan) -> bool {
+    let checked = PropId::AccessibilityChecked;
+    segments(plan, Role::Radiogroup, Role::Radio, checked)
 }
 
 fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
@@ -1072,6 +1088,11 @@ pub fn route_sheets(plan: &Plan) -> bool {
     plan.routes
         .iter()
         .any(|r| matches!(r.presentation, Sheet | ModalOnCompact))
+}
+
+/// An inspector attaches beside a page of a split. Without one it is only a sheet.
+pub fn attached_inspectors(plan: &Plan) -> bool {
+    !plan.route_inspectors.is_empty() && !plan.route_splits.is_empty()
 }
 
 pub fn autofocus(plan: &Plan) -> bool {
