@@ -110,7 +110,7 @@ extension ExglWire.DecodedDocument {
 extension ExglWire {
   static func draw(
     _ lines: [DecodedLine], in ctx: CGContext, origin: CGPoint, height: CGFloat,
-    font: (UInt32, UInt32) -> UnsafeRawPointer?, ink: (UInt32) -> CGColor
+    font: (UInt32, UInt32) -> UnsafeRawPointer?, ink: (UInt32, Int?) -> CGColor
   ) {
     ctx.saveGState()
     ctx.translateBy(x: 0, y: height)
@@ -121,7 +121,7 @@ extension ExglWire {
       for run in line.runs where !run.glyphs.isEmpty {
         guard let ref = font(run.faceIndex, run.sizeBits) else { continue }
         let face = Unmanaged<CTFont>.fromOpaque(ref).takeUnretainedValue()
-        ctx.setFillColor(ink(run.colorRgba))
+        ctx.setFillColor(ink(run.colorRgba, run.sourceStarts.first))
         positions.removeAll(keepingCapacity: true)
         positions.reserveCapacity(run.positions.count)
         for p in run.positions {

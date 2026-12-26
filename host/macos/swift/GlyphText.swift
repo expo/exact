@@ -227,7 +227,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     ExglWire.draw(
       decodedLines, in: ctx, origin: .zero, height: bounds.height,
       font: { macTier2FontRef(session, $0, $1) },
-      ink: { $0 == 0 ? inkCG : packedCGColor($0) })
+      ink: { color, _ in color == 0 ? inkCG : packedCGColor(color) })
   }
 
   private func glyphEdge(_ session: UnsafeMutableRawPointer) -> CGFloat {

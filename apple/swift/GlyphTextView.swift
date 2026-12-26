@@ -7,12 +7,13 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
   typealias DecodedLine = ExglWire.DecodedLine
 
   weak var host: SessionView?
-  private struct Highlight: Equatable {
+  struct Highlight: Equatable {
     let bytes: Range<Int>
     let light: UInt32
     let dark: UInt32
   }
   private var highlights: [Highlight] = []
+  private var inlineInks: [Highlight] = []
   private var wireString: String = ""
   private var inkColor: UIColor = .label
   private(set) var document = ExglWire.DecodedDocument.empty
@@ -72,6 +73,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
 
   func resetRecycledGlyphText() {
     highlights = []
+    inlineInks = []
     wireString = ""
     document = .empty
     accessibilityLabel = nil
@@ -108,12 +110,37 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
     return result
   }
 
+  private static func collectInlineInks(_ snapshot: Snapshot, _ id: UInt32) -> [Highlight] {
+    var result: [Highlight] = []
+    #if APPEARANCE
+      var offset = 0
+      var stack = Array(snapshot.children(id).reversed())
+      while let child = stack.popLast() {
+        guard snapshot.node(child)?.kind == SceneKind.text.rawValue, !snapshot.displayNone(child)
+        else { continue }
+        let nested = snapshot.children(child)
+        if !nested.isEmpty {
+          stack.append(contentsOf: nested.reversed())
+          continue
+        }
+        let start = offset
+        offset += snapshot.text(child).utf8.count
+        if offset > start, let colour: ExactSceneTextColour = snapshot.row(child, .textcolour) {
+          result.append(Highlight(bytes: start..<offset, light: colour.light, dark: colour.dark))
+        }
+      }
+    #endif
+    return result
+  }
+
   func apply(wire: String, ink: UIColor, host: SessionView, snapshot: Snapshot, id: UInt32) {
     self.host = host
     host.ensureTier2EnvironmentObserver()
     let next = Self.inlineHighlights(snapshot, id)
-    if wire == wireString && ink == inkColor && next == highlights { return }
+    let nextInks = Self.collectInlineInks(snapshot, id)
+    if wire == wireString && ink == inkColor && next == highlights && nextInks == inlineInks { return }
     highlights = next
+    inlineInks = nextInks
     inkColor = ink
     if wire != wireString {
       let old = sourceText
@@ -234,7 +261,8 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
     if let sel = selectedRange { drawSelection(document.selectionRects(for: sel), in: ctx) }
     Self.drawLines(
       decodedLines, in: ctx, session: session, originX: 0, originY: 0, canvasHeight: bounds.height,
-      ink: inkColor.resolvedColor(with: traitCollection).cgColor)
+      ink: inkColor.resolvedColor(with: traitCollection).cgColor,
+      inlineInks: inlineInks, traits: traitCollection)
   }
 
   private func drawSelection(_ rects: [CGRect], in ctx: CGContext) {
@@ -254,12 +282,18 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate {
 
   static func drawLines(
     _ lines: [DecodedLine], in ctx: CGContext, session: UnsafeMutableRawPointer,
-    originX: CGFloat, originY: CGFloat, canvasHeight: CGFloat, ink: CGColor
+    originX: CGFloat, originY: CGFloat, canvasHeight: CGFloat, ink: CGColor,
+    inlineInks: [Highlight] = [], traits: UITraitCollection = .current
   ) {
     ExglWire.draw(
       lines, in: ctx, origin: CGPoint(x: originX, y: originY), height: canvasHeight,
       font: { exact_session_font_ref(session, $0, $1) },
-      ink: { $0 == 0 ? ink : rgba($0).cgColor })
+      ink: { colorRgba, byteStart in
+        if let byteStart, let match = inlineInks.first(where: { $0.bytes.contains(byteStart) }) {
+          return packedColor(match.light, match.dark).resolvedColor(with: traits).cgColor
+        }
+        return colorRgba == 0 ? ink : rgba(colorRgba).cgColor
+      })
   }
 }
 
