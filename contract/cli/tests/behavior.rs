@@ -727,8 +727,7 @@ fn only_web_and_apple_hosts_stack_the_two_texts_of_a_native_button() {
                 .unwrap_or_default();
             assert!(errors
                 .iter()
-                .all(|e| e.message.contains("cannot stack them")
-                    || host == "macos" && e.message.contains("in the order they are written")));
+                .all(|e| e.message.contains("cannot stack them")));
             errors.len()
         });
         (exact_core_plan::button_subtitles(&plan), refusals)
@@ -741,8 +740,6 @@ fn only_web_and_apple_hosts_stack_the_two_texts_of_a_native_button() {
     ] {
         assert_eq!(check(button), stacks, "{button}");
     }
-    let reversed = "    button press=grade flex-direction=\"column-reverse\":\n      text \"Good\"\n      text next\n";
-    assert_eq!(check(reversed), (true, [0, 0, 1, 1, 1, 1]));
     for button in [
         "    button press=grade:\n      text \"Good\"\n      text next\n",
         "    button press=grade flex-direction=\"column\":\n      image \"symbol:close\"\n      text \"Good\"\n",

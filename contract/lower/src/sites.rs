@@ -172,9 +172,8 @@ pub struct Sites {
     pub return_default: Option<Span>,
     /// First header button with a system role.
     pub button_role: Option<Span>,
-    /// Native buttons outside a menu that can stack two texts, for host admission, and whether
-    /// the literal direction reverses them.
-    pub button_subtitles: std::collections::BTreeMap<Span, bool>,
+    /// Native buttons outside a menu that can stack two texts, for host admission.
+    pub button_subtitles: std::collections::BTreeSet<Span>,
     /// The `-exact-sizing-titles` of each native button that shows a symbol beside its title.
     pub titles_beside_symbol: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.

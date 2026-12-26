@@ -172,11 +172,11 @@ extension ExactMacAppDelegate {
       check("inked", title: lines(next, regular, footnote, top: blue, bottom: blue))
       check("leading", title: lines(next, regular, footnote, .left), fits: false)
       check("trailing", title: lines(next, regular, footnote, .right), fits: false)
-      check("narrow", title: lines(next, regular, footnote), fits: false)
       let symbol = control("symbol").bounds.height
       expect(symbol >= face("symbol").cell.cellSize.height && symbol > 45, "\(symbol)")
       // Both lines show where the author leaves less room than AppKit wants.
       expect(control("short").bounds.height == 30 && ink("short", 0.65, 1) > 6, "short")
+      expect(control("narrow").bounds.width == 70 && ink("narrow", 0.55, 1) > 6, "narrow")
       // The star is above the texts, and wider than any part of a letter.
       let star = NSBitmapImageRep(cgImage: face("symbol").layer!.contents as! CGImage)
       let widest = (0..<star.pixelsHigh).max { a, b in

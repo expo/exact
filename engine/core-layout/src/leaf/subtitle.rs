@@ -47,8 +47,14 @@ pub(super) fn points(body: f32) -> f32 {
 }
 
 impl CoreLayoutDriver {
-    /// The subtitle of `button`. `title` holds both texts and keeps the first.
-    pub(crate) fn split_subtitle(&self, button: &NodeMeta, title: &mut String) -> Option<Subtitle> {
+    /// The subtitle of `button`. `title` holds both texts and keeps the first, whose font
+    /// `title_font` is.
+    pub(crate) fn split_subtitle(
+        &self,
+        button: &NodeMeta,
+        title: &mut String,
+        title_font: &mut Option<FontSize>,
+    ) -> Option<Subtitle> {
         if button.style.flex_direction != FlexDirection::Column {
             return None;
         }
@@ -61,6 +67,11 @@ impl CoreLayoutDriver {
         let mut font = font_size(second.kind, &second.style);
         let [_, control] = button.style.button_configuration();
         let (own, insets) = metrics(cfg!(exact_host_appkit), control, font.points());
+        // `NSFont.systemFontSize(for:)`, which the Mac host gives a title without a size.
+        if cfg!(exact_host_appkit) && matches!(control, 1 | 2) && !first.style.text.font() {
+            let size = if control == 1 { 9 } else { 11 };
+            *title_font = title_font.map(|font| font.resized(size * 64, first.style.text.start));
+        }
         if !second.style.text.font() {
             font = font.resized((own * 64.) as i32, second.style.text.start);
         }
