@@ -5011,6 +5011,34 @@ component A:
     select bind=deck aria-label="Deck":
       option "Inbox"
 ---
+== lower-layout-pan-cancel
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  action back:
+    x = 0
+  view:
+    box pan=moved:
+      box pancancel=back
+---
+== lower-layout-pan-start
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  view:
+    box pan=moved:
+      box -exact-pan-start="inline-start 20px"
+---
+== lower-attr-value
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  view:
+    box pan=moved -exact-pan-start="inline-start 5%"
+---
 == lower-hit-slop
 component App:
   state on = false

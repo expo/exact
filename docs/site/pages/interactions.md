@@ -1016,6 +1016,29 @@ A button, a box, a text, an image and an SVG can take `dblclick` there. `exact c
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
 
+### Start a pan at one side
+
+On the web, `-exact-pan-start` limits where the `pan` of an element can start. Give a side and a distance in pixels, such as `"inline-start 24px"`. The sides are `left`, `right`, `top`, `bottom`, `inline-start` and `inline-end`. This page opens a drawer from its leading edge, and closes it from anywhere:
+
+```contract
+component App:
+  state shift = 0
+  action pull(dx: number, dy: number):
+    shift = max(0, min(280, shift + dx))
+  action settle(vx: number, vy: number):
+    shift = shift + vx * 0.2 > 140 ? 280 : 0
+  view:
+    column width="100%" height="100%" touch-action="pan-y" translate=`${shift}px 0px`
+      pan=pull
+      panrelease=settle
+      -exact-pan-start=(shift > 0 ? "auto" : "inline-start 24px")
+      text "Inbox"
+```
+
+The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
+
+`exact check` refuses `-exact-pan-start` on the other hosts. On iOS, macOS and Android, put `pan` on a narrow box along that side.
+
 ### Place a card beside the hovered element
 
 On the web, iOS and macOS, an action for `hover` can take a `HoverEvent` after the boolean. `x`, `y`, `width` and `height` are the element's box, measured from the viewport. An element inside a paragraph can wrap, so its box is the part in the line under the pointer. When the pointer leaves, the four numbers are zero.
