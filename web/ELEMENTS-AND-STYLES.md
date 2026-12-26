@@ -236,6 +236,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `padding`, `scroll-margin`, `scroll-padding`, `scroll-timeline`, `text-box`, `view-timeline` | Expands to CSS longhands |
 | `-exact-mode` | Forma mode selection |
 | `-exact-hit-slop-bottom`, `-exact-hit-slop-left`, `-exact-hit-slop-right`, `-exact-hit-slop-top`, `-exact-hit-slop`, `-exact-press-opacity-to` | Literal value on the control’s CSS state or part |
+| `-exact-drag-timeline` | Names the drag of an element, for the animations that follow it |
 | `press_background_color`, `press_color`, `press_cursor`, `press_scale` | No direct style attribute |
 | `-exact-exit-animation` | Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover |
 | `-exact-layout-transition` | Plays when an ordinary element takes another place or size. A dialog or popover changes immediately |
@@ -244,7 +245,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `shape-outside` | Refused by the CSS projector (a structured value needing a dedicated CSS printer and browser cases) |
 | `wrap-flow` | Refused by the CSS projector (absolute exclusions need layout integration; Chrome does not implement wrap-flow) |
 | `vertical-align` | Refused by the CSS projector (inline image and atom paint rows need the paragraph atom projection) |
-| `-exact-drag-timeline`, `-exact-translate-velocity` | Refused by the CSS projector (motion the engine runs; a static page carries none) |
+| `-exact-translate-velocity` | Refused by the CSS projector (motion the engine runs; a static page carries none) |
 | `-exact-animation-trigger` | Refused by the CSS projector (starting an animation when a virtualized row first appears requires tracking its visibility) |
 | `zoom` | Refused by the CSS projector (zoom needs a web preview size and zoom projection) |
 | `-exact-press-haptic` | Requests vibration on primary pointer-down on an enabled control when the browser supports it |

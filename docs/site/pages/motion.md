@@ -168,7 +168,7 @@ Android check and build point to `animation` or `-exact-exit-animation` if the p
 
 ### Animation clocks
 
-An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS can follow a [named scroller](#follow-one-scroller-or-one-element) or [a drag](#follow-a-drag). macOS, Android and Linux refuse `animation-timeline`.
+An animation runs on the document's clock. On the web, `animation-timeline="scroll()"` ties it to the scroll position instead. iOS can follow a [named scroller](#follow-one-scroller-or-one-element). Both can follow [a drag](#follow-a-drag). macOS, Android and Linux refuse `animation-timeline`.
 
 ```contract
 keyframes slide:
@@ -234,7 +234,7 @@ On the other hosts, store the offset from a [`scroll` event](interactions.md#scr
 
 ### Follow a drag
 
-On iOS, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As this card moves right, "Good" fades in with it, half visible at 32 points and fully visible at 64:
+On iOS and the web, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As this card moves right, "Good" fades in with it, half visible at 32 points and fully visible at 64:
 
 ```contract
 keyframes fade:
@@ -266,7 +266,7 @@ component App:
 - Give a drag and a scroller different names. The check refuses a name that both use, anywhere in the app.
 - An element outside the card can use the name if a parent of both has `timeline-scope="--grade"`.
 - With Reduce Motion on, the animation still follows the finger, as the card does.
-- The web, macOS, Android and Linux refuse `-exact-drag-timeline`.
+- macOS, Android and Linux refuse `-exact-drag-timeline`.
 
 ### Clocks that no host plays yet
 
