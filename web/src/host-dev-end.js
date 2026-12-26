@@ -16,9 +16,14 @@
     input:hostInput,requests:work.flatMap(w=>{const e=book.get(capabilities.find(c=>c.ticket===w.ticket));return e.status==='Pending'?[{...w,target:e.resource===undefined?hostTargets[1][/*instances{*/mutations[e.mutation].base??/*}else{*//*}instances*/e.mutation]:hostTargets[0][e.resource]}]:[];}),
     capabilities,cancelled:cancelled.slice()}),
   cancelled:()=>cancelled.splice(0),
-  // A clock step waits for these calls between two timers, and stops at a new refusal.
-  calling:()=>capabilities.filter(c=>{const e=book.get(c);return e.status==='Pending'&&e.request?.appSource!==undefined;}).length+
-    (typeof resources==='undefined'?0:resources.filter(row=>row.appEsm&&row.pending&&!row.active).length),
+  // A clock step waits for the app and module calls that a timer started, and stops at a new refusal.
+  calling:()=>{
+    const rows=typeof resources==='undefined'?[]:resources;
+    return [...capabilities.filter(c=>{
+      const {status,request,resource}=book.get(c)??{};
+      return status==='Pending'&&(request?.appSource!==undefined||request?.module&&(rows[resource]?.pending??true));
+    }),...rows.filter(row=>row.pending||row.pendingMore).flatMap(row=>row.active?row.active.request.pageArgs?[row.active]:[]:row.appEsm?[row.seq]:[])];
+  },
   refusal:()=>turn.error,
   reply:/*reply.host*/
 };

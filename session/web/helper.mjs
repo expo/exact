@@ -17,9 +17,9 @@ let awaitingEdit,selectedFrame,launchRevision=initialRevision;
 let moved=0,clockScript;
 let parkedDecisions=new Map(),restoring=Promise.resolve(),recoveryDocument;
 const session=randomBytes(6).readUIntBE(0,6),emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
-const call=(method,params={})=>cdp.send(method,params,page);
-async function evaluate(expression,contextId){
-  const result=await call('Runtime.evaluate',{expression,contextId,awaitPromise:true,returnByValue:true});
+const call=(method,params={},timeoutMs)=>cdp.send(method,params,page,timeoutMs);
+async function evaluate(expression,contextId,timeoutMs){
+  const result=await call('Runtime.evaluate',{expression,contextId,awaitPromise:true,returnByValue:true},timeoutMs);
   if(result.exceptionDetails)throw Error(result.exceptionDetails.text+': '+JSON.stringify(result.exceptionDetails.exception));
   return result.result.value;
 }
@@ -169,8 +169,10 @@ function followClock(offset,fireLimit,movableDate){
   if(self!==top)return;
   const {setTimeout:later,clearTimeout:cancel,Date:wall}=self,real=performance.now.bind(performance);
   // A page's own id of a timer is the browser's first id for it.
-  const tasks=new Map();
+  const tasks=new Map(),{port1,port2}=new MessageChannel();
   let held;
+  // Let the page run what is ready. A browser delays a chain of timers by 4 ms each, and a message starts a new chain.
+  const turn=()=>new Promise(resolve=>{port1.onmessage=()=>later(resolve);port2.postMessage(0);});
   const now=()=>held?held.at:real()+offset;
   function arm(id,task){
     cancel(task.wake);
@@ -228,11 +230,11 @@ function followClock(offset,fireLimit,movableDate){
           if(!task||task.at-from>by)break;
           if(fired===4096){refused=fireLimit;break;}
           held.at=Math.max(held.at,task.at);
-          const calls=host.calling(),before=host.refusal();
+          const calls=new Set(host.calling()),before=host.refusal();
           try{fire(id,task);}catch(error){refused=error.message;break;}
           const limit=real()+5000;
-          do await new Promise(resolve=>later(resolve));
-          while(host.calling()>calls&&real()<limit);
+          do await turn();
+          while(host.calling().some(call=>!calls.has(call))&&real()<limit);
           const error=host.refusal();
           if(error!==before){refused=String(error?.message??error);break;}
         }
@@ -256,7 +258,8 @@ async function moveClock(by){
   // A timer can open another document. That one starts at the end of the step.
   await carryClock(start+by);
   let stepped;
-  try{stepped=await evaluate(`exactSessionClock.advance(${start},${by})`);}
+  // Each of 4096 timers can start a call that takes seconds.
+  try{stepped=await evaluate(`exactSessionClock.advance(${start},${by})`,undefined,600_000);}
   catch(error){
     if(!documentMoved(error))throw error;
     await settleTraversal();

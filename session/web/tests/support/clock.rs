@@ -45,16 +45,46 @@ component App:
       time datetime=NOW format="relative"
 "#;
 
+/// `ask` ends an older `wait` at once, and answers later.
+const MODULE: &str = r#"class Older { static end = () => {}; }
+async function later() {
+  const { port1, port2 } = new MessageChannel();
+  for (let n = 0; n < 5000; n++) await new Promise<void>(resolve => {
+    port1.onmessage = () => resolve();
+    port2.postMessage(n);
+  });
+  port1.close();
+}
+export async function echo(n: number) { return n; }
+export async function wait(n: number) {
+  await new Promise<void>(resolve => { Older.end = resolve; });
+  return n;
+}
+export async function ask(n: number) {
+  Older.end();
+  await later();
+  return n;
+}
+export async function rows(after: string, asked: number) {
+  await later();
+  return { items: [String(asked)], next: null };
+}
+"#;
 fn launch(seed: &str, source: &str) -> Running {
+    launch_with(seed, source, "")
+}
+
+/// `more` continues `app.json`.
+fn launch_with(seed: &str, source: &str, more: &str) -> Running {
     let app = tempfile::tempdir().unwrap();
     let now = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_millis();
     let source = source.replace("NOW", &now.to_string());
-    let manifest = r#"{"name":"Clock","app":{"id":"org.example.clock","name":"Clock"}}"#;
-    let module = "export async function echo(n: number) { return n; }\n";
+    let manifest =
+        format!(r#"{{"name":"Clock","app":{{"id":"org.example.clock","name":"Clock"}}{more}}}"#);
     for (name, text) in [
         ("app.contract", source.as_str()),
-        ("app.json", manifest),
-        ("app.ts", module),
+        ("app.json", &manifest),
+        ("app.ts", MODULE),
     ] {
         std::fs::write(app.path().join(name), text).unwrap();
     }
@@ -267,5 +297,164 @@ component App:
     assert!(run.clock(None) <= 20_000.);
     assert_eq!(run.shown("state"), "true 3");
     assert_eq!(targets(&mut run), ["count"]);
+    run.host.send(Record::Close).result.unwrap();
+}
+
+/// Each timer starts a call that takes a while, and the next is due 10 ms later.
+#[test]
+fn a_step_waits_for_each_call_that_a_timer_started() {
+    let source = r#"use getInfo, DeviceInfo from "@exact/device"
+type Rows = { items: string[9], next: string? }
+
+component App:
+  state log = ""
+  state asked = 0
+  mutation older as shape number then ended
+  mutation newer as shape number then answered
+  mutation device as shape DeviceInfo then described
+  resource feed = rows(cursor ?? "", asked)
+    pages cursor: string
+    next page => page.next
+    limit 2
+    as shape Rows
+  derive shown = feed.map(page => page.items).flat().join("")
+  task second mount:
+    after(3600000, again)
+  task third mount:
+    after(3600010, describe)
+  task fourth mount:
+    after(3600020, reload)
+  task fifth mount:
+    after(3600030, late)
+  action start:
+    send older = wait(1)
+  action again:
+    send newer = ask(2)
+  action ended:
+    log = log + "w"
+  action answered:
+    log = log + "a"
+  action describe:
+    send device = getInfo()
+  action described:
+    log = log + "d"
+  action reload:
+    log = log + `r${shown}`
+    asked = 1
+  action late:
+    log = log + `l${shown}`
+  view:
+    column:
+      text log testId="log"
+      text shown testId="shown"
+      button "Start" press=start testId="start"
+"#;
+    let mut run = launch_with("", source, r#","packages":["@exact/device"]"#);
+    run.probe(
+        "NavigatorUAData.prototype.getHighEntropyValues=async()=>{const {port1,port2}=new MessageChannel();\
+         for(let n=0;n<5000;n++)await new Promise(r=>{port1.onmessage=r;port2.postMessage(n);});return {};}",
+    );
+    let limit = Instant::now() + Duration::from_secs(30);
+    while run.shown("shown") != "0" && Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    run.host.send(Record::Press("start".into())).result.unwrap();
+    run.clock(Some(HOUR + 30.));
+    assert_eq!(run.shown("log"), "wadr0l1");
+    run.host.send(Record::Close).result.unwrap();
+}
+
+#[test]
+fn a_step_ends_at_its_limits() {
+    let source = r#"component App:
+  state n = 0
+  mutation open as shape number
+  task hang mount:
+    after(3600000, call)
+  task beat mount:
+    every(1000, tick)
+  action call:
+    send open = wait(1)
+  action tick:
+    n = n + 1
+  view:
+    column:
+      text (pending(open) ? "waits" : "none") testId="open"
+      text `${n}` testId="n"
+"#;
+    // This seed gives a call 50 ms.
+    let mut run = launch("clock-call-limit", source);
+    run.clock(Some(HOUR));
+    assert_eq!(run.shown("open"), "waits");
+    let before: u32 = run.shown("n").parse().unwrap();
+    let step = Record::Clock {
+        by_ms: Some(2. * HOUR),
+    };
+    let refusal = run.host.send(step).result.unwrap_err();
+    assert_eq!(refusal.id, "session.refused");
+    assert!(refusal.message.contains("4096 timer fires"), "{refusal:?}");
+    let fired = run.shown("n").parse::<u32>().unwrap() - before;
+    assert!((4096..7200).contains(&fired), "{fired}");
+    run.host.send(Record::Close).result.unwrap();
+}
+
+#[test]
+fn a_task_reads_real_time_and_the_steps() {
+    let source = r#"component App:
+  state task = 0
+  state press = -1
+  task beat mount:
+    every(20, tick)
+  action tick:
+    task = performanceNow()
+  action stamp:
+    press = performanceNow()
+  view:
+    column:
+      text `${task}` testId="task"
+      text `${press}` testId="press"
+      button "Stamp" press=stamp testId="stamp"
+"#;
+    let mut run = launch("", source);
+    let read = |run: &mut Running| {
+        run.host.send(Record::Press("stamp".into())).result.unwrap();
+        ["task", "press"].map(|id| run.shown(id).parse::<f64>().unwrap())
+    };
+    let limit = Instant::now() + Duration::from_secs(30);
+    let mut before = read(&mut run);
+    while before[0] == 0. && Instant::now() < limit {
+        before = read(&mut run);
+    }
+    assert!(before[0] > 0. && before[1] == 0., "{before:?}");
+    run.clock(Some(10_000.));
+    let [task, press] = read(&mut run);
+    assert!(task > 10_000. && press == 10_000., "{task} {press}");
+    run.host.send(Record::Close).result.unwrap();
+}
+
+#[test]
+fn a_step_goes_on_after_a_stream_ends() {
+    let source = r#"type Event = { text: string }
+source room() -> Event:
+  origin serving
+  url "/events"
+component App:
+  state log = ""
+  resource event = room() as shape Event?
+  task last mount:
+    after(3600000, late)
+  action record:
+    log = log + "r"
+  action late:
+    log = log + "l"
+  view:
+    text `${failed(event)} ${log}` testId="state"
+"#;
+    let stream = r#","event_streams":{"event":{"on_event":"record","idle_ms":60000}}"#;
+    let mut run = launch_with("", source, stream);
+    run.clock(Some(60_000.));
+    assert_eq!(run.shown("state"), "true ");
+    run.clock(None);
+    assert_eq!(run.shown("state"), "true l");
     run.host.send(Record::Close).result.unwrap();
 }

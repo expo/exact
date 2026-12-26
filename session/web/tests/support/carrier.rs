@@ -130,7 +130,7 @@ impl Running {
                 }
             }
             "clock-back" | "clock-order" | "clock-date" | "clock-reload" | "clock-return"
-            | "clock-held" | "clock-any-timer" => {
+            | "clock-held" | "clock-any-timer" | "clock-call-limit" => {
                 let mut replace = |rule: &str, broken: &str| {
                     assert_eq!(source.matches(rule).count(), 1, "{seed}: {rule}");
                     source = source.replacen(rule, broken, 1);
@@ -140,11 +140,12 @@ impl Running {
                     replace("=chromium();", "=chromium({needs:['bfcache']});");
                 }
                 match seed {
-                    "clock-order" => replace("while(host.calling()>calls", "while(false"),
+                    "clock-order" => replace("while(host.calling().some(call=>!calls.has(call))", "while(false"),
                     "clock-date" => replace("self.Date=movableDate(()=>held?", "movableDate(()=>held?"),
                     "clock-reload" => replace("await carryClock(start+by);", "moved=start+by;"),
                     "clock-return" => replace("evaluate(`exactSessionClock.follow(${moved})`)", "{}"),
                     "clock-held" => replace("let held;", "let held={at:0,from:0,date:0};"),
+                    "clock-call-limit" => replace("real()+5000", "real()+50"),
                     "clock-any-timer" => replace("first(task=>task.deadline)", "first()"),
                     _ => {}
                 }
