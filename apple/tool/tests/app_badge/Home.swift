@@ -35,7 +35,7 @@ final class Observe: XCTestCase {
     XCTAssertTrue(found, "\(text) \(app.debugDescription)", line: line)
   }
 
-  @MainActor func Granted() {
+  @MainActor func granted() {
     app.launch()
     app.buttons["Both"].tap()
     answer("Allow")
@@ -52,7 +52,7 @@ final class Observe: XCTestCase {
   }
 
   /// A reminder asked without badges, so the system answers for the number without a request.
-  @MainActor func AfterReminder() {
+  @MainActor func afterReminder() {
     app.launch()
     app.buttons["Remind"].tap()
     answer("Allow")
@@ -62,7 +62,7 @@ final class Observe: XCTestCase {
   }
 
   /// The number asked alone, and a reminder still shows its banner.
-  @MainActor func BeforeReminder() {
+  @MainActor func beforeReminder() {
     app.launch()
     app.buttons["Three"].tap()
     answer("Allow")
@@ -72,7 +72,7 @@ final class Observe: XCTestCase {
     XCTAssertTrue(banner.waitForExistence(timeout: 20), home.debugDescription)
   }
 
-  @MainActor func Refused() {
+  @MainActor func refused() {
     app.launch()
     app.buttons["Clear"].tap()
     XCTAssertFalse(home.alerts.firstMatch.waitForExistence(timeout: 3))
