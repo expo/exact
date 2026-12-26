@@ -158,7 +158,7 @@ fn texts(root: &Component, e: &Expr, locals: &[(String, Texts)]) -> Texts {
             Expr::Call(name, args, _)
                 if matches!(
                     &**name,
-                    "trim" | "toLowerCase" | "toUpperCase" | "replaceAll"
+                    "trim" | "toLowerCase" | "toUpperCase" | "normalize" | "replaceAll"
                 ) =>
             {
                 next.extend(args.first().map(|text| (text, most)));

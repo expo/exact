@@ -12,7 +12,7 @@ pub const NOW_REFUSED: &str = "`now()` is not in Contract: write `performanceNow
 /// The roster functions written as a call on their first argument, the web's
 /// method of the same name and meaning (@ref LLP 1116.015 D2): `s.trim()`,
 /// `xs.map(x => …)`. `length` is the property `xs.length`.
-pub const METHODS: [&str; 19] = [
+pub const METHODS: [&str; 20] = [
     "isEmpty",
     "toString",
     "includes",
@@ -21,6 +21,7 @@ pub const METHODS: [&str; 19] = [
     "trim",
     "toLowerCase",
     "toUpperCase",
+    "normalize",
     "slice",
     "concat",
     "indexOf",

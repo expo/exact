@@ -31,7 +31,7 @@ floor(n) -> number
 formatDate(msOrDay, offset|zone, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short"|"full") -> string
 formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
-formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
+formatDecimal(units, digits) -> string  (cents to "12.34")
 formatDuration(ms, "short" or "long", units) -> string
 formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatShortcut(chord) -> string
@@ -49,6 +49,7 @@ xs.map(x => U) -> U[]
 max(a, b) -> number
 measure("id") -> Geometry  (action)
 min(a, b) -> number
+text.normalize("NFKC"?) -> string
 open(router, location) -> Router
 params(router, name) -> string[]
 parseNumber(text) -> number?  ("12px": none)
@@ -162,7 +163,7 @@ a second screen, a sheet: Bind Cancel to `navigationBack` (`pattern list-detail`
             text("New", role="heading")
             button(press=save, buttonStyle="bordered-prominent", aria-label="Save"):
               image("symbol:checkmark")
-a confirmation: Or open with `showModal(id)`. Cancel needs no `press`.
+a confirmation: Or open with `showModal(id)`.
   state n = 1
   action remove:
     n = 0

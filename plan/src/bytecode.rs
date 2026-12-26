@@ -401,7 +401,7 @@ fn page_call_allowed(function: Stdlib, direct: bool) -> bool {
         | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
         | TimestampAt | Open | Push | Replace | Back | Select | Go | Reset | FormatShortcut
         | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes
-        | Fragment => true,
+        | Normalize | Fragment => true,
     }
 }
 
@@ -420,7 +420,8 @@ pub const fn stdlib_list_stepped(function: Stdlib) -> bool {
         | Min | Stack | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate
         | FormatDateRange | FormatDuration | StartsWith | EndsWith | ParseNumber | Ceil | Round
         | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | FormatShortcut | FormatDay
-        | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Fragment => false,
+        | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes | Normalize
+        | Fragment => false,
     }
 }
 
@@ -431,7 +432,7 @@ pub const fn stdlib_checks_string_extent(function: Stdlib) -> bool {
     use Stdlib::*;
     match function {
         EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
-        | ToUpperCase | T => true,
+        | ToUpperCase | Normalize | T => true,
         Join | Concat | Slice | Includes | IndexOf | Split | Sum | Range | Flat | SortBy
         | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame | RangeFrame | Measure
         | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ScrollMetrics | Open | Push
@@ -458,7 +459,7 @@ pub const fn stdlib_returns_option(function: Stdlib) -> bool {
         | IsEmpty | ToString | Floor | Max | Min | Stack | Top | Depth | Params | SearchParam
         | Trim | FormatDate | FormatDateRange | FormatDuration | StartsWith | EndsWith | Ceil
         | Round | FormatShortcut | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log
-        | Pow | FirstGraphemes | Fragment => false,
+        | Pow | FirstGraphemes | Normalize | Fragment => false,
     }
 }
 

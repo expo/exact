@@ -300,7 +300,7 @@ impl<'a> Checker<'a, '_> {
                     seq,
                 }
             }
-            ("toLowerCase" | "toUpperCase", [a]) => VarFact {
+            ("toLowerCase" | "toUpperCase", [a]) | ("normalize", [a, ..]) => VarFact {
                 num: Interval::top(),
                 seq: self.eval_fact(a, env, scope).seq,
             },

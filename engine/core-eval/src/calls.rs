@@ -179,6 +179,7 @@ roster! {
         ToLowerCase => to_lower_case,
         ToUpperCase => to_upper_case,
         FirstGraphemes => first_graphemes,
+        Normalize => normalize,
         Sin => sin,
         Cos => cos,
         Sqrt => sqrt,
@@ -614,6 +615,20 @@ impl Args<'_> {
     fn first_graphemes(&mut self) -> Result<Value, Trap> {
         let count = self.number(1)?;
         self.part(exact_stdlib::text::first_graphemes(self.text(0)?, count))
+    }
+    fn normalize(&mut self) -> Result<Value, Trap> {
+        use exact_stdlib::unicode::{normalize, Form};
+        let form = Form::from_name(self.text(1)?).ok_or_else(|| self.mismatch())?;
+        self.same_or(normalize(self.text(0)?, form, MAX_STRING))
+    }
+    /// Text made from the first argument within `MAX_STRING`. An equal text keeps its storage.
+    fn same_or(&self, made: Option<alloc::borrow::Cow<'_, str>>) -> Result<Value, Trap> {
+        let made = made.ok_or(Trap::StringTooLong { pc: self.pc })?;
+        Ok(if made == self.text(0)? {
+            self.values[0].clone()
+        } else {
+            Value::str(&made)
+        })
     }
     /// Part of the first argument. The whole of it keeps its storage.
     fn part(&self, part: &str) -> Result<Value, Trap> {

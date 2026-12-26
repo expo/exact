@@ -5,6 +5,7 @@ what to write for a name Contract lacks. The web's methods are called on their v
 (`s.trim()`, `xs.length`), the rest as functions (`first(xs)`).
 
 - **Text:** `s.trim()` · `s.toLowerCase()` · `s.toUpperCase()` ·
+  `s.normalize("NFKC")` ·
   `s.includes(t)` · `s.startsWith(t)` · `s.endsWith(t)` · `s.indexOf(t)` ·
   `s.slice(start, end?)` · `firstGraphemes(s, n)`, characters as people see them ·
   `s.split(sep)` · `s.replaceAll(find, with)` ·

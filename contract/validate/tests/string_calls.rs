@@ -55,6 +55,7 @@ fn example(f: Stdlib) -> Option<&'static str> {
         "escapeHtml" => "escapeHtml(body)",
         "formatShortcut" => r#"formatShortcut("Mod+S")"#,
         "firstGraphemes" => "firstGraphemes(body, 1)",
+        "normalize" => r#"body.normalize("NFKC")"#,
         "searchParam" | "fragment" | "t" | "encodeRouteSegment" => return None,
         name => panic!("give `{name}`, which returns a string, an example here"),
     })

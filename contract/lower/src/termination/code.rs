@@ -839,6 +839,16 @@ impl Pass<'_> {
                 let size = self.graph.pair(Op::Product, first.size, three);
                 Value::measured(size, Form::Text, input)
             }
+            // UAX #15's largest expansions in UTF-16: `U+1F82` in NFD, `U+FDFA` in NFKC.
+            Normalize => {
+                let growth = match second.literal {
+                    Literal::Text(form) if !self.plan.str(form).contains('K') => 4,
+                    _ => 18,
+                };
+                let growth = self.graph.number(growth);
+                let size = self.graph.pair(Op::Product, first.size, growth);
+                Value::measured(size, Form::Text, input)
+            }
             ReplaceAll => {
                 let with = args.get(2).copied().unwrap_or_else(|| self.other());
                 let units = |id| self.plan.str(id).encode_utf16().count() as u64;

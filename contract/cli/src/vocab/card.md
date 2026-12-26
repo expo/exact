@@ -30,7 +30,7 @@ formatShortcut: formatShortcut(chord) -> string
 formatDate: formatDate(msOrDay, offset|zone, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short"|"full") -> string
 formatDateRange: formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
 formatDay: formatDay(then, now, offset|zone, "day"|"day-time"|"list"|"section") -> string
-formatDecimal: (cents to "12.34"; literal digits)
+formatDecimal: (cents to "12.34")
 formatNumber: formatNumber(n, "compact"|"file"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatTime: formatTime(ms, offset|zone, "short"|"2-digit") -> string  ("2:13 PM"; min east | IANA name)
 frame: (action)
@@ -41,6 +41,7 @@ join: xs.join(sep) -> string
 length: s.length -> number  (text|list)
 map: xs.map(x => U) -> U[]
 measure: (action)
+normalize: text.normalize("NFKC"?) -> string
 params: params(router, name) -> string[]
 parseNumber: parseNumber(text) -> number?  ("12px": none)
 performanceNow: (ms since launch)
@@ -127,7 +128,7 @@ main(navigationKey=`${top(nav).id}`, navigationBack="back"):
             image("symbol:checkmark")
 ```
 ### a confirmation
-Or open with `showModal(id)`. Cancel needs no `press`.
+Or open with `showModal(id)`.
 ```contract
 state n = 1
 action remove:

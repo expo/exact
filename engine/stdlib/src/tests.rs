@@ -1,4 +1,4 @@
-use crate::{number::*, text::*, time::*};
+use crate::{number::*, text::*, time::*, unicode::*};
 
 #[test]
 fn round_breaks_a_tie_toward_positive_infinity_and_keeps_the_sign_of_zero() {
@@ -102,6 +102,41 @@ fn case_mappings_are_full_and_bounded_before_they_allocate() {
     assert_eq!(lowercase_bounded("İ", 2), None);
     assert_eq!(uppercase_bounded("ﬁ", 2).as_deref(), Some("FI"));
     assert_eq!(lowercase_bounded("", 0).as_deref(), Some(""));
+}
+
+/// Expected values from `bun -e`, `s.normalize(form)`.
+#[test]
+fn normalize_gives_the_forms_of_uax_15_within_a_bound() {
+    for (text, [nfc, nfd, nfkc, nfkd]) in [
+        ("ｶﾞ", ["ｶﾞ", "ｶﾞ", "ガ", "カ\u{3099}"]),
+        ("か\u{3099}", ["が", "か\u{3099}", "が", "か\u{3099}"]),
+        ("か", ["か"; 4]),
+        ("é", ["é", "e\u{301}", "é", "e\u{301}"]),
+        ("ﬁ１", ["ﬁ１", "ﬁ１", "fi1", "fi1"]),
+        (
+            "각",
+            [
+                "각",
+                "\u{1100}\u{1161}\u{11a8}",
+                "각",
+                "\u{1100}\u{1161}\u{11a8}",
+            ],
+        ),
+        ("q\u{307}\u{323}", ["q\u{323}\u{307}"; 4]),
+        ("\u{212b}", ["\u{c5}", "A\u{30a}", "\u{c5}", "A\u{30a}"]),
+        ("abc", ["abc"; 4]),
+        ("", [""; 4]),
+    ] {
+        for (name, want) in [("NFC", nfc), ("NFD", nfd), ("NFKC", nfkc), ("NFKD", nfkd)] {
+            let form = Form::from_name(name).unwrap();
+            let made = normalize(text, form, want.len());
+            assert_eq!(made.as_deref(), Some(want), "{text:?} {name}");
+            if let Some(less) = want.len().checked_sub(1) {
+                assert_eq!(normalize(text, form, less), None, "{text:?} {name}");
+            }
+        }
+    }
+    assert!(Form::from_name("nfkc").is_none() && Form::from_name("").is_none());
 }
 
 #[test]

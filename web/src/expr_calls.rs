@@ -88,6 +88,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::Trim => Lowered("{0}.trim()"),
         F::ToLowerCase => Lowered("{0}.toLowerCase()"),
         F::ToUpperCase => Lowered("{0}.toUpperCase()"),
+        F::Normalize => Lowered("{0}.normalize({1})"),
         F::FirstGraphemes => Lowered("$graphemes({0},{1})"),
         F::EncodeURIComponent => Lowered("encodeURIComponent({0})"),
         F::Join => Lowered("{0}.join({1})"),
@@ -172,7 +173,7 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
-        | ToUpperCase | T => {
+        | ToUpperCase | Normalize | T => {
             unreachable!()
         }
     }

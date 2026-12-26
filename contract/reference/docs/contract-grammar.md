@@ -75,6 +75,7 @@ others are called as functions.
 | `escapeHtml(text)` | String for HTML text or a quoted attribute. Escapes `&`, `<`, `>`, `"` and `'` as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`. Other characters pass through. The result must fit the expression string limit in UTF-8 bytes. | `escapeHtml("A&B")` is `"A&amp;B"` |
 | `text.toLowerCase()` | String; Unicode's default lowercase, final sigma kept, no locale (the web core links the case tables by use) | `"Milk".toLowerCase()` is `"milk"` |
 | `text.toUpperCase()` | String; Unicode's default uppercase through the same tables, its full mappings included (`"ß"` is `"SS"`), no locale. Text on screen is uppercased by `text-transform="uppercase"`, which each platform applies as it draws; `toUpperCase` is for a string handed elsewhere: a native view's argument, `share`, a value stored or sent | `"Straße".toUpperCase()` is `"STRASSE"` |
+| `text.normalize(form?)` | String; the web's `String.prototype.normalize`: `"NFC"` (also when omitted), `"NFD"`, `"NFKC"` or `"NFKD"`, written as a literal. `"NFKC"` makes half-width kana, full-width letters and ligatures ordinary letters and joins a separate voicing mark or accent to its letter | `"ｶﾞ".normalize("NFKC")` is `"ガ"` |
 | `first(T[])` | `option<T>` | `first([4, 5])` is `some(4)` |
 | `xs.at(index)` | `option<T>`; truncates index toward zero, negative from end | `[4, 5, 6].at(-1)` is `some(6)` |
 | `xs.map(callback)` | `U[]`; callback returns one value | `[1, 2].map(x => x * 10)` is `[10, 20]` |
@@ -161,6 +162,12 @@ takes one UTF-16 code unit. The compiler and the native hosts use Unicode 18's
 boundary rules and the web uses the browser's `Intl.Segmenter`. For a character
 or a joined emoji newer than the browser's Unicode version, the page can end
 the prefix at another place.
+
+`normalize`, `===` and `includes` never change the text they are given, so an app can
+compare `reading.normalize("NFKC")` and still show `reading` as it was typed. The
+compiler and the native hosts use Unicode 18's data, and the web uses the
+browser's. They can differ only for a character newer than the browser's Unicode
+version. A native app carries the data only when it calls `normalize`.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no
