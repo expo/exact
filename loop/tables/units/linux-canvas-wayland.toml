@@ -5,7 +5,7 @@ exclusive = ["build-directory"]
 
 gate = false
 platform = "linux"
-hourly_seconds = 75
+hourly_seconds = 240
 paths = ["host/linux", "gpu", "game/surface"]
 requires = [
     "command -v dbus-run-session",

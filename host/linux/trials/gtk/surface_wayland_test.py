@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-WIDTH, HEIGHT = 301, 151
+LEFT, WIDTH, HEIGHT = 33, 302, 151
 CONTRACT = f"""
 component App:
   state seen = true
@@ -27,7 +27,7 @@ component App:
 
   view:
     scroll width="100%" height="100%":
-      column width=400 height=1200 padding=33 padding-top=140:
+      column width=400 height=1300 padding={LEFT} padding-top=140:
         canvas surface=lines() message=heard opacity=(seen ? 1 : 0) width={WIDTH} height={HEIGHT}
 """
 APP = {"app": {"id": "org.exact3.lines", "name": "Lines"}, "host": {"linux": {}},
@@ -129,7 +129,7 @@ welcome-dialog-last-shown-version='999'
 enable-hot-corners=false
 """
 MUTTER = "org.gnome.Mutter."
-ESCAPE, TAB, KEY_R, KEY_O, KEY_H, ALT, SUPER = 1, 15, 19, 24, 35, 56, 125
+ESCAPE, TAB, KEY_R, KEY_O, KEY_H, ALT, UP, SUPER = 1, 15, 19, 24, 35, 56, 103, 125
 RED, WHITE, BLACK = b"\xff\0\0", b"\xff\xff\xff", b"\0\0\0"
 
 
@@ -300,22 +300,32 @@ class Shown:
 def scales(shown):
     """One new size for each scale, whose pixels are the monitor's, and presses at the right point."""
     shell = shown.shell
+    # This window starts at the left side of the monitor and has a whole number of pixels at each
+    # scale. In another one, Wayland's points can be up to half a pixel away from the pixels.
+    shell.key(SUPER, UP)
+    until("maximised window", lambda: shown.lines((WIDTH, HEIGHT), "maximised")[0] == LEFT)
     for scale in (1.0, 2.0, 1.5, 1.25):
         since = shown.now()
         shell.scale(scale)
         size = tuple(int(side * scale + 0.5) for side in (WIDTH, HEIGHT))
         left, top = shown.lines(size, f"scale {scale}")
-        shown.point((left + 41.5) / scale, (top + 25.5) / scale)
-        shell.press()
-        pressed = until("press", lambda: shown.told(since, "pressed"))[0]
-        off = [float(point) * scale - at for point, at in zip(pressed.split()[1:], (41.5, 25.5))]
-        assert max(map(abs, off)) < 0.2, (scale, pressed)
+        for at in (41.5, 25.5), (size[0] - 0.3, 25.5):
+            x, y = (left + at[0]) / scale, (top + at[1]) / scale
+            if x > LEFT + WIDTH - 0.02:
+                # The picture can reach past the canvas.
+                continue
+            before = shown.now()
+            shown.point(x, y)
+            shell.press()
+            pressed = until(f"press at {at}", lambda: shown.told(before, "pressed"))[0]
+            off = [float(point) * scale - wanted for point, wanted in zip(pressed.split()[1:], at)]
+            assert max(map(abs, off)) < 0.05, (scale, at, pressed)
         # The wheel moves the page under the canvas to another part of a pixel.
         shown.point((left + 41.5) / scale, (top + size[1]) / scale + 20)
         for steps in (1, -1):
             shell.wheel(steps)
-            until("scroll", lambda: shell.picture().lines(size)[1] != top) if steps > 0 else None
-            shown.lines(size, f"scrolled at scale {scale}")
+            until("scroll", lambda: (
+                shown.lines(size, f"scrolled at scale {scale}")[1] == top) == (steps < 0))
         drew = set(shown.told(since, "drew"))
         assert drew <= {f"drew {size[0]} {size[1]} {scale:g}"}, (scale, drew)
         print(f"scale {scale}: {size[0]} by {size[1]} pixels", flush=True)

@@ -469,7 +469,7 @@ impl View {
         if let (Some(live), Some(packet)) = (data.live(), &c.drawn) {
             live.pans.set(packet.pans);
             // A clip at the edge of a canvas between two pixels cuts through the last one.
-            self.set_overflow(if packet.clips {
+            self.set_overflow(if packet.clips || c.meta.height_owner {
                 Overflow::Hidden
             } else {
                 Overflow::Visible

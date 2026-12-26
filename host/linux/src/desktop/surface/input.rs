@@ -44,27 +44,34 @@ fn number(button: u32) -> u8 {
     u8::try_from(number).unwrap_or(u8::MAX)
 }
 
-/// The point of the picture under an event.
 fn place(view: &View, event: &gdk::Event) -> Option<[f32; 2]> {
     let (x, y) = event.position()?;
     let native = view.native()?;
     let (left, top) = native.surface_transform();
     let at = graphene::Point::new((x - left) as f32, (y - top) as f32);
     let at = native.compute_point(view, &at)?;
-    let [x, y, ..] = view.imp().placed.get();
-    Some([at.x() - x, at.y() - y])
+    Some([at.x(), at.y()])
 }
 
 impl Live {
+    /// Hands a point of the canvas to the surface, which counts from the first pixel of its picture.
+    fn push(&self, mut point: Point) {
+        if let Some(view) = self.view.upgrade() {
+            let [x, y, ..] = view.imp().placed.get();
+            point.at = [point.at[0] - x, point.at[1] - y];
+        }
+        self.inbox.push(Input::Point(point));
+    }
+
     fn point(&self, phase: u8, contact: usize, button: u8, flags: u8, at: [f32; 2]) {
-        self.inbox.push(Input::Point(Point {
+        self.push(Point {
             phase,
             contact: u8::try_from(contact).unwrap_or(u8::MAX),
             button,
             flags,
             at,
             ..Default::default()
-        }));
+        });
     }
 
     /// Cancels each contact.
@@ -201,14 +208,14 @@ impl Live {
 
     fn wheel(&self, phase: u8, precise: bool, delta: [f32; 2]) {
         let at = self.held.borrow().at;
-        self.inbox.push(Input::Point(Point {
+        self.push(Point {
             kind: 1,
             phase,
             flags: u8::from(precise) << 4,
             at,
             delta,
             ..Default::default()
-        }));
+        });
     }
 
     fn scroll(&self, view: &View, unit: gdk::ScrollUnit, dx: f64, dy: f64) -> glib::Propagation {
@@ -247,13 +254,13 @@ impl Live {
             step as f32
         };
         let at = self.held.borrow().at;
-        self.inbox.push(Input::Point(Point {
+        self.push(Point {
             kind: 2,
             phase,
             at,
             delta: [step, 0.],
             ..Default::default()
-        }));
+        });
     }
 
     fn press_key(&self, keycode: u32, state: gdk::ModifierType) -> glib::Propagation {
