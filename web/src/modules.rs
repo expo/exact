@@ -495,6 +495,8 @@ impl Modules {
             .values()
             .all(|api| api["streams"][media::PLAYBACK_LEVEL].is_null());
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
+        // `answers` stands inside `local`, so it is chosen first.
+        runtime = select_template(&runtime, "answers", command_answers(plan));
         runtime = select_template(&runtime, "local", local)
             .replace("/*pinned*/\n", &split::pinned(!modules.split.is_empty()));
         runtime = select_template(&runtime, "keyed", reads_a_player);
@@ -827,6 +829,14 @@ fn resolve_interface_provider(
     Ok(Some(resolved))
 }
 
+/// Whether the app sends a view command that answers. Its reply names a target that is gone.
+pub(crate) fn command_answers(plan: &exact_plan::Plan) -> bool {
+    plan.modules.iter().any(|row| {
+        let substitute = serde_json::from_str::<Value>(plan.str(row.substitute));
+        substitute.is_ok_and(|doc| doc["viewCommand"].is_object() && doc["effect"] != true)
+    })
+}
+
 pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts
         .modules
@@ -907,6 +917,10 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
         _ => (mounted.into(), "$modHost?.destroy();"),
     };
     let call = crate::test_hooks::operation_call(plan, "ext", "args", call, "entry");
+    let refused = match command_answers(plan) {
+        true => "e?.cause==='targetGone'?e.cause:'Refused'",
+        false => "'Refused'",
+    };
     if host {
         init.push_str(&module_host(plan, census));
     }
@@ -932,7 +946,7 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     format!(
         "{init}function moduleSend({key}idx,ext,op,args,command){{send(idx,[ext,op,command],args{sent});}}\
         function moduleStart(entry){{const {{module:[ext,op,command],args}}=entry.request,{{capability}}=entry;const signal=(entry.controller??=new AbortController()).signal;{share}\
-        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:'Refused',message:String(e?.message??e)}});}});}}\
+        {call}.then(v=>{{if(!signal.aborted)complete(capability,{{status:200,body:JSON.stringify(v??null)}});}}).catch(e=>{{if(!signal.aborted)complete(capability,{{kind:{refused},message:String(e?.message??e)}});}});}}\
         addEventListener('pagehide',e=>{{if(!e.persisted){stop}}});"
     )
 }
