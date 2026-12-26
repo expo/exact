@@ -3,11 +3,16 @@ package exact.android
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.fonts.Font
 import android.os.Build
 import sun.misc.Unsafe
 
 private const val RED = 0xffff0000.toInt()
 private const val BLUE = 0xff0000ff.toInt()
+private const val WHITE = 0xffffffff.toInt()
+
+private val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }
+    .get(null) as Unsafe
 
 /** The colors that `GlyphTextRenderer.draw` leaves at `y` under a line from x 10 to 10 + `used`, y 5.2 to 25.2. */
 private fun glyphBackgrounds(
@@ -41,10 +46,52 @@ private fun glyphBackgrounds(
     return IntArray(80) { bitmap.getPixel(it, y) }
 }
 
+/**
+ * What `GlyphTextRenderer.draw` paints for one glyph per character of `runs`, where every dot is an ellipsis:
+ * the first and last glyph of each part with its color, then the rectangles of underlines.
+ */
+private fun glyphInks(runs: List<Pair<String, Int>>, paragraphInk: Int, underlined: Boolean = false): List<Any> {
+    val scene = SceneState()
+    val paragraph = SceneNode(1).apply {
+        kind = KIND_TEXT; children = IntArray(runs.size) { it + 2 }; textFlags = 16; textColor = paragraphInk
+    }
+    runs.forEachIndexed { i, (words, color) ->
+        scene.nodes[i + 2] = SceneNode(i + 2).apply {
+            kind = KIND_TEXT; text = words.trimEnd('.'); textFlags = 16; textColor = color; parentId = 1
+        }
+    }
+    val shown = runs.joinToString("") { it.first }
+    val source = shown.replace(".", "")
+    val starts = IntArray(shown.length) { shown.take(it).replace(".", "").encodeToByteArray().size }
+    val ends = IntArray(shown.length) { shown.take(it + 1).replace(".", "").encodeToByteArray().size }
+    val glyphs = ExglWire.GlyphRun(
+        0, 18f.toBits(), 0x000000ff, if (underlined) ExglWire.DECO_UNDERLINE else 0, IntArray(shown.length) { it },
+        FloatArray(shown.length * 2) { if (it % 2 == 0) it * 5f else 0f }, FloatArray(shown.length) { 10f }, starts, ends,
+    )
+    val line = ExglWire.DecodedLine(0f, 0f, 13f, shown.length * 10f, 20f, listOf(glyphs))
+    val painted = mutableListOf<Any>()
+    val canvas = object : Canvas() {
+        override fun drawGlyphs(
+            ids: IntArray, from: Int, positions: FloatArray, at: Int, count: Int, font: Font, paint: Paint,
+        ) {
+            requireHybridEquals(ids[from] * 10f, positions[at], "a part starts at its own glyph")
+            painted.add(Triple(ids[from], ids[from + count - 1], paint.color))
+        }
+        override fun drawRect(left: Float, top: Float, right: Float, bottom: Float, paint: Paint) {
+            painted.add(Triple(left, right, paint.color))
+        }
+    }
+    val renderer = GlyphTextRenderer()
+    // The JVM has no Android font to resolve.
+    val fonts = GlyphTextRenderer::class.java.getDeclaredField("fontCache").apply { isAccessible = true }
+    @Suppress("UNCHECKED_CAST")
+    (fonts.get(renderer) as MutableMap<String, Font?>)["sans-serif"] = unsafe.allocateInstance(Font::class.java) as Font
+    check(renderer.draw(canvas, scene, paragraph, ExglWire.DecodedDocument(3, listOf(line), source, false), emptyMap(), 1f, true))
+    return painted
+}
+
 internal fun testGlyphBackgrounds() {
     // Android draws glyphs from API 31. The JVM's android.jar reports a lower level.
-    val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }
-        .get(null) as Unsafe
     val sdk = Build.VERSION::class.java.getField("SDK_INT")
     // Reading it runs the class initializer, which would overwrite the level.
     val jvm = sdk.getInt(null)
@@ -109,6 +156,23 @@ internal fun testGlyphBackgrounds() {
         requireHybridEquals(RED, tight[16], "a mark starts no background")
         requireHybridEquals(BLUE, tight[25], "the last letter's room")
         requireHybridEquals(0, tight[27], "nothing past the measured line")
+
+        // The scene has the colors of the current appearance. The wire joins runs whose light colors are equal.
+        requireHybridEquals(
+            listOf(Triple(0, 1, WHITE), Triple(2, 3, RED), Triple(4, 4, BLUE), Triple(5, 5, WHITE)),
+            glyphInks(listOf("aé" to WHITE, "bc" to RED, "d" to BLUE, "e" to WHITE), WHITE), "each run in its own color",
+        )
+        requireHybridEquals(
+            listOf(Triple(0, 2, WHITE)), glyphInks(listOf("a" to WHITE, "bc" to WHITE), WHITE), "one color, one part",
+        )
+        requireHybridEquals(
+            listOf(Triple(0, 0, WHITE), Triple(1, 2, RED)), glyphInks(listOf("a" to WHITE, "b." to RED), WHITE),
+            "an ellipsis in the color before it",
+        )
+        requireHybridEquals(
+            listOf(Triple(0, 0, RED), Triple(0f, 10f, RED), Triple(1, 1, BLUE), Triple(10f, 20f, BLUE)),
+            glyphInks(listOf("a" to RED, "b" to BLUE), WHITE, underlined = true), "a line under each part",
+        )
     } finally {
         report(jvm)
     }
