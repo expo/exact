@@ -516,7 +516,7 @@ component App:
     let kept = format!("{first}{}", again.replace("Count 1", "Count 2"));
     fs::write(dir.join("app.test.contract"), kept).unwrap();
     assert!(findings(dir, &["test"]).is_empty());
-    let reasons = findings(dir, &["verify"]);
+    let reasons = findings(dir, &["verify", "."]);
     assert!(
         reasons
             .iter()

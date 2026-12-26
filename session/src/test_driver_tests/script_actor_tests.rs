@@ -1,6 +1,6 @@
 //! The session actor of `app.ts`: the functions that `dataActor` names share one module.
-use super::script_http_tests::{reported_of, HTTP};
-use super::Dir;
+use super::script_http_tests::{reported_of, reported_with, HTTP};
+use super::{request, Dir};
 
 const MANIFEST: &str = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},
   "dataActor":{"scope":"session-reset","sources":["addNote","notes","session"]}}"#;
@@ -24,6 +24,10 @@ component App:
     send token = session("a")
   action join:
     send other = session("b")
+  action crash:
+    send token = session("crash")
+  action follow:
+    send other = session("follow")
   action leave:
     send guest = session("g")
   action load:
@@ -39,6 +43,8 @@ component App:
       button("Spill", press=spill, testId="spill")
       button("Login", press=login, testId="login")
       button("Join", press=join, testId="join")
+      button("Crash", press=crash, testId="crash")
+      button("Follow", press=follow, testId="follow")
       button("Load", press=load, testId="load")
       button("Leave", press=leave, testId="leave")
       button("Sign out", press=signOut, testId="signOut")
@@ -70,7 +76,13 @@ async function rotate() {
 }
 async function session(who) {
   refresh ??= rotate().finally(() => { refresh = undefined; });
-  return who + (await refresh);
+  const token = await refresh;
+  if (who === "crash") throw new Error("a fault of the app");
+  if (who === "follow") {
+    const { status } = await fetch(url + "/profile", {});
+    if (status !== 200) throw new Error("no profile");
+  }
+  return who + token;
 }
 async function plainly() {
   return (await fetch(url + "/plain", {})).status + "/" + store.length;
@@ -111,8 +123,21 @@ fn the_sources_of_an_actor_share_their_module() {
   expect no failures
 test "not between tests":
   expect state list == ""
+test "not across a reload":
+  answer fetch "https://api.example.test/session" with 200 "ok"
+  defer fetch "https://api.example.test/session"
+  tap "add"
+  tap "login"
+  expect state list == "Milk"
+  reload
+  expect state list == ""
+  expect state token == none
+  tap "join"
+  expect state other == "b200/1"
+  expect fetch "https://api.example.test/session" times == 2
+  expect state token == none
 "#,
-        2,
+        3,
     );
 }
 
@@ -187,6 +212,20 @@ test "an answer that comes with the reset":
   release fetch "https://api.example.test/session"
   expect state guest == "g200/1"
   expect tree has "notJoined"
+test "a held answer":
+  answer fetch "https://api.example.test/session" with 200 "ok"
+  defer send token
+  tap "login"
+  tap "signOut"
+  release send token
+  expect tree has "failed"
+  expect state token == none
+test "a held answer without a reset":
+  answer fetch "https://api.example.test/session" with 200 "ok"
+  defer send token
+  tap "login"
+  release send token
+  expect state token == "a200/1"
 test "a call that had not started":
   answer fetch "https://api.example.test/plain" with 200 "ok"
   defer fetch "https://api.example.test/plain"
@@ -216,7 +255,7 @@ test "sent with the reset while another function waits":
   tap "add"
   expect state list == "Milk"
 "#,
-        5,
+        7,
     );
 }
 
@@ -285,4 +324,126 @@ fn an_opened_session_refuses_an_actor() {
         why.contains("dataActor") && why.contains("Run `exact test`"),
         "{why}"
     );
+}
+
+#[test]
+fn a_refused_request_excuses_only_the_calls_it_settled() {
+    let rows = run(r#"test "a fault beside it":
+  answer fetch "https://api.example.test/session" with 200 "ok"
+  answer fetch "https://api.example.test/profile" with 500 "no"
+  defer fetch "https://api.example.test/session"
+  tap "crash"
+  tap "follow"
+  release fetch "https://api.example.test/session"
+  expect tree has "failed"
+  expect tree has "notJoined"
+  expect no failures
+"#);
+    let [failure] = rows[0].2.as_slice() else {
+        panic!("{rows:?}");
+    };
+    assert!(failure.contains("a fault of the app"), "{failure}");
+}
+
+#[test]
+fn an_actor_without_imports_gets_the_build_of_a_device() {
+    let app = Dir::fresh().unwrap();
+    for (name, text) in [
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.count","name":"Count"},
+  "dataActor":{"scope":"session-reset","sources":["count"]}}"#,
+        ),
+        (
+            "app.contract",
+            "component App:\n  resource a = count() as shape number else empty()\n  view:\n    text \"Hello\"\n",
+        ),
+        ("app.ts", "let n = 0; export function count() { return ++n; }"),
+        ("app.test.contract", "test \"opens\":\n  expect state a == 1\n"),
+    ] {
+        std::fs::write(app.0.join(name), text).unwrap();
+    }
+    let build = crate::cli::AppBuilder {
+        typescript: |input| Err(format!("built for {:?}", input.actor)),
+        ..HTTP
+    };
+    let outcome = crate::cli::test_with_builder(&request(&app.0, "app.test.contract"), build);
+    let found = format!("{:?}", outcome.findings);
+    assert!(
+        found.contains("built for") && found.contains("count"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_module_answers_the_actor_after_the_calls_sent_with_it() {
+    // After its import, what the TypeScript build makes of an awaited call.
+    let build = crate::cli::AppBuilder {
+        typescript: |input| {
+            let source = std::fs::read_to_string(input.app.join("app.ts")).unwrap();
+            let (_, body) = source.split_once('\n').unwrap();
+            let module = exact_js_ibex_compile::compile_module("app.ts", body);
+            module.map(|m| m.bytes).map_err(|e| e.to_string())
+        },
+        ..HTTP
+    };
+    let files = [
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.scan","name":"Scan"},"packages":["local/item-code"],
+  "dataActor":{"scope":"session-reset","sources":["scan","seen"]}}"#,
+        ),
+        (
+            "modules/item-code/module.contract",
+            "module:\n  async normalize() -> string\n",
+        ),
+        (
+            "app.contract",
+            r#"component App:
+  mutation code as shape string
+  mutation before as shape string
+  action read:
+    send code = scan()
+    send before = seen()
+  view:
+    button("Read", press=read, testId="read")
+"#,
+        ),
+        (
+            "app.ts",
+            r#"import { normalize } from "local/item-code";
+let last = "none";
+const pending = new Map();
+const wait = () => new Promise((resolve) => {
+  pending.set(__exact_turn_host("local/item-code#normalize", "{}"), resolve);
+});
+export async function scan() {
+  last = await wait();
+  return last + (await wait());
+}
+export function seen() { return last; }
+export function __exactLocalPump() {
+  const text = __exact_turn_host("poll", "");
+  if (!text) return false;
+  const [id, value] = text.split(":+");
+  pending.get(id)(JSON.parse(value));
+  return true;
+}
+"#,
+        ),
+        (
+            "app.test.contract",
+            r#"test "in order":
+  answer call "normalize" with "A"
+  tap "read"
+  expect state code == "AA"
+  expect state before == "none"
+  tap "read"
+  expect state before == "A"
+  expect no failures
+"#,
+        ),
+    ];
+    let rows = reported_with(build, &files);
+    assert!(rows[0].2.is_empty(), "{rows:?}");
 }

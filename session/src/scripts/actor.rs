@@ -4,7 +4,7 @@
 use super::{HttpRequest, HttpTransport, Local, Reply, Step, Transport};
 use exact_js_api::{EngineConfig, ExecutionMode};
 use exact_js_ibex::actor::http::{Fetch, FetchReply};
-use exact_js_ibex::{IbexActorRuntime, IbexAppCarrier};
+use exact_js_ibex::{actor::ActorOperation, IbexActorRuntime, IbexAppCarrier, LocalRequest};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, SyncSender};
 use std::sync::Arc;
@@ -16,6 +16,8 @@ pub(super) enum Input {
         args: Vec<u8>,
     },
     Fetched(FetchReply),
+    /// Answer an operation of a module.
+    Operation(ActorOperation, LocalRequest),
     /// Forget the module, and fail the calls that wait.
     Reset,
 }
@@ -26,6 +28,7 @@ pub(super) struct Turn {
     /// The answers, by the keys of their calls.
     pub replies: Vec<(u64, Reply)>,
     pub fetch: Option<Fetch>,
+    pub operations: Vec<(ActorOperation, LocalRequest)>,
     /// Errors that belong to no call.
     pub faults: Vec<String>,
     /// The module is gone, and with it every request.
@@ -50,7 +53,6 @@ impl Actor {
         }
     }
 
-    /// `local` answers a module operation at once.
     pub fn run(&mut self, app: &IbexAppCarrier, input: Input, local: Option<&Local>) -> Turn {
         let mut turn = Turn::default();
         let instance = self.vm.instance();
@@ -65,18 +67,13 @@ impl Actor {
                 }
             }
             Input::Fetched(reply) => self.vm.complete_fetch(reply),
-            Input::Reset => self.vm.retire(),
-        }
-        loop {
-            let requests = self.vm.take_requests();
-            if requests.is_empty() {
-                break;
-            }
-            for (operation, request) in requests {
+            Input::Operation(operation, request) => {
                 let answer = local.expect("the plan declares each operation")(request);
                 self.vm.complete_reply(&operation, answer);
             }
+            Input::Reset => self.vm.retire(),
         }
+        turn.operations = self.vm.take_requests();
         turn.fetch = self.vm.take_fetch();
         turn.ended = self.vm.instance() != instance;
         let answered = self.vm.take_replies().into_iter();

@@ -4,9 +4,9 @@
 //! take turns, so a run never depends on timing.
 mod actor;
 
-use crate::carried::{failed, Hostless, Issued, ModuleNotice, ModuleWorker};
+use crate::carried::{failed, retired, Hostless, Issued, ModuleNotice, ModuleWorker};
 use crate::state::{Seen, State};
-use crate::test_faults::{Faults, KeptSecrets};
+use crate::test_faults::{refused, Faults, KeptSecrets};
 use actor::{Actor, Exchange, Input, Turn};
 use exact_engine_api::{CallFailure, CallFailureKind, Kind, Reply, Ticket, Work};
 use exact_engine_carrier::{Answered, Asked, Heard};
@@ -286,11 +286,18 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
 /// What the script's thread does next.
 enum Job {
     Function(Call, String, Vec<u8>),
-    /// An input of the actor, and the call that a request it leads to is reported under.
-    Actor(Option<Call>, Input),
+    /// An input of the actor, and what led to it.
+    Actor(Option<Cause>, Input),
 }
 
-const RETIRED: &str = "[js:retired]";
+/// What led to an input of the actor.
+#[derive(Clone)]
+struct Cause {
+    /// The requests that follow are reported under this call.
+    call: Call,
+    /// The last request before the input failed.
+    refused: bool,
+}
 
 /// The session actor as the engine's thread sees it.
 #[derive(Default)]
@@ -299,22 +306,8 @@ struct Session {
     epoch: u64,
     /// The calls it has not answered, by key.
     calls: BTreeMap<u64, Call>,
-    /// The epoch and source of each call whose answer the engine has not taken.
-    issued: BTreeMap<Ticket, (u64, String)>,
     /// Its requests whose replies the session holds, by number.
-    fetches: BTreeMap<u64, (Call, SyncSender<Reply>, Exchange)>,
-}
-
-/// What the engine gets for `reply`, now that navigation is at `epoch`. A reset can come between
-/// an answer of the actor and its delivery, and it fails the call.
-pub(crate) fn settled(carried: &mut Hostless, ticket: Ticket, epoch: u64, reply: Reply) -> Reply {
-    let issued = carried
-        .scripts()
-        .and_then(|scripts| scripts.actor.issued.remove(&ticket));
-    match issued {
-        Some((issued, source)) if issued != epoch => failed(&source, RETIRED),
-        _ => reply,
-    }
+    fetches: BTreeMap<u64, (Cause, SyncSender<Reply>, Exchange)>,
 }
 
 /// The calls of one session. Its commands or test steps answer the requests.
@@ -348,14 +341,20 @@ impl Scripts {
         }
     }
 
+    /// Whether the actor runs this source.
+    pub fn shares(&self, source: &String) -> bool {
+        self.actor.sources.contains(source)
+    }
+
     pub fn ask(&mut self, issued: Issued, Asked { key, source, args }: Asked) {
         let call = Call { key, issued };
-        let job = if self.actor.sources.contains(&source) {
-            let epoch = self.actor.epoch;
-            (self.actor.issued).insert(call.ticket(), (epoch, source.clone()));
+        let job = if self.shares(&source) {
             self.actor.calls.insert(key, call.clone());
-            let input = Input::Call { key, source, args };
-            Job::Actor(Some(call), input)
+            let cause = Cause {
+                call,
+                refused: false,
+            };
+            Job::Actor(Some(cause), Input::Call { key, source, args })
         } else {
             Job::Function(call, source, args)
         };
@@ -389,7 +388,7 @@ impl Scripts {
                     self.script.call(&call.issued, source, args);
                     self.follow(call, door, faults);
                 }
-                Some(Job::Actor(caller, input)) => self.turn(caller, input, door, faults),
+                Some(Job::Actor(cause, input)) => self.turn(cause, input, door, faults),
                 None => break,
             }
         }
@@ -417,7 +416,7 @@ impl Scripts {
             match job {
                 Job::Function(..) => self.queue.push_back(job),
                 Job::Actor(_, Input::Call { key, source, .. }) => {
-                    self.settle(key, failed(&source, RETIRED), faults);
+                    self.settle(key, retired(&source), faults);
                 }
                 Job::Actor(..) => {}
             }
@@ -426,22 +425,19 @@ impl Scripts {
 
     fn turn(
         &mut self,
-        caller: Option<Call>,
+        cause: Option<Cause>,
         input: Input,
         door: &mut dyn Door,
         faults: Option<&Faults>,
     ) {
-        let (fetched, reset) = (
-            matches!(input, Input::Fetched(_)),
-            matches!(input, Input::Reset),
-        );
-        let from = caller.as_ref().filter(|_| fetched).map(Call::ticket);
+        let reset = matches!(input, Input::Reset);
         let turn = self.script.turn(input);
         for (key, reply) in turn.replies {
-            if let (Some(from), Some(call), Some(faults)) =
-                (from, self.actor.calls.get(&key), faults)
+            if let (Some(cause), Some(call), Some(faults)) =
+                (&cause, self.actor.calls.get(&key), faults)
             {
-                faults.lock().joined.insert(call.ticket(), from);
+                let settled = &mut faults.lock().settled;
+                settled.insert(call.ticket(), cause.refused);
             }
             self.settle(key, reply, faults);
         }
@@ -454,9 +450,21 @@ impl Scripts {
         if turn.ended && !reset {
             self.end_actor(faults);
         }
-        if let (Some(fetch), Some(caller)) = (turn.fetch, caller) {
+        let Some(cause) = cause else {
+            return;
+        };
+        // Its modules answer after the calls that already wait, as on a device.
+        for (operation, request) in turn.operations {
+            let input = Input::Operation(operation, request);
+            self.queue.push_back(Job::Actor(Some(cause.clone()), input));
+        }
+        if let Some(fetch) = turn.fetch {
+            let cause = Cause {
+                refused: false,
+                ..cause
+            };
             match Exchange::start(fetch) {
-                Ok(exchange) => self.exchange(caller, exchange, door, faults),
+                Ok(exchange) => self.exchange(cause, exchange, door, faults),
                 Err(_) => self.reset_actor(faults),
             }
         }
@@ -465,7 +473,7 @@ impl Scripts {
     /// Follow a request of the actor until the session holds its reply or it ends.
     fn exchange(
         &mut self,
-        caller: Call,
+        mut cause: Cause,
         exchange: Exchange,
         door: &mut dyn Door,
         faults: Option<&Faults>,
@@ -474,17 +482,20 @@ impl Scripts {
             match exchange.next() {
                 Ok((request, waiting)) => {
                     self.requests += 1;
-                    match door.request(caller.work(request), self.requests, faults) {
-                        Some(reply) => drop(waiting.send(reply)),
+                    match door.request(cause.call.work(request), self.requests, faults) {
+                        Some(reply) => {
+                            cause.refused = refused(&reply);
+                            let _ = waiting.send(reply);
+                        }
                         None => {
-                            let held = (caller, waiting, exchange);
+                            let held = (cause, waiting, exchange);
                             self.actor.fetches.insert(self.requests, held);
                             return;
                         }
                     }
                 }
                 Err(Some(reply)) => {
-                    let job = Job::Actor(Some(caller), Input::Fetched(reply));
+                    let job = Job::Actor(Some(cause), Input::Fetched(reply));
                     return self.queue.push_back(job);
                 }
                 Err(None) => return self.reset_actor(faults),
@@ -511,9 +522,10 @@ impl Scripts {
         if let Some((call, _, waiting)) = self.parked.take_if(|(_, id, _)| *id == request) {
             let _ = waiting.send(reply);
             self.follow(call, door, faults);
-        } else if let Some((caller, waiting, exchange)) = self.actor.fetches.remove(&request) {
+        } else if let Some((mut cause, waiting, exchange)) = self.actor.fetches.remove(&request) {
+            cause.refused = refused(&reply);
             let _ = waiting.send(reply);
-            self.exchange(caller, exchange, door, faults);
+            self.exchange(cause, exchange, door, faults);
         }
     }
 
