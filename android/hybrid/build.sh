@@ -1195,8 +1195,8 @@ else
 
     if [ "$has_native_views$has_local_calls$has_frame_tabs" != "000" ]; then
         mkdir -p "$stage/app-module-classes"
-        app_module_cp="$android_jar:$kotlin_stdlib:$nv_stage/exact-native-api.jar"
-        for lib in "$nv_stage"/src/*.jar; do
+        app_module_cp="$android_jar:$kotlin_stdlib"
+        for lib in "$nv_stage/exact-native-api.jar" "$nv_stage"/src/*.jar; do
             [ -f "$lib" ] || continue
             app_module_cp="$app_module_cp:$lib"
         done

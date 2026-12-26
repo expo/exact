@@ -230,7 +230,7 @@ world_game=plant-life
 
 #[cfg(unix)]
 #[test]
-fn the_generated_protocol_routes_are_compiled_once() {
+fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
     let script = include_str!("../build.sh");
     let part = |from: &str, to: &str| {
         let part = &script[script.find(from).expect(from)..];
@@ -265,7 +265,8 @@ for used in 000 001 010 011 100 101 110 111; do
 {host}
     printf '%s\n' "$@" >> "$stage/compiled"
 {modules}
-    if [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ]; then
+    if [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
+        grep -q exact-native-api.jar "$stage/compiled"; then
         echo "views, calls, tabs $used:" >&2
         cat "$stage/compiled" >&2
         exit 1
