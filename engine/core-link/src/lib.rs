@@ -58,6 +58,8 @@ use native::{emit_for, NativeTarget};
 mod post_stream;
 pub use post_stream::PostStream;
 mod predicates;
+mod reach;
+pub use reach::{instruction, kinds, Reach};
 pub mod reader;
 mod style;
 mod style_entries;
@@ -126,6 +128,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         shared_answers: plan.shares_answers(),
         send_keys: plan.has_send_keys(),
         shared_derives: exact_core_eval::shares(plan),
+        run_room: exact_core_plan::pads_runs(plan),
     }
 }
 
@@ -276,7 +279,7 @@ fn link_product<const EMIT: bool>(
     tier2: bool,
     native_target: Option<NativeTarget>,
     literal_colours: bool,
-    module_development: bool,
+    reach: Reach,
     sites: &mut ProductGaps,
 ) -> Result<(String, bool, u32), String> {
     let _batch = style::theme_batch::enter(p);
@@ -311,51 +314,57 @@ fn link_product<const EMIT: bool>(
         return Err("Android openURL and share require --cfg exact_android_open_url".into());
     }
     native::require_presenters(p, native_target)?;
-    let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
-    let mut out = native::body_links(p, session, module_development)?;
-    if module_development || has("style.grid_template_rows") {
+    let any = reach != Reach::Plan;
+    let session =
+        reach == Reach::Expressions || exact_core_plan::needs_session(p, used, base_links.opcodes);
+    let mut out = native::body_links(p, session, any)?;
+    if any || has("style.grid_template_rows") {
         out.push_str(exact_plan::code_links::GRID_ROWS);
     }
-    if module_development || has("style.order") {
+    if any || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
     }
-    if module_development || has("style.fit") {
+    if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
     }
-    if module_development || p.has_http_context() {
+    let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+    if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
+        out.push_str(exact_plan::code_links::RUN_ROOM);
+    }
+    if any || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }
-    if module_development || has("table.route_results") {
+    if any || has("table.route_results") {
         out.push_str(exact_plan::code_links::ROUTE_RESULTS);
     }
-    if module_development || p.shares_answers() {
+    if any || p.shares_answers() {
         out.push_str(exact_plan::code_links::SHARED_ANSWERS);
     }
-    if module_development || has("table.send_keys") {
+    if any || has("table.send_keys") {
         out.push_str(exact_plan::code_links::SEND_KEYS);
     }
-    if module_development || has("table.date_styles") {
+    if any || has("table.date_styles") {
         out.push_str(exact_plan::code_links::DATE_STYLES);
     }
-    if module_development || p.has_full_dates() {
+    if any || p.has_full_dates() {
         out.push_str(exact_plan::code_links::FULL_DATES);
     }
-    if module_development || prints_file_sizes(p) {
+    if any || prints_file_sizes(p) {
         out.push_str(exact_plan::code_links::FILE_SIZES);
     }
-    if module_development || uses_format_hours(p) {
+    if any || uses_format_hours(p) {
         out.push_str(exact_plan::code_links::FORMAT_HOURS);
     }
-    if module_development || exact_origin_state::time::reads_first_day(p) {
+    if any || exact_origin_state::time::reads_first_day(p) {
         out.push_str(exact_plan::code_links::FIRST_DAY);
     }
-    if module_development || p.chooses_locale() {
+    if any || p.chooses_locale() {
         out.push_str(exact_plan::code_links::LOCALE_CHOICE);
     }
-    if module_development || plan_uses_family_headings(p) {
+    if any || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
     }
-    if module_development
+    if any
         || p.bindings.iter().any(|b| {
             use exact_core_plan::BindingKey;
             b.style_id()
@@ -376,7 +385,7 @@ fn link_product<const EMIT: bool>(
     let (layout, layout_mask) = if terminal_surface {
         ("Some(exact_core_layout::driver_terminal)", 0)
     } else {
-        driver(p, flex, grid, buttons, tier2)
+        driver(p, flex, grid, buttons, tier2, reach != Reach::Expressions)
     };
     let uses_data = exact_core_plan::uses_data(p, used);
     let routes = match (p.router.is_some(), uses_data) {
@@ -402,7 +411,10 @@ fn link_product<const EMIT: bool>(
     // The rows of the admission table with no unit that the plan declares: the product
     // selects those, in its table and in each link that walks a node's style bindings.
     let unread = exact_core_plan::unread_rows(p);
-    let choices = native::style_choices(p);
+    let mut choices = native::style_choices(p);
+    if reach == Reach::Expressions {
+        choices |= exact_core_plan::GUARD_CALLS;
+    }
     let has_components = !p.component_defs.is_empty();
     let mut rows = unread | (choices & exact_core_plan::GUARD_CALLS);
     if exact_core_plan::visibility::selected(used) {
@@ -490,8 +502,10 @@ fn link_product<const EMIT: bool>(
             .package_extensions()
             .values()
             .any(|pkg| pkg.starts_with("local/"));
-        let activity =
-            has("send.startActivity") || has("send.updateActivity") || has("send.endActivity");
+        let activity = has("send.startActivity")
+            || has("send.updateActivity")
+            || has("send.endActivity")
+            || has("send.commitTextRange");
         let link = if local || public_account {
             "SOURCES"
         } else if !has("opcode.Send") {
@@ -561,7 +575,7 @@ fn link_product<const EMIT: bool>(
         }
     };
     let mut theme = linked_theme(p);
-    if module_development {
+    if reach == Reach::Development {
         native::read_values(host, with_images, &mut styles, &mut theme);
     }
     use exact_core_plan as plan;
@@ -577,7 +591,9 @@ fn link_product<const EMIT: bool>(
     };
     let selection = has("style.user_select");
     let paragraphs = selection && exact_core_plan::uses_selectable_paragraph(p, host);
-    let groups = selection && exact_core_plan::uses_selection_group(p);
+    let groups =
+        selection && exact_core_plan::uses_selection_group(p, host == AdmissionHost::UIKit);
+    let native_mask = native_mask | u8::from(groups) * plan::native_tables::PRESENTATION;
     let native = if native_mask == 0 && !paragraphs && !groups && !sheet_headers {
         "None".to_owned()
     } else {
@@ -654,6 +670,7 @@ fn link_product<const EMIT: bool>(
                     "command.fastSeek",
                     "command.requestPictureInPicture",
                     "command.exitPictureInPicture",
+                    "send.commitTextRange",
                 ]
                 .into_iter()
                 .any(has)
@@ -661,7 +678,7 @@ fn link_product<const EMIT: bool>(
                 && (has("command.saveFile.text") || plan::document_commands_required(p)),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
-    let decoder = native::decoder_link(p, property_mask);
+    let decoder = native::decoder_link(p, property_mask, reach);
     writeln!(
         out,
         "    product: Some(&exact_core_plan::Product {{ flex: {flex}, grid: {grid}, buttons: {buttons}, bound_edges: &{edges:?} }}),\n    clipboard: {clipboard},\n    property_mask: {property_mask},\n    decoder: exact_core_plan::Decoder::{decoder},\n    style_column: {style_column},\n    uikit_row_inset: None,\n    run: {run},\n    layout: {layout},\n    routes: {routes},\n    regions: {regions},\n    clips: {clips},\n    styles: {styles},\n    data: {data},\n    fetches: {fetches},\n    theme: {theme},\n    columns: {columns},\n    native: {native},\n}}\n}}"

@@ -1,6 +1,6 @@
 /*path-params{*/const /*reserved{*/formatPath/*}else{*/routePathname/*}reserved*/=(row,params)=>'/'+/*spelling{*/(row.spell||row.parts)/*}else{*/row.parts/*}spelling*/.map(p=>params&&p.startsWith(':')?urlEncode(params[p.slice(1)]):p).join('/');
 /*reserved{*/function routePathname(row,params){
-  const path=formatPath(row,params),owner=routeURL(path).row;
+  const path=formatPath(row,params),owner=routeURL(path,null).row;
   if(owner!==row)urlRefuse('UnknownRoute',row.name,path+' belongs to '+owner.name+'. Choose a different path value.');
   return path;
 }/*}else{*//*}reserved*/
@@ -84,7 +84,7 @@ function routeURL(raw,external=false){
     if(/*queries{*/!queryNames.includes(name)/*}else{*/true/*}queries*//*path-params{*/&&!row.parts.includes(':'+name)/*}else{*//*}path-params*//*numbered{*/&&!numberedQuery(name)/*}else{*//*}numbered*/)urlRefuse('UnknownParameter',name,'use a parameter declared on this destination');/*}scoped*/
   /*path-params{*/for(const [name,value]of ordered)if(row.parts.includes(':'+name)&&(!value||value==='.'||value==='..'||/[\/\\\0]/.test(value)))urlRefuse('Type',name,'exclude ., .., separators and NUL from path segments');/*}else{*//*}path-params*//*}names-only*/
   /*typed{*/for(const [name,value]of /*query.list*/)routeCheckType(row,name,value);/*}else{*//*}typed*/
-  /*scoped{*/if(row.req)for(const req of row.req)if(!kept.some(([n])=>n===req))urlRefuse('Missing',req,'supply the required query parameter');/*}else{*//*}scoped*/
+  /*scoped{*/if(/*reserved{*/external!==null&&/*}else{*//*}reserved*/row.req)for(const req of row.req)if(!kept.some(([n])=>n===req))urlRefuse('Missing',req,'supply the required query parameter');/*}else{*//*}scoped*/
   /*contexts{*/let ctxUrl,ctxParsed;
   if(context!==undefined){
     const child=routeURL(context);

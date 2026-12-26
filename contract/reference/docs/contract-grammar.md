@@ -274,6 +274,42 @@ leaves a later send's failure standing. A failed request retains its previous va
 does not retry, and does not run `then`. A synchronous throw that refuses the sending
 action still rolls that action back; only an admitted request's failure persists.
 
+The action after `then` can take one parameter of the mutation's answer type. It
+gets the answer that ran it, also when the mutation has been cleared or answered again since,
+so several mutations can share it:
+
+```contract
+type Ack = { error: string }
+
+source decide(id: string) -> Ack:
+  url "https://desk.example/decide"
+  method "POST"
+  body json
+
+source revoke(id: string) -> Ack:
+  url "https://desk.example/revoke"
+  method "POST"
+  body json
+
+component App:
+  state problem = ""
+  mutation decided as shape Ack then noteError
+  mutation revoked as shape Ack then noteError
+  action noteError(r: Ack):
+    problem = r.error
+  action approve:
+    send decided = decide("a1")
+  action undo:
+    send revoked = revoke("a1")
+  view:
+    column:
+      button "Approve" press=approve
+      button "Undo" press=undo
+      text problem
+```
+
+Each accepted answer runs the action once. An action without a parameter reads the mutation.
+
 A mutation can end with `on failed(e):` after the optional `then` clause. Indent
 the handler's actions beneath it. The handler runs once for each failure the
 mutation accepts, with `e` bound to that send's `Failure`. Late replies to
@@ -347,9 +383,7 @@ component App:
 
 `landed` runs once for each reply, on a turn of its own, in the order the replies
 arrive. Failures join the same order through `on failed`. An action of the root also
-receives the reply to a row that has left the list. A mutation without `parallel`
-keeps its reply in the slot until `then` runs, so its action takes no parameters and
-reads the slot.
+receives the reply to a row that has left the list.
 
 A child component can own a mutation in any of these places:
 

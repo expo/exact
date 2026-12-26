@@ -31,11 +31,7 @@ pub const HOLD: u32 = u32::MAX;
 pub(crate) struct PendingInvokerTransition {
     pub(crate) target: u32,
     pub(crate) command: u32,
-    #[cfg(exact_popover_anchor)]
     pub(crate) opener: (u32, u32),
-    /// The menu whose item was pressed.
-    #[cfg(any(exact_popovers, not(exact_core_product)))]
-    pub(crate) menu: Option<u32>,
 }
 
 impl PendingInvokerTransition {
@@ -186,19 +182,6 @@ impl DialogHostState {
             return true;
         }
         root != 0
-    }
-
-    /// The open menu that holds `node`.
-    #[cfg(any(exact_popovers, not(exact_core_product)))]
-    fn open_menu_of(&self, snapshot: &Snapshot, node: u32) -> Option<u32> {
-        let mut root = snapshot.parent(node)?;
-        while !self.hidden_roots.contains(&root) {
-            root = snapshot.parent(root)?;
-        }
-        (self.is_open(root)
-            && self.popovers.contains(&root)
-            && snapshot.role(root) == Some(exact_scene::Role::Menu))
-        .then_some(root)
     }
 
     pub fn clear_cache(&mut self) {
@@ -358,13 +341,47 @@ impl DialogHostState {
         // The press that removed the box can also close the popover, one frame later.
         let mut waiting = self.deferred_invokers.iter();
         let closes = waiting.any(|i| {
-            i.menu == Some(popover) || i.target == popover && matches!(i.command, 2 | 5 | 6)
+            if !i.opens(self) {
+                return i.target == popover && matches!(i.command, 2 | 5 | 6);
+            }
+            let opener = (i.command != 1).then_some(i.opener.0);
+            let hidden = self.hidden_by(engine, snapshot, i.target, opener);
+            !self.is_open(i.target) && hidden.iter().any(|&(id, _)| id == popover)
         });
         Some([
             anchor.map_or(if closes { HOLD } else { 0 }, |(part, _)| part.owner),
             opener.map_or(0, |&(node, _)| node),
             area,
         ])
+    }
+
+    /// The popovers that opening `target` hides in HTML, topmost first. An `auto` popover and a
+    /// modal dialog hide the `auto` and `hint` ones, and a `hint` hides the hints. A popover that
+    /// holds `target`, or the `opener` of a popover, stays with all below it.
+    #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+    fn hidden_by(
+        &self,
+        engine: &crate::core_engine::CoreEngine,
+        snapshot: &Snapshot,
+        target: u32,
+        opener: Option<u32>,
+    ) -> Vec<(u32, u32)> {
+        let mode = |id: u32| match id != target && self.popovers.contains(&id) {
+            true => engine.popover_mode(id),
+            false => 0,
+        };
+        let reach = opener.map_or(2, |_| engine.popover_mode(target));
+        let holds = |id: u32, node: u32| {
+            let mut around = std::iter::successors(Some(node), |&n| snapshot.parent(n));
+            around.any(|node| node == id)
+        };
+        let kept = self.open.iter().rposition(|&(id, _)| {
+            mode(id) != 0 && (holds(id, target) || opener.is_some_and(|opener| holds(id, opener)))
+        });
+        let above = &self.open[kept.map_or(0, |at| at + 1)..];
+        (above.iter().rev().copied())
+            .filter(|&(id, _)| (1..=reach).contains(&mode(id)))
+            .collect()
     }
 
     fn closedby(&self, row: &Dialog, _engine: &crate::core_engine::CoreEngine) -> u32 {
@@ -809,6 +826,8 @@ impl crate::Session {
         let mut changed = false;
         let mut closed_targets: Vec<(u32, u32)> = Vec::new();
         for cmd in commands {
+            let source = cmd.popover.and_then(|popover| popover.source);
+            let opener = source.map_or(0, |(node, _)| node);
             match cmd.action {
                 DialogAction::ShowModal | DialogAction::Show => {
                     self.dialogs.closed_in_pending_turn.remove(&cmd.target);
@@ -818,6 +837,7 @@ impl crate::Session {
                         cmd.action == DialogAction::Show,
                     ) {
                         changed = true;
+                        closed_targets.extend(self.hide_popovers_for(cmd.target, opener));
                     }
                 }
                 DialogAction::Close | DialogAction::Hide => {
@@ -837,6 +857,7 @@ impl crate::Session {
                     } else if self.dialogs.open_dialog(&self.snapshot, cmd.target, true) {
                         self.dialogs.closed_in_pending_turn.remove(&cmd.target);
                         changed = true;
+                        closed_targets.extend(self.hide_popovers_for(cmd.target, opener));
                     }
                 }
             }
@@ -858,18 +879,6 @@ impl crate::Session {
         let closed_by_handler = std::mem::take(&mut self.dialogs.closed_in_pending_turn);
         for item in deferred {
             if item.opens(&self.dialogs) {
-                // As with `showModal()` in HTML, the menu closes before the dialog opens. A
-                // dialog that the item's own action opened over the menu stays.
-                #[cfg(any(exact_popovers, not(exact_core_product)))]
-                if let Some(menu) = item.menu {
-                    if self.dialogs.open.last().is_some_and(|&(id, _)| id == menu)
-                        && !closed_by_handler.contains(&item.target)
-                        && !self.dialogs.is_open(item.target)
-                        && self.snapshot.dialog_can_open(item.target, true)
-                    {
-                        self.close_dialog_and_notify(menu, now_ms);
-                    }
-                }
                 if !closed_by_handler.contains(&item.target)
                     && self
                         .dialogs
@@ -877,8 +886,8 @@ impl crate::Session {
                 {
                     #[cfg(exact_popover_anchor)]
                     self.dialogs.openers.insert(item.target, item.opener);
-                    self.sync_presented_dialogs_to_engine(&[]);
-                    self.dialogs.pending_tail_sync = true;
+                    let hidden = self.hide_popovers_for(item.target, item.opener.0);
+                    self.after_closing(&hidden, now_ms);
                 }
             } else if matches!(item.command, 2 | 5 | 6) {
                 self.close_dialog_and_notify(item.target, now_ms);
@@ -954,13 +963,6 @@ impl crate::Session {
         now_ms: u64,
     ) -> Option<bool> {
         let action = classify_press(&self.snapshot, shown.node);
-        #[cfg(any(exact_popovers, not(exact_core_product)))]
-        let menu = match action {
-            DialogPressAction::Invoker { command: 1, .. } => {
-                self.dialogs.open_menu_of(&self.snapshot, shown.node)
-            }
-            _ => None,
-        };
         let mut activate =
             || self.post_native_dialog_event(shown, NativeEvent::Activate, 0, mouse, false, now_ms);
         match action {
@@ -987,10 +989,7 @@ impl crate::Session {
                     .push(PendingInvokerTransition {
                         target,
                         command,
-                        #[cfg(exact_popover_anchor)]
                         opener: (shown.node, shown.generation),
-                        #[cfg(any(exact_popovers, not(exact_core_product)))]
-                        menu,
                     });
                 Some(true)
             }
@@ -1002,13 +1001,32 @@ impl crate::Session {
         let Some(closed) = self.dialogs.close_dialog(dialog_node) else {
             return false;
         };
-        self.sync_presented_dialogs_to_engine(&closed);
+        self.after_closing(&closed, now_ms);
+        true
+    }
+
+    fn after_closing(&mut self, closed: &[(u32, u32)], now_ms: u64) {
+        self.sync_presented_dialogs_to_engine(closed);
         self.dialogs.pending_tail_sync = true;
         let rev = self.snapshot.header.revision;
-        for (id, gen) in closed {
+        for &(id, gen) in closed {
             self.deliver_dialog_close_event(rev, id, gen, now_ms);
         }
-        true
+    }
+
+    /// Take away what [`DialogHostState::hidden_by`] says, once `target` is open.
+    #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+    fn hide_popovers_for(&mut self, target: u32, opener: u32) -> Vec<(u32, u32)> {
+        let dialogs = &mut self.dialogs;
+        let opener = dialogs.popovers.contains(&target).then_some(opener);
+        let hidden = dialogs.hidden_by(&self.engine, &self.snapshot, target, opener);
+        dialogs.open.retain(|open| !hidden.contains(open));
+        hidden
+    }
+
+    #[cfg(not(any(exact_popovers, all(exact_android_canvas, not(exact_core_product)))))]
+    fn hide_popovers_for(&mut self, _target: u32, _opener: u32) -> Vec<(u32, u32)> {
+        Vec::new()
     }
 
     /// Request closing an open dialog via backdrop tap / system Back (`closedby` + `cancel` event),
@@ -1054,7 +1072,11 @@ impl crate::Session {
         let req_id = self.dialogs.next_request;
         #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
         if !projected {
-            self.engine.check_live_request(req_id);
+            #[cfg(any(exact_popovers, not(exact_core_product)))]
+            let popover = self.dialogs.popovers.contains(&id);
+            #[cfg(not(any(exact_popovers, not(exact_core_product))))]
+            let popover = false;
+            self.engine.check_live_request(req_id, popover);
         }
         let rev = self.snapshot.header.revision;
         let _ = self.post_native_dialog_event(

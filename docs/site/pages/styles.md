@@ -285,6 +285,8 @@ component App:
 
 An iOS build reads `styles.ios.contract`, and every other build reads `styles.contract`. The suffix is `ios`, `macos`, `tvos`, `android`, `web`, `linux` or `windows`. Both files must declare each name in the line, and a style takes the same parameters in both. Any declaration that a `use` line can name works in the same way: a component, a `fn`, a `type`, an `enum`, `data` or `keyframes`. A `fn` can have another body, and `data` other content.
 
+A platform's file can also `use` a package that the other files do not. List the package in `packages` in `app.json`. A build links it only if its own files use it.
+
 To test a platform's own file, [run the tests as that platform](testing.md#run-the-tests-as-another-platform).
 
 ## Publish a value to a web stylesheet
@@ -460,14 +462,14 @@ component Entry:
 
 A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `text`.
 
-| On an inner `text` | Web, iOS, Android | macOS | Linux | Windows |
+| On an inner `text` | Web, iOS, macOS | Android | Linux | Windows |
 | --- | --- | --- | --- | --- |
 | Font, weight, `color`, underline | Yes | Yes | Yes | Yes |
-| `background-color` | Yes | Not drawn | Not drawn | Yes |
-| `href`, or `press` with `role="link"` | Yes | Yes | No | No |
-| `press` with `role="button"` | Yes | No | No | No |
+| `background-color` | Yes | Yes | Not drawn | Yes |
+| `padding-left`, `padding-right` | Yes | No | No | No |
+| `href`, or `press` with a `role` | Yes | Yes | No | No |
 
-`exact check` does not report the missing ones yet. Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
+`exact check` does not report the missing ones yet. On iOS and macOS, a percentage and the padding above and below an inner `text` have no effect. Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
 
 ## Font sizes
 

@@ -1,4 +1,4 @@
-use super::{link_product, Admission, AdmissionHost, StyleColumn, DYNAMIC_LITERAL_COLOURS};
+use super::{link_product, Admission, AdmissionHost, Reach, StyleColumn, DYNAMIC_LITERAL_COLOURS};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingsId, BindingsRow, EventKind::Scrolldragstart, NodesId, Plan};
@@ -138,7 +138,8 @@ pub fn admit_appkit_with_sites(
         scene_admission: native.then_some(scene),
         host: AdmissionHost::AppKit,
     });
-    link_product::<false>(p, false, images, false, target, true, true, sites).map(drop)
+    let reach = Reach::Development;
+    link_product::<false>(p, false, images, false, target, true, reach, sites).map(drop)
 }
 
 /// Return the generated links and their property mask for archive selection.
@@ -148,14 +149,14 @@ pub fn emit_apple_with_sites(
     tier2: bool,
     host: AdmissionHost,
     scene_admission: Option<bool>,
-    dev: bool,
+    reach: Reach,
     gaps: &mut ProductGaps,
 ) -> Result<(String, u32), String> {
     let target = Some(NativeTarget {
         host,
         scene_admission,
     });
-    link_product::<true>(p, false, images, tier2, target, true, dev, gaps)
+    link_product::<true>(p, false, images, tier2, target, true, reach, gaps)
         .map(|(src, _, mask)| (src, mask))
 }
 
@@ -344,10 +345,8 @@ pub(super) fn read_values(
     }
 }
 
-pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<String, String> {
-    let mut out = String::from(exact_plan::code_links::header(
-        development || p.needs_code_paging(),
-    ));
+pub(super) fn body_links(p: &Plan, session: bool, any: bool) -> Result<String, String> {
+    let mut out = String::from(exact_plan::code_links::header(any || p.needs_code_paging()));
     let mut bodies = BTreeSet::new();
     if session {
         p.each_step_body(&mut |row| {
@@ -358,7 +357,7 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
     }
     // Local packages can relocate every string operand without changing a host feature.
     // Validate the same code as a release, then resolve it from the current plan on boot.
-    if session && development {
+    if session && any {
         for bytes in bodies {
             exact_core_eval::lower(&bytes)?;
         }
@@ -460,9 +459,10 @@ fn capped_bodies(
     Ok(())
 }
 
-pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
+pub(super) fn decoder_link(p: &Plan, property_mask: u32, reach: Reach) -> String {
+    let open = reach == Reach::Expressions;
     let failures = !p.mutation_failures.is_empty();
-    let mut decoder = if !p.has_timer_delays() {
+    let mut decoder = if !(open || p.has_timer_delays()) {
         let name = if failures { "with_failures" } else { "new" };
         format!("{name}({property_mask}, PAGED_CODE)")
     } else {
@@ -471,7 +471,7 @@ pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
     if !p.declared_defaults().is_empty() {
         decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
     }
-    if p.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0 {
+    if open || p.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0 {
         decoder.push_str(exact_plan::code_links::FUNCTIONS);
     }
     if !p.refusals.is_empty() {
@@ -655,7 +655,8 @@ pub(super) fn emit_for(
     dev: bool,
 ) -> Result<(String, bool), String> {
     let mut sites = ProductGaps::default();
-    link_product::<true>(p, term, images, tier2, target, colours, dev, &mut sites)
+    let reach = if dev { Reach::Development } else { Reach::Plan };
+    link_product::<true>(p, term, images, tier2, target, colours, reach, &mut sites)
         .map(|(src, data, _)| (src, data))
 }
 
