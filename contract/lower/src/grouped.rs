@@ -704,8 +704,14 @@ fn section(
     // where it has one shape for both (the Mac's form), its inset and its
     // corners are the inset list's, and are no row elsewhere.
     let (edge, corner) = match style {
-        "inset-grouped" => (Some("card-inset"), Some("card-radius")),
-        "grouped" => (Some("edge-inset"), Some("edge-radius")),
+        "inset-grouped" => (
+            Some("card-inset"),
+            Some(("card-radius", "card-corner-shape")),
+        ),
+        "grouped" => (
+            Some("edge-inset"),
+            Some(("edge-radius", "edge-corner-shape")),
+        ),
         _ => (None, None),
     };
     if let Some(edge) = edge {
@@ -714,10 +720,12 @@ fn section(
             list.margin("margin-right", edge, span),
         ]);
     }
-    // No card, no card corners to clip a header image to; their curve is the platform's (the Mac's continuous).
-    if let Some(corner) = corner.filter(|_| !cardless) {
-        let shape = m("corner-shape", "card-corner-shape", span);
-        group.extend([m("border-radius", corner, span), shape]);
+    // No card, no card corners to clip a header image to; their curve is the platform's.
+    if let Some((radius, shape)) = corner.filter(|_| !cardless) {
+        group.extend([
+            m("border-radius", radius, span),
+            m("corner-shape", shape, span),
+        ]);
     }
     // Where a platform's separator stands between two rows and takes no
     // height from either (the Mac's), the rows are that far apart and the

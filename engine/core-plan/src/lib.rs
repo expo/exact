@@ -90,7 +90,11 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
 pub fn appkit_command(name: &str) -> bool {
     matches!(
         name,
-        "hideWindow" | "setWindowOpacity" | "exitFullscreen" | PAGE_ZOOM_COMMAND
+        "hideWindow"
+            | "setWindowOpacity"
+            | "exitFullscreen"
+            | "requestFullscreen.window"
+            | PAGE_ZOOM_COMMAND
     )
 }
 
@@ -146,14 +150,14 @@ pub use exact_core::layout_seam::read_border;
 pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
-pub use runs::{any_run, pads_runs, run_binds};
+pub use runs::{any_run, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
     disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
-    keyboard_dismissal, mount_parents, needs_clips, needs_date_picker, needs_slider_text,
-    needs_switch, needs_toggle, node_bindings, permanent_title, plain_line, range_input,
-    range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
+    hosts_spinbutton, keyboard_dismissal, mount_parents, needs_clips, needs_date_picker,
+    needs_slider_text, needs_switch, needs_toggle, node_bindings, own_spinbutton, permanent_title,
+    plain_line, range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,

@@ -2,7 +2,7 @@
 use super::{App, Plan};
 use exact_core_link::reader::{self, Web};
 use exact_core_plan::{vocab::PropId, BindingKey};
-use exact_plan::EventKind::{Load, Message};
+use exact_plan::EventKind::{Close, Load, Message};
 use std::{collections::BTreeMap, path::Path};
 
 pub(super) const REFUSAL: &str = "This Linux window has no `iframe`. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Remove it from the Linux entry.";
@@ -37,10 +37,10 @@ pub(super) fn shows(app: &App) -> bool {
 
 pub(super) fn documents(plan: &Plan, root: &Path) -> Result<BTreeMap<u32, String>, String> {
     let web = Web {
-        keeps: true,
+        allows: &["allow-same-origin", "allow-forms", "allow-popups"],
         moves: false,
     };
-    let events = &[Load, Message];
+    let events = &[Load, Message, Close];
     let documents = reader::documents(plan, root, false, "Linux", events, Some(web))?;
     if documents.iter().map(|(_, html)| html.len()).sum::<usize>() > BYTES {
         return Err("The HTML files of a Linux app's `iframe` elements hold at most 4 MB.".into());

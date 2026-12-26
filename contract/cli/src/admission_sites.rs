@@ -238,6 +238,41 @@ fn column_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Co
     errors
 }
 
+/// What a press gives a named child. macOS shows the resting style, as it does for the press of an
+/// element itself.
+fn pressed_child_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    let kept = |name: &str| {
+        target == "web"
+            || target == "macos" && matches!(name, "background-color" | "opacity" | "scale")
+    };
+    let mut looks = plan.looks.iter().filter(|look| look.held() == 3);
+    let refused = |id| {
+        let row = StyleId::from_bit(plan.binding(id).id.into());
+        row.is_some_and(|row| !kept(&row.name().replace('_', "-")))
+    };
+    if !looks.any(|look| look.bindings.iter().any(refused)) {
+        return None;
+    }
+    let message = if target == "macos" {
+        "`macos` accepts only `background-color`, `opacity` and `scale` for a child that `:active` names. Remove the other rows or target web.".to_owned()
+    } else {
+        format!("`{target}` does not yet restyle a child that `:active` names. The web does. Here, put the rows in the `:active` block of the element itself, or choose the child's style from state.")
+    };
+    let mut rows = map.iter().flat_map(|m| &m.sites.pressed_children);
+    let refusal = contract_lower::LowerError {
+        id: "lower-state-target",
+        span: rows
+            .find(|(_, name)| !kept(name))
+            .map_or(Span::default(), |(span, _)| *span),
+        message,
+    };
+    Some(refusal.into())
+}
+
 fn sets_style(plan: &Plan, rows: &[StyleId]) -> bool {
     use exact_core_plan::BindingKey as _;
     plan.bindings
@@ -316,6 +351,7 @@ pub(crate) fn check_saved_host_support(
     let mut errors = image_refusals(plan, target, None);
     errors.extend(writing_mode_refusals(plan, target, None));
     errors.extend(column_refusals(plan, target, None));
+    errors.extend(pressed_child_refusal(plan, target, None));
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
     errors.extend(value_refusals(plan, target, None));
@@ -421,6 +457,7 @@ impl SourceMap {
         errors.extend(crate::module_targets::reminder_refusal(full, target));
         errors.extend(writing_mode_refusals(full, target, Some(map)));
         errors.extend(column_refusals(full, target, Some(map)));
+        errors.extend(pressed_child_refusal(full, target, Some(map)));
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(value_refusals(full, target, Some(map)));
@@ -577,6 +614,15 @@ impl SourceMap {
                 ));
             }
         }
+        if matches!(target, "ios" | "macos") {
+            for &span in &sites.titles_beside_symbol {
+                errors.push(refusal(
+                    "lower-button-style-attr",
+                    span,
+                    format!("`{target}` does not yet keep a button as wide as its longest title when an `image` stands beside the title. The web, Android, Linux and Windows do. Here, give the button a `width` instead of `-exact-sizing-titles`, or remove its `image`."),
+                ));
+            }
+        }
         let plays_axes = matches!(target, "ios" | "macos");
         if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(
@@ -652,6 +698,21 @@ impl SourceMap {
                 "character-range-target", read.first,
                 format!("`{target}` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS."),
             ));
+        }
+        for (at, node) in plan.nodes.iter().enumerate() {
+            let image = node.node_type == NodeType::Image as u8;
+            let sized = image
+                && node.handlers.iter().any(|id| {
+                    let h = plan.handler(id);
+                    h.event == exact_plan::EventKind::Load
+                        && plan.takes_record(core::iter::once(h), 0, |_| true)
+                });
+            if sized {
+                errors.push(refusal(
+                    "image-load-target", sites.nodes[at].span,
+                    format!("`{target}` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action or target web."),
+                ));
+            }
         }
         if let Some(read) = sites.event_fields.get("FocusEvent.within") {
             errors.push(refusal(
@@ -843,6 +904,7 @@ impl SourceMap {
                 && match name {
                     _ if clipboard => exact_core_plan::clipboard_command(plan, called),
                     "scrollBy.page" => called == "scrollBy" && arity == 2,
+                    "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {

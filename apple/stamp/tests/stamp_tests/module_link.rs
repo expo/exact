@@ -386,3 +386,29 @@ fn native_tabs_run_on_both_hosts_with_and_without_a_module_link() {
         }
     }
 }
+
+/// `app-sources` tells the web to run `app.ts` in the page. Other entries name elements.
+#[test]
+fn seeded_the_webs_app_sources_needs_no_native_binary() {
+    for (modules, native) in [
+        (vec!["app-sources"], false),
+        (vec!["app-sources", "photo-map"], true),
+    ] {
+        let app = TempDir::new().unwrap();
+        write_hello_app(
+            app.path(),
+            serde_json::json!({"app":{"id":"org.example.web","name":"Web"},"modules":modules}),
+        );
+        for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
+            let host = HostPackManifest::default_for(sdk);
+            let reasons = classify_template(app.path(), sdk, &host).native_reasons;
+            let keys = reasons.iter().filter_map(|r| r.key.as_deref());
+            let expected = native.then_some("/modules");
+            assert_eq!(
+                keys.collect::<Vec<_>>(),
+                Vec::from_iter(expected),
+                "{sdk:?}"
+            );
+        }
+    }
+}

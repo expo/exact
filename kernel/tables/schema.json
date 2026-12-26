@@ -7070,7 +7070,7 @@
     ["grouped-footer-padding-top", "style length", 8, 10, 8, 8],
     ["grouped-footer-padding-bottom", "style length", 6, 1, 6, 6],
     ["grouped-header-font", "style", "1rem", "-exact-body", "-exact-body", "-exact-body"],
-    ["grouped-footer-font", "style", "-exact-footnote", "-exact-subheadline", "-exact-footnote", "-exact-footnote"],
+    ["grouped-footer-font", "style", "-exact-list-footer", "-exact-subheadline", "-exact-list-footer", "-exact-list-footer"],
     ["grouped-header-weight", "style", 600, 700, 600, 600],
     ["grouped-card-inset", "style length", 16, 20, 16, 16],
     ["grouped-card-radius", "style length", 26, 10, 26, 12],
@@ -7078,7 +7078,8 @@
     ["grouped-card-edge-style", "style", "unset", "unset", "unset", "solid"],
     ["grouped-edge-inset", "style length", "unset", 20, "unset", "unset"],
     ["grouped-edge-radius", "style length", "unset", 10, "unset", "unset"],
-    ["grouped-card-corner-shape", "style", "unset", "-exact-continuous", "unset", "unset"],
+    ["grouped-card-corner-shape", "style", "-exact-continuous", "-exact-continuous", "unset", "unset"],
+    ["grouped-edge-corner-shape", "style", "unset", "-exact-continuous", "unset", "unset"],
     ["grouped-edge-width", "style length", 1, 0, 1, 1],
     ["grouped-separator-gap", "style length", "unset", 1, "unset", "unset"],
     ["grouped-separator-end", "style length", 0, 10, 0, 0],
@@ -7355,7 +7356,7 @@
     ["textarea", "FieldText", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["textarea", "placeholder", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"]
   ],
-  "_textStyles": "@ref LLP 1115 D3: the platform's text styles, written `-exact-<name>` (or the WebKit alias) as a `font-size` and lowered from a heading's level. Each row: the name, WebKit's `-apple-system-*` alias or empty, UIFont's and NSFont's TextStyle, its weight in each column of the metric table (web, iOS, the Mac, neutral: the Mac's `headline` is bold, its `caption2` medium), the size at each body size in `textStyleBodies` (the root font size the host sets), and its leading in each column, a line height over the size or null for `normal` (LLP 1115.000 D12.2). UIKit's column gives the pitch in points at each body size. A second line in a UILabel with UIFont.preferredFont adds that height, including the style's leading. The 13-point slot has no iOS category and uses the Mac's pitch. The ramp is Apple's: 13 is the Mac's (NSFont.preferredFont, macOS 11), 14 to 53 iOS Dynamic Type's categories xSmall to AX5 (17 is Large, the default; the web's 16 reads Small's row). A root between two bodies interpolates; outside, the nearest row scales.",
+  "_textStyles": "@ref LLP 1115 D3: the platform's text styles, written `-exact-<name>` (or the WebKit alias) as a `font-size` and lowered from a heading's level. Each row: the name, WebKit's `-apple-system-*` alias or empty, UIFont's and NSFont's TextStyle, its weight in each column of the metric table (web, iOS, the Mac, neutral: the Mac's `headline` is bold, its `caption2` medium), the size at each body size in `textStyleBodies` (the root font size the host sets), and its leading in each column, a line height over the size or null for `normal` (LLP 1115.000 D12.2). UIKit's column gives the pitch in points at each body size. A second line in a UILabel with UIFont.preferredFont adds that height, including the style's leading. `list-footer` is the footnote of a list section's footer (`UIListContentConfiguration.footer()`): UIKit gives it tight leading, 2 points less at every size. The 13-point slot has no iOS category and uses the Mac's pitch. The ramp is Apple's: 13 is the Mac's (NSFont.preferredFont, macOS 11), 14 to 53 iOS Dynamic Type's categories xSmall to AX5 (17 is Large, the default; the web's 16 reads Small's row). A root between two bodies interpolates; outside, the nearest row scales.",
   "textStyleBodies": [
     13,
     14,
@@ -7731,6 +7732,39 @@
       [
         null,
         [13, 13, 13, 13, 13, 18, 20, 22, 25, 29, 35, 41, 48],
+        1.3,
+        null
+      ]
+    ],
+    [
+      "list-footer",
+      "",
+      "footnote",
+      "footnote",
+      [
+        400,
+        400,
+        400,
+        400
+      ],
+      [
+        10,
+        12,
+        12,
+        12,
+        13,
+        15,
+        17,
+        19,
+        23,
+        27,
+        33,
+        38,
+        44
+      ],
+      [
+        null,
+        [11, 14, 14, 14, 16, 18, 20, 22, 27, 31, 38, 44, 50],
         1.3,
         null
       ]

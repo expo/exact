@@ -769,6 +769,30 @@ pub fn needs_stepper(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Stepper).next().is_some()
 }
 
+/// Whether a native host can offer `node` as the app's own spinbutton. Assistive technology
+/// changes the value with the arrow keys, so the box needs `tabindex` and a `keydown` handler.
+pub fn hosts_spinbutton(p: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::View as u8
+        && handles(p, node, EventKind::Key)
+        && !handles(p, node, EventKind::Press)
+        && node_bindings(p, node)
+            .any(|b| b.is_prop(PropId::TabIndex) || b.is_prop(PropId::Focusable))
+}
+
+/// Whether the plan can mount a spinbutton that the app draws itself.
+pub fn own_spinbutton(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        hosts_spinbutton(p, &n)
+            && node_bindings(p, &n)
+                .filter(|b| b.is_prop(PropId::AccessibilityRole))
+                .any(|b| {
+                    let mut named = false;
+                    let closed = crate::closed_words(p, &b, |role| named |= role == "spinbutton");
+                    named || !closed
+                })
+    })
+}
+
 pub fn needs_slider_text(p: &Plan) -> bool {
     range_inputs(p)
         .chain(controls_of_kind(p, LayoutKind::Stepper))

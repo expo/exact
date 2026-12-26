@@ -100,6 +100,8 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub key_capture: bool,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
+    pub key_release: bool,
+    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub bubbling_keys: alloc::collections::BTreeSet<exact_plan::ActionsId>,
     #[cfg(all(exact_native, exact_host_appkit))]
     pointer: bool,
@@ -954,12 +956,28 @@ impl<const SELECT: u32> Sites<SELECT> {
         let fields = {
             let mut fields = fields;
             #[cfg(any(exact_slider_text, exact_dynamic_slider_text))]
-            if matches!(kind, Kind::Range | Kind::Stepper) {
+            {
+                // UIKit and AppKit have no native control to read an own spinbutton's number from.
+                let own = !cfg!(target_os = "android")
+                    && (self.uikit || cfg!(exact_host_appkit))
+                    && kind == Kind::Box
+                    && fields.role == Some(exact_scene::Role::Spinbutton as u32);
                 #[cfg(exact_dynamic_slider_text)]
                 let carried_ref = carried_ref.filter(|_| self.slider_text);
                 if let Some(text) = carried_ref
-                    .and_then(|set| carried::column_text(set, PropId::AccessibilityValueText))
-                    .filter(|text| !text.with_str(str::is_empty))
+                    .filter(|_| own || matches!(kind, Kind::Range | Kind::Stepper))
+                    .and_then(|set| {
+                        let written = |prop| {
+                            carried::column_text(set, prop)
+                                .filter(|text| !text.with_str(str::is_empty))
+                        };
+                        let text = written(PropId::AccessibilityValueText);
+                        if own {
+                            text.or_else(|| written(PropId::AccessibilityValueNow))
+                        } else {
+                            text
+                        }
+                    })
                 {
                     fields.text = Some(text.try_string().map_err(fault)?);
                 }

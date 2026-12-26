@@ -302,6 +302,60 @@ component App:
       for t in terms.rows key=t:
         text t
 ---
+== lower-byte-bound
+type Post = {
+  title: string, // 1 to 120 bytes.
+}
+type Posted = { ok: bool }
+source post(args: Post) -> Posted:
+  url "https://desk.example/post"
+  method "POST"
+  body json
+component App:
+  state title = ""
+  mutation posted as shape Posted
+  action write(v: string):
+    title = v
+  action publish:
+    send posted = post(Post(title=title))
+  view:
+    column:
+      input value=title input=write maxlength=120 aria-label="Title"
+      button "Post" press=publish
+      if failed(posted):
+        text "Not posted. Try again."
+---
+== lower-shared-then
+type Reply = { ok: bool }
+source reserve(id: string) -> Reply:
+  url "https://tools.example/reserve"
+  method "POST"
+  body json
+source cancel(id: string) -> Reply:
+  url "https://tools.example/cancel"
+  method "POST"
+  body json
+component App:
+  state note = ""
+  mutation reserved as shape Reply then answered
+  mutation cancelled as shape Reply then answered
+  action hold:
+    send reserved = reserve("t1")
+  action drop:
+    send cancelled = cancel("t1")
+  action answered:
+    if match reserved { case some(r) => r.ok, case none => false }:
+      note = "Reserved"
+    elif match cancelled { case some(r) => r.ok, case none => false }:
+      note = "Cancelled"
+  view:
+    column:
+      button "Reserve" press=hold
+      button "Cancel" press=drop
+      if failed(reserved) || failed(cancelled):
+        text "No connection. Try again."
+      text note
+---
 == lower-stale-answer
 source oneNote(id: string) -> string:
   url "https://notes.example/notes/{id}"

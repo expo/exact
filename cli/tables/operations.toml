@@ -2449,7 +2449,8 @@ output = '''
     "ok": { "type": "boolean" },
     "errors": { "type": "integer", "minimum": 0 },
     "holes": { "type": "array" },
-    "grammar": {}
+    "grammar": {},
+    "highlights": { "type": "string", "description": "Tree-sitter highlights.scm." }
   }
 }
 '''

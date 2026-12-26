@@ -28,6 +28,7 @@ let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false
 let readsNativeChain = false
+let readsFullscreen = false
 let readsScreenReader = false
 let readsAuxiliary = false
 let macosHasScroll = false
@@ -78,9 +79,11 @@ struct ExactSceneMeasureRun {
   var style = ExactSceneTextStyle()
   var text_offset: UInt32 = 0, text_count: UInt32 = 0
 }
+typealias ExactSceneResolvedStyle = ExactSceneTextStyle
 struct ExactSceneMeasureParagraph {
   var strut = ExactSceneTextStyle()
-  var whitespace: UInt32 = 0, clamp: UInt32 = 0, box_trim: UInt32 = 0, wrap: UInt32 = 0
+  var whitespace: UInt32 = 0, clamp: UInt32 = 0, box_trim: UInt32 = 0, wrap: UInt32 = 0,
+    field: UInt32 = 0
 }
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
 struct MacInlineRuns: Hashable {
@@ -202,7 +205,8 @@ func loadBundledPlan(_ data: NSData) -> NSData? { data }
   _ raw: UnsafeMutableRawPointer, _ width: Float, _ height: Float, _ font: Float,
   _ insets: ExactSafeAreaInsets, _ hasContent: Bool, _ content: ExactSafeAreaInsets,
   _ hasScreen: Bool, _ screen: ExactSafeAreaInsets, _ frames: UnsafePointer<ExactWindowFrames>?,
-  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool
+  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool,
+  _ fullscreen: Bool
 ) -> Int32 { 1 }
 
 final class ExactWindow: NSWindow {

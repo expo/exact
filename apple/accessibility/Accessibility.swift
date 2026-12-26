@@ -197,7 +197,7 @@ import UIKit
           (inert() ?? chromeReadoutInert(self, id, snapshot) ?? snapshot.inert(id))
           || hidesAccess(state)
       #endif
-      if role == .separator || previous & SceneState.valued != 0 {
+      if role == .separator || role == .spinbutton || previous & SceneState.valued != 0 {
         syncSeparatorHook(self, view, id, false)
       }
     }

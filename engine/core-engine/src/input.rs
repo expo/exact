@@ -303,6 +303,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         (current && item.node.generation == t.generation).then_some(item)
     }
 
+    /// The owner of a held key hears its release also when a sheet covers it or it is disabled.
+    #[cfg(exact_native)]
+    pub(super) fn key_slot(&self, target: Target, up: bool) -> Option<SlotId> {
+        if !up {
+            return self.live_native_slot(target, true);
+        }
+        let session = self.session.as_ref()?;
+        session.shown_target(&self.view.numbers, target.node, target.generation)
+    }
+
+    #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
+    pub(super) fn admits_release(&self, target: Target, value: &str) -> bool {
+        let mounted = |scene: &Snapshot, t: &Target| Self::mounted_item(scene, t).is_some();
+        crate::carried::released_key(value).is_some() && self.displayed(target, mounted).is_some()
+    }
+
     /// A navigation's target: as a shown input's, but a link need not take input.
     #[cfg(exact_native)]
     pub(super) fn navigable(
@@ -1060,7 +1076,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         kind,
                         value,
                         [0.; 2],
-                        self.names_character(),
+                        self.pointer_names(),
                     ) {
                         Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                         None => Verdict::AppRefused,
@@ -1094,10 +1110,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             NativeEvent::Key => {
-                let Some(id) = self.live_native_slot(target, true) else {
+                #[cfg(any(exact_host_appkit, exact_key_routes))]
+                let released = crate::carried::released_key(value);
+                #[cfg(not(any(exact_host_appkit, exact_key_routes)))]
+                let released: Option<&str> = None;
+                let up = released.is_some();
+                let Some(id) = self.key_slot(target, up) else {
                     return Verdict::Dropped;
                 };
-                let Some(event) = crate::carried::parse_keyboard_event(value) else {
+                let record = released.unwrap_or(value);
+                let Some(event) = crate::carried::parse_keyboard_event(record) else {
                     return Verdict::AppRefused;
                 };
                 value.clear();
@@ -1106,9 +1128,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let prior = self.session.as_mut().unwrap().drain_commands();
                 let deliver = |engine: &mut Self| {
                     #[cfg(any(exact_host_appkit, exact_key_routes))]
-                    if engine.view.sites.key_capture || !engine.view.sites.bubbling_keys.is_empty()
+                    if engine.view.sites.key_capture
+                        || engine.view.sites.key_release
+                        || !engine.view.sites.bubbling_keys.is_empty()
                     {
-                        return engine.dispatch_routed_key(target, id, event, writes);
+                        return engine.dispatch_routed_key(target, id, up, event, writes);
                     }
                     engine.deliver_key(id, EventKind::Key, event, writes)
                 };
@@ -1137,7 +1161,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Verdict::Dropped;
                 };
                 let entered = kind == NativeEvent::HoverEnter;
-                self.deliver_action(id, event_kind, Some(Value::Bool(entered)), writes)
+                match gesture_commit::hover_args(entered, value) {
+                    Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
+                    None => Verdict::AppRefused,
+                }
             }
             NativeEvent::ReorderDrop => self.dispatch_native_reorder_drop(target, value, writes),
             // Only the gesture parser admits the remaining native records.
@@ -1323,7 +1350,7 @@ pub(super) fn pointer_record(
     buttons: f64,
     pressure: f64,
     flags: u8,
-    character: Option<Value>,
+    [primary, character]: [Option<Value>; 2],
 ) -> Value {
     // PointerEvent fields follow the Contract declaration order.
     let mut fields = Vec::with_capacity(13);
@@ -1331,6 +1358,6 @@ pub(super) fn pointer_record(
     fields.push(Value::str(pointer));
     fields.extend([1., client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
-    fields.extend(character);
+    fields.extend(primary.into_iter().chain(character));
     Value::record(fields)
 }

@@ -939,9 +939,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 ) && ((style != CornerShape && solid_choices(p, b.expr))
                     || exact_core_plan::literal_value(p, &b).is_some_and(|v| {
                         match (style, v.as_str()) {
-                            (CornerShape, value) => {
-                                value == Some("-exact-grouped-card-corner-shape")
-                            }
+                            (CornerShape, value) => matches!(
+                                value,
+                                Some(
+                                    "-exact-grouped-card-corner-shape"
+                                        | "-exact-grouped-edge-corner-shape"
+                                )
+                            ),
                             (_, Some("solid" | "none" | "-exact-grouped-card-edge-style")) => true,
                             _ => false,
                         }

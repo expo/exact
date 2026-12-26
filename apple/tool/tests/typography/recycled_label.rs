@@ -120,6 +120,7 @@ struct ExactSceneTextStyle {
   var overflow: UInt32 = 0
   var whitespace: UInt32 = 0
   var slant: UInt32 = 0
+  var trim: UInt32 = 0
   var numeric: UInt32 = 0
   var family: UInt32 = 0
 }
