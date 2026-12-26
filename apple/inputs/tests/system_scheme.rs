@@ -54,8 +54,16 @@ component App:
             let mut scene = exact_scene::Snapshot::default();
             let samples = [
                 (Some((true, None, false)), 12., "dark:unknown:12:browser"),
-                (Some((false, Some(false), false)), 12., "light:off:12:browser"),
-                (Some((false, Some(true), true)), 12., "light:on:12:fullscreen"),
+                (
+                    Some((false, Some(false), false)),
+                    12.,
+                    "light:off:12:browser",
+                ),
+                (
+                    Some((false, Some(true), true)),
+                    12.,
+                    "light:on:12:fullscreen",
+                ),
                 (Some((true, None, true)), 12., "dark:on:12:fullscreen"),
                 (None, 18., "dark:on:18:fullscreen"),
                 (Some((true, Some(false), false)), 18., "dark:off:18:browser"),
