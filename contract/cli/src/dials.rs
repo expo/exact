@@ -90,38 +90,42 @@ pub(crate) fn preview(
     provides.extend(root.provides.iter().filter(of).cloned());
 }
 
-impl crate::SourceMap {
-    /// Why `host` refuses each run-time dial of `plan`, at the dial's line in the
-    /// design.
-    pub(crate) fn dial_refusals(&self, plan: &exact_plan::Plan, host: &str) -> Vec<CompileError> {
-        if host == "web" || plan.dials.is_empty() {
-            return Vec::new();
-        }
-        let id = self.parts().1.app_design_source.unwrap_or_default();
-        let text = self.parts().1.texts.get(id);
-        let design = text.and_then(|text| exact_forma::parse(text).ok());
-        let line = |name: &str| {
-            let dials = &design.as_ref()?.dials;
-            let name = &dials.iter().find(|d| d.name.value == name)?.name;
-            Some(Span::at(name.line, name.col, name.col, id as _))
-        };
-        let shown = match host {
-            "ios" => "iOS",
-            "macos" => "macOS",
-            "android" => "Android",
-            "linux" => "Linux",
-            "windows" => "Windows",
-            "preview" => "the preview",
-            other => other,
-        };
-        let refusal = |dial: exact_plan::DialsRow| {
-            let name = plan.str(dial.name);
-            CompileError::from(contract_lower::LowerError {
-                id: "forma-dial-target",
-                span: line(name).unwrap_or_default(),
-                message: format!("`{name}` changes while the app runs, which {shown} does not show yet. Target the web, or remove `runtime` and `setDial`"),
-            })
-        };
-        plan.dials.iter().cloned().map(refusal).collect()
+/// The plan records which dials need the host. Only the source map can locate them.
+pub(crate) fn refusals(
+    plan: &exact_plan::Plan,
+    host: &str,
+    map: Option<&crate::SourceMap>,
+) -> Vec<CompileError> {
+    if host == "web" || plan.dials.is_empty() {
+        return Vec::new();
     }
+    let design = map.and_then(|map| {
+        let sources = map.parts().1;
+        let id = sources.app_design_source.unwrap_or_default();
+        let parsed = exact_forma::parse(sources.texts.get(id)?).ok()?;
+        Some((id, parsed))
+    });
+    let line = |name: &str| {
+        let (id, design) = design.as_ref()?;
+        let name = &design.dials.iter().find(|d| d.name.value == name)?.name;
+        Some(Span::at(name.line, name.col, name.col, *id as _))
+    };
+    let shown = match host {
+        "ios" => "iOS",
+        "macos" => "macOS",
+        "android" => "Android",
+        "linux" => "Linux",
+        "windows" => "Windows",
+        "preview" => "the preview",
+        other => other,
+    };
+    let refusal = |dial: exact_plan::DialsRow| {
+        let name = plan.str(dial.name);
+        CompileError::from(contract_lower::LowerError {
+            id: "forma-dial-target",
+            span: line(name).unwrap_or_default(),
+            message: format!("`{name}` changes while the app runs, which {shown} does not show yet. Target the web, or remove `runtime` and `setDial`"),
+        })
+    };
+    plan.dials.iter().cloned().map(refusal).collect()
 }

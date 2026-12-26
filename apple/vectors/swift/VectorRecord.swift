@@ -72,7 +72,7 @@ public struct VectorNode {
     /// From that line or circle to the shape's user space.
     let matrix: CGAffineTransform
     let offsets: [CGFloat]
-    let stops: [(opacity: CGFloat, paint: VectorPaint)]
+    var stops: [(opacity: CGFloat, paint: VectorPaint)]
   }
 #endif
 
@@ -86,6 +86,10 @@ public struct VectorRecord {
   public var rows: [(site: UInt32, what: UInt8)]
   /// Catalogue row index to receiving shape, independent of inherited paints.
   public var boundShapes: [Int: Int] = [:]
+  #if VECTOR_LOOPS
+    /// What draws each element inside a loop, by its site.
+    var parts: [UInt32: VectorTemplate] = [:]
+  #endif
 
   /// The transform from user units into a box of `size` (SVG 2 §8.2).
   public func viewBoxTransform(_ size: CGSize) -> CGAffineTransform {
@@ -183,6 +187,9 @@ extension VectorRecord {
       throw VectorRecordError.budgetExceeded
     }
     let (record, end) = try decode(data, range: 0..<data.count)
+    #if VECTOR_LOOPS
+      guard record.parts.isEmpty else { throw VectorRecordError.invalidParent }
+    #endif
     guard record.boundShapes.isEmpty, end == data.count, record.nodes.count <= runtimeMaxNodes
     else {
       throw VectorRecordError.budgetExceeded
@@ -235,7 +242,13 @@ extension VectorRecord {
     #if VECTOR_SYSTEM_COLOURS
       r.flags = flags
     #endif
-    let align = Int(try r.u8())
+    let placement = Int(try r.u8())
+    #if VECTOR_LOOPS
+      let align = placement & 127
+    #else
+      let align = placement
+    #endif
+    guard align <= 9 else { throw VectorRecordError.kind(UInt8(align)) }
     let count = Int(try r.u16())
     let rowCount = Int(try r.u16())
     var viewBox: CGRect?
@@ -451,12 +464,36 @@ extension VectorRecord {
       }
     #endif
     let fit: (Int, Int)? = align == 0 ? nil : ((align - 1) % 3, (align - 1) / 3)
-    return (
-      VectorRecord(
+    #if VECTOR_LOOPS
+      var parts: [UInt32: VectorTemplate] = [:]
+      if placement & 128 != 0 {
+        let partCount = try r.u16()
+        guard partCount > 0 else { throw VectorRecordError.kind(UInt8(placement)) }
+        for _ in 0..<partCount {
+          let node = Int(try r.u16())
+          let end = node + Int(try r.u8())
+          let site = try r.u32()
+          // A part stands in the group of its loop, or in an element of the same item.
+          guard node < end, end <= count, nodes[node].parent != nil, parts[site] == nil else {
+            throw VectorRecordError.invalidParent
+          }
+          let first = rows.firstIndex { $0.site == site } ?? 0
+          let last = rows.lastIndex { $0.site == site }.map { $0 + 1 } ?? 0
+          guard (first..<last).allSatisfy({ (node..<end).contains(boundShapes[$0] ?? node) }) else {
+            throw VectorRecordError.invalidRow
+          }
+          parts[site] = VectorTemplate(nodes: node..<end, rows: first..<last)
+        }
+      }
+      let record = VectorRecord(
         viewBox: viewBox, align: fit, slice: flags & 2 != 0, label: label, nodes: nodes, rows: rows,
-        boundShapes: boundShapes),
-      r.at
-    )
+        boundShapes: boundShapes, parts: parts)
+    #else
+      let record = VectorRecord(
+        viewBox: viewBox, align: fit, slice: flags & 2 != 0, label: label, nodes: nodes, rows: rows,
+        boundShapes: boundShapes)
+    #endif
+    return (record, r.at)
   }
 
   /// The shape's outline: segments, or an ellipse or rect drawn as SVG 2

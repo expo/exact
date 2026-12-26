@@ -643,8 +643,8 @@ impl Report<'_> {
                                 attr.name
                             )
                         }
-                        None if prop == PropId::WritingSuggestions => {
-                            exact_core_plan::lists::repair_for("prop.writingSuggestions")
+                        None if matches!(prop, PropId::WritingSuggestions | PropId::TextAxis) => {
+                            exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
                         }

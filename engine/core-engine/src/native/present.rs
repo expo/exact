@@ -40,7 +40,7 @@ pub(in super::super) fn field(
             | (u32::from(site.composition_end) << 1)
             | (u32::from(site.paste) << 2)
             | (u32::from(site.composition_start) << 3),
-        content_sizing: u32::from(is_textarea && site.content_sizing),
+        content_sizing: site.content_sizing.into(),
         coloured: site.placeholder_colour.is_some().into(),
         light,
         dark,
@@ -117,7 +117,8 @@ pub(in super::super) fn present<const SELECT: u32>(
     paint: Option<&PaintInputs<'_>>,
     presentation: Presentation,
 ) -> Result<(), String> {
-    if kind == Kind::Scroll {
+    // An `iframe` opens its document there.
+    if kind == Kind::Scroll || cfg!(exact_reader_place) && kind == Kind::WebView {
         use exact_core_plan::lists::scroll_offset;
         let left = scroll_offset(&row.properties, PropId::ScrollLeft);
         let top = scroll_offset(&row.properties, PropId::ScrollTop);
@@ -187,6 +188,13 @@ pub(in super::super) fn present<const SELECT: u32>(
         || presentation.depth != 0
         || !sides.gestures.contains_key(&u64::from(node))
     {
+        #[cfg_attr(exact_core_product, allow(unused_mut))]
+        let mut presentation = presentation;
+        // The release and cancellation bits stay, for a contact that is still down.
+        #[cfg(not(exact_core_product))]
+        if presentation.touch & 4 != 0 && crate::input::pan_off(&row.properties) {
+            presentation.touch &= !4;
+        }
         if let Some(tr) = crate::carried::transform_row(node, paint, presentation) {
             side(sides, tr);
         }
