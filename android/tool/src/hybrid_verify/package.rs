@@ -238,7 +238,7 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
     "ImageEventsStubKt images/ImageResultsStubKt images/ImageDataStubKt images/ImageSizesStubKt images/ImageSizesStub
         InlineControlsStubKt LinkRoleStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
-        StatusBarStubKt BorderPatternStubKt BoxShadowStubKt ImageBlurStubKt HitSlopStubKt HoverLookStubKt KeyframesStubKt PressFeedbackStubKt ElementActionsStubKt AccessSetsStubKt SharedElementsStubKt SharedElementsStub ExitMotionStubKt ExitMotionStub NodeViewsStubKt TapPositionsStubKt
+        StatusBarStubKt BorderPatternStubKt BoxShadowStubKt ImageBlurStubKt HitSlopStubKt KeyframesStubKt PressFeedbackStubKt ElementActionsStubKt AccessSetsStubKt SharedElementsStubKt SharedElementsStub ExitMotionStubKt ExitMotionStub NodeViewsStubKt TapPositionsStubKt
         PressDetailStubKt ContextPressStubKt ExactExternalLinkStubKt ExactProtocolStubKt
         SettingsStubKt WheelScrollStubKt ScrollSnapStubKt PullRefreshStubKt LayoutPanStubKt PopoverAnchorStubKt PopoverStubKt RouteSheetsStubKt RouteZoomStubKt TextBoxStubKt TextSelectionStubKt TextDecorationStubKt TextDecorationKt TextLanguageStubKt ScrollClipStubKt
         ExactDocumentActivityStubKt orientation/ScreenActivityStubKt orientation/OrientationActivityStubKt power/WakeActivityStubKt ShareStubKt HapticsStubKt SoundsStubKt OpenUrlStubKt ExactGradientsStubKt AtomsStubKt AppSchemeStubKt

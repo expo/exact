@@ -73,9 +73,6 @@ pub struct Node {
     pub press: Option<(u8, [f32; 2], u32)>,
     /// The control whose press the row shows, or zero for the node itself.
     pub press_control: u32,
-    /// Flags, the elements whose hover shows the paint and the text colour, `[opacity, scale x,
-    /// scale y]`, and the background, the four border sides and the text colour in ARGB.
-    pub hover: Option<(u32, [u32; 2], [f32; 3], [u32; 6])>,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -483,13 +480,6 @@ impl Mirror {
                     let press = (flags, [r.f32(), r.f32()], r.u32());
                     has_hints = r.u8();
                     press
-                });
-                node.hover = (has_hints == 0x29).then(|| {
-                    let (flags, owners) = (r.u32(), [r.u32(), r.u32()]);
-                    let factors = [r.f32(), r.f32(), r.f32()];
-                    let look = (flags, owners, factors, std::array::from_fn(|_| r.u32()));
-                    has_hints = r.u8();
-                    look
                 });
                 node.actions = Vec::new();
                 if has_hints == 0x23 {

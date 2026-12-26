@@ -524,9 +524,7 @@ internal class ExactFieldHost(
             } else {
                 syncGeometry(binding, node, density)
             }
-            if (HOVER_LOOK && canvasView != null) {
-                canvasView.withLooks { syncVisualStyle(binding, node, axHidden, darkMode, density) }
-            } else syncVisualStyle(binding, node, axHidden, darkMode, density)
+            syncVisualStyle(binding, node, axHidden, darkMode, density)
             syncTraitsAndPolicy(binding, node, forceApply = isNewBinding)
             if (EXACT_FIELD_SIZING_ENABLED) syncGrowingField(node, binding.view, density)
             if (SINGLE_LINE_INPUTS || binding.isMultiline) {

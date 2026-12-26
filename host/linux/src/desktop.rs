@@ -531,7 +531,7 @@ impl WindowState {
                     widget: native.widget.clone(),
                     rect: c.rect,
                     name: c.name.clone(),
-                    opacity: native::hover::widget_opacity(&c),
+                    opacity: f64::from(c.meta.opacity.clamp(0., 1.)),
                     part,
                 });
             }
