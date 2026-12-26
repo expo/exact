@@ -5,6 +5,9 @@ const NOTES: &str = r#"routes nav:
   notes "/"
   note "/note/:id"
 component App:
+  state leaving = false
+  task leave when leaving:
+    after(2000, done)
   action another:
     openWindow(path("note", "2"))
   action next:
@@ -12,6 +15,8 @@ component App:
     close()
   action done:
     close()
+  action later:
+    leaving = true
   view:
     main navigationKey=`${top(nav).id}` width="100%" height="100%":
       for e in stack(nav) key=e.id:
@@ -19,6 +24,7 @@ component App:
         column navigationKey=`${e.id}` position="absolute" inset=0 padding-top=120 gap=20:
           text(name)
           button `Close ${name}` press=done
+          button `Close ${name} later` press=later
           button "Open another" press=another
           button "Open the next one" press=next
 "#;
@@ -49,6 +55,12 @@ fn an_action_closes_its_window_on_an_ipad() {
             "wait Note 2",
             "see two",
             "tap Close Note 2",
+            "gone Note 2",
+            "activate",
+            "wait Notes",
+            "tap Open another",
+            "wait Note 2",
+            "tap Close Note 2 later",
             "gone Note 2",
             "activate",
             "wait Notes",

@@ -16,6 +16,8 @@ internal fun dispatchWindowIntents(
     appHandle: Long,
     isPrimaryWindow: Boolean,
 ) {
+    // The recent tasks list a new window only once its activity starts.
+    var opened = 0
     var i = 0
     while (i + 3 < intents.size) {
         val kind = intents[i]
@@ -42,15 +44,15 @@ internal fun dispatchWindowIntents(
                 }
             }
             if (!reused) {
-                activity.postOwnerResult { launchSecondaryWindow(activity, url) }
+                activity.postOwnerResult { if (launchSecondaryWindow(activity, url)) opened += 1 }
             }
         } else if (kind == "close") {
             activity.postOwnerResult {
                 val manager = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-                // The recent tasks list a finished window too, without an activity.
+                // They list a finished window too, without an activity.
                 val windows =
                     manager?.appTasks?.count { (it.taskInfo?.numActivities ?: 0) > 0 } ?: 1
-                if (!activity.isFinishing && closesWindow(flag, isPrimaryWindow, windows)) {
+                if (!activity.isFinishing && closesWindow(flag, isPrimaryWindow, windows + opened)) {
                     activity.finishAndRemoveTask()
                 }
             }
@@ -75,9 +77,9 @@ private fun raiseTaskToFront(activity: ExactActivity, targetTaskId: Int) {
     }
 }
 
-private fun launchSecondaryWindow(activity: ExactActivity, url: String) {
-    val appHost = activity.application as? ExactAppHost ?: return
-    val token = appHost.mintInternalLaunchToken() ?: return
+private fun launchSecondaryWindow(activity: ExactActivity, url: String): Boolean {
+    val appHost = activity.application as? ExactAppHost ?: return false
+    val token = appHost.mintInternalLaunchToken() ?: return false
     val launch = Intent(activity, ExactDocumentActivity::class.java).apply {
         putExtra(ExactActivity.EXTRA_INTERNAL_TOKEN, token)
         putExtra(ExactActivity.EXTRA_EXACT_URL, url)
@@ -89,6 +91,7 @@ private fun launchSecondaryWindow(activity: ExactActivity, url: String) {
         addFlags(flags)
     }
     activity.startActivity(launch)
+    return true
 }
 
 internal data class LaunchSpec(
