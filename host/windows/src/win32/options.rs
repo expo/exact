@@ -13,6 +13,8 @@ struct Request {
     list: Choices,
     /// The select's box in client pixels.
     under: display::Rect,
+    /// The menu lines up with the right edge of the select, and its rows start there.
+    rtl: bool,
     version: u64,
 }
 
@@ -40,6 +42,7 @@ pub(super) fn queue<C: crate::Sources>(handle: usize, display: &mut Display<C>) 
         id,
         list,
         under: grid.rect(place.rect),
+        rtl: host.reads_leftward(node),
         version: targets.version.load(Ordering::Acquire),
     };
     let mut pending = targets.options.lock().unwrap();
@@ -67,6 +70,9 @@ pub(super) unsafe fn show(hwnd: HWND, targets: &Targets) -> Option<Message> {
     let titles = request.list.options.iter();
     let titles: Vec<_> = titles.map(|c| (c.title.clone(), c.enabled)).collect();
     let menu = menu::Popup::build(&titles)?;
+    if request.rtl {
+        menu.mirror();
+    }
     if let Some(at) = request.list.selected {
         let (last, at) = (titles.len() as u32, at as u32 + 1);
         CheckMenuRadioItem(menu.0, 1, last, at, MF_BYCOMMAND);
@@ -83,8 +89,12 @@ pub(super) unsafe fn show(hwnd: HWND, targets: &Targets) -> Option<Message> {
     };
     // The menu runs its own message loop. Hold no lock during it.
     targets.options.lock().unwrap().open = Some(request.id);
-    let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL;
-    let command = TrackPopupMenuEx(menu.0, flags, corner.x, corner.y, hwnd, &keep);
+    let (x, edge) = match request.rtl {
+        true => (keep.rcExclude.right, TPM_RIGHTALIGN),
+        false => (keep.rcExclude.left, TPM_LEFTALIGN),
+    };
+    let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_VERTICAL | edge;
+    let command = TrackPopupMenuEx(menu.0, flags, x, corner.y, hwnd, &keep);
     targets.options.lock().unwrap().open = None;
     let choice = request
         .list

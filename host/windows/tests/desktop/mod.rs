@@ -138,6 +138,19 @@ fn seeded_native_menu_preserves_literal_names_and_disabled_commands() {
             let len = GetMenuStringW(raw, index as u32, buf.as_mut_ptr(), 32, MF_BYPOSITION);
             assert_eq!(&String::from_utf16(&buf[..len as usize]).unwrap(), expected);
         }
+        #[cfg(feature = "controls")]
+        {
+            menu.mirror();
+            CheckMenuRadioItem(raw, 1, 2, 2, MF_BYCOMMAND);
+            for (row, radio) in [(0, 0), (1, MFT_RADIOCHECK)] {
+                let mut info: MENUITEMINFOW = std::mem::zeroed();
+                info.cbSize = std::mem::size_of::<MENUITEMINFOW>() as u32;
+                info.fMask = MIIM_FTYPE;
+                assert_ne!(GetMenuItemInfoW(raw, row, 1, &mut info), 0);
+                assert_eq!(info.fType, MFT_RIGHTORDER | radio);
+                assert_ne!(GetMenuStringW(raw, row, null_mut(), 0, MF_BYPOSITION), 0);
+            }
+        }
         drop(menu);
         assert_eq!(IsMenu(raw), 0);
     }

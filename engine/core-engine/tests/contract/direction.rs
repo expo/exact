@@ -16,6 +16,10 @@ fn a_changed_direction_publishes_the_scene_of_a_fixed_one() {
         r#"progress aria-label="Load" value=0.3"#,
         r#"a "Go" href="https://example.org" width=100"#,
         r#"text "Plain" width=100"#,
+        #[cfg(feature = "form-controls")]
+        r#"input type="range" aria-label="Level" width=100"#,
+        #[cfg(feature = "form-controls")]
+        r#"input type="checkbox" role="switch" aria-label="Loud""#,
     ];
     let scene = |control: &str, first: bool, turn: bool| {
         let source = format!(
