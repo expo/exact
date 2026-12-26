@@ -856,6 +856,14 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="example.INSTALL"
 "#;
     assert!(component_tree("      E: permission (line=2)\n").0.is_some());
+    let device_library = |name: &str| {
+        let name =
+            format!("http://schemas.android.com/apk/res/android:name(0x01010003)=\"{name}\"");
+        format!("      E: application (line=2)\n          E: uses-library (line=3)\n            A: {name}\n")
+    };
+    assert!(component_tree(&device_library("sdk.scanner")).0.is_some());
+    let host = component_tree(&device_library("androidx.window.extensions"));
+    assert!(host.0.is_none());
     let (digest, host) = component_tree(tree);
     assert!(
         host.contains("example.store")
