@@ -375,7 +375,14 @@ impl Slide {
     }
 
     fn follow(&self, event: &gdk::Event) {
-        if let Some(at) = (self.drag.borrow_mut().as_mut()).and_then(|drag| drag.contact.as_mut()) {
+        let mut drag = self.drag.borrow_mut();
+        let Some(drag) = drag.as_mut() else { return };
+        // A motion names no button. Another finger on the slider moves no thumb.
+        let follows = match holder(event) {
+            Some(holder) => holder == drag.holder,
+            None => matches!(drag.holder, Holder::Button(_)),
+        };
+        if let Some(at) = drag.contact.as_mut().filter(|_| follows) {
             *at = contact(self.widget.upcast_ref(), event).unwrap_or(*at);
         }
     }

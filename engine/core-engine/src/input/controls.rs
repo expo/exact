@@ -421,7 +421,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         action: &exact_engine_api::FieldAction,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        #[cfg(feature = "form-controls")]
+        #[cfg(feature = "contact-input")]
         if let exact_engine_api::FieldAction::Contact(contact) = action {
             return match self.contact_event(node, contact) {
                 Some((id, kind, record)) => self.deliver_action_args(id, kind, &[record], writes),

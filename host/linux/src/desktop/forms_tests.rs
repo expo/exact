@@ -92,6 +92,27 @@ async fn use_slider() {
     hand.shows(ends).await;
     hand.shows("5 inputs, 2 changes").await;
     assert_eq!(slider(hand.0.upcast_ref()).unwrap().value(), 1.);
+    // GTK also drags with the other buttons. The app hears the value and no pointer.
+    for (button, to, counts) in [("2", 2., "6 inputs, 3"), ("3", 3., "7 inputs, 4")] {
+        point(&hand, to - 1., &["mousedown", button]).await;
+        point(&hand, to, &["mouseup", button]).await;
+        hand.shows(&format!("Page {to}, saved {to}")).await;
+        hand.shows(&format!("{counts} changes")).await;
+    }
+    point(&hand, 3., &["mousedown", "1"]).await;
+    point(&hand, 4., &["mouseup", "1"]).await;
+    hand.shows("8 inputs, 5 changes").await;
+    let ends = ends.replace("cancel", "cancel saved saved begin finish saved");
+    hand.shows(&ends).await;
+    hand.0.close();
+}
+
+async fn hide_slider() {
+    let hand = Hand::opened("Page 2, saved 2").await;
+    point(&hand, 2., &["mousedown", "1"]).await;
+    point(&hand, 5., &[]).await;
+    hand.shows("Heard begin cancel from 20").await;
+    hand.shows("Page 2, saved 2").await;
     hand.0.close();
 }
 
@@ -100,4 +121,13 @@ async fn use_slider() {
 fn a_slider_tells_a_drag_and_commits_another_value_in_a_real_window() {
     let name = "forms::tests::a_slider_tells_a_drag_and_commits_another_value_in_a_real_window";
     in_window(name, contract::compile(SEEK).unwrap(), use_slider());
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_slider_that_the_app_hides_cancels_its_drag_in_a_real_window() {
+    let name = "forms::tests::a_slider_that_the_app_hides_cancels_its_drag_in_a_real_window";
+    let hides = r#"display=(page == 5 ? "none" : "flex")"#;
+    let plan = contract::compile(&SEEK.replace("disabled=(page == 5)", hides)).unwrap();
+    in_window(name, plan, hide_slider());
 }

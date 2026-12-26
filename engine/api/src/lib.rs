@@ -289,6 +289,7 @@ pub enum FieldAction {
     Submit,
     Control(ControlEdit),
     /// The start or the end of a press on a shown range.
+    #[cfg(feature = "contact-input")]
     Contact(Box<Contact>),
     Choose(Box<FieldChoice>),
     /// The session's Picked metadata. Only the presenting window can resolve its handles.
