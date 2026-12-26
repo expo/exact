@@ -1,6 +1,6 @@
 use crate::gpu::State;
 use crate::{
-    Args, Bundle, Cx, Format, Frame, Gpu, Handle, Input, Key, Next, Phase, Pointer, Refusal,
+    Args, Bundle, Cx, Format, Frame, Gpu, Handle, Input, Key, Link, Next, Phase, Pointer, Refusal,
     Surface, Texture, View, Waker,
 };
 use std::time::Duration;
@@ -22,6 +22,8 @@ pub struct Runner<S> {
     gpu: Option<State>,
     /// Whether the surface has made its resources on this device.
     made: bool,
+    /// Whether the surface has the arguments that it declares.
+    argued: bool,
     size: [u32; 2],
     scale: f32,
     focused: bool,
@@ -35,17 +37,19 @@ pub struct Runner<S> {
 }
 
 impl<S: Surface> Runner<S> {
-    /// `signal` tells the host's thread that a frame is wanted.
-    pub fn new(signal: impl Fn() + Send + Sync + 'static) -> Result<Self, Refusal> {
+    /// `signal` tells the host's thread that a frame is wanted. Messages leave by `link`.
+    pub fn new(signal: impl Fn() + Send + Sync + 'static, link: Link) -> Result<Self, Refusal> {
         let mut cx = Cx {
             waker: Waker::new(signal),
             record: None,
+            link,
         };
         Ok(Self {
             surface: S::new(&mut cx)?,
             cx,
             gpu: None,
             made: false,
+            argued: S::ARGS.is_empty(),
             size: [0; 2],
             scale: 1.0,
             focused: true,
@@ -66,6 +70,7 @@ impl<S: Surface> Runner<S> {
         self.due = true;
     }
     pub fn args(&mut self, args: &Args) -> Result<(), Refusal> {
+        self.argued = true;
         self.due = true;
         self.surface.args(args, &mut self.cx)
     }
@@ -137,6 +142,10 @@ impl<S: Surface> Runner<S> {
     pub fn skipped(&mut self) {
         self.owed = true;
     }
+    /// Whether a frame waits for the arguments that the surface declares.
+    pub fn lacks_args(&self) -> bool {
+        !self.argued
+    }
     /// Whether a frame is wanted now, whatever [`Answer::next`] said.
     pub fn wanted(&self) -> bool {
         !self.hidden && (self.due || self.owed || self.cx.waker.woken())
@@ -145,7 +154,8 @@ impl<S: Surface> Runner<S> {
     pub fn record(&mut self) -> Option<String> {
         self.cx.record.take()
     }
-    /// Draws if anything asks for it. `now` is when the display shows this frame.
+    /// Draws if anything asks for it, once the surface has its arguments. `now` is when the
+    /// display shows this frame.
     pub fn frame(&mut self, now: Duration, out: &mut Frame) -> Result<Answer, Refusal> {
         let idle = Answer {
             picture: None,
@@ -154,7 +164,7 @@ impl<S: Surface> Runner<S> {
         let Some(gpu) = self
             .gpu
             .as_mut()
-            .filter(|_| !self.hidden && !self.size.contains(&0))
+            .filter(|_| self.argued && !self.hidden && !self.size.contains(&0))
         else {
             return Ok(idle);
         };

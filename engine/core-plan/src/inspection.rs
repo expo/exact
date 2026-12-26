@@ -602,10 +602,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         || has_prop(PropId::ReachMargin);
     let fixed_children = |i: usize, count| children[i] == count;
     let is_leaf = |i| fixed_children(i, 0);
+    // Android draws a native button's caption by the button's own alignment and direction.
+    let directed_buttons = host == AndroidCanvas;
     let control_ancestors = (SELECT & BOUND_STYLE != 0
         && has_computed
         && (has_style(StyleId::Direction) || has_style(StyleId::Appearance)))
-    .then(|| computed::control_ancestors(p))
+    .then(|| computed::control_ancestors(p, directed_buttons))
     .unwrap_or_default();
     let mut region_span = None;
     let mut in_region = |n| {
@@ -631,6 +633,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_refreshing = has_prop(PropId::Refreshing);
     let has_submit = lookup("handlers.event.submit").is_some();
     let has_error = lookup("handlers.event.error").is_some();
+    let surfaces = cfg!(any(not(exact_core_product), exact_apple_world)) && apple;
     let reports = AUDIO_REPORTS && (apple || host == AndroidCanvas);
     let no_images = reports && !apple && !IMAGE_NODES && SELECT & links.property_mask & IMAGES == 0;
     #[cfg(feature = "desktop-audio")]
@@ -672,7 +675,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 let b = binding(id);
                 b.computed
                     && match rules.by_index(b.rule_idx).1.and_then(Lower::style) {
-                        Some(P::DIRECTION) => true,
+                        Some(P::DIRECTION) => !(directed_buttons && sites::button(p, &n)),
                         Some(P::APPEARANCE) => matches!(
                             NodeType::from_wire(n.node_type),
                             Some(NodeType::Control | NodeType::Pressable | NodeType::TextInput)
@@ -848,6 +851,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     *a.missing.entry("handlers.event.error".into()).or_default() += 1;
                     None
                 }
+                // An app's surface can fail. The Apple tool refuses the handler of other canvases.
+                E::Error if surfaces && n.surface.is_some() => None,
                 E::Error if has_error && name != Some("Image") && !listening && !player => {
                     Some("handlers.error-target")
                 }
@@ -1263,8 +1268,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     // Keep the ordinary refusal separate so products without the caption check
     // share the existing row lookup and link none of the alignment proof.
     if SELECT & CENTERED_CAPTION == 0 {
-        caption_gaps(&boxes, layout_parent, |_, _| {
-            a.count_str("layout.button-text-direction", 1, true)
+        caption_gaps(&boxes, layout_parent, |button, _| {
+            if !(directed_buttons && boxes[button].button()) {
+                a.count_str("layout.button-text-direction", 1, true);
+            }
         });
     }
     style_selection::solver_gaps(
@@ -1317,6 +1324,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     a.count_str(POSITIONED_VIEWPORT_GEOMETRY, zero_minima, true);
     if SELECT & CENTERED_CAPTION != 0 {
         caption_gaps(&boxes, layout_parent, |button, text| {
+            if directed_buttons && boxes[button].button() {
+                return;
+            }
             let centered = links.property_mask & CENTERED_CAPTION != 0
                 && boxes[button].button()
                 && fixed_children(button, 1)

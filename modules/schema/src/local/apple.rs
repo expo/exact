@@ -604,6 +604,12 @@ pub fn apple_provider(
             .ok_or_else(|| format!("No {name} provider for {}", target.as_str()))?;
         let sources = paths.iter().map(|path| folder.join(path)).collect();
         (schema, folder, sources)
+    } else if target == Target::Ios && id == SCANNER_PROVIDER {
+        let schema = scanner::linked(plan)?;
+        let folder = root.join("modules/packages/barcode-scanner");
+        let sources = scanner::sources(&schema);
+        let sources = sources.into_iter().map(|name| folder.join(name)).collect();
+        (schema, folder, sources)
     } else if matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == translation::PACKAGE_ID
     {
@@ -654,11 +660,6 @@ pub fn apple_provider(
             (
                 webview::provider(plan, target)?,
                 root.join("modules/packages/webview"),
-            )
-        } else if id == SCANNER_PROVIDER {
-            (
-                scanner::provider(plan, target)?,
-                root.join("modules/packages/barcode-scanner"),
             )
         } else if id == MAPS_PROVIDER {
             use sha2::{Digest, Sha256};

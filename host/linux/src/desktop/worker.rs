@@ -63,6 +63,9 @@ pub(super) struct Control {
     /// The text of the elements in `aria-describedby`.
     pub description: String,
     pub meta: exact_core_engine::TerminalNodeMeta,
+    pub motion: Option<Box<motion::Motion>>,
+    /// A box inside moves, and can leave this one without being cut off.
+    pub spills: bool,
     pub menu: Option<Box<layers::Command>>,
     #[cfg(all(feature = "commands", feature = "origin"))]
     pub link: Option<std::sync::Arc<origin::links::Link>>,
@@ -393,6 +396,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             let ground = if can_stage {
                 changed |= palette != displayed;
                 host.appearance(palette.dark, palette.system_accent)?;
+                host.reduce_motion(system.reduced)?;
                 host.picture(clock())?
             } else {
                 None

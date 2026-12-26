@@ -38,10 +38,6 @@ func initialSelectPicks(_: SessionView.Type) -> [UInt32: (menu: UIMenu, ready: B
 }
 
 extension SessionView {
-  func resetRecycledSelect(_ view: UIView) {
-    (view as? SceneSelect)?.removeOptions()
-  }
-
   func syncSelectFace(_ id: UInt32) {
     guard let snapshot, let select = views[id] as? SceneSelect, let node = snapshot.node(id) else {
       return

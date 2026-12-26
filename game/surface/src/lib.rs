@@ -7,7 +7,7 @@ use exact_game_host::{
     ViewFacts, WallTime, World, MAX_RECORD_BYTES,
 };
 use exact_gpu_device::{NoticeWake, Presentation, ReplyBody};
-use exact_gpu_surface::{self as surface, Bundle, Runner, Surface};
+use exact_gpu_surface::{self as surface, Args, Bundle, Link, Runner, Surface};
 use std::{num::NonZeroU32, time::Duration};
 
 const MAX_HZ: NonZeroU32 = NonZeroU32::new(120).unwrap();
@@ -17,17 +17,28 @@ pub trait HostEvent {
     fn input(&self) -> Option<surface::Input<'_>>;
 }
 
-/// Mounts `S` with the shaders that the build baked for it. `wake` is the one that the
-/// mount's channel signals.
-pub fn make<S, E>(bundle: Option<&'static [u8]>, wake: NoticeWake) -> Result<Made<E>, Refusal>
+/// Mounts `S`, which `app.json` calls `name`, with the shaders that the build baked for it.
+/// `wake` is the one that the mount's channel signals. The host asks for a draw with it after
+/// it put new arguments in `link`.
+pub fn make<S, E>(
+    name: &'static str,
+    bundle: Option<&'static [u8]>,
+    wake: NoticeWake,
+    link: Link,
+) -> Result<Made<E>, Refusal>
 where
     S: Surface + 'static,
     E: HostEvent,
 {
     let signal = wake.clone();
+    let runner = Runner::new(move || signal.request_draw(), link.clone());
     Ok(Made::Ready {
         world: Box::new(Hosted::<S> {
-            runner: Runner::new(move || signal.request_draw()).map_err(refusal)?,
+            runner: runner.map_err(refusal)?,
+            name,
+            link,
+            failed: None,
+            unfit: Vec::new(),
             bundle,
             wake,
             generation: 0,
@@ -51,6 +62,13 @@ fn refusal(why: surface::Refusal) -> Refusal {
 
 struct Hosted<S> {
     runner: Runner<S>,
+    name: &'static str,
+    link: Link,
+    /// Why the surface refused its arguments, which ends it at the next frame.
+    failed: Option<Refusal>,
+    /// Arguments that the surface does not declare, which a Contract edited since the build can
+    /// pass. The surface keeps the ones it had.
+    unfit: Vec<Refusal>,
     bundle: Option<&'static [u8]>,
     wake: NoticeWake,
     generation: u32,
@@ -66,6 +84,25 @@ struct Hosted<S> {
     sequence: u64,
     /// Commands that the device refused. The same ones would be refused after a recovery.
     refused: Option<Refusal>,
+}
+
+impl<S: Surface> Hosted<S> {
+    /// Hands over the newest arguments. Before each input too, since the turn that posted a
+    /// message set its arguments first.
+    fn take_args(&mut self) {
+        let args = self.link.take_args();
+        let Some(args) = args.filter(|args| !(args.is_empty() && S::ARGS.is_empty())) else {
+            return;
+        };
+        match Args::read(self.name, S::ARGS, &args) {
+            Ok(args) => {
+                if let Err(why) = self.runner.args(&args) {
+                    self.failed.get_or_insert(refusal(why));
+                }
+            }
+            Err(why) => self.unfit.push(refusal(why)),
+        }
+    }
 }
 
 impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
@@ -93,6 +130,7 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
         Ok(pixels)
     }
     fn admit(&mut self, input: Input<'_, E>) -> Result<(), Refusal> {
+        self.take_args();
         match input {
             Input::Device { event, .. } => {
                 if let Some(input) = event.input() {
@@ -110,6 +148,10 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
         Ok(())
     }
     fn frame(&mut self, clock: FrameClock, out: &mut Frame) -> Result<FrameAnswer, Failed> {
+        self.take_args();
+        if let Some(why) = self.failed.take() {
+            return Err(why.into());
+        }
         let shown = Duration::from_nanos(clock.target.0);
         let answer = self.runner.frame(shown, out).map_err(refusal)?;
         let (memory, thermal) = self.pressure;
@@ -132,9 +174,13 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
     }
     fn record(&mut self, out: &mut String) -> Result<RecordAnswer, Refusal> {
         let new = self.runner.record();
+        let refused = std::mem::take(&mut self.unfit);
         let marks = self.origin != self.published && !self.record.is_empty();
         if new.is_none() && !marks {
-            return Ok(RecordAnswer::default());
+            return Ok(RecordAnswer {
+                sequence: None,
+                refused,
+            });
         }
         if let Some(record) = new {
             self.record = record;
@@ -151,7 +197,7 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
         self.sequence += 1;
         Ok(RecordAnswer {
             sequence: Some(self.sequence),
-            refused: Vec::new(),
+            refused,
         })
     }
     fn state(&mut self, event: Event, _at: WallTime) -> Result<(), Refusal> {

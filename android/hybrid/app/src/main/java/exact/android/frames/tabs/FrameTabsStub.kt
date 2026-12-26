@@ -1,0 +1,12 @@
+package exact.android
+
+import android.webkit.WebView
+
+@Suppress("UNUSED_PARAMETER")
+internal fun prepareTab(
+    web: WebView, page: FrameDocument, hear: (String, String, (String) -> Unit) -> Unit,
+): String? = "This build has no iframe partitions or messages. Build the app again."
+    .takeIf { page.partition.isNotEmpty() || page.origins.isNotEmpty() }
+
+@Suppress("UNUSED_PARAMETER")
+internal fun saveTab(page: FrameDocument) = Unit
