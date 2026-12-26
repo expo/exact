@@ -4,27 +4,6 @@ use std::time::Duration;
 
 const REST: Duration = Duration::from_secs(60);
 
-/// A surface that writes with the host's glyphs.
-struct Words;
-impl Surface for Words {
-    const PIPELINES: &'static [Pipeline] = &[];
-    fn new(cx: &mut Cx) -> Result<Self, Refusal> {
-        cx.glyphs().map(|_| Self)
-    }
-    fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {
-        Ok(())
-    }
-    fn draw(&mut self, _view: &View, _gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
-        Ok(Next::Rest)
-    }
-}
-
-#[test]
-fn a_host_without_glyphs_says_so() {
-    let refused = Stage::<Words>::new().err().unwrap();
-    assert!(refused.to_string().contains("Bring a Glyphs"), "{refused}");
-}
-
 struct Bar {
     waker: Waker,
     heard: Vec<String>,
@@ -229,4 +208,35 @@ fn a_shader_outside_pipelines_is_refused() {
     let why = Stage::<Raw>::new().unwrap().run(REST).unwrap_err();
     let expected = "Declare this shader in PIPELINES. Native release builds hold no WGSL.";
     assert_eq!(why.0, expected);
+}
+
+/// Keeps the glyphs that it takes at the start.
+struct Word(Box<dyn Glyphs>, Option<Bitmap>);
+impl Surface for Word {
+    const PIPELINES: &'static [Pipeline] = &[];
+    fn new(cx: &mut Cx) -> Result<Self, Refusal> {
+        Ok(Self(cx.glyphs(), None))
+    }
+    fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {
+        Ok(())
+    }
+    fn draw(&mut self, view: &View, _gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
+        let font = Font {
+            family: "ui-monospace",
+            weight: 400,
+            italic: false,
+            size: 10.0 * view.scale,
+        };
+        assert_eq!(self.0.metrics(&font).advance, 12.0);
+        self.1 = self.0.rasterize("a", &font);
+        Ok(Next::Rest)
+    }
+}
+#[test]
+fn a_stage_draws_a_cluster_as_a_box() {
+    let mut stage = Stage::<Word>::new().unwrap();
+    stage.run(Duration::ZERO).unwrap();
+    let drawn = stage.surface().1.as_ref().unwrap();
+    assert_eq!((drawn.size, drawn.top), ([12, 20], 20));
+    assert_eq!(drawn.pixels, Pixels::Alpha(vec![255; 240]));
 }

@@ -540,6 +540,9 @@ published('a photo that is open in another tab shows the top of the page under i
   notfound render=build
 
 component App:
+  state drawer = false
+  action open:
+    drawer = true
   action pick(name: string):
     nav = select(nav, name)
   action follow(url: string):
@@ -549,7 +552,8 @@ component App:
       row position="fixed" bottom=0 left=0 z-index=2:
         button "Home" press=pick("home")
         button "News" press=pick("news")
-      scroll document height="100%" inert=(top(nav).name == "photo"):
+        button "Drawer" press=open
+      scroll document height="100%" inert=(top(nav).name == "photo" || drawer && nav.tab == "home"):
         link "Photo" href="/photo"
         for i in range(100) key=i:
           text \`\${nav.tab == "news" ? "News" : "Feed"} \${i}\` height=20
@@ -573,6 +577,16 @@ component App:
     await page.goto(new URL('/news', page.url()).href);
     expect(await photo(800)).toBe(800);
     expect(await page.getByText('News 0', {exact: true}).count()).toBe(1);
+    // A tab that left its own drawer open starts at the top too.
+    await page.goto(new URL('/', page.url()).href);
+    await page.getByRole('button', {name: 'Drawer'}).click();
+    await page.getByRole('button', {name: 'News'}).click();
+    await page.getByText('News 0', {exact: true}).waitFor();
+    await page.mouse.wheel(0, 800);
+    await page.waitForFunction(() => scrollY === 800);
+    await page.getByRole('button', {name: 'Home'}).click();
+    await page.getByText('Feed 0', {exact: true}).waitFor({state: 'attached'});
+    expect(await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)))))).toBe(0);
   });
 
 published('keyed rows that read the address appear once',

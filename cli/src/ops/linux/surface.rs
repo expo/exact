@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 /// What the build links into the library.
 pub(super) struct Library {
     rows: BTreeMap<String, String>,
-    calls: shared::SurfaceCalls,
+    given: shared::GivenToSurfaces,
 }
 
 /// The app's rows, after a check that each canvas has one.
@@ -26,7 +26,7 @@ pub(super) fn library(
     match shared::canvas_refusals(plan, &rows).into_iter().next() {
         Some(why) => Err(why),
         None => Ok(Some(Library {
-            calls: shared::surface_calls(plan, map),
+            given: shared::given_to_surfaces(plan, map),
             rows,
         })),
     }
@@ -42,7 +42,7 @@ impl Library {
     ) -> Result<BTreeSet<PathBuf>, String> {
         let sdk = exact_apple_tool::root();
         let out = root.join("target/exact-linux/surface");
-        let (built, read) = shared::linux_library(&sdk, root, &self.rows, &self.calls, &out)
+        let (built, read) = shared::linux_library(&sdk, root, &self.rows, &self.given, &out)
             .map_err(|e| e.to_string())?;
         let file = product.join(api::surfaces::FILE);
         fs::copy(built, &file).map_err(|e| e.to_string())?;

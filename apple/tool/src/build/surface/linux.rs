@@ -19,7 +19,7 @@ pub fn library(
     root: &Path,
     app_dir: &Path,
     rows: &Rows,
-    calls: &Calls,
+    given: &Given,
     out: &Path,
 ) -> Result<(PathBuf, BTreeSet<PathBuf>)> {
     let Linked {
@@ -68,7 +68,7 @@ pub fn library(
     if let Some(lock) = lock.as_ref().filter(|_| !out.join("Cargo.lock").exists()) {
         fs::copy(lock, out.join("Cargo.lock"))?;
     }
-    bake(root, (rows, calls), &dirs, lock.as_deref(), TARGET, out)?;
+    bake(root, (rows, given), &dirs, lock.as_deref(), TARGET, out)?;
     let flags = crate::build::world::world_audit::merged_encoded_rustflags(
         std::env::var("CARGO_ENCODED_RUSTFLAGS").ok().as_deref(),
         std::env::var("RUSTFLAGS").ok().as_deref(),

@@ -7,6 +7,10 @@ use exact_plan::input::{PlanInput, PlanRef};
 #[cfg(not(exact_core_product))]
 use exact_plan::Plan;
 
+// The linked keyframes name `alloc::borrow::Cow`.
+#[cfg(all(exact_core_product, exact_android_keyframes))]
+extern crate alloc;
+
 #[cfg(exact_core_product)]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
 
@@ -162,6 +166,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && exact_core_plan::access_actions(plan)
     {
         "aria-actions requires --cfg exact_native --cfg exact_access_actions"
+    } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_android_shortcuts))
+        && exact_core_plan::key_shortcuts(plan)
+    {
+        "aria-keyshortcuts requires --cfg exact_native --cfg exact_android_shortcuts"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date and time inputs require --cfg exact_native --cfg exact_date_input"
     } else if let Err(error) =

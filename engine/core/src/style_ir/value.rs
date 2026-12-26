@@ -105,6 +105,10 @@ pub enum StyleValue {
     /// Packed numeric CSS grid placement `[start, end]`: top 2 bits tag (`0=Auto, 1=Line(i16), 2=Span(u16)`).
     GridPlacement([u32; 2]),
     Language(super::Language),
+    /// A colour token that a mode changes, as its one-based row in the theme. The flag marks
+    /// a token that is a platform role in some mode.
+    #[cfg(exact_theme_modes)]
+    ModeColor(u16, bool),
 }
 impl StyleValue {
     /// An implied declaration that wins the cascade without supplying an alignment.

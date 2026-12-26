@@ -81,7 +81,7 @@ impl Surface for Probe {
             size: [0; 2],
             first: None,
             grid: Grid::new(COLUMNS, ROWS),
-            glyphs: cx.glyphs()?,
+            glyphs: cx.glyphs(),
         })
     }
     fn device(&mut self, _gpu: &mut Gpu<'_>) -> Result<(), Refusal> {

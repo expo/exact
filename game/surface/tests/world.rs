@@ -6,7 +6,8 @@ use exact_game_host::{
 use exact_game_surface::{make, HostEvent};
 use exact_gpu_device::{NoticeWake, Refusal as Refused, Reply, ReplyBody, SubmissionId, SurfaceId};
 use exact_gpu_surface::{
-    self as surface, Arg, Args, Cx, Gpu, Link, Phase, Pipeline, Pointer, Refusal, Surface, View,
+    self as surface, Arg, Args, Boxes, Cx, Gpu, Link, Phase, Pipeline, Pointer, Refusal, Surface,
+    View,
 };
 use std::sync::Arc;
 
@@ -80,7 +81,9 @@ impl Host {
     fn of<S: Surface + 'static>() -> Self {
         let wake = NoticeWake::default();
         let link = Link::new(Arc::new(|| {}));
-        let made = make::<S, Tap>("counter", None, wake.clone(), link.clone());
+        let made = make::<S, Tap>("counter", None, wake.clone(), link.clone(), || {
+            Box::new(Boxes)
+        });
         let Ok(Made::Ready { mut world, .. }) = made else {
             panic!("a surface keeps nothing to set aside");
         };

@@ -427,9 +427,14 @@ impl Cx<'_, '_> {
                     )?;
                 }
                 let result = self.ct.mutations[mi].clone();
-                let ranges = crate::text_ranges::send(source, args, scope, shapes, &result, *span)?;
-                let built_in = ranges.is_some();
-                let mut params = ranges.unwrap_or_default();
+                let own = match source.as_str() {
+                    exact_plan::SHARE_SEND => Some(checks::commands::share_send(
+                        args, scope, shapes, &result, *span,
+                    )?),
+                    _ => crate::text_ranges::send(source, args, scope, shapes, &result, *span)?,
+                };
+                let built_in = own.is_some();
+                let mut params = own.unwrap_or_default();
                 for (i, arg) in args.iter().enumerate().filter(|_| !built_in) {
                     params.push(match crate::activity_option_type(source, i) {
                         Some(ty) => ty,

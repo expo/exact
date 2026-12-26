@@ -1238,9 +1238,11 @@ fn text_controls_select_only_the_presenter_that_draws_the_words() {
             "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n    {body}\n"
         ))
         .unwrap();
+        let hooks = swift_hooks::SwiftHooks::default();
         for reloadable in [false, true] {
+            let reload = reloadable.then_some(&hooks);
             let mut sources = Vec::new();
-            swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
+            swift_link::text_sources(&mut sources, true, true, &plan, reload);
             let pills = body == paragraph(filled);
             for (name, expected) in [
                 ("InlineControls.swift", inline),

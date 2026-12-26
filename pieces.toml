@@ -6832,6 +6832,7 @@ grow = [
   [2, "Complete the controls of the search field in an iOS header."],
   [32, "Show a page or a Mac window full screen from a press."],
   [1896, "Give buttons the accent and a second line, report display settings, put symbols on inline elements, complete the tab sidebar, show tabs as a segmented control, and give headings their role."],
+  [12, "Record which elements VoiceOver reads by their name, so that no attribute query asks a text for its role (LLP 1172.015 E3)."],
 ]
 
 [[piece]]

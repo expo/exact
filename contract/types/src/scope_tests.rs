@@ -1058,6 +1058,42 @@ component Page:
     }
 }
 
+/// The component in `empty=` reads the router, and leaves writing it to a route's own component.
+#[test]
+fn a_placeholder_reads_the_router_and_does_not_assign_it() {
+    let app = |router: &str, action: &str| {
+        let source = format!(
+            r#"routes nav:
+  home "/" split Page empty=Nothing:
+    item "/item" Page
+component App:
+  view:
+    outlet
+component Page:
+  view:
+    text "Page"
+component Nothing:
+  action open:
+    {action}
+  view:
+    button (splitCollapsed({router}, "home") ? "One" : "Two") press=open
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let errors = crate::check_all(&file, false, |_| false, None).err();
+        errors
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.id, e.span.line))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(app("nav", r#"showPane("home")"#), []);
+    let other = app("other", r#"showPane("home")"#);
+    assert_eq!(other, [("type-unknown-name", 14)]);
+    let written = app("nav", r#"nav = push(nav, "/item")"#);
+    assert_eq!(written, [("type-assign-not-state", 12)]);
+}
+
 #[test]
 fn a_type_probe_keeps_the_error_site_and_leaves_spelling_to_the_report() {
     use contract_syntax::{BinOp, Expr, Span};

@@ -44,7 +44,7 @@ pub fn make<S: Surface + 'static>(
     wake: NoticeWake,
     link: Link,
 ) -> Mounted {
-    exact_game_surface::make::<S, _>(name, Some(shaders), wake, link)
+    exact_game_surface::make::<S, _>(name, Some(shaders), wake, link, text::glyphs)
 }
 
 /// Writes the entry of the app's library, which opens the surfaces that the build found.
@@ -105,7 +105,7 @@ impl Canvas {
         let row = rows.iter().find(|row| row.name() == name).ok_or_else(|| {
             format!("surface {name:?} has no drawer. Name its Rust type under \"surfaces\" in app.json.")
         })?;
-        let link = Link::new(signal.clone()).with_glyphs(text::glyphs);
+        let link = Link::new(signal.clone());
         let wake = NoticeWake::with_signal(move || signal());
         let made = row.make(wake, link.clone()).map_err(why)?;
         let (Made::Ready { mut world, .. }

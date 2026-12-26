@@ -314,7 +314,7 @@ fn android_links_a_range_and_refuses_the_inputs_it_cannot_draw() {
 }
 
 #[test]
-fn two_scale_factors_link_in_a_box_and_only_where_keyframes_play_them() {
+fn two_scale_factors_link_in_a_box_and_in_keyframes() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};
 
     let keyframes = r#"keyframes shrink:
@@ -324,7 +324,7 @@ component App:
     box animation="shrink 200ms" -exact-exit-animation="shrink 200ms"
 "#;
     let scaled = "component App:\n  view:\n    box scale=\"0.4 0.55\"\n";
-    for (source, everywhere) in [(keyframes, false), (scaled, true)] {
+    for source in [keyframes, scaled] {
         let plan = contract::compile(source).unwrap();
         for (name, host, plays) in [
             ("iOS", UIKit, true),
@@ -337,12 +337,7 @@ component App:
                 scene_admission: plays.then_some(true),
             };
             let linked = emit_for(&plan, false, false, false, Some(target), plays, false);
-            assert_eq!(
-                linked.is_ok(),
-                plays || everywhere,
-                "{name}: {:?}",
-                linked.err()
-            );
+            assert!(linked.is_ok(), "{name}: {:?}", linked.err());
         }
     }
 }
@@ -544,11 +539,12 @@ fn open_and_baked_button_families_preserve_explicit_inheritance() {
 }
 
 #[test]
-fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
-    for (fixture, refusal) in [
+fn android_links_press_feedback_and_only_the_keyframes_it_plays() {
+    for (fixture, refusal, linked) in [
         (
             r#"button "Press" press=reload -exact-press-opacity=0.5"#,
             "Table::PressFeedback",
+            false,
         ),
         (
             r#"button appearance="none" press=reload:
@@ -556,21 +552,24 @@ fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
           scale=0.97
         text "Press""#,
             "Table::PressFeedback",
+            false,
         ),
         (
             r#"text "Pulse" animation="breathe 1s infinite""#,
             "Table::KeyframeAnim",
+            true,
         ),
         (
             r#"text "Exit" -exact-exit-animation="breathe 1s""#,
             "Table::KeyframeAnim",
+            false,
         ),
     ] {
         let plan = feedback_plan(fixture);
         for target in android_targets() {
             let (links, _) =
                 emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
-            assert!(!links.contains("AnimEntry"), "{fixture}");
+            assert_eq!(links.contains("AnimEntry"), linked, "{fixture}");
         }
         let refused = require_presenters(&plan, None).unwrap_err();
         assert!(refused.contains(refusal), "{fixture}: {refused}");
@@ -1251,5 +1250,21 @@ fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
             let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
             assert!(linked.is_ok(), "{:?}", linked.err());
         }
+    }
+}
+
+#[test]
+fn a_status_button_leaves_the_windows_of_a_mac_app_alone() {
+    for (placement, elsewhere) in [("status", true), ("menu(status)", false), ("dock", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    button \"Add\" press=add -exact-menu=\"{placement}\"\n"
+        ))
+        .unwrap();
+        let link = emit_appkit(&plan, false, false, true, false).unwrap();
+        assert_eq!(
+            link.contains("with_status_items()"),
+            elsewhere,
+            "{placement}"
+        );
     }
 }

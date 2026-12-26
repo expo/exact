@@ -46,7 +46,8 @@ fn declaration(id: &str) -> Option<&'static str> {
 
 /// An option that TypeScript cannot use. The checks of each host read it from the Contract call.
 pub(super) fn contract_only(id: &str, field: &str) -> bool {
-    id == "@exact/notifications" && field == "tapUrl"
+    id == local::NOTIFICATIONS
+        && (field == local::REMINDER_PATH || local::REMINDER_TIMES.contains(&field))
 }
 
 /// Whether the build generates the module behind this import.

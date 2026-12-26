@@ -421,8 +421,7 @@ This app passes `exact check` on the web, iOS, macOS and Android, so one style s
 | `:active` with `opacity` or `scale` | Yes | Yes | Yes | Yes | Refused |
 | `:active` with `color` or `cursor` | Yes | Refused | Refused | Refused | Refused |
 | `:active` with `#name:`, a child's rows | Yes | Yes | Not yet | Yes | Refused |
-| `:disabled`, `:checked` on a literal, such as `disabled=true` | Yes | Yes | Yes | Yes | Yes |
-| `:disabled`, `:checked` on state, such as `aria-pressed=bold` | Refused | Yes | Yes | Yes | Yes |
+| `:disabled`, `:checked` | Yes | Yes | Yes | Yes | Yes |
 
 ### A child in its parent's state
 

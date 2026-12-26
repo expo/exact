@@ -114,7 +114,7 @@ fn a_host_that_takes_no_message_holds_up_no_send() {
     let link = Link::new(Arc::new(move || {
         count.fetch_add(1, SeqCst);
     }));
-    let mut runner = Runner::<Terminal>::new(|| {}, link.clone()).unwrap();
+    let mut runner = Runner::<Terminal>::new(|| {}, link.clone(), || Box::new(Boxes)).unwrap();
     let (done, unsent) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         runner.input(Input::Message(&",".repeat(MAX_MESSAGES)));

@@ -19,7 +19,6 @@ struct Probe {
 impl Surface for Probe {
     const PIPELINES: &'static [Pipeline] = &[];
     fn new(cx: &mut Cx) -> Result<Self, Refusal> {
-        cx.glyphs()?;
         *WAKER.lock().unwrap() = Some(cx.waker());
         let (red, next, heard) = (0.0, Next::Rest, Vec::new());
         Ok(Self { red, next, heard })

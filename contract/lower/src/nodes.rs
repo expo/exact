@@ -153,12 +153,17 @@ impl Lowerer<'_> {
                     self.link_colour(tag, parent_tag, attrs, children)
                         .map(|e| (exact_kernel_style::StyleId::TextColor, e)),
                 )
+                .chain(
+                    (grouped::looks(tag, attrs).ok().flatten().into_iter())
+                        .flat_map(|look| grouped::list_space(look, children, *span)),
+                )
                 .collect()
         };
         let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
             let unwritten = unwritten();
             crate::class::rows_mapped(
                 attrs,
+                children,
                 &styles,
                 &unwritten,
                 &optional,
@@ -526,10 +531,11 @@ impl Lowerer<'_> {
         let (expanded, children) = match grouped {
             Some(list) => {
                 let reorder = self.reorder_sections(expanded, children, scope)?;
-                listed = grouped::list_rows(list.style, *span, cover, expanded);
+                let given = reorder.as_deref().unwrap_or(children);
+                listed = grouped::list_rows(list, *span, cover, expanded, given);
                 sections = Some(grouped::sections(
                     list,
-                    reorder.as_deref().unwrap_or(children),
+                    given,
                     grouped::ClassRows {
                         inspect: self.sites.is_some(),
                         rows: &|a| self.class_rows(a),
@@ -538,6 +544,14 @@ impl Lowerer<'_> {
                     },
                     &self.declaration_arms,
                 )?);
+                if let Some(sites) = &mut self.sites {
+                    let sections = sections.as_deref().unwrap_or_default();
+                    for (word, span) in list.look.uses(expanded, sections) {
+                        if let Some(span) = span {
+                            sites.list_looks.entry(word).or_insert(span);
+                        }
+                    }
+                }
                 (
                     listed.as_slice(),
                     sections.as_deref().expect("sections just set"),
@@ -1240,7 +1254,7 @@ impl Lowerer<'_> {
                     grouped::value_row(&self.cx, n, expanded)
                 })),
                 "header" => Some(Presentation::Header),
-                _ => None,
+                _ => (grouped.and_then(|list| list.look.variant())).map(Presentation::List),
             };
             site.component_def = self.components.active_def;
             site.slot_hosts = self.site_slot_hosts.clone();

@@ -20,6 +20,8 @@ pub use exact_gpu_device::{
     BindingResource, Buffer, Command, Format, Frame, Handle, Stages, Texture, Topology,
     VertexFormat,
 };
+#[doc(hidden)]
+pub use glyphs::Boxes;
 pub use glyphs::{Bitmap, Font, Glyphs, Metrics, Pixels};
 pub use gpu::{Gpu, Pass, VertexBuffer};
 pub use input::{Input, Key, Modifiers, Phase, Pinch, Pointer, Wheel};
@@ -113,6 +115,7 @@ pub struct Cx {
     waker: Waker,
     record: Option<String>,
     link: Link,
+    glyphs: Box<dyn Fn() -> Box<dyn Glyphs> + Send>,
 }
 impl Cx {
     /// Calls the action that `message=` names on the `canvas`, once for each text and in the
@@ -140,11 +143,11 @@ impl Cx {
         text.truncate(text.floor_char_boundary(MAX_DESCRIPTION_BYTES));
         self.link.describe(text);
     }
-    /// The host's text system, to keep and to draw characters with. Linux has one. Other hosts
-    /// and [`Stage`] refuse, and a surface can fall back to a [`Glyphs`] of its own.
-    pub fn glyphs(&self) -> Result<Box<dyn Glyphs>, Refusal> {
-        let glyphs = self.link.glyphs();
-        glyphs.ok_or_else(|| "This host has no glyphs for a surface yet. Bring a Glyphs.".into())
+    /// Draws in the platform's fonts: `ui-monospace`, `system-ui`, and each `font` that the
+    /// Contract declares, by its name. Take it in [`Surface::new`] and keep it, since it holds
+    /// the fonts that it has found. In a [`Stage`] every cluster is a filled box.
+    pub fn glyphs(&self) -> Box<dyn Glyphs> {
+        (self.glyphs)()
     }
     /// A handle that any thread can keep to ask for a frame.
     pub fn waker(&self) -> Waker {

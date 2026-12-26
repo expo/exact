@@ -300,11 +300,14 @@ fn calls<'a>(
     modules
         .map(|m| plan.str(plan.source(m.source).name).to_owned())
         .chain(account_sources(plan).map(|(name, ..)| name.to_owned()))
+        .chain((plan.sources.iter()).filter_map(|s| {
+            (plan.str(s.name) == exact_plan::SHARE_SEND).then(|| exact_plan::SHARE_SEND.into())
+        }))
 }
 
 /// The plan's name of each module operation that the compiler had to rename, by the exported name
 /// that a test uses. An exported name that another source has, or that two renamed operations
-/// share, names neither.
+/// share, names neither. The built-in `share` that a mutation sends has another name there too.
 pub(crate) fn renamed(plan: &exact_plan::Plan) -> HashMap<&str, &str> {
     let sources: BTreeSet<&str> = plan.sources.iter().map(|s| plan.str(s.name)).collect();
     let mut names: HashMap<&str, Option<&str>> = HashMap::new();
@@ -318,9 +321,17 @@ pub(crate) fn renamed(plan: &exact_plan::Plan) -> HashMap<&str, &str> {
                 .or_insert(Some(name));
         }
     }
+    if sources.contains(exact_plan::SHARE_SEND) && !sources.contains("share") {
+        names.insert("share", Some(exact_plan::SHARE_SEND));
+    }
     (names.into_iter())
         .filter_map(|(exported, name)| Some((exported, name?)))
         .collect()
+}
+
+/// The plan's name of the source that a test names.
+pub(crate) fn source_named<'a>(plan: &'a exact_plan::Plan, name: &'a str) -> &'a str {
+    renamed(plan).get(name).copied().unwrap_or(name)
 }
 
 fn plan_name(renamed: &HashMap<String, String>, call: &str) -> String {
@@ -629,7 +640,9 @@ impl Table {
     }
 
     fn missing_module(&mut self, source: &str) -> CallFailure {
-        let why = format!("No double for {source:?}. Add an answer call or fail call step.");
+        let named = (self.renamed.iter()).find(|(_, planned)| *planned == source);
+        let named = named.map_or(source, |(named, _)| named);
+        let why = format!("No double for {named:?}. Add an answer call or fail call step.");
         self.error(why.clone());
         CallFailure::new(CallFailureKind::Unavailable, why)
     }
