@@ -1847,11 +1847,13 @@ More: docs/contract-grammar.md (members files)
 ## camera: the live camera, and reading a QR code or barcode
 names: qr, qr code, qr-code, qrcode, barcode, barcodes, scan, scanner, webcam, take a picture, getUserMedia, media.camera
 
-Contract has no camera tag. A camera is a native module in the app.
+Contract has no camera tag. A camera is a view of a package.
 
 - For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
-- To read a QR code or barcode from the live picture, copy `modules/camera` from
+- To read a QR code or barcode from the live picture on iOS and the web, list
+  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`.
+- To read one on more hosts, copy `modules/camera` from
   `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
   libraries that the README there names.
 - To read codes from the bytes of a picture on iOS and macOS, run

@@ -33,8 +33,9 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone iOS apps without collections, Canvas drawers or `worlds` can
-  scan codes with the camera through [`@exact/barcode-scanner`](#exactbarcode-scanner).
+- Standalone iOS apps without collections, Canvas drawers or `worlds`, and web
+  apps, can scan codes with the camera through
+  [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can use [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
@@ -70,7 +71,7 @@ Check each package's entry for browser requirements.
 |---|---|---|
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
-| [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | Refused |
+| [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner` |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
@@ -89,7 +90,7 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
-`@exact/maps`, the iOS `barcode-scanner` view from
+`@exact/maps`, the iOS and web `barcode-scanner` view from
 `@exact/barcode-scanner`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
 `@exact/device` and, on the web, the `pushEvents` stream from
@@ -264,11 +265,12 @@ scope a standard package grant to an origin.
 
 ### `@exact/barcode-scanner`
 
-iOS only. `barcode-scanner` shows the picture of the back camera and
+On iOS and the web, `barcode-scanner` shows the picture of the back camera and
 reports the codes in it. Other targets refuse the package by name.
 
 In `app.json`, add the package and the grant, and say why the app uses the
-camera. iOS shows this text when it asks for permission.
+camera. iOS shows this text when it asks for permission. For the web, also run
+`npm install zxing-wasm@3.1.9` in the app.
 
 ```json
 {
@@ -337,6 +339,16 @@ shown to a person, and its `reason` is `denied` (no permission), `missing` (no
 back camera, as in the iOS simulator) or `failed` (the camera did not start or
 stopped). After `denied`, iOS does not ask again. The person can allow the
 camera in Settings. Offer a text field for the code in these cases.
+
+On the web, serve the page over HTTPS. A computer without a back camera uses
+another one. The page reads codes with the browser's
+[`BarcodeDetector`](https://developer.mozilla.org/en-US/docs/Web/API/BarcodeDetector)
+if that knows the `formats`. Otherwise it loads the decoder, about 335 KB
+compressed, when the camera starts, and decodes in a worker. To use the
+browser's detector in more places, list only the `formats` you need. If you set
+a Content Security Policy, allow `worker-src 'self'`. If the server sends one
+with `exact-pkg/barcode-scanner/*/decoder.mjs`, it must allow
+`'wasm-unsafe-eval'` in `script-src`. The page itself does not need that.
 
 ### `@exact/clipboard`
 
