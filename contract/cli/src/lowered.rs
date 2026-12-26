@@ -7,6 +7,7 @@ use super::*;
 use crate::cx::CompileCx;
 use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
 use contract_syntax::ModuleKind;
+use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
 use std::collections::BTreeMap;
 
@@ -115,7 +116,7 @@ pub(crate) fn compile_path_warned_inline(
 /// `writeText` to a command, which a session runs itself.
 pub fn answers_in_tests(package: &str, operation: &str, request: &str) -> bool {
     package.starts_with("@exact/")
-        && (package, operation) != ("@exact/clipboard", "writeText")
+        && (package, operation) != (clipboard::PACKAGE_ID, clipboard::WRITE_TEXT)
         && request.starts_with("schema:")
 }
 
@@ -128,7 +129,7 @@ fn carry_package_calls(file: &mut File, selected: Option<&mut File>) {
         if answers_in_tests(&m.package, &m.declared, &m.request)
             && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
         {
-            m.package.insert_str(0, "local/");
+            bind_provider(m);
         }
     }
 }

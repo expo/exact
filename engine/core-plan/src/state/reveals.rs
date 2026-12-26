@@ -1,4 +1,5 @@
-//! The actions that wait for the end of a reveal (LLP 1070.000 §1).
+//! The actions that wait for the result of a reveal (LLP 1070.000 §1) or of a selection
+//! (LLP 1258.001 D3.3).
 use super::*;
 use alloc::rc::{Rc, Weak};
 
@@ -38,6 +39,14 @@ impl Waiting {
     }
 }
 
+/// The host's `selected start end`.
+fn selected(answer: &str) -> Option<(&str, [f64; 2])> {
+    let mut words = answer.split(' ');
+    let outcome = words.next()?;
+    let mut offset = || Some(words.next()?.parse::<u32>().ok()?.into());
+    Some((outcome, [offset()?, offset()?]))
+}
+
 /// The action that a reveal names, and the slots that it changed.
 pub type RevealAction = (ActionsId, Result<Vec<SlotsId>, ActionError>);
 
@@ -63,16 +72,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let waiting = &mut state.reveals.reveals;
         let at = waiting.iter().position(|r| u64::from(r.ticket) == ticket)?;
         let reveal = waiting.remove(at);
-        let action = self.plan.reveal_action(&reveal.command)?;
+        let action = self.plan.result_action(&reveal.command)?;
+        let range = match selected(outcome) {
+            _ if !reveal.command.starts_with(exact_plan::SELECTION_THEN) => None,
+            Some(range) => Some(range),
+            // Like the offsets of an unmeasured character, those of no range are -1.
+            None => Some((outcome, [-1.0; 2])),
+        };
         let listed = |(list, key): ListRow| matches!(self.list_item_top(list, &key), Some(Some(_)));
         let outcome = match outcome {
             // A later reveal took the list elsewhere before the host could set off.
             "removed" if reveal.row.is_some_and(listed) => "superseded",
-            _ => outcome,
+            _ => range.map_or(outcome, |(outcome, _)| outcome),
         };
         let state = self.state.as_mut()?;
         let mut args = reveal.held;
         args.push(Value::str(outcome));
+        args.extend(range.into_iter().flat_map(|(_, at)| at.map(Value::Number)));
         let context = {
             let lives = timers::instance_lives::<SELECT>(state, None);
             let mounted = |at| lives.iter().find_map(|live| live.mounted_context(at));

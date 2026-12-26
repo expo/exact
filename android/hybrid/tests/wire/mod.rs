@@ -78,6 +78,7 @@ pub struct Node {
     pub text_align: u8,
     pub font_size: f32,
     pub letter_spacing: f32,
+    pub language: String,
     /// Whether a line that is too long keeps both of its ends.
     pub cuts_middle: bool,
     pub max_lines: u32,
@@ -346,7 +347,7 @@ impl Mirror {
                 node.font_size = r.f32();
                 r.take(2 + 4);
                 let alignment = r.u8();
-                node.text_align = alignment & 0x3f;
+                node.text_align = alignment & 0x1f;
                 node.cuts_middle = alignment & 0x40 != 0;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
@@ -359,6 +360,11 @@ impl Mirror {
                     u32::from(node.text_flags & 0x40 != 0)
                 };
                 node.letter_spacing = if alignment & 0x80 != 0 { r.f32() } else { 0. };
+                node.language = if alignment & 0x20 != 0 {
+                    r.string()
+                } else {
+                    String::new()
+                };
             }
             if mask & MASK_CLIP != 0 {
                 let on = r.u8() != 0;

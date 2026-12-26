@@ -148,6 +148,7 @@ internal fun startListScroll(scroller: OverScroller, node: SceneNode, x: Float, 
         node.scrollX = node.scrollX.coerceIn(x - node.width / 4f, x + node.width / 4f)
         node.scrollY = node.scrollY.coerceIn(y - node.height / 4f, y + node.height / 4f)
     }
+    node.glideX = 0f
     val sx = (node.scrollX * density).roundToInt()
     val sy = (node.scrollY * density).roundToInt()
     scroller.startScroll(sx, sy, (x * density).roundToInt() - sx, (y * density).roundToInt() - sy)

@@ -120,6 +120,13 @@ fn seeded_label_measurements_follow_the_run_and_font_context() {
     request.runs = &heavier;
     check(&request, false);
     check(&request, true);
+    let mut japanese = heavier.clone();
+    japanese[0].style.language = exact_schema::Language::parse("ja");
+    request.runs = &japanese;
+    check(&request, false);
+    check(&request, true);
+    request.runs = &heavier;
+    check(&request, false);
     let split = [TextRun::new("Résumé ", style), TextRun::new("中文", style)];
     request.runs = &split;
     check(&request, false);
@@ -339,5 +346,63 @@ fn seeded_first_font_on_wayland_waits_for_the_actual_run() {
             atoms: Default::default(),
         };
         assert_eq!(direct.measure(&request), themed.measure(&request));
+    }
+}
+
+#[test]
+fn a_text_has_the_glyphs_that_pango_picks_for_its_language() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column lang="ja":
+      text "骨" testId="ja"
+      text "骨" testId="zh-hans" lang="zh-Hans"
+      text "骨" testId="cleared" lang=""
+"#,
+    )
+    .unwrap();
+    let mut host: crate::Host = crate::Host::boot(plan, "/", (), (), (400, 180)).unwrap();
+    host.frame().unwrap();
+    let view = host.view();
+    let unspecified = pango::Language::default().to_string();
+    // The face, the glyph and the language of the only character.
+    let shaped = |context: &pango::Context, attributes: &pango::AttrList| {
+        let layout = pango::Layout::new(context);
+        layout.set_text("骨");
+        layout.set_attributes(Some(attributes));
+        let run = layout.line_readonly(0).unwrap().runs()[0].clone();
+        let item = run.item();
+        let face = item.analysis().font().describe().to_string();
+        let glyph = run.glyph_string().glyph_info()[0].glyph();
+        (face, glyph, item.analysis().language().to_string())
+    };
+    for (id, tag) in [
+        ("ja", "ja"),
+        ("zh-hans", "zh-hans"),
+        ("cleared", &unspecified),
+    ] {
+        let node = host.find(id).unwrap();
+        let mut title = String::new();
+        let palette = Default::default();
+        let [run] = runs(view.snapshot, view.companion, palette, node, &mut title)[..] else {
+            panic!("{id} has one run");
+        };
+        let measurer = || {
+            Font {
+                row: 36.,
+                round: true,
+                theme: Some(pango::FontDescription::from_string("Sans 10")),
+            }
+            .measurer()
+        };
+        let native = measurer();
+        native
+            .context
+            .set_language(Some(&pango::Language::from_string(tag)));
+        let size = pango::AttrList::new();
+        size.insert(pango::AttrSize::new_size_absolute(units(run.face.size)));
+        let shown = shaped(&measurer().context, &run.attributes());
+        assert_eq!(shown, shaped(&native.context, &size), "{id}");
+        assert_eq!(shown.2, tag);
     }
 }

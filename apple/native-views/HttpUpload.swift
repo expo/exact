@@ -99,7 +99,7 @@ func installIbexUpload(_ worker: UnsafeMutableRawPointer) {
     { path, count in
       do {
         let name = String(decoding: UnsafeBufferPointer(start: path, count: count), as: UTF8.self)
-        let file = try uploadFiles().open(name).file
+        let file = try requestFiles().open(name).file
         let fd = fcntl(file.fileDescriptor, F_DUPFD_CLOEXEC, 0)
         return fd < 0 ? -errno : fd
       } catch {

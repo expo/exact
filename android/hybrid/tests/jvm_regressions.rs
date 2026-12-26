@@ -389,6 +389,10 @@ object PlainStubParityTest {
         price.textFlags = 12
         check(measurer.drawPaintFor(price, -1) === plain)
         check(!plain.isStrikeThruText && !plain.isUnderlineText)
+        // A label keeps no language that its app does not declare.
+        val bases = generateSequence<Class<*>>(SceneNode::class.java) { it.superclass }
+        check(bases.none { type -> type.declaredFields.any { it.name == "language" } })
+        check(TextMeasurer::class.java.superclass == Any::class.java)
         val s = SceneState()
         val empty = java.nio.ByteBuffer.allocate(45).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         check(s.applyDelta(empty.putLong(1L).putInt(1).put(1.toByte()).array()) == null)
@@ -585,6 +589,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(android.join("PullRefreshStubKt.class")).unwrap();
     fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
+    fs::remove_file(android.join("TextLanguageStubKt.class")).unwrap();
     fs::remove_file(android.join("TextSelectionStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactControlsStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactFrameHostStubKt.class")).unwrap();

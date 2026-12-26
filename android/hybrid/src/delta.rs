@@ -329,6 +329,11 @@ impl Session {
             mark_rows!(fonts, MASK_TEXT_STYLE);
             mark_rows!(headings, MASK_TEXT_STYLE);
             mark_rows!(typography, MASK_TEXT_STYLE);
+            #[cfg(any(
+                exact_text_language,
+                not(any(target_os = "android", exact_no_scene_colours))
+            ))]
+            mark_rows!(text_languages, MASK_TEXT_STYLE);
             #[cfg(exact_native)]
             mark_rows!(effects, MASK_TEXT_STYLE);
             #[cfg(exact_native)]
@@ -523,6 +528,11 @@ impl Session {
                     Some(Table::TextColour | Table::Font | Table::Heading | Table::TextStyle) => {
                         MASK_TEXT_STYLE
                     }
+                    #[cfg(any(
+                        exact_text_language,
+                        not(any(target_os = "android", exact_no_scene_colours))
+                    ))]
+                    Some(Table::TextLanguage) => MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
                     Some(Table::Effect) => MASK_TEXT_STYLE,
                     #[cfg(exact_native)]
@@ -998,12 +1008,16 @@ impl Session {
                 }
                 let has_text_color = u8::from(text_color_opt.is_some());
 
+                let language = text_language(&self.snapshot, id);
+                if !language.is_empty() {
+                    text_align |= 0x20;
+                }
                 push_u32(&mut buf, text_color_opt.unwrap_or(0));
                 push_f32(&mut buf, font_size);
                 push_u16(&mut buf, font_weight);
                 push_f32(&mut buf, line_height);
                 // The alignment byte also has the place of the ellipsis, and announces an optional
-                // spacing after the line limit.
+                // spacing after the line limit. Bit 5 announces a language after the spacing.
                 buf.push(text_align | (u8::from(spacing != 0.) << 7));
                 // Bits 2 and 3 carry underline and line-through.
                 buf.push(text_flags | (has_text_color << 4));
@@ -1015,6 +1029,9 @@ impl Session {
                 }
                 if spacing != 0. {
                     push_f32(&mut buf, spacing);
+                }
+                if !language.is_empty() {
+                    push_str(&mut buf, language);
                 }
             }
 
@@ -1426,6 +1443,24 @@ pub(crate) fn push_str(buf: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();
     push_u32(buf, bytes.len() as u32);
     buf.extend_from_slice(bytes);
+}
+
+#[cfg(any(
+    exact_text_language,
+    not(any(target_os = "android", exact_no_scene_colours))
+))]
+fn text_language(snapshot: &Snapshot, id: u32) -> &str {
+    snapshot
+        .row::<exact_scene::TextLanguage>(id)
+        .map_or("", |(_, tag)| tag)
+}
+
+#[cfg(not(any(
+    exact_text_language,
+    not(any(target_os = "android", exact_no_scene_colours))
+)))]
+fn text_language(_: &Snapshot, _: u32) -> &str {
+    ""
 }
 
 #[cfg(any(exact_android_child_order, not(target_os = "android")))]

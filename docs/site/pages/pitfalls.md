@@ -430,7 +430,7 @@ A host can accept a control that it doesn't draw yet, as Linux does with `input 
 
 `exact test web` accepts only some steps:
 
-- **At launch:** `at`, `size`, `epoch`, `time-zone`, `locale`, `stored NAME JSON`, `before data`, and `prefer` with `prefers-color-scheme` or `prefers-reduced-motion`.
+- **At launch:** `at`, `size`, `epoch`, `time-zone`, `locale`, `stored NAME JSON`, `before data`, and `prefer` with `prefers-color-scheme`, `prefers-reduced-motion` or `pointer`.
 - **After launch:** `tap` in every form but `pinch`, `mediasession` and `midi`, `scroll`, `type`, `pick`, `burst`, `back`, `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and screenshot comparisons.
 
 It checks the whole case before opening a browser. If any step is unsupported, such as a drag with `into keyboard` or `during`, the case is `unknown` and no steps run. A `stored` line also makes the case `unknown` in an app with web sign-in. To send stream events, use plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).

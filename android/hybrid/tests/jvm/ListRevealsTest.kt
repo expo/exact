@@ -480,19 +480,19 @@ internal class ScrollFrames {
 
     fun publish(
         revision: Long, geometry: Int, left: Float? = null, top: Float? = null,
-        whole: Boolean = revision == 1L, generation: Int = 1,
+        whole: Boolean = revision == 1L, generation: Int = 1, flags: Int = 0, width: Float = 720f,
     ): SceneNode {
         val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(revision).putInt(1).put(if (whole) 1.toByte() else 0.toByte())
         buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(1)
         buf.putInt(1).put((MASK_GEOM or MASK_SCROLL).toByte())
         buf.putInt(generation).put(KIND_SCROLL.toByte()).put(ROLE_NONE.toByte())
-        buf.putInt(FLAG_SCROLLS).putInt(0)
+        buf.putInt(FLAG_SCROLLS or flags).putInt(0)
         buf.putFloat(0f).putFloat(0f).putFloat(240f).putFloat(120f).put(geometry.toByte())
         if (left != null) buf.putFloat(left)
         if (top != null) buf.putFloat(top)
         // Both axes can move. The action receives just the authored axis.
-        buf.putFloat(720f).putFloat(600f).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
+        buf.putFloat(width).putFloat(600f).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
         repeat(4) { buf.putInt(0) }
         scene.applyDelta(buf.array().copyOf(buf.position()))
         return checkNotNull(scene.nodes[1])

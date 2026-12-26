@@ -520,18 +520,24 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::Focus(node) => (2, node),
         HostCommand::SelectText(node) => (60, node),
         HostCommand::RemoveAllRanges => (66, 0),
-        HostCommand::TextRange(node, range) => fixed(
-            67..=73,
-            node,
-            &[
+        HostCommand::TextRange(node, range) => {
+            let words = [
+                node,
                 range.generation,
                 range.revision as u32,
                 (range.revision >> 32) as u32,
                 range.offsets[0],
                 range.offsets[1],
                 range.mode as u32,
-            ],
-        ),
+            ];
+            match range.ticket() {
+                0 => fixed(67..=73, node, &words[1..]),
+                ticket => {
+                    parts.extend((67..=73).zip(words));
+                    (102, ticket)
+                }
+            }
+        }
         #[cfg(any(not(exact_core_product), exact_text_ranges))]
         HostCommand::CommitRange(commit) => {
             let ([node, mount, edits], [start, end]) = (commit.text, commit.offsets);

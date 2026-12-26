@@ -302,8 +302,6 @@ pub struct CoreEngine<
     #[cfg(not(exact_core_no_std))]
     receiver: submit::Receiver,
     reply_epoch: Option<reply_authority::ReplyEpoch>,
-    #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-    swipes: Vec<swipe_toggles::OpenSwipe>,
     window: WindowState,
     host: HostConfig,
     log: TurnLog,
@@ -551,8 +549,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(not(exact_core_no_std))]
             receiver: submit::Receiver::new(epoch),
             reply_epoch,
-            #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-            swipes: Vec::new(),
             window,
             host,
             log,
@@ -919,7 +915,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // A product without a router holds no entry, so it has none to replace.
         self.view.entries = entries;
         if ROUTES {
-            session.presentation_requests_projected();
+            session.pane_requests_projected();
             self.view.covered.clear();
             #[cfg(exact_native)]
             self.view.covered_headers.clear();
@@ -931,8 +927,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_live_reads)]
         session.show_feeds(self.window_page().hidden, self.window_page().has_focus);
         self.session = Some(session);
-        #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
-        self.swipes.clear();
         #[cfg(all(not(exact_core_no_std), feature = "typed-drag"))]
         {
             self.drag_owner = Some(drag::Owner::default());
