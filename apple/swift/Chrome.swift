@@ -159,9 +159,10 @@ private struct ChromeBarSignature: Equatable {
   let tools: [ChromeBarItemKey]
 }
 
-/// A page's own colour under its bar, and the title's colour where the system's is hard to read.
+/// The colour that an opaque bar takes from its page, and the title's colour where the system's is
+/// hard to read on the page.
 struct BarGround: Equatable {
-  let color: UIColor
+  let color: UIColor?
   let ink: UIColor?
 }
 
@@ -247,7 +248,7 @@ private final class ChromeTitle {
         appearance = (saved[index] ?? base ?? bar.standardAppearance).copy()
         if opaque {
           appearance.configureWithOpaqueBackground()
-          if let ground { appearance.backgroundColor = ground.color }
+          if let color = ground?.color { appearance.backgroundColor = color }
         } else if index >= 2, weight == 0, saved[index] ?? base == nil {
           // A bar without an appearance of its own is clear at the edge.
           appearance.configureWithTransparentBackground()
@@ -256,6 +257,7 @@ private final class ChromeTitle {
       // Before iOS 26 a scrolled bar has the system's material between the page and the title.
       var onPage = clear || opaque || index >= 2
       if #available(iOS 26.0, tvOS 26.0, *) { onPage = true }
+      if opaque, ground?.color == nil { onPage = false }
       if onPage, let ink = ground?.ink {
         appearance.titleTextAttributes[.foregroundColor] = ink
         appearance.largeTitleTextAttributes[.foregroundColor] = ink
