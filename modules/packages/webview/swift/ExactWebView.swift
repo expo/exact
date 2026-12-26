@@ -53,6 +53,9 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   private let policy: ExactWebViewPolicy
   private(set) var detached = false
   private var local = false
+  /// The address of a local document with scripts. WebKit would treat a sandboxed about:blank
+  /// as secure and give it more interfaces.
+  fileprivate static let scripted = "exact:document"
   fileprivate var terminated: (() -> Void)?
   #if os(iOS)
     weak var reader: ExactWebViewReader?
@@ -158,7 +161,8 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
   {
     guard !detached else { return .cancel }
     if local {
-      guard initialRequest, mainFrame, type == .other, url.absoluteString == "about:blank",
+      guard initialRequest, mainFrame, type == .other,
+        ["about:blank", Self.scripted].contains(url.absoluteString),
         let decider = asyncPolicyDecider
       else { return .cancel }
       initialRequest = false
@@ -515,6 +519,13 @@ extension WKWebView {
     }
     config.mediaTypesRequiringUserActionForPlayback = .all
     config.userContentController.add(list)
+    if scripts {
+      // Neither the rules nor a content policy cover WebRTC.
+      config.userContentController.addUserScript(
+        WKUserScript(
+          source: "delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection",
+          injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
     return WKWebView(frame: .zero, configuration: config)
   }
 
@@ -818,8 +829,23 @@ extension WKWebView {
             reader.needsLayout = true
           }
           self.updateViewport(view)
-          let policyMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
-          view.loadHTMLString("<!doctype html>" + policyMeta + body, baseURL: nil)
+          guard receive != nil else {
+            let policyMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
+            view.loadHTMLString("<!doctype html>" + policyMeta + body, baseURL: nil)
+            return
+          }
+          // WebKit runs no script of the host in the first window of a child frame whose own
+          // load is refused. In a sandbox the document cannot reach into any child frame.
+          let address = URL(string: ExactWebViewNavigationGate.scripted)!
+          let headers = [
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Security-Policy": csp + "; sandbox allow-scripts",
+          ]
+          view.loadSimulatedRequest(
+            URLRequest(url: address),
+            response: HTTPURLResponse(
+              url: address, statusCode: 200, httpVersion: nil, headerFields: headers)!,
+            responseData: Data(("<!doctype html>" + body).utf8))
         } catch {
           // No guest bytes enter WebKit when the content blocker is unavailable.
           if let self, self.gate === gate { self.refuse(resized) }

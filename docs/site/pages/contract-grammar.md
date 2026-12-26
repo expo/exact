@@ -1692,6 +1692,8 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 
 On Android, use `iframe id="credits" src="https://example.com/" width=300 height=200 load=loaded`. Omit `sandbox` or set `sandbox=""` to keep scripts off. Set `sandbox="allow-scripts"` to run the page’s JavaScript. The page scrolls inside its box. A failed request shows Android’s error page and leaves `loaded` uncalled. Call `reload("credits")` to try again.
 
+An HTML document in a `data:` URL can load pictures and data from the web on Android, as in a browser. On macOS, Windows and Linux it cannot.
+
 On Android and Windows, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
 
 ```contract
