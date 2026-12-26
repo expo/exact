@@ -220,7 +220,7 @@ pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
         && !has_virtualized_list(plan)
         && !crate::mode::retained(plan)
         && !plan.facts.drawings.enabled()
-        && !plan.facts.worlds.enabled()
+        && !plan.facts.worlds.reads_records()
         && !plan.facts.modules.enabled()
         && !plan.facts.motion.enabled()
         && !plan.facts.media.enabled()

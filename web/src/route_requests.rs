@@ -491,7 +491,7 @@ pub(crate) fn scalar_reads(plan: &Plan) -> bool {
         && !sources::keyed(plan)
         && !crate::app_data::esm::enabled(plan)
         && !sources::platforms(plan)
-        && !plan.facts.worlds.enabled()
+        && !plan.facts.worlds.reads_records()
         && !plan.resources.is_empty()
         && !plan.fetches.is_empty()
         && plan.modules.is_empty()

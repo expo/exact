@@ -1172,3 +1172,44 @@ test('a pull at the scroll origin refreshes once and waits for the app to finish
     expect(await list.textContent()).toBe('Refresh 2');
   });
 }, 30000);
+
+test('a linked host can report a selection without a canvas', async () => {
+  await withDelayedWebModule('Selection', `export function implementation({root}) {
+    const doc = root.ownerDocument;
+    const changed = () => exact.surfaceRecord('selection', JSON.stringify({words: String(doc.getSelection())}));
+    doc.addEventListener('selectionchange', changed);
+    changed();
+    return {dispose() { doc.removeEventListener('selectionchange', changed); }};
+  }`, `type SelectedWords = { words: string }
+component App:
+  resource selection = exactSurface("selection") as shape SelectedWords
+  view:
+    column:
+      text "The west gate"
+      text (failed(selection) ? "Unreadable selection" : \`Selected: \${selection.words}\`)
+`, async (page, app) => {
+    const html = readFileSync(join(app, 'site/index.html'), 'utf8');
+    expect(html).toContain('worldExact.surfaceRecord=');
+    expect(html).not.toContain('worldMount(');
+    await page.waitForFunction(() => typeof window.loadProvider === 'function');
+    await page.getByText('The west gate', {exact:true}).selectText();
+    await page.evaluate(() => window.loadProvider());
+    await page.getByText('Selected: The west gate', {exact:true}).waitFor();
+    await page.evaluate(() => document.getSelection().removeAllRanges());
+    await page.getByText('Selected:', {exact:true}).waitFor();
+    const report = record => page.evaluate(value => exact.surfaceRecord('selection', value), record);
+    await report('{"words":42}');
+    await page.getByText('Unreadable selection').waitFor();
+    await report('{"words":"east"}');
+    const east = page.getByText('Selected: east', {exact:true});
+    await east.waitFor();
+    await page.evaluate(() => {
+      exact.surfaceRecord('selection', JSON.stringify({words:'too large', extra:'é'.repeat(8 << 20)}));
+      return new Promise(requestAnimationFrame);
+    });
+    expect(await east.isVisible()).toBe(true);
+    await report(null);
+    await page.getByText('Selected:', {exact:true}).waitFor();
+    expect(await page.locator('canvas').count()).toBe(0);
+  });
+}, 30000);

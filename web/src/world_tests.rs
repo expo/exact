@@ -12,6 +12,9 @@ fn seeded_world_runtime_hooks_require_exact_anchors() {
     assert!(plan.facts.worlds.enabled());
     assert!(!runtime(&plan, false).contains("data-world-cursor"));
     assert!(resource(&plan, &plan.resources[0]));
+    plan.facts.modules.app_sources = true;
+    link_host_records(&mut plan, true);
+    assert!(!plan.facts.worlds.host_records);
     let full = crate::mutation::full_transaction();
     assert!(wire(&plan, full.clone()).is_ok());
     let anchor = "addEventListener('pagehide',event=>{if(event.persisted)return;hidden=true;";
@@ -20,6 +23,18 @@ fn seeded_world_runtime_hooks_require_exact_anchors() {
             wire(&plan, full.replace(anchor, &broken)).is_err(),
             "{anchor}"
         );
+    }
+}
+
+#[test]
+fn reading_a_host_record_requires_a_provider_in_a_live_document() {
+    let source = "type Pick = { word: string }\ncomponent App:\n  resource pick = exactSurface(\"pick\") as shape Pick\n  view:\n    text pick.word\n";
+    let compiled = contract::compile(source).unwrap();
+    let mut plan = Plan::new(&compiled);
+    for (provider, live) in [(false, true), (true, false), (true, true)] {
+        plan.facts.modules.app_sources = provider;
+        link_host_records(&mut plan, live);
+        assert_eq!(resource(&plan, &plan.resources[0]), provider && live);
     }
 }
 

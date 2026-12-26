@@ -574,7 +574,6 @@ fn prepare_inner(
         manifest,
         &mut plan,
         map,
-        census,
         app,
         &mut external_inputs,
         &mut assets,
@@ -590,6 +589,8 @@ fn prepare_inner(
     }
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
+    world::link_host_records(&mut plan, standalone && snapshot.is_none());
+    census.worlds = plan.facts.worlds.clone();
     app_module.attach(&mut plan, &mut assets);
     let motion_warning = motion::check(&plan, map, app, census);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
