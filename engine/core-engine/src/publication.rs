@@ -852,6 +852,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         let directed = matches!(kind, Kind::Text | Kind::Field | Kind::Progress)
             || cfg!(exact_android_toggles) && kind == Kind::Switch
             || cfg!(exact_android_slider) && kind == Kind::Range;
+        // A symbol such as a chevron points along the line.
+        #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
+        let directed = directed || site.node_type == NodeType::Image as u8;
         let rtl = directed
             && row.layout.is_some_and(|l| {
                 l.text.directed() && l.direction == exact_core_plan::Direction::Rtl
