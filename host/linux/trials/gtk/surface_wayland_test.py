@@ -25,13 +25,14 @@ component App:
   state above = 140
 
   action heard(text: string):
-    if text == "KeyM":
-      above = above + 1
-    if text == "KeyO":
-      seen = !seen
+    seen = !seen
+
+  action down:
+    above = above + 1
 
   view:
     column width=400 height="100%" padding={LEFT} padding-top=(above):
+      button "Down" press=down height=30 margin-bottom=10
       canvas surface=lines() message=heard opacity=(seen ? 1 : 0) width={WIDTH} height={HEIGHT}
       text (seen ? "Seen" : "Not seen")
 """
@@ -105,15 +106,8 @@ impl Surface for Lines {
                 tell(format!("pressed {} {}\\n", p.at[0], p.at[1]));
             }
             Input::Key(key) if key.down && key.code == "KeyR" => self.runs = !self.runs,
-            Input::Key(key) => {
-                if !key.down {
-                    tell("released\\n".into());
-                }
-                // The surface draws after each input. KeyM moves the canvas after the last one.
-                if key.down != (key.code == "KeyM") {
-                    cx.send(key.code).unwrap();
-                }
-            }
+            Input::Key(key) if key.down => cx.send(key.code).unwrap(),
+            Input::Key(key) if !key.down => tell("released\\n".into()),
             _ => {}
         }
     }
@@ -142,7 +136,7 @@ welcome-dialog-last-shown-version='999'
 enable-hot-corners=false
 """
 MUTTER = "org.gnome.Mutter."
-ESCAPE, TAB, KEY_R, KEY_O, KEY_H, KEY_M, ALT, UP, SUPER = 1, 15, 19, 24, 35, 50, 56, 103, 125
+ESCAPE, TAB, KEY_R, KEY_O, KEY_H, ALT, UP, SUPER = 1, 15, 19, 24, 35, 56, 103, 125
 RED, WHITE, BLACK = b"\xff\0\0", b"\xff\xff\xff", b"\0\0\0"
 
 
@@ -310,9 +304,9 @@ class Shown:
         # The rest is what this measures, so nothing can end the wait sooner.
         time.sleep(seconds)
         assert not (told := self.told(since)), f"{what}: {told[:5]}"
-        after = self.wakes()
-        woke = {thread: count - before[thread] for thread, count in after.items() if thread in before}
-        print(what, woke, flush=True)
+        # A clock of GTK can wake the first thread now and then. Drawing would do it 60 times a second.
+        woke = [count - before[thread] for thread, count in self.wakes().items() if thread in before]
+        assert sum(woke) < 10, f"{what}: {woke} wakes"
 
 
 def scales(shown):
@@ -343,11 +337,15 @@ def scales(shown):
             pressed = until(f"press at {at}", lambda: shown.told(before, "pressed"))[0]
             off = [float(point) * scale - wanted for point, wanted in zip(pressed.split()[1:], at)]
             assert max(map(abs, off)) < 0.05, (scale, at, pressed)
-        # Without the pointer on it nothing but the new place makes the canvas draw. A point further
-        # down it starts at another part of a pixel.
-        shell.move(0, 0)
-        shell.key(KEY_M)
-        until("moved canvas", lambda: shown.lines(size, f"moved at scale {scale}")[1] != top)
+        # The button moves the canvas a point down, where it starts at another part of a pixel. The
+        # first press also takes the focus from the canvas, so at the second one nothing but its new
+        # place makes the canvas draw.
+        shown.point((left + 20) / scale, top / scale - 25)
+        for _ in range(2):
+            above = top
+            shell.press()
+            until("moved canvas", lambda: shown.lines(size, f"moved at scale {scale}")[1] != above)
+            top = shown.lines(size)[1]
         new = f"drew {size[0]} {size[1]} {scale:g}"
         # A draw at the old scale can still come first, for the input before it.
         drew = [line for line, _ in groupby(shown.told(since, "drew"))]
@@ -360,12 +358,13 @@ def scales(shown):
 def rests(shown, size, x, y):
     """No work when nothing changes and in a window that nobody sees. The canvas has x and y in it."""
     shell = shown.shell
+    # The canvas takes the keys again.
+    shown.point(x, y)
+    shell.press()
     shown.rests(10, "rest")
     shell.key(KEY_O)
     until("canvas without opacity", lambda: shell.picture().lines(size) == "no red edge")
-    shell.key(KEY_M)
     shown.rests(3, "a canvas without opacity")
-    shown.point(x, y)
     since = shown.now()
     # The key also changes a text. GTK then repeats the last move of the pointer, which is no new one.
     shell.key(KEY_O)
@@ -378,7 +377,15 @@ def rests(shown, size, x, y):
     until("pictures one after the other", lambda: len(shown.told(since, "drew")) > 20)
     shell.key(SUPER, KEY_H)
     until("minimised window", lambda: shell.picture().lines(size) == "no red edge")
-    shown.rests(3, "a minimised window")
+
+    def draws(seconds):
+        since = shown.now()
+        time.sleep(seconds)
+        return len(shown.told(since, "drew"))
+
+    until("still picture in a minimised window", lambda: draws(1) == 0)
+    # The shell can ask a hidden window for a single frame.
+    assert draws(3) <= 1
     since = shown.now()
     shell.key(ALT, TAB)
     until("pictures in the window that came back", lambda: len(shown.told(since, "drew")) > 20)
