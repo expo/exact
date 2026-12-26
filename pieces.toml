@@ -2323,6 +2323,7 @@ grow = [
   [6, "Give the socket and the loop of a session their own files. `session/src/lib.rs` held 1,471 of the 1,500 lines that a file may have."],
   [47, "A declared stream opens a dropped connection again after a growing delay, and a test of the app plays the same delays on its clock."],
   [626, "Browser tests send an app's pointer, key, clipboard, file and drag steps as real browser input, so a test can fail on a covered control, a broken hover or a drop that never arrives."],
+  [87, "Compare a box in a test with where another one was. A test can keep a box under a name with `remember layout \"guide\" as safe` and read it later in `expect layout`, on either side:"],
 ]
 
 [[piece]]
