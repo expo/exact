@@ -1054,7 +1054,7 @@ component App:
 ```
 
 Only the web reads `app-sources`. It runs `app.ts` as [trusted browser
-code](../web/DATA.md#trusted-browser-sources), which can read settings but
+code](https://exact.expo.dev/docs/learn/typescript), which can read settings but
 cannot call the module, so call the module from Contract. The value ships
 with the app. Keep secrets out of it.
 
