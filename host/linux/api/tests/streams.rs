@@ -14,7 +14,7 @@ component App:
 const MANIFEST: &str = r#"{"app":{"id":"org.example.feed","name":"Feed"},
   "event_streams":{"event":{"on_event":"record"}}}"#;
 
-const ROW: &str = "event record - - 60000 0";
+const ROW: &str = "event record - - 60000 0 0";
 
 fn plan(header: &str, extra: &str) -> exact_plan::Plan {
     let source = APP.replace("HEADER", header).replace("EXTRA", extra);
@@ -35,7 +35,7 @@ fn only_a_streams_own_source_sends_headers() {
     assert!(!sends_headers("", &unread, &unread.fetches[0]));
     let plan = plan("Bearer x", "");
     assert!(!sends_headers(
-        "other record - - 60000 0",
+        "other record - - 60000 0 0",
         &plan,
         &plan.fetches[0]
     ));

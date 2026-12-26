@@ -50,7 +50,7 @@ fn the_page_shows_each_event_and_closes_the_connection_with_its_gate() {
     let plan = contract::compile(&PAGE.replace("ADDRESS", &address)).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-images");
     let app = App {
-        streams: "event record opened - 60000 1".into(),
+        streams: "event record opened - 60000 1 0".into(),
         ..describe(&root, false).unwrap()
     };
     let mut page = Page::open(|wake| begin(&root, app, plan, |_| (), wake));

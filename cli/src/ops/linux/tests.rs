@@ -261,7 +261,7 @@ component App:
     };
     write(r#","event_streams":{"event":{"on_event":"record","reconnect":true}}"#);
     let (app, plan, _) = super::compile(dir.path(), false, None).unwrap();
-    assert_eq!(app.streams, "event record - - 60000 1");
+    assert_eq!(app.streams, "event record - - 60000 1 0");
     let parts = super::parts(&app, &plan);
     assert_eq!(parts, [(super::api::STREAMS, super::api::STREAMS_REPAIR)]);
     let package = super::super::windows::compile(dir.path(), false).unwrap();

@@ -964,7 +964,7 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
     let header = "  header \"Authorization\" \"Bearer x\"\n";
     assert_eq!(admit(&feed(""), &app).unwrap(), Runner::Standard);
     assert!(refused(&feed(header)).contains("Windows cannot send"));
-    app.streams = "event record - - 60000 0".into();
+    app.streams = "event record - - 60000 0 0".into();
     let bytes = encode(&app, &feed(header), &Art::default()).unwrap();
     assert_eq!(decode(&bytes, Runner::Streams).unwrap().0, app);
     assert!(decode(&bytes, Runner::Web).is_err());

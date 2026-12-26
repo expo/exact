@@ -668,8 +668,9 @@ fn seeded_bound_vector_shapes_select_bound_path_only_when_used() {
         assert!(links.contains("val.stroke_opacity"));
         assert!(links.contains("val.radius"));
     }
-    assert!(exact_vector::bake_android(bound_plan).is_err());
-    assert!(exact_vector::bake(bound_plan).is_ok());
+    for bake in [exact_vector::bake, exact_vector::bake_android] {
+        assert_eq!(bake(bound_plan), exact_vector::bake_appkit(bound_plan));
+    }
 
     let static_plan = contract::compile(
         r#"component App:

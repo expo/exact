@@ -59,17 +59,21 @@ impl Asked {
 
 impl Page {
     fn open(idle_ms: u32, reconnect: bool) -> Self {
+        Self::of(APP, idle_ms, reconnect, false)
+    }
+
+    fn of(app: &str, idle_ms: u32, reconnect: bool, ndjson: bool) -> Self {
         let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = server.local_addr().unwrap().to_string();
-        let plan = contract::compile(&APP.replace("ADDRESS", &address)).unwrap();
+        let plan = contract::compile(&app.replace("ADDRESS", &address)).unwrap();
         let platform = crate::font::platform(&plan).unwrap();
         let links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
         let start = (1, "/", |_: &mut exact_core_engine::CoreEngine| {});
         let mut host = Host::start_measured(plan, start, (), (), (256, 144), links, platform)
             .unwrap_or_else(|e| panic!("{e}"));
-        let reconnect = u8::from(reconnect);
+        let (reconnect, ndjson) = (u8::from(reconnect), u8::from(ndjson));
         host.read_streams(Declared {
-            rows: format!("event record opened closed {idle_ms} {reconnect}"),
+            rows: format!("event record opened closed {idle_ms} {reconnect} {ndjson}"),
             interrupt: |_| {},
         });
         let (wake, woken) = mpsc::channel();
@@ -144,6 +148,25 @@ fn each_event_runs_in_order_and_a_closed_gate_closes_the_socket() {
     page.until("log", &format!("open|one|two|three|{long}|open|"));
     drop(page);
     asked.wait_for_close();
+}
+
+#[test]
+fn each_line_of_an_ndjson_answer_is_an_event() {
+    let accept = "  header \"Accept\" \"application/x-ndjson\"\ncomponent App:";
+    let app = APP.replace("component App:", accept);
+    let mut page = Page::of(&app, 60_000, false, true);
+    let mut asked = page.accept();
+    let accepts: Vec<_> = asked.lines.iter().map(|l| l.to_ascii_lowercase()).collect();
+    let mut accepts = accepts.iter().filter(|l| l.starts_with("accept:"));
+    assert_eq!(accepts.next().unwrap(), "accept: application/x-ndjson");
+    assert_eq!(accepts.next(), None);
+    asked.send("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\n\r\n");
+    asked.send("{\"text\":\"one\"}\n{\"text\":\"two\"}\n{\"te");
+    page.until("log", "open|one|two|");
+    // The connection cuts the third line.
+    drop(asked);
+    page.until("log", "open|one|two|end|");
+    assert_eq!(page.host.text("why").unwrap(), "error");
 }
 
 #[test]
