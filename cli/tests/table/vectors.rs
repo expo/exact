@@ -49,10 +49,8 @@ component App:
             let out = check(&repaired, host);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
-        assert_eq!(
-            repair(&grouped, host),
-            "Choose SVG children with literal component arguments and constants."
-        );
+        let fix = repair(&grouped, host);
+        assert!(fix.starts_with("Draw the items as one `path`"), "{fix}");
     }
 }
 
@@ -369,5 +367,77 @@ fn a_refused_svg_transition_is_named_once_with_its_element() {
         }
         said.sort_unstable();
         assert_eq!(said, expected, "{:?}", check.findings);
+    }
+}
+
+/// The refusal names the author's value, points at the shapes and gives a drawing that passes.
+#[test]
+fn a_changing_child_of_an_svg_is_refused_with_a_drawing_that_the_host_accepts() {
+    let app = |shapes: &str| {
+        format!("fn dots(points: number[]) -> string = points.map(x => `M${{x}} 50h4`).join(\"\")\n\ncomponent App:\n  state points = [4, 40]\n  state show = true\n  derive whole = show && points.length > 1\n  view:\n    column:\n{shapes}")
+    };
+    let svg = |shapes: &str| {
+        app(&format!(
+            "      svg viewBox=\"0 0 24 24\" width=24 height=24:\n{shapes}"
+        ))
+    };
+    let twice = svg("        if whole:\n          circle cx=5 cy=5 r=4\n        if show:\n          circle cx=15 cy=5 r=4\n");
+    let grouped =
+        svg("        g opacity=0.5:\n          if whole:\n            circle cx=5 cy=5 r=4\n");
+    let each = svg("        for x in points key=x:\n          circle cx=x cy=5 r=4\n");
+    let chosen = svg(
+        "        for x in points key=x:\n          if x > 5:\n            circle cx=x cy=5 r=4\n",
+    );
+    let painted = svg("        circle cx=5 cy=5 r=4 fill=(whole ? \"red\" : \"none\")\n        if show:\n          circle cx=15 cy=5 r=4\n");
+    let sized = svg("        g opacity=0.5:\n          circle cx=5 cy=5 r=(whole ? 10 : 0)\n");
+    let sized_items =
+        svg("        for x in points key=x:\n          circle cx=x cy=5 r=(x > 5 ? 10 : 0)\n");
+    let joined = svg("        path d=dots(points) stroke=\"red\"\n");
+    let around = app("      for x in points key=x:\n        svg viewBox=\"0 0 24 24\" width=24 height=24:\n          circle cx=5 cy=5 r=4\n");
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        let check = |source: &str| {
+            let manifest = br#"{"app":{"id":"org.example.drawing","name":"Drawing"}}"#;
+            let files = [
+                ("app.contract", source.as_bytes()),
+                ("app.json", manifest.as_slice()),
+            ];
+            let (out, _) = run(&format!("exact check {host}"), &files);
+            (out.exit_code, exact_cli::render::envelope(&out))
+        };
+        let refused = |source: &str, words: &[&str], lines: &[u32]| {
+            let (code, text) = check(source);
+            assert_eq!(code, 1, "{host}: {text}");
+            assert!(words.iter().all(|w| text.contains(w)), "{host}: {text}");
+            assert!(!text.contains("Load"), "{host}: {text}");
+            // Linux reports no place in the source.
+            let placed = |line| text.contains(&format!("app.contract:{line}:"));
+            assert!(
+                host == "linux" || lines.iter().all(placed),
+                "{host}: {text}"
+            );
+        };
+        let hide = "hide it with a value: fill=(on ? colour : \"none\")";
+        let named = ["an `if` on `whole` inside an SVG", hide];
+        refused(&twice, &named, &[11, 13]);
+        refused(&grouped, &named, &[12]);
+        let mut repairs = vec![&painted, &around];
+        if host != "android" {
+            repairs.extend([&sized, &joined]);
+        }
+        if matches!(host, "ios" | "macos") {
+            refused(&chosen, &["an `if` inside an SVG", hide], &[12]);
+            repairs.extend([&each, &sized_items]);
+        } else {
+            let fix = if host == "android" {
+                "`for` around the `svg`"
+            } else {
+                "path d=dots(points)"
+            };
+            refused(&each, &["a `for` loop inside an SVG", fix], &[11]);
+        }
+        for repair in repairs {
+            let (code, text) = check(repair);
+            assert_eq!(code, 0, "{host}: {text}");
+        }
     }
 }

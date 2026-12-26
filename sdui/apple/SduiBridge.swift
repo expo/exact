@@ -27,6 +27,16 @@ private final class ArtifactJailNavigationDelegate: NSObject, WKNavigationDelega
   }
 }
 
+private final class ArtifactSheet: UIViewController {
+  var onClosed: (() -> Void)?
+
+  /// Also when a person swipes the sheet away or the app dismisses it.
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    if isBeingDismissed { onClosed?() }
+  }
+}
+
 private final class ArtifactScriptMessageHandler: NSObject, WKScriptMessageHandler {
   var onEvent: ((String) -> Void)?
   private var start = 0.0
@@ -118,6 +128,9 @@ public final class ExactSduiSessionBridge {
   private var scriptMessageHandler: ArtifactScriptMessageHandler?
   private weak var activeWebView: WKWebView?
   private weak var activeSheet: UIViewController?
+  /// The sheet that is going away, and the call that shows the one opened meanwhile.
+  private weak var closingSheet: UIViewController?
+  private var showNext: (() -> Void)?
 
   public init(sessionId: UInt64, envelopeDigest: UInt64, viewportHeight: CGFloat) {
     self.raw = exact_sdui_host_create(sessionId, envelopeDigest, Float(viewportHeight))
@@ -509,8 +522,13 @@ public final class ExactSduiSessionBridge {
     webView.allowsLinkPreview = false
     activeWebView = webView
 
-    let sheet = UIViewController()
+    let sheet = ArtifactSheet()
     sheet.view = webView
+    sheet.onClosed = { [weak self, weak sheet] in
+      guard let self, self.activeSheet === sheet else { return }
+      self.activeSheet = nil
+      self.dismissArtifactSheet()
+    }
     sheet.modalPresentationStyle = .pageSheet
     if let presentation = sheet.sheetPresentationController {
       presentation.detents = [.medium(), .large()]
@@ -522,7 +540,9 @@ public final class ExactSduiSessionBridge {
       self.quarantineSheet(sheet, message: "Artifact renderer stopped; preview quarantined.")
     }
     activeSheet = sheet
-    presenter.present(sheet, animated: true)
+    // UIKit drops a sheet that is presented while another is still on its way.
+    let show = { presenter.present(sheet, animated: true) }
+    if closingSheet == nil { show() } else { showNext = show }
 
     // A fragment gets the layout of a whole document.
     let page = html.range(of: "<head>", options: .caseInsensitive) == nil ? "<!doctype html>" : ""
@@ -550,7 +570,16 @@ public final class ExactSduiSessionBridge {
 
   public func dismissArtifactSheet() {
     detachArtifactWebView()
-    activeSheet?.dismiss(animated: true)
+    // The sheet's own `dismiss` would close only what the app presents on it, such as an alert.
+    if let sheet = activeSheet, let presenter = sheet.presentingViewController {
+      closingSheet = sheet
+      presenter.dismiss(animated: true) { [weak self] in
+        self?.closingSheet = nil
+        self?.showNext?()
+        self?.showNext = nil
+      }
+    }
+    showNext = nil
     activeSheet = nil
     if let raw {
       _ = exact_sdui_dismiss_artifact_sheet(raw)

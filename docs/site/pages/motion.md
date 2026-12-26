@@ -54,6 +54,39 @@ component Card:
 - Linux draws a moving box where it is, and a press lands on it there. `exact check linux` refuses a transition of any other property by name, and a `rotate` about another axis than z. It also refuses motion on a `dialog`, a popover, a sticky box, a row that a drag reorders, an `svg` and its shapes, text inside a paragraph and a box with a `gesture`: put it on a box inside or around that one.
 - On Linux, an app with a collection, an account, Rust packages or queries, live activities or a game cannot move its boxes yet.
 
+### Skip the transitions of one update
+
+`motion(transition="none")` in an action shows every change that the action makes at once, in every element that it changes. Here Pick and Reset animate and Restore does not. Reset animates after either of them, because Restore leaves nothing behind.
+
+```contract
+component Card:
+  state picked = false
+  action pick:
+    picked = true
+  action restore:
+    motion(transition="none")
+    picked = true
+  action reset:
+    picked = false
+  view:
+    column gap=12:
+      button "Pick" press=pick
+      button "Restore" press=restore
+      button "Reset" press=reset
+      box width=48 height=48 background-color="AccentColor"
+        scale=(picked ? 1.2 : 1)
+        transition="scale 200ms ease"
+```
+
+The web and Android run it. For the other hosts `exact check` refuses it (`command.motion`): bind `transition` to a state that each action sets, as in `transition=(still ? "none" : "scale 200ms ease")`.
+
+- It covers `transition` and `-exact-layout-transition`. On Android it also covers the spring of a box with a `gesture`, and a [shared element](#move-an-element-to-the-next-screen), which appears in its place.
+- A transition on its way to a value that the action changes ends at the new value. Any other transition goes on, and so does a drag.
+- Its place in the action does not matter. An action that changes nothing, or whose update is refused, has no effect on the next one.
+- It covers what the action changes itself. A reply that arrives later is another update.
+- On Android, updates that come before the screen has shown the last one are shown together. If one of them skips its transitions, all of them do.
+- `keyframes`, `-exact-exit-animation`, the change from one page to another and the switch of a `checkbox` still play.
+
 ### Animate a drawing
 
 A `transition` on an SVG element animates the values that the same element binds. This ring for iOS follows `done`, and a change during the 400 ms goes on from what the ring shows.
@@ -771,6 +804,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `style.animation_timeline` | macOS, Linux | `animation-timeline` with any value. |
 | `value.style.animation_timeline` | iOS, Android | `animation-timeline` with `scroll()` or `view()`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
+| `command.motion` | All but the web and Android | `motion(transition="none")`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |
 | `host.android.transition.<property>` | Android | A transition names `opacity`, `rotate` or `translate` but cannot play. |

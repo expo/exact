@@ -66,9 +66,7 @@ fn parts() -> exact_toolchain::Result<()> {
     let usage = if (args.first().is_some_and(|s| s == "--static-web")
         && static_web::parse(&args[1..]).is_ok())
         || opening.as_ref().is_some_and(|(_, r)| {
-            (r.verb == "dev"
-                && r.host != Some("macos")
-                && !(r.host == Some("ios") && r.flag("once")))
+            (r.verb == "dev" && !matches!(r.host, Some("ios" | "macos")))
                 || (r.verb == "build" && matches!(r.host, None | Some("web")))
         }) {
         Use::WebBuild

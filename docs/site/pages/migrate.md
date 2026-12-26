@@ -44,7 +44,7 @@ pads.contract: `exact check` refuses its sounds on Linux, Windows. To ship there
 - **Declares no `sound`.** The file calls `playSound` or `playSounds` and declares no WAV file, so nothing is heard. Declare each one at the top level: `sound "assets/kick.wav"`.
 - **Refuses its sounds.** Declared sounds and [`playSound`, `playSounds`, `setSounds` and `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources) run on the web, macOS, and standalone iOS and Android. The line names the hosts that refuse them. If you do not ship there, keep the file as it is.
   - To ship there too, import the component with `use Pads from "./pads.contract" by platform`. A build for Linux then reads `pads.linux.contract` when that file exists, and a build for Windows reads `pads.windows.contract`. Give those files the same component without sounds.
-  - The rest of an app can also rule sounds out. On iOS and macOS, omit collections and `worlds`. On iOS, omit Canvas drawers too, and [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app), because the shared and prebuilt hosts refuse sounds. For Android, build from a source checkout on a Mac or Linux computer.
+  - The rest of an app can also rule sounds out. On iOS and macOS, omit collections, `surfaces` and `worlds`. On iOS, omit Canvas drawers too, and [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app), because the shared and prebuilt hosts refuse sounds. For Android, build from a source checkout on a Mac or Linux computer.
 
 ## Check Siri and Shortcuts metadata on iOS
 
@@ -108,7 +108,7 @@ Exact 3 has 23 `@exact/*` packages: `auth-session`, `background`, `barcode-scann
 
 Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone Android apps without collections, and Linux apps without collections or `app.ts`, also support `readText` from a button press. Those Linux apps also support `writeHtml`, `writeUrl` and `clipboardKinds`, and the web `writeHtml` and `writeUrl`. Standalone iOS, macOS and Android apps without collections support `scheduleLocal` and `cancelLocal`. Adding a grant cannot enable a missing operation.
 
-On the web, record audio with `@exact/media`. Standalone iOS, macOS and Android apps without collections can use the same calls. On iOS the app must also omit Canvas drawers and `worlds`.
+On the web, record audio with `@exact/media`. Standalone iOS, macOS and Android apps without collections can use the same calls. On iOS the app must also omit Canvas drawers, `surfaces` and `worlds`.
 
 For a [live voice meter](../../@main/modules/PACKAGES.md#show-a-live-recording-level), import `audioLevel` from `@exact/media` and declare `resource level = audioLevel() as shape number`. The active recorder supplies a peak from 0 to 1 every 60 ms. The level returns to 0 on stop. Keep the history in the view and clear it when starting a new recording.
 

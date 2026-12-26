@@ -175,6 +175,15 @@ impl HybridGestureSession {
         parameters: [f64; 4],
         now: f64,
     ) -> bool {
+        // `motion(transition="none")` ends the transition that this update started. The
+        // property keeps its declared transition for the next one.
+        #[cfg(exact_motion_transaction)]
+        if curve == -2 {
+            return self
+                .engine
+                .snap(node, property, Value::four(x, y, z, w))
+                .is_ok();
+        }
         // Zero duration still covers a running transition to the same target.
         let transitions = if curve == -1 {
             Transitions::NONE

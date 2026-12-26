@@ -211,6 +211,9 @@ pub const FLAG_AX_VALUED: u32 = 1 << 30;
 /// Explicit `aria-expanded="false"`, distinct from omitted `aria-expanded` (`EXPANDED_STATE_UNDEFINED`).
 pub const FLAG_AX_COLLAPSED: u32 = 1 << 31;
 
+/// `"EXMT"` as a little-endian word: this scene shows its changes without a transition.
+#[cfg(exact_motion_transaction)]
+pub(crate) const STILL_TAIL_MAGIC: u32 = 0x4558_4D54;
 /// Little-endian magic tag `"AXVL"` identifying the optional accessibility range-value tail
 /// emitted right after `ENTR` whenever one or more delta nodes carry [`FLAG_AX_VALUED`] (`P9`).
 pub const AX_VALUE_TAIL_MAGIC: u32 = 0x4C56_5841;
@@ -317,9 +320,13 @@ pub struct Session {
         exact_list_reveals,
         exact_field_commands,
         exact_android_frames,
-        exact_media_seek
+        exact_media_seek,
+        exact_motion_transaction
     ))]
     host_commands: Vec<exact_core_engine::HostCommand>,
+    /// The scene to encode shows its changes without a transition.
+    #[cfg(exact_motion_transaction)]
+    still: bool,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
@@ -650,9 +657,12 @@ impl Session {
                 exact_list_reveals,
                 exact_field_commands,
                 exact_android_frames,
-                exact_media_seek
+                exact_media_seek,
+                exact_motion_transaction
             ))]
             host_commands: Vec::new(),
+            #[cfg(exact_motion_transaction)]
+            still: false,
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {
                 dialog_commands_enabled,

@@ -12,6 +12,9 @@ before adding a package to
 On **iOS, Android, macOS and Linux**, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement.
 
+Where this page excludes `worlds`, leave out
+[`surfaces`](../contract/reference/APP-JSON.md#packages-and-modules) too.
+
 - Standalone iOS, Android and macOS apps without collections can call
   [`openBrowser`](#exactin-app-browser) from a button press. On iOS
   and macOS, the app must also omit `worlds`. On iOS, it must also omit
@@ -1324,8 +1327,8 @@ component App:
 On the web and in a standalone iOS or Android app without collections,
 `playbackLevel(id="…")` reads how loud an `audio` is at the moment that is
 heard, about every 60 ms. Silence is 0 and full scale is 1. On iOS, the app must
-also omit Canvas drawers and `worlds`. Add `@exact/media` to `packages`. It
-needs no microphone and no grant.
+also omit Canvas drawers, `surfaces` and `worlds`. Add `@exact/media` to
+`packages`. It needs no microphone and no grant.
 
 ```contract
 use playbackLevel from "@exact/media"

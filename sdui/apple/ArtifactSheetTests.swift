@@ -96,9 +96,9 @@ final class ArtifactSheetTests: UIResponder, UIApplicationDelegate, UIWindowScen
     if others != [String(repeating: "a", count: 4096), "end"] {
       return "heard \(others.map { $0.prefix(12) })"
     }
-    // A slow machine can spread them over two seconds.
+    // A slow machine can spread them over two seconds, or hear the first text in theirs.
     let burst = sent.count - others.count
-    guard 64...128 ~= burst else { return "heard \(burst) texts at once" }
+    guard 63...128 ~= burst else { return "heard \(burst) texts at once" }
 
     // The app holds the first web view, so its document goes on after its sheet has closed.
     func ticks(_ text: String) -> String {
@@ -114,6 +114,39 @@ final class ArtifactSheetTests: UIResponder, UIApplicationDelegate, UIWindowScen
     withExtendedLifetime(closed) {}
     if first.count > before { return "a closed sheet still speaks" }
     if Set(second) != ["second"] { return "the next sheet hears \(Set(second))" }
+
+    bridge.dismissArtifactSheet()
+    guard await wait({ root.presentedViewController == nil }) else { return "a sheet stays open" }
+
+    // One sheet opens over another on its way in. The older one disappears later and leaves it open.
+    var third = 0
+    bridge.presentArtifactSheet(from: root, artifactId: "x", html: "")
+    bridge.presentArtifactSheet(from: root, artifactId: "x", html: "")
+    bridge.presentArtifactSheet(from: root, artifactId: "x", html: ticks("third")) { _ in
+      third += 1
+    }
+    guard await wait({ root.presentedViewController?.isBeingPresented == false && third > 0 })
+    else { return "a sheet over another closes" }
+    let early = third
+    guard await wait({ third > early + 20 }) else { return "a sheet over another closes" }
+    // The app dismisses the sheet itself, as a person does with a swipe.
+    let told = exact_sdui_dismiss_artifact_sheet_calls
+    root.dismiss(animated: true)
+    guard await wait({ exact_sdui_dismiss_artifact_sheet_calls > told })
+    else { return "the host library keeps the sheet" }
+
+    guard let covered = await open(ticks("x"), { _ in }) else { return "no fourth sheet" }
+    guard await wait({ root.presentedViewController?.isBeingPresented == false }) else {
+      return "the fourth sheet does not settle"
+    }
+    let alert = UIAlertController(title: "Alert", message: nil, preferredStyle: .alert)
+    await withCheckedContinuation { shown in
+      root.presentedViewController?.present(alert, animated: true) { shown.resume() }
+    }
+    bridge.dismissArtifactSheet()
+    guard await wait({ root.presentedViewController == nil && covered.window == nil }) else {
+      return "an alert keeps the sheet open"
+    }
     let once = presses.count == 1 && presses[0].contains(#""action":"artifact_checkpoint""#)
     return once ? nil : "the demo sent \(presses)"
   }

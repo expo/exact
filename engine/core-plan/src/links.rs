@@ -353,6 +353,13 @@ pub struct KeptLinks {
     pub occurrences: RegionOccurrences,
     pub occurrence: RegionOccurrence,
 }
+
+/// The entries that keep the rows of the root's lists among its other content.
+#[derive(Clone, Copy)]
+pub struct RootLists(pub(crate) &'static state::rows::Fns);
+
+pub(crate) const ROOT_LISTS: RootLists = RootLists(&state::rows::beside::FNS);
+
 pub type RegionOccurrences = fn(
     &dyn Any,
     &Plan,
@@ -429,6 +436,7 @@ pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
     },
     descriptions: None,
     kept: None,
+    beside: None,
 };
 /// The region link with kept rows, for a plan with a keyed region.
 pub const KEYED_REGIONS: regions::RegionLinks = regions::RegionLinks {
@@ -442,6 +450,7 @@ pub const KEYED_REGIONS: regions::RegionLinks = regions::RegionLinks {
             forest(program)?.occurrence(row, scope, live, hook)
         },
     }),
+    beside: Some(ROOT_LISTS),
     ..REGIONS
 };
 /// [`REGIONS`] with the plan's [`crate::unread_rows`] and the bits for

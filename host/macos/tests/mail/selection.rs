@@ -248,6 +248,19 @@ fn inline_pills_on_appkit() {
 }
 
 #[test]
+#[ignore = "draws and reads texts whose language changes in an AppKit window on both owners"]
+fn a_text_is_drawn_and_spoken_in_its_language() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Languages",
+            include_str!("../../../../apple/tool/tests/fields/languages.contract"),
+            include_str!("LanguagesWindow.swift"),
+        );
+    }
+}
+
+#[test]
 #[ignore = "draws shrunk paragraphs in an AppKit window on both session owners"]
 fn a_text_that_wraps_is_drawn_at_the_largest_size_that_fits() {
     let app = include_str!("../../../../apple/tool/tests/fields/fitting.contract");

@@ -16,8 +16,9 @@ use display::{
     Frame, Rect,
 };
 use exact_scene::{
+    flag,
     text::{AxisOffer, Measurement, StyledPlatform, WhiteSpace},
-    Metrics, Text, TextStyle,
+    Kind, Metrics, Text, TextStyle,
 };
 #[cfg(feature = "forms")]
 use exact_windows_editor::Top;
@@ -369,7 +370,14 @@ impl Labels {
         let several = false;
         let style = Style {
             face,
-            rtl: facts.rtl.unwrap_or(false),
+            rtl: facts.rtl.unwrap_or_else(|| {
+                // A select has no paragraph facts.
+                let item = snapshot.item(id).filter(|_| cfg!(feature = "toggles"));
+                item.is_some_and(|item| {
+                    Kind::of(item.node.kind) == Some(Kind::Select)
+                        && item.node.flags & flag::LAYOUTRTL != 0
+                })
+            }),
             space: label.white_space,
             break_words: label.break_words,
             clamp: if body { facts.clamp } else { 0 },

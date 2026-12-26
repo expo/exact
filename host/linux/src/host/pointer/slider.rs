@@ -14,9 +14,14 @@ pub(in crate::host) struct Slider {
 }
 
 impl Slider {
-    fn at(self, x: f32) -> f32 {
+    fn at(self, x: f32, rtl: bool) -> f32 {
         let track = slider_track(self.bounds);
-        ((x - track.x as f32) / track.w.max(1) as f32).clamp(0., 1.)
+        let part = ((x - track.x as f32) / track.w.max(1) as f32).clamp(0., 1.);
+        if rtl {
+            1. - part
+        } else {
+            part
+        }
     }
 }
 
@@ -115,8 +120,9 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// Preview the pointer in layout coordinates, including outside the captured track.
     pub fn drag_slider(&mut self, x: f32) {
-        if let Some(drag) = &mut self.slider {
-            drag.fraction = drag.at(x);
+        if let Some(mut drag) = self.slider {
+            drag.fraction = drag.at(x, self.reads_leftward(drag.node));
+            self.slider = Some(drag);
             self.stale = true;
         }
     }
@@ -164,8 +170,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             return Ok(false);
         };
         let target = match key {
-            "ArrowLeft" | "ArrowDown" => value - small,
-            "ArrowRight" | "ArrowUp" => value + small,
+            "ArrowDown" => value - small,
+            "ArrowUp" => value + small,
+            "ArrowLeft" | "ArrowRight" => {
+                let rises = (key == "ArrowLeft") == self.reads_leftward(node);
+                value + if rises { small } else { -small }
+            }
             "Home" => min,
             "End" => max,
             "PageDown" => value - large,
