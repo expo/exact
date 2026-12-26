@@ -242,26 +242,20 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.withheld.insert(ticket);
     }
 
-    /// Leave the calls that `app.ts` has not answered pending, and forget the held replies to
-    /// requests that no function waits for.
+    /// Leave the calls that `app.ts` has not answered pending, and forget the requests that no
+    /// function waits for, with their held replies.
     pub fn wait_for_scripts(&mut self, calls: BTreeSet<Ticket>, waits: impl Fn(u64) -> bool) {
+        self.waited.extend(&calls);
         self.scripted = calls;
+        self.asking.take_if(|asking| !waits(asking.id));
         self.held_replies.retain_requests(waits);
-    }
-
-    /// The request that `app.ts` waits for, under the ticket of its call.
-    fn asking(&self) -> Option<Seen> {
-        let mut work = self.asking.as_ref()?.work.clone();
-        let ticket = work.capability.ticket;
-        work.capability = self.books.held.get(&ticket)?.1.capability.clone();
-        self.books.outstanding.contains(&ticket).then_some(work)
     }
 
     /// The request that `app.ts` waits for, if no command has reported it yet.
     pub(super) fn new_asking(&mut self) -> Option<Seen> {
         let asking = self.asking.as_mut().filter(|asking| !asking.reported)?;
         asking.reported = true;
-        self.asking()
+        Some(asking.work.clone())
     }
 
     /// Withheld calls wait for HTTP, so a replay reads them as outstanding too.
@@ -269,7 +263,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let calls = self.withheld.intersection(&self.books.outstanding);
         let calls = calls.map(|ticket| self.books.held[ticket].1.clone());
         let work = self.books.outstanding().into_iter();
-        work.chain(calls).chain(self.asking()).collect()
+        let asking = self.asking.iter().map(|asking| asking.work.clone());
+        work.chain(calls).chain(asking).collect()
     }
 
     pub fn hold_browser(&mut self, ticket: Ticket) -> bool {

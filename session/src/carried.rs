@@ -736,18 +736,8 @@ impl crate::startup::SuiteBuild {
         faults: Option<&Faults>,
         mode: CompileMode,
     ) -> Result<Option<ModuleWorker>, String> {
-        let secrets = keeps_secrets(faults, mode);
-        Ok(match self.module(app, plan, map, secrets)? {
-            Module::Process => None,
-            Module::Fixed(answers) => Some(Box::new(move |_, source, args| {
-                let key = (source, args);
-                Some(match answers.get(&key) {
-                    Some(bytes) => Reply::Called(Ok(bytes.clone())),
-                    None => failed(&key.0, "Missing Rust answer for these arguments"),
-                })
-            })),
-            Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
-        })
+        let module = self.module(app, plan, map, keeps_secrets(faults, mode))?;
+        answers(module, plan, faults, mode)
     }
 
     /// Answer calls on the session's thread, which also answers their requests to a server.
@@ -760,18 +750,38 @@ impl crate::startup::SuiteBuild {
         mode: CompileMode,
         tell: Tell,
     ) -> Result<Option<Hostless>, String> {
+        let module = self.module(app, plan, map, keeps_secrets(faults, mode))?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if matches!(mode, CompileMode::Authored | CompileMode::Development) {
-            let secrets = keeps_secrets(faults, mode);
-            if let Module::TypeScript(bytes) = self.module(app, plan, map, secrets)? {
+            if let Module::TypeScript(bytes) = module {
                 let script = script(plan, bytes, faults)?;
                 let run = |hear| Running::Script(crate::scripts::Scripts::new(script, hear));
                 return Ok(Some(inline_carrier(run, tell)));
             }
         }
-        let worker = self.worker(app, plan, map, faults, mode)?;
+        let worker = answers(module, plan, faults, mode)?;
         Ok(worker.map(|worker| inline_carrier(|hear| Running::Inline(worker, hear), tell)))
     }
+}
+
+/// What answers the calls of an app whose module is built, or `None` for a data process.
+fn answers(
+    module: Module,
+    plan: &exact_plan::Plan,
+    faults: Option<&Faults>,
+    mode: CompileMode,
+) -> Result<Option<ModuleWorker>, String> {
+    Ok(match module {
+        Module::Process => None,
+        Module::Fixed(answers) => Some(Box::new(move |_, source, args| {
+            let key = (source, args);
+            Some(match answers.get(&key) {
+                Some(bytes) => Reply::Called(Ok(bytes.clone())),
+                None => failed(&key.0, "Missing Rust answer for these arguments"),
+            })
+        })),
+        Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
+    })
 }
 
 /// Whether an authored test or the verifier's walk runs the script, and so answers its HTTP

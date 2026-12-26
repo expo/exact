@@ -122,6 +122,12 @@ fn lines(requests: &Json) -> Vec<String> {
 
 const OUTSTANDING: &str = "outstanding";
 
+/// Open `app` with a source whose URL the Contract declares.
+fn with_stock(app: &str) -> Opened {
+    let source = "source stock() -> string:\n  url \"https://api.example.test/stock\"\n\n";
+    Opened::of(&format!("{source}{app}"))
+}
+
 #[test]
 fn an_opened_session_answers_the_requests_of_a_script() {
     let app = Opened::new();
@@ -203,13 +209,9 @@ fn a_call_waits_for_the_opened_request_before_it() {
 
 #[test]
 fn a_reply_reaches_only_the_request_of_its_ticket() {
-    let source = r#"source stock() -> string:
-  url "https://api.example.test/stock"
-
-component App:
-  resource stocked = stock() as shape string else empty()
-"#;
-    let app = Opened::of(&APP.replacen("component App:\n", source, 1));
+    let main = "component App:\n";
+    let stocked = "  resource stocked = stock() as shape string else empty()\n";
+    let app = with_stock(&APP.replacen(main, &format!("{main}{stocked}"), 1));
     assert_eq!(app.press("text"), ["2 GET /item"]);
     assert_eq!(app.requests().0, ["1 GET /stock", "2 GET /item"]);
     assert!(app.reply(1).is_empty());
@@ -219,20 +221,39 @@ component App:
 }
 
 #[test]
-fn a_reopened_session_keeps_only_the_requests_of_its_checkpoint() {
-    let app = Opened::new();
+fn a_reopened_session_starts_the_functions_that_waited_again() {
+    let panel = "component Panel(done: action):\n";
+    let stocked = "  resource stocked = stock() as shape string else empty()\n";
+    let app = with_stock(&APP.replacen(panel, &format!("{panel}{stocked}"), 1));
+    let reopen = |to: &str| {
+        app.command(crate::cli::reopen, to, &[]);
+        app.requests().0
+    };
+    let first = ["1 GET /item/1"];
     let start = app.checkpoint();
-    app.press("text");
+    assert_eq!(app.press("two"), first);
     let waiting = app.checkpoint();
-    let reopen = |to: &str| app.command(crate::cli::reopen, to, &[]);
-    reopen(&waiting);
-    assert_eq!(app.requests().0, ["1 GET /item"]);
-    reopen(&start);
-    assert_eq!(app.requests(), (vec![], vec![]));
-    assert_eq!(app.press("two"), ["1 GET /item/1"]);
     assert_eq!(app.reply(1), ["1 GET /item/2"]);
-    assert!(app.reply(1).is_empty());
+    assert_eq!(reopen(&waiting), first, "while it waits for a later reply");
+    app.press("text");
+    assert_eq!(reopen(&waiting), first, "after a newer send cancelled it");
+    app.reply(1);
+    app.reply(1);
+    let answered = app.checkpoint();
+    assert_eq!(reopen(&waiting), first, "after its answer");
+    app.reply(1);
+    app.reply(1);
+    assert_eq!(reopen(&answered), [""; 0]);
     assert_eq!(app.requests(), (vec![], vec!["answered".into()]));
+
+    app.press("text");
+    assert_eq!(reopen(&start), [""; 0]);
+    assert_eq!(app.requests(), (vec![], vec![]));
+    // This request takes the ticket of the call that the checkpoint does not have.
+    app.press("panel");
+    assert_eq!(app.requests().0, ["1 GET /stock"]);
+    assert!(app.reply(1).is_empty());
+    assert_eq!(app.requests(), (vec![], vec![]));
 }
 
 #[test]
@@ -272,6 +293,26 @@ fn a_module_call_of_a_script_fails_with_what_the_session_lacks() {
         calls[0].contains("no host whose `local/item-code` can answer `normalize`"),
         "{calls:?}"
     );
+}
+
+#[test]
+fn an_opened_app_builds_its_answers_once() {
+    let app = "component App:\n  resource code = load() as shape string\n  view:\n    text code\n";
+    let build = crate::cli::AppBuilder {
+        typescript: |_| Err("no app.ts".into()),
+        rust: |app, _| {
+            let built = app.join("built");
+            let before = std::fs::read_to_string(&built).unwrap_or_default();
+            std::fs::write(built, before + "x").unwrap();
+            let answer = exact_plan::Value::str("Tea").to_bytes();
+            let args = exact_plan::Value::list(vec![]).to_bytes();
+            Ok(Some([(("load".into(), args), answer)].into()))
+        },
+    };
+    let app = Opened::with(build, &[("app.contract", app)]);
+    assert_eq!(app.requests(), (vec![], vec!["answered".into()]));
+    let built = std::fs::read_to_string(app.app.0.join("built")).unwrap();
+    assert_eq!(built, "x");
 }
 
 #[test]

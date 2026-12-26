@@ -222,6 +222,8 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     let mut moved = false;
     loop {
         if let Some(scripts) = &mut scripts {
+            let restarted = std::mem::take(&mut state.restarted);
+            scripts.end(|ticket| !restarted && state.live(ticket));
             scripts.advance(state, faults);
         }
         let Some(ready) = state.next_released() else {
@@ -275,21 +277,24 @@ impl Scripts {
         self.queue.push_back((Call { key, issued }, source, args));
     }
 
-    /// Run calls in order until one waits for a reply that the session holds.
-    fn advance(&mut self, door: &mut dyn Door, faults: Option<&Faults>) {
-        if let Some((call, _, reply)) = self.parked.take_if(|(call, ..)| !door.live(call.ticket()))
-        {
+    /// End the calls that are not `live`.
+    fn end(&mut self, live: impl Fn(Ticket) -> bool) {
+        if let Some((call, _, reply)) = self.parked.take_if(|(call, ..)| !live(call.ticket())) {
             drop(reply);
             self.script.abandon();
             self.cancelled.push(call.key);
         }
         self.queue.retain(|(call, ..)| {
-            let live = door.live(call.ticket());
+            let live = live(call.ticket());
             if !live {
                 self.cancelled.push(call.key);
             }
             live
         });
+    }
+
+    /// Run calls in order until one waits for a reply that the session holds.
+    fn advance(&mut self, door: &mut dyn Door, faults: Option<&Faults>) {
         while self.parked.is_none() {
             let Some((call, source, args)) = self.queue.pop_front() else {
                 break;
