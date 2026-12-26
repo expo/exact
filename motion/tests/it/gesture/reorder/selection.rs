@@ -258,19 +258,21 @@ fn a_cancelled_lift_returns_each_row_to_its_place() {
 
 #[test]
 fn a_cancelled_lift_stays_until_its_last_row_is_back() {
-    let mut lift = Lift::new(ROWS);
-    // The held row moves by half a point, and `d` has 16 points to go.
-    lift.hold("b", 20., 28.5);
+    let mut lift = Lift::new("a:5 b:10* c:60 d:10*");
+    // The held row moves by half a point, and `d` has 60 points to go.
+    lift.hold("b", 10., 19.);
     lift.rest();
-    lift.pointer(PointerPhase::Move, 20.5, &[]);
+    lift.pointer(PointerPhase::Move, 10.5, &[]);
     lift.rest();
     lift.reorder.cancel(lift.now, &mut lift.engine);
-    lift.now += 0.05;
-    lift.reorder.advance(lift.now, &mut lift.engine);
-    assert_eq!(lift.reorder.phase(), ReorderPhase::Settling);
-    lift.rest();
-    lift.reorder.advance(lift.now, &mut lift.engine);
+    let mut way = 60.;
+    while lift.reorder.phase() == ReorderPhase::Settling {
+        way = 70. - lift.reorder.companions(&lift.engine).next().unwrap().2;
+        lift.now += 1. / 120.;
+        lift.reorder.advance(lift.now, &mut lift.engine);
+    }
     assert_eq!(lift.reorder.phase(), ReorderPhase::Idle);
+    assert!(way.abs() < 0.5, "{way}");
 }
 
 #[test]
@@ -310,18 +312,19 @@ fn a_selected_row_out_of_view_can_follow_the_gap() {
 
 #[test]
 fn a_row_that_joins_keeps_the_place_chosen_with_the_keys() {
-    let rows = "a:20 b:20* c:20 d:20 e:20 f:20* g:20 h:20";
+    let rows = "a:20 b:20* c:20 d:20 e:20 f:20* g:20 h:20 i:20* j:20";
     let mut lift = Lift::new(rows);
     let Lift {
         reorder, engine, ..
     } = &mut lift;
     reorder.key_begin(node("b") + 1000, 0., engine);
-    for _ in 0..3 {
+    for _ in 0..5 {
         reorder.key_step(ReorderKeyDir::Down, 0., engine);
     }
-    lift.sync(rows, 40., 0..9);
+    // `f` joins, and `i` moves up into view in its place.
+    lift.sync(rows, 40., 0..10);
     let drop = drops(&lift.reorder.key_drop(lift.now, &mut lift.engine));
-    assert_eq!(drop, [r#"["b","g","rows","rows"]"#]);
+    assert_eq!(drop, [r#"["b","j","rows","rows"]"#]);
 }
 
 #[test]
