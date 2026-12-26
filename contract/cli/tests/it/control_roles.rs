@@ -616,8 +616,22 @@ fn search_placement_requires_one_editor_and_an_apple_presenter() {
         .expect("an iOS header disabled one scope");
     assert!(errors[0]
         .message
-        .contains("cannot show one scope as unavailable"));
+        .contains("cannot show \"All\" as unavailable"));
     assert_eq!(errors[0].span.line, 12);
+    let late = header.replace(" disabled=(scope == \"one\")", "").replace(
+        "toolbarPlacement=\"search\"",
+        "toolbarPlacement=\"search\" searchScopeActivation=\"text-entry\"",
+    );
+    assert_ne!(late, header);
+    std::fs::write(&path, late).unwrap();
+    check("ios").unwrap();
+    let errors = check("macos")
+        .err()
+        .expect("the Mac took an iOS activation");
+    assert!(
+        errors[0].message.contains("searchScopeActivation"),
+        "{errors:?}"
+    );
     let left_out = header.replace(
         "          option \"All\" value=\"all\" disabled=(scope == \"one\")",
         "          if scope == \"one\":\n            option \"All\" value=\"all\"",

@@ -691,6 +691,31 @@ fn detail_search_requires_a_header_search_and_a_named_result_root() {
 }
 
 #[test]
+fn late_scopes_need_a_scope_selector_in_a_header() {
+    let source = r#"column:
+      header:
+        row:
+          input id="q" type="search" aria-label="Find"
+          select value="one" aria-controls="q" aria-label="Search in" toolbarPlacement="search" searchScopeActivation="text-entry":
+            option "One" value="one""#;
+    for mapped in [false, true] {
+        lower(source, mapped).unwrap();
+        for bad in [
+            source.replace("header:", "column:"),
+            source.replace("toolbarPlacement=\"search\"", ""),
+            source.replace("text-entry", "typing"),
+        ] {
+            let errs = lower(&bad, mapped).err().expect("invalid activation");
+            assert!(
+                errs.iter()
+                    .any(|e| e.message.contains("searchScopeActivation")),
+                "{errs:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn spring_loading_belongs_to_a_link_with_a_destination() {
     for mapped in [false, true] {
         let source = r#"component App

@@ -12,6 +12,7 @@ pub(crate) struct NavProps {
     pub(crate) name: Option<String>,
     pub(crate) bottom_toolbar: bool,
     search_control: bool,
+    scopes_on_entry: bool,
     button_role: u32,
     scrolls: bool,
     implicit_background: bool,
@@ -159,6 +160,7 @@ impl Navigation {
             disabled,
             node_type,
             search_control,
+            scopes_on_entry,
             button_role,
             facts,
         } = crate::bar::read(row, site, plan)?;
@@ -204,6 +206,7 @@ impl Navigation {
                 facts,
                 name,
                 search_control,
+                scopes_on_entry,
                 button_role,
                 bottom_toolbar: cfg!(any(test, target_os = "ios")) && role.as_deref() == Some("toolbar")
                     && props_read.carried().is_some_and(|c| {

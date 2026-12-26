@@ -6,11 +6,16 @@ use contract_lower::LowerError;
 use contract_syntax::{Attr, Expr, File, Node};
 use std::collections::HashSet;
 
-/// The options of a scope selector, where a condition can leave one out.
-fn scope_options<'a>(nodes: &'a [Node], out: &mut Vec<&'a [Attr]>) -> bool {
+/// The titles and attributes of a scope selector's options. A condition can leave one out.
+fn scope_options<'a>(nodes: &'a [Node], out: &mut Vec<(Option<&'a Expr>, &'a [Attr])>) -> bool {
     nodes.iter().all(|node| match node {
-        Node::Element { tag, attrs, .. } if tag == "option" => {
-            out.push(attrs);
+        Node::Element {
+            tag,
+            positional,
+            attrs,
+            ..
+        } if tag == "option" => {
+            out.push((positional.first(), attrs));
             true
         }
         Node::When {
@@ -42,15 +47,38 @@ fn header_scopes(root: &[Node]) -> Result<(), LowerError> {
         let mut options = Vec::new();
         scope_options(children, &mut options);
         let off = |a: &&Attr| a.name == "disabled" && !matches!(a.value, Expr::Bool(false, _));
-        if let Some(a) = options.into_iter().flatten().find(off) {
+        for (title, attrs) in options {
+            let Some(a) = attrs.iter().find(off) else {
+                continue;
+            };
+            let name = match title {
+                Some(Expr::Str(title, _)) => format!("\"{title}\""),
+                _ => "one scope".into(),
+            };
             return Err(LowerError {
                 id: "lower-attr-value",
-                message: "The search bar of an iOS header cannot show one scope as unavailable. Leave this option out with an `if` while it is unavailable, or move the field and its select below the header.".into(),
+                message: format!("The search bar of an iOS header cannot show {name} as unavailable. Leave the option out with an `if` until it is available, or move the field and its select below the header."),
                 span: a.span,
             });
         }
     }
     Ok(())
+}
+
+/// The Mac's toolbar and the other hosts always show the scopes.
+fn uikit_only(root: &[Node], host: &str) -> Result<(), LowerError> {
+    let attrs = Node::walk(root).flat_map(|node| match node {
+        Node::Element { attrs, .. } => attrs.as_slice(),
+        _ => &[],
+    });
+    match attrs.into_iter().find(|a| a.name == "searchScopeActivation") {
+        Some(a) => Err(LowerError {
+            id: "lower-attr-tag",
+            message: format!("`{host}` has no search bar that hides its scopes. Remove searchScopeActivation, or use it in an iOS entry."),
+            span: a.span,
+        }),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn check(file: &File, host: Option<&str>) -> Result<(), LowerError> {
@@ -63,8 +91,10 @@ pub(crate) fn check(file: &File, host: Option<&str>) -> Result<(), LowerError> {
     }
     for component in &file.components {
         let root = component.view.as_slice();
-        if host == Some("ios") {
-            header_scopes(root)?;
+        match host {
+            Some("ios") => header_scopes(root)?,
+            Some(host) => uikit_only(root, host)?,
+            None => {}
         }
         for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
             let mut placed = false;
@@ -107,7 +137,7 @@ pub(crate) fn check(file: &File, host: Option<&str>) -> Result<(), LowerError> {
                         if !scope_options(children, &mut options)
                             || options.is_empty()
                             || !(options.iter())
-                                .all(|attrs| word(attrs, "value").is_some_and(|v| values.insert(v)))
+                                .all(|(_, attrs)| word(attrs, "value").is_some_and(|v| values.insert(v)))
                         {
                             return Err(refuse("needs options with distinct literal values. Give each option its own value."));
                         }

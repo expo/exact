@@ -1,0 +1,59 @@
+//! The search field of a route's header and the control of its scopes (LLP 1263.002 D1).
+
+use crate::{err, LowerError};
+use contract_syntax::{Attr, Expr};
+
+pub(crate) fn check_results(
+    tag: &str,
+    parent: Option<&str>,
+    attrs: &[Attr],
+) -> Result<(), LowerError> {
+    let Some(request) = attrs.iter().find(|a| a.name == "searchResultsPlacement") else {
+        return Ok(());
+    };
+    let value = |key: &str| attrs.iter().find(|a| a.name == key).map(|a| &a.value);
+    if tag != "input"
+        || parent != Some("header")
+        || !matches!(value("type"), Some(Expr::Str(kind, _)) if kind == "search")
+    {
+        return err(
+            "lower-attr-tag",
+            "use searchResultsPlacement on a header’s input type=\"search\"",
+            request.span,
+        );
+    }
+    if !value("aria-controls").is_some_and(|v| !matches!(v, Expr::Str(s, _) if s.trim().is_empty()))
+    {
+        return err(
+            "lower-attr-tag",
+            "searchResultsPlacement needs aria-controls naming the results container",
+            request.span,
+        );
+    }
+    if !matches!(&request.value, Expr::Str(s, _) if s == "detail") {
+        return err(
+            "lower-attr-value",
+            "use searchResultsPlacement=\"detail\" or omit it for local results",
+            request.span,
+        );
+    }
+    Ok(())
+}
+
+/// Only the search bar of a header can keep its scopes back.
+pub(crate) fn check_scopes(tag: &str, in_header: bool, attrs: &[Attr]) -> Result<(), LowerError> {
+    let Some(a) = attrs.iter().find(|a| a.name == "searchScopeActivation") else {
+        return Ok(());
+    };
+    let placed = |a: &Attr| {
+        a.name == "toolbarPlacement" && matches!(&a.value, Expr::Str(s, _) if s == "search")
+    };
+    if tag == "select" && in_header && attrs.iter().any(placed) {
+        return Ok(());
+    }
+    err(
+        "lower-attr-tag",
+        "use searchScopeActivation on a select with toolbarPlacement=\"search\" in a route’s header",
+        a.span,
+    )
+}

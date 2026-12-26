@@ -803,6 +803,40 @@ fn a_header_default_survives_validation_and_cancel_replacement() {
 }
 
 #[test]
+fn a_header_search_carries_the_requests_of_its_field_and_scopes() {
+    let source = |scopes: &str| {
+        format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state scope = "book"
+  action choose(value: string):
+    scope = value
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            h2 "Words"
+            input id="q" type="search" aria-label="Find" testId="find"
+            select value=scope change=choose aria-controls="q" aria-label="Search in" toolbarPlacement="search" testId="scopes" {scopes}:
+              option "Book" value="book"
+          text "Body"
+"#
+        )
+    };
+    for (scopes, bit) in [("", 0), (r#"searchScopeActivation="text-entry""#, 1 << 15)] {
+        let host = presented(&source(scopes));
+        let item = |id| {
+            let row = host.scene.row::<ChromeItem>(host.node(id));
+            row.unwrap().0.flags
+        };
+        assert_eq!(item("scopes") & (1 << 15), bit);
+        assert_eq!(item("find") & (1 << 15), 0);
+    }
+}
+
+#[test]
 fn a_role_names_a_header_button_and_follows_its_action() {
     let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract")
         .replacen(r#""Cancel""#, r#"-exact-button-role="cancel""#, 1)

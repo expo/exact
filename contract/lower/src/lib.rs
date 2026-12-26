@@ -115,6 +115,7 @@ mod routes;
 mod row_look;
 mod scale;
 mod scroll_bounds;
+mod search;
 mod selection;
 mod shape_types;
 mod sharing;
@@ -367,6 +368,8 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) svg_depth: u32,
     /// The node's parent is a `div` (`view`, `column`, `row`) in a `dl`: one of its groups.
     pub(crate) in_dl_group: bool,
+    /// A `header` encloses the node being lowered.
+    pub(crate) in_header: bool,
     /// The element whose attributes are lowered has element children, which
     /// inherit its text rows (stage 6 C: no type token that varies there).
     pub(crate) element_children: bool,
@@ -419,6 +422,7 @@ struct Inside {
     row_depth: u8,
     site_parent: Option<u32>,
     in_dl_group: bool,
+    in_header: bool,
     route_entry_var: Option<String>,
 }
 
@@ -539,6 +543,7 @@ fn lower_with_sites(
         fn_budget: expr::FnBudget::new(file, root, selective, &types.shapes),
         svg_depth: 0,
         in_dl_group: false,
+        in_header: false,
         element_children: false,
         row_depth: 0,
         list_actions: Default::default(),
@@ -1307,6 +1312,7 @@ impl<'a> Lowerer<'a> {
             },
             site_parent: Some(step.id.0),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
+            in_header: self.in_header || step.tag == "header",
             route_entry_var: None,
         };
         Ok((step, inside))
@@ -1330,6 +1336,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.row_depth, &mut inside.row_depth);
         swap(&mut self.site_parent, &mut inside.site_parent);
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
+        swap(&mut self.in_header, &mut inside.in_header);
         swap(&mut self.route_entry_var, &mut inside.route_entry_var);
     }
 }

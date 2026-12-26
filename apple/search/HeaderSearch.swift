@@ -154,12 +154,23 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     clear.pending = false
   }
 
+  func willPresentSearchController(_ controller: UISearchController) {
+    if #available(iOS 16.0, *), controller.scopeBarActivation == .manual {
+      controller.scopeBarActivation = .onTextEntry
+    }
+  }
+
   func didPresentSearchController(_ controller: UISearchController) {
     if let host = current(controller.searchBar) { layoutSearchPanes(host) }
   }
 
   func didDismissSearchController(_ controller: UISearchController) {
     let bar = controller.searchBar
+    // UIKit would show the scopes of a closed search when its query changes.
+    if #available(iOS 16.0, *), controller.scopeBarActivation == .onTextEntry {
+      controller.scopeBarActivation = .manual
+      bar.showsScopeBar = false
+    }
     guard let host = current(bar) else { return }
     clear.pending = false
     layoutSearchPanes(host)

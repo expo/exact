@@ -26,10 +26,13 @@ extension SearchEvents {
       return
     }
     if #available(iOS 16.0, *), bar.scopeButtonTitles == nil,
-      let visit = host.entryByNode[item.route]?.visit
+      let visit = host.entryByNode[item.route]?.visit,
+      let search = host.controllers[visit]?.navigationItem.searchController
     {
-      host.controllers[visit]?.navigationItem.searchController?.scopeBarActivation =
-        .onSearchActivation
+      let opened: UISearchController.ScopeBarActivation =
+        item.flags & (1 << 15) == 0 ? .onSearchActivation : .onTextEntry
+      search.scopeBarActivation =
+        search.isActive || opened == .onSearchActivation ? opened : .manual
     }
     objc_setAssociatedObject(
       bar, Self.key, (item.node, node.generation), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)

@@ -347,6 +347,21 @@ func checkSearchClear() {
   refresh()
   if #available(iOS 16.0, *) {
     precondition(controller.scopeBarActivation == .onSearchActivation, "late activation")
+    for (flags, activation) in [
+      (1 << 15, UISearchController.ScopeBarActivation.manual), (0, .onSearchActivation),
+    ] {
+      scene.scope = nil
+      refresh()
+      scene.scope = 2048 | 1024 | UInt32(flags)
+      refresh()
+      precondition(controller.scopeBarActivation == activation, "requested activation")
+      controller.delegate?.willPresentSearchController?(controller)
+      let opened: UISearchController.ScopeBarActivation =
+        flags == 0 ? .onSearchActivation : .onTextEntry
+      precondition(controller.scopeBarActivation == opened, "an open search ignored its text")
+      controller.delegate?.didDismissSearchController?(controller)
+      precondition(controller.scopeBarActivation == activation, "a closed search showed its scopes")
+    }
   }
   scene.first = "Local"
   delta(14)

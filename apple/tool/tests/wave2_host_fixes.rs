@@ -725,6 +725,11 @@ extension SessionView {{
             "search replaced autocorrection",
         ),
         (
+            "controller.scopeBarActivation = .manual\n      bar.showsScopeBar = false",
+            "",
+            "a closed search showed its scopes",
+        ),
+        (
             "preserveDisabledSearch(view, disabled)",
             "",
             "sidebar enabled a disabled search field",
