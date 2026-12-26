@@ -6,7 +6,6 @@ use std::process::Command;
 mod features;
 mod images;
 mod interactive;
-mod sources;
 
 fn prepare_stage(sdk: &Sdk, stage: &Path) {
     fs::create_dir_all(stage.join("unstripped")).unwrap();
