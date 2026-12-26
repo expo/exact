@@ -436,6 +436,65 @@ canceling this module’s active utterance clears the window’s speech
 queue. Calling `cancelSpeech()` while the module is idle leaves the
 queue alone.
 
+### Read an article sentence by sentence
+
+Pass the ID from `speak` to `speechSynthesisEnd`. It answers once that
+utterance has ended, also when the voice gave no ranges or the utterance
+was too short for the stream to show it. This article goes on only after
+a finished sentence. Pressing a button again starts it over.
+
+```contract
+use speak, speechSynthesisEnd, SpeechUtteranceInfo, SpeechSynthesisEnd from "local/speech-synthesis"
+
+component Article:
+  state sentences = ["明日は雨です。", "傘を持って行きましょう。"]
+  state line = 0
+  state pace = 1
+  mutation reading as shape SpeechUtteranceInfo then started
+  mutation ended as shape SpeechSynthesisEnd parallel then advance
+  action read(at: number, rate: number):
+    match sentences.at(at):
+      case some(sentence):
+        line = at
+        pace = rate
+        send reading = speak(text=sentence, lang="ja-JP", rate=rate)
+      case none:
+        line = 0
+  action started(info: SpeechUtteranceInfo):
+    send ended = speechSynthesisEnd(utterance=info.id)
+  action advance(end: SpeechSynthesisEnd):
+    if end.error == none:
+      read(line + 1, pace)
+  view:
+    column:
+      button "Listen" press=read(0, 1)
+      button "Listen slowly" press=read(0, 0.6)
+      text `Sentence ${line + 1}`
+```
+
+`error` is `none` for a finished utterance. Otherwise it is an error code
+of the [Web Speech API](https://webaudio.github.io/web-speech-api/#speechsynthesiserrorevent-attributes):
+
+| `error` | How the utterance ended |
+| --- | --- |
+| `"canceled"` | Stopped or replaced before the voice began |
+| `"interrupted"` | Stopped or replaced while it was spoken |
+| `"synthesis-failed"`, `"network"` or another code | The voice failed. iOS and macOS do not report this. |
+
+If a voice cannot start, `speak` itself fails and there is no ID. Ask for
+an utterance while it is one of the last 32. An older or unknown ID fails.
+
+`rate` changes the speed of one utterance, from 0.1 to 10. At 1, or
+without `rate`, the voice speaks at its normal speed. At 0.6 it speaks
+more slowly, and the ranges still count in the same text. The next call
+starts from the normal speed again. A voice can have limits of its own:
+on iOS and macOS the slowest is about half the normal speed and the
+fastest about four times.
+
+A module installed before `rate` and `speechSynthesisEnd` were added needs
+the new files. Take `local/speech-synthesis` out of `packages`, move
+`modules/speech-synthesis` away and install it again.
+
 ## Put readings above a sentence
 
 Run `exact module install reading-text` for a sentence with furigana or
