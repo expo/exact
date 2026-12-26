@@ -33,14 +33,14 @@ The remaining lines name files in your app, as in this output for an Exact 2 app
 ```text
 app.json#/rust: Use a value allowed by the manifest schema.
 app.contract: ready for `exact migrate --write`.
-drums.contract: no host runs `sequence`. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.
+drums.contract: no host runs `sequence`. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard. For sound from the microphone, run `exact module install microphone` on Android and web.
 pads.contract: unchanged
 pads.contract: `exact check` refuses its sounds on Linux, Windows. To ship there, move them to a component file that you import `by platform`, and add a file without sounds for each of these hosts.
 ```
 
 - **`app.json`.** Each line names a field by its JSON pointer and says what Exact 3 expects there.
 - **Contract files.** The scan includes nested `.contract` files and skips symbolic links, `.git`, `node_modules` and `target`. A line and column point to a manual edit. **Ready** means the syntax can be rewritten. **Unchanged** means the rewriter found no edits. Check each target even when the rewrite succeeds.
-- **No host runs.** Every host refuses `sequence`, `exactTransport()`, `exactMIDI()`, `requestMIDIAccess()` and `sendMIDI()`. Keep an app that needs them on Exact 2, or replace them. On standalone iOS, Android and web, the [sounds](../../@main/modules/AUTHORING.md#schedule-short-sounds) and [MIDI](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) modules play short takes and read the notes of a keyboard. There is no `@exact/media-capture` package, and Contract cannot import the live `pcmTap` stream from `@exact/media`.
+- **No host runs.** Every host refuses `sequence`, `exactTransport()`, `exactMIDI()`, `requestMIDIAccess()` and `sendMIDI()`. Keep an app that needs them on Exact 2, or replace them. On standalone iOS, Android and web, the [sounds](../../@main/modules/AUTHORING.md#schedule-short-sounds) and [MIDI](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) modules play short takes and read the notes of a keyboard. There is no `@exact/media-capture` package. On Android and the web, the [microphone](../../@main/modules/AUTHORING.md#hear-the-microphone) module gives live samples.
 - **Declares no `sound`.** The file calls `playSound` or `playSounds` and declares no WAV file, so nothing is heard. Declare each one at the top level: `sound "assets/kick.wav"`.
 - **Refuses its sounds.** Declared sounds and [`playSound`, `playSounds`, `setSounds` and `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources) run on the web, macOS, and standalone iOS and Android. The line names the hosts that refuse them. If you do not ship there, keep the file as it is.
   - To ship there too, import the component with `use Pads from "./pads.contract" by platform`. A build for Linux then reads `pads.linux.contract` when that file exists, and a build for Windows reads `pads.windows.contract`. Give those files the same component without sounds.

@@ -96,17 +96,17 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
                 let missing = music_without_host(&plan);
                 if !missing.is_empty() {
                     steps.push(format!(
-                        "{file}: no host runs {}. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.",
+                        "{file}: no host runs {}. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard. For sound from the microphone, run `exact module install microphone` on Android and web.",
                         missing.join(", ")
                     ));
                 }
                 sounds = sound_steps(&file, &plan);
             }
             Err(errors) => steps.extend(errors.into_iter().filter_map(|e| {
-                matches!(
+                (matches!(
                     e.id.as_str(),
                     "contract-use-standard-unavailable" | "contract-module-stream-unsupported"
-                )
+                ) || e.id == "contract-use-unknown" && e.message.starts_with("`@exact/"))
                 .then(|| format!("{file}: {}", e.message))
             })),
         }
