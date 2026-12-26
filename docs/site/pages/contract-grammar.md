@@ -456,7 +456,7 @@ component Recipients:
 
 #### Press a pill
 
-On iOS and macOS, `atompress` on the `text` or the `textarea` runs an action when a person presses one of its pills. It needs `atoms` on the same element. The press does not reach a `press` around the text.
+On the web, iOS and macOS, `atompress` on the `text` or the `textarea` runs an action when a person presses one of its pills. It needs `atoms` on the same element. The press does not reach a `press` around the text.
 
 ```contract
 atom who link="who:"
@@ -777,7 +777,7 @@ component App:
 | `transient` | Leaves the answer out of the cache for the next launch. |
 | `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either, a new `send` replaces the one in flight, and `saved = none` cancels it. A reply to a cancelled send is dropped. |
 | `refreshes a, b` | Asks these resources again after a reply or a failure. |
-| `then act` | Calls the action after a success. The action can take the answer, as in `action act(r: Saved)`. It gets the answer that ran it, also when `saved` has changed since. Several mutations with the same answer type can share one action. `parallel` excludes `then`. |
+| `then act` | Calls the action after a success. The action can take the answer, as in `action act(r: Saved)`. It gets the answer that ran it, also when `saved` has changed since. Several mutations with the same answer type can share one action. On a `parallel` mutation the action must take the answer, and `act(reply, id)` also receives the key of its send. |
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 | `on failed(e, id):` | Also receives the key of the send that failed, on a `parallel` mutation whose sends have `key=`. |
 
@@ -1493,8 +1493,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
-| `atompress` | Text with `atoms` | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), [iOS and macOS](#press-a-pill) |
-| `atompress` | A field with `atoms` | | `AtomEvent` | [iOS and macOS](#press-a-pill) |
+| `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS |
 
 `select` on a text field always passes its record, so its action must take it.
 
@@ -1640,9 +1639,9 @@ A folder, a symbolic link or an unreadable file prevents the entire drop. While 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `copy`, `cut` | The focused element | | `ClipboardEvent` | None yet |
-| `paste` | A `textarea` or text `input` | | `ClipboardEvent` | Web, macOS. On the web, an action that reads `files` needs [a module that picks files](../../@main/web/DATA.md). |
+| `paste` | A `textarea` or text `input` | | `ClipboardEvent` | Web, iOS, macOS. On the web, an action that reads `files` needs [a module that picks files](../../@main/web/DATA.md). |
 
-`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. A picture arrives as `image.png`. On macOS each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. The system clears these copies, so move the ones the app keeps. On the web each entry is the `path` that the app’s `pickFiles` returns. To keep pasted text out of the field on the web, call `preventDefault()` in the action. A `password`, `search` or `multiple` input refuses `paste`.
+`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. A picture arrives as `image.png`, but on iOS it keeps its format, such as `image.jpeg`, and its name if it has one. On iOS and macOS each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. A local module needs `fs.read app:/tmp` to read it. The session or the system removes these copies, so move the ones the app keeps. An iOS or macOS app with an `origin` collection cannot use `paste`. On the web each entry is the `path` that the app’s `pickFiles` returns. To keep pasted text out of the field on the web, call `preventDefault()` in the action. A `password`, `search` or `multiple` input refuses `paste`, and so does the text field of an alert on iOS.
 
 To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 

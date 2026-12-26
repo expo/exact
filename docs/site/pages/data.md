@@ -9,6 +9,8 @@ An app can keep two kinds of data on the device: a small value, such as a settin
 
 "Refused" means that `exact check <host>` stops at the declaration.
 
+This page covers the data. For a web app that also opens without a connection, add `"host": {"web": {"offline": true}}` to `app.json` and see [what it stores and needs](../../@main/web/REFERENCE.md#open-without-a-connection).
+
 Data from elsewhere has its own guides:
 
 - A server's answers: [Data on the web](../../@main/web/DATA.md) declares a `source` and reads it with a `resource`.

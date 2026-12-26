@@ -31,17 +31,39 @@ fn only_the_answer_can_follow_then() {
             ("analyze-handler-arity", says)
         );
     }
-    let error = contract::compile(&app("note(r: Ack)", "parallel then note")).unwrap_err();
-    assert_eq!(error.id, "type-parallel-then");
 }
 
 #[test]
-fn a_reply_handler_adds_one_row_and_other_plans_keep_their_bytes() {
+fn mutations_share_a_handler_whose_parameter_has_no_type() {
+    let source = r#"enum Kind = "saved" | "kept"
+component App:
+  state log = ""
+  mutation saved as shape Kind then landed
+  mutation again as shape Kind queue then landed
+  mutation other as shape Kind parallel then landed
+  action save:
+    send saved = store()
+    send again = store()
+    send other = store()
+  action landed(reply):
+    log = reply == "saved" ? "yes" : ""
+  view:
+    button log press=save
+"#;
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
+    assert!((0..3).all(|i| plan.receives_replies(i)));
+    assert_eq!(Plan::decode(&plan.encode()).unwrap(), plan);
+    let error = contract::compile(&source.replace("again as shape Kind", "again as shape number"));
+    assert_eq!(error.unwrap_err().id, "analyze-handler-arity");
+}
+
+#[test]
+fn a_reply_handler_adds_two_rows_and_other_plans_keep_their_bytes() {
     let plain = contract::compile(&app("note", "then note")).unwrap();
     assert!(plain.mutation_failures.is_empty());
     let plan = contract::compile(&app("note(r: Ack)", "then note")).unwrap();
-    assert!(plan.takes_reply(0) && plan.failure_action(0).is_none());
-    assert_eq!(plan.mutation_failures.len(), 1);
+    assert!(plan.receives_replies(0) && plan.failure_action(0).is_none());
+    assert_eq!(plan.mutation_failures.len(), 2);
     let both = "then note\n    on failed(e):\n      problem = e.code";
     let both = contract::compile(&app("note(r: Ack)", both)).unwrap();
     assert_eq!(both.mutation_failures.len(), 2);

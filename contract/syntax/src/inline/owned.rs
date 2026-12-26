@@ -674,7 +674,7 @@ fn callback(
     let name = wrapper();
     let mut args = held.clone();
     let mut params = params.to_vec();
-    for (p, name) in params.iter_mut().zip(["@error", "@key"]) {
+    for (p, name) in params.iter_mut().zip(["@outcome", "@key"]) {
         p.name = name.into();
         args.push(Expr::Ident(p.name.clone(), at));
     }

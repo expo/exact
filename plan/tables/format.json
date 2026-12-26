@@ -1256,7 +1256,7 @@
     },
     {
       "name": "mutation_failures", "format_extension": true, "failure_extension": true,
-      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure and optionally the local send key, then the mutation's own `then` action where that takes its answer.",
+      "_comment": "LLP 1172.013 E11. In mutation order, one action taking Failure and optionally the local send key. A mutation whose `then` action takes the reply has two rows, and each parallel one with `then` does. The second names that action, which takes the reply and, under parallel, optionally the key. The first names the failure action, or the same action when there is none.",
       "fields": [
         {"name": "mutation", "codec": "idx:mutations"},
         {"name": "action", "codec": "idx:actions"}

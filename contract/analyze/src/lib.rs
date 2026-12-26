@@ -301,9 +301,11 @@ fn check_mutation_continuations(c: &Component, ct: &ComponentTypes) -> Vec<Analy
                 });
                 continue;
             };
+            // The type check has compared a `parallel` one with the reply and the key it receives.
             let answer = &ct.mutations[mi];
             let takes = ct.actions[ai].as_slice();
-            if !failed && !takes.is_empty() && takes != [answer.clone()] {
+            let checked = failed || m.mode == MutationMode::Parallel;
+            if !checked && !takes.is_empty() && takes != [answer.clone()] {
                 let shown = contract_syntax::inline::calls::shown(name);
                 errors.push(AnalyzeError {
                     id: "analyze-handler-arity",
