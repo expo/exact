@@ -20,6 +20,7 @@
 #![deny(missing_docs)]
 
 mod a11y_merge;
+mod access_actions;
 mod action_bodies;
 mod alert_parts;
 pub mod anatomy;
@@ -694,8 +695,10 @@ fn lower_body<'a>(
         l.resources.push(id);
     }
     let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
+    let access_actions = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
+        sites.access_actions = access_actions;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.
@@ -875,13 +878,13 @@ fn lower_body<'a>(
             let ty = l.ty_id(key)?;
             l.b.send_key(l.mutations[i], ty);
         }
-        if let Some((name, _)) = &m.then {
-            let action = l.actions[l.action_names[name.as_str()]];
-            l.b.set_mutation_then(l.mutations[i], action);
-        }
         if let Some((name, _)) = &m.failed {
             let action = l.actions[l.action_names[name.as_str()]];
             l.b.set_mutation_failure(l.mutations[i], action);
+        }
+        if let Some((name, _)) = &m.then {
+            let action = l.actions[l.action_names[name.as_str()]];
+            l.b.set_mutation_then(l.mutations[i], action);
         }
     }
     // Each module event the root hears, and the action it runs (LLP 1133.004 D6).

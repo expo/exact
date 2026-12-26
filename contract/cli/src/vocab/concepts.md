@@ -513,11 +513,10 @@ names: day, today, clock, time, Date, exactTime
 
 With `resource time = exactTime()`, read `time.epochAtZero + performanceNow()` when
 writing an entry. A display clock can be a minute behind at midnight. `time.utcOffset`
-is the offset now. For a stored or imported time, `utcOffsetAt(at, time.timeZone)` gives
-the reader’s offset at that instant in minutes east of UTC, so a time in July reads the
-same in December. It returns `none` for an unknown zone or invalid instant. Use the
-result in `formatTime(at, offset, "short")`, and in `formatDate(at, offset, "iso")` for
-a day key such as `"2026-03-14"`.
+is the offset now. For a stored or imported time, pass `time.timeZone` in its place, so a
+time in July reads the same in December: `formatTime(at, time.timeZone, "short")`,
+`formatDay(at, shown, time.timeZone, "day")`, and `formatDate(at, time.timeZone, "iso")` for
+a day key such as `"2026-03-14"`. An unknown zone or invalid instant prints `""`.
 
 ```contract
 component App
@@ -548,6 +547,8 @@ component App
   follows daylight saving and zone changes.
 - In tests, pin `epoch "2026-03-15T06:30:00Z"` and `time-zone "America/Los_Angeles"`.
   Advance an hour with `clock +3600000`.
+- Without a `strings/<locale>.json` table, dates, times and numbers are as in American English
+  on every device. `{}` in `strings/en.json` and `strings/en-GB.json` gives British devices theirs.
 
 More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 
@@ -577,6 +578,94 @@ component App
   keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
 
 More: docs/recipes/persisted-setting.md
+
+## form: keep what a person typed, and only for that person
+names: forms, draft, drafts, unsaved, wizard
+
+A form is a route, and its component holds the text. On the web a reload, Back and Forward
+bring the text back. Another item or the next person starts empty, because each visit has its
+own state. State in the root does the opposite: a reload loses it and a sign-out leaves it.
+
+```contract
+routes nav
+  notes "/" Notes
+    note "/new" NewNote
+
+component App
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      outlet
+
+component Notes
+  view
+    link "New note" href=path("note") testId="new"
+
+component NewNote
+  state body = ""
+  view
+    column gap=8 padding=16
+      h1 "New note"
+      textarea bind=body aria-label="Note" testId="body"
+```
+
+- Give each step of a form its own route, so the browser's Back shows the step before.
+- In an app with a sign-in, guard the form's route and `reset` on sign-out (`contract vocab guard`).
+- To keep a form after the app closes, `persist` one record in the root that holds the owner:
+  `derive draft = kept.by == me ? kept : Draft(by=me, body="")`. Clear it on sign-out too.
+- On the web, a password field anywhere in the app turns the kept text off for every screen
+  (`web.kept-values-disabled`). Use the record there.
+
+More: docs/site/pages/forms.md
+
+## guard: a screen only for signed-in people
+names: sign-in, signin, login, log-in, sign-out, signout, logout, auth, protected route, route guard
+
+The sign-in is a route. `when … else redirect …` under another route opens it instead
+while nobody is signed in. The guarded screen draws nothing and makes no request.
+
+```contract
+routes nav
+  home "/" Home
+    when signedIn else redirect login
+  login "/login" Login
+
+component App
+  state me = "" persist
+  derive signedIn = me != ""
+  provide
+    signIn
+    signOut
+  action signIn(name: string)
+    me = name
+    nav = reset(nav, path("home"))
+  action signOut
+    me = ""
+    nav = reset(nav, path("login"))
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      outlet
+
+component Login
+  inject
+    signIn: action(string)
+  view
+    button press=signIn("Kit") testId="sign-in"
+      text "Sign in as Kit"
+
+component Home
+  inject
+    signOut: action()
+  view
+    button press=signOut testId="sign-out"
+      text "Sign out"
+```
+
+- A guard also covers the routes indented under its route.
+- `reset` ends every visit, so the browser's Back opens none of the last person's screens.
+
+More: docs/site/pages/sign-in.md
 
 ## swipe: a list row's swipe actions
 names: delete, swipe-actions, swipeActions, swipe-to-delete, swipeleft, swipeContent, swipeLeading, swipeTrailing, swipe actions
@@ -675,7 +764,7 @@ names: send, mutate, post, put, patch, request
 A reply calls the action in `then`. A failed request calls `on failed(e):` instead. Both
 rerun the reads in `refreshes`. `added` keeps its last reply (`none` at first) until the
 next one, so test `pending(added)` before you read it. A new send replaces the pending
-request. Use `queue` for one at a time or `parallel` for replies in arrival order (no `then`).
+request. Use `queue` for one at a time or `parallel` for replies in arrival order (`then act` takes each: `act(reply)`).
 
 ```contract
 type Reply = {
@@ -1171,6 +1260,8 @@ component App
   Windows a title row. The web draws the group as written, so to show the title there too,
   write it inside as `text "Your presets" id="mine"` and name it with `aria-labelledby="mine"`
   in place of `aria-label`: the native menus take that text as the title, not as a row.
+- A button that acts on a tap and shows a menu on a hold keeps its `press` and names the menu
+  in `contextPopover`, without `contextmenu`. iOS takes it in a `header` and in the page.
 - iOS puts the first row nearest the finger, so a menu opening upward from near the bottom
   of the screen shows its rows last first. `menuOrder="fixed"` on the trigger keeps them as
   written; `"priority"` always puts the first row nearest the finger.
@@ -1801,9 +1892,11 @@ build for iOS reads `sections.ios.contract` when it exists beside the named file
 `sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
 `linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
 `use` lines load, so another target needs no stub for a `local/` package it does not use. The
-named file must exist. Its components are the interface: the chosen file declares each one the
-line names with the same props, callbacks and slot, and may add a prop that has a default. Put
-shared types and functions in a file both `use`.
+named file must exist. Both files declare each name of the line. A component keeps its props,
+callbacks and slot, and may add a prop that has a default. A style keeps its parameters, a `fn`
+its parameters and result, a type its fields and an enum its values; a style's rows, a `fn`'s
+body and the content of `data` can differ. Put the types and functions that both files need in a
+third file that both `use`.
 
 More: docs/contract-grammar.md (`use`, its paths and packages)
 
@@ -1950,8 +2043,8 @@ scroller's end clear of the home indicator, as a hand-built screen is. `env()` i
 any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). On a native host
 under the default `viewport-fit="auto"` it is 0, so `env()` padding inside a route adds
 nothing; under the root's `viewport-fit="cover"` it is the device's insets, and a route's
-content goes under the bar unless its column pads `env(safe-area-inset-top)`. On the web it is
-the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
+content goes under the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
+`env()` leaves out the navigation bar. On the web it is the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
 
 `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) is the safe area where
 the box is (LLP 1123 D9): inside a route, a tab or a sheet its own, the status bar, the bars
@@ -2211,3 +2304,24 @@ component App:
 - `aria-posinset`, `aria-rowindex` and `aria-colindex` start at 1. `aria-setsize`, `aria-rowcount` and `aria-colcount` start at 0 or take `-1` for an unknown total. All six take whole numbers up to 2147483647.
 - `aria-roledescription` takes a nonempty string on an element with a role, such as `role="region" aria-roledescription="carousel"`.
 - `none` omits the attribute. The web keeps `false`. Your app supplies the keys and actions. These attributes are silent on iOS, macOS and Android where the role is supported. Linux and Windows refuse them.
+
+## aria-actions: offer a button's press on another element
+names: accessibilityActions, accessibilityCustomActions
+
+Let a screen reader's user act on an item without first finding its button.
+
+```contract
+component App:
+  state playing = false
+  action play:
+    playing = !playing
+  view:
+    column:
+      text "Example sentence" aria-actions="listen"
+      button "Listen" id="listen" press=play
+      text (playing ? "Playing" : "Paused")
+```
+
+- The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
+- Use it on a `text`, a `button`, a `link` or an element with a widget role.
+- VoiceOver on iOS and macOS offers the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Android, Linux and Windows refuse it.

@@ -52,7 +52,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 - **Actions only.** In a view, a `derive` or a `fn`, the compiler reports `type-geometry-outside-action`. To keep a measurement, store it in state.
 - **A read sees the layout from before the action.** If an action makes a box taller and then calls `frame`, it gets the old height. Read first, then write.
-- **A missing `id` does not fail.** All four numbers are 0 and `unavailable` is `true`. The compiler warns `lower-geometry-id` when nothing has a literal `id`, but not in an app that computes any of its `id`s.
+- **A missing `id` does not fail.** All four numbers are 0 and `unavailable` is `true`. The compiler warns `lower-geometry-id` when no element can have the `id`. It cannot tell when an element's whole `id` is computed.
 
 ## Natural height
 
@@ -142,7 +142,7 @@ component App:
 
 ## Find elements by a word
 
-On the web, `querySelectorAll` lists the elements that carry a `data-*` word. Declare the word in `app.json` with `"data": ["paint"]`, and select it with `[data-paint~="accent"]`, the only form of selector it takes:
+On the web, `querySelectorAll` lists the elements that carry a `data-*` word. Select the word with `[data-paint~="accent"]`, the only form of selector it takes:
 
 ```contract
 component App:
@@ -157,13 +157,22 @@ component App:
       text found.toString() testId="found"
 ```
 
+Declare the word in `app.json`:
+
+```json app.json
+{
+  "app": { "id": "com.example.accents", "name": "Accents" },
+  "data": ["paint"]
+}
+```
+
 It returns the `id`s of the elements on screen, in page order, and skips an element that has no `id`.
 
 ## Test it
 
 Save this test in `app.test.contract` beside the scrolling example. Run `exact test` to lay out the rows and check when the action scrolls.
 
-```contract
+```contract-test
 test "a row below the fold scrolls into view, and a visible one stays put":
   tap "show-9"
   clock settle

@@ -42,6 +42,8 @@ mod expect_no_failures_tests;
 mod focus_tests;
 #[path = "test_driver_tests/host_styles_tests.rs"]
 mod host_styles_tests;
+#[path = "test_driver_tests/hostless_tests.rs"]
+mod hostless_tests;
 #[path = "test_driver_tests/inert_dialog_tests.rs"]
 mod inert_dialog_tests;
 #[path = "test_driver_tests/live_read_tests.rs"]
@@ -60,10 +62,14 @@ mod script_secrets_tests;
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
 mod state_literal_tests;
+#[path = "test_driver_tests/step_limit_tests.rs"]
+mod step_limit_tests;
 #[path = "test_driver_tests/stream_tests.rs"]
 mod stream_tests;
 #[path = "test_driver_tests/tap_name_tests.rs"]
 mod tap_name_tests;
+#[path = "test_driver_tests/unusable_reply_tests.rs"]
+mod unusable_reply_tests;
 
 #[path = "test_driver_tests/back_guard_tests.rs"]
 mod back_guard_tests;
@@ -75,6 +81,8 @@ mod scrollend_tests;
 
 #[path = "test_driver_tests/authored_scroll_tests.rs"]
 mod authored_scroll_tests;
+#[path = "test_driver_tests/long_reply_tests.rs"]
+mod long_reply_tests;
 #[path = "test_driver_tests/refusal_tests.rs"]
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]

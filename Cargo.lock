@@ -1588,6 +1588,7 @@ dependencies = [
  "exact-module-schema",
  "exact-native-cache",
  "exact-origin-state",
+ "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-local-auth",
@@ -1821,6 +1822,7 @@ name = "exact-apple-stamp"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "crc32fast",
  "exact-core-link",
  "exact-core-plan",
  "exact-module-schema",
@@ -1836,6 +1838,7 @@ dependencies = [
  "icu_casemap",
  "icu_normalizer",
  "libc",
+ "miniz_oxide 0.9.1",
  "resvg",
  "rustix",
  "serde",
@@ -1885,6 +1888,7 @@ dependencies = [
  "exact-partition-writer",
  "exact-pkg-background",
  "exact-pkg-clipboard",
+ "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-local-auth",
@@ -3113,6 +3117,7 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-engine-origin",
+ "exact-fs",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
@@ -3186,6 +3191,7 @@ dependencies = [
  "exact-delivery",
  "exact-js-ibex",
  "exact-kernel-style",
+ "exact-linux-api",
  "exact-module-schema",
  "exact-motion",
  "exact-origin-state",
@@ -3355,6 +3361,7 @@ dependencies = [
  "exact-pkg-auth-session",
  "exact-pkg-background",
  "exact-pkg-clipboard",
+ "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
  "exact-pkg-keyboard",
@@ -3549,6 +3556,14 @@ dependencies = [
  "jni",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "exact-pkg-contacts"
+version = "0.1.0"
+dependencies = [
+ "exact-module-door",
+ "exact-module-schema",
 ]
 
 [[package]]
@@ -4352,6 +4367,7 @@ dependencies = [
  "exact-markdown",
  "exact-plan",
  "exact-scene",
+ "exact-stdlib",
  "exact-terminal",
  "exact-text",
  "ibex-ts",
@@ -4624,6 +4640,8 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-plan",
+ "exact-grants",
+ "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-linux",
  "exact-linux-api",

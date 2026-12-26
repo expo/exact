@@ -164,6 +164,7 @@ macro_rules! selection_flags {
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
                 add("data_actor", !data_actor.is_empty());
+                add("video_ticks", self.archive_plan.playback.video_ticks);
                 add("image_load", self.image_events.load);
                 add("image_error", self.image_events.error);
                 add("captured_clock", self.captured.is_some_and(|c| c.clock));
@@ -205,10 +206,10 @@ selection_flags! {
             && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
         composition: true [shown] from handles(plan, &[Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
-        mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
-        mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
+        paste: true [shown] derived(base.field && handles(plan, &[Paste])),
+        paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
-        field_length: true,
+        field_length: true from selection::field_length(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
         popover_anchor: true from selection::mac_popover_anchor(plan),
@@ -227,6 +228,7 @@ selection_flags! {
         host_requires_std: true,
         paint_order: true,
         positions: false,
+        later_rows: false,
         ibex_carrier: false from (!config.store || !config.store_sources.is_empty())
             && exact_core_plan::has_app_sources(plan),
         app_http: false,
@@ -265,6 +267,7 @@ selection_flags! {
         bound_path: true derived(base.vectors && (0..plan.nodes.len() as u32)
             .any(|i| exact_vector::lower::has_bound_path(plan, i))),
         sizing_titles: true from exact_core_plan::sizing_titles(plan),
+        button_subtitles: false,
         date_picker: true derived(base.day_picker || base.time_picker || base.date_time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
@@ -273,6 +276,7 @@ selection_flags! {
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
         section_reorder: false,
+        section_rows: false,
         localized: false from selection::reads_region(plan),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
@@ -326,6 +330,7 @@ selection_flags! {
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
         system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
         default_focus: true from exact_core_plan::default_focus(plan),
+        access_actions: true from exact_core_plan::access_actions(plan),
         stepper: true from exact_core_plan::needs_stepper(plan),
         live_regions: true from selection::native_property(plan, &[PropId::AccessibilityLive])
             || selection::has_role(plan, &["alert", "status"]),
@@ -475,6 +480,7 @@ selection_flags! {
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),
+        double_clicks: true [shown] from handles(plan, &[Dblclick]),
         context_events: true => "macContextEvents" from plan.takes_event_record(Contextmenu, 0),
         text_menus: true derived(plan.nodes.iter()
             .any(|node| exact_core_plan::text_context_menu(plan, &node)
@@ -492,6 +498,7 @@ selection_flags! {
         video_picture: false [shown] from exact_core_link::plan_uses_video(plan)
             && (exact_core_plan::native_tables::drives_picture(plan)
                 || exact_core_plan::native_tables::picture_button(plan, true)),
+        video_reports: false [shown] from exact_apple_stamp::classify::unlinked_video_events(plan).is_some(),
         webview: false [hint, standard_library] from crate::reader::selected(plan),
         prewarm_reader: false derived(base.webview && config.prewarm_reader),
         native_views: false [shown] from local_views || exact_core_link::plan_uses_native_views(plan),
@@ -499,7 +506,7 @@ selection_flags! {
         origin: false => "macosUsesOrigin",
         workspace: true from config.workspace.is_some(),
         document: false from config.document.is_some(),
-        workspace_activation: false [shown],
+        workspace_activation: false,
         styled_measure: true,
         tier2: false from selection::needs_tier2_text(plan),
     }
@@ -540,13 +547,20 @@ impl SelectedPlan {
         self.nav_chrome || self.material || self.router || self.multi_window || self.workspace
     }
 
+    pub(crate) fn toolbar_menus(&self) -> bool {
+        self.context_menus && self.native_hints && self.has_window_registry()
+    }
+
     pub(crate) fn has_menu_host(&self) -> bool {
         self.dialogs || self.menus || self.shortcuts || self.context_menus
     }
 
-    /// Whether drops or file inputs give the app copies of files.
+    /// Whether drops or file inputs give the app copies of files, or a module can read what a
+    /// paste gives it.
     pub(crate) fn imports_files(&self) -> bool {
-        self.file_drops || self.archive_plan.file_picker
+        self.file_drops
+            || self.archive_plan.file_picker
+            || (self.picked_files && self.archive_plan.paste)
     }
 
     pub(crate) fn collects_menu_rows(&self) -> bool {
@@ -597,6 +611,15 @@ pub(crate) fn uses_page_zoom(plan: &Plan) -> bool {
 
 fn handles(plan: &Plan, events: &[EventKind]) -> bool {
     plan.handlers.iter().any(|h| events.contains(&h.event))
+}
+
+/// Whether an element without a press listens for a double-click. It then takes the pointer
+/// itself.
+fn double_clicks_unpressed(plan: &Plan) -> bool {
+    exact_core_plan::native_tables::listeners(plan, EventKind::Dblclick).any(|(_, node)| {
+        node.node_type != NodeType::Pressable as u8
+            && !exact_core_plan::handles(plan, &node, EventKind::Press)
+    })
 }
 
 fn has_style(plan: &Plan, id: StyleId) -> bool {
@@ -656,6 +679,7 @@ pub(crate) fn select_with_modules(
         || s.wheel
         || s.history_swipe
         || handles(plan, &[Pan, Pointerdown, Pointermove, Pointerup])
+        || s.double_clicks && double_clicks_unpressed(plan)
         || has_style(plan, StyleId::Cursor);
     s.image_events = exact_apple_tool::build::ImageEvents::select(plan, images, false);
     let command = |wanted: &str| exact_core_plan::any_command(plan, |name, _| name == wanted);
@@ -677,7 +701,7 @@ pub(crate) fn select_with_modules(
     let selection_input = s.textarea_input || s.field_selection || s.document_selection;
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();
-    s.workspace_activation = s.archive_plan.mac_table && handles(plan, &[Dblclick]);
+    s.workspace_activation = s.archive_plan.mac_table && s.double_clicks;
     let needs = s.requirements();
     let shown = selection_input || needs.shown || needs.input;
     s.native_events = shown;
@@ -742,6 +766,8 @@ pub(crate) fn select_with_modules(
         playback: exact_apple_tool::admit::Playback {
             video_seek: s.video_seeks,
             picture: s.video_picture,
+            video_reports: s.video_reports,
+            video_ticks: s.video_reports && handles(plan, &[EventKind::Timeupdate]),
             ..Default::default()
         },
         ..s.archive_plan

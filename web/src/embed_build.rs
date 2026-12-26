@@ -300,6 +300,16 @@ pub(crate) fn bundle_module(
         raw_body.to_mut().push_str(include_str!("retry-masks.js"));
     }
     let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
+    // A mount that refuses its first address still holds listeners, and the hash of the window.
+    let address = match embed.history {
+        HistoryMode::Document => "location.pathname+location.search",
+        _ => "routeEmbedAddress()",
+    };
+    const REFUSED: &str = "r.textContent=JSON.stringify(refusal);return";
+    sanitized_body = sanitized_body.replace(
+        &format!("{REFUSED};"),
+        &format!("{REFUSED} {{destroy,navigate(){{}},url:{address}}};"),
+    );
     let (cancel, retire) = if plan.reads_split() {
         // A refused initial URL returns before the platform subscription exists.
         sanitized_body
@@ -358,7 +368,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         ""
     };
     let navigate_body = if plan.router.is_some() {
-        "if(typeof turn==='function'&&typeof routeMove==='function'){turn(()=>{nav=routeMove('open',nav,String(url||'/'));});}else if(typeof routeURL==='function'&&typeof patch==='function'){const d=routeURL(String(url||'/'),true);nav=[0,d.row.name,d.url,'',[],d.fragment||''];patch(r,view());}"
+        "if(routeEmbedAc.signal.aborted)return;if(typeof turn==='function'&&typeof routeMove==='function'){turn(()=>{nav=routeMove('open',nav,String(url||'/'));});}else if(typeof routeShow==='function'){routeShow(String(url||'/'),true);patch(r,view());}"
     } else {
         "void url;"
     };
@@ -383,7 +393,7 @@ const __SHADOW_CSS={shadow_css_json};\n\
 const __LIGHT_CSS={light_css_json};\n\
 const __INITIAL_HTML={initial_html_json};\n\
 const __APP_HASH={app_hash_json};\n\
-const __IDREF_ATTRS=new Set(['aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for'{form_ref}]);\n\
+const __IDREF_ATTRS=new Set(['aria-actions','aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for'{form_ref}]);\n\
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
   {cancel}const routeEmbedInitUrl=String(initialUrl||'/');\n\

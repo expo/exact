@@ -37,10 +37,10 @@ pub mod origin;
 pub use artwork::illustration;
 use exact_plan::{BindingKind, EventKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
-pub use heif::{heif, heif_size, scaled, PACKAGED_EDGE};
+pub use heif::{heif, heif_fits, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
-    open_window, origin as http_origin, own_dimensions, own_raster, png, png_pixels, raster,
-    sources as image_sources, Images, Raster,
+    large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still, png,
+    png_pixels, raster, sources as image_sources, still, Images, Raster, Still, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 use remote::{network, window_sources};
@@ -129,6 +129,9 @@ pub enum Provider {
     AccountCommands,
     #[cfg(feature = "script")]
     Script,
+    /// As `Script`, for an app.ts that sends requests.
+    #[cfg(feature = "script")]
+    ScriptHttp,
     #[cfg(feature = "script")]
     Documents,
     Regions,
@@ -713,6 +716,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if hint && !placed {
             return Err("Give a Linux hint a literal position-area".into());
         }
+        let named = prop_value(PropId::PositionAnchor).is_some();
+        if hint && named {
+            return Err("A Linux hint opens at its element. Remove position-anchor".into());
+        }
         if hint {
             // The popover around a hint draws the platform's surface.
             let surface = |k: &exact_plan::BindingsId| {
@@ -721,7 +728,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             };
             checked_bindings.extend(n.bindings.iter().filter(surface).map(|k| k.0));
         }
-        if root || target || action || popup || (area.is_some() && !hint) {
+        if root || target || action || popup || named || (area.is_some() && !hint) {
             if collection {
                 return Err("Use buttons without popover menus in a Linux collection.".into());
             }
@@ -1097,6 +1104,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Value
                         | AccessibilityRole
                         | Popover
+                        | AnchorName
+                        | PositionAnchor
                         | Popovertarget
                         | Popovertargetaction
                         | ContextPopover
@@ -1149,6 +1158,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Spellcheck
                         | Autocapitalize
                         | Autocomplete
+                        | Maxlength
                         | InputMode
                         | EnterKeyHint
                         | GroupedAction

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "../../packages/in-app-browser/src/identity.rs"]
 pub mod browser;
+#[path = "../../packages/contacts/src/identity.rs"]
+pub mod contacts;
 #[path = "../../packages/device/src/identity.rs"]
 pub mod device;
 #[path = "../../packages/local-auth/src/identity.rs"]
@@ -24,6 +26,8 @@ pub use apple::{
     apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
     requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
 };
+mod info_keys;
+pub use info_keys::info_keys;
 pub mod install;
 pub mod linked;
 mod linux;
@@ -157,7 +161,7 @@ pub fn provider_ids(plan: &exact_plan::Plan) -> impl Iterator<Item = &str> {
 }
 
 pub const PUSH_REQUIREMENT: &str = "requires notifications.push";
-pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS, call `subscribePush()` from `@exact/notifications` for one registration result.";
+pub const PUSH_REFUSAL: &str = "Push registration events for app-owned modules are deferred to 1.0. Remove `requires notifications.push` from the module. On iOS and Android, call `subscribePush()` from `@exact/notifications` for one registration result.";
 
 pub fn refuses_local_push(target: &str) -> bool {
     matches!(target, "ios" | "macos" | "android")
@@ -490,6 +494,10 @@ fn add_sources(
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
+                    let places = schema.operations.iter().any(|op| op.name == "setBounds");
+                    if slug == "desktop-window" && places && target == Target::Linux {
+                        return "Wayland does not let an app place its window.".into();
+                    }
                     let file = match target {
                         Target::Tvos | Target::Web => String::new(),
                         Target::Linux | Target::Windows => {
@@ -881,7 +889,7 @@ pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
 
 pub const SCHEDULE: &str = "scheduleLocal";
 const CANCEL: &str = "cancelLocal";
-const SUBSCRIBE: &str = "subscribePush";
+pub const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
 
 /// A scoped name after `local/` is reserved for a linked provider.
@@ -895,6 +903,7 @@ pub fn provider_interface(id: &str) -> &str {
             | MAPS
             | webview::PACKAGE_ID
             | browser::PACKAGE_ID
+            | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
@@ -918,6 +927,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         let name = plan.str(m.declared);
         match provider_interface(id) {
             browser::PACKAGE_ID
+            | contacts::PACKAGE_ID
             | device::PACKAGE_ID
             | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
@@ -963,7 +973,8 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             | (passkeys::PACKAGE_ID, _, _) => {
                 matches!(target, "ios" | "macos" | "android")
             }
-            (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
+            (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
+            | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
                 matches!(target, "ios" | "android")
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
@@ -972,7 +983,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
                 matches!(target, "ios" | "macos" | "android" | "linux")
             }
             (NOTIFICATIONS, "dismiss", CANCEL) => matches!(target, "android" | "linux"),
-            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
+            (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
             _ => false,
         };
         if linked {
@@ -992,6 +1003,20 @@ pub fn browser_provider(
         schema,
         &[(browser::CORE, &[browser::OPEN])],
         include_bytes!("../../registry/declarations/in-app-browser.json"),
+    )
+}
+
+pub fn contacts_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(contacts::CORE, &[contacts::SELECT])],
+        include_bytes!("../../registry/declarations/contacts.json"),
     )
 }
 
@@ -1060,7 +1085,11 @@ pub fn reminder_provider(
         plan,
         id,
         schema,
-        &[("local", &[SCHEDULE]), ("dismiss", &[CANCEL])],
+        &[
+            ("local", &[SCHEDULE]),
+            ("dismiss", &[CANCEL]),
+            ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
+        ],
         include_bytes!("../../registry/declarations/notifications.json"),
     )
 }

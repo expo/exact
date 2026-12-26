@@ -151,6 +151,23 @@ pub(super) fn plan_refusals(
                 "Use press with MouseEvent.detail to detect a double click on macOS.",
             );
         }
+        // Other elements are native views, which keep the mouse to themselves.
+        let hears = [
+            NodeType::View,
+            NodeType::Pressable,
+            NodeType::Text,
+            NodeType::Image,
+            NodeType::Svg,
+        ];
+        if exact_core_plan::handles(plan, &node, exact_plan::EventKind::Dblclick)
+            && !hears.iter().any(|kind| *kind as u8 == node.node_type)
+        {
+            refuse(
+                "host.macos.dblclick-target".into(),
+                "AppKit does not send dblclick to this element.".into(),
+                "Put dblclick on a button, a box, a text, an image or an SVG.",
+            );
+        }
         if node.handlers.iter().any(|id| {
             let h = plan.handler(id);
             h.event == exact_plan::EventKind::Panrelease
@@ -265,6 +282,12 @@ pub(super) fn plan_refusals(
             is_origin.then_some("fastSeek requires a standalone Mac app. Bind currentTime instead.")
         };
         out.extend(refusal.map(|message| keyed("command.fastSeek", message)));
+    }
+    if is_origin && exact_apple_stamp::classify::unlinked_video_events(plan).is_some() {
+        out.push(keyed(
+            "handlers.player-unlinked",
+            "Build a standalone Mac app to receive playback events from a video.",
+        ));
     }
     let shared = is_origin && exact_core_plan::native_tables::drives_picture(plan);
     let picture = exact_apple_tool::admit::picture_refusal(plan).or(shared.then_some((

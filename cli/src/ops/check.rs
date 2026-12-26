@@ -657,6 +657,14 @@ fn check_report(
             Ok(missing) => tools = missing,
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
+        let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
+        for key in ["shortcuts", "file_handlers"] {
+            if host != "web" && settings.is_some_and(|m| m[key].get(0).is_some()) {
+                let message =
+                    format!("`{key}` in app.json has no effect on {host}. Only a web app uses it.");
+                findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
+            }
+        }
         let watch = map
             .admitted_manifest()
             .filter(|_| host == "ios" && request.flags.get("release") != Some(&true))
@@ -869,9 +877,6 @@ fn check_report(
                     Default::default(),
                 );
             }
-            if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
-                refuse(message, Some("exact:http".into()), None, Default::default());
-            }
             if request.args.get("host-pack").is_some_and(Option::is_some) {
                 let mut unsupported = |feature: &str| {
                     refuse(
@@ -978,6 +983,20 @@ fn check_report(
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");
         if warn && !findings.iter().any(is_error) {
+            let own = |id: &&str| id.starts_with("local/");
+            let modules = host == "ios" && plan.package_extensions().values().any(own);
+            let refusal = modules.then(|| super::dev::module_refusal(app_dir, false));
+            if let Some((message, setting)) = refusal.flatten() {
+                let entry = app_dir.join("app.contract").display().to_string();
+                let build = "cargo run --locked -p exact-apple-tool -- build simulator core --app";
+                let fix = Fix::command(
+                    "Build a standalone app from the root of an Exact checkout",
+                    Applicability::None,
+                    build.split(' ').chain([entry.as_str()]),
+                );
+                let finding = Diagnostic::new(ids::CHECK_WARNING, message);
+                findings.push(finding.actual(setting.unwrap_or("modules".into())).fix(fix));
+            }
             let (mut warned, mut sources) = (contract::unheeded_uses(&plan, host), None);
             if host == "ios" && !is_origin {
                 warned.extend(ios::development_styles(&plan, false));

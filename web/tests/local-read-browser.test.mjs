@@ -236,6 +236,49 @@ component App:
   }
 }, 60000);
 
+test('the host requires the policy of a client shell whose only script is a file', async () => {
+  const app = mkdtempSync(join(tmpdir(), 'exact-shell-policy-')), out = join(app, 'site');
+  try {
+    writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.exact.shell', name: 'Shell'}, name: 'Shell',
+      web_live_markdown: true, web_routes: {client_shell: true}}));
+    // This much markup keeps a page without an editor from recording early presses inline.
+    writeFileSync(join(app, 'app.contract'), `routes nav:
+  home "/"
+
+type Reply = { text: string }
+source answer() -> Reply:
+  url "https://feed.example/answer"
+
+component App:
+  state n = 0
+  state asked = false
+  resource reply = answer() when asked as shape Reply else empty()
+  action ask:
+    asked = true
+  action add:
+    n = n + 1
+  view:
+    column:
+      button \`Add \${n}\` press=add
+      button "Ask" press=ask
+      text reply.text markup="markdown"
+${Array.from({length: 600}, (_, line) => `      text "Line ${line}"`).join('\n')}
+`);
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
+    const record = JSON.parse(built.stdout);
+    const policy = record.result.reader_policies['index.html'];
+    expect(policy).toStartWith("script-src 'self' 'wasm-unsafe-eval';");
+    expect((await staticPublication(out)('/')).found.policy).toBe(policy);
+    delete record.result.reader_policies['index.html'];
+    writeFileSync(out + '.json', JSON.stringify(record));
+    expect(() => staticPublication(out)).toThrow('Missing recorded policy for index.html');
+  } finally {
+    rmSync(app, {recursive: true, force: true});
+  }
+}, 30000);
+
 // Each observation waits for the test, so an answer or an error can come after its search is gone.
 const search = {
   'app.json': '{"app":{"id":"test.search","name":"Search"},"packages":["local/deck"]}',
@@ -320,3 +363,80 @@ for (const dev of [false, true]) test('a search that returns to its first text i
     rmSync(root, {recursive: true, force: true});
   }
 }, 30000);
+
+test('a view command reaches the view of the visit that ran it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'exact-view-command-'));
+  const app = writeApp(root, viewer), out = join(root, 'site');
+  let browser, server;
+  try {
+    writeFileSync(join(app, 'app.contract'), `use viewer-view from "local/viewer"
+routes nav:
+  home "/" Home:
+    dial "/dial/:id" Dial
+  notfound Missing
+component App:
+  action open(id: string):
+    nav = push(nav, path("dial", id))
+  action back:
+    nav = back(nav)
+  view:
+    column:
+      button "Open 1" press=open("1")
+      button "Open 2" press=open("2")
+      button "Back" press=back
+      main navigationKey=\`\${top(nav).id}\`:
+        outlet
+component Home:
+  view:
+    text "Home"
+component Dial(id: string):
+  action turn:
+    viewer-view.turn(target="dial")
+  view:
+    column:
+      viewer-view id="dial" label=id height=60
+      button \`Turn \${id}\` press=turn
+component Missing:
+  view:
+    text "Missing"
+`);
+    writeFileSync(join(app, 'modules/viewer/module.contract'),
+      'module:\n  view viewer-view:\n    prop label: string = ""\n    command turn() once\n');
+    writeFileSync(join(app, 'modules/viewer/web/index.mjs'), `globalThis.turned = [];
+export const roster = {"viewer-view": {view: class {
+  constructor({element, props}) { element.textContent = "Dial " + (this.label = props.label); }
+  command(name) { globalThis.turned.push(name + " " + this.label); }
+}}};
+`);
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
+    const serve = staticPublication(out);
+    server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: async request => {
+      const {pathname} = new URL(request.url), {found} = await serve(pathname);
+      return new Response(found.body, {headers: {'Content-Type': /\.m?js$/.test(pathname) ? 'text/javascript' : 'text/html; charset=utf-8'}});
+    }});
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    page.setDefaultTimeout(10000);
+    const press = name => page.getByRole('button', {name, exact: true}).click();
+    const turned = count => page.waitForFunction(count => window.turned.length === count && window.turned, count)
+      .then(value => value.jsonValue());
+    await page.goto(server.url.href);
+    await press('Open 1');
+    await page.getByText('Dial 1', {exact: true}).waitFor();
+    await press('Open 2');
+    await page.getByText('Dial 2', {exact: true}).waitFor();
+    // The first visit stays mounted below the second.
+    expect(await page.getByText('Dial 1', {exact: true}).count()).toBe(1);
+    await press('Turn 2');
+    expect(await turned(1)).toEqual(['turn 2']);
+    await press('Back');
+    await press('Turn 1');
+    expect(await turned(2)).toEqual(['turn 2', 'turn 1']);
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root, {recursive: true, force: true});
+  }
+}, 60000);
