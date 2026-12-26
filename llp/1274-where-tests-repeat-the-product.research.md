@@ -29,8 +29,8 @@ Measure physical lines with `git diff --numstat` from `c2682339de`. Count the ne
 
 | Files | Before | After | Decision |
 |---|---:|---:|---|
-| Android tests | 7,479 | 6,495 | Share [device setup](1274.000-android-probe-lifetime.plan.md) and use the [release builder for history](1274.001-android-seeded-builds.plan.md). |
+| Android tests | 7,479 | 6,520 | Share [device setup](1274.000-android-probe-lifetime.plan.md) and use the [release builder for history](1274.001-android-seeded-builds.plan.md). |
 | Contract tests | 458 | 502 | Reopen an encoded plan and check all seven targets. |
 | Contract compiler | 1,579 | 1,584 | Use [one rule for runtime dials](1274.002-contract-host-checks.plan.md). Keep distinct diagnostic orders. |
 
-The 13 files lose 935 lines. The scan gives no basis for cutting 10,000 safely. The history check still depends on one line of the build recipe and costs a second release build.
+The 13 files lose 910 lines. The scan gives no basis for cutting 10,000 safely. The history check still depends on one line of the build recipe and costs a second release build.

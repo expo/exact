@@ -200,14 +200,40 @@ fn press_back(serial: &str) {
     assert!(ok, "adb KEYCODE_BACK failed: {out} {err}");
 }
 
-fn probe_in_front(serial: &str) -> Option<bool> {
+fn window_displays(serial: &str) -> String {
     let (ok, out, err) = adb(serial, &["shell", "dumpsys", "window", "displays"]);
     assert!(ok, "read focused activity: {err}");
-    // Between activities the display can briefly have no focused app.
-    let app = out
-        .lines()
-        .find(|line| line.trim_start().starts_with("mFocusedApp=ActivityRecord{"))?;
-    Some(app.contains(&format!(" {PKG}/")))
+    out
+}
+
+fn focused_apps(report: &str) -> BTreeMap<u32, &str> {
+    report
+        .split("Display: mDisplayId=")
+        .skip(1)
+        .filter_map(|display| {
+            let id = display.split_whitespace().next()?.parse().ok()?;
+            let activity = display.lines().find_map(|line| {
+                line.trim_start()
+                    .strip_prefix("mFocusedApp=ActivityRecord{")
+            })?;
+            let package = activity
+                .split_whitespace()
+                .find_map(|word| word.split_once('/'))?
+                .0;
+            Some((id, package))
+        })
+        .collect()
+}
+
+#[test]
+fn focus_on_another_display_cannot_confirm_back() {
+    let report = "Display: mDisplayId=3 (organized)
+  mFocusedApp=null
+Display: mDisplayId=0 (organized)
+  mFocusedApp=ActivityRecord{123 u0 other.app/.Main t1}";
+    let apps = focused_apps(report);
+    assert_eq!(apps.get(&3), None);
+    assert_eq!(apps[&0], "other.app");
 }
 
 fn install_and_launch(serial: &str, apk: &Path) {
@@ -282,22 +308,21 @@ fn drive_history_journey(serial: &str, apk: &Path) -> Result<(), String> {
         ));
     }
 
-    assert_eq!(
-        probe_in_front(serial),
-        Some(true),
-        "home must have focus before Back"
-    );
+    let before = window_displays(serial);
+    let display = focused_apps(&before)
+        .into_iter()
+        .find_map(|(id, package)| (package == PKG).then_some(id))
+        .expect("home must have focus before Back");
     press_back(serial);
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let focused = probe_in_front(serial);
-        if focused == Some(false) {
+        let after = window_displays(serial);
+        let focused = focused_apps(&after).get(&display).copied();
+        if focused.is_some_and(|package| package != PKG) {
             return Ok(());
         }
         if Instant::now() >= deadline {
-            return Err(format!(
-                "Back at the root did not return focus to another app: {focused:?}"
-            ));
+            return Err(format!("Back at the root did not return focus to another app on display {display}: {focused:?}"));
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -434,16 +459,16 @@ fn build(root: &Path, app: &Path, out: &Path, replacement: Option<(&Path, &Path)
         let handoff = r#"printf '%s\0' "$@" > "$stage/kt-sources.list""#;
         assert_eq!(recipe.matches(handoff).count(), 1);
         let overlay = r#"
-count=0
-for source do
+probe_count=0
+for probe_source do
     shift
-    if [ "$source" = "$probe_original" ]; then
-        source=$probe_seeded
-        count=$((count + 1))
+    if [ "$probe_source" = "$probe_original" ]; then
+        probe_source=$probe_seeded
+        probe_count=$((probe_count + 1))
     fi
-    set -- "$@" "$source"
+    set -- "$@" "$probe_source"
 done
-[ "$count" = 1 ] || { echo "Expected one $probe_original in the Kotlin inputs" >&2; exit 1; }
+[ "$probe_count" = 1 ] || { echo "Expected one $probe_original in the Kotlin inputs" >&2; exit 1; }
 "#;
         let mut cmd = Command::new("sh");
         cmd.arg("-c")
