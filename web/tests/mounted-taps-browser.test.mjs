@@ -278,6 +278,105 @@ test('preview publication checks origin and sandbox before emitting a page', () 
   }
 });
 
+test('a preview keeps its messages until the page has attached their action', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-preview-early-'));
+  const site = resolve(app, 'out');
+  const messages = {
+    ready: ['ready'],
+    order: ['one', 'two'],
+    count: Array.from({length:40}, (_, i) => `${i}`),
+    size: ['a', 'b', 'c'].map(name => name.repeat(30000)),
+    before: ['old'],
+    after: ['new'],
+    // This document sends one message and moves the frame to `after`.
+    hop: ['old'],
+  };
+  let editor, preview, release, released, held;
+  try {
+    editor = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(request) {
+      const path = new URL(request.url).pathname.slice(1);
+      if (path.startsWith('regions/')) { held++; await released; }
+      return new Response(Bun.file(resolve(site, path === 'page/one' ? 'page/one/index.html' : path)));
+    }});
+    preview = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+      const name = new URL(request.url).pathname.slice(1);
+      return new Response(`<!doctype html><script>
+        addEventListener('message', ({data, ports:[port]}) => {
+          if (data !== 'exact-preview-connect') return;
+          for (const text of ${JSON.stringify(messages[name])}) port.postMessage(text);
+          ${name === 'hop' ? "location.href = '/after';" : ''}
+        });
+      </script>`, {headers:{'content-type':'text/html'}});
+    }});
+    const {origin} = preview.url;
+    writeFileSync(resolve(app,'app.json'), JSON.stringify({name:'Editor', app:{id:'dev.exact.early',name:'Editor'}, web_previews:{origin}}));
+    const frames = ['ready', 'order', 'count', 'size', 'before', 'hop'];
+    const each = part => frames.map(part).join('');
+    // State of the root component lets the documents share the page's script in a module.
+    writeFileSync(resolve(app,'app.contract'), `routes nav:
+  home "/" render=build
+  page "/page/:slug" render=build pages=["one", "two"]
+  notfound render=build
+
+component App:
+  state url = "${origin}/before"
+${each(name => `  state ${name} = ""
+  action ${name}Loaded:
+    ${name} = ${name} + "load "
+  action ${name}Hear(value: string):
+    ${name} = ${name} + value + " "
+`)}  action next:
+    url = "${origin}/after"
+  view:
+    column:
+      button "Next" press=next
+      if top(nav).name == "page":
+${each(name => `        iframe src=${name === 'before' ? 'url' : `"${origin}/${name}"`} sandbox="allow-scripts allow-same-origin" title="${name}" load=${name}Loaded message=${name}Hear
+        text ${name} testId="${name}"
+`)}`);
+    const cli = webPublisher(process.env.EXACT_BIN);
+    const result = Bun.spawnSync([cli,'--static-web','build',app,'--out',site,'--json'], {cwd:root});
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      const browser = await suiteBrowser(engine);
+      try {
+        const page = await browser.newPage();
+        // The page's module waits until the preview script has received every early message.
+        released = new Promise(resolve => { release = resolve; });
+        held = 0;
+        await page.addInitScript(() => {
+          window.received = 0;
+          const Channel = MessageChannel;
+          window.MessageChannel = function() {
+            const channel = new Channel();
+            channel.port1.addEventListener('message', () => window.received++);
+            return channel;
+          };
+        });
+        await page.goto(editor.url.href + 'page/one', {waitUntil:'commit'});
+        const early = Object.entries(messages).reduce((sum, [, sent]) => sum + sent.length, 0);
+        await page.waitForFunction(early => window.received === early, early, {timeout:10000});
+        expect(held, engine).toBeGreaterThan(0);
+        // The boot holds this press. Its action replaces the source before the old message arrives.
+        await page.getByRole('button', {name:'Next'}).click();
+        release();
+        const heard = name => page.getByTestId(name).textContent();
+        await page.waitForFunction(() => document.querySelector('[data-testid=before]').textContent.includes('new'), null, {timeout:10000});
+        expect(await heard('ready'), engine).toBe('load ready ');
+        expect(await heard('order'), engine).toBe('load one two ');
+        expect(await heard('count'), engine).toBe(`load ${messages.count.slice(8).join(' ')} `);
+        expect(await heard('size'), engine).toBe(`load ${messages.size.slice(1).join(' ')} `);
+        expect(await heard('hop'), engine).toBe('load load new ');
+        expect(await heard('before'), engine).toMatch(/^(load )+new $/);
+      } finally { release?.(); await browser.close(); }
+    }
+  } finally {
+    preview?.stop(true);
+    editor?.stop(true);
+    rmSync(app, {recursive:true, force:true});
+  }
+}, 60000);
+
 test('sandboxed previews size and deliver readiness only from the current document', async () => {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-previews-'));
   let site = resolve(app, 'out');
