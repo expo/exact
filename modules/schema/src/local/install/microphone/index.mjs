@@ -116,10 +116,10 @@ export function implementation(context, host = globalThis) {
     readMicrophone({overlapMs}) {
       if (!(overlapMs >= 0 && overlapMs <= 1000)) throw RangeError("Repeat 0 to 1000 milliseconds");
       if (!line) return {...recent(0).read(0, 0), state: "closed"};
-      const {audio, track, heard} = line, {hidden} = host.document;
+      const {audio, track, heard} = line;
       // A call can stop the page's sound. It comes back only when asked.
-      if (!hidden && audio.state !== "running") wake(audio);
-      const listening = !hidden && audio.state === "running" && !track.muted;
+      if (!host.document.hidden && audio.state !== "running") wake(audio);
+      const listening = audio.state === "running" && !track.muted;
       const latencyMs = (track.getSettings().latency ?? 0) * 1000;
       return {...heard.read(overlapMs, latencyMs), state: listening ? "listening" : "paused"};
     },

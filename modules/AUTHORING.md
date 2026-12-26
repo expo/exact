@@ -356,7 +356,7 @@ task and keep the `pending` test, as in the example.
 The platform's own estimate of the delay is taken off, but not all of a
 speaker, a Bluetooth headset or a microphone is in it. That leaves a fixed
 offset. To measure it, play a few clicks through the speaker without echo
-cancellation, take the middle of `heard - planned`, and subtract it from later
+cancellation, take the median of `heard - planned`, and subtract it from later
 scores. Measure again when the player changes the headset.
 
 ### Draw routes and areas on the web
