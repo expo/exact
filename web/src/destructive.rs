@@ -70,7 +70,7 @@ pub(crate) fn live(
                         .iter()
                         .map(|timer| plan.action(timer.action).body)
                         .chain(
-                            plan.mutation_actions()
+                            plan.eventless_actions()
                                 .map(|action| plan.action(action).body),
                         )
                         .collect(),

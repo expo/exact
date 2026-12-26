@@ -64,9 +64,12 @@ pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), Strin
         return Err("web_routes.client_shell requires a router at /".into());
     }
     plan.facts.route_options.separate = contract::separate_routes(manifest, plan)?;
-    plan.facts.route_options.reserve_literals = opts["reserved_literals"] == true;
-    if plan.facts.route_options.reserve_literals {
-        if let Some(why) = contract::reserved_literals_refusal(plan) {
+    let shared = exact_core_route::check_open_patterns(plan) == Ok(true);
+    let plain = plan.route_params.is_empty() && plan.redirects.is_empty();
+    plan.facts.route_options.reserve_literals =
+        shared || plain && opts["reserved_literals"] == true;
+    if shared {
+        if let Some(why) = contract::shared_urls_refusal(plan) {
             return Err(why.into());
         }
     }

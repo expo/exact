@@ -1,4 +1,7 @@
 use super::*;
+use crate::tool_command;
+use exact_engine_carrier::{Generated, Inputs};
+use std::process::Command;
 
 #[cfg_attr(test, derive(Default))]
 pub(super) struct CanvasProduct {
@@ -175,7 +178,7 @@ pub(super) fn prepare(
         ..
     } = options;
     let configuration = Configuration::for_plan(plan, matches!(host, Host::Resident(_)));
-    let (manifest, features) = write_shim(app, out, host, has_undrawn)?;
+    let shim = Shim::write(app, out, host, has_undrawn)?;
     let target = catalogue::target(simulator);
     let flags = configuration.rust_flags(host, development);
     // The hourly guard owns one compiler directory per row. Outside the tier,
@@ -187,6 +190,7 @@ pub(super) fn prepare(
                 .map(|products| PathBuf::from(products).with_file_name("rust-canvas-product"))
         })
         .unwrap_or_else(|| product_directory("rust-canvas-product"));
+    let target_dir = std::path::absolute(target_dir)?;
     fs::create_dir_all(&target_dir)?;
     let build_lock = fs::OpenOptions::new()
         .create(true)
@@ -201,69 +205,69 @@ pub(super) fn prepare(
         &["build", "--message-format=json-render-diagnostics"],
         target,
         &target_dir,
-        &manifest,
+        &shim.manifest,
         &flags,
     )?;
     push_own_std(&mut args, target, development);
-    let workspace = root();
-    let cargo = catalogue::device_cargo(&workspace, &target_dir, &mut args)?;
-    let output = catalogue::run_recipe_command(&workspace, cargo, "cargo", &args)?;
+    // The Canvas product unwinds, so that a panic of the app's drawer does not end the app.
+    for arg in args.iter_mut().filter(|arg| **arg == catalogue::OWN_STD[1]) {
+        arg.push_str("panic-unwind");
+    }
+    let cargo = shim.cargo(&target_dir, &mut args)?;
+    let output = catalogue::run_recipe_command(&shim.data, cargo, "cargo", &args)?;
     let archive = out.join("libexact_canvas_product.a");
-    fs::copy(product_archive(&output, &manifest)?, &archive)
+    fs::copy(product_archive(&output, &shim.manifest)?, &archive)
         .map_err(|e| format!("stage the Canvas product archive: {e}"))?;
     Ok(CanvasProduct {
         archive,
         rust_flags: flags,
-        rust_features: features.join(" "),
+        rust_features: shim.features.join(" "),
         drawers,
         configuration,
         fixture: contract::Manifest::read(app)?.id == "org.exact.resident-canvas",
     })
 }
 
-fn write_shim(
-    app: &Path,
-    out: &Path,
-    host: Host,
-    has_undrawn: bool,
-) -> Result<(PathBuf, &'static [&'static str])> {
-    let workspace = root();
-    let (data, package, source) = exact_engine_carrier::drawing_module(app)?;
-    let patches = exact_engine_carrier::patches(
-        &fs::read_to_string(workspace.join("Cargo.toml"))?,
-        &workspace,
-    )?;
-    let shim = out.join("canvas-link");
-    fs::create_dir_all(&shim)?;
-    let session_features: &[_] = match host {
-        Host::Standalone {
-            ibex_carrier: true, ..
-        } => &["canvas-draw", "ibex-carrier"],
-        _ => &["canvas-draw"],
-    };
-    let features: &[_] = if host.kind().calls() {
-        &["canvas-draw", "app-calls"]
-    } else {
-        &["canvas-draw"]
-    };
-    let manifest = format!(
-        "[package]\nname = \"exact-canvas-product\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
-         [lib]\npath = \"link.rs\"\ncrate-type = [\"staticlib\"]\n\
-         [dependencies]\napp-data = {{ path = {data:?}, package = {package:?} }}\n\
-         exact-apple-session = {{ path = {:?}, features = {session_features:?} }}\n\
-         exact-apple-development = {{ path = {:?}, features = {features:?} }}\n\
-         exact-engine-api = {{ path = {:?} }}\n\
-         [workspace]\n\n{patches}",
-        workspace.join("apple"),
-        workspace.join("apple/development"),
-        workspace.join("engine/api"),
-    );
-    fs::write(shim.join("Cargo.toml"), manifest)?;
-    fs::copy(workspace.join("Cargo.lock"), shim.join("Cargo.lock"))?;
-    fs::write(
-        shim.join("link.rs"),
-        format!(
-            r#"
+/// The generated package that links an app's data crate into the Canvas product.
+struct Shim {
+    manifest: PathBuf,
+    features: &'static [&'static str],
+    data: PathBuf,
+    inputs: Inputs,
+}
+
+impl Shim {
+    fn write(app: &Path, out: &Path, host: Host, has_undrawn: bool) -> Result<Self> {
+        let (data, package, source) = exact_engine_carrier::drawing_module(app)?;
+        let shim = out.join("canvas-link");
+        fs::create_dir_all(&shim)?;
+        let session_features: &[_] = match host {
+            Host::Standalone {
+                ibex_carrier: true, ..
+            } => &["canvas-draw", "ibex-carrier"],
+            _ => &["canvas-draw"],
+        };
+        let features: &[_] = if host.kind().calls() {
+            &["canvas-draw", "app-calls"]
+        } else {
+            &["canvas-draw"]
+        };
+        let generated = Generated {
+            head: "[package]\nname = \"exact-canvas-product\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
+                   [lib]\npath = \"link.rs\"\ncrate-type = [\"staticlib\"]\n",
+            crates: &[
+                ("exact-apple-session", "apple", session_features),
+                ("exact-apple-development", "apple/development", features),
+                ("exact-engine-api", "engine/api", &[]),
+                ("exact-engine-carrier", "engine/carrier", &[]),
+            ],
+        };
+        let inputs = Inputs::checkout(&data, &package, &root(), &generated)?;
+        fs::write(shim.join("Cargo.toml"), inputs.manifest())?;
+        fs::write(
+            shim.join("link.rs"),
+            format!(
+                r#"
 extern crate exact_apple_development;
 use std::ffi::c_void;
 use exact_apple_session::StyledMeasure;
@@ -275,14 +279,89 @@ pub unsafe extern "C" fn exact_host_canvas_session(
     signal: extern "C" fn(usize), release: extern "C" fn(usize),
 ) -> *mut c_void {{
     exact_apple_session::canvas::create(
-        || app_data::{source}, (bytes, len), id, Viewport {{ width, height, font }},
+        || {}, (bytes, len), id, Viewport {{ width, height, font }},
         measure, links, scale, (wake, signal, release), {has_undrawn},
     )
 }}
 "#,
-        ),
-    )?;
-    Ok((shim.join("Cargo.toml").canonicalize()?, features))
+                exact_engine_carrier::construct(&source)
+            ),
+        )?;
+        Ok(Self {
+            manifest: shim.join("Cargo.toml").canonicalize()?,
+            features,
+            data,
+            inputs,
+        })
+    }
+
+    /// Cargo for `args` where the app's configuration applies, with the lock written.
+    fn cargo(&self, target_dir: &Path, args: &mut Vec<String>) -> Result<Command> {
+        let shim = self
+            .manifest
+            .parent()
+            .ok_or("canvas manifest needs a folder")?;
+        self.inputs.lock(shim, target_dir)?;
+        args.extend(self.inputs.options());
+        let flags = self.join_flags(shim, args)?;
+        let mut rustc = tool_command("rustc");
+        self.inputs.place(&mut rustc)?;
+        let sysroot = || catalogue::sysroot(&self.data, rustc);
+        let mut cargo = catalogue::device_cargo_in(sysroot, &root(), target_dir, args)?;
+        self.inputs.place(&mut cargo)?;
+        if !flags.is_empty() {
+            let flags: Vec<_> = flags.iter().map(String::as_str).collect();
+            args.extend(self.inputs.rustflags(&mut cargo, &flags)?);
+        }
+        Ok(cargo)
+    }
+
+    /// Take the compiler's flags out of `args`, if the app's configuration has flags too. Cargo
+    /// reads `build.rustflags` only where no table for the target has flags, and it cannot join a
+    /// list with a string.
+    fn join_flags(&self, shim: &Path, args: &mut Vec<String>) -> Result<Vec<String>> {
+        return_if!(!self.inputs.sets_rustflags()? => Ok(vec![]));
+        #[derive(serde::Deserialize)]
+        struct Build {
+            rustflags: Vec<String>,
+        }
+        let recipe = release_config();
+        let mut settings: toml::Table = fs::read_to_string(&recipe)?
+            .parse()
+            .map_err(|error| format!("{recipe}: {error}"))?;
+        // The caller names the compiler's wrapper itself.
+        let build = settings
+            .remove("build")
+            .ok_or("the device recipe has no flags")?;
+        let build: Build = build
+            .try_into()
+            .map_err(|error| format!("{recipe}: {error}"))?;
+        let mut flags = build.rustflags;
+        let profiles = shim.join("release.toml");
+        fs::write(
+            &profiles,
+            toml::to_string(&settings).map_err(|e| e.to_string())?,
+        )?;
+        let mut kept = Vec::new();
+        for arg in args.drain(..) {
+            if let Some(list) = arg.strip_prefix("build.") {
+                let build: Build = toml::from_str(list).map_err(|e| format!("{arg}: {e}"))?;
+                flags.extend(build.rustflags);
+                kept.pop();
+            } else if arg == recipe {
+                kept.push(profiles.to_str().ok_or("canvas path is not UTF-8")?.into());
+            } else {
+                kept.push(arg);
+            }
+        }
+        *args = kept;
+        Ok(flags)
+    }
+}
+
+/// Cargo also runs in the app's folder, so name the file by its whole path.
+fn release_config() -> String {
+    root().join(catalogue::RELEASE_CONFIG).display().to_string()
 }
 
 fn cargo_args(
@@ -294,7 +373,6 @@ fn cargo_args(
 ) -> Result<Vec<String>> {
     let mut args = strings(command);
     args.extend(strings(&[
-        "--offline",
         "--release",
         "--lib",
         "--target",
@@ -308,7 +386,7 @@ fn cargo_args(
             .to_str()
             .ok_or("canvas manifest path is not UTF-8")?,
         "--config",
-        catalogue::RELEASE_CONFIG,
+        &release_config(),
         "--config",
         &format!("build.rustflags={flags}"),
     ]));
@@ -326,13 +404,12 @@ impl Options {
         target: &str,
     ) -> Result<std::process::Command> {
         let kind = ResidentKind::for_plan(&plan.encode(), true)?;
-        let (manifest, _) = write_shim(app, out, Host::Resident(kind), false)?;
+        let shim = Shim::write(app, out, Host::Resident(kind), false)?;
         let flags =
             Configuration::for_plan(plan, true).rust_flags(Host::Resident(kind), self.development);
-        let workspace = root();
-        let mut args = cargo_args(&["build"], target, target_dir, &manifest, &flags)?;
-        let mut command = catalogue::device_cargo(&workspace, target_dir, &mut args)?;
-        command.current_dir(workspace).args(args);
+        let mut args = cargo_args(&["build"], target, target_dir, &shim.manifest, &flags)?;
+        let mut command = shim.cargo(target_dir, &mut args)?;
+        command.args(args);
         Ok(command)
     }
 }
@@ -350,7 +427,8 @@ fn typecheck_caltrain(app: &Path, compiler: &Path) -> Result<()> {
     let configuration = Configuration::for_plan(&plan, true);
     reject_if!(!kind.draws() || !configuration.clock =>
         "Caltrain type-check requires its Canvas field and deadline selection".into());
-    let (manifest, _) = write_shim(app, compiler, Host::Resident(kind), canvas.has_undrawn)?;
+    let compiler = &std::path::absolute(compiler)?;
+    let shim = Shim::write(app, compiler, Host::Resident(kind), canvas.has_undrawn)?;
     let clockless = Configuration {
         clock: false,
         ..configuration
@@ -361,12 +439,11 @@ fn typecheck_caltrain(app: &Path, compiler: &Path) -> Result<()> {
             &["check"],
             catalogue::target(true),
             compiler,
-            &manifest,
+            &shim.manifest,
             &case.rust_flags(Host::Resident(kind), true),
         )?;
-        let workspace = root();
-        let cargo = catalogue::device_cargo(&workspace, compiler, &mut args)?;
-        match catalogue::run_recipe_command(&workspace, cargo, "cargo", &args) {
+        let cargo = shim.cargo(compiler, &mut args)?;
+        match catalogue::run_recipe_command(&shim.data, cargo, "cargo", &args) {
             Ok(_) => eprintln!("Caltrain {name} type-check passed"),
             Err(error) => failures.push(format!("Caltrain {name}: {error}")),
         }

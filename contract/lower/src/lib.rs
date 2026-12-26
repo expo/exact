@@ -143,6 +143,7 @@ mod timers;
 pub use timers::timer_interval;
 mod tips;
 mod tools;
+pub use tools::SKIPPED as TOOL_SKIPS;
 mod type_tokens;
 mod values;
 pub mod var_tokens;
@@ -909,7 +910,7 @@ fn lower_body<'a>(
         );
     }
     l.tools(file)?;
-    l.timers(file, &scope)?;
+    l.timers(&scope)?;
     l.sequences(&root.sequences, &scope)?;
     // The view, inlined (by `expand`, above).
     let view = &root.view;

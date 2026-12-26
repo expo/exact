@@ -238,7 +238,7 @@ impl Selected {
                 _ => {}
             }
         }
-        self.config.timer_delays = plan.has_timer_delays();
+        self.config.timer_delays = plan.has_timer_delays() || self.config.any_expression;
         self.config.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.button_metrics = per_app && super::button_metrics::sized(plan);
@@ -589,7 +589,8 @@ impl Selected {
                 failure.unwrap_or_else(|| Failure::finding(message, &build_fix("device")))
             })?);
             if !self.development && !self.config.worlds {
-                self.delivery = Some(delivery::LinkedValues::collect(plan, images)?);
+                let any = self.config.any_expression;
+                self.delivery = Some(delivery::LinkedValues::collect(plan, images, any)?);
             }
         }
         header.clear();
