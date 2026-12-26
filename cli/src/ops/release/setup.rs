@@ -43,6 +43,11 @@ pub(super) fn plan_host(
         let from_source = stage.is_none() && core.is_none();
         let unavailable = |why| Refusal::new("setup.missing-android-prerequisite", why);
         exact_android_tool::hybrid_preflight(from_source, app).map_err(unavailable)?;
+        // The build reads app.ts only after it has compiled its own tools, which takes minutes.
+        if app.is_some_and(|app| app.join("app.ts").is_file()) {
+            contract::ts_driver().map_err(|e| unavailable(e.message))?;
+            exact_js_ts_build::Tools::resolve().map_err(|e| unavailable(e.to_string()))?;
+        }
         if let Some(dir) = stage {
             exact_android_tool::check_stage(dir).map_err(unavailable)?;
         }
