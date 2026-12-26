@@ -185,7 +185,7 @@ than the beta still needs that reason answered.
   2026-12-23 covers browser tests with launch settings, stored values, pointer,
   key, clipboard, file and drag input, replies to HTTP requests and calls, the
   clock, reloads and checks of the app's state on one development publication
-  per file.
+  per app.
 
 - **Declared HTTP refusal codes** (LLP 1172.000 E16). The panel granted
   this beta waiver and renewed it on 2026-12-20, pending owner ratification.
