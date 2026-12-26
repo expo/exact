@@ -5,7 +5,7 @@
 
 use crate::metrics::grouped as metric;
 use crate::{tags, LowerError};
-use contract_syntax::{Attr, Expr, Node, Span, StyleDecl, TemplatePart, VisitSpans};
+use contract_syntax::{Attr, BinOp, Expr, Node, Span, StyleDecl, TemplatePart, VisitSpans};
 use exact_kernel_style::StyleId;
 use std::borrow::Cow;
 
@@ -304,7 +304,10 @@ fn parts(node: &Node, sheet: &dyn Fn(Attr) -> Attr) -> Option<Parts> {
 /// The scroll holding `content` and `action`, with `rows` under its own.
 fn scroll(parts: Parts, rows: Vec<Attr>, trailing: &str, span: Span, instance: u32) -> Node {
     let mut attrs = rows;
-    attrs.extend(HORIZONTAL.iter().map(|(name, value)| s(name, value, span)));
+    let own = |name: &str| attrs.iter().any(|a| a.name == name);
+    let rest = HORIZONTAL.iter().filter(|(name, _)| !own(name));
+    let rest: Vec<_> = rest.map(|(name, value)| s(name, value, span)).collect();
+    attrs.extend(rest);
     attrs.extend([
         implied("swipeContent", parts.name, span),
         s("swipeTrailing", trailing, span),
@@ -605,10 +608,13 @@ pub(crate) fn cell(node: &Node) -> Node {
     }
 }
 
+type ClassRows<'a> = dyn Fn(&[Attr], &[(StyleId, Expr)]) -> Option<Vec<Attr>> + 'a;
+
 /// A card that says `delete=`, in its swipe: the scroll takes the card's place in its
 /// container, a copy of its corners, so that Delete stands inside them, and its shadow, which the
-/// scroll would clip. `class` gives the rows of the card's class. @ref LLP 1263.004 D13
-pub(crate) fn card(node: &Node, class: &dyn Fn(&[Attr]) -> Option<Vec<Attr>>) -> Node {
+/// scroll would clip. `class` gives the rows of the card's class over its tag's own styles.
+/// @ref LLP 1263.004 D13
+pub(crate) fn card(node: &Node, class: &ClassRows) -> Node {
     let Node::Element {
         tag,
         positional,
@@ -621,20 +627,39 @@ pub(crate) fn card(node: &Node, class: &dyn Fn(&[Attr]) -> Option<Vec<Attr>>) ->
         return node.clone();
     };
     let mut attrs = attrs.clone();
-    if let Some(rows) = class(&attrs) {
+    let fixed = tags::tag(tag).map_or(&[][..], |tag| tag.fixed_styles);
+    let fixed = fixed
+        .iter()
+        .map(|(id, v)| (*id, Expr::Str((*v).into(), *span)));
+    if let Some(rows) = class(&attrs, &fixed.collect::<Vec<_>>()) {
         attrs.retain(|a| a.name != "class");
         attrs.splice(0..0, rows);
     }
+    // The card fills the scroll with the `box-sizing` of every swipe's content.
+    attrs.retain(|a| a.name != "box-sizing");
     let place = |a: &Attr| tags::rows(a).into_iter().any(placed);
     let corner = |a: &Attr| tags::rows(a).into_iter().any(rounds);
-    let shadow = |a: &Attr| {
-        let inset = matches!(&a.value, Expr::Str(v, _) if v.contains("inset"));
-        tags::rows(a).contains(&StyleId::BoxShadow) && !inset
+    let shadow = |a: &Attr| tags::rows(a).contains(&StyleId::BoxShadow);
+    let with = |a: &Attr, value: Expr| Attr { value, ..a.clone() };
+    let layers = |a: &Attr, inset: bool| {
+        let value = shadows(&a.value, inset);
+        (!shades_nothing(&value)).then(|| with(a, value))
     };
-    let outer = attrs.iter().filter(|a| place(a) || corner(a) || shadow(a));
-    let outer = outer.cloned().collect();
+    let outer = attrs.iter().filter_map(|a| match a {
+        a if a.name == "position" => Some(with(a, contains(&a.value))),
+        a if place(a) || corner(a) => Some(a.clone()),
+        a if shadow(a) => layers(a, false),
+        a if a.name == "display" => Some(with(a, shown(&a.value))),
+        _ => None,
+    });
+    let outer = outer.collect();
     let positioned = last(&attrs, "position").is_some();
-    attrs.retain(|a| !place(a) && !shadow(a));
+    let inner = attrs.iter().filter_map(|a| match a {
+        a if place(a) => None,
+        a if shadow(a) => layers(a, true),
+        a => Some(a.clone()),
+    });
+    let mut attrs: Vec<_> = inner.collect();
     if positioned {
         // The card still holds its absolutely positioned children.
         attrs.push(s("position", "relative", *span));
@@ -650,6 +675,72 @@ pub(crate) fn card(node: &Node, class: &dyn Fn(&[Attr]) -> Option<Vec<Attr>>) ->
     match parts(&card, &|a| a) {
         Some(parts) => scroll(parts, outer, CARD, *span, *instance),
         None => node.clone(),
+    }
+}
+
+/// The layers of a card's `box-shadow` that fall inside it, or those that fall outside. A value
+/// that is no text falls outside.
+fn shadows(value: &Expr, inset: bool) -> Expr {
+    each_value(value, &|value| match value {
+        Expr::Str(text, span) => {
+            let mut depth = 0;
+            let layers = text.split(|c| {
+                depth += i32::from(c == '(') - i32::from(c == ')');
+                c == ',' && depth == 0
+            });
+            let kept = layers.filter(|l| l.split_whitespace().any(|word| word == "inset") == inset);
+            let kept = kept.collect::<Vec<_>>().join(",");
+            Expr::Str(if kept.is_empty() { "none".into() } else { kept }, *span)
+        }
+        Expr::None(_) => value.clone(),
+        _ if inset => Expr::Str("none".into(), value.span()),
+        _ => value.clone(),
+    })
+}
+
+fn shades_nothing(shadow: &Expr) -> bool {
+    match shadow {
+        Expr::Ternary(_, then, otherwise, _) => shades_nothing(then) && shades_nothing(otherwise),
+        Expr::Str(value, _) => value == "none",
+        value => matches!(value, Expr::None(_)),
+    }
+}
+
+/// The `position` of a card's scroll. A box that scrolls is never `static`.
+fn contains(value: &Expr) -> Expr {
+    each_value(value, &|value| match value {
+        Expr::Str(position, _) if position != "static" => value.clone(),
+        Expr::Str(..) | Expr::None(_) => Expr::Str("relative".into(), value.span()),
+        _ => value.clone(),
+    })
+}
+
+/// The `display` of a card's scroll: it leaves the page with the card.
+fn shown(value: &Expr) -> Expr {
+    each_value(value, &|value| {
+        let text = |text: &str| Box::new(Expr::Str(text.into(), value.span()));
+        match value {
+            Expr::Str(display, _) => *text(if display == "none" { "none" } else { "flex" }),
+            Expr::None(_) => *text("flex"),
+            _ => {
+                let hidden =
+                    Expr::Binary(BinOp::Eq, value.clone().into(), text("none"), value.span());
+                Expr::Ternary(hidden.into(), text("none"), text("flex"), value.span())
+            }
+        }
+    })
+}
+
+/// `value` with `f` over each value that its conditions choose from.
+fn each_value(value: &Expr, f: &dyn Fn(&Expr) -> Expr) -> Expr {
+    match value {
+        Expr::Ternary(cond, then, otherwise, span) => Expr::Ternary(
+            cond.clone(),
+            each_value(then, f).into(),
+            each_value(otherwise, f).into(),
+            *span,
+        ),
+        value => f(value),
     }
 }
 
@@ -671,6 +762,7 @@ fn placed(style: StyleId) -> bool {
             | FlexGrow
             | FlexShrink
             | FlexBasis
+            | Order
             | GridColumn
             | GridRow
             | PositionType
@@ -752,7 +844,9 @@ impl At {
                     let style = styles.iter().find(|s| s.name == name)?;
                     Some(style.attrs.as_slice())
                 };
-                let class = |attrs: &[Attr]| Some(crate::class::rows(attrs, &style, &[]).ok()??.1);
+                let class = |attrs: &[Attr], fixed: &[_]| {
+                    Some(crate::class::rows(attrs, &style, fixed).ok()??.1)
+                };
                 Cow::Owned(card(node, &class))
             }
             _ => Cow::Borrowed(node),

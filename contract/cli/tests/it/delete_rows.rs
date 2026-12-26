@@ -300,6 +300,7 @@ fn a_cards_delete_leaves_the_card_in_its_place() {
         "box-sizing=\"border-box\" min-width=390 border-radius=20 border-width=2 border-style=\"solid\"",
         "position=\"relative\" top=6 box-shadow=\"0px 2px 8px black\"",
         "position=\"absolute\" left=20 top=90 width=200 box-sizing=\"border-box\"",
+        "flex-direction=\"row\" margin-top=8",
     ];
     let boxes = [
         "column gap=16 padding=16 height=700",
@@ -309,17 +310,15 @@ fn a_cards_delete_leaves_the_card_in_its_place() {
     ];
     for inside in boxes {
         for style in styles {
-            for class in [false, true] {
+            // The second note is locked, so a chosen class gives the cards different styles.
+            for class in ["", "class=Card", "class=(n.locked ? Plain : Card)"] {
                 let at = |delete: &str| {
-                    let own = if class { "class=Card" } else { style };
-                    let view = format!("{inside} position=\"relative\"\n  text \"Queue\"\n  for n in notes key=n.id\n    column {own}{delete} testId=`note-${{n.id}}` padding=16\n      text n.title testId=`title-${{n.id}}`\n  text \"End\" testId=\"end\"");
+                    let own = if class.is_empty() { style } else { class };
+                    let view = format!("{inside} position=\"relative\"\n  text \"Queue\"\n  for n in notes key=n.id\n    column {own}{delete} testId=`note-${{n.id}}` padding=16\n      text \"New\"\n      text n.title testId=`title-${{n.id}}`\n  text \"End\" testId=\"end\"");
                     let mut source = app(&view);
-                    if class && !style.is_empty() {
-                        let rows = style.replace("\" ", "\"\n  ").replace("0 ", "0\n  ");
-                        source += &format!("style Card\n  {rows}\n");
-                    } else if class {
-                        source += "style Card\n  opacity=1\n";
-                    }
+                    let rows = style.replace("\" ", "\"\n  ").replace("0 ", "0\n  ");
+                    let rows = if style.is_empty() { "opacity=1" } else { &rows };
+                    source += &format!("style Card\n  {rows}\nstyle Plain\n  opacity=1\n");
                     boot_source(&source)
                 };
                 let (plain, swiped) = (at(""), at(" delete=remove(n.id) disabled=n.locked"));
@@ -350,6 +349,51 @@ fn a_cards_delete_leaves_the_card_in_its_place() {
             }
         }
     }
+}
+
+/// The swipe leaves the page with a card that is not displayed, stands in the card's order, and
+/// takes only the layers of a shadow that fall outside the card.
+#[test]
+fn a_cards_swipe_hides_orders_and_shades_with_the_card() {
+    let boot = |style: &str, delete: &str| {
+        boot(&format!("column gap=16\n  for n in notes key=n.id\n    column {style}{delete} testId=`note-${{n.id}}`\n      text n.title\n  text \"End\" testId=\"end\""))
+    };
+    let delete = " delete=remove(n.id)";
+    let y = |r: &Runner<NoData>, name: &str| r.kernel().node(id(r, name).unwrap()).unwrap().frame.y;
+    for style in [
+        "display=(n.locked ? \"none\" : \"flex\")",
+        "display=\"none\"",
+        "display=\"block\"",
+        "order=(n.locked ? -1 : 0)",
+        "position=\"static\"",
+    ] {
+        let (plain, swiped) = (boot(style, ""), boot(style, delete));
+        for name in ["note-1", "note-2", "end"] {
+            assert_eq!(y(&swiped, name), y(&plain, name), "{style}: {name}");
+        }
+    }
+    let shadow = |style: &str, row: &str| {
+        let r = boot(style, delete);
+        let k = r.kernel();
+        let card = k.node(id(&r, row).unwrap()).unwrap();
+        let scroll = k.node(card.parent.unwrap()).unwrap();
+        [&scroll, &card].map(|n| n.style.box_shadow.clone())
+    };
+    let (outer, inner) = (
+        "0px 2px 8px rgba(0, 0, 0, 0.2)",
+        "inset 0px 1px 0px rgba(9, 9, 9, 1)",
+    );
+    let [both, only] = [format!("{outer}, {inner}"), format!("\"{outer}\"")];
+    let want = [
+        shadow(&format!("box-shadow={only}"), "note-1")[0].clone(),
+        shadow(&format!("box-shadow=\"{inner}\""), "note-1")[1].clone(),
+    ];
+    assert_ne!(want[0], want[1]);
+    assert_eq!(shadow(&format!("box-shadow=\"{both}\""), "note-1"), want);
+    let chosen = format!("box-shadow=(n.locked ? \"{inner}\" : {only})");
+    assert_eq!(shadow(&chosen, "note-1")[0], want[0]);
+    assert_eq!(shadow(&chosen, "note-2")[1], want[1]);
+    assert_eq!(shadow(&chosen, "note-1")[1], shadow(&chosen, "note-2")[0]);
 }
 
 #[test]

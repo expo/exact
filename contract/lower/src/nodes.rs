@@ -521,7 +521,8 @@ impl Lowerer<'_> {
         } else if cells {
             Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
         } else if !holds_rows && cells::cards(tag, expanded) {
-            let class = |attrs: &[Attr]| Some(self.class_rows(attrs).ok()??.1);
+            let class =
+                |attrs: &[Attr], fixed: &[_]| Some(self.class_rows_over(attrs, fixed).ok()??.1);
             let card = |node: &Node| swipe_rows::card(node, &class);
             Some(swipe_rows::in_swipes(children, &card))
         } else {
