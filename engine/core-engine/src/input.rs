@@ -5,8 +5,8 @@ use exact_scene::Snapshot;
 use exact_scene::{NativeDecision, Observed};
 mod delivery;
 pub(crate) mod fields;
-#[cfg(all(exact_native, exact_android_frames))]
-mod frames;
+#[cfg(any(all(exact_native, exact_android_frames), feature = "document-reader"))]
+pub(crate) mod frames;
 mod host_commands;
 #[cfg(exact_native)]
 mod kinds;
@@ -748,6 +748,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref().expect("mounted target");
         if !self.native_receiver(kind) {
             return Verdict::AppRefused;
+        }
+        #[cfg(any(not(exact_core_product), exact_reveal_results))]
+        if kind == NativeEvent::RevealEnd {
+            return self.finish_reveal(request, value, writes);
         }
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);
