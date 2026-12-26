@@ -1,3 +1,4 @@
+let fieldGraphemes;
 function writeTextarea(n,value){
   const old=n.value;
   if(old===value)return;
@@ -9,9 +10,23 @@ function writeTextarea(n,value){
     end--;
     to--;
   }
-  const {selectionStart,selectionEnd,selectionDirection}=n;
-  const carry=p=>p<=i?p:to+Math.max(0,p-end);
-/*atoms{*/  if(n._styled)return n._styled.rewrite(value,carry(selectionStart),carry(selectionEnd));
+  let {selectionStart:first,selectionEnd:last,selectionDirection}=n;
+  if(last>i){
+    last=to+Math.max(0,last-end);
+    /* Shift a selection in the unchanged suffix. Drop a selection over new text. */
+    first=first>=end?first+to-end:last;
+  }
+  /* At a boundary inside a character, keep the whole character. */
+  let chars;
+  const after=p=>{
+    if(!p||p===value.length||!/[^\x00-\x7f]|\r\n/.test(value.slice(p-1,p+1)))return p;
+    if(!globalThis.Intl?.Segmenter)return value.length;
+    chars??=(fieldGraphemes??=new globalThis.Intl.Segmenter()).segment(value);
+    const c=chars.containing(p-1);
+    return c.index+c.segment.length;
+  };
+  if(first!==after(first)||first!==last&&last!==after(last))first=last=after(Math.max(last,to));
+/*atoms{*/  if(n._styled)return n._styled.rewrite(value,first,last);
 /*}else{*//*}atoms*/  n.setRangeText(to>i?value.slice(i,to):'',i,end);
-  n.setSelectionRange(carry(selectionStart),carry(selectionEnd),selectionDirection);
+  n.setSelectionRange(first,last,selectionDirection);
 }
