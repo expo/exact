@@ -1127,7 +1127,8 @@ impl Model {
             }
             _ => {
                 if let Some(ch) = k.text.filter(|_| !k.control) {
-                    let typed = Some(&*ch.encode_utf8(&mut [0; 4]));
+                    let mut bytes = [0; 4];
+                    let typed = Some(&*ch.encode_utf8(&mut bytes));
                     if e.replace((0, 0), typed, Some((e.anchor, e.cursor))) {
                         self.send_edit();
                     }
