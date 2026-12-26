@@ -141,7 +141,7 @@ button "Open" aria-keyshortcuts="Mod+Shift+O" title=formatShortcut("Mod+Shift+O"
 
 The label reads `⇧⌘O` on macOS, iOS and iPadOS and `Ctrl+Shift+O` on Windows, Linux and Android. Pass one chord at a time. An invalid chord or a list gives `""`. On the web the published HTML leaves the label empty until the page starts and reads the reader’s platform. Set a `min-width` on a visible label to reserve its space.
 
-[Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Linux and Windows support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`. Android does not dispatch these shortcuts.
+[Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Linux, Windows and [terminal apps](platforms/terminal.md#add-keyboard-shortcuts) support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`. Android does not dispatch these shortcuts.
 
 ## Dialogs, menus and sheets
 

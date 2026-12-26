@@ -4349,6 +4349,7 @@ dependencies = [
  "exact-markdown",
  "exact-plan",
  "exact-scene",
+ "exact-stdlib",
  "exact-terminal",
  "ibex-ts",
  "libc",
