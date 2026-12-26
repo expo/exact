@@ -996,7 +996,7 @@ fn only_a_section_that_closes_selects_the_host_code_that_puts_its_editors_away()
         ),
         // The content of this button leaves the scene.
         (
-            "column:\n      button \"Note\" aria-expanded=shown press=flip\n      if shown:\n        input aria-label=\"Note\"",
+            "column:\n      button \"Note\" aria-expanded=shown press=flip\n      text \"Below\"\n      if shown:\n        input aria-label=\"Note\"",
             false,
         ),
         // Nothing tells what opens this content.
