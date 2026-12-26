@@ -153,7 +153,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 }
             }
             let live = self.test_live(ticket);
-            if live && !self.subscribe(ticket, &table) {
+            if live && !self.subscribe(ticket, &mut table) {
                 served |= table.deliver(Release::Fetch(&work), |reply, fixture| {
                     self.test_delivery(ticket, reply, fixture)
                 });
@@ -173,10 +173,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     /// Start the schedules of the streams that the engine asked for, and leave other calls. An
     /// event or a released reply can open another stream, and no carrier answers one.
     pub fn subscribe_asked(&mut self, faults: &Faults) {
-        let table = faults.lock();
+        let mut table = faults.lock();
         if !table.streams.is_empty() {
             for ticket in std::mem::take(&mut self.asked) {
-                if self.test_live(ticket) && !self.subscribe(ticket, &table) {
+                if self.test_live(ticket) && !self.subscribe(ticket, &mut table) {
                     self.asked.push(ticket);
                 }
             }

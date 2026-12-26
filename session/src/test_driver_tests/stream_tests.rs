@@ -536,6 +536,56 @@ component Meter:
     );
 }
 
+#[test]
+fn streams_that_open_each_other_without_end_fail_the_test() {
+    let dir = meter(
+        r#"use samples from "local/meter"
+type Message = { text: string }
+source chat() -> Message:
+  url "https://chat.example/messages"
+component Meter:
+  state sensor = "left"
+  resource reading = samples(sensor=sensor) as shape number else empty()
+  resource message = chat() when current(reading) as shape Message else empty()
+  action received:
+    sensor = sensor == "left" ? "right" : "left"
+  view:
+    column:
+      text sensor
+      text `${reading} ${message.text}`
+"#,
+    );
+    let app = &dir.0;
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"],
+        "event_streams":{"message":{"on_event":"received"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "Each opens the other":
+  answer events "reading" with [at 0 1]
+  answer events "message" with [at 0 {"text":"a"}]
+  clock +1
+test "A test after it":
+  answer events "reading" with [at 0 1]
+  expect state sensor == "left"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(app, "app.test.contract");
+    let failed = failures(&out);
+    assert!(
+        failed[0]
+            .1
+            .iter()
+            .any(|why| why.contains("Streams started more than 1000 times")),
+        "{failed:?}"
+    );
+    assert!(failed[1].1.is_empty(), "{failed:?}");
+}
+
 /// `share` cannot be computed once `ratio` is zero, so a callback that writes zero refuses.
 const REFUSING: &str = r#"type Message = { text: string }
 source chat() -> Message:
