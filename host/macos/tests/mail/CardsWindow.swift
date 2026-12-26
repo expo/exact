@@ -67,12 +67,13 @@ extension ExactMacAppDelegate {
     until("the second card's Delete") { open(cards[1]) && shut(cards[0]) }
     var gap = at(scroll(cards[0]))
     gap.y -= scroll(cards[0]).bounds.height / 2 + 8
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+    let time = ProcessInfo.processInfo.systemUptime
+    for (type, after) in [(NSEvent.EventType.leftMouseDown, 0), (.leftMouseUp, 0.65)] {
       window.sendEvent(
         NSEvent.mouseEvent(
-          with: type, location: gap, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+          with: type, location: gap, modifierFlags: [], timestamp: time + after,
+          windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+          pressure: 0)!)
     }
     until("a click elsewhere to close the card") { shut(cards[1]) }
 
