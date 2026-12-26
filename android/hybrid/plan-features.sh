@@ -75,6 +75,7 @@ plan_answers \
     --has-route-zoom \
     --has-routes \
     --has-scene-overflow \
+    --has-scroll-clip \
     --has-scroll-drags \
     --has-scroll-snap \
     --has-select \
@@ -177,6 +178,7 @@ read -r \
     has_route_zoom \
     has_routes \
     has_scene_overflow \
+    has_scroll_clip \
     has_scroll_drags \
     has_scroll_snap \
     has_select \
