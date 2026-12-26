@@ -60,6 +60,8 @@ public class Paint {
     public Style getStyle() { return style; }
     public void setStyle(Style s) { style = s; }
     public Xfermode getXfermode() { return xfermode; }
+    public ColorFilter getColorFilter() { return null; }
+    public ColorFilter setColorFilter(ColorFilter filter) { return filter; }
     public Xfermode setXfermode(Xfermode x) {
         xfermode = x;
         return x;
