@@ -189,7 +189,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
     ("start", "`progress` with `end`"),
     ("end", "`progress` with `start`"),
     ("sandbox", "`iframe`"),
-    ("src", "`iframe` or `video`"),
+    ("src", "`iframe`, `video`, `audio` or `source`"),
     ("load", "`iframe`, `image` or a native module"),
     ("message", "`iframe`, `canvas` or a native module"),
     ("document", "`scroll`"),
@@ -282,7 +282,9 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
-    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web only."),
+    ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`. Web only."),
+    ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web, iOS and macOS."),
+    ("option", "One choice of a `select`: `option \"Team\" value=\"team\"`. On the web, iOS and macOS it can hold two `text`s, its title and the line under it in the menu, and then needs a `value`."),
     ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),
     (
         "iframe",
@@ -363,9 +365,10 @@ pub fn child(parent: &str, tag: &str) -> bool {
         return crate::svg::holds(parent, tag);
     }
     !crate::svg::is_element(tag)
-        && crate::controls::check_nesting(tag, Some(parent), Span::default()).is_ok()
+        && crate::options::check_nesting(tag, Some(parent), Span::default()).is_ok()
         && (tag != "legend" || parent == "fieldset")
         && (tag != "summary" || parent == "details")
+        && (tag == "source") == matches!(parent, "video" | "audio")
         && crate::tables::check(tag, Some(parent), false, &[], &[], Default::default()).is_ok()
 }
 

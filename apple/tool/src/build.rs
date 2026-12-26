@@ -167,6 +167,7 @@ pub use swift_link::compile_macos_release;
 pub mod resident;
 pub mod seed_patches;
 pub mod sounds;
+pub mod streams;
 mod system_colours;
 mod vectors;
 pub mod wakelock;
@@ -441,6 +442,10 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
+        sources.swift(
+            enabled(exact_core_link::plan_uses_prominent_glass),
+            "glass/ButtonInk",
+        );
         let spinner = enabled(exact_core_plan::button_spinner);
         sources.swift(spinner, "glass/ButtonSpinner");
         sources.swift(spinner, "scene/SpinnerWords");
@@ -837,6 +842,7 @@ fn build_at(
             && !companion
             && !own.packages.selected()
             && !own.config.wakelock
+            && own.config.event_streams.is_empty()
             && !own.config.uikit.orientationlock
             && !commands.share
             && !commands.open_url
@@ -1262,6 +1268,7 @@ fn build_at(
         }
         own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
+        own.link_streams(prefix, &mut header, &mut registry, &mut sources);
         own.link_sounds(
             prefix,
             &plan,
@@ -1329,6 +1336,7 @@ fn build_at(
             origin.as_ref(),
             &bytes,
             app_bytecode.as_deref(),
+            own.config.event_streams.is_empty(),
         )?;
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;
