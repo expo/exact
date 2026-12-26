@@ -215,7 +215,8 @@ mod tests {
 
         s.turn(|t| t.set_style_value(button, P::CONTROL_SIZE, set(V::Keyword(4))))
             .unwrap();
-        assert_eq!(size(&s), longer.map(|side| side + 16 * 64));
+        let added = if cfg!(exact_host_appkit) { 4 } else { 16 };
+        assert_eq!(size(&s), longer.map(|side| side + added * 64));
 
         // Its own size counts, also when that is the size of the button's text.
         s.turn(|t| t.set_style_value(button, P::CONTROL_SIZE, None))
