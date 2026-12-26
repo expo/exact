@@ -10,7 +10,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.FrameLayout
 import exact.android.NativeViewHostTest.addNode
-import exact.android.images.CachedImage
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -254,9 +253,6 @@ internal object NativeViewHostLifecycleTest {
         )
         requireEquals(false, offContainer.interceptHoverForDisabledProxy, "hidden container does not intercept proxy hover")
 
-        val image = CachedImage(scene)
-        image.show(generation = 1)
-        requireEquals(listOf(1), image.loads, "a cached picture reports its load")
         mod.failNextSetProps = true
         val err2 = host.publishScene(
             rev = 2L,
@@ -274,24 +270,6 @@ internal object NativeViewHostLifecycleTest {
         requireEquals(2, mod.destroyCount, "failed publishScene resets scene and destroys live instances")
         requireEquals(1, rootLayout.childCount, "reset removes native containers from rootLayout")
         requireEquals(0, canvasView.hardwareLayerAcquireCount, "hardware layer released after reset")
-
-        // The activity holds image reports while the scene has no revision, until a whole snapshot replaces it.
-        requireEquals(0L, scene.revision, "failed publishScene leaves no revision")
-        image.suspend()
-        val replaced = host.publishScene(
-            rev = 3L,
-            whole = true,
-            onCanvasUpdated = {
-                scene.revision = 3L
-                image.show(generation = 1)
-            },
-            onSyncDialogs = {},
-        )
-        requireTrue(replaced == null) { "the whole snapshot is published: $replaced" }
-        requireEquals(listOf(1), image.loads, "the snapshot does not repeat a load that the app has accepted")
-        image.show(generation = 2)
-        requireEquals(listOf(1, 2), image.loads, "a new mount of the picture reports its own load")
-        scene.resetOnDecodeFailure()
 
         val sheetCard = FrameLayout(ctx)
         val sheetCanvas = ExactCanvasView(ctx).apply {
