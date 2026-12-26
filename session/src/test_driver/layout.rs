@@ -11,6 +11,20 @@ type Reading = Result<Vec<f64>, String>;
 /// Only a check of the baseline reports that.
 type Kept<E> = BTreeMap<&'static str, Result<Reading, E>>;
 
+/// Why a layout step ends its test.
+#[derive(Clone)]
+pub(super) enum Stop {
+    Failed(String),
+    /// The test ignores a style that can move the box.
+    Unknown(String),
+}
+
+impl From<String> for Stop {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
 /// The boxes that a test remembers, by name.
 pub(crate) struct Layouts<E>(BTreeMap<String, Kept<E>>);
 
