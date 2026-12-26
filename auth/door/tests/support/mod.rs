@@ -9,7 +9,7 @@ mod file;
 
 pub use file::FileStore;
 
-use exact_auth_door::{AccountDoor, AccountEngine, DoorConfig, DoorWork, SharedStore};
+use exact_auth_door::{AccountDoor, AccountEngine, Directories, DoorConfig, DoorWork, SharedStore};
 use exact_auth_door::{Outgoing, Phase, Product, RefreshWork, SignInStep};
 use exact_auth_oauth::{AuthConfig, AuthError, LoopbackHttpTransport, TokenResponse};
 use exact_auth_oauth::{AuthSessionController, Refreshed, TokenTransport};
@@ -417,26 +417,8 @@ impl World {
     ) -> Host<'_> {
         let signal = Arc::new(Signal::default());
         let wake = signal.clone();
-        let mut auth = self.auth();
-        if second_client.is_some() {
-            auth.authorization_endpoint
-                .push_str("?resource=https%3A%2F%2Fbooks.example%2F");
-        }
-        let config = DoorConfig {
-            auth,
-            second_client,
-            envelope: self.envelope.clone(),
-            read: CollectionPlan::decode_extended,
-            base: self.base(),
-            grants,
-            url: "/".into(),
-            silent,
-        };
-        let gate = self.gate.clone();
-        let directories = Arc::new(move |partition| Gated {
-            inner: NativeDirectory::new(partition, Default::default()),
-            gate: gate.clone(),
-        });
+        let config = self.config(grants, silent, second_client);
+        let directories = self.directories();
         let wake = Arc::new(move || wake.ring());
         let product = product(self.draws.clone());
         let door = AccountDoor::launch_in(config, product, &self.store, directories, wake).unwrap();
@@ -455,6 +437,37 @@ impl World {
             refreshed: 0,
             results: Vec::new(),
         }
+    }
+
+    pub fn config(
+        &self,
+        grants: Vec<String>,
+        silent: Duration,
+        second_client: Option<(String, String)>,
+    ) -> DoorConfig {
+        let mut auth = self.auth();
+        if second_client.is_some() {
+            auth.authorization_endpoint
+                .push_str("?resource=https%3A%2F%2Fbooks.example%2F");
+        }
+        DoorConfig {
+            auth,
+            second_client,
+            envelope: self.envelope.clone(),
+            read: CollectionPlan::decode_extended,
+            base: self.base(),
+            grants,
+            url: "/".into(),
+            silent,
+        }
+    }
+
+    pub fn directories(&self) -> Directories<Gated> {
+        let gate = self.gate.clone();
+        Arc::new(move |partition| Gated {
+            inner: NativeDirectory::new(partition, Default::default()),
+            gate: gate.clone(),
+        })
     }
 
     /// Stop the provider: nothing answers on its port.
@@ -584,15 +597,15 @@ pub struct Signal {
 }
 
 impl Signal {
-    fn ring(&self) {
+    pub fn ring(&self) {
         *self.rung.lock().unwrap() += 1;
         self.changed.notify_all();
     }
-    fn count(&self) -> u64 {
+    pub fn count(&self) -> u64 {
         *self.rung.lock().unwrap()
     }
     /// Wait for a wake after `seen`, or until `until`; a check that hangs ends at `bound`.
-    fn after(&self, seen: u64, until: Instant, bound: Instant) {
+    pub fn after(&self, seen: u64, until: Instant, bound: Instant) {
         let rung = self.rung.lock().unwrap();
         let left = until.saturating_duration_since(Instant::now());
         let (rung, _) = self

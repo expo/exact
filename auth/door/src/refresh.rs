@@ -23,6 +23,7 @@
 //! refresh token stays; one the provider refused signs the account out, and the engine that
 //! asked retires with the login.
 use crate::shared::Rotation;
+use crate::windows::Windows;
 use crate::{AccountDoor, DoorCapability, DoorWork};
 use exact_auth_oauth::{AuthError, AuthOutcome, Refresh, Refreshed, TokenTransport};
 use exact_engine_api::{FailureKind, Reply, Verdict, Work};
@@ -247,7 +248,12 @@ impl Refreshing {
     }
 }
 
-impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B, D> {
+impl<B, D, W> AccountDoor<'_, B, D, W>
+where
+    B: LeasedBackend + 'static,
+    D: StoreDirectory + 'static,
+    W: Windows,
+{
     /// The refresh steps waiting for the host. None is handed out while another holder has
     /// the store's lease.
     pub fn take_refresh(&mut self) -> Vec<RefreshWork> {
