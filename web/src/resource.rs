@@ -1311,7 +1311,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         plan.multiple_handlers(),
         &runtime,
         "node.onclick=row.press||null;",
-        page.cold.sent(),
+        page.cold.sent() + crate::preview::attached(plan),
         crate::press_keys::selected(plan),
         !plan.disabled_fieldsets().is_empty(),
     )?;
