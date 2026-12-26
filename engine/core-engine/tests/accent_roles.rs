@@ -4,6 +4,7 @@ use exact_core_engine::{CoreEngine, HostInputs};
 use exact_core_plan::{native_tables::NativeTables, Links, StyleColumn};
 use exact_engine_api::{Answered, Engine, Event, Question, StyledPlatform, Verdict, Viewport};
 use exact_scene::{Acknowledgement, Metrics, Paint, Snapshot, TextColour};
+use std::collections::BTreeSet;
 
 struct Grid;
 impl StyledPlatform for Grid {
@@ -83,14 +84,16 @@ fn open_plan(plan: exact_plan::Plan) -> (CoreEngine, Snapshot) {
     (engine, scene)
 }
 
-/// Applies the next revision and answers how many nodes it names.
+/// Applies the next revision and answers how many nodes it paints again.
 fn sync(engine: &mut CoreEngine, scene: &mut Snapshot) -> usize {
     let revision = engine.take_revision().unwrap().unwrap();
     let header = &revision.header;
     let ack = Acknowledgement::new(header.session, header.revision, header.generation);
     scene.apply(&revision).unwrap();
     assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
-    revision.nodes.len()
+    let texts = revision.colours.iter().map(|row| row.node);
+    let boxes = revision.paints.iter().map(|row| row.node);
+    texts.chain(boxes).collect::<BTreeSet<_>>().len()
 }
 
 fn node(engine: &mut CoreEngine, id: &str) -> u32 {
@@ -158,7 +161,7 @@ fn every_colour_in_an_accent_takes_it_and_follows_its_change() {
     let (mut engine, mut scene) = open(APP);
     let (black, white) = (0x000000ff, 0xffffffff);
     check(&mut engine, &scene, [0x8844ccff; 2], [white; 2]);
-    // The scope, the paints that follow it, and no other.
+    // The paints that follow the scope, and no other.
     let named = press(&mut engine, &mut scene, "recolour");
     check(
         &mut engine,
@@ -166,9 +169,9 @@ fn every_colour_in_an_accent_takes_it_and_follows_its_change() {
         [0x117733ff, 0x55dd88ff],
         [white, black],
     );
-    assert_eq!(named, if APPKIT { 7 } else { 9 });
+    assert_eq!(named, if APPKIT { 6 } else { 8 });
     // A change of another property in the scope leaves the other rows alone.
-    assert_eq!(press(&mut engine, &mut scene, "rename"), 1);
+    assert_eq!(press(&mut engine, &mut scene, "rename"), 0);
     check(
         &mut engine,
         &scene,

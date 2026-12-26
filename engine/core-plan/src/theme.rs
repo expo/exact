@@ -99,6 +99,11 @@ fn accent_row(links: &Links, p: &Plan) -> Option<u32> {
     p.theme.iter().position(accent).map(|i| i as u32)
 }
 
+#[cfg(exact_accent_roles)]
+pub(crate) fn accent_name(links: &Links, p: &Plan) -> Option<exact_plan::StrId> {
+    accent_row(links, p).map(|i| p.theme[i as usize].name)
+}
+
 /// Whether `name` stays a colour role that the engine resolves, though the design has a colour for it.
 pub(crate) fn follows_accent(links: &Links, p: &Plan, name: &str) -> bool {
     #[cfg(exact_accent_roles)]

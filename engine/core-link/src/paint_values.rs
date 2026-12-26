@@ -426,6 +426,7 @@ pub(super) fn parse(
     let mut patch = StyleProps::default();
     let resolved = v
         .as_str()
+        .filter(|s| !allow_roles.keeps_name(p, s))
         .and_then(|s| exact_core_plan::theme_paint_value(p, k, s));
     let v = resolved.as_ref().unwrap_or(v);
     if v.as_str().is_some_and(|s| {

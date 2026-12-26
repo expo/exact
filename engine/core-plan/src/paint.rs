@@ -815,6 +815,9 @@ pub struct PaintRows {
     has_corner: bool,
     mounted: bool,
     dynamic: bool,
+    /// The name of the design's accent, where the engine resolves that role.
+    #[cfg(exact_accent_roles)]
+    pub(crate) accent: Option<exact_plan::StrId>,
     ops: OpSlab,
     dynamic_ops: OpSlab,
     #[cfg(not(exact_core_product))]
@@ -946,6 +949,8 @@ fn parse_literal_op(rows: &PaintRows, p: &Plan, b: &BindingsRow, v: &Value) -> O
         .filter(|row| row.kind != 2);
     #[cfg(exact_theme_modes)]
     let token = token.filter(|row| !crate::modes::follows(row));
+    #[cfg(exact_accent_roles)]
+    let token = token.filter(|row| rows.accent != Some(row.name));
     let resolved = token.map(|row| Value::str(p.str(row.value)));
     let value = resolved.as_ref().unwrap_or(v);
     rows.metric
@@ -1250,6 +1255,8 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
         has_corner,
         mounted: BOUND && !p.regions.is_empty(),
         dynamic: DYNAMIC,
+        #[cfg(exact_accent_roles)]
+        accent: None,
         ops: OpSlab::default(),
         dynamic_ops: OpSlab::default(),
         #[cfg(not(exact_core_product))]

@@ -248,6 +248,11 @@ impl Roles {
         Self::Accent { macos }
     }
 
+    /// Whether a colour's name stays a role, though the design has a colour for it.
+    pub(super) fn keeps_name(self, plan: &Plan, name: &str) -> bool {
+        self != Self::Scene && roles::role(name).is_some_and(|id| self.keeps(plan, id))
+    }
+
     fn keeps(self, plan: &Plan, id: u8) -> bool {
         match self {
             Self::Scene => true,
@@ -650,6 +655,7 @@ fn set(
     let ink = value
         .as_str()
         .filter(|_| matches!(id, K::TextColor | K::PlaceholderColor))
+        .filter(|name| !allow_roles.keeps_name(plan, name))
         .and_then(|name| (super::THEME.colour)(plan, name))
         .map(Value::str);
     let value = ink.as_ref().unwrap_or(value);
