@@ -366,10 +366,13 @@ fn fallback_snaps_mid_grapheme_host_transitions_to_grapheme_boundaries() {
 fn a_wrapped_line_keeps_the_requested_family_weight_and_slant() {
     /// Names the chosen face by its font file, as Android does, and notes what it was asked for.
     #[derive(Default)]
-    struct FileBridge(Vec<(String, u16)>);
+    struct FileBridge {
+        shaped: Vec<(String, u16)>,
+        measured: Vec<(String, u16)>,
+    }
     impl AndroidShaperBridge for FileBridge {
         fn shape_run(&mut self, req: &HostShapeRequest<'_>) -> HostShapedRun {
-            self.0.push((req.face_key.into(), req.weight));
+            self.shaped.push((req.face_key.into(), req.weight));
             let file = match req.face_key {
                 "monospace" => "DroidSansMono.ttf#0",
                 "serif:italic" => "NotoSerif-Italic.ttf#0",
@@ -396,8 +399,9 @@ fn a_wrapped_line_keeps_the_requested_family_weight_and_slant() {
                 glyphs,
             }
         }
-        fn font_metrics(&mut self, face_key: &str, size: f32, _: u16) -> FontMetrics {
+        fn font_metrics(&mut self, face_key: &str, size: f32, weight: u16) -> FontMetrics {
             assert!(!face_key.contains(".ttf"), "{face_key} names a file");
+            self.measured.push((face_key.into(), weight));
             FontMetrics {
                 ascent: size,
                 descent: 0.0,
@@ -444,10 +448,14 @@ fn a_wrapped_line_keeps_the_requested_family_weight_and_slant() {
         let items = Items::plain("old words wrap here → new words go on below");
         let prepared = Prepared::new(&items, &styles, settings.clone(), &mut shaper).unwrap();
         assert!(prepared.layout(&mut shaper, None).len() > 2);
-        let calls = std::mem::take(&mut shaper.bridge.0);
+        let FileBridge { shaped, measured } = std::mem::take(&mut shaper.bridge);
         assert!(
-            !calls.is_empty() && calls.iter().all(|call| *call == (asked.into(), weight)),
-            "{asked} text of weight {weight} asked the host for {calls:?}"
+            !shaped.is_empty() && shaped.iter().all(|call| *call == (asked.into(), weight)),
+            "{asked} text of weight {weight} asked the host for {shaped:?}"
+        );
+        assert!(
+            measured.contains(&(asked.into(), weight)),
+            "{asked} text of weight {weight} measured {measured:?}"
         );
     }
 }
