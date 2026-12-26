@@ -3,7 +3,7 @@ use super::script_http_tests::{reported_of, reported_with, HTTP};
 use super::{request, Dir};
 
 const MANIFEST: &str = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},
-  "dataActor":{"scope":"session-reset","sources":["addNote","notes","session"]}}"#;
+  "dataActor":{"scope":"session-reset","sources":["addNote","notes","session","both","many"]}}"#;
 
 const APP: &str = r#"routes nav:
   home "/" Home
@@ -28,6 +28,10 @@ component App:
     send token = session("crash")
   action follow:
     send other = session("follow")
+  action pair:
+    send token = both("one", "two")
+  action nine:
+    send token = many()
   action leave:
     send guest = session("g")
   action load:
@@ -45,6 +49,8 @@ component App:
       button("Join", press=join, testId="join")
       button("Crash", press=crash, testId="crash")
       button("Follow", press=follow, testId="follow")
+      button("Pair", press=pair, testId="pair")
+      button("Nine", press=nine, testId="nine")
       button("Load", press=load, testId="load")
       button("Leave", press=leave, testId="leave")
       button("Sign out", press=signOut, testId="signOut")
@@ -84,10 +90,21 @@ async function session(who) {
   }
   return who + token;
 }
+const status = async (path) => (await fetch(url + path, {})).status;
+async function both(a, b) {
+  const all = await Promise.all([status("/" + a), status("/" + b)]);
+  if (all.includes(500)) throw new Error("not both");
+  return all.join("/");
+}
+async function many() {
+  const all = [];
+  for (let i = 0; i < 9; i++) all.push(status("/many").catch((e) => e.message));
+  return (await Promise.all(all)).join("/");
+}
 async function plainly() {
   return (await fetch(url + "/plain", {})).status + "/" + store.length;
 }
-export { addNote, notes, session, plainly };
+export { addNote, notes, session, both, many, plainly };
 "#;
 
 fn run(tests: &str) -> Vec<(String, usize, Vec<String>)> {
@@ -446,4 +463,54 @@ export function __exactLocalPump() {
     ];
     let rows = reported_with(build, &files);
     assert!(rows[0].2.is_empty(), "{rows:?}");
+}
+
+#[test]
+fn an_actor_has_several_requests_out() {
+    passes(
+        r#"test "the second reply first":
+  answer fetch "https://api.example.test/session" with 200 "ok"
+  answer fetch "https://api.example.test/one" with 201 "1"
+  answer fetch "https://api.example.test/two" with 202 "2"
+  defer fetch "https://api.example.test/session"
+  defer fetch "https://api.example.test/one"
+  defer fetch "https://api.example.test/two"
+  tap "pair"
+  tap "join"
+  expect fetch "https://api.example.test/" times == 3
+  release fetch "https://api.example.test/session"
+  expect state other == "b200/1"
+  release fetch "https://api.example.test/two"
+  expect state token == none
+  release fetch "https://api.example.test/one"
+  expect state token == "201/202"
+  expect no failures
+test "one of two refused":
+  answer fetch "https://api.example.test/one" with 500 "no"
+  answer fetch "https://api.example.test/two" with 200 "ok"
+  tap "pair"
+  expect tree has "failed"
+  expect no failures
+test "a ninth request":
+  answer fetch "https://api.example.test/many" with 200 "ok"
+  tap "nine"
+  expect state token == "200/200/200/200/200/200/200/200/dataActor has 8 requests out. Await one before starting another"
+  expect fetch "https://api.example.test/many" times == 8
+  tap "nine"
+  expect fetch "https://api.example.test/many" times == 16
+test "a reset with two out":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  defer fetch "https://api.example.test/one"
+  defer fetch "https://api.example.test/two"
+  tap "pair"
+  tap "signOut"
+  expect tree has "failed"
+  release fetch "https://api.example.test/one"
+  release fetch "https://api.example.test/two"
+  expect state token == none
+  tap "login"
+  expect state token == "a200/1"
+"#,
+        4,
+    );
 }
