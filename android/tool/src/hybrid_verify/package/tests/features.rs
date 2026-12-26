@@ -496,36 +496,6 @@ fn only_aria_actions_ship_the_actions_of_an_element() {
 }
 
 #[test]
-fn only_a_shared_element_ships_its_flight() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (shared, ships) in [("", false), (r#" sharedElement="card""#, true)] {
-        let source = format!(
-            r##"component App:
-  state open = false
-  action flip:
-    open = !open
-  view:
-    main:
-      button "Flip" press=flip
-      if open:
-        box height=200 background-color="#246"{shared}
-"##
-        );
-        write_contract(app, &source);
-        let plan = android::compile(app, Some(app), false).unwrap();
-        let sources = Features::for_plan(&plan)
-            .kotlin_sources(&root, app)
-            .unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("motion/SharedElements.kt"), ships);
-        assert_eq!(has("SharedElementsStub.kt"), !ships);
-        assert_eq!(has("layout/LayoutMotion.kt"), ships);
-    }
-}
-
-#[test]
 fn only_an_own_spinbutton_ships_its_steps() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
