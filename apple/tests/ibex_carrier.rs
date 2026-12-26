@@ -667,6 +667,7 @@ component App:
     for (body, code, message) in [
         ("busy", "busy", generic),
         ("invalidArgument", "invalidArgument", generic),
+        ("PERMISSION_DENIED", "PERMISSION_DENIED", generic),
         ("busy: private", "error", generic),
         ("unsafeInteger", "error", generic),
         ("unsafeInteger\0Field rows[].id", "error", "Field rows[].id"),

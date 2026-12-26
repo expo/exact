@@ -960,6 +960,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
             media::PACKAGE_ID if media::VIDEO_CALLS.contains(&name) => Some((name, id)),
+            clipboard::PACKAGE_ID if name == clipboard::READ_TEXT => Some((name, id)),
             _ => None,
         }
     })
@@ -1023,7 +1024,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "android")
         }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
-            matches!(target, "android" | "linux")
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (scanner::PACKAGE_ID, _, _) => matches!(target, "ios" | "web"),

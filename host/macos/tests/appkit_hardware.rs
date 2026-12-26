@@ -648,6 +648,7 @@ fn build_window_fixture(
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
         "Definitions" => Some("-lExactDictionary"),
+        "Pasteboard" => Some("-lExactClipboard"),
         _ => None,
     } {
         compile

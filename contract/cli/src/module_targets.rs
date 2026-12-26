@@ -275,23 +275,16 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     })
 }
 
-/// The remedy for `readText` on a host that only writes the clipboard.
+/// The remedy for `readText` on Windows, which only writes the clipboard.
 pub(crate) fn clipboard_read_refusal(
     package: &str,
     operation: &str,
     target: &str,
 ) -> Option<String> {
-    if (package, operation) != (local::clipboard::PACKAGE_ID, local::clipboard::READ_TEXT) {
-        return None;
-    }
-    let instead = match target {
-        "ios" | "macos" => "handle `paste` on a text `input` or `textarea`, whose event has the text that a person pastes",
-        "windows" => "let a person paste into a text field",
-        _ => return None,
-    };
-    Some(format!(
-        "`readText` from `@exact/clipboard` is not available on `{target}` yet. It works on Android, Linux and the web. On `{target}`, {instead}."
-    ))
+    let read = (local::clipboard::PACKAGE_ID, local::clipboard::READ_TEXT);
+    (target == "windows" && (package, operation) == read).then(|| {
+        "`readText` from `@exact/clipboard` is not available on `windows` yet. It works on iOS, macOS, Android, Linux and the web. On `windows`, let a person paste into a text field.".into()
+    })
 }
 
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
