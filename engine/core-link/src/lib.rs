@@ -463,6 +463,9 @@ fn link_product<const EMIT: bool>(
         Some("regions_with")
     };
     let mut options = String::new();
+    if exact_core_plan::rows_beside(p) {
+        options.push_str(".with_rows_beside()");
+    }
     if regions.is_some() && exact_core_plan::needs_conditional_descriptions(p) {
         options.push_str(".with_descriptions()");
     }
