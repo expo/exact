@@ -3262,6 +3262,7 @@ component App:
 ### `type-named-argument`
 
 ```text
+`…` is not a name of this file, and only a module's operation takes named arguments here. If a module of the app declares `…`, add it to the names of that module's `use` line, as in `use … from "local/name"`. A function of the app's own code takes its arguments in order, without names
 named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional
 ```
 
@@ -4558,7 +4559,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, openURL, openWindow, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, captureScreenshot, openDevTools, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, openURL, openWindow, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, captureScreenshot, openDevTools, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
