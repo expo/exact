@@ -22,6 +22,8 @@ func macEditsSettled(_ host: SessionView, includingModules: Bool = true) -> Bool
 let macHasTabRanks = false
 let macGroupedLineInset: CGFloat = 10
 let macValuedMask: UInt32 = 1
+func macShowsBorders() -> Bool { false }
+@MainActor func observeMacBorders(_ changed: @escaping @MainActor () -> Void) -> NSObject? { nil }
 
 struct MacBackground {
   var active = false
