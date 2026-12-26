@@ -171,9 +171,11 @@ final class AccessibilityChecks {
     }
     host.layoutIfNeeded()
     let status = { (view: UIView) in view.accessibilityExpandedStatus.rawValue }
-    func chevron(_ view: UIView) -> CGFloat {
-      let last = snapshot.children(UInt32(view.tag)).last.flatMap { snapshot.node($0) }
-      return last?.frame.midX ?? -1
+    func chevron(_ view: UIView) -> UIView {
+      host.views[snapshot.children(UInt32(view.tag)).last!]!
+    }
+    let mirrored = [label, terms].map {
+      chevron($0).effectiveUserInterfaceLayoutDirection == .rightToLeft
     }
     let layer = host.layers[card] ?? host.views[card]?.layer
     let lines = layer?.sublayers?.compactMap { ($0 as? CAShapeLayer)?.path?.boundingBoxOfPath }
@@ -181,7 +183,11 @@ final class AccessibilityChecks {
     records.append([
       "states": [label, terms, plain, flip].map(status),
       "traits": label.accessibilityTraits.contains(.button),
-      "trails": [chevron(label) > label.bounds.midX, chevron(terms) < terms.bounds.midX],
+      "trails": [
+        chevron(label).frame.midX > label.bounds.midX,
+        chevron(terms).frame.midX < terms.bounds.midX,
+      ],
+      "mirrored": mirrored,
       "inset": inset,
     ])
     guard step == 0 else { return finish() }

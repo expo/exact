@@ -313,6 +313,7 @@ fn a_disclosure_speaks_its_state_and_gives_up_the_keyboard() -> Result<()> {
                 "states": [label, 2, label, 0],
                 "traits": true,
                 "trails": [true, true],
+                "mirrored": [false, true],
                 "inset": true
             })
         };
