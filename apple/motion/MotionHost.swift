@@ -532,8 +532,10 @@ final class MotionHost: NSObject {
     pressStates[id] = PressState(
       row: row, owner: owner, control: control, isPressed: held && enabled)
     if !same { unhook(previous?.control) }
-    if held, var released = previous?.row {
-      if enabled {
+    // A child keeps its view, and so its pressed look, when its control gets another.
+    let kept = owner != id && previous?.isPressed == true
+    if held || kept, var released = previous?.row {
+      if held && enabled {
         released.flags &=
           ~row.flags
           & (MotionPressFlag.hasOpacity | MotionPressFlag.hasScale | MotionPressFlag.hasBg)
@@ -541,7 +543,9 @@ final class MotionHost: NSObject {
       if released.flags != 0 {
         applyPressVisual(id, row: released, pressed: false, animated: false, on: session)
       }
-      if enabled { applyPressVisual(id, row: row, pressed: true, animated: false, on: session) }
+      if held && enabled {
+        applyPressVisual(id, row: row, pressed: true, animated: false, on: session)
+      }
     } else if enabled, let view = session.views[id],
       view.layer.animation(forKey: "exact.press.transform") != nil
         || view.layer.animation(forKey: "exact.press.opacity") != nil

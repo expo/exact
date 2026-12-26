@@ -81,6 +81,26 @@ fn a_button_keeps_the_width_of_the_longest_title_it_names() -> Result<()> {
 }
 
 #[test]
+#[ignore = "holds a row on a simulator and looks at the children that it names"]
+fn a_held_row_shows_the_press_of_the_children_it_names() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/child-press.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "child-press", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("child-press-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe =
+        include_str!("accessibility/ChildPress.swift").replace("child-press", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "ChildPress")?;
+    device.delete()
+}
+
+#[test]
 #[ignore = "compares stacked buttons with UIKit's own on a simulator"]
 fn a_native_button_that_stacks_two_texts_shows_uikits_subtitle() -> Result<()> {
     let out = tempfile::tempdir().map_err(|e| e.to_string())?;
