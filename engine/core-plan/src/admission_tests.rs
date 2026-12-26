@@ -263,7 +263,7 @@ fn android_takes_a_cards_delete_and_no_authored_swipe_group() {
     }
 }
 
-/// LLP 1263.004 D14: only Android reports a row's swipe, and it reports nothing else as `toggle`.
+/// LLP 1263.004 D14: Android, iOS and macOS report a row's swipe. Android reports nothing else as `toggle`.
 #[test]
 fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
     use AdmissionHost::*;
@@ -271,8 +271,8 @@ fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
     let popover = "column id=\"menu\" popover=\"auto\" toggle=changed:\n        text \"Menu\"";
     for (view, host, refused) in [
         (row, AndroidCanvas, None),
-        (row, UIKit, Some("handlers.swipe-toggle")),
-        (row, AppKit, Some("handlers.swipe-toggle")),
+        (row, UIKit, None),
+        (row, AppKit, None),
         (row, Gtk, Some("handlers.event.toggle")),
         (popover, AndroidCanvas, Some("handlers.toggle-target")),
         (popover, UIKit, Some("handlers.toggle-target")),
