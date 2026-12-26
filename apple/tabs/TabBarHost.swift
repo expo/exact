@@ -1,6 +1,8 @@
 import ObjectiveC
 import UIKit
 
+@inline(__always) private func columnContainer(_ nav: UIViewController) -> UIViewController { nav }
+
 private final class TabBarHostAssocKey {
   static let token = TabBarHostAssocKey()
 }
@@ -55,7 +57,6 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   private var slotControllers: [UIViewController] = []
   private var selectedTabIndex: Int = 0
   private weak var adoptedNav: UINavigationController?
-  private var adoptedSecondaryNavs: [UINavigationController] = []
   private var accessoryNode: UInt32 = 0
   private weak var accessoryView: UIView?
   private var accessoryWrapper: UIView?
@@ -366,39 +367,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     if let session, releasedAccessory != 0, session.views[releasedAccessory] != nil {
       session.mount(releasedAccessory, ordering: true, framing: true)
     }
-    let restoreNav: (UINavigationController) -> Void = { nav in
-      Self.detachController(nav)
-      guard let session else { return }
-      if let owner = session.hostViewController() {
-        owner.addChild(nav)
-        session.addSubview(nav.view)
-        nav.view.frame = session.bounds
-        nav.didMove(toParent: owner)
-      } else {
-        session.addSubview(nav.view)
-        nav.view.frame = session.bounds
-      }
-    }
-    for sec in adoptedSecondaryNavs {
-      restoreNav(sec)
-    }
-    adoptedSecondaryNavs.removeAll()
-    if let nav = adoptedNav {
-      adoptedNav = nil
-      #if NAVIGATION
-        if let session, session.navigation[outletNode] === nav {
-          restoreNav(nav)
-          session.layoutEntries()
-        } else {
-          nav.delegate = nil
-          Self.detachController(nav)
-        }
-      #else
-        nav.delegate = nil
-        Self.detachController(nav)
-      #endif
-    }
-    detachInactiveSlotNavs(except: nil)
+    let returned = releaseSlots(to: session)
+    adoptedNav = nil
     if let tbc = tabController {
       tbc.delegate = nil
       Self.detachController(tbc)
@@ -414,6 +384,11 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     barNode = 0
     outletNode = 0
     hidden = false
+    #if NAVIGATION
+      if returned { session?.layoutEntries() }
+    #else
+      _ = returned
+    #endif
   }
 
   // UIKit pushes a More row without calling the tab selection delegate.
@@ -516,15 +491,57 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     #endif
   }
 
-  private func detachInactiveSlotNavs(except active: UINavigationController?) {
-    for slot in slotControllers {
-      for child in slot.children {
-        guard let nav = child as? UINavigationController, nav !== active else { continue }
-        nav.delegate = nil
-        Self.detachController(nav)
-      }
+  private static func removeColumns(
+    in slot: UIViewController, keeping pages: [UIViewController] = []
+  ) {
+    for child in slot.children where !pages.contains(where: { $0 === child }) {
+      guard child is UINavigationController || child is UISplitViewController else { continue }
+      (child as? UINavigationController)?.delegate = nil
+      detachController(child)
     }
   }
+
+  private static func move(
+    _ pages: [UIViewController], to parent: UIViewController?, in view: UIView
+  ) {
+    // The detail split may still hold the sidebar. Let it return the sidebar
+    // before taking either column. Keep the detail stack inside its split.
+    for page in pages.reversed() where page.parent !== parent {
+      detachController(page)
+    }
+    for page in pages {
+      let entering = page.parent !== parent
+      if entering { parent?.addChild(page) }
+      if page.view.superview !== view { view.addSubview(page.view) }
+      if entering, let parent { page.didMove(toParent: parent) }
+    }
+  }
+
+  @discardableResult private func releaseSlots(to session: SessionView?) -> Bool {
+    defer { for slot in slotControllers { Self.removeColumns(in: slot) } }
+    #if NAVIGATION
+      guard let session, !slotControllers.isEmpty else { return false }
+      let pages = liveColumns(in: outletNode, on: session).filter { page in
+        slotControllers.contains { $0 === page.parent }
+          || (page.parent == nil && page.viewIfLoaded?.superview == nil)
+      }
+      Self.move(pages, to: session.hostViewController(), in: session)
+      return !pages.isEmpty
+    #else
+      return false
+    #endif
+  }
+
+  #if NAVIGATION
+    private func liveColumns(in outlet: UInt32, on session: SessionView) -> [UIViewController] {
+      let primary: [UIViewController] = [session.navigation[outlet]].compactMap { $0 }
+      guard session.splitColumnCount(outlet) > 1 else { return primary }
+      return primary
+        + session.splitColumnNavs().filter {
+          session.splitColumnOwner($0)?.outlet == outlet
+        }.map { columnContainer($0) }
+    }
+  #endif
 
   private func findTabBar(in snapshot: Snapshot) -> ExactSceneTabBar? {
     for id in snapshot.all {
@@ -702,11 +719,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     defer { updating = false }
 
     if structureChanged {
-      // Detach adopted navigation controllers before replacing slotControllers so UIKit
-      // never orphans them inside discarded slot view controllers.
-      if let nav = adoptedNav { Self.detachController(nav) }
-      for sec in adoptedSecondaryNavs { Self.detachController(sec) }
-      detachInactiveSlotNavs(except: adoptedNav)
+      releaseSlots(to: session)
       slotControllers = items.map { _ in
         let vc = UIViewController()
         vc.view.backgroundColor = .clear
@@ -936,49 +949,21 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     #if NAVIGATION
       guard let nav = session.navigation[outlet] else { return false }
       let multiColumn = session.splitColumnCount(outlet) > 1
-      let secondaryNavs =
-        multiColumn
-        ? session.splitColumnNavs().filter { session.splitColumnOwner($0)?.outlet == outlet }
-        : []
-      let activeNavs = [nav] + secondaryNavs
-      for child in container.children {
-        guard let existing = child as? UINavigationController,
-          !activeNavs.contains(where: { $0 === existing })
-        else { continue }
-        existing.delegate = nil
-        Self.detachController(existing)
-      }
-      // When multi-column splits are active on this outlet, also adopt secondary column navs
-      // into the active tab container so split panes render inside the tab controller.
-      var enteredFromOutside = false
-      let adoptOne: (UINavigationController) -> Void = { controller in
-        controller.view.autoresizingMask = multiColumn ? [] : [.flexibleWidth, .flexibleHeight]
-        if controller.parent !== container {
-          enteredFromOutside =
-            enteredFromOutside || !self.slotControllers.contains { $0 === controller.parent }
-          Self.detachController(controller)
-          container.addChild(controller)
-          container.view.addSubview(controller.view)
-          controller.didMove(toParent: container)
-        } else if controller.view.superview !== container.view {
-          container.view.addSubview(controller.view)
-        }
-      }
+      let pages = liveColumns(in: outlet, on: session)
+      Self.removeColumns(in: container, keeping: pages)
       if let prev = adoptedNav, prev !== nav,
         prev.parent === container || !slotControllers.contains(where: { $0 === prev.parent })
       {
         Self.detachController(prev)
       }
-      adoptOne(nav)
-      adoptedSecondaryNavs.removeAll()
-      if multiColumn {
-        for sec in secondaryNavs {
-          adoptOne(sec)
-          adoptedSecondaryNavs.append(sec)
-        }
-      } else {
-        nav.view.frame = container.view.bounds
+      let enteredFromOutside = pages.contains { page in
+        page.parent !== container && !slotControllers.contains { $0 === page.parent }
       }
+      for page in pages {
+        page.view.autoresizingMask = multiColumn ? [] : [.flexibleWidth, .flexibleHeight]
+      }
+      Self.move(pages, to: container, in: container.view)
+      if !multiColumn { nav.view.frame = container.view.bounds }
       adoptedNav = nav
       return enteredFromOutside
     #else

@@ -1,11 +1,25 @@
 import UIKit
 
+@MainActor func columnContainer(_ nav: UINavigationController) -> UIViewController {
+  if let split = nav.splitViewController { return split }
+  return nav
+}
+
 // Exercises per-tab navigation controller retention, lazy vs realized UIKit tab selection,
 // disabled tab refusal, and teardown cleanup for inactive tab stacks.
 @main
 @MainActor
 struct TabStackProbeMain {
   private final class SpyDelegate: NSObject, UINavigationControllerDelegate {}
+
+  private static func mount(
+    _ page: UIViewController, on owner: UIViewController, in session: SessionView
+  ) {
+    owner.addChild(page)
+    session.addSubview(page.view)
+    page.view.frame = session.bounds
+    page.didMove(toParent: owner)
+  }
 
   static func main() {
     guard #available(iOS 18.0, *) else {
@@ -31,10 +45,7 @@ struct TabStackProbeMain {
     let tab0Root = UIViewController()
     session.controllers[1] = tab0Root
     nav0.setViewControllers([tab0Root], animated: false)
-    owner.addChild(nav0)
-    session.addSubview(nav0.view)
-    nav0.view.frame = session.bounds
-    nav0.didMove(toParent: owner)
+    mount(nav0, on: owner, in: session)
     session.navigation[10] = nav0
 
     let snap = Snapshot()
@@ -143,15 +154,21 @@ struct TabStackProbeMain {
       tbc.selectedTab === tbc.tabs[1],
       "refused realized tab tap must revert UIKit selection to engine tab")
 
-    // 4b. Multi-column <-> single-column transitions:
-    //     - in-place multi-column toggle clears autoresizingMask
-    //     - leaving a multi-column tab detaches its narrow split nav from slot1
-    //     - tapping that tab defers selection instead of flashing half-width nav1
-    //     - returning to multi-column tab 1 preserves nav0 in slot0
+    // 4b. Switch tabs with a detail in a split and one that has a bare stack.
     let secNav = UINavigationController(rootViewController: UIViewController())
-    session.splitCounts[10] = 2
-    session.secondaryNavs = [(outlet: 10, column: 1, nav: secNav)]
+    let bare = UINavigationController()
+    let split = UISplitViewController(style: .doubleColumn)
+    split.traitOverrides.horizontalSizeClass = .regular
+    split.setViewController(secNav, for: .secondary)
+    mount(split, on: owner, in: session)
+    split.view.layoutIfNeeded()
+    session.splitCounts[10] = 3
+    session.secondaryNavs = [(10, 1, secNav), (10, 2, bare)]
     session.syncTabBarHost()
+    let pages: [UIViewController] = [nav1, split, bare]
+    check(
+      secNav.splitViewController === split && pages.allSatisfy { $0.parent === slot1 },
+      "tab must keep the detail in its split beside the primary and bare stacks")
     check(
       nav1.view.autoresizingMask.isEmpty,
       "in-place multi-column transition must clear nav autoresizingMask")
@@ -160,9 +177,11 @@ struct TabStackProbeMain {
     prepareTabStack(session, 10, [ExactSceneEntry(visit: 1, node: 10)])
     session.splitCounts[10] = 1
     session.secondaryNavs.removeAll()
-    secNav.willMove(toParent: nil)
-    secNav.view.removeFromSuperview()
-    secNav.removeFromParent()
+    for page in pages.dropFirst() {
+      page.willMove(toParent: nil)
+      page.view.removeFromSuperview()
+      page.removeFromParent()
+    }
     check(session.navigation[10] === nav0, "returning to tab 0 must reuse nav0")
     check(
       nav1.parent == nil && nav1.delegate == nil && slot1.children.isEmpty,
@@ -231,10 +250,7 @@ struct TabStackProbeMain {
       sSession.controllers = [1: vcA, 2: vcB, 3: vcC]
       let navA = sSession.makePrimaryNavigationController(outlet: 10)
       navA.setViewControllers([vcA], animated: false)
-      sOwner.addChild(navA)
-      sSession.addSubview(navA.view)
-      navA.view.frame = sSession.bounds
-      navA.didMove(toParent: sOwner)
+      mount(navA, on: sOwner, in: sSession)
       sSession.navigation[10] = navA
 
       let sSnap = Snapshot()
@@ -326,10 +342,7 @@ struct TabStackProbeMain {
       rSession.controllers = [1: rA, 2: rB]
       let rNavA = rSession.makePrimaryNavigationController(outlet: 10)
       rNavA.setViewControllers([rA], animated: false)
-      rOwner.addChild(rNavA)
-      rSession.addSubview(rNavA.view)
-      rNavA.view.frame = rSession.bounds
-      rNavA.didMove(toParent: rOwner)
+      mount(rNavA, on: rOwner, in: rSession)
       rSession.navigation[10] = rNavA
       let rSnap = Snapshot()
       rSnap.all = [1, 10, 2, 3, 4]

@@ -69,9 +69,15 @@ fn realized_tab_stacks_stay_attached_and_lazy_tabs_defer_selection() {
         ),
         (
             "leaks-inactive",
-            "detachInactiveSlotNavs(except: nil)",
-            "let _ = adoptedNav",
+            "Self.removeColumns(in: slot)",
+            "_ = slot",
             "teardown must detach inactive nav1 and clear its delegate",
+        ),
+        (
+            "takes-detail-out-of-split",
+            "columnContainer($0)",
+            "$0 as UIViewController",
+            "tab must keep the detail in its split beside the primary and bare stacks",
         ),
     ];
     let seeded: Vec<_> = seeds
