@@ -503,7 +503,7 @@ fn prepare_inner(
     ))?;
     if standalone && collected.reads > 0 {
         let icons = admitted.check_files(app, "web");
-        icons.map_err(input_error("Export the icon again as a PNG"))?;
+        icons.map_err(input_error("Correct the icon or `assets` in app.json"))?;
     }
     #[cfg(test)]
     {
@@ -565,7 +565,9 @@ fn prepare_inner(
     modules::Modules::init(manifest, &mut plan, map, app, census, &mut assets, resolve)?;
     for (file, bytes) in &assets {
         if let Some(path) = file.strip_prefix("exact-app-modules/") {
-            external_inputs.insert(format!("modules/web/{path}"), bytes.clone());
+            let own = format!("modules/web/{path}");
+            let listed = path.starts_with("assets/") && !app.join(&own).exists();
+            external_inputs.insert(if listed { path.into() } else { own }, bytes.clone());
         }
     }
     census.modules.address(&mut assets);
@@ -792,8 +794,7 @@ fn prepare_inner(
     let can_split = !matches!(cold_entries, ColdEntries::Full)
         && !client_shell
         && !plan.facts.replies.enabled();
-    let split_shell = client_shell && standalone && !options.development;
-    let cache_session = split_shell && !plan.facts.replies.enabled();
+    let cache_session = client_shell && standalone && !options.development;
     let full_documents =
         can_split && standalone && snapshot.is_none() && !routes::split::selected(&plan);
     let supports_regions = full_documents && !drawing::Drawings::any_surface(&plan);
@@ -828,7 +829,7 @@ fn prepare_inner(
     ) && !uses_sdui
         && can_split;
     let account = admission::auth::declared(&plan);
-    let split_shell = split_shell && snapshot.is_none() && !uses_sdui;
+    let split_shell = cache_session && snapshot.is_none() && !uses_sdui;
     census.data_regions = (full_documents || split_shell)
         && !account
         && drawing::Drawings::data_blockers(&plan).is_empty()
