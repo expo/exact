@@ -3,7 +3,9 @@
 // the session has asked its guard, so the module of a refused view is never requested. A press on
 // an allowed page still counts once if it comes early, and a view that fails to load is tried again.
 // In a shell with tabs a page brings the views that it draws: its own, those under it in a stack,
-// and the first page of every tab where all tabs show at once.
+// and the first page of every tab where all tabs show at once. A page with a document of its own
+// starts the same way. If its start differs, because it alone sends a request at once, the document
+// names that start as one more module.
 import assert from 'node:assert/strict';
 import {beforeAll, test} from 'bun:test';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -85,12 +87,12 @@ ${view}`;
 export function clientShellTests(engines, work, publish) {
   let sites;
   beforeAll(() => {
-    const site = (name, text) => {
+    const site = (name, text, options = {}) => {
       const app = join(work(), name + '-app');
       mkdirSync(app);
       writeFileSync(join(app, 'app.contract'), text);
       writeFileSync(join(app, 'app.json'), JSON.stringify({
-        app: {id: 'test.' + name, name: 'Guarded'}, web_routes: {client_shell: true},
+        app: {id: 'test.' + name, name: 'Guarded'}, web_routes: {client_shell: true}, ...options,
       }));
       return publish(name, app);
     };
@@ -100,6 +102,9 @@ export function clientShellTests(engines, work, publish) {
       panel: site('panel', tabbed(stacks(' role="tabpanel"'))),
       list: site('list', tabbed(stacks(''))),
       members: site('members', tabbed(stacks(' role="tabpanel"'), '    when session == "in" else redirect verify\n')),
+      entries: site('entries', source('session == "in"'), {web_entries: ['/verify', '/page3']}),
+      apart: site('apart', source('session == "in"',
+        '  resource who = whoami() when top(nav).name == "page3" as shape Who else empty()\n'), {web_entries: ['/verify', '/page3']}),
       asked: site('asked', source('who.id == "me"', '  resource who = whoami() as shape Who else empty()\n')),
     };
   });
@@ -272,6 +277,46 @@ export function clientShellTests(engines, work, publish) {
       assert.deepEqual(asked, ['account', 'runtime', 'account']);
       assert.deepEqual(errors, []);
     });
+
+    for (const [site, first, second] of [['entries', [], []], ['apart', ['$start:0'], ['$start:1']]])
+      run(`opens a page with a document of its own (${site})`, site, async ({page, asked, errors, at, origin}) => {
+        const reads = [];
+        await page.route('https://routes.example/**', route => {
+          reads.push(route.request().url());
+          return route.fulfill({json: {id: 'me'}, headers: {'access-control-allow-origin': '*'}});
+        });
+        const modules = async (names, act) => {
+          asked.length = 0;
+          await act();
+          assert.deepEqual(asked.sort(), [...names].sort());
+        };
+        await modules([...first, 'runtime', 'verify'], async () => {
+          await page.goto(origin + 'verify');
+          assert.doesNotMatch(await (await fetch(origin + 'verify')).text(), /Screen (?!verify)/);
+          await at('verify');
+        });
+        await modules([...second, 'runtime', 'verify'], async () => {
+          await page.goto(origin + 'page3');
+          await at('verify', '/verify?next=%2Fpage3');
+        });
+        reads.length = 0;
+        await modules(['page3'], async () => {
+          await page.getByTestId('enter').click();
+          await at('page3');
+        });
+        await modules([...second, 'runtime', 'page3'], async () => {
+          await page.goto(origin + 'page3');
+          await at('page3');
+        });
+        await modules([...first, 'home', 'runtime'], async () => {
+          await page.goto(origin);
+          await at('home', '/');
+        });
+        await page.getByTestId('add').click();
+        assert.equal(await page.getByTestId('add').textContent(), '1');
+        assert.equal(reads.length, site === 'apart' ? 2 : 0);
+        assert.deepEqual(errors, []);
+      });
 
     run('fetches no view while a guard waits for its answer', 'asked', async ({page, asked, errors, at, origin}) => {
       for (const [id, name, path] of [['other', 'verify', '/verify?next=%2Fpage2'], ['me', 'page2', '/page2']]) {

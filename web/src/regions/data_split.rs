@@ -61,12 +61,13 @@ fn runtime(
     cooperative: bool,
     deferred: bool,
     shell: bool,
-    guarded: bool,
+    guards: Option<bool>,
     every_tab: bool,
     contexts: &BTreeMap<String, &str>,
     late: &[String; 3],
     inert: Inert,
 ) -> String {
+    let guarded = guards.is_some();
     // With guards the session names the views (`GUARDED_START`).
     let restore = optional(!groups.is_empty(), || {
         let names = serde_json::to_string(groups).unwrap();
@@ -114,7 +115,13 @@ fn runtime(
             !groups.is_empty(),
             ".flatMap(n=>[n,...Object.hasOwn(regionGroups,n)?regionGroups[n]:[]])",
         );
+        let (module, start) = match guards {
+            Some(true) => ("[m]", "m.default"),
+            _ => ("", "regionLibrary.start"),
+        };
         let views = GUARDED_START
+            .replace("/*module*/", module)
+            .replace("/*start*/", start)
             .replace("/*argument*/", argument)
             .replace("/*groups*/", grouped);
         (format!("{views}{wait}()"), "door.root")
@@ -264,8 +271,8 @@ fn runtime(
 /// asks again in case an answer changed while they loaded, and lets the start go on. A failed fetch
 /// keeps the started session at the door, for the boot's next try.
 const GUARDED_START: &str = concat!(
-    "async()=>{door.root??=regionScript.parentElement;",
-    "if(!door.run){door.run=regionLibrary.start(door.root/*argument*/);door.views=door.run.next().value}",
+    "async(/*module*/)=>{door.root??=regionScript.parentElement;",
+    "if(!door.run){door.run=/*start*/(door.root/*argument*/);door.views=door.run.next().value}",
     "for(let names;(names=door.views?.()/*groups*/.filter(n=>Object.hasOwn(regionPaths,n)&&!regionLoaded.has(n)))?.length;)",
     "await Promise.all(names.map(regionModule))}).then(",
 );
@@ -419,15 +426,17 @@ fn capture(
     )
 }
 
-/// Move the session's URL reader to the boot unless an early request already supplies it.
+const LAUNCH_CODEC: &str = "document.currentScript.parentElement.exactLaunchScript.exactLaunch";
+
+/// Move the session's URL reader to the boot unless an early request of the document already
+/// supplies it (`LAUNCH_CODEC`).
 pub(crate) fn shell_codec(plan: &Plan, launch: bool, activation: &mut String) -> String {
-    if launch {
-        return "document.currentScript.parentElement.exactLaunchScript.exactLaunch".into();
-    }
     let encoder = pick(crate::routes::prelude_encodes(plan), ",urlEncode");
     let decoder = pick(crate::route_window::decodes(plan), ",urlDecode");
     let names = format!("routeRows,paramNames,routePathname,routeURL{encoder}{decoder}");
-    activation.push_str(&format!("const {{{names}}}=r.codec;"));
+    if !launch {
+        activation.push_str(&format!("const {{{names}}}=r.codec;"));
+    }
     let prelude = crate::routes::url_prelude(plan);
     format!("document.currentScript.parentElement.codec=(()=>{{{prelude}return{{{names}}}}})()")
 }
@@ -443,6 +452,7 @@ fn shell_boot(
     markup: &[u8],
     hides: bool,
     below: &Below,
+    start: Option<&str>,
 ) -> String {
     let continuation = super::continuation_declaration(runtime);
     let manifest = crate::sanitize::escape_inline_script(manifest);
@@ -463,6 +473,7 @@ fn shell_boot(
         .drawn_roots()
         .map(|name| format!("names.push({});", resource::quote(name)))
         .collect();
+    let start = start.map(resource::quote).unwrap_or_default();
     // Only the session can tell whether a guard allows the page.
     let refusable: Vec<_> = plan
         .routes
@@ -472,10 +483,11 @@ fn shell_boot(
         .collect();
     let asks = optional(!refusable.is_empty(), || {
         let names = serde_json::to_string(&refusable).unwrap();
-        format!("if({names}.includes(d.row.name))return[];")
+        format!("if({names}.includes(d.row.name))return[{start}];")
     });
+    let first = optional(!start.is_empty(), || format!("{start},"));
     setup.push_str(&format!(
-        "const opening=()=>{{const d=codec.routeURL(location.pathname+location.search,true),names=[d.row.name];{asks}{parents}{roots}return names}};"
+        "const opening=()=>{{const d=codec.routeURL(location.pathname+location.search,true),names=[{first}d.row.name];{asks}{parents}{roots}return names}};"
     ));
     let start = pick(hides, "document.body.exactStart=");
     let open = concat!(
@@ -522,7 +534,7 @@ pub(crate) fn admitted(
     map: &contract::SourceMap,
 ) -> bool {
     if plan.facts.route_options.client_shell {
-        return shell_blockers(plan, documents).is_empty();
+        return shell_blockers(plan).is_empty();
     }
     let written = map.wrote_notfound();
     #[cfg(test)]
@@ -531,13 +543,9 @@ pub(crate) fn admitted(
 }
 
 /// Every rule of the plan's own that keeps a client shell's views in its one script.
-pub(crate) fn shell_blockers(plan: &Plan, documents: &[(String, String)]) -> Vec<&'static str> {
+pub(crate) fn shell_blockers(plan: &Plan) -> Vec<&'static str> {
     let stands = !crate::routes::activated(plan, false) || crate::routes::standalone(plan);
     let mut rules = holding([
-        (
-            documents.len() != 1,
-            "A route has a document of its own for its head or web_entries",
-        ),
         (
             plan.routes.iter().filter(|r| !r.notfound).nth(1).is_none(),
             "The app has one route",
@@ -649,6 +657,12 @@ pub(crate) fn split(
     let fallback = plan.route_index().fallback();
     let mut routes: BTreeMap<&str, (Option<String>, bool)> = BTreeMap::new();
     let mut placed = Vec::new();
+    let shell = census.shell_codec.is_some();
+    // The documents of a shell share a start, unless only one of them sends a request at once.
+    let names: Vec<_> = (0..documents.len())
+        .map(|i| format!("{START}{i}"))
+        .collect();
+    let mut starts = BTreeMap::new();
     for (url, file) in documents {
         let Some(range) = activations.get(file) else {
             continue;
@@ -660,7 +674,16 @@ pub(crate) fn split(
         let route = plan.str(plan.routes[index].name);
         let html = files.get(file).ok_or("Missing data split document")?;
         let module = route_module(activation_body(html, range.clone(), file)?, census);
-        let (shared, agrees) = routes.entry(route).or_insert((None, true));
+        let key = if shell {
+            let mut known = routes.iter();
+            let same = known.find(|(_, row)| row.0.as_ref() == Some(&module));
+            let key = same.map_or(names[routes.len()].as_str(), |(key, _)| *key);
+            starts.insert(file.as_str(), key);
+            key
+        } else {
+            route
+        };
+        let (shared, agrees) = routes.entry(key).or_insert((None, true));
         *agrees &= shared.as_ref().is_none_or(|first| *first == module);
         shared.get_or_insert(module);
         placed.push((file.clone(), index, range.clone()));
@@ -670,7 +693,6 @@ pub(crate) fn split(
         .filter_map(|(route, (module, agrees))| Some((route, module.filter(|_| agrees)?)))
         .collect();
     let mut views = BTreeMap::new();
-    let shell = census.shell_codec.is_some();
     let shared = if shell || modules.len() > 1 {
         super::data_library::share(&modules, &RUNTIME_NAMES)?
     } else {
@@ -694,17 +716,32 @@ pub(crate) fn split(
     };
     let moved = !views.is_empty();
     let guarded = shell && !plan.route_guards.is_empty();
+    let mut apart = false;
     if shell {
-        if !moved || guarded && !pausable(library.as_mut()) {
+        if !moved {
             return Ok(outcome);
         }
-        // The shell has one activation. Extract it once before adding each view.
-        let start = modules.values().next().unwrap();
-        modules = plan
+        apart = modules.len() > 1;
+        if guarded {
+            let shared = library.as_mut().filter(|_| !apart);
+            let paused = match shared {
+                Some(library) => pause(library, SHARED_START),
+                None => modules.values_mut().all(|start| pause(start, OWN_START)),
+            };
+            if !paused {
+                return Ok(outcome);
+            }
+        }
+        // One start is a part of every view's module. Different ones have modules of their own.
+        let start = match apart {
+            true => String::new(),
+            false => std::mem::take(&mut modules).into_values().next().unwrap(),
+        };
+        let views = plan
             .routes
             .iter()
-            .map(|r| (plan.str(r.name), start.clone()))
-            .collect();
+            .map(|r| (plan.str(r.name), start.clone()));
+        modules.extend(views);
     }
     let mut media = false;
     let mut sources = false;
@@ -779,7 +816,7 @@ pub(crate) fn split(
         cooperative,
         deferred,
         shell,
-        guarded,
+        guarded.then_some(apart),
         shell && super::every_tab(plan),
         &contexts,
         &late.unwrap_or_default(),
@@ -859,8 +896,11 @@ pub(crate) fn split(
         let guarded = !plan.route_guards.is_empty()
             && String::from_utf8_lossy(markup).contains(crate::routes::requests::GUARDED_HEAD);
         let boot = if let Some(codec) = &census.shell_codec {
+            let codec = if cold.launch { LAUNCH_CODEC } else { codec };
+            let start = starts.get(file.as_str()).copied().filter(|_| apart);
             shell_boot(
                 plan, &runtime, &manifest, codec, mouse, drawings, cold, markup, guarded, &below,
+                start,
             )
         } else {
             boot(&runtime, &routes, mouse, drawings, cold, markup, guarded)
@@ -920,21 +960,19 @@ fn share_start(library: &mut String, modules: &mut BTreeMap<&str, String>) -> Re
     Ok(())
 }
 
+/// The names under which a client shell publishes the starts of its documents if they differ.
+const START: &str = "$start:";
 const SHARED_START: &str = "regionLibrary.start=function";
+const OWN_START: &str = "export default function";
 
-/// Lets the shared start of a client shell stop where its session names the first views. A start
-/// that `share_start` left in the route modules cannot run before one of them is there.
-fn pausable(library: Option<&mut String>) -> bool {
-    let Some((library, start)) = library.and_then(|text| {
-        let start = text.strip_prefix(SHARED_START)?.to_owned();
-        Some((text, start))
-    }) else {
+/// Lets the start that `script` opens with stop where its session names the first views. A start
+/// that `share_start` left in the module of a view cannot run before the guards answer.
+fn pause(script: &mut String, open: &str) -> bool {
+    let Some(start) = script.strip_prefix(open) else {
         return false;
     };
-    *library = format!(
-        "{SHARED_START}*{}",
-        start.replacen("regionPause(", "yield(", 1)
-    );
+    let start = start.replacen("regionPause(", "yield(", 1);
+    *script = format!("{open}*{start}");
     true
 }
 

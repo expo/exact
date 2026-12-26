@@ -274,14 +274,8 @@ fn a_whole_client_shell_names_its_reasons() {
     let parts = [OUT, TWICE, "      text out.value.toString()\n"];
     shell_with(&module, json!({"modules": ["app-sources"]}), parts);
     std::fs::write(module.path().join("app.ts"), wasm).unwrap();
-    let entry = local_routes(true, 48);
-    shell_with(&entry, json!({"web_entries": ["/page1"]}), [""; 3]);
     for (app, why) in [
         (module, crate::route_loading::MODULE_POLICY),
-        (
-            entry,
-            "A route has a document of its own for its head or web_entries",
-        ),
         (local_routes(true, 1), crate::route_loading::OWN_VIEW),
     ] {
         let dir = app.path().to_str().unwrap();
