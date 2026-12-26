@@ -51,6 +51,7 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
             plan.encode(),
             fs::read(out.join("ExactModules.json")).unwrap(),
             dex,
+            fs::read(out.join("ExactKeep.json")).unwrap(),
         )
     };
 
@@ -81,21 +82,27 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
         let apk = crate::tests::zip(&entries, true, None);
         verify_hybrid_with(&apk, &HybridVerifyOptions::default(), &expected, &tools)
     };
-    let (old_plan, old, before) = stage("string");
-    let (new_plan, new, after) = stage("number");
-    let notices = &[("assets/ExactNotices.txt", &b"meter.aar\nTerms\n"[..], 8)];
+    let (old_plan, old, before, rules) = stage("string");
+    let (new_plan, new, after, same) = stage("number");
+    assert_eq!(rules, same);
+    let rules = ("assets/ExactKeep.json", &rules[..], 0);
+    let notices = &[
+        ("assets/ExactNotices.txt", &b"meter.aar\nTerms\n"[..], 8),
+        rules,
+    ];
     verify(&old_plan, &old, &before, notices).unwrap();
     verify(&new_plan, &new, &after, notices).unwrap();
     for result in [
         verify(&new_plan, &new, &before, notices),
         verify(&old_plan, &old, &after, notices),
-        verify(&new_plan, &new, &after, &[]),
+        verify(&new_plan, &new, &after, &[rules]),
         verify(
             &new_plan,
             &new,
             &after,
-            &[("assets/ExactNotices.txt", b"Other terms", 8)],
+            &[("assets/ExactNotices.txt", b"Other terms", 8), rules],
         ),
+        verify(&new_plan, &new, &after, &notices[..1]),
     ] {
         let err = result.unwrap_err();
         assert!(err.contains("provider DEX disagrees"), "{err}");
