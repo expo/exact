@@ -110,7 +110,7 @@ pub(super) struct Sites<const SELECT: u32> {
     /// The boxes with a corner that follows the box around, and the code for them.
     pub(super) concentric: core::cell::Cell<Option<Box<Concentric>>>,
     #[cfg(exact_accent_roles)]
-    accents: Option<accents::Accents>,
+    accents: Option<Box<accents::Accents>>,
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]
