@@ -404,6 +404,27 @@ component App:
 }
 
 #[test]
+fn no_native_link_takes_a_transform_in_keyframes() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
+
+    let link = |stop: &str, host| {
+        let source = format!(
+            "keyframes sway:\n  to {stop} opacity=0\ncomponent App:\n  view:\n    box animation=\"sway 200ms\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let target = NativeTarget {
+            host,
+            scene_admission: Some(true),
+        };
+        emit_for(&plan, false, false, false, Some(target), true, false)
+    };
+    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk] {
+        link("transform=\"skewX(5deg)\"", host).unwrap_err();
+    }
+    link("rotate=\"5deg\"", UIKit).unwrap();
+}
+
+#[test]
 fn android_admits_sounds_and_app_json_names_their_session() {
     let app = |command: &str| {
         contract::compile(&format!(

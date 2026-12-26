@@ -160,7 +160,9 @@ fn carrier_inputs_use_cargos_paths_with_literal_and_escaped_names() {
     let app = Path::new("wallet");
     let own = "[patch.crates-io]\ncrate_a = {path='other'}\ncrate_b = {path='b'}\n";
     let patched = [(manifest.to_owned(), tree), (own.to_owned(), app)];
-    let carrier = carrier_manifest(&data, "my-data", tree, &patched).unwrap();
+    let carrier = CARRIER
+        .manifest((&data, "my-data"), tree, &patched)
+        .unwrap();
     let parsed = carrier.parse::<toml::Table>().unwrap();
     let deps = &parsed["dependencies"];
     assert_eq!(Path::new(deps["app-data"]["path"].as_str().unwrap()), data);
@@ -392,11 +394,14 @@ fn a_cfg_joins_the_flags_of_the_apps_configuration() {
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     let source = "#![allow(unexpected_cfgs)]\n#[cfg(not(all(app, ours, more)))]\ncompile_error!(\"a flag is missing\");\n";
     fs::write(f.leaf.join("src/lib.rs"), source).unwrap();
+    let other = "[target.'cfg(not(any()))']\nrustflags = '--cfg other'\n";
+    fs::write(settings.with_file_name("included.toml"), other).unwrap();
     for text in [
         "[build]\nrustflags = ['--cfg', 'app']\n",
         "[build]\nrustflags = '--cfg app'\n",
         "[target.'cfg(not(any()))']\nrustflags = ['--cfg', 'app']\n[build]\nrustflags = ['--cfg', 'other']\n",
         "[target.'cfg(not(any()))']\nrustflags = '--cfg app'\n",
+        "include = ['included.toml']\n[target.'cfg(not(any()))']\nrustflags = '--cfg app'\n",
         "[target.'cfg(any())']\nrustflags = ['--cfg', 'other']\n[build]\nrustflags = ['--cfg', 'app']\n",
     ] {
         fs::write(&settings, text).unwrap();

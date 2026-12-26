@@ -2241,7 +2241,7 @@ Failing input:
 
 Its record:
   error[build.stamp-refused] finding: The app cannot be stamped onto the prebuilt iOS development host
-    [build.stamp-refused] app is not stampable onto prebuilt iOS development host: world_unlinked: build a standalone app on macOS to link the Rust game crates in `worlds`
+    [build.stamp-refused] app is not stampable onto prebuilt iOS development host: world_unlinked: build a standalone app on macOS to link the Rust crates in `worlds`
     lost      No iOS development bundle was stamped.
     fix       Inspect structured blockers with --plan --json: exact build ios --plan --json [a step to complete]
     doc       diag/REFERENCE.md#build.stamp-refused

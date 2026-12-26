@@ -125,6 +125,7 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::RangeReplacement
             | NativeEvent::IntrinsicSize
             | NativeEvent::RevealEnd
+            | NativeEvent::RangeCommit
             | NativeEvent::Submit
             | NativeEvent::Paste
             | NativeEvent::PointerDown

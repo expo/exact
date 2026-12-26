@@ -210,7 +210,7 @@ pub(crate) fn command_roots(plan: &Plan) -> Vec<Code> {
         return crate::regions::codes(plan);
     }
     let mut roots = crate::active::handler_roots(plan, |_| true);
-    let replies = plan.mutation_actions();
+    let replies = plan.eventless_actions();
     let timers = plan.timers.iter().map(|t| t.action);
     let actions = replies.chain(timers).chain(plan.facts.replies.actions());
     roots.extend(actions.map(|id| plan.action(id).body));

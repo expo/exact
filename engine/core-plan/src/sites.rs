@@ -94,114 +94,6 @@ pub(super) fn styles<'p>(
     node_bindings(p, node).filter_map(|b| Some((b.style_id()?, b)))
 }
 
-/// The text view must own a single paragraph and be the one drawing its lines.
-pub(super) fn native_paragraph<const SELECT: u32>(
-    mounts: &crate::Mounts<'_, SELECT>,
-    id: NodesId,
-    uikit: bool,
-    glyph_sites: &mut Option<alloc::collections::BTreeSet<u32>>,
-) -> bool {
-    use NodeType::{Control, Pressable, Text, TextInput};
-    let p = mounts.plan;
-    let promoted = glyph_sites.get_or_insert_with(|| {
-        p.nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| crate::tier2::promotions(p, n).next().is_some())
-            .map(|(i, _)| i as u32)
-            .collect()
-    });
-    for at in mounts.ancestors_until(Some(id), None, None, |_, _, _| false) {
-        let node = p.node(at);
-        // UIKit can wrap a long token in the frame the inline solver measured.
-        let native_wrap = uikit
-            && at == id
-            && crate::tier2::promotions(p, &node).all(|(style, _)| style == StyleId::OverflowWrap);
-        if (promoted.contains(&at.0) && !native_wrap)
-            || (at != id
-                && matches!(
-                    NodeType::from_wire(node.node_type),
-                    Some(Control | Pressable | Text | TextInput)
-                ))
-        {
-            return false;
-        }
-        if !promoted.is_empty()
-            && styles(p, &node).any(|(id, b)| {
-                matches!(id, StyleId::OverflowWrap | StyleId::TextAlign)
-                    && b.direct_text(p).is_none()
-            })
-        {
-            return false;
-        }
-    }
-    true
-}
-
-/// The paragraphs with nested text that a native reader cannot show and copy as one text. An
-/// element with text beside its runs is one of them. Once a plan needs the glyph renderer, it draws
-/// every paragraph with runs.
-pub(super) fn split_paragraphs<const SELECT: u32>(
-    mounts: &crate::Mounts<'_, SELECT>,
-) -> alloc::collections::BTreeSet<NodesId> {
-    let p = mounts.plan;
-    let nodes = || p.nodes.iter().enumerate();
-    if nodes().any(|(_, n)| crate::tier2::promotions(p, &n).next().is_some()) {
-        return nodes().map(|(i, _)| NodesId(i as u32)).collect();
-    }
-    let text = |id| p.node(id).node_type == NodeType::Text as u8;
-    let mut split = alloc::collections::BTreeSet::new();
-    for (_, n) in nodes() {
-        let above: Vec<_> = mounts
-            .ancestors_until(n.parent, n.arm, Some(&text), |id, _, _| !text(id))
-            .into_iter()
-            .collect();
-        let beside = |&id: &NodesId| text(id) && !crate::reads_runs(p, id);
-        if !reader_run(p, &n) || above.iter().any(beside) {
-            split.extend(above);
-        }
-    }
-    split
-}
-
-/// AppKit's reader knows the text, font, colour and link of a run, and shows the run's background
-/// behind its text. It cannot hide a run or take its press.
-fn reader_run(p: &Plan, n: &NodesRow) -> bool {
-    use PropId::{AccessibilityRole, FontShorthand, Href, SemanticTag, TestId, Text};
-    use StyleId::*;
-    n.node_type == NodeType::Text as u8
-        && n.handlers.is_empty()
-        && node_bindings(p, n).all(|b| match b.style_id() {
-            None => {
-                b.is_prop(Text)
-                    || b.is_prop(Href)
-                    || b.is_prop(TestId)
-                    || b.is_prop(FontShorthand)
-                    || b.is_prop(AccessibilityRole) && !b.written
-                    || b.is_prop(SemanticTag) && matches!(b.direct_text(p), Some("strong" | "em"))
-            }
-            Some(UserSelect) => crate::selection_binding(p, &b),
-            Some(
-                FontSize
-                | FontWeight
-                | FontStyle
-                | FontFamily
-                | FontVariantNumeric
-                | LetterSpacing
-                | TextColor
-                | TextDecorationLine
-                | TextTransform
-                | WhiteSpace
-                | BackgroundColor
-                | BorderRadiusTopLeft
-                | BorderRadiusTopRight
-                | BorderRadiusBottomRight
-                | BorderRadiusBottomLeft,
-            ) => true,
-            _ => false,
-        })
-}
-
 /// UIKit paints these fills directly on one box. A border or unequal
 /// radii would put part of the paint in a separate layer.
 fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
@@ -245,7 +137,8 @@ fn foreground_box(p: &Plan, n: &NodesRow) -> bool {
 
 pub(crate) struct FilterChecks {
     pub inputs: Option<fn(&Plan, &BindingsRow) -> Option<bool>>,
-    pub label: for<'p> fn(
+    /// Whether the host can blur what this leaf draws.
+    pub surface: for<'p> fn(
         &'p Plan,
         Option<&'p crate::ComponentCache<'p>>,
         NodesRow,
@@ -254,7 +147,7 @@ pub(crate) struct FilterChecks {
 }
 
 impl crate::paint::PaintUnit {
-    /// A literal needs only the label check. A choice can call a function
+    /// A literal needs only the surface check. A choice can call a function
     /// through a derive or local state initializer, which needs the input walk.
     pub const fn filter_checks<
         const COMPONENTS: bool,
@@ -266,7 +159,7 @@ impl crate::paint::PaintUnit {
         self.filter = Some(
             &const {
                 FilterChecks {
-                    label: foreground_surface::<COMPONENTS>,
+                    surface: foreground_surface::<COMPONENTS>,
                     inputs: match (CHOICES, INDIRECT) {
                         (false, _) => None,
                         (true, false) => Some(crate::paint::direct_filter_calls),
@@ -277,9 +170,25 @@ impl crate::paint::PaintUnit {
         );
         self
     }
+
+    /// The checks of a host that blurs only decoded pictures.
+    pub const fn picture_filters(mut self) -> Self {
+        self.filter = Some(&FilterChecks {
+            surface: |plan, _, node, _| {
+                let symbol = |b: BindingsRow| {
+                    b.is_prop(PropId::ImageSource)
+                        && b.direct_text(plan)
+                            .is_some_and(|s| s.starts_with("symbol:"))
+                };
+                node.node_type == NodeType::Image as u8 && !node_bindings(plan, &node).any(symbol)
+            },
+            inputs: Some(|p, b| Some(crate::paint::filter_calls(p, b))),
+        });
+        self
+    }
 }
 
-/// A filter draws the box’s own fill or the label’s own ink.
+/// A filter draws an image, the box’s own fill or the label’s own ink.
 fn foreground_surface<'p, const COMPONENTS: bool>(
     plan: &'p Plan,
     index: Option<&'p crate::ComponentCache<'p>>,
@@ -287,6 +196,9 @@ fn foreground_surface<'p, const COMPONENTS: bool>(
     opt_out: &dyn Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
 ) -> bool {
     use crate::vocab::StyleId as S;
+    if node.node_type == NodeType::Image as u8 {
+        return true;
+    }
     if node.node_type == NodeType::View as u8 {
         return foreground_box(plan, &node);
     }
@@ -407,8 +319,7 @@ pub(super) fn shadow_refusal<'p, const SELECT: u32>(
         }
     }
     let check = filters?;
-    let supported = leaf
-        && (node.node_type == NodeType::Image as u8 || (check.label)(plan, index, node, linked));
+    let supported = leaf && (check.surface)(plan, index, node, linked);
     (!supported).then_some("value.style.filter")
 }
 

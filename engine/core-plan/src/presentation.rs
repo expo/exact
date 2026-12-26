@@ -758,7 +758,7 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     use exact_schema::StyleId::{BackgroundColor, BorderWidthTop};
     let uikit = matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
     let mut rows = BTreeMap::<u32, Presentation>::new();
-    let selection = crate::uses_selection_group(plan);
+    let selection = crate::uses_selection_group(plan, uikit);
     for (i, node) in plan.nodes.iter().enumerate() {
         let mut row = Presentation::default();
         if uikit && list_symbol(plan, &node) {
@@ -807,7 +807,8 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             }
         }
         if selection {
-            row.selection = crate::style_selection::selection_boundary(plan, &node);
+            let id = NodesId(i as u32);
+            row.selection = crate::style_selection::selection_boundary(plan, id, uikit);
         }
         if row.styled()
             || row.smooth_scroll

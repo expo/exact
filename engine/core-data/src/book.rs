@@ -916,6 +916,10 @@ book! {
         core::mem::take(&mut self.issued)
     }
 
+    fn take_calls_to(&mut self, source: &str) -> Vec<Issued> {
+        (self.issued.extract_if(.., |issued| issued.call.source == source)).collect()
+    }
+
     fn take_http(&mut self) -> Vec<IssuedHttp> {
         core::mem::take(&mut self.http)
     }

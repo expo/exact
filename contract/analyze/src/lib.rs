@@ -38,7 +38,7 @@ pub use contract_types::{
 };
 
 use contract_syntax::{Component, Expr, File, MutationMode, Node, Span};
-use contract_types::{Checked, Ref, Scope, Shapes, Ty};
+use contract_types::{Checked, ComponentTypes, Ref, Scope, Shapes, Ty};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Another authored location needed to understand a rejection.
@@ -268,7 +268,7 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
         // The root's actions with every call expanded: a caller's sends and
         // writes and its callees' are one commit (LLP 1088 D8, LLP 1089 D3,
         // D5, D6).
-        errors.extend(check_mutation_continuations(scoped));
+        errors.extend(check_mutation_continuations(scoped, ct));
         errors.extend(sends::check(scoped));
         if ci == 0 {
             errors.extend(gates::check(expanded, &file.fns));
@@ -291,12 +291,12 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
 }
 
 /// A synchronous request error can arm another turn at the same clock.
-fn check_mutation_continuations(c: &Component) -> Vec<AnalyzeError> {
+fn check_mutation_continuations(c: &Component, ct: &ComponentTypes) -> Vec<AnalyzeError> {
     let mut errors = Vec::new();
-    for m in &c.mutations {
+    for (mi, m) in c.mutations.iter().enumerate() {
         for (name, span) in m.continuations() {
             let failed = m.failed.as_ref().is_some_and(|(n, _)| n == name);
-            let Some(a) = c.actions.iter().find(|a| &a.name == name) else {
+            let Some((ai, a)) = c.actions.iter().enumerate().find(|(_, a)| &a.name == name) else {
                 errors.push(AnalyzeError {
                     id: "analyze-unknown-action",
                     message: format!("`{name}` is not an action"),
@@ -306,15 +306,16 @@ fn check_mutation_continuations(c: &Component) -> Vec<AnalyzeError> {
                 continue;
             };
             // The type check has compared a `parallel` one with the reply and the key it receives.
-            let receives = failed || m.mode == contract_syntax::MutationMode::Parallel;
-            if !receives && !a.params.is_empty() {
+            let answer = &ct.mutations[mi];
+            let takes = ct.actions[ai].as_slice();
+            let checked = failed || m.mode == MutationMode::Parallel;
+            if !checked && !takes.is_empty() && takes != [answer.clone()] {
+                let shown = contract_syntax::inline::calls::shown(name);
                 errors.push(AnalyzeError {
                     id: "analyze-handler-arity",
                     message: format!(
-                        "`{}` takes {} parameter(s); an answer passes none (read it from `{}`)",
-                        a.name,
-                        a.params.len(),
-                        m.name
+                        "After `then`, `{shown}` takes no parameter or only the answer of `{}`: `action {shown}(reply: {answer})`",
+                        contract_syntax::inline::calls::shown(&m.name),
                     ),
                     span: *span,
                     related: Vec::new(),

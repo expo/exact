@@ -1,4 +1,4 @@
-use exact_linux_api::describe;
+use exact_linux_api::{decode, describe, encode};
 use std::fs;
 
 fn frame(src: &str, sandbox: &str) -> exact_plan::Plan {
@@ -8,57 +8,135 @@ fn frame(src: &str, sandbox: &str) -> exact_plan::Plan {
     .unwrap()
 }
 
-#[test]
-fn seeded_reader_requires_an_offline_document_and_a_qualified_provider() {
-    let root = tempfile::tempdir().unwrap();
-    let root = root.path();
-    let refuse = |plan: &exact_plan::Plan| describe(root, plan, false).unwrap_err();
-    let file = frame("/note.html", "");
-    assert!(refuse(&file).contains("cannot read"));
-    fs::write(root.join("note.html"), [0xff]).unwrap();
-    assert!(refuse(&file).contains("UTF-8"));
-    fs::write(root.join("note.html"), "<p>Draft</p>").unwrap();
-    let unavailable = |p: &exact_plan::Plan| {
-        let message = refuse(p);
-        assert!(
-            message.contains("reader") && message.contains("unqualified"),
-            "{message}"
-        );
-    };
-    unavailable(&file);
-    unavailable(&frame("data:text/html;charset=utf-8;base64,SGk=", ""));
-    assert!(refuse(&frame("note.html", "allow-scripts")).contains("empty sandbox"));
-    for src in [
-        "../note.html",
-        "https://example.invalid/note.html",
-        "data:text/plain,Hi",
-    ] {
-        assert!(refuse(&frame(src, "")).contains("local HTML"));
-    }
-    fs::write(root.join("delivery.json"), "{}").unwrap();
-    assert!(refuse(&file).contains("delivery.json"));
+fn check(handlers: &str) -> exact_plan::Plan {
+    contract::compile(&format!(
+        r#"component App:
+  state seen = 0
+  action loaded:
+    seen = seen + 1
+  action received(text: string):
+    seen = seen + text.length
+  action moved:
+    seen = seen + 1
+  action send:
+    postMessage("Hi", "page")
+  action again:
+    reload("page")
+  view:
+    column:
+      iframe {handlers} id="page" width=240 height=200
+      button "Send" press=send
+      button "Again" press=again
+"#
+    ))
+    .unwrap()
 }
 
 #[test]
-fn seeded_reader_allows_the_host_to_report_load_without_guest_messages() {
+fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
     let root = tempfile::tempdir().unwrap();
-    fs::write(root.path().join("note.html"), "<p>Draft</p>").unwrap();
-    let check = |handler: &str| {
-        let plan = contract::compile(&format!(
-            r#"component App:
-  state seen = false
-  action loaded:
-    seen = true
-  action received(payload: string):
-    seen = false
-  view:
-    iframe "/note.html" sandbox="" width=240 {handler}
-"#
-        ))
-        .unwrap();
-        let events = &[exact_plan::EventKind::Load];
-        exact_core_link::reader::documents(&plan, root.path(), false, "Linux", events, false)
+    let root = root.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("note.html"), "<p>Draft</p>").unwrap();
+    let data = "data:text/html;charset=utf-8;base64,SGk=";
+    for (handlers, files) in [
+        (r#""/note.html" sandbox="" load=loaded"#.to_owned(), 1),
+        (
+            r#""/note.html" sandbox="allow-scripts" message=received"#.into(),
+            1,
+        ),
+        (format!(r#""{data}" sandbox="""#), 0),
+        (
+            r#""https://example.invalid/" sandbox="" load=loaded"#.into(),
+            0,
+        ),
+        (
+            r#""https://example.invalid/" sandbox="allow-scripts""#.into(),
+            0,
+        ),
+        (
+            r#""https://example.invalid/" sandbox="allow-scripts allow-same-origin""#.into(),
+            0,
+        ),
+    ] {
+        let plan = check(&handlers);
+        let app = describe(root, &plan, false).unwrap_or_else(|e| panic!("{handlers}: {e}"));
+        // The files travel with the app.
+        let (app, _) = decode(&encode(&app, &plan).unwrap()).unwrap();
+        let shipped: Vec<_> = app.images.documents.into_values().collect();
+        assert_eq!(shipped, vec!["<p>Draft</p>"; files], "{handlers}");
+    }
+}
+
+#[test]
+fn seeded_a_window_refuses_a_page_it_cannot_show() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let refused = |plan: &exact_plan::Plan, reason: &str| {
+        let message = describe(root, plan, false).map(drop).unwrap_err();
+        assert!(message.contains(reason), "{message}");
     };
-    assert_eq!(check("load=loaded").unwrap(), [(1, "<p>Draft</p>".into())]);
-    assert!(check("load=loaded message=received").is_err());
+    let file = frame("/note.html", "");
+    refused(&file, "cannot read");
+    fs::write(root.join("note.html"), [0xff]).unwrap();
+    refused(&file, "UTF-8");
+    fs::write(root.join("note.html"), "x".repeat(4 * 1024 * 1024 + 1)).unwrap();
+    refused(&file, "at most 4 MB");
+    fs::write(root.join("note.html"), "<p>Draft</p>").unwrap();
+    refused(
+        &frame("note.html", "allow-scripts"),
+        "with a message handler",
+    );
+    for src in [
+        "../note.html",
+        "http://example.invalid/note.html",
+        "file:///etc/passwd",
+        "data:text/plain,Hi",
+    ] {
+        refused(&frame(src, ""), "local HTML");
+    }
+    let web = "https://example.invalid/";
+    refused(&frame(web, "allow-popups"), "with a web page needs");
+    // Without an id, two apps would share the cookies that their pages keep.
+    refused(&frame(web, "allow-same-origin"), "set app.id");
+    for handler in ["message=received", "navigate=moved"] {
+        let plan = check(&format!(r#""{web}" sandbox="allow-scripts" {handler}"#));
+        refused(&plan, handler.split('=').next().unwrap());
+    }
+    fs::write(root.join("delivery.json"), "{}").unwrap();
+    refused(&file, "delivery.json");
+    fs::remove_file(root.join("delivery.json")).unwrap();
+    let collection = |view: &str| {
+        let source = format!(
+            r#"type Note = {{
+  id: string,
+}}
+collection notes: Note key id origin:
+  order (id)
+component App:
+  view:
+    column:
+      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          text note.id
+      {view}
+"#
+        );
+        let file = root.join("app.contract");
+        fs::write(&file, source).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&file).unwrap();
+        exact_linux_api::origin::describe(root, compiled.envelope, false).map(drop)
+    };
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#,
+    )
+    .unwrap();
+    collection(r#"text "End""#).unwrap();
+    let message = collection(r#"iframe "/note.html" sandbox="""#).unwrap_err();
+    assert!(message.contains("has no `iframe`"), "{message}");
 }

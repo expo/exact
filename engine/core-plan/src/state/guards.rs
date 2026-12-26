@@ -21,6 +21,8 @@ pub struct RouteOps {
     pub(super) guards: fn(&Plan, &State, &Changes, &BTreeSet<usize>, bool) -> Option<GuardWrites>,
     pub(super) reset: fn(&Routes, &Value, &Value) -> bool,
     pub(super) windows: fn(&Routes, &mut [(String, Vec<Value>)]) -> Result<(), super::ActionError>,
+    #[cfg(exact_route_results)]
+    pub(super) visits: super::results::Visits,
     pub(super) columns: fn(
         &Plan,
         &mut State,
@@ -52,6 +54,8 @@ impl RouteOps {
                 guards: evaluate_active_and_tabs::<DATA>,
                 reset: committed_reset,
                 windows: prepare_windows,
+                #[cfg(exact_route_results)]
+                visits: super::results::VISITS,
                 columns: super::splits::route_columns,
                 stage_columns: super::splits::stage_columns,
             }

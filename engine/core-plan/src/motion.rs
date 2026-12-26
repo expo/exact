@@ -257,7 +257,7 @@ pub fn parse_keyframe_animation(
         let mut prev_offset = 0.0f32;
         for frame in anim.keyframes.0.iter() {
             let offset = frame.offset as f32;
-            if !(prev_offset..=1.0).contains(&offset) {
+            if !(prev_offset..=1.0).contains(&offset) || frame.transform.is_some() {
                 return None;
             }
             prev_offset = offset;
