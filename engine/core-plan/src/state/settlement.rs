@@ -1159,7 +1159,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         None => match verdict {
                             CoreVerdict::Refused(exact_core::RefusalCause::Fault(
                                 CoreFault::LayoutRefused(key),
-                            )) => format!("{}: {}", key.key(), key.fix()),
+                            )) => host_reads::layout_refusal(&self.core, &self.mounted.names, *key),
                             _ => format!("{verdict:?}"),
                         },
                     };
