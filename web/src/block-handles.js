@@ -1,4 +1,4 @@
-// The popover follows its field in tab order without becoming part of its text.
+// The handle is the next Tab stop of its field without becoming part of its text.
 if(matchMedia('(any-hover:hover)').matches){
   const panel=document.createElement('div'),menu=document.createElement('div'),status=document.createElement('span');
   panel.popover='manual';
@@ -8,6 +8,8 @@ if(matchMedia('(any-hover:hover)').matches){
   handle.textContent='⠿';
   handle.ariaLabel='Move block';
   handle.ariaHasPopup='menu';
+  // Without an explicit index, Safari gives a pressed button no focus.
+  handle.tabIndex=0;
   handle.style.cssText='cursor:grab;width:24px;height:24px;border:0;border-radius:4px;padding:0;font:18px system-ui';
   menu.role='menu';
   menu.ariaLabel='Move block';
@@ -60,7 +62,7 @@ if(matchMedia('(any-hover:hover)').matches){
     panel.style.left=(rtl?box.right-26:box.left+2)+'px';
     panel.style.top=Math.max(0,y-12)+'px';
     if(!panel.isConnected)document.documentElement.append(panel,status);
-    if(!panel.matches(':popover-open'))panel.showPopover({source:field});
+    if(!panel.matches(':popover-open'))panel.showPopover();
     if(!menu.hidden){
       const h=handle.getBoundingClientRect();
       menu.style.left=Math.max(0,Math.min(innerWidth-menu.offsetWidth,rtl?h.left-menu.offsetWidth:h.right))+'px';
@@ -229,7 +231,11 @@ if(matchMedia('(any-hover:hover)').matches){
     (items.find(item=>!item.disabled)??handle).focus();
   };
   panel.onkeydown=e=>{
-    if(e.key==='Escape'&&!menu.hidden){
+    if(e.key==='Tab'){
+      field.focus({preventScroll:true});
+      // The browser goes on from the field.
+      if(!e.shiftKey)return;
+    }else if(e.key==='Escape'&&!menu.hidden){
       close();
       handle.focus();
     }else if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){
@@ -253,10 +259,16 @@ if(matchMedia('(any-hover:hover)').matches){
     if(touch)hide();
   },true);
   r.addEventListener('compositionstart',hide,true);
-  // Tab follows the caret even before selectionchange or after hovering another block.
+  // Only Chromium tabs from a field to a popover that names it as its source.
   r.addEventListener('keydown',e=>{
-    if(e.key==='Tab'&&e.target.hasAttribute('data-exact-block-handles'))show(e.target);
-  },true);
+    if(e.key!=='Tab'||e.shiftKey||e.ctrlKey||e.metaKey||e.defaultPrevented||
+      !e.target.hasAttribute('data-exact-block-handles'))return;
+    // The caret can be ahead of its selectionchange, and the pointer can rest on another block.
+    show(e.target);
+    if(!panel.matches(':popover-open'))return;
+    e.preventDefault();
+    handle.focus({preventScroll:true});
+  });
   for(const type of ['focusin','selectionchange','compositionend'])r.addEventListener(type,e=>{
     if(e.target===document.activeElement)show(e.target,undefined,type==='selectionchange');
   },true);
