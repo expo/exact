@@ -10,7 +10,7 @@ fn measured(port: u16) -> build::Product {
             )
         };
         let look = format!(
-            "  action look:\n    long = {}\n    short = {}\n  action sized(width: number, height: number):\n    look()\n",
+            "  action look:\n    long = {}\n    short = {}\n",
             below("feed"),
             below("one")
         );
@@ -36,10 +36,11 @@ fn measured(port: u16) -> build::Product {
                 r#"      text `Long ${long}`
       text `Short ${short}`
       text `Inset ${screen.safeAreaTop > 0}`
-      scroll id="feed" height=300 resize=sized scrollend=look:
+      button "Look" press=look
+      scroll id="feed" height=300 scrollend=look:
         for i in range(40) key=i:
           text `Row ${i}`
-      scroll id="one" height=60 resize=sized:
+      scroll id="one" height=60:
         text "One row"
 "#,
             ),
@@ -63,9 +64,10 @@ fn a_scroller_answers_in_a_signed_in_app() {
         &app.identifier,
         &[
             "launch",
+            "wait Inset true",
+            "tap Look",
             "wait Long true",
             "wait Short false",
-            "wait Inset true",
             "tap Sign in",
             "sheet required",
             "wait Signed in as acct-a",
