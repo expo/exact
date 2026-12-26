@@ -1205,7 +1205,8 @@ impl<
         field_value(&self.snapshot, &self.companion, &self.typed, node)
     }
 
-    /// Give the field `node` the text `text`, as typing it would.
+    /// Give the field `node` the text `text`, as typing it would. A native editor calls this
+    /// after it has applied `maxlength`, so that Undo can restore a longer text.
     pub fn enter(&mut self, node: u32, text: String) -> Result<(), String> {
         self.type_text(node, text);
         self.settle()
@@ -1271,8 +1272,16 @@ impl<
         self.given
             .retain(|source, _| held.binary_search(&source.as_str()).is_ok());
         self.stale |= self.given.len() != before;
+        #[cfg(feature = "artwork")]
+        let artwork = self.artwork.as_deref();
         #[cfg(feature = "web-reads")]
-        held.retain(|&source| !self.stills || !self.given.contains_key(source));
+        held.retain(|&source| {
+            #[cfg(feature = "artwork")]
+            if artwork.is_some_and(|all| all.artist.borrow().wants(source)) {
+                return true;
+            }
+            !self.stills || !self.given.contains_key(source)
+        });
         for source in held {
             if let Some(picture) = pictures(source) {
                 self.given.insert(source.to_string(), picture);
