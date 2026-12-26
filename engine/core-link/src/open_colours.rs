@@ -82,13 +82,6 @@ pub(crate) fn android(plan: &Plan, binding: &BindingsRow, value: &Value) -> Opti
         }
     }
     let declaration = parse_in_column(plan, binding, value, Column::Web)?;
-    // Android plays no keyframes. Refuse a second scale factor here, as the source check does.
-    if let Declaration::KeyframeAnims(list) = &declaration {
-        let mut stops = list.entries().iter().flat_map(|entry| entry.stops.iter());
-        if stops.any(|stop| stop.scales_axes()) {
-            return None;
-        }
-    }
     // The canvas blurs a picture. It draws no shadow of what a picture covers.
     let shadow = binding.is_style(StyleId::Filter)
         && (declaration.in_modes().iter()).any(|d| matches!(d, Declaration::Shadows(_)));

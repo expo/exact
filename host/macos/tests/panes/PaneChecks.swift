@@ -97,7 +97,13 @@
   }
 
   func choose() {
+    expect(command() != "none", "the menu has no shortcut")
+    toggle()
+  }
+
+  func toggle() {
     menu.update()
-    menu.performActionForItem(at: menu.items.firstIndex { $0.keyEquivalent == "s" }!)
+    let action = #selector(NSSplitViewController.toggleSidebar(_:))
+    menu.performActionForItem(at: menu.indexOfItem(withTarget: nil, andAction: action))
   }
 }

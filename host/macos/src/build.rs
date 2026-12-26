@@ -827,9 +827,9 @@ fn build_compiled(
     let world_archive = if selected.origin {
         None
     } else {
-        let calls = exact_apple_tool::build::surface_calls(plan, &compiled.map);
+        let given = exact_apple_tool::build::given_to_surfaces(plan, &compiled.map);
         let world = apple_tool!("build macOS Metal world archive" =>
-            build_world(app_dir, &calls, macos_target_triple(), &work_dir, options.release, !options.release));
+            build_world(app_dir, &given, macos_target_triple(), &work_dir, options.release, !options.release));
         world.map(|(archive, rows)| {
             selected.surfaces = exact_apple_tool::build::has_drawer(&rows);
             selected.world_selector += &exact_apple_tool::build::drawn_selector(&rows);

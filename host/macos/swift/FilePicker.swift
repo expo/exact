@@ -9,6 +9,8 @@ final class MacFilePicker: NSButton {
   private var generation: UInt32 = 0
   private weak var host: SessionView?
   private var types: [UTType] = []
+  /// AppKit keeps the panel's folder and view under this name, also after a relaunch.
+  private var purpose: NSUserInterfaceItemIdentifier?
   private var flags: UInt32 = 0
   /// The open panel, or the last one while its files are copied.
   private(set) var panel: NSOpenPanel?
@@ -49,7 +51,10 @@ final class MacFilePicker: NSButton {
     cell?.setAccessibilityIdentifier(testId ?? "")
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     flags = row?.flags ?? 0
-    types = PickedFiles.types(snapshot.text(id), owner: view)
+    let text = snapshot.text(id).split(
+      separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
+    types = PickedFiles.types(String(text[0]), owner: view)
+    purpose = text.count > 1 ? NSUserInterfaceItemIdentifier(String(text[1])) : nil
   }
 
   private func close() {
@@ -61,6 +66,7 @@ final class MacFilePicker: NSButton {
   @objc private func choose() {
     guard panel == nil, let window, window.attachedSheet == nil, owner != nil else { return }
     let panel = NSOpenPanel()
+    panel.identifier = purpose
     panel.allowedContentTypes = types
     panel.allowsMultipleSelection = flags & 32 != 0
     self.panel = panel

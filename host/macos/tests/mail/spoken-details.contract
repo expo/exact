@@ -6,6 +6,7 @@ component App:
     step = step + 1
   view:
     column padding=24 gap=12:
+      h1 "Cats" testId="title"
       text (step == 1 ? "A cat sat" : "cat") speak-as=(step == 1 ? "normal" : "spell-out") testId="word"
       text testId="line":
         text "Let’s eat, "

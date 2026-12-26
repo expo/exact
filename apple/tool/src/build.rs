@@ -75,7 +75,7 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    calls as surface_calls, canvas_refusals, drawn_selector, has_drawer, hears_surfaces,
+    canvas_refusals, drawn_selector, given as given_to_surfaces, has_drawer, hears_surfaces,
     swift_hooks as surface_swift_hooks,
 };
 mod world;
@@ -395,10 +395,10 @@ fn build_at(
         BuildAction::LinkWithLaunchAudit(source) => Some(source),
         _ => None,
     };
-    let calls = compiled
+    let given = compiled
         .as_ref()
         .map_or_else(Default::default, |((plan, map), ..)| {
-            surface_calls(plan, map)
+            given_to_surfaces(plan, map)
         });
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
@@ -1423,7 +1423,7 @@ fn build_at(
             probe,
             selected_inputs,
             app_worlds: &app_worlds,
-            surface_calls: &calls,
+            given: &given,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),

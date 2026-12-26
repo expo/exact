@@ -198,6 +198,8 @@ pub struct Shapes {
     pub route_splits: BTreeMap<String, usize>,
     /// Components bound directly to declarative routes (`LLP 1212` D2).
     pub route_components: std::collections::BTreeSet<String>,
+    /// Components that `empty=` names. They read the router and do not assign it.
+    pub route_empties: std::collections::BTreeSet<String>,
     /// All route occurrences of a screen, when the table includes fragments.
     pub route_mounts: BTreeMap<String, Vec<usize>>,
     /// Declared typed path parameters `(route_name, param_name) -> kind` (`LLP 1209` D2).
@@ -284,6 +286,11 @@ pub struct Shapes {
 }
 
 impl Shapes {
+    /// Whether a view of this component reads the router by its declared name.
+    pub fn reads_router(&self, component: &str) -> bool {
+        self.route_components.contains(component) || self.route_empties.contains(component)
+    }
+
     /// Whether a style operand can share an inference result across source locations.
     /// Calls, field reads and conversions can also record facts at that location.
     pub fn site_independent(&self, expr: &Expr) -> bool {
@@ -647,7 +654,7 @@ impl Types {
                 ));
             }
         }
-        if self.shapes.route_components.contains(&c.name) {
+        if self.shapes.reads_router(&c.name) {
             if let Some(slot) = &self.shapes.route_slot {
                 if !names.iter().any(|(n, _, _)| n == slot) {
                     names.push((

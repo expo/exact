@@ -166,6 +166,13 @@
   "slices": {
     "core": {
       "adapterSources": {
+        "android": [
+          "android/BarcodeScanner.kt",
+          "android/Camera.kt",
+          "android/Codes.kt",
+          "android/Formats.kt",
+          "android/Sightings.kt"
+        ],
         "ios": [
           "swift/BarcodeScanner.swift",
           "swift/Camera.swift",
@@ -173,6 +180,9 @@
           "swift/Sightings.swift"
         ]
       },
+      "androidPermissions": [
+        "android.permission.CAMERA"
+      ],
       "grants": [
         {
           "kind": "capability",
@@ -183,6 +193,9 @@
     },
     "formats": {
       "adapterSources": {
+        "android": [
+          "android/Formats.kt"
+        ],
         "ios": [
           "swift/Formats.swift",
           "swift/SupportedFormats.swift",
@@ -195,11 +208,10 @@
   },
   "streams": {},
   "targetRefusals": {
-    "android": "The live scanner runs on iOS and the web. Offer a text field for the code here.",
-    "linux": "The live scanner runs on iOS and the web. Offer a text field for the code here.",
-    "macos": "The live scanner runs on iOS and the web. Offer a text field for the code here.",
-    "tvos": "The live scanner runs on iOS and the web. Offer a text field for the code here.",
-    "windows": "The live scanner runs on iOS and the web. Offer a text field for the code here."
+    "linux": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here.",
+    "macos": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here.",
+    "tvos": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here.",
+    "windows": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here."
   },
   "version": "0.1.0",
   "views": {

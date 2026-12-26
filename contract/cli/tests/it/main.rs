@@ -7,6 +7,7 @@ mod action_related;
 mod agent_manifest;
 mod ahead;
 mod alert_parts;
+mod alert_severity;
 mod align_self;
 mod anatomy;
 mod anatomy_slot;

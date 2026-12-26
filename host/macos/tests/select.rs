@@ -860,6 +860,28 @@ fn dialog_owner_does_not_require_a_router_or_programmatic_commands() {
 }
 
 #[test]
+fn only_a_critical_alert_links_the_reader_of_its_severity() {
+    let config = MacosAppConfig::defaults_for("Quit");
+    for (word, critical) in [("", false), (r#"-exact-severity="critical""#, true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Quit" commandfor="lost" command="show-modal"
+      dialog id="lost" role="alertdialog" aria-label="Quit?" {word}:
+        text "The last save failed."
+        button "Cancel" commandfor="lost" command="close"
+"#
+        ))
+        .unwrap();
+        for release in [false, true] {
+            let (_, swift) = emit_links(&select_for_plan(&plan, &config, release));
+            assert_eq!(swift.contains("critical: (snapshot"), critical, "{word}");
+        }
+    }
+}
+
+#[test]
 fn only_a_callable_text_export_links_the_panel_and_the_native_press() {
     let config = MacosAppConfig::defaults_for("Exporter");
     let action = r#"  action save:
