@@ -233,6 +233,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           checks += 1
         #endif
         guard let dialog = row(node) else {
+          if code == 2, let host, closeHeaderSearch(host, node) { continue }
           #if DEVELOPMENT
             host?.refuse("Command target \(node) is not a dialog in the applied revision")
           #endif

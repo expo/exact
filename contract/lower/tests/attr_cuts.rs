@@ -699,11 +699,15 @@ fn a_stacked_search_field_belongs_to_a_header() {
     for mapped in [false, true] {
         lower(source, mapped).unwrap();
         lower(&choice, mapped).unwrap();
+        lower(
+            &source.replace("        input", "        row:\n          input"),
+            mapped,
+        )
+        .unwrap();
         for bad in [
             source.replace("header:", "row:"),
             source.replace("\"search\"", "\"text\""),
             source.replace("stacked", "drawer"),
-            choice.replace("automatic", "inline"),
         ] {
             let errs = lower(&bad, mapped).err().expect("invalid placement");
             assert!(
@@ -729,6 +733,7 @@ fn late_scopes_need_a_scope_selector_in_a_header() {
             source.replace("header:", "column:"),
             source.replace("toolbarPlacement=\"search\"", ""),
             source.replace("text-entry", "typing"),
+            source.replace("\"text-entry\"", "(1 > 0 ? \"text-entry\" : \"\")"),
         ] {
             let errs = lower(&bad, mapped).err().expect("invalid activation");
             assert!(

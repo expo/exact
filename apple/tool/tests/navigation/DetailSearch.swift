@@ -132,6 +132,8 @@ final class SessionView: UIView {
   }
   weak var selectionSource: UITextField?
   var cancellations = 0
+  var toggles = [String]()
+  var decision: ExactSceneNativeDecision?
   var snapshot: Snapshot?
   var session: UnsafeMutableRawPointer?
   let owner = UIViewController()
@@ -221,10 +223,15 @@ struct ExactSceneNativeDecision {
   var generation: UInt32 = 0
   var allowed: UInt32 = 0
 }
-enum Input { case requestclose }
+enum Input { case requestclose, toggle }
 func exact_session_native_decision(
   _ ptr: UnsafeMutableRawPointer, _ answer: inout ExactSceneNativeDecision
-) -> Bool { false }
+) -> Bool {
+  let host = Unmanaged<SessionView>.fromOpaque(ptr).takeUnretainedValue()
+  guard let decision = host.decision else { return false }
+  answer = decision
+  return true
+}
 
 /// Stands for a presentation, which needs an app. Returns whether the search is still open.
 @MainActor func open(_ controller: UISearchController) -> () -> Bool {
@@ -261,8 +268,14 @@ extension SessionView: UITextFieldDelegate {
     edits.append(field.text ?? "")
     fieldValues[UInt32(field.tag)] = field.text
   }
-  func nativeInput(_ id: UInt32, _ input: Input, request: UInt64) -> Bool {
-    cancellations += 1
+  @discardableResult
+  func nativeInput(_ id: UInt32, _ input: Input, request: UInt64 = 0, value: String = "") -> Bool {
+    if input == .toggle {
+      toggles.append("\(value) \((views[id] as? UITextField)?.text ?? "")")
+    } else {
+      cancellations += 1
+      decision?.request = request
+    }
     return true
   }
 }
@@ -581,6 +594,34 @@ func checkSearchClear() {
   enter("next")
   dismiss()
   precondition(host.cancellations == 2 && field.text == "next", "an old clear swallowed Cancel")
+  precondition(host.toggles.isEmpty, "a dismissal closed a search that never opened")
+  // Clear and the keyboard's dismissal leave the search open. A command ends it as Cancel does.
+  controller.delegate?.didPresentSearchController?(controller)
+  controller.delegate?.didPresentSearchController?(controller)
+  events.searchBarTextDidEndEditing?(bar)
+  precondition(field.delegate?.textFieldShouldClear?(field) != false)
+  enter("")
+  enter("kept")
+  precondition(host.toggles == ["closed,open next"], "search did not report that it opened once")
+  host.toggles = []
+  func turn() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+  let isOpen = open(controller)
+  host.session = Unmanaged.passUnretained(host).toOpaque()
+  for (allowed, query) in [(UInt32(0), "kept"), (1, "")] {
+    host.decision = ExactSceneNativeDecision(node: 12, generation: 1, allowed: allowed)
+    controller.isActive = true
+    controller.delegate?.didPresentSearchController?(controller)
+    host.toggles = []
+    precondition(closeHeaderSearch(host, 12) && !isOpen(), "the command left the search open")
+    controller.delegate?.didDismissSearchController?(controller)
+    turn()
+    precondition(
+      host.toggles == ["open,closed \(query)"] && field.text == query,
+      "the search closed before its query was kept or cleared: \(host.toggles)")
+  }
+  precondition(host.cancellations == 4, "the command skipped the cancel decision")
+  precondition(closeHeaderSearch(host, 12) && host.cancellations == 4, "a closed search closed")
+  host.session = nil
   scene.searchFlags = 6
   applySearchGate(field, scene, scene.node(12)!)
   let forwarder = field.delegate!
@@ -590,16 +631,29 @@ func checkSearchClear() {
   precondition(forwarder.textFieldShouldClear?(field) == false, "retired field accepted Clear")
   field.isEnabled = true
   precondition(field.isEnabled, "retired editor still enforced its disabled state")
+  func present() {
+    let search = source.navigationItem.searchController!
+    search.delegate?.didPresentSearchController?(search)
+    host.toggles = []
+  }
+  present()
   scene.fields = []
   host.applySearchRemoval(scene)
   precondition(
     source.navigationItem.searchController == nil && host.views[12] == nil,
     "a removed field retained its search controller")
+  turn()
+  precondition(host.toggles == ["open,closed "], "a header closed its search without a report")
   scene.fields = [12]
   scene.toolbar = 40
   refresh()
   precondition(
     source.navigationItem.searchController != nil, "search missed the bottom toolbar")
+  present()
+  source.navigationItem.searchController = nil
+  refresh()
+  turn()
+  precondition(host.toggles == ["open,closed "], "a replaced search never reported its close")
 }
 
 // A detached search bar can retain its last presentation until the sidebar returns.

@@ -3,7 +3,7 @@
 
 use crate::lowered::word;
 use contract_lower::LowerError;
-use contract_syntax::{Attr, Expr, File, Node};
+use contract_syntax::{Attr, Expr, File, Node, Stmt};
 use std::collections::HashSet;
 
 /// The titles and attributes of a scope selector's options. A condition can leave one out.
@@ -67,19 +67,83 @@ fn header_scopes(root: &[Node]) -> Result<(), LowerError> {
 
 /// The choices that only the search bar of UIKit has.
 fn uikit_only(root: &[Node], host: &str) -> Result<(), LowerError> {
-    let attrs = Node::walk(root).flat_map(|node| match node {
-        Node::Element { attrs, .. } => attrs.as_slice(),
-        _ => &[],
-    });
-    let choices = ["searchBarPlacement", "searchScopeActivation"];
-    match attrs.into_iter().find(|a| choices.contains(&a.name.as_str())) {
-        Some(a) => Err(LowerError {
-            id: "lower-attr-tag",
-            message: format!("`{host}` places a search field and its scopes itself. Remove {}, or use it in an iOS entry.", a.name),
-            span: a.span,
-        }),
-        None => Ok(()),
+    for node in Node::walk(root) {
+        let Node::Element { tag, attrs, .. } = node else {
+            continue;
+        };
+        for a in attrs {
+            let why = match a.name.as_str() {
+                "searchBarPlacement" | "searchScopeActivation" => {
+                    "places a search field and its scopes itself"
+                }
+                "toggle" if tag == "input" && word(attrs, "popover").is_none() => {
+                    "has no search that stays open without its field"
+                }
+                _ => continue,
+            };
+            return Err(LowerError {
+                id: "lower-attr-tag",
+                message: format!(
+                    "`{host}` {why}. Remove {}, or use it in an iOS entry.",
+                    a.name
+                ),
+                span: a.span,
+            });
+        }
     }
+    Ok(())
+}
+
+/// The ids of the search fields under `nodes`.
+fn search_ids<'a>(nodes: impl Iterator<Item = &'a Node>) -> HashSet<&'a str> {
+    nodes
+        .filter_map(|node| match node {
+            Node::Element { tag, attrs, .. }
+                if tag == "input" && word(attrs, "type") == Some("search") =>
+            {
+                word(attrs, "id")
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// `close("q")` ends a search that UIKit presents, not the editing of a field.
+fn closes(file: &File, host: &str) -> Result<(), LowerError> {
+    let nodes = || {
+        let roots = file.components.iter().map(|c| c.view.as_slice());
+        roots.flat_map(|root| Node::walk(root))
+    };
+    let presented = search_ids(nodes().flat_map(|node| match node {
+        Node::Element { tag, children, .. } if tag == "header" => Node::walk(children),
+        _ => Node::walk(&[]),
+    }));
+    let mut fields = search_ids(nodes());
+    for node in nodes() {
+        if let Node::Element { tag, attrs, .. } = node {
+            if tag == "dialog" {
+                word(attrs, "id").map(|id| fields.remove(id));
+            }
+        }
+    }
+    let actions = file.components.iter().flat_map(|c| &c.actions);
+    for statement in actions.flat_map(|a| contract_analyze::statements(&a.body)) {
+        let Stmt::Command { name, args, span } = statement else {
+            continue;
+        };
+        let ("close", [Expr::Str(id, _)]) = (name.as_str(), args.as_slice()) else {
+            continue;
+        };
+        if !fields.contains(id.as_str()) || host == "ios" && presented.contains(id.as_str()) {
+            continue;
+        }
+        return Err(LowerError {
+            id: "lower-command",
+            message: format!("`close(\"{id}\")` ends the search of a route's `header` on iOS. Use `blur(\"{id}\")` to leave this field."),
+            span: *span,
+        });
+    }
+    Ok(())
 }
 
 pub(crate) fn check(file: &File, host: Option<&str>) -> Result<(), LowerError> {
@@ -89,6 +153,9 @@ pub(crate) fn check(file: &File, host: Option<&str>) -> Result<(), LowerError> {
             Expr::Ternary(_, yes, no, _) => may_be_search(yes) || may_be_search(no),
             _ => true,
         }
+    }
+    if let Some(host) = host {
+        closes(file, host)?;
     }
     for component in &file.components {
         let root = component.view.as_slice();

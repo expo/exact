@@ -6,22 +6,26 @@ use contract_syntax::{Attr, Expr};
 /// UIKit places only the search field of a header.
 pub(crate) fn check_placement(
     tag: &str,
-    parent: Option<&str>,
+    in_header: bool,
     attrs: &[Attr],
 ) -> Result<(), LowerError> {
     let Some(a) = attrs.iter().find(|a| a.name == "searchBarPlacement") else {
         return Ok(());
     };
-    let search =
-        |a: &Attr| a.name == "type" && matches!(&a.value, Expr::Str(kind, _) if kind == "search");
-    if tag == "input" && parent == Some("header") && attrs.iter().any(search) {
+    if in_header && is_search(tag, attrs) {
         return Ok(());
     }
     err(
         "lower-attr-tag",
-        "use searchBarPlacement on a header’s input type=\"search\"",
+        "use searchBarPlacement on an input type=\"search\" in a route’s header",
         a.span,
     )
+}
+
+/// Whether the element is a search field.
+pub(crate) fn is_search(tag: &str, attrs: &[Attr]) -> bool {
+    let kind = |a: &Attr| a.name == "type" && matches!(&a.value, Expr::Str(s, _) if s == "search");
+    tag == "input" && attrs.iter().any(kind)
 }
 
 pub(crate) fn check_results(
@@ -33,10 +37,7 @@ pub(crate) fn check_results(
         return Ok(());
     };
     let value = |key: &str| attrs.iter().find(|a| a.name == key).map(|a| &a.value);
-    if tag != "input"
-        || parent != Some("header")
-        || !matches!(value("type"), Some(Expr::Str(kind, _)) if kind == "search")
-    {
+    if parent != Some("header") || !is_search(tag, attrs) {
         return err(
             "lower-attr-tag",
             "use searchResultsPlacement on a header’s input type=\"search\"",
@@ -61,7 +62,7 @@ pub(crate) fn check_results(
     Ok(())
 }
 
-/// Only the search bar of a header can keep its scopes back.
+/// Only the search bar of a header can keep its scopes back. UIKit reads the choice once.
 pub(crate) fn check_scopes(tag: &str, in_header: bool, attrs: &[Attr]) -> Result<(), LowerError> {
     let Some(a) = attrs.iter().find(|a| a.name == "searchScopeActivation") else {
         return Ok(());
@@ -69,12 +70,13 @@ pub(crate) fn check_scopes(tag: &str, in_header: bool, attrs: &[Attr]) -> Result
     let placed = |a: &Attr| {
         a.name == "toolbarPlacement" && matches!(&a.value, Expr::Str(s, _) if s == "search")
     };
-    if tag == "select" && in_header && attrs.iter().any(placed) {
+    let literal = matches!(a.value, Expr::Str(..));
+    if literal && tag == "select" && in_header && attrs.iter().any(placed) {
         return Ok(());
     }
     err(
         "lower-attr-tag",
-        "use searchScopeActivation on a select with toolbarPlacement=\"search\" in a route’s header",
+        "use a literal searchScopeActivation on a select with toolbarPlacement=\"search\" in a route’s header",
         a.span,
     )
 }

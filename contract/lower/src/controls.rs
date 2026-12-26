@@ -1012,7 +1012,7 @@ impl Lowerer<'_> {
                 }
                 // Nothing fires `toggle` at a button: say that, not that a native one refuses it.
                 Some(crate::tags::AttrTarget::Handler("toggle")) => {
-                    if let Some(e) = crate::handlers::unheard_toggle("button", attrs, a) {
+                    if let Some(e) = crate::handlers::unheard_toggle("button", attrs, a, false) {
                         return Err(e);
                     }
                 }

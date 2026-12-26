@@ -617,7 +617,7 @@ fn search_placement_requires_one_editor_and_an_apple_presenter() {
     assert!(errors[0]
         .message
         .contains("cannot show \"All\" as unavailable"));
-    assert_eq!(errors[0].span.line, 12);
+    assert_eq!(errors[0].span.line, 11);
     let late = header.replace(" disabled=(scope == \"one\")", "").replace(
         "toolbarPlacement=\"search\"",
         "toolbarPlacement=\"search\" searchScopeActivation=\"text-entry\"",
@@ -651,6 +651,83 @@ fn search_placement_requires_one_editor_and_an_apple_presenter() {
         std::fs::write(&path, invalid).unwrap();
         refused("ios");
     }
+}
+
+#[test]
+fn only_the_search_of_an_ios_header_opens_and_closes_apart_from_its_field() {
+    let view = r#"component App:
+  state pad = false
+  action changed(e: ToggleEvent):
+    pad = e.newState == "open"
+  action done:
+    if pad:
+      close("q")
+  view:
+    column:
+      header:
+        input id="q" type="search" aria-label="Find" toggle=changed
+      button "Done" press=done
+"#;
+    let path = app("header-search-toggle", "", "", view);
+    let refused = |source: &str, host: &str, line: u32, fix: &str| {
+        std::fs::write(&path, source).unwrap();
+        let errors = contract::compile_path_ported_for_target(&path, host)
+            .err()
+            .expect("a search that never opens compiled");
+        assert!(
+            errors[0].message.contains(fix) && errors[0].span.line == line,
+            "{host}: {errors:?}"
+        );
+    };
+    contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    let silent = view.replace(" toggle=changed", "");
+    for other in [
+        r#"component Ask:
+  action done:
+    close("q")
+  view:
+    column:
+      dialog id="q":
+        button "Done" press=done
+component App:
+  state pad = false
+  view:
+    column:
+      if pad:
+        Ask()
+      else:
+        input id="q" type="search" aria-label="Find"
+"#,
+        r#"component App:
+  state open = false
+  action changed(e: ToggleEvent):
+    open = e.newState == "open"
+  view:
+    column:
+      button "Show" popovertarget="q"
+      input id="q" popover="auto" aria-label="Find" toggle=changed
+"#,
+    ] {
+        std::fs::write(&path, other).unwrap();
+        contract::compile_path_ported_for_target(&path, "web").unwrap();
+    }
+    let heard = view.replace("close(\"q\")", "pad = false");
+    for host in ["android", "linux", "macos", "web", "windows"] {
+        refused(&silent, host, 7, "Use `blur(\"q\")`");
+        refused(&heard, host, 11, "Remove toggle");
+    }
+    refused(
+        &silent.replace("header:", "row:"),
+        "ios",
+        7,
+        "Use `blur(\"q\")`",
+    );
+    refused(
+        &heard.replace("header:", "row:"),
+        "ios",
+        11,
+        "in a route's `header`",
+    );
 }
 
 #[test]

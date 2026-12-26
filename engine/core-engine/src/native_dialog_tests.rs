@@ -834,13 +834,77 @@ component App:
         (stacked, "", [1 << 16, 0]),
         (automatic, "", [0, 0]),
     ] {
-        let host = presented(&source(field, scopes));
-        let item = |id| {
-            let row = host.scene.row::<ChromeItem>(host.node(id));
-            row.unwrap().0.flags
-        };
-        assert_eq!(["find", "scopes"].map(|id| item(id) & (3 << 15)), bits);
+        let mut host = presented(&source(field, scopes));
+        let flags = ["find", "scopes"].map(|id| {
+            let node = host.node(id);
+            host.scene.row::<ChromeItem>(node).unwrap().0.flags & (3 << 15)
+        });
+        assert_eq!(flags, bits);
     }
+}
+
+#[cfg(exact_host_appkit)] // The portable host admits no `toggle`.
+#[test]
+fn a_header_search_reports_its_state_and_closes_by_id() {
+    use exact_engine_api::{DialogAction, DialogCommands, Engine, Event, Verdict};
+    use exact_scene::{NativeEvent, Target};
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+component App:
+  state pad = "never"
+  state locked = false
+  action lock:
+    locked = true
+  action changed(e: ToggleEvent):
+    pad = `${e.oldState} ${e.newState}`
+  action done:
+    close("q")
+  action other:
+    close("done")
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Words"
+            input id="q" type="search" aria-label="Find" testId="find" toggle=changed disabled=locked
+          text pad testId="pad"
+          button "Done" id="done" testId="done" press=done
+          button "Other" testId="other" press=other
+          button "Lock" testId="lock" press=lock
+"#,
+    );
+    let find = host.node("find");
+    for (value, disabled) in [("closed,open", false), ("open,closed", true)] {
+        if disabled {
+            assert!(host.apply(&Op::Press("lock")).contains("Accepted"));
+            assert!(host.apply(&Op::Present).starts_with("taken"));
+        }
+        let generation = host.scene.item(find).unwrap().node.generation;
+        let target = Target::new(host.scene.header.revision, find, generation);
+        let event = Event::Native {
+            target,
+            kind: NativeEvent::Toggle,
+            value: value.into(),
+            request: 0,
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), Verdict::Accepted);
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+        let node = host.node("pad");
+        let pad = host.scene.row::<exact_scene::Text>(node);
+        assert_eq!(pad.unwrap().1, value.replace(',', " "));
+    }
+    assert!(!host.apply(&Op::Press("other")).contains("Accepted"));
+    assert!(host.apply(&Op::Press("done")).contains("Accepted"));
+    host.apply(&Op::Take);
+    let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(
+        (commands[0].target, commands[0].action),
+        (find, DialogAction::Close)
+    );
 }
 
 #[test]
