@@ -215,6 +215,7 @@ fn ios_linked_products_verify_p9_motion_symbol_isolation() {
     let hello_bytes = fs::read(&hello_product.executable).unwrap();
     for name in [
         "style.scroll_timeline_name",
+        "style.drag_timeline",
         "style.animation_timeline",
         "style.timeline_scope",
         "style.scroll_timeline_axis",

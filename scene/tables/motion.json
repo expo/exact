@@ -43,7 +43,7 @@
   "timeline": [
     ["source", "u32"],
     ["consumer", "u32"],
-    ["horizontal", "u8"],
+    ["axis", "u8"],
     ["percent_mask", "u8"],
     ["start", "f32"],
     ["end", "f32"],

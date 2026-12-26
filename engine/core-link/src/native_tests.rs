@@ -1143,6 +1143,65 @@ component App
 }
 
 #[test]
+fn ios_drag_timeline_needs_a_drag_and_a_range_in_points() {
+    let card = r#"gesture="swipe(right)" -exact-drag-timeline="--grade x""#;
+    let range = r#"animation-range="0px 64px""#;
+    let compile = |card: &str, range: &str| {
+        contract::compile(&format!(
+            r#"keyframes fade
+  from opacity=0
+  to opacity=1
+component App
+  view
+    column timeline-scope="--grade"
+      scroll height=100 {card}
+        text "Good" animation="fade 1s linear both" animation-timeline="--grade" {range}
+"#
+        ))
+        .unwrap()
+    };
+    let plan = compile(card, range);
+    admit_ios(&plan, false).unwrap();
+    emit_uikit(&plan, false, false, true, false).unwrap();
+    use exact_core_plan::{paint::Timeline, Declaration};
+    let timeline = |id| {
+        let b = plan.bindings.iter().find(|b| b.is_style(id)).unwrap();
+        let value = exact_core_plan::literal_value(&plan, &b).unwrap();
+        crate::parse_style(&plan, &b, &value).unwrap()
+    };
+    let Declaration::Timeline(Timeline::Drag(name, true)) = timeline(StyleId::DragTimeline) else {
+        panic!("missing horizontal drag")
+    };
+    assert_eq!(
+        timeline(StyleId::AnimationTimeline),
+        Declaration::Timeline(Timeline::Consumer(name))
+    );
+    let mac = emit_appkit(&plan, false, false, true, false).unwrap_err();
+    assert!(mac.contains("timeline"), "{mac}");
+
+    let source = "value.style.drag_timeline";
+    let ends = "value.style.animation_range";
+    let scroller = format!(r#"{card} scroll-timeline="--feed x""#);
+    for (card, range, key) in [
+        (r#"-exact-drag-timeline="--grade x""#, range, Some(source)),
+        (&scroller, range, Some(source)),
+        (card, "", Some(ends)),
+        (card, r#"animation-range="0px 50%""#, Some(ends)),
+        (r#"-exact-drag-timeline="none""#, range, None),
+        (r#"scroll-timeline="--grade x""#, "", None),
+    ] {
+        let error = admit_ios(&compile(card, range), false).err();
+        let text = error.as_deref().unwrap_or_default();
+        let named = [source, ends].into_iter().find(|key| text.contains(key));
+        assert_eq!(
+            (named, error.is_some()),
+            (key, key.is_some()),
+            "{card} {range}: {text}"
+        );
+    }
+}
+
+#[test]
 fn non_hex_forma_tokens_reach_native_products() {
     let src = r#"theme:
   divider="light-dark(oklch(1 0 0 / 50%), oklch(0 0 0))"

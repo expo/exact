@@ -482,6 +482,78 @@ final class Observe: XCTestCase {
     expect("last tap", [6: 1])
   }
 
+  func testFlashcard() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let (show, plain) = (app.buttons["Show answer"], app.buttons["Plain"])
+    XCTAssertTrue(show.waitForExistence(timeout: 10))
+    let (card, totals) = (show.frame, app.staticTexts["totals"])
+    var before = [0.0, 0, 0]
+    /// The changes of the answers shown and the two grades.
+    func expect(_ name: String, _ changes: [Double]) {
+      let after = zip(before, changes).map(+)
+      let arrived = NSPredicate { _, _ in
+        self.numbers(totals.label) == after && abs(show.frame.minX - card.minX) < 0.5
+      }
+      let outcome = XCTWaiter.wait(
+        for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 4)
+      XCTAssertEqual(outcome, .completed, "\(name): \(totals.label), expected \(after)")
+      before = after
+    }
+    func drag(_ button: XCUIElement, _ offsets: [CGFloat]) throws {
+      let start = CGPoint(x: button.frame.midX, y: button.frame.midY)
+      let path = offsets.enumerated().map { index, dx in
+        (CGPoint(x: start.x + dx, y: start.y), 0.3 * Double(index + 1))
+      }
+      try touches([[(start, 0)] + path])
+    }
+    show.tap()
+    expect("tap", [1, 0, 0])
+    try drag(show, [40])
+    expect("short of the knee", [1, 0, 0])
+    try drag(show, [40, 0])
+    expect("short of the knee and back", [1, 0, 0])
+    for side: CGFloat in [1, -1] {
+      try drag(show, [90 * side, 20 * side])
+      expect("past the knee and back to 20 on side \(side)", [0, 0, 0])
+      try drag(show, [90 * side])
+      expect("released past the knee on side \(side)", side > 0 ? [0, 1, 0] : [0, 0, 1])
+    }
+    show.tap()
+    expect("tap after the drags", [1, 0, 0])
+    try drag(plain, [90, 20])
+    expect("back to 20 without the option", [1, 0, 0])
+
+    // The first mark stands above the card. The second one is in the card and moves with it.
+    let finger = CGPoint(x: card.midX, y: card.midY)
+    let holds: [([CGFloat], Double)] = [([], 0), ([100], 0.48), ([100, 0], 0), ([-100], 0)]
+    for (stops, opacity) in holds {
+      let held = stops.last ?? 0
+      var picture: XCUIScreenshot?
+      let taken = DispatchSemaphore(value: 0)
+      DispatchQueue.global().asyncAfter(deadline: .now() + 1.8) {
+        picture = XCUIScreen.main.screenshot()
+        taken.signal()
+      }
+      let there = stops.enumerated().map { index, dx in
+        (CGPoint(x: finger.x + dx, y: finger.y), 0.4 * Double(index + 1))
+      }
+      let last = CGPoint(x: finger.x + held, y: finger.y)
+      let lift = CGPoint(x: finger.x + 20, y: finger.y)
+      try touches([[(finger, 0)] + there + [(last, 3), (lift, 3.4)]])
+      XCTAssertEqual(taken.wait(timeout: .now() + 5), .success)
+      for spot in [
+        CGPoint(x: 30, y: card.minY - 30), CGPoint(x: max(5, 30 + held), y: card.maxY + 30),
+      ] {
+        let color = try pixel(spot, of: XCTUnwrap(picture))
+        XCTAssertEqual(
+          1 - Double(color[0]) / 255, opacity, accuracy: 0.06, "mark at \(spot) held at \(stops)")
+      }
+      expect("held at \(stops)", [stops.isEmpty ? 1 : 0, 0, 0])
+    }
+  }
+
   func testTextAreaDismissal() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

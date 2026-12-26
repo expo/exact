@@ -1188,7 +1188,11 @@ final class MotionHost: NSObject {
     animStates[id] = state
   }
 
-  func seek(_ id: UInt32, specs: [MotionAnimSpec], progress: Double?, on session: SessionView) {
+  /// With Reduce Motion, an animation is finished unless a finger drives it (`direct`).
+  func seek(
+    _ id: UInt32, specs: [MotionAnimSpec], progress: Double?, direct: Bool = false,
+    on session: SessionView
+  ) {
     guard let state = animStates[id] else { return }
     let view = session.views[id]
     let basis = KeyframeBasis(
@@ -1199,7 +1203,7 @@ final class MotionHost: NSObject {
     if let progress {
       for spec in specs {
         let directed: Double?
-        if state.reducedMotion {
+        if state.reducedMotion && !direct {
           directed = spec.fillsAfter ? Self.finalDirectedProgress(spec) : nil
         } else {
           let end = max(0, Double(spec.delayMs) / 1000 + spec.activeDuration)

@@ -23,7 +23,10 @@ extension ExactGestureBridge.Sample {
 @MainActor func gestureMotionVisual(
   _ view: SessionView?, _ node: UInt64, _ pose: ExactGestureBridge.Sample
 ) -> (CATransform3D, CGFloat)? {
-  guard let view, let id = UInt32(exactly: node) else { return nil }
-  return MotionHost.attached(to: view)?.gestureVisual(
-    for: id, rest: pose.motionTransform, alpha: pose.alpha)
+  guard let view, let id = UInt32(exactly: node), let host = MotionHost.attached(to: view)
+  else { return nil }
+  if followsDrags {
+    withoutMotionActions { host.timelines.follow(id, pose.offset, host, view) }
+  }
+  return host.gestureVisual(for: id, rest: pose.motionTransform, alpha: pose.alpha)
 }

@@ -741,6 +741,7 @@ component App:
                     "style.animation_timeline",
                     "style.animation_range",
                     "style.timeline_scope",
+                    "style.drag_timeline",
                     "style.scroll_timeline_name",
                     "style.scroll_timeline_axis",
                 ] {

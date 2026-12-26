@@ -1028,6 +1028,64 @@ pub(crate) fn cancel_press_sites(p: &Plan, mut report: impl FnMut(Option<crate::
     }
 }
 
+/// Report each drag timeline that nothing can drive, and each `animation-range` that a drag cannot
+/// resolve. The element needs a gesture that moves it, and one element carries one timeline. A
+/// drag has no extent, so both ends of the range are lengths.
+#[cfg(not(exact_core_product))]
+pub(crate) fn drag_timeline_sites(
+    plan: &Plan,
+    parse: crate::StyleLink,
+    mut report: impl FnMut(crate::AdmissionSite, &'static str),
+) {
+    use crate::paint::Timeline;
+    if !(plan.bindings.iter()).any(|b| b.is_style(StyleId::DragTimeline)) {
+        return;
+    }
+    let read = |id| {
+        let binding = plan.binding(id);
+        let value = crate::literal_value(plan, &binding)?;
+        match parse(plan, &binding, &value)? {
+            crate::Declaration::Timeline(timeline) => Some(timeline),
+            _ => None,
+        }
+    };
+    let (mut drags, mut scrolls) = (Vec::new(), Vec::new());
+    for (i, node) in plan.nodes.iter().enumerate() {
+        let of = |style| (node.bindings.iter()).filter(move |&id| plan.binding(id).is_style(style));
+        let scroll = of(StyleId::ScrollTimelineName).next().is_some();
+        scrolls.extend(of(StyleId::ScrollTimelineName).filter_map(read));
+        for id in of(StyleId::DragTimeline) {
+            let drag = read(id);
+            if matches!(drag, Some(Timeline::Drag(0, _))) {
+                continue;
+            }
+            if scroll || !may_have_gesture(plan, &node) {
+                let at = crate::AdmissionSite::NodeBinding(NodesId(i as u32), id);
+                report(at, "value.style.drag_timeline");
+            }
+            if let Some(Timeline::Drag(name, _)) = drag {
+                drags.push(name);
+            }
+        }
+    }
+    for (i, node) in plan.nodes.iter().enumerate() {
+        let of = |style| (node.bindings.iter()).filter(move |&id| plan.binding(id).is_style(style));
+        let consumer = of(StyleId::AnimationTimeline).find(|&id| {
+            matches!(read(id), Some(Timeline::Consumer(name))
+                if drags.contains(&name) && !scrolls.contains(&Timeline::Source(name)))
+        });
+        let Some(consumer) = consumer else { continue };
+        let range = of(StyleId::AnimationRange).last();
+        let refused = range
+            .is_none_or(|id| matches!(read(id), Some(Timeline::Range(_, percent)) if percent != 0));
+        if refused {
+            let at = range.unwrap_or(consumer);
+            let at = crate::AdmissionSite::NodeBinding(NodesId(i as u32), at);
+            report(at, "value.style.animation_range");
+        }
+    }
+}
+
 /// Whether a clause of a checked gesture is a swipe.
 pub fn swipes(spec: &str) -> bool {
     spec.split(';')

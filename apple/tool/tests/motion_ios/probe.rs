@@ -485,6 +485,7 @@ import UIKit
 {mock_scene}
 {gesture_input}
 typealias ExactGestureBridge = GestureProbe
+let followsDrags = true
 enum GestureSessionHost {{
   @MainActor static func sample(in view: SessionView, for id: UInt32) -> GestureProbe.Sample? {{
     guard let gesture = view.gesture, gesture.nodeId == id else {{ return nil }}

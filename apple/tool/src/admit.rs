@@ -48,7 +48,7 @@ pub(crate) const STANDALONE_BUILD: &str = "From an Exact checkout, build a stand
 
 const WRAP_HINT: &str = "Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph.";
 
-const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the timeline declarations to use timed keyframes, or target iOS.";
+const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset or a drag. Remove the timeline declarations to use timed keyframes, or target iOS.";
 
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
 
@@ -64,8 +64,11 @@ pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` that has a literal
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
         ("value.style.animation_timeline", r#"On iOS, give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view."#),
+        ("value.style.drag_timeline", r#"Give this element the `gesture` that moves it, as in `gesture="swipe(right)" -exact-drag-timeline="--grade x"`, and put a `scroll-timeline` on another element."#),
+        ("value.style.animation_range", r#"Give the element that follows a drag two lengths, as in `animation-range="0px 64px"`. A drag has no length to take a percentage of."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
+        ("style.drag_timeline", "Remove `-exact-drag-timeline` on this host. Only iOS drives keyframes from a drag."),
         ("style.scroll_timeline_name", TIMELINE_HINT),
         ("style.scroll_timeline_axis", TIMELINE_HINT),
         ("style.timeline_scope", TIMELINE_HINT),

@@ -6546,6 +6546,7 @@
     "press_scale": "press_feedback",
     "press_background_color": "press_feedback",
     "timeline_scope": "keyframe_anim",
+    "drag_timeline": "keyframe_anim",
     "scroll_timeline_name": "keyframe_anim",
     "scroll_timeline_axis": "keyframe_anim",
     "animation_timeline": "keyframe_anim",

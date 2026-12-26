@@ -867,12 +867,14 @@ pub(super) fn keyframe_anim_row(
     };
     let [enter, exit] = &paint.animations;
     let t = &paint.timeline;
-    let timeline = (t.source != 0 || !t.scope.is_empty() || t.consumer != 0 && !enter.is_empty())
+    let (source, horizontal) = t.drag.unwrap_or((t.source, t.horizontal));
+    let timeline = (source != 0 || !t.scope.is_empty() || t.consumer != 0 && !enter.is_empty())
         .then(|| {
             let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
             WireTimeline {
-                source: t.source,
-                horizontal: t.horizontal,
+                source,
+                horizontal,
+                drag: t.drag.is_some(),
                 scope: t.scope.to_vec(),
                 consumer: t.consumer,
                 range,

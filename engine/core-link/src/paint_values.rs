@@ -312,6 +312,14 @@ pub(super) fn timeline(
                 None => 0,
             })
         }
+        StyleId::DragTimeline => {
+            let drag = &patch.rare.drag_timeline;
+            let name = match drag.name.as_deref() {
+                Some(n) => key(n)?,
+                None => 0,
+            };
+            Timeline::Drag(name, drag.axis == timeline::Axis::X)
+        }
         StyleId::ScrollTimelineAxis => {
             Timeline::Horizontal(timeline::reads_x(patch.rare.scroll_timeline_axis))
         }

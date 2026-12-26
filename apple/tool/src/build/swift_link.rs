@@ -476,6 +476,9 @@ pub(super) fn select_opt_in_hosts(
                             .is_none_or(|v| v.trim().starts_with("--"))
                 });
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
+        hooks.drag_timelines = hooks.scroll_timelines
+            && (reloadable
+                || (plan.bindings.iter()).any(|b| b.is_style(exact_schema::StyleId::DragTimeline)));
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =
             hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));

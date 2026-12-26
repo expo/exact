@@ -210,6 +210,30 @@ component App:
 
 On the other hosts, store the offset from a [`scroll` event](interactions.md#scrolling) in state and style from it, or keep a header in view with `position="sticky"`. Both work on every host. The web needs a choice between fixed values there, such as `opacity=(stuck ? 1 : 0)`.
 
+### Follow a drag
+
+On iOS, `-exact-drag-timeline="--name x"` names the distance that a gesture has moved its element, and an animation can follow that name. Here "Good" fades in under the finger. It is half visible at 32 points and fully visible from 64, and it fades out again as the card goes back:
+
+```contract
+keyframes fade:
+  from opacity=0
+  to opacity=1
+
+component App:
+  state result = ""
+  action grade:
+    result = "Good"
+  view:
+    column:
+      box width="100%" height=160 gesture="swipe(right, knee=64)" swiperight=grade -exact-drag-timeline="--grade x":
+        text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+      text result
+```
+
+The animation moves in the same frame as the element, also while the element springs back or to its `commit` distance. No action runs until the release. `x` is positive to the right and `y`, the default, is positive downward, so `animation-range="-64px 0px"` covers a drag to the left. Put `timeline-scope` on a parent of both to let an element outside the card follow the drag.
+
+The element with `-exact-drag-timeline` needs a `gesture` that moves it and cannot also have a `scroll-timeline` (`value.style.drag_timeline`). A drag has no length to take a percentage of, so `animation-range` needs two lengths (`value.style.animation_range`). macOS, Android, Linux and the web refuse `-exact-drag-timeline`. With Reduce Motion on, the animation still follows the finger, as the element does.
+
 ### Clocks that no host plays yet
 
 Contract has two ways to name a clock of your own. `contract build` accepts both, and no host plays them:
@@ -483,6 +507,8 @@ component Card:
 
 A finger that drags 40 pixels presses nothing on the web, with or without the option, because the browser sends no click after it. `cancel-press` has no default. Android and Linux refuse it with `prop.gesture.cancel-press`: leave it out there. Write it in the app's source, not in text that arrives with data.
 
+To show what a swipe is about to do, [let the drag play an animation](#follow-a-drag).
+
 On macOS, hold the button of the mouse or trackpad to swipe. A two-finger swipe scrolls instead, or shows the actions of a list row or Delete on a [card with `delete`](interactions.md#let-people-swipe-a-card-to-delete-it).
 
 On the web, iOS and Android, `swipe(...)` yields to system Back if the drag starts 20 logical pixels or less from the viewport's leading edge (left in left-to-right layouts, right in right-to-left layouts). Even on a left-to-right web page with no navigation stack, a drag from `x = 20` yields and one from `x = 21` can trigger the handler. Extend narrow swipe targets beyond that strip.
@@ -617,6 +643,8 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `web.static-required` | Web | An `animation-timeline` with a custom clock. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
 | `style.animation_timeline` | macOS, Android, Linux | `animation-timeline` with any value. |
 | `value.style.animation_timeline` | iOS | `animation-timeline` with `scroll()` or `view()`. |
+| `value.style.drag_timeline` | iOS | `-exact-drag-timeline` on an element without a `gesture`, or beside a `scroll-timeline`. |
+| `value.style.animation_range` | iOS | An animation that follows a drag has no `animation-range`, or one with a percentage. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |
 | `host.android.animation` | Android | An animation needs a literal or a choice between complete literal strings. |

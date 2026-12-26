@@ -44,8 +44,11 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
   func remove(_: UInt32) {}
   func detach() {}
   func sync(_: MotionHost, _: SessionView) {}
+  func follow(_: UInt32, _: CGPoint?, _: MotionHost, _: SessionView) {}
 }
 "#];
+        hooks.motion && hooks.drag_timelines => ["@_transparent var followsDrags: Bool { true }\n"];
+        hooks.motion && !hooks.drag_timelines => ["@_transparent var followsDrags: Bool { false }\n"];
         hooks.scroll_timelines && !hooks.row_recycle => [r#"extension SessionView {
   func scrollViewDidScroll(_ scroll: UIScrollView) {
     scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)

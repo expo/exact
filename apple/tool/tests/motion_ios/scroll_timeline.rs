@@ -27,6 +27,25 @@ pub(super) fn checks() -> String {
         ..Default::default()
     };
     let food = encode(&[fade.clone()], range.clone());
+    let drag = |horizontal| {
+        encode(
+            &[],
+            WireTimeline {
+                source: 1,
+                horizontal,
+                drag: true,
+                ..Default::default()
+            },
+        )
+    };
+    let (across, down) = (drag(true), drag(false));
+    let share = encode(
+        &[fade.clone()],
+        WireTimeline {
+            percent_mask: 2,
+            ..range.clone()
+        },
+    );
     let mut responsive = fade.clone();
     responsive.stops[0].opacity = None;
     responsive.stops[1].opacity = Some(0.);
@@ -164,6 +183,79 @@ pub(super) fn checks() -> String {
     root.syncMotionApply([1, 2, 4])
     MotionHost.detach(from: root)
     check(port.delegate === root, "timeline cleared a shared delegate")
+  }}
+  // A drag moves the consumers inside its element and beside it, in the frame that moves it.
+  do {{
+    let tree = Snapshot()
+    let root = SessionView(frame: window.bounds)
+    window.addSubview(root)
+    defer {{ root.removeFromSuperview() }}
+    root.snapshot = tree
+    let card = UIView(), inside = UIView(), beside = UIView()
+    for (id, view, parent, wire) in [
+      (1, UIView(), -1, {scope:?}), (2, card, 1, {across:?}), (3, inside, 2, {food:?}),
+      (4, beside, 1, {food:?}),
+    ] as [(UInt32, UIView, Int64, String)] {{
+      root.views[id] = view
+      root.addSubview(view)
+      tree.parents[id] = parent
+      tree.nodes[id] = ExactSceneNode(node: id, generation: 1, width: 100, height: 48)
+      tree.keyframeAnims[id] = ExactSceneKeyframeAnim(node: id, flags: id > 2 ? 1 : 0)
+      tree.keyframeWires[id] = Array(wire.utf8)
+    }}
+    func shows(_ value: CGFloat, _ step: String) {{
+      for mark in [inside, beside] {{
+        check(abs(mark.alpha - value) < 0.001, "opacity \(mark.alpha) at \(step), not \(value)")
+      }}
+    }}
+    // The app gives the card its place before a drag begins.
+    tree.gestures[2] = ExactSceneGesture(tx: 4, ty: 12)
+    root.syncMotionApply([1, 2, 3, 4])
+    let clock = MotionHost.attached(to: root)!
+    clock.reduceMotionOverride = false
+    root.refreshMotionAppearance()
+    shows(0.25, "the authored place")
+    let gesture = GestureProbe(root, 2)
+    root.gesture = gesture
+    func move(_ x: Double, _ y: Double, _ value: CGFloat) {{
+      gesture.values = [x, y, 1, 0, 1, -1]
+      gesture.sampleAndApply(now: CACurrentMediaTime())
+      check(card.layer.transform.m41 == x, "the card is not under the finger")
+      shows(value, "\(x), \(y)")
+    }}
+    move(0, 12, 0)
+    move(8, 12, 0.5)
+    move(16, 12, 1)
+    move(90, 12, 1)
+    move(4, 12, 0.25)
+    move(-8, 12, 0)
+    move(8, 12, 0.5)
+    // With Reduce Motion the card still follows the finger, and so do its marks.
+    clock.reduceMotionOverride = true
+    root.refreshMotionAppearance()
+    shows(0.5, "Reduce Motion")
+    move(12, 12, 0.75)
+    clock.reduceMotionOverride = false
+    root.refreshMotionAppearance()
+    move(8, 12, 0.5)
+    // An update during the drag keeps what the drag shows.
+    root.syncMotionApply([1, 2, 3, 4])
+    shows(0.5, "an update")
+    tree.keyframeWires[2] = Array({down:?}.utf8)
+    root.syncMotionApply([2])
+    move(8, 12, 0.75)
+    tree.keyframeWires[2] = Array({across:?}.utf8)
+    for id: UInt32 in [3, 4] {{ tree.keyframeWires[id] = Array({share:?}.utf8) }}
+    root.syncMotionApply([2, 3, 4])
+    move(8, 12, 1)
+    for id: UInt32 in [3, 4] {{ tree.keyframeWires[id] = Array({food:?}.utf8) }}
+    root.syncMotionApply([3, 4])
+    move(8, 12, 0.5)
+    tree.gestures.removeValue(forKey: 2)
+    root.gesture = nil
+    root.syncMotionApply([2])
+    shows(1, "a removed gesture")
+    MotionHost.detach(from: root)
   }}
 "#
     )

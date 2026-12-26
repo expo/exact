@@ -210,6 +210,8 @@ pub struct WireTimeline {{
     pub source: u32,
     pub consumer: u32,
     pub horizontal: bool,
+    /// The source is the node's own drag, not its scroll offset.
+    pub drag: bool,
     pub percent_mask: u8,
     pub range: [f32; 2],
     pub scope: Vec<u32>,
@@ -433,7 +435,7 @@ pub fn encode_motion(enter: &[WireAnim], exit: &[WireAnim], timeline: Option<&Wi
         t.validate()?;
         push_u32(&mut out, t.source);
         push_u32(&mut out, t.consumer);
-        out.push(u8::from(t.horizontal));
+        out.push(u8::from(t.horizontal) | u8::from(t.drag) << 1);
         out.push(t.percent_mask);
         for edge in t.range {{ push_f32(&mut out, edge); }}
         let count = u16::try_from(t.scope.len()).map_err(|_| "too many timeline names")?;
@@ -671,16 +673,16 @@ pub fn decode_wire(bytes: &[u8]) -> Result<WireMotion, &'static str> {{
     let timeline = if version == TIMELINE_VERSION {{
         let source = c.u32()?;
         let consumer = c.u32()?;
-        let horizontal = match c.u8()? {{
-            0 => false,
-            1 => true,
-            _ => return Err("invalid timeline axis"),
-        }};
+        let axis = c.u8()?;
+        if axis > 3 {{
+            return Err("invalid timeline axis");
+        }}
+        let (horizontal, drag) = (axis & 1 != 0, axis & 2 != 0);
         let percent_mask = c.u8()?;
         let range = [c.f32()?, c.f32()?];
         let count = usize::from(c.u16()?);
         let scope = (0..count).map(|_| c.u32()).collect::<Result<Vec<_>, _>>()?;
-        let timeline = WireTimeline {{ source, consumer, horizontal, percent_mask, range, scope }};
+        let timeline = WireTimeline {{ source, consumer, horizontal, drag, percent_mask, range, scope }};
         timeline.validate()?;
         Some(timeline)
     }} else {{ None }};
@@ -809,7 +811,7 @@ struct MotionAnimSpec: Equatable {{
 
 struct MotionTimeline {{
   let source, consumer: UInt32
-  let horizontal: Bool
+  let horizontal, drag: Bool
   let percentMask: UInt8
   let start, end: Float
   let scope: [UInt32]
@@ -1005,7 +1007,7 @@ enum MotionWire {{
     var timeline: MotionTimeline?
     if v == timelineVersion {{
       guard let source = cursor.u32(), let consumer = cursor.u32(),
-        let axis = cursor.u8(), axis <= 1, let mask = cursor.u8(), mask <= 3,
+        let axis = cursor.u8(), axis <= 3, let mask = cursor.u8(), mask <= 3,
         let start = cursor.f32(), start.isFinite, let end = cursor.f32(), end.isFinite,
         let count = cursor.u16(), source != 0 || consumer != 0 || count > 0
       else {{ return nil }}
@@ -1014,7 +1016,7 @@ enum MotionWire {{
         guard let id = cursor.u32(), id != 0 || count == 1 else {{ return nil }}
         scope.append(id)
       }}
-      timeline = MotionTimeline(source: source, consumer: consumer, horizontal: axis == 1,
+      timeline = MotionTimeline(source: source, consumer: consumer, horizontal: axis & 1 != 0, drag: axis & 2 != 0,
         percentMask: mask, start: start, end: end, scope: scope)
     }}
     var enter: [MotionAnimSpec] = []

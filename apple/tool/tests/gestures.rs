@@ -58,6 +58,12 @@ fn a_drag_takes_the_press_under_it() -> Result<()> {
 }
 
 #[test]
+#[ignore = "turns and grades a flashcard with real touches on an owned iOS simulator"]
+fn a_flashcard_ends_its_press_at_the_knee_and_shows_the_grade_under_the_finger() -> Result<()> {
+    drag_test("gestures/flashcard", "flashcard", "testFlashcard")
+}
+
+#[test]
 #[ignore = "pinches across nested buttons with real touches on an owned iOS simulator"]
 fn a_photo_measures_both_touches_in_its_own_space() -> Result<()> {
     drag_test(
