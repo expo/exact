@@ -4678,6 +4678,7 @@ dependencies = [
  "exact-module-schema",
  "exact-plan",
  "exact-plan-observe",
+ "exact-scene",
  "exact-windows",
  "exact-windows-api",
  "exact-windows-editor",
