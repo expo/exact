@@ -1,5 +1,5 @@
-// Combined Web entrypoint for `@exact/media` composing the standalone P9 `audio.mjs`
-// and `camera.mjs` slices (LLP 1209.003 D1 row 9, LLP 1172.008 E2/E3/E7/E12).
+// Combined Web entrypoint for `@exact/media` composing the standalone P9 `audio.mjs`,
+// `camera.mjs` and `playback.mjs` slices (LLP 1209.003 D1 row 9, LLP 1172.008 E2/E3/E7/E12).
 // Single-slice apps import `./audio.mjs` or `./camera.mjs` directly so unused capture
 // code is never loaded (P9).
 
@@ -9,7 +9,8 @@ import {
   MAX_RECORDING_DURATION_MS,
 } from "./audio.mjs";
 import { createCameraMediaSession } from "./camera.mjs";
-
+/*playback{*/import { createPlaybackSession } from "./playback.mjs";
+/*}else{*//*}playback*/
 export const PACKAGE_ID = "@exact/media";
 export {
   MAX_RECORDING_DURATION_MS,
@@ -30,6 +31,7 @@ export function createMediaSession(context = {}) {
   return {
     packageId: PACKAGE_ID,
 /*levels{*/    audioLevel: audio.audioLevel,/*}else{*//*}levels*/
+/*playback{*/    playbackLevel: createPlaybackSession(context).playbackLevel,/*}else{*//*}playback*/
     async startAudioRecording() {
       return audio.startAudioRecording();
     },
