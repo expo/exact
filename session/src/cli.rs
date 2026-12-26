@@ -11,7 +11,7 @@ use exact_engine_api::{Answered, CapabilityInfo, Event, Question, Reply, Ticket,
 use exact_op::{Outcome, Request};
 use exact_session_host::{Answered as Hosted, Record, StyleChange, Through};
 use serde_json::{json, Value};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -497,15 +497,24 @@ fn start(app: &Path, deferred: Option<&str>) -> Result<Client, Diagnostic> {
     command.stderr(Stdio::null());
     let child = command.stdout(Stdio::piped()).spawn();
     let mut child = child.map_err(|e| internal(&format!("{}: {e}", exe.display())))?;
-    let mut line = String::new();
-    let mut out = std::io::BufReader::new(child.stdout.take().expect("piped"));
-    let _ = out.read_line(&mut line);
-    if !matches!(line.trim(), "ready" | "attached") {
+    if let Err(why) = started(child.stdout.take().expect("piped")) {
         let _ = child.wait();
-        let message = format!("the session did not start: {}", line.trim());
+        let message = format!("the session did not start: {why}");
         return Err(explained(ids::SESSION_NO_APP, message));
     }
     Client::connect(&dir).map_err(|_| not_running())
+}
+
+/// What a session prints once it answers, or why it does not start.
+pub(crate) fn started(out: impl Read) -> Result<(), String> {
+    let mut out = std::io::BufReader::new(out);
+    let mut line = String::new();
+    let _ = out.read_line(&mut line);
+    if matches!(line.trim(), "ready" | "attached") {
+        return Ok(());
+    }
+    let _ = out.read_to_string(&mut line);
+    Err(line.trim().into())
 }
 
 pub fn press(request: &Request) -> Outcome {

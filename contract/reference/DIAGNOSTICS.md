@@ -2352,7 +2352,7 @@ component A:
 ### `type-close`
 
 ```text
-`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`; nothing else
+`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`, or on iOS the search of a header whose field has it; nothing else
 ```
 
 ### `type-collection-count`
@@ -6604,6 +6604,12 @@ component App:
 
 ```text
 3:17 warning [lower-colour-one-scheme] `red` on `accent-color` stays the same in dark mode while the platform's text and controls change: name a role (`-exact-system-teal`) or write one `light-dark(light, dark)` pair. Leave the accent unsaid (the platform's; a brand is an `app.forma`), or write it as a role or one `light-dark(light, dark)` pair on `accent-color`. A forced `color-scheme` is no repair: the app then has no dark mode (docs/contract-for-agents.md, "Colours: say a role, not a value")
+```
+
+### `lower-command`
+
+```text
+`close("…")` ends the search of a route's `header` on iOS. Use `blur("…")` to leave this field.
 ```
 
 ### `lower-command-id`
