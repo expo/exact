@@ -45,6 +45,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
+    println!("cargo:rustc-check-cfg=cfg(exact_text_ranges)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_neutral)");

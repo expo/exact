@@ -3404,6 +3404,34 @@ the [HealthKit entitlement](https://developer.apple.com/documentation/bundlereso
 Enable HealthKit for the App ID and regenerate the provisioning profile
 before signing. Background delivery requires a separate capability.
 
+A Swift provider that uses
+[CloudKit](https://developer.apple.com/documentation/cloudkit) on iOS declares
+`requires device.cloudkit`, and the app adds `"device.cloudkit"` to `grants`.
+This needs no purpose text. The builder requests the CloudKit
+[service](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.icloud-services)
+and one container. Its name is `iCloud.` and the iOS bundle ID, which is
+`app.id` unless `host.ios.bundleId` names another. For another container, name
+it in the app's grant:
+
+```json
+{
+  "packages": ["local/notes-sync"],
+  "grants": ["device.cloudkit iCloud.org.example.shared"]
+}
+```
+
+An app has one container. The
+[container environment](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.icloud-container-environment)
+is `Production` in a distribution signature and `Development` in any other.
+Deploy the schema to production in the CloudKit Console before you ship.
+Turn on iCloud with CloudKit for the App ID, assign it the container and
+regenerate the provisioning profile. Signing refuses a profile that does not
+allow the service, the container and the environment. The grant adds no push
+notifications and no iCloud Documents. No other host accepts it: there, select
+a module without the grant, which can reach the container through
+[CloudKit Web Services](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/).
+A new container requires a new native release.
+
 A Swift provider that starts its own
 [Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares
 `requires device.live-activities`, and the app adds `"device.live-activities"` to `grants`.

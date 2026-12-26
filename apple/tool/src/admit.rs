@@ -739,7 +739,7 @@ pub fn check_ios_plan(
         tier2,
         exact_core_plan::AdmissionHost::UIKit,
         native_hints.then_some(scene_admission),
-        false,
+        link::Reach::Plan,
         &mut paint_gaps,
     ) {
         reject_if!(collect_product_refusals(plan, &paint_gaps, &mut refusals) => refusals);

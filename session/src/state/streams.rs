@@ -168,13 +168,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     /// Whether `ticket` belongs to a stream of the test. Two streams can close and open each
-    /// other without end, so past a limit of starts at one time a stream stays without events.
+    /// other without end, so past a limit of starts at one time a stream neither opens nor has
+    /// events.
     pub(super) fn subscribe(&mut self, ticket: Ticket, table: &mut Table) -> bool {
         let (cap, work) = &self.books.held[&ticket];
         let Some(fixture) = table.streams.get(&work.target) else {
             return false;
         };
-        let open = match &fixture.provider {
+        let mut open = match &fixture.provider {
             Provider::Http(spec) if work.method == "GET" => spec.on_open,
             Provider::Module(_) if work.method == CALL => None,
             _ => return false,
@@ -187,8 +188,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.stream_starts.1 += 1;
         if self.stream_starts.1 > MAX_STARTS {
             fixture.events = Arc::default();
+            open = None;
             table.error(format!(
-                "Streams started more than {MAX_STARTS} times without the clock moving, the last one for {:?}. An event opens its own stream again, or two streams open each other.",
+                "Streams started more than {MAX_STARTS} times without the clock moving, the last one for {:?}. A stream opens itself again, or two streams open each other.",
                 work.target
             ));
         }

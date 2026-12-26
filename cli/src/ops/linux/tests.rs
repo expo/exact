@@ -240,6 +240,23 @@ fn seeded_a_package_that_sends_from_typescript_needs_certificates() {
     }
 }
 
+#[test]
+fn seeded_a_package_with_an_iframe_installs_its_library() {
+    let dir = tempfile::tempdir().unwrap();
+    for (view, page) in [
+        (r#"text "Hello""#, false),
+        (r#"iframe "data:text/html,Hello" sandbox="""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
+        std::fs::write(dir.path().join("app.contract"), source).unwrap();
+        let (app, plan, _) = super::compile(dir.path(), false, None).unwrap();
+        let depends = super::debian_dependencies(&app, &plan, false);
+        for package in ["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"] {
+            assert_eq!(depends.contains(package), page, "{depends}");
+        }
+    }
+}
+
 /// Add what a presenter must support to the root container of an app's view.
 fn with(source: &str, extra: &str) -> String {
     let count = "  state probes = 0\n  action probe:\n    probes = probes + 1\n";

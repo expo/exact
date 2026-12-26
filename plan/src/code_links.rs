@@ -130,6 +130,22 @@ impl Archive {
         ]
     }
 
+    /// Add each reader that an expression of a collection can need. A signed update can then
+    /// use an expression that the archive's own plan lacks. The compiler shares no function
+    /// body in a collection.
+    pub fn with_any_expression(self) -> Self {
+        Self {
+            scalars: true,
+            dates: true,
+            full_dates: true,
+            file_sizes: true,
+            first_day: true,
+            send_keys: true,
+            shared_derives: true,
+            ..self
+        }
+    }
+
     /// Whether the archive has the code that `marker` selects in a fixed product.
     pub fn links(&self, marker: &str) -> bool {
         match marker {

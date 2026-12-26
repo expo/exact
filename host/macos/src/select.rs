@@ -283,6 +283,7 @@ selection_flags! {
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         reveal_results: true [input] from !plan.reveal_actions().is_empty(),
+        text_ranges: true [input] from plan.uses_text_ranges(),
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
@@ -291,7 +292,8 @@ selection_flags! {
         // The scene's entry is for iOS; this host publishes its window itself.
         page: false,
         shared_settings: true derived(base.multi_window && base.archive_plan.root_settings),
-        timer_delays: true from plan.has_timer_delays(),
+        timer_delays: true from plan.has_timer_delays() || config.any_expression,
+        any_expression: false from config.any_expression,
     }
     swift(plan, config, release, local_views, app_modules) deriving_from base {
         worker_engine: false,
@@ -693,10 +695,12 @@ pub(crate) fn select_with_modules(
         exact_core_plan::native_tables::listeners(plan, Selectionchange)
             .any(|(_, node)| node.node_type == kind as u8)
     };
-    s.replace_text = s.field && (command("setRangeText") || command("format"));
+    let text_ranges = plan.uses_text_ranges();
+    s.replace_text = s.field && (command("setRangeText") || command("format") || text_ranges);
     s.textarea_input = s.textarea && selection::textarea_input(plan);
     s.field_selection = s.field
         && (s.range_frame
+            || text_ranges
             || command("setSelectionRange")
             || listens(NodeType::TextInput)
             || (command("setRangeText") && plan.takes_event_record(Input, 1)));
