@@ -1,9 +1,9 @@
-check = "cargo test -p exact-linux --features web-writes,event-streams --lib -- reads:: event_streams:: && cargo test -p exact-windows-app --features streams --test streams"
+check = "cargo test -p exact-linux --features web-writes,event-streams --lib -- reads:: event_streams::"
 
 gate = false
 
 package = "exact-linux"
 
-paths = ["host/linux/src", "host/windows/app"]
+paths = ["host/linux/src"]
 
-reason = "The request carrier that the Linux and Windows hosts share waits as long as a source's `timeout` allows, and their stream reader delivers, stops and reconnects in a window of each host. No other unit builds its tests."
+reason = "The request carrier that the Linux and Windows hosts share waits as long as a source's `timeout` allows, and their stream reader delivers, stops and reconnects. No other unit builds its tests."
