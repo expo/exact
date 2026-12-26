@@ -742,6 +742,11 @@ component App:
       await notes.locator('[data-exact-marker]').click();
       await shows('Notes', left, `insertReplacementText|x|${text}|${text.length}`);
     }
+    // The limit counts as it is after the action.
+    await notes.evaluate(node => node.addEventListener('beforeinput', () => node.setAttribute('maxlength', 3), {once: true}));
+    await notes.locator('[data-exact-marker]').click();
+    await shows('Notes', '- [x] go', 'insertReplacementText| |- [x] go|8');
+    await notes.evaluate(node => node.removeAttribute('maxlength'));
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('Backspace');
     for (const label of ['Plain', 'Notes']) {
@@ -789,7 +794,7 @@ component App:
     ['stopPropagation(){}}),true);', 'stopPropagation(){}}));'],
     ["if(type==='insertFromPaste'&&!propose(type,data))return;", ''],
     ["propose('deleteByCut')&&", ''],
-    ['if(!propose(type,data)||closed()||!runs.includes(run))return;', ''],
+    ['if(!propose(type,data)||!runs.includes(run))return;', ''],
     ["propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')", "history(k==='z'&&!e.shiftKey)"],
   ]);
 }, 60000);
