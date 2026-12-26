@@ -141,6 +141,7 @@ On Android, the shortcuts work with a hardware keyboard:
 - A text field that has the focus keeps the keys that edit it, such as the arrows, Ctrl+A and Ctrl+Z. A `canvas` or `view` with `keydown` that has the focus hears every key first.
 - A button does not hear its shortcut while it is disabled, `inert`, in a closed dialog, or on a page that another page or a modal dialog covers.
 - Holding the keys presses the button once.
+- The buttons of an `alertdialog` belong to Android and do not hear shortcuts.
 - `Meta` in a chord is Ctrl. Android keeps the keyboard's own Meta key, and Meta+/ shows a list of the app's shortcuts with the buttons' labels.
 
 A browser ignores the chord until `app.json` has `"web_shortcuts": {}`. `exact check web` warns when it is missing. `formatShortcut(chord)` shows the same chord in a menu or tooltip, also while the shortcut is off.

@@ -9,6 +9,7 @@ import android.view.View
 import android.view.Window
 import android.widget.EditText
 import android.widget.FrameLayout
+import androidx.test.platform.app.InstrumentationRegistry
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -202,6 +203,8 @@ class ShortcutsTest {
     @Test fun aDialogHasTheKeysWhileItIsOpen() {
         assertFalse(key(KEYCODE_DPAD_LEFT))
         expect("a closed dialog")
+        // A window that opens in touch mode has no focus of its own.
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(true)
         show(open = 1)
         val window = dialogs.topWindow()!!
         assertTrue("an arrow key would be spent on the focus", window.currentFocus is ExactCanvasView)
