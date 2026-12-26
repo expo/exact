@@ -6839,6 +6839,7 @@ grow = [
   [1896, "Give buttons the accent and a second line, report display settings, put symbols on inline elements, complete the tab sidebar, show tabs as a segmented control, and give headings their role."],
   [73, "Open an app's first app.ts, copied text, sound or fully shaped text in a macOS development host that is already compiled, and say why a host compiles again (LLP 1172.008.002 D1)."],
   [12, "Record which elements VoiceOver reads by their name, so that no attribute query asks a text for its role (LLP 1172.015 E3)."],
+  [5, "Run the focus and blur of any element when Tab or a click moves the focus, and count the key view of a module as its element."],
 ]
 
 [[piece]]
