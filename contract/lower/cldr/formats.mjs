@@ -344,7 +344,8 @@ function record(l) {
       ...joins.map((join) => (english && style === "short" ? " " : join))];
   });
   const durations = [letters(), ...times];
-  // Now, then the units of `relativeTime` ahead and past. A language without words of its own has the English ones.
+  // Now, then the units of `relativeTime` ahead and past. A locale without words of its own has ICU's
+  // fallback or the English ones.
   const relativeFormat = new Intl.RelativeTimeFormat([l, "en"]);
   const relativeRules = new Intl.PluralRules(relativeFormat.resolvedOptions().locale);
   const relative = [1, -1].flatMap((sign) => RELATIVE.map(([name]) => {

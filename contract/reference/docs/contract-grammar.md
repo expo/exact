@@ -541,7 +541,7 @@ plan; a host carries none.
 - **`formatDuration`'s units and joins** are CLDR's: `1 h et 1 min` in fr, `1 godz. i 1 min` in
   pl, `1 時間 1 分` in ja. Short English has a space between the parts, where CLDR has a comma.
 - **`relativeTime`'s words** are CLDR's long forms: `in 5 Minuten` and `vor 5 Minuten` in de,
-  `5 分後` and `5 分前` in ja. A language without such words in CLDR has the English ones.
+  `5 分後` and `5 分前` in ja. A locale without words of its own has ICU's fallback or the English ones.
 - **`"iso"`** is `YYYY-MM-DD` in every locale.
 
 ## Origin collection forms
