@@ -4056,6 +4056,8 @@ module:
 [background delivery entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit.background-delivery).
 It needs `device.health-read` and is for iOS only. For the App ID, turn on
 HealthKit with Background Delivery, then regenerate the provisioning profile.
+Give the reason as a whole sentence: HealthKit ends the app at the request when
+it is very short, such as `Shows sleep.`
 
 ```swift
 final class SleepModule: ExactModule {
@@ -4095,6 +4097,8 @@ final class SleepModule: ExactModule {
 HealthKit cannot be read while the phone is locked. So call the completion
 handler, here `answer`, for a failed read too. Leave the observer running in
 `destroy()`: the app can lose its window and still get samples.
+A person can turn background delivery off for the app in
+Settings > General > Background App Refresh.
 
 `runBackgroundTask` runs a handler of `app.ts` that `background_tasks` lists
 with `"kind": "module"`, also while no window is open:
