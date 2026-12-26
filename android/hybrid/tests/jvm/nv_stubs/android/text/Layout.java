@@ -1,6 +1,8 @@
 package android.text;
 
+import android.graphics.Canvas;
 import android.graphics.Path;
+import android.text.style.MetricAffectingSpan;
 import android.text.style.ReplacementSpan;
 import java.util.ArrayList;
 
@@ -24,6 +26,20 @@ public abstract class Layout {
             start = text.length() - start <= fits ? text.length() : space > start ? space : start + Math.max(1, fits);
         }
         starts.add(text.length());
+    }
+
+    /** The runs of a first line, each with its background under its letters. */
+    public void draw(Canvas canvas) {
+        if (!(source instanceof Spanned spanned)) return;
+        for (var span : spanned.getSpans(0, text.length(), MetricAffectingSpan.class)) {
+            var run = new TextPaint(paint);
+            span.updateDrawState(run);
+            float left = spanned.getSpanStart(span) * 10, right = spanned.getSpanEnd(span) * 10;
+            var ground = new TextPaint(0);
+            ground.setColor(run.bgColor);
+            if (run.bgColor != 0) canvas.drawRect(left, 0, right, 20, ground);
+            canvas.drawText(text.substring(spanned.getSpanStart(span), spanned.getSpanEnd(span)), left, 16, run);
+        }
     }
 
     public final CharSequence getText() { return source; }

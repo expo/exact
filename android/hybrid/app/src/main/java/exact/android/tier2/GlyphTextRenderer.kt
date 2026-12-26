@@ -50,7 +50,7 @@ class GlyphTextRenderer {
     /**
      * Paints `doc` onto `canvas`. Returns `false` if the document is empty, API < 31 cannot
      * draw native glyphs, or any run's font cannot be resolved (leaving the canvas clean so
-     * the caller falls back to `drawTextFast`).
+     * the caller falls back to `drawTextFast`). The selection of `view` goes above the backgrounds of the runs.
      */
     fun draw(
         canvas: Canvas,
@@ -60,10 +60,12 @@ class GlyphTextRenderer {
         faceKeys: Map<Int, String>,
         density: Float,
         isDarkMode: Boolean,
+        view: ExactCanvasView? = null,
     ): Boolean {
         if (!draws(doc, faceKeys)) return false
 
         if (INLINE_PARAGRAPHS) scene.runBackgrounds(node)?.let { drawBackgrounds(canvas, doc, it, density) }
+        if (TEXT_SELECTION && view != null) scene.drawHighlight(view, canvas, node, shaped = true)
 
         val fallbackColor = if (isDarkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
         val defaultArgb = if (node.hasTextColor) node.textColor else fallbackColor
@@ -245,81 +247,70 @@ class GlyphTextRenderer {
     }
 
     companion object {
-        /** A glyph at a point: its bytes in the source, its middle and whether the point is on its line. */
-        class GlyphHit(val start: Int, val end: Int, val middle: Float, val onLine: Boolean)
+        /** The glyphs for one part of the source, from their left to their right edge on a line. Several letters can share a glyph. */
+        class Cluster(val line: ExglWire.DecodedLine, val start: Int, val end: Int, var left: Float, var right: Float)
 
-        /** The glyph nearest to a point (in dp), on the line nearest to it. */
-        fun hitTestGlyph(doc: ExglWire.DecodedDocument, xDp: Float, yDp: Float): GlyphHit? {
-            val line = doc.lines.minByOrNull { max(it.originY - yDp, yDp - it.originY - it.height).coerceAtLeast(0f) } ?: return null
-            var best: GlyphHit? = null
-            var bestDist = Float.POSITIVE_INFINITY
+        private fun clusters(line: ExglWire.DecodedLine): List<Cluster> {
+            val found = ArrayList<Cluster>()
             for (run in line.runs) {
                 for (i in run.sourceStarts.indices) {
-                    val lo = run.positions[i * 2]
-                    val hi = lo + run.advances[i]
-                    val d = max(lo - xDp, xDp - hi).coerceAtLeast(0f)
+                    val left = run.positions[i * 2]
+                    val right = left + run.advances[i]
                     // A combining mark has no room of its own.
-                    if (hi <= lo || d >= bestDist) continue
-                    bestDist = d
-                    val onLine = xDp >= line.originX && xDp <= line.originX + line.used
-                    best = GlyphHit(run.sourceStarts[i], run.sourceEnds[i], (lo + hi) / 2, onLine)
+                    if (right <= left) continue
+                    val last = found.lastOrNull()
+                    if (last != null && last.start == run.sourceStarts[i] && last.end == run.sourceEnds[i]) {
+                        last.left = min(last.left, left)
+                        last.right = max(last.right, right)
+                    } else found.add(Cluster(line, run.sourceStarts[i], run.sourceEnds[i], left, right))
                 }
             }
-            return best
+            return found
+        }
+
+        /** The glyphs nearest to a point (in dp), on the line nearest to it. */
+        fun clusterAt(doc: ExglWire.DecodedDocument, xDp: Float, yDp: Float): Cluster? {
+            val line = doc.lines.minByOrNull { max(it.originY - yDp, yDp - it.originY - it.height).coerceAtLeast(0f) } ?: return null
+            return clusters(line).minByOrNull { max(it.left - xDp, xDp - it.right).coerceAtLeast(0f) }
+        }
+
+        /** The glyphs for the character at [byte], or the last ones before it, or the first ones of the text. */
+        fun clusterFor(doc: ExglWire.DecodedDocument, byte: Int): Cluster? {
+            val shown = doc.lines.flatMap(::clusters).filter { it.start < it.end }
+            return shown.filter { it.start <= byte }.maxByOrNull { it.start } ?: shown.minByOrNull { it.start }
         }
 
         /**
-         * Put the box (in dp) of the glyphs for the character at [byte] into [out], or of the last ones
-         * before it. Returns the byte where their source ends.
+         * Visual selection highlight rectangles (in dp) covering `[startByte, endByte)`. [edge] gives the place
+         * of a byte inside a cluster. Without it, a cluster belongs to the range that holds its first byte.
          */
-        fun boxAround(doc: ExglWire.DecodedDocument, byte: Int, out: RectF): Int {
-            var start = -1
-            var end = -1
-            out.setEmpty()
-            for (line in doc.lines) {
-                for (run in line.runs) {
-                    for (i in run.sourceStarts.indices) {
-                        val from = run.sourceStarts[i]
-                        if (from < start || from > byte || from == run.sourceEnds[i]) continue
-                        val lo = run.positions[i * 2]
-                        val hi = lo + run.advances[i]
-                        val joins = from == start
-                        out.set(
-                            if (joins) min(out.left, lo) else lo, line.originY,
-                            if (joins) max(out.right, hi) else hi, line.originY + line.height,
-                        )
-                        start = from
-                        end = run.sourceEnds[i]
-                    }
-                }
-            }
-            return end
-        }
-
-        /** Visual selection highlight rectangles (in dp) covering `[startByte, endByte)`. */
-        fun selectionRects(doc: ExglWire.DecodedDocument, startByte: Int, endByte: Int): List<RectF> {
-            if (startByte >= endByte || doc.lines.isEmpty()) return emptyList()
+        fun selectionRects(
+            doc: ExglWire.DecodedDocument, startByte: Int, endByte: Int, edge: ((Cluster, Int) -> Float)? = null,
+        ): List<RectF> {
+            if (startByte >= endByte) return emptyList()
             val rects = ArrayList<RectF>()
             for (line in doc.lines) {
-                val glyphs = ArrayList<Triple<Float, Float, Boolean>>()
-                for (run in line.runs) {
-                    for (i in run.sourceStarts.indices) {
-                        val s0 = run.sourceStarts[i]
-                        val x0 = run.positions[i * 2]
-                        val x1 = x0 + run.advances[i]
-                        // Hit testing and paint assign a collapsed space to the same link.
-                        val selected = s0 < run.sourceEnds[i] && s0 in startByte until endByte
-                        if (x0 != x1) glyphs.add(Triple(min(x0, x1), max(x0, x1), selected))
-                    }
-                }
-                glyphs.sortBy { it.first }
                 var open: RectF? = null
-                for ((lo, hi, selected) in glyphs) {
+                fun add(left: Float, right: Float, selected: Boolean) {
+                    if (right <= left) return
                     val rect = open
                     // Letter spacing between two selected glyphs is selected too.
                     if (!selected) open = null
-                    else if (rect != null) rect.right = max(rect.right, hi)
-                    else open = RectF(lo, line.originY, hi, line.originY + line.height).also { rects.add(it) }
+                    else if (rect != null) rect.right = max(rect.right, right)
+                    else open = RectF(left, line.originY, right, line.originY + line.height).also { rects.add(it) }
+                }
+                for (glyphs in clusters(line).sortedBy { it.left }) {
+                    val (from, to) = glyphs.start to glyphs.end
+                    val cut = edge != null && from < endByte && to > startByte && (from < startByte || to > endByte)
+                    if (edge == null || !cut) {
+                        add(glyphs.left, glyphs.right, from < to && from in startByte until endByte)
+                        continue
+                    }
+                    val first = edge(glyphs, max(from, startByte))
+                    val last = edge(glyphs, min(to, endByte))
+                    add(glyphs.left, min(first, last), false)
+                    add(min(first, last), max(first, last), true)
+                    add(max(first, last), glyphs.right, false)
                 }
             }
             return rects

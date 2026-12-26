@@ -4,6 +4,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.fonts.Font
 import android.os.Bundle
 import android.text.StaticLayout
 import android.view.ActionMode
@@ -189,6 +190,46 @@ private const val CHARACTER = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACT
 private const val WORD = AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD
 private val TEXT_ACTIONS = listOf(SET, NEXT, PREVIOUS, COPY)
 
+/** What the canvas paints for a paragraph with a background behind its link, without what is transparent. */
+private fun Reader.layers(): List<String> {
+    val paragraph = scene.nodes.getValue(PARAGRAPH)
+    val layers = mutableListOf<String>()
+    fun add(layer: String, paint: Paint) {
+        if (paint.color ushr 24 != 0 && layer !in layers) layers.add(layer)
+    }
+    val target = object : Canvas() {
+        override fun drawRect(left: Float, top: Float, right: Float, bottom: Float, paint: Paint) = add("ground ${left.toInt()}", paint)
+        override fun drawPath(path: Path, paint: Paint) = add("highlight", paint)
+        override fun drawText(text: String, x: Float, y: Float, paint: Paint) = add("letters", paint)
+        override fun drawGlyphs(ids: IntArray, from: Int, places: FloatArray, at: Int, count: Int, font: Font, paint: Paint) =
+            add("letters", paint)
+    }
+    canvas.drawNodeBody(target, paragraph, paragraph.width, paragraph.height, childrenCanCache = false)
+    return layers
+}
+
+/** The highlight covers the background of a run, and the letters stand on both. */
+private fun Reader.layered(shaped: Boolean) {
+    scene.nodes.getValue(PARAGRAPH).run {
+        textFlags = 16
+        textColor = 0xff000000.toInt()
+    }
+    scene.nodes.getValue(GUIDE).bgColor = 0xffffff00.toInt()
+    if (shaped) {
+        val words = "Read the guide now"
+        shape(words, words.indices.map { Glyph(it, it + 1, it * 10, 10) }, id = PARAGRAPH, drawn = true)
+        val fonts = checkNotNull(scene.tier2.field("renderer")).field("fontCache")
+        @Suppress("UNCHECKED_CAST")
+        (fonts as MutableMap<String, Any?>)["sans-serif"] = unsafe.allocateInstance(Font::class.java)
+    }
+    requireHybridEquals(listOf("ground 50", "letters"), layers().sorted(), "no selection")
+    hold(140, 310)
+    expect("a word on a background", "guide")
+    requireHybridEquals(listOf("ground 50", "highlight", "letters"), layers(), "the highlight between background and letters")
+    check(scene.endSelection(canvas))
+    requireHybridEquals(listOf("ground 50", "letters"), layers().sorted(), "the selection is gone")
+}
+
 /** A paragraph with a link among its runs. */
 private fun Reader.runs() {
     val paragraph = scene.nodes.getValue(PARAGRAPH)
@@ -267,28 +308,50 @@ private fun Reader.screenReader() {
     requireHybridEquals(emptyList<Int>(), offered(), "another text")
 }
 
+/** A glyph for the bytes from [start] to [end], at [x]. */
+private class Glyph(val start: Int, val end: Int, val x: Int, val width: Int = 8)
+
+/** Give the note glyphs of its own, in lines of 20 px. Without [drawn], they show only their backgrounds. */
+private fun Reader.shape(text: String, vararg lines: List<Glyph>, id: Int = NOTE, drawn: Boolean = false) {
+    fun of(glyphs: List<Glyph>, value: (Glyph) -> Int) = IntArray(glyphs.size) { value(glyphs[it]) }
+    val shown = lines.mapIndexed { at, glyphs ->
+        ExglWire.DecodedLine(
+            0f, at * 20f, 16f, glyphs.maxOfOrNull { it.x + it.width }?.toFloat() ?: 0f, 20f,
+            listOf(
+                ExglWire.GlyphRun(
+                    0, 16f.toBits(), 0, 0, if (drawn) of(glyphs, Glyph::start) else intArrayOf(),
+                    glyphs.flatMap { listOf(it.x.toFloat(), 0f) }.toFloatArray(), FloatArray(glyphs.size) { glyphs[it].width.toFloat() },
+                    of(glyphs, Glyph::start), of(glyphs, Glyph::end),
+                ),
+            ),
+        )
+    }
+    @Suppress("UNCHECKED_CAST")
+    val docs = scene.tier2.field("nodeDocs") as HashMap<Int, ExglWire.DecodedDocument>
+    docs[id] = ExglWire.DecodedDocument(3, shown, text, false)
+}
+
+private fun Any.field(name: String): Any? = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
+
 /** Glyphs of 8 px to the letter, where the platform's are 10 px wide. */
-internal fun testShapedSelection(create: (SceneState) -> SelectionDesk, shaped: Boolean) = Reader(create).run {
+internal fun testShapedSelection(create: (SceneState) -> SelectionDesk, shaped: Boolean) {
+    fun reader(act: Reader.() -> Unit) = Reader(create).act()
+    reader { shapedWords(shaped) }
+    if (!shaped) return
+    reader { layered(shaped = true) }
+    reader { ligatures() }
+    reader { breaks() }
+    reader { accents() }
+}
+
+private fun Reader.shapedWords(shaped: Boolean) {
     // Two lines: "é ab", then four Hebrew letters that read from the right.
     val text = "\u00e9 ab \u05e9\u05dc\u05d5\u05dd"
     write(text)
-    fun line(y: Float, starts: List<Int>, ends: List<Int>) = ExglWire.DecodedLine(
-        0f, y, 16f, starts.size * 8f, 20f,
-        listOf(
-            ExglWire.GlyphRun(
-                0, 16f.toBits(), 0, 0, intArrayOf(), FloatArray(starts.size * 2) { if (it % 2 == 0) it * 4f else 0f },
-                FloatArray(starts.size) { 8f }, starts.toIntArray(), ends.toIntArray(),
-            ),
-        ),
+    shape(
+        text, listOf(Glyph(0, 2, 0), Glyph(2, 3, 8), Glyph(3, 4, 16), Glyph(4, 5, 24)),
+        listOf(Glyph(12, 14, 0), Glyph(10, 12, 8), Glyph(8, 10, 16), Glyph(6, 8, 24)),
     )
-    val doc = ExglWire.DecodedDocument(
-        3, listOf(line(0f, listOf(0, 2, 3, 4), listOf(2, 3, 4, 5)), line(20f, listOf(12, 10, 8, 6), listOf(14, 12, 10, 8))),
-        text, false,
-    )
-    @Suppress("UNCHECKED_CAST")
-    val docs = Tier2Host::class.java.getDeclaredField("nodeDocs").apply { isAccessible = true }.get(scene.tier2)
-        as HashMap<Int, ExglWire.DecodedDocument>
-    docs[NOTE] = doc
     hold(41)
     expect("a word", "ab")
     if (!shaped) {
@@ -325,11 +388,86 @@ internal fun testShapedSelection(create: (SceneState) -> SelectionDesk, shaped: 
     expect("the start goes up a line", "\u00e9 ab \u05e9\u05dc\u05d5")
 }
 
+/** Several letters in one glyph share its width. */
+private fun Reader.ligatures() {
+    fun part(from: Int, to: Int): Rect {
+        check(set(from, to))
+        requireHybridEquals(1, highlights(NOTE, shaped = true).size, "one box for $from to $to")
+        check(menuAt().top == 100) { "the menu stays on the screen" }
+        return highlights(NOTE, shaped = true).single()
+    }
+    write("find")
+    shape("find", listOf(Glyph(0, 2, 0, 16), Glyph(2, 3, 16), Glyph(3, 4, 24)))
+    requireHybridEquals(Rect(8, 0, 16, 20), part(1, 2), "the second letter")
+    requireHybridEquals(Rect(0, 0, 8, 20), part(0, 1), "the first letter")
+    requireHybridEquals(Rect(8, 0, 32, 20), part(1, 4), "from the second letter on")
+    check(set(0, 4))
+    menuAt()
+    // The start hangs left of 20, 120.
+    down(10, 130)
+    move(18, 130)
+    up(18, 130)
+    expect("a handle inside the glyph", "ind")
+    write("\u0644\u0627")
+    shape("\u0644\u0627", listOf(Glyph(0, 4, 0, 16)))
+    requireHybridEquals(Rect(8, 0, 16, 20), part(0, 1), "the first letter from the right")
+    requireHybridEquals(Rect(0, 0, 8, 20), part(1, 2), "the second letter from the right")
+}
+
+/** A line break at the start and at the end of a line has no glyph. */
+private fun Reader.breaks() {
+    write("\nab\n")
+    shape("\nab\n", listOf(), listOf(Glyph(1, 2, 0), Glyph(2, 3, 8)))
+    hold(24, 123)
+    expect("the first word", "ab")
+    choose(android.R.id.selectAll)
+    menuAt()
+    // The start hangs left of 20, 140.
+    down(10, 150)
+    move(18, 150)
+    up(18, 150)
+    expect("the start is at the first letter", "b\n")
+    check(set(3, 4))
+    requireHybridEquals(Rect(35, 120, 37, 140), menuAt(), "a line break alone keeps the menu beside it")
+}
+
+/** The accent is drawn left of the letter that it marks, and has no width. */
+private fun Reader.accents() {
+    write("ae\u0301x")
+    shape("ae\u0301x", listOf(Glyph(0, 1, 0), Glyph(1, 4, 8), Glyph(1, 4, 2, 0), Glyph(4, 5, 16)))
+    check(set(1, 4))
+    requireHybridEquals(Rect(28, 100, 44, 120), menuAt(), "the letter with its accent")
+    // The start hangs left of 28, 120.
+    down(18, 130)
+    move(24, 130)
+    up(24, 130)
+    expect("the handle was at the letter", "x")
+}
+
+/** The scene uses the node of a text that is gone for another text. */
+private fun Reader.recycled() {
+    check(step(NEXT, CHARACTER, extend = false))
+    requireHybridEquals(1 to 1, spoken(), "the caret of the first text")
+    val gone = scene.nodes.getValue(NOTE)
+    fun page(revision: Long, vararg texts: Int) = scene.publish(
+        revision, true, listOf(ToggleBox(PAGE, 0, listOf(0f, 0f, 400f, 700f), KIND_SCROLL, FLAG_SCROLLS, texts.toList())) +
+            texts.map { ToggleBox(it, PAGE, listOf(20f, 100f, 200f, 40f), KIND_TEXT, FLAG_SELECTABLE) },
+    )
+    page(2)
+    // The scene keeps all of the nodes that are gone, and takes the last one first.
+    page(3, *IntArray(12) { 20 + it })
+    val next = scene.nodes.values.single { it === gone }.id
+    write("Another text", next)
+    requireHybridEquals(-1 to -1, spoken(next), "no caret in the next text")
+}
+
 internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle: (DoubleArray?) -> Unit) {
     ranges()
     fun reader(act: Reader.() -> Unit) = Reader(create).act()
     reader { runs() }
+    reader { layered(shaped = false) }
     reader { screenReader() }
+    reader { recycled() }
     reader {
         hold(140)
         expect("a long press on a word", "note")

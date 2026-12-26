@@ -546,11 +546,16 @@ private const val SPOKEN_STEPS =
     AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER or AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD
 
 /** Where a screen reader stands in a text. It moves [to], and what lies between it and [from] is selected. */
-internal class SpokenCaret(val node: SceneNode, val from: Int, val to: Int)
+internal class SpokenCaret(private val node: SceneNode, val from: Int, val to: Int) {
+    private val token = node.inputIdentity()
+
+    /** The scene uses a node again for another text. */
+    fun isIn(node: SceneNode) = node === this.node && node.inputToken === token
+}
 
 /** The selection or the caret of a text. A selection that a finger has changed is read forwards. */
 private fun SceneState.spokenCaret(node: SceneNode, text: String): SpokenCaret? {
-    val last = spoken?.takeIf { it.node === node }
+    val last = spoken?.takeIf { it.isIn(node) }
     val range = selection?.takeIf { it.shows(node) }?.range
         ?: return last?.takeIf { it.from == it.to && it.to <= text.length }
     return last?.takeIf { minOf(it.from, it.to) == range.start && maxOf(it.from, it.to) == range.end }

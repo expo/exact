@@ -119,9 +119,9 @@ internal class Tier2Host {
         return lines.any { it.originX < left || it.originX + it.used > right }
     }
 
-    fun draw(canvas: Canvas, scene: SceneState, node: SceneNode, density: Float, isDarkMode: Boolean): Boolean {
+    fun draw(canvas: Canvas, scene: SceneState, node: SceneNode, density: Float, isDarkMode: Boolean, view: ExactCanvasView): Boolean {
         val doc = document(node.id) ?: return false
-        return renderer.draw(canvas, scene, node, doc, glyphFaces, density, isDarkMode)
+        return renderer.draw(canvas, scene, node, doc, glyphFaces, density, isDarkMode, view)
     }
 
     private fun document(id: Int): ExglWire.DecodedDocument? {
