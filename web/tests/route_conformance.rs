@@ -755,7 +755,6 @@ function makeRichEnv(extra = {}) {
   }
   const ctx = vm.createContext({
     console, Map, Set, BigInt, Number, String, Array, Object, Boolean, Error, JSON, Math, Date, TextEncoder, URL, structuredClone,
-    crypto: { randomUUID: () => 'uuid-test-1' },
     setTimeout, clearTimeout,
     BroadcastChannel: MockBC,
     localStorage: {

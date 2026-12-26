@@ -5,6 +5,8 @@ plan_answers \
     --has-accent-color \
     --has-access-actions \
     --has-app-sources \
+    --has-atom-faces \
+    --has-atom-press \
     --has-audio \
     --has-backdrop-blur \
     "--has-background-playback=$app_dir/app.json" \
@@ -21,10 +23,12 @@ plan_answers \
     --has-context-menus \
     --has-date-picker \
     --has-dialogs \
+    --has-disclosures \
     --has-field-commands \
     --has-field-sizing \
     --has-font-typography \
     --has-fonts \
+    --has-frame-tabs \
     --has-frames \
     --has-gradients \
     --has-haptic-commands \
@@ -44,6 +48,7 @@ plan_answers \
     --has-list-reveals \
     --has-markdown \
     --has-media-artwork \
+    --has-own-spinbutton \
     --has-page \
     --has-pan \
     --has-paragraphs \
@@ -87,6 +92,8 @@ read -r \
     has_accent_color \
     has_access_actions \
     has_ibc \
+    has_atoms \
+    has_atom_press \
     has_audio \
     has_backdrop_blur \
     has_background_playback \
@@ -103,10 +110,12 @@ read -r \
     has_context \
     has_date_picker \
     has_dialogs \
+    has_disclosures \
     has_field_commands \
     has_field_sizing \
     has_font_typography \
     has_fonts \
+    has_frame_tabs \
     has_frames \
     has_gradients \
     has_haptics \
@@ -126,6 +135,7 @@ read -r \
     has_list_reveals \
     has_markdown \
     has_media_artwork \
+    has_own_spinbutton \
     has_page \
     has_pan \
     has_paragraphs \

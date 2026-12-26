@@ -35,6 +35,7 @@ pub use capsec::{
 };
 pub use carrier::{IbexAppCarrier, IbexCarrierWorker, LocalCall, LocalRequest};
 mod clock;
+pub mod download;
 mod faults;
 mod host;
 mod runtime;
@@ -150,6 +151,16 @@ pub fn verify_ibc_bytes(bytes: &[u8]) -> Result<(), RuntimeFault> {
 /// The `net.fetch` grant lines a verified module carries for its HTTP capability.
 pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
     verified_module(bytes).map(|module| module.fetch)
+}
+
+/// Refuse a module that writes a reply to an app file, for a host whose transport cannot. The
+/// TypeScript build keeps an `fs.write` line only for a bundle that names `exactBodyTo`.
+pub fn refuse_reply_files(bytes: &[u8]) -> Result<(), String> {
+    let lines = fetch_grants(bytes).map_err(|e| e.to_string())?;
+    if lines.iter().any(|line| line.starts_with("fs.write ")) {
+        return Err("app.ts: `exactBodyTo` works on Linux and Windows. For this host, read the reply from `body`".into());
+    }
+    Ok(())
 }
 
 /// What a call may do through its capabilities: the `(mutation, source)` calls allowed to

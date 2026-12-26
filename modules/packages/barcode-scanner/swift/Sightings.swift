@@ -6,7 +6,8 @@ struct Sighting {
   let format: BarcodeFormat
   let value: String
   let box: CGRect
-  /// From the top left, counter-clockwise.
+  /// Counter-clockwise from the top left of the code. A mirrored picture shows them clockwise from
+  /// the top right.
   let corners: [CGPoint]
 }
 
@@ -36,14 +37,25 @@ struct Sightings {
       guard formats.contains(name.format), seen.updateValue(now, forKey: name) == nil else {
         return nil
       }
-      // The web lists the corners clockwise.
-      let clockwise = code.corners.prefix(1) + code.corners.dropFirst().reversed()
       return DetectedBarcode(
         rawValue: name.value, format: name.format,
         boundingBox: BarcodeBox(
           x: code.box.minX, y: code.box.minY, width: code.box.width, height: code.box.height),
-        cornerPoints: clockwise.map { BarcodePoint(x: $0.x, y: $0.y) })
+        cornerPoints: clockwise(code.corners).map { BarcodePoint(x: $0.x, y: $0.y) })
     }
+  }
+
+  /// The corners as a person sees them, in the order of the web: clockwise from the top left of an
+  /// upright code.
+  private func clockwise(_ corners: [CGPoint]) -> [CGPoint] {
+    guard corners.count == 4 else { return corners }
+    // Twice the area, which is positive for a clockwise outline because y grows downwards.
+    let area = zip(corners, corners.dropFirst() + corners.prefix(1)).reduce(0) {
+      $0 + $1.0.x * $1.1.y - $1.1.x * $1.0.y
+    }
+    return area > 0
+      ? corners.suffix(1) + corners.dropLast()
+      : corners.prefix(1) + corners.dropFirst().reversed()
   }
 
   /// The camera reports UPC-A as EAN-13 with a leading zero.

@@ -299,6 +299,16 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
 @inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
+    swift_sources!(swift; selected.archive_plan.list_selection => [include_str!("../swift/ListKeys.swift")]
+        else r#"@inline(__always) func focusMacList(_ row: SceneControlView) {}
+@inline(__always) func macListKeyView(_ view: NSView) -> NSView? { nil }
+@inline(__always) func macListKeyNode(_ focused: NSResponder?) -> UInt32? { nil }
+"#);
+    if selected.archive_plan.list_selection {
+        use exact_scene::state::{BOUNDLIST, SELECTIONMODE};
+        writeln!(swift, "let macBoundListMask: UInt32 = {BOUNDLIST}").unwrap();
+        writeln!(swift, "let macBoundRowMask: UInt32 = {SELECTIONMODE}").unwrap();
+    }
     swift_sources!(swift; selected.retain_focus => [r#"func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   var node: UInt32? = id
   while let at = node {
@@ -518,7 +528,10 @@ struct MacSectionHeaders {
         &reading_order(selected, "ExactWindow", "sessionView")
     ]
         else "@inline(__always) func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?) -> [NSAccessibilityElementProtocol]? { sorted }\n");
-    swift_sources!(swift; selected.scroll && selected.reveal => [include_str!("../swift/Reveal.swift")]
+    swift_sources!(swift; selected.scroll && selected.reveal => [
+        include_str!("../../../apple/reveal/RevealOffset.swift"),
+        include_str!("../swift/Reveal.swift")
+    ]
         else "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
 @inline(__always) func carryMacReveal(_: NSView, by _: CGFloat, _ move: () -> Void) { move() }
 ");
@@ -733,6 +746,9 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
     if search && selected.archive_plan.field_length {
         swift.push_str(&crate::links::asks_before_edits("MacHeaderSearch"));
     }
+    swift_sources!(swift; selected.nav_chrome && selected.native_hints || selected.tab_sidebar => [
+        include_str!("../swift/ToolbarFrame.swift")
+    ]);
     swift_sources!(swift; selected.nav_chrome && selected.native_hints => [
         include_str!("../swift/NavigationCover.swift"),
         optional(!search, "@inline(__always) func macToolbarSearch(_: SessionView, _: Snapshot, _: NSWindow, _: MacToolbarHost, _: Set<UInt32>, _: [MacToolbarHost.Action]) -> NSToolbarItem? { nil }\n"),
@@ -783,9 +799,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   changed: Set<UInt32>, removed: [UInt32], reordered: Bool
 ) {
   guard let win = host.window else { return }
-  let th = (host.toolbarHostStorage as? MacToolbarHost)
-    ?? MacToolbarHost(identifier: "exact.macos.toolbar.\(ObjectIdentifier(host).hashValue)", host: host)
-  host.toolbarHostStorage = th
+  let th = MacToolbarHost.of(host)
   syncNavigationScroll(host, snapshot, revision, th, whole: whole)
   var candidates = Set(revision.chrome_items.map(\.node))
   var routesChanged = !revision.entries.isEmpty || !revision.chrome.isEmpty
@@ -822,7 +836,9 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     // The native action replaces its covered header. Scene admission excludes
     // that cover alone while retaining disabled, authored inert and modal checks.
     let enabled = snapshot.acceptsTarget(id, generation: node.generation) && (row.flags & (1 << 1)) == 0
-    let states = snapshot.children(id).map { (snapshot.node($0)?.flags ?? 0) & SceneFlag.disabled }
+    let states = (scopes ? snapshot.children(id) : []).map {
+      (snapshot.node($0)?.flags ?? 0) & (SceneFlag.disabled | SceneFlag.authoredInert)
+    }
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
       nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
@@ -859,27 +875,10 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     } else {
       th.back = nil
     }
-    let toolbar: NSToolbar? = items.isEmpty && !showBack && search == nil ? nil : th.toolbar
+    let toolbar: NSToolbar? = items.isEmpty && !showBack && search == nil && macSidebarItems(th) == nil ? nil : th.toolbar
     th.sync(items: items, showBack: showBack, search: search)
-    defer { installHeaderDefault(win, toolbar, snapshot) }
-    let attached = win.toolbar === th.toolbar
-    guard attached != (toolbar != nil) else { return }
-    if toolbar == nil, win.reservesWindowButtons { return }
-    // AppKit sizes the window in points even when its content has zoomed bounds.
-    let prevSize = win.contentView?.frame.size ?? .zero
-    if toolbar != nil, win is ExactWindow,
-      let options = Bundle.main.object(forInfoDictionaryKey: "ExactWindow") as? [String: Any],
-      options["compactToolbar"] as? Bool == true
-    {
-      win.toolbarStyle = .unifiedCompact
-    }
-    let before = win.frame
-    win.toolbar = toolbar
-    if prevSize.width > 0 && prevSize.height > 0 {
-      win.setContentSize(prevSize)
-      // The window was too tall until its content shrank back, and AppKit lifts it off the Dock.
-      win.keepTop(of: before)
-    }
+    showMacToolbar(win, th.toolbar, toolbar != nil)
+    installHeaderDefault(win, toolbar, snapshot)
 }
 "#,
         if selected.hidden_bars {

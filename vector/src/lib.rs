@@ -38,6 +38,13 @@ pub fn uikit_system_colors(plan: &exact_plan::Plan) -> std::collections::BTreeSe
     paints.filter_map(|p| if let record::Paint::System(role) = p { Some(role) } else { None }).collect()
 }
 
+/// Whether [`bake_uikit`] writes a drawing that Core Animation moves.
+pub fn uikit_moves(plan: &exact_plan::Plan) -> bool {
+    let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, Catalogue::Uikit);
+    let live = |r: &lower::Lowered| r.record.rows.iter().any(|row| matches!(row.what, record::Dynamic::DashOffset(_)));
+    records.iter().any(|r| !r.motions.is_empty() || live(r)) || lower::keeps_flat_outlines(plan)
+}
+
 /// App-owned catalogue: entry count, then (site, byte count, bytes).
 /// A zero byte count names an earlier site instead. Paint row sites are relative to the root.
 /// Refusals are collected before any bytes are published.
@@ -65,6 +72,7 @@ fn bake_catalogue(plan: &exact_plan::Plan, catalogue: Catalogue) -> Result<Vec<u
         record::try_encode_into(&r.record, &mut scratch)
             .and_then(|()| record::append_clips(&mut scratch, &r.clips))
             .and_then(|()| record::append_gradients(&mut scratch, &r.gradients))
+            .and_then(|()| record::append_motions(&mut scratch, &r.motions))
             .map_err(|error| format!("svg plan node {}: {error}", r.site))?;
         bytes.extend_from_slice(&r.site.to_le_bytes());
         let hash = buckets.hasher().hash_one(&scratch);

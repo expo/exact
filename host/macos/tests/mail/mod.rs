@@ -454,15 +454,16 @@ fn search_menu_behind_a_sheet() {
 
 fn exercise_search(worker: bool) {
     let window = include_str!("SearchWindow.swift");
-    exercise_list_fixture(worker, "Search", &search_fixture(), window);
+    let mark = if worker { "inert" } else { "disabled" };
+    exercise_list_fixture(worker, "Search", &search_fixture(mark), window);
 }
 
 /// The fixture builds for iOS too, whose header cannot show an unavailable scope.
-fn search_fixture() -> String {
+fn search_fixture(mark: &str) -> String {
     let option = r#"option "All Collections" value="all""#;
     let source = include_str!("search.contract");
     assert!(source.contains(option));
-    source.replace(option, &format!("{option} disabled=indexing"))
+    source.replace(option, &format!("{option} {mark}=indexing"))
 }
 
 #[test]
@@ -636,7 +637,7 @@ component App
 #[test]
 #[ignore = "checks region-only style reads in a split window"]
 fn header_search_regions() {
-    let source = search_fixture()
+    let source = search_fixture("disabled")
         .replace(
             "var(--exact-safe-area-inset-left)",
             "var(--exact-layout-margins-inset-left, 9px)",
@@ -833,6 +834,30 @@ fn section_headers_on_appkit() {
 #[ignore = "checks pinned grouped headings with the worker disabled"]
 fn section_headers_on_main() {
     exercise_headers(false);
+}
+
+#[test]
+#[ignore = "sends the keys of a table to two lists in an offscreen AppKit window"]
+fn a_focused_list_answers_the_keys_of_a_table() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "Table",
+            include_str!("list-keys.contract"),
+            include_str!("ListKeysWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "swipes cards in a scrolling page to their Delete in an offscreen AppKit window"]
+fn cards_swipe_to_delete_on_appkit() {
+    exercise_list_fixture(
+        false,
+        "Cards",
+        include_str!("../../../../apple/tool/tests/gestures/card-delete/app.contract"),
+        include_str!("CardsWindow.swift"),
+    );
 }
 
 fn exercise_headers(worker: bool) {

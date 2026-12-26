@@ -16,15 +16,33 @@ fn list_selection_tracks_keys_across_recycling() -> Result<()> {
 }
 
 #[test]
+#[ignore = "selects one row at a time with real touches on an owned iOS simulator"]
+fn one_optional_key_selects_one_row() -> Result<()> {
+    drag_test("gestures/one-key", "one-key", "testOneKey")
+}
+
+#[test]
 #[ignore = "reverses and completes keyboard dismissal with real touches on the iOS simulator"]
 fn textarea_dismisses_the_keyboard_on_short_and_long_notes() -> Result<()> {
     drag_test("s2_textarea", "textarea-dismissal", "testTextAreaDismissal")
 }
 
 #[test]
+#[ignore = "holds the keyboard part way down with real touches on an owned iOS simulator"]
+fn a_field_below_a_list_stays_on_the_keyboard_under_the_finger() -> Result<()> {
+    drag_test("gestures/docked-field", "docked-field", "testDockedField")
+}
+
+#[test]
 #[ignore = "swipes a card and the page behind it with real touches on an owned simulator"]
 fn a_card_swipe_takes_the_drag_from_full_width_back() -> Result<()> {
     drag_test("gestures/swipe-back", "swipe-back", "testSwipeBack")
+}
+
+#[test]
+#[ignore = "swipes cards in a scrolling page to their Delete with real touches on an owned iOS simulator"]
+fn a_card_is_swiped_to_delete_like_a_list_row() -> Result<()> {
+    drag_test("gestures/card-delete", "card-delete", "testCardDelete")
 }
 
 #[test]
@@ -75,20 +93,68 @@ fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {
 #[test]
 #[ignore = "interrupts settling pagers with real touches on an owned simulator"]
 fn a_list_keeps_a_drag_that_starts_while_its_pager_settles() -> Result<()> {
-    let name = format!("settling-pager-{}", std::process::id());
-    let source = root().join("apple/tool/tests/gestures/settling-pager/app.contract");
+    let lost = |case: &&str| format!("the wrong scroller took the drag: {case}:");
+    seeded_drag_test(
+        "settling-pager",
+        ["testListKeepsItsDrag", "testSeededListLosesItsDrag"],
+        &[
+            "paged",
+            "snapped",
+            "dismissing",
+            "refreshing",
+            "resized",
+            "diagonal",
+        ]
+        .iter()
+        .map(lost)
+        .collect::<Vec<_>>(),
+    )
+}
+
+#[test]
+#[ignore = "flicks snapping rails with real touches on an owned simulator"]
+fn a_flick_turns_a_rail_to_the_next_stop() -> Result<()> {
+    seeded_drag_test(
+        "snap-rails",
+        ["testFlicksTurn", "testSeededFlicksReturn"],
+        &[
+            "narrow after five flicks",
+            "narrow after turned back",
+            "padded after five flicks",
+            "mirrored after five flicks",
+            "upright after five flicks",
+        ]
+        .map(String::from),
+    )
+}
+
+#[test]
+#[ignore = "turns a pager beside a side safe area with real touches on an owned simulator"]
+fn a_pager_beside_a_safe_area_rests_on_its_pages() -> Result<()> {
+    seeded_drag_test(
+        "side-pager",
+        ["testPagerRests", "testSeededPagerRestsBetweenPages"],
+        &["the pager rests between two pages".to_owned()],
+    )
+}
+
+/// Runs the first test on the product and the second one, with its seed, on a development build.
+/// The second must fail with each of `refusals`.
+fn seeded_drag_test(app: &str, tests: [&str; 2], refusals: &[String]) -> Result<()> {
+    let name = format!("{app}-{}", std::process::id());
+    let source = root()
+        .join("apple/tool/tests/gestures")
+        .join(app)
+        .join("app.contract");
     let mut device = Simulator::named_for_automation(&name)?;
     let result = (|| -> Result<()> {
-        for (development, test) in [
-            (false, "testListKeepsItsDrag"),
-            (true, "testSeededListLosesItsDrag"),
-        ] {
+        for (development, test) in [(false, tests[0]), (true, tests[1])] {
             let options = Options {
                 simulator: true,
                 development,
                 reference: false,
             };
-            let product = build::build_app_core_from(options, "settling-pager", &source)?;
+            let product = build::build_app_core_from(options, app, &source)?;
             device.install(&product)?;
             let observer = include_str!("gestures/Drags.swift")
                 .replace("PRODUCT_IDENTIFIER", &product.identifier);
@@ -96,19 +162,9 @@ fn a_list_keeps_a_drag_that_starts_while_its_pager_settles() -> Result<()> {
             if !development {
                 outcome?;
             } else {
-                let refusal = outcome
-                    .expect_err("the seeded pager keeps the drag")
-                    .to_string();
-                for case in [
-                    "paged",
-                    "snapped",
-                    "dismissing",
-                    "refreshing",
-                    "resized",
-                    "diagonal",
-                ] {
-                    let lost = format!("the wrong scroller took the drag: {case}:");
-                    assert!(refusal.contains(&lost), "{lost}\n{refusal}");
+                let refusal = outcome.expect_err("the seed changes nothing").to_string();
+                for expected in refusals {
+                    assert!(refusal.contains(expected), "{expected}\n{refusal}");
                 }
             }
         }

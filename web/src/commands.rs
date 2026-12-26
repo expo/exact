@@ -36,6 +36,8 @@ pub(crate) struct Selection {
     field_dialog: bool,
     pub(crate) focus: bool,
     select_text: bool,
+    /// The app moves the focus itself, with `focus` or `selectText`.
+    pub(crate) claims_focus: bool,
     request_fullscreen: bool,
     /// `requestFullscreen()` without an element, which takes the whole page.
     page_fullscreen: bool,
@@ -421,6 +423,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.scrolls |=
                         matches!(name, "scrollIntoView" | "scrollBy" | "focus" | "selectText");
                     seen.select_text |= name == "selectText";
+                    seen.claims_focus |= matches!(name, "focus" | "selectText");
                     seen.focus |= name == "focus"
                         || seen.select_text
                         || seen.reveal
@@ -1061,6 +1064,7 @@ pub(crate) fn wire(
                 || selection.request_fullscreen
                 || selection.range
                 || selection.fields,
+            activated && selection.claims_focus,
             pages,
             crate::control::Inert::for_plan(plan),
         )?;

@@ -59,7 +59,7 @@ const val FIT_NONE = 3
 const val FIT_SCALE_DOWN = 4
 internal const val FIT_MASK = 7
 
-class SceneNode(var id: Int) : ContextNode() {
+class SceneNode(var id: Int) : AtomNode() {
     var generation: Int = 0
     var kind: Int = KIND_BOX
     var role: Int = 0
@@ -268,7 +268,7 @@ internal fun accessibilityClassNameOf(node: SceneNode): String = when (node.role
     ROLE_RADIO, ROLE_MENUITEM_RADIO -> "android.widget.RadioButton"
     ROLE_SLIDER -> "android.widget.SeekBar"
     ROLE_PROGRESSBAR -> "android.widget.ProgressBar"
-    ROLE_COMBOBOX, ROLE_SPINBUTTON -> "android.widget.Spinner"
+    ROLE_COMBOBOX, ROLE_SPINBUTTON -> if (SPINBUTTONS && node.hearsArrows) "android.widget.SeekBar" else "android.widget.Spinner"
     ROLE_TAB -> "android.widget.TabWidget"
     ROLE_LIST, ROLE_LISTBOX, ROLE_MENU -> "android.widget.ListView"
     ROLE_IMAGE -> "android.widget.ImageView"

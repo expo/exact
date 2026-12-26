@@ -1,10 +1,21 @@
 package exact.local.supabase
 
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
-import org.json.JSONArray
 import org.json.JSONObject
+
+internal class Body(val type: String, val size: Long, val writeTo: (OutputStream) -> Unit)
+
+internal fun json(text: String): Body {
+    val bytes = text.encodeToByteArray()
+    return Body("application/json", bytes.size.toLong()) { it.write(bytes) }
+}
+
+private const val REPLY_LIMIT = 4 shl 20
 
 internal class Supabase(project: String, private val key: String) : Service {
     private val origin = "https://$project.supabase.co"
@@ -15,9 +26,10 @@ internal class Supabase(project: String, private val key: String) : Service {
 
     override fun authenticate(refresh: String?, started: Long): Tokens {
         val response = if (refresh == null) {
-            post("/auth/v1/signup", """{"data":{}}""")
+            send("POST", "/auth/v1/signup", null, json("""{"data":{}}"""))
         } else {
-            post("/auth/v1/token?grant_type=refresh_token", JSONObject().put("refresh_token", refresh).toString())
+            val body = JSONObject().put("refresh_token", refresh)
+            send("POST", "/auth/v1/token?grant_type=refresh_token", null, json(body.toString()))
         }
         val reply = JSONObject(response)
         val user = reply.getJSONObject("user")
@@ -37,47 +49,51 @@ internal class Supabase(project: String, private val key: String) : Service {
         )
     }
 
-    override fun insert(access: String, bodies: List<String>) {
-        val rows = JSONArray()
-        for (body in bodies) rows.put(JSONObject().put("body", body))
-        post("/rest/v1/notes", rows.toString(), access)
-    }
-
     override fun revoke(access: String) {
-        post("/auth/v1/logout?scope=local", "{}", access)
+        send("POST", "/auth/v1/logout?scope=local", access, json("{}"))
     }
 
-    private fun post(path: String, body: String, access: String? = null): String {
+    /** Send once and return the reply's text. A status outside 200 to 299 fails. */
+    fun send(
+        method: String,
+        path: String,
+        access: String?,
+        body: Body?,
+        headers: Map<String, String?> = emptyMap(),
+        wait: Int = 10_000,
+    ): String {
         val connection = URL(origin + path).openConnection() as HttpsURLConnection
         try {
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = 10000
-            connection.readTimeout = 10000
+            connection.connectTimeout = 10_000
+            connection.readTimeout = wait
             connection.useCaches = false
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json")
+            connection.requestMethod = method
             connection.setRequestProperty("apikey", key)
             if (access != null) connection.setRequestProperty("Authorization", "Bearer $access")
-            val bytes = body.encodeToByteArray()
-            connection.setFixedLengthStreamingMode(bytes.size)
-            connection.outputStream.use { it.write(bytes) }
+            for ((name, value) in headers) if (value != null) connection.setRequestProperty(name, value)
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", body.type)
+                connection.setFixedLengthStreamingMode(body.size)
+                connection.outputStream.use(body.writeTo)
+            }
             val status = connection.responseCode
             if (status !in 200..299) throw IOException("Supabase returned HTTP $status")
-            return connection.inputStream.use { input ->
-                val bytes = ByteArray(64 * 1024)
-                var size = 0
-                while (size < bytes.size) {
-                    val count = input.read(bytes, size, bytes.size - size)
-                    if (count < 0) break
-                    size += count
-                }
-                if (access != null) return ""
-                check(size < bytes.size)
-                bytes.decodeToString(0, size, throwOnInvalidSequence = true)
-            }
+            return connection.inputStream.use(::text)
         } finally {
             connection.disconnect()
+        }
+    }
+
+    private fun text(input: InputStream): String {
+        val bytes = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) return bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
+            if (bytes.size() + count > REPLY_LIMIT) throw IOException("The reply is larger than 4 MiB")
+            bytes.write(buffer, 0, count)
         }
     }
 }

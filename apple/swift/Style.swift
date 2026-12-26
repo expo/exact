@@ -13,6 +13,34 @@ func suppressLayerActions(_ layer: CALayer) {
   if layer.actions == nil { layer.actions = disabledLayerActions }
 }
 
+extension CALayer {
+  /// Resizes a layer that fills `face` on the clocks that resize the face. Core Animation moves
+  /// a sublayer with its parent but does not resize it.
+  func followSize(of face: CALayer) {
+    for (size, place, origin) in [
+      ("bounds.size.width", "position.x", position.x - bounds.width / 2),
+      ("bounds.size.height", "position.y", position.y - bounds.height / 2),
+    ] {
+      let names = ["exact." + size, "exact." + place]
+      guard let track = face.animation(forKey: names[0]) as? CABasicAnimation,
+        let from = track.fromValue as? CGFloat, let to = track.toValue as? CGFloat,
+        let move = track.copy() as? CABasicAnimation
+      else {
+        for name in names { removeAnimation(forKey: name) }
+        continue
+      }
+      (move.keyPath, move.fromValue, move.toValue) = (place, origin + from / 2, origin + to / 2)
+      if let running = animation(forKey: names[1]) as? CABasicAnimation,
+        running.beginTime == move.beginTime, running.toValue as? CGFloat == origin + to / 2
+      {
+        continue
+      }
+      add(track, forKey: names[0])
+      add(move, forKey: names[1])
+    }
+  }
+}
+
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
   var hasClipMask = false
@@ -95,12 +123,8 @@ final class SceneScroll: SceneScrollBase {
     sceneHit(self, point, event)
   }
   private var searchesForFocus: Bool {
-    if hasReorderGrips(self) { return true }
-    guard hasFocusableChildren else { return false }
-    if #available(iOS 15.0, *), window?.windowScene?.focusSystem?.focusedItem == nil {
-      return false
-    }
-    return true
+    hasReorderGrips(self)
+      || hasFocusableChildren && window?.windowScene?.focusSystem?.focusedItem != nil
   }
   override var preferredFocusEnvironments: [any UIFocusEnvironment] {
     searchesForFocus ? super.preferredFocusEnvironments : []
@@ -113,13 +137,6 @@ final class SceneScroll: SceneScrollBase {
 #if BOX_PAINT && SCROLL
   @MainActor func scrollBorder(_ view: UIView?) -> CGFloat {
     (view as? SceneScroll)?.portBorder ?? 0
-  }
-
-  extension SessionView {
-    func portBorder(_ scroll: UIScrollView) -> CGFloat { scrollBorder(scroll) }
-    func retainedBorder(_ id: UInt32, whole: Bool) -> CGFloat {
-      whole ? 0 : scrollBorder(views[id])
-    }
   }
 
   @MainActor func scrollBacking(_ view: UIView, _ rect: CGRect) -> CGRect {
@@ -673,11 +690,7 @@ extension SessionView {
     {
       removePaintLayer(id)
       let r = min(CGFloat(max(0, p.top_left_x)), min(n.frame.width, n.frame.height) / 2)
-      if let fill {
-        directBackground(fill, r)
-      } else {
-        directBackground(dynamicColor(p.background_light, p.background_dark), r)
-      }
+      directBackground(fill ?? dynamicColor(p.background_light, p.background_dark), r)
       clipMaterialCornersHook(self, id, r > 0 ? view.layer : nil)
       return
     }
@@ -922,19 +935,14 @@ extension SessionView {
 @MainActor func opaqueGroundColor(of layer: CALayer, in traits: UITraitCollection) -> UIColor? {
   if let view = layer.delegate as? UIView, let bg = view.backgroundColor {
     let style = view.overrideUserInterfaceStyle
-    let effective: UITraitCollection
     if style == .unspecified {
       let light = bg.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).cgColor
       let dark = bg.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).cgColor
       if light.alpha == 1 && dark.alpha == 1 { return bg }
-      effective = traits
-    } else if #available(iOS 17, *) {
-      effective = traits.modifyingTraits { $0.userInterfaceStyle = style }
-    } else {
-      effective = UITraitCollection(traitsFrom: [
-        traits, UITraitCollection(userInterfaceStyle: style),
-      ])
     }
+    let effective =
+      style == .unspecified
+      ? traits : UITraitCollection(traitsFrom: [traits, .init(userInterfaceStyle: style)])
     let resolved = bg.resolvedColor(with: effective).cgColor
     return resolved.alpha == 1 ? UIColor(cgColor: resolved) : nil
   }

@@ -106,11 +106,12 @@ final class WindowSource: NSObject {
     let display = readsScreen ? window.screen : nil
     if readsWindowContent, let content = window.contentView {
       let root = frame(content)
+      let page = macPageBeside(window).map(frame) ?? root
       let rect = window.contentLayoutRect
       let safe = zoom.insets(
         NSEdgeInsets(
-          top: max(0, root.maxY - rect.maxY), left: max(0, rect.minX - root.minX),
-          bottom: max(0, rect.minY - root.minY), right: max(0, root.maxX - rect.maxX)))
+          top: max(0, page.maxY - rect.maxY), left: max(0, rect.minX - page.minX),
+          bottom: max(0, rect.minY - page.minY), right: max(0, page.maxX - rect.maxX)))
       result.content = SIMD4(
         Float(safe.top), Float(safe.right), Float(safe.bottom), Float(safe.left))
       if readsNativeChain {
@@ -145,3 +146,6 @@ final class WindowSource: NSObject {
     return result
   }
 }
+
+// An app whose tabs can be a sidebar links the concrete overload.
+@inline(__always) private func macPageBeside<T>(_: T) -> NSView? { nil }

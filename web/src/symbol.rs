@@ -106,6 +106,12 @@ pub(crate) fn templated(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
+/// Whether a changing image can show a browser URL.
+pub(crate) fn address(plan: &Plan, site: usize, code: Code) -> bool {
+    let sources = Sources::of(plan, &plan.node(NodesId(site as u32)), code);
+    sources.url || sources.open
+}
+
 /// Whether an update can change more than this image's URL and alternative.
 pub(crate) fn redraws(plan: &Plan, site: usize, node: &NodesRow) -> bool {
     let name = changing(plan, node)
@@ -242,49 +248,6 @@ pub(crate) fn role_inputs(plan: &Plan, site: NodesId) -> impl Iterator<Item = Co
         _ => Vec::new(),
     };
     roles.into_iter().map(|(_, code)| code)
-}
-
-/// Use the decision that wrote aria-hidden on every rendered instance.
-pub(crate) fn decorative(plan: &Plan, site: usize, initial: Option<bool>) -> bool {
-    let id = NodesId(site as u32);
-    let node = plan.node(id);
-    if let Some(hidden) = initial {
-        if !hidden {
-            return false;
-        }
-        let source = crate::plan::first_prop(plan, &node, PropId::ImageSource);
-        let changing = source
-            .into_iter()
-            .map(|b| b.expr)
-            .chain(role_inputs(plan, id))
-            .any(|code| {
-                crate::active::depends(plan, code)
-                    || !plan.facts.templates.is_empty()
-                        && crate::active::access(plan, code, Opcode::LoadSlot)
-                            .iter()
-                            .any(|&slot| !crate::bindings::fixed_slot(plan, slot))
-            });
-        if !changing {
-            return true;
-        }
-    }
-    // Unmounted rows and changing bindings also need the live emitter's
-    // decision. Keep the probe's expression helpers out of the publication.
-    let probe = plan.unselected();
-    let mut scope = Scope::at_arm(&probe, node.arm);
-    scope.finite_items = true;
-    scope.string_choices = true;
-    symbol_control(&probe, id)
-        .live(&probe, &scope)
-        .is_ok_and(|hidden| hidden.as_deref() == Some("true"))
-        && crate::plan::first_prop(plan, &node, PropId::ImageSource).is_some_and(|b| {
-            let sources = Sources::of(plan, &node, b.expr);
-            if sources.template {
-                return !sources.url && !sources.open && sources.missing.is_none();
-            }
-            crate::projection::nodes::plan_element_in(&probe, &node, Some(&scope))
-                .is_ok_and(|(tag, _)| tag == "svg")
-        })
 }
 
 impl SymbolControl {

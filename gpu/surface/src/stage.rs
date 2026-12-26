@@ -1,7 +1,8 @@
-use crate::{Args, Format, Frame, Input, Next, Refusal, Runner, Surface};
+use crate::{Args, Format, Frame, Input, Link, Next, Refusal, Runner, Surface};
 use exact_gpu_device::{
     Capabilities, Command, Device, PresentTarget, Recorder, ReplyBody, Submissions, SurfaceId,
 };
+use std::sync::Arc;
 use std::time::Duration;
 
 const PERIOD: Duration = Duration::from_nanos(1_000_000_000 / 60);
@@ -10,6 +11,7 @@ const PERIOD: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// passes the validation that a device makes, and [`Self::frames`] keeps its commands.
 pub struct Stage<S> {
     runner: Runner<S>,
+    link: Link,
     device: Recorder,
     serial: Submissions,
     now: Duration,
@@ -20,8 +22,10 @@ pub struct Stage<S> {
 impl<S: Surface> Stage<S> {
     /// Mounts the surface on a canvas of 320 by 240 points, at 2 pixels for each point.
     pub fn new() -> Result<Self, Refusal> {
+        let link = Link::new(Arc::new(|| {}));
         let mut stage = Self {
-            runner: Runner::new(|| {})?,
+            runner: Runner::new(|| {}, link.clone())?,
+            link,
             device: Recorder::new(0, Capabilities::default()),
             serial: Submissions::default(),
             now: Duration::ZERO,
@@ -38,7 +42,11 @@ impl<S: Surface> Stage<S> {
         self.runner.device(generation, Format::Bgra8Unorm, None);
     }
     /// Moves the clock, and draws at 60 frames a second whatever is asked for on the way.
+    /// A surface with [`Surface::ARGS`] needs [`Self::args`] first.
     pub fn run(&mut self, time: Duration) -> Result<(), Refusal> {
+        if self.runner.lacks_args() {
+            return Err("Call args before run, since the surface declares ARGS.".into());
+        }
         let end = self.now + time;
         loop {
             let at = match self.next {
@@ -80,6 +88,7 @@ impl<S: Surface> Stage<S> {
         }
         Ok(())
     }
+    /// Passes the values that a `canvas` would. Give all of [`Surface::ARGS`].
     pub fn args(&mut self, args: &Args) -> Result<(), Refusal> {
         self.runner.args(args)
     }
@@ -104,6 +113,10 @@ impl<S: Surface> Stage<S> {
     /// The object that the surface published since the last call.
     pub fn record(&mut self) -> Option<String> {
         self.runner.record()
+    }
+    /// Takes the oldest message that the surface sent, as the app would.
+    pub fn message(&mut self) -> Option<String> {
+        self.link.take_message()
     }
     pub fn surface(&self) -> &S {
         &self.runner.surface

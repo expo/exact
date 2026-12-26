@@ -298,6 +298,7 @@ class SceneState : ElementActionOwner() {
         if (IMAGE_BLUR) removeImageBlur(node)
         if (HIT_SLOP) removeHitSlop(node)
         if (PRESS_FEEDBACK) removePress(node)
+        if (INLINE_ATOMS) removeAtoms(node)
         if (ELEMENT_ACTIONS) forgetElementActions(node)
         if (nodePool.size < 512) {
             node.reset(0)
@@ -575,6 +576,7 @@ class SceneState : ElementActionOwner() {
             val oldKind = node.kind
             val oldRole = node.role
             val oldFlags = node.flags
+            val oldHearsArrows = SPINBUTTONS && node.hearsArrows
             val oldParent = node.parentId
             val oldAxValue = node.axValue
             val oldX = node.x
@@ -754,6 +756,9 @@ class SceneState : ElementActionOwner() {
 
             if ((mask and MASK_TEXT_STR) != 0) {
                 node.text = readUtf8(buf)
+                if (SPINBUTTONS && node.hearsArrows && !isNew && oldGen == node.generation && oldText != node.text) {
+                    stateChanged?.let { it[id] = (it[id] ?: 0) or AX_CHANGE_VALUE }
+                }
             }
             if ((mask and MASK_META_STR) != 0) {
                 node.label = readUtf8(buf)
@@ -801,6 +806,7 @@ class SceneState : ElementActionOwner() {
                     isNew ||
                         oldGen != node.generation ||
                         oldExposable != CanvasAccessibility.isExposableNode(node) ||
+                        SPINBUTTONS && oldHearsArrows != node.hearsArrows ||
                         oldParent != node.parentId ||
                         oldInert != node.inert ||
                         ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS or INLINE_AX_FLAGS)) != 0 ||
@@ -1024,6 +1030,7 @@ class SceneState : ElementActionOwner() {
         if (EXACT_GRADIENTS_ENABLED && gradients.applyTail(buf, this, whole)) {
             if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
+        if (INLINE_ATOMS) readAtoms(buf)
         applyEffectTails(buf, whole)
         dialogTailHook?.invoke(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null

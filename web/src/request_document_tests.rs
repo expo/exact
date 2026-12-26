@@ -423,18 +423,87 @@ fn the_bounds_and_refusals_of_a_document_without_scripts_hold() {
         |_| -> io::Result<Upstream<Cursor<Vec<u8>>>> { panic!("no request") },
     );
     assert!(plain.unwrap().refusal.unwrap().contains("event handlers"));
-    let clock = FIXTURE
-        .replacen(
-            "  action again",
-            "  resource local = exactTime()\n  action again",
-            1,
-        )
-        .replacen("text item.name", "text local.locale", 1);
-    let page = render(&self::server(&clock), "/products/7", LIMITS, |_| {
-        panic!("no request")
+}
+
+/// The first values are those of the published page. The browser puts its own there, and asks for
+/// what depends on them.
+#[test]
+fn a_page_that_reads_the_window_the_clock_kept_state_and_a_timer_starts_like_the_published_one() {
+    let server = server(include_str!("../tests/request-adoption/platform.contract"));
+    let page = render(&server, "/products/7", LIMITS, |url| {
+        assert!(url.ends_with("/7") || url.ends_with("/stock/EUR"), "{url}");
+        found(url)
     });
-    assert_eq!(page.status, 500);
-    assert!(page.refusal.unwrap().contains("published shell"));
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    for text in [
+        "Lamp 7",
+        "40 EUR",
+        "offer EUR",
+        "narrow",
+        "no clock",
+        "0 ticks",
+        "near",
+        "3 left",
+    ] {
+        assert!(
+            page.html.contains(&format!(">{text}<")),
+            "{text}: {}",
+            page.html
+        );
+    }
+    // The published view is narrow, so nothing asked for `rest`. Only the browser knows whether it
+    // needs `small`.
+    let names = ["near", "sizes", "small"].map(str::to_owned);
+    assert_eq!(page.left_out, BTreeSet::from(names));
+    assert!(data(&page.html).0.contains("data-exact-rest"));
+}
+
+#[test]
+fn a_guard_that_starts_from_kept_state_keeps_the_published_page() {
+    let guarded = |persist: &str| {
+        let states = format!("  state signed = true{persist}\n  state allowed = signed\n");
+        replaced(&[
+            (
+                "render=request\n",
+                "render=request:\n      when allowed else redirect shop\n",
+            ),
+            ("  action again", &format!("{states}  action again")),
+        ])
+    };
+    let asked = |source: &str| {
+        render_interactive(&server(source), "/products/7", LIMITS, |get| {
+            Ok(Upstream {
+                status: 200,
+                headers: vec![],
+                body: Cursor::new(answer(get.url).into_bytes()),
+            })
+        })
+    };
+    assert_eq!(asked(&guarded("")).unwrap().status, 200);
+    assert!(asked(&guarded(" persist")).is_none());
+}
+
+/// There is nothing to fetch, so the published page is complete.
+#[test]
+fn an_app_with_only_the_facts_of_the_browser_keeps_its_page_and_script() {
+    let source = r#"
+routes nav:
+  shop "/" render=build:
+    product "/products/:id" render=request
+component App:
+  resource local = exactTime()
+  view:
+    text local.timeZone
+"#;
+    let page = render_interactive(&server(source), "/products/7", LIMITS, |_| {
+        panic!("no request") as io::Result<Upstream<Cursor<Vec<u8>>>>
+    });
+    assert!(page.is_none());
+    let plan = contract::compile(source).unwrap();
+    assert!(!crate::request_answers::enabled(
+        &Plan::new(&plan),
+        &Census::default()
+    ));
 }
 
 #[test]

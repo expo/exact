@@ -3,6 +3,14 @@ import UIKit
 
 @inline(__always)
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
+@inline(__always)
+private func resizeShadows<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CALayer] { [] }
+@inline(__always)
+private func stopShadowPaths(_: some Sequence<CALayer>) {}
+@inline(__always)
+private func resizeGradient<T: UIView>(_: T, _: UInt32, with _: CALayer) -> [CALayer] { [] }
+@inline(__always)
+private func stopGradientEnds(_: some Sequence<CALayer>) {}
 
 /// Session-owned model transforms.
 @MainActor
@@ -247,7 +255,9 @@ private final class PresentationPolicy {
   var background: BackgroundTransition?
   private var previous: [ObjectIdentifier: [String: CGFloat]] = [:]
   private var layers: [CALayer] = []
-  private var fadingShadows: [CALayer] = []
+  private var shadows: [CALayer] = []
+  /// The layers inside the face that a transition of its size resizes.
+  private var fills: [CALayer] = []
   private let keys = [
     "transform.scale.x", "transform.scale.y", "opacity", "transform.translation.x",
     "transform.translation.y", "bounds.size.height", "position.y", "bounds.size.width",
@@ -268,11 +278,16 @@ private final class PresentationPolicy {
   private func clearAnimations() {
     background?.cancel()
     background = nil
-    for layer in layers {
-      for key in keys { layer.removeAnimation(forKey: "exact." + key) }
+    for key in keys {
+      for layer in layers { layer.removeAnimation(forKey: "exact." + key) }
+      for shadow in shadows { shadow.removeAnimation(forKey: "exact." + key) }
+      for fill in fills { fill.removeAnimation(forKey: "exact." + key) }
     }
-    for layer in fadingShadows { layer.removeAnimation(forKey: "exact.opacity") }
-    fadingShadows.removeAll()
+    stopShadowPaths(shadows)
+    stopShadowPaths(fills)
+    stopGradientEnds(fills)
+    shadows.removeAll()
+    fills.removeAll()
     layers.removeAll()
     previous.removeAll()
   }
@@ -319,9 +334,17 @@ private final class PresentationPolicy {
       background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled)
     }
     if row.transitions == 64 { return }
-    if !transformsOnly && row.transitions & 2 != 0 {
-      fadingShadows = outerShadowLayers(host, row.node)
+    // Outer shadows are siblings of the face and play copies of its tracks. A new one joins them.
+    let face = faceLayer(layers)
+    let outer = outerShadowLayers(host, row.node)
+    let joining = outer.filter { !shadows.contains($0) }
+    if !joining.isEmpty {
+      for key in keys {
+        guard let track = face?.animation(forKey: "exact." + key) else { continue }
+        for shadow in joining { shadow.add(track, forKey: "exact." + key) }
+      }
     }
+    shadows = outer
     for layer in layers {
       guard row.transitions != 0 else { continue }
       let id = ObjectIdentifier(layer)
@@ -338,8 +361,8 @@ private final class PresentationPolicy {
       ) {
         let old = values.updateValue(value, forKey: key)
         let name = "exact." + key
-        // Only the face owns the fade, including its starting point on reversal.
-        let mirrors = key == "opacity" && layer === fadeOwner(layers) ? fadingShadows : []
+        // The face alone supplies the starting point on reversal.
+        let mirrors = layer === face ? shadows : []
         func cancel() {
           layer.removeAnimation(forKey: name)
           for shadow in mirrors { shadow.removeAnimation(forKey: name) }
@@ -409,6 +432,11 @@ private final class PresentationPolicy {
       }
       previous[id] = values
     }
+    if !transformsOnly, row.transitions & 24 != 0, let face {
+      fills =
+        resizeNestedPaint(layers, with: face) + resizeGradient(host, row.node, with: face)
+        + resizeShadows(host, row.node, with: face)
+    }
   }
 }
 
@@ -422,6 +450,9 @@ private func cancelFoldAnimations<T: UIView>(_: T, _: CALayer, verticalOnly: Boo
 @inline(__always) private func inheritsPose(_: some UIView, _: CALayer, _: [CALayer]) -> Bool {
   false
 }
-@_transparent private func fadeOwner(_ layers: some BidirectionalCollection<CALayer>)
+@inline(__always) private func resizeNestedPaint(
+  _: some BidirectionalCollection<CALayer>, with _: CALayer
+) -> [CALayer] { [] }
+@_transparent private func faceLayer(_ layers: some BidirectionalCollection<CALayer>)
   -> CALayer?
 { layers.last }

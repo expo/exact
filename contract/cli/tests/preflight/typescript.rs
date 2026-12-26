@@ -110,3 +110,58 @@ fn a_linux_host_refuses_a_reminder_sent_from_typescript() {
     );
     assert_eq!(refusal(&app, "linux"), None);
 }
+
+#[test]
+fn a_host_refuses_a_namespace_that_can_reach_a_call_it_cannot_make() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "component App\n  view\n    text \"Hello\"\n",
+    );
+    app.manifest(&json!({"app": {"id": "example.hello", "name": "Hello"},
+        "packages": ["@exact/media"], "grants": ["media.microphone", "media.camera"],
+        "apple": {"permissions": {"NSCameraUsageDescription": "Films.", "NSMicrophoneUsageDescription": "Records."}}}));
+    let import = "import * as media from '@exact/media';\n";
+    for rest in [
+        "const m = media;\nexport const go = () => m.startAudioRecording();\n",
+        "export const go = (name: 'startAudioRecording') => media[name]();\n",
+        "const { stopAudioRecording, ...rest } = media;\nexport { rest };\n",
+        "const key = 'startAudioRecording';\nconst { [key]: start } = media;\nexport { start };\n",
+        "export { media };\n",
+    ] {
+        app.write("app.ts", &format!("{import}{rest}"));
+        let error = refusal(&app, "ios").expect(rest);
+        assert!(error.contains("contract-ts-press"), "{rest}: {error}");
+        assert!(error.contains("by name"), "{rest}: {error}");
+    }
+    // Another function's `media` is not the package.
+    let shadow = "const twice = (media: number) => media * 2;\n";
+    let start = "export const go = () => (media).startAudioRecording();\n";
+    app.write("app.ts", &format!("{import}{shadow}{start}"));
+    let error = refusal(&app, "ios").expect("a shadowed name");
+    assert!(error.contains("must run directly from a press"), "{error}");
+    app.write(
+        "app.ts",
+        "import * as data from './data';\nexport const all = data;\n",
+    );
+    for forward in [
+        "export * from '@exact/media';\n",
+        "export * as media from '@exact/media';\n",
+        "export * from 'other';\nexport * from '@exact/media';\n",
+        "export * from 'other';\nexport * from './media';\n",
+    ] {
+        app.write("media.ts", "export * from '@exact/media';\n");
+        app.write("data.ts", forward);
+        let error = refusal(&app, "ios").expect(forward);
+        assert!(error.contains("contract-ts-press"), "{forward}: {error}");
+    }
+    for allowed in [
+        "export const stop = () => media.stopAudioRecording();\n",
+        "const { stopAudioRecording: stop } = media;\nexport { stop };\n",
+        "export type Start = typeof media.startAudioRecording;\nexport const stop = () => media.stopAudioRecording();\n",
+        "const f = (media: { startAudioRecording(): void }) => media.startAudioRecording();\nexport { f };\n",
+    ] {
+        app.write("app.ts", &format!("{import}{allowed}"));
+        assert_eq!(refusal(&app, "ios"), None, "{allowed}");
+    }
+}

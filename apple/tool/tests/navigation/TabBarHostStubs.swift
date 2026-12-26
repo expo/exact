@@ -9,7 +9,10 @@ enum SceneTable: UInt32 {
   case tabbar = 1
   case tabbaritem = 2
   case colourscope = 3
+  case label = 6
 }
+
+struct ExactSceneLabel {}
 
 enum SceneScopeScheme: UInt32 {
   case inherit = 0
@@ -97,9 +100,11 @@ final class Snapshot {
   var all: [UInt32] = []
   var parents: [UInt32: Int64] = [:]
   var names: [UInt32: String] = [:]
+  /// What a tab without a label says: all of its text, with the badge.
+  var contents: [UInt32: String] = [:]
   var generation: UInt32 = 1
   var photos: [UInt32: CGFloat] = [:]
-  func name(_ id: UInt32) -> String { names[id] ?? "" }
+  func name(_ id: UInt32) -> String { names[id] ?? contents[id] ?? "" }
   var kids: [UInt32: [UInt32]] = [:]
   var tabBarRow: ExactSceneTabBar?
   var itemRows: [UInt32: ExactSceneTabBarItem] = [:]
@@ -125,6 +130,8 @@ final class Snapshot {
       return itemRows[id] as? T
     case .colourscope:
       return scopeRows[id] as? T
+    case .label:
+      return names[id].map { _ in ExactSceneLabel() } as? T
     }
   }
 }
