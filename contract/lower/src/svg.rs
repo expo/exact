@@ -374,6 +374,7 @@ impl Lowerer<'_> {
             let mut css = String::new();
             let mut ok = true;
             let mut pair = None;
+            let mut lists = Vec::new();
             for frame in &decl.frames {
                 let selectors: Vec<String> = frame
                     .selectors
@@ -489,6 +490,9 @@ impl Lowerer<'_> {
                         });
                         continue;
                     }
+                    if a.name == "transform" {
+                        lists.push((value.clone(), a.span));
+                    }
                     for name in names {
                         css.push_str(&format!("{name}:{value};"));
                     }
@@ -505,7 +509,7 @@ impl Lowerer<'_> {
                     }
                     self.b.keyframes(&decl.name, &rule.css());
                     *properties = rule.properties();
-                    self.note_keyframes(decl);
+                    self.note_keyframes(&decl.name, &lists);
                 }
                 Err(e) => errors.push(LowerError {
                     id: "lower-keyframes",

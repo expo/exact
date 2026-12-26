@@ -1383,6 +1383,7 @@ component App:
       box testId="moves" transform=(on ? "rotate(5deg)" : "none") transition="transform 300ms ease"
       box testId="all" transform=(on ? "scale(5)" : "none") transition="all 300ms ease"
       box testId="sways" transform="rotate(5deg)" animation="sway 1s"
+      box testId="leaves" transform="rotate(5deg)" -exact-exit-animation="sway 1s"
 "#;
     let r = Runner::boot(
         contract::compile(source).unwrap(),
@@ -1407,6 +1408,7 @@ component App:
         ("moves", "rotate(5deg)", 1.),
         ("all", "none", 5.),
         ("sways", "rotate(5deg)", 1.),
+        ("leaves", "rotate(5deg)", 1.),
     ] {
         let k = r.kernel();
         let style = &k.node_by_key(k.find_by_test_id(id)[0]).unwrap().style;

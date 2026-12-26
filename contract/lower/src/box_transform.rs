@@ -14,7 +14,7 @@
 //! each arm of a choice. A bound string is refused.
 
 use crate::{err, LowerError, Lowerer};
-use contract_syntax::{Attr, Expr, KeyframesDecl, Span};
+use contract_syntax::{Attr, Expr, Span};
 use exact_kernel_style::svg::TransformList;
 use exact_motion::{Animations, TransitionProperty, Transitions};
 use std::fmt::Write as _;
@@ -31,7 +31,7 @@ const SAME: &str = "Give each stop the same functions in the same order, or `non
 /// A box's `transform` attribute rewritten as its rows or as one checked
 /// list, `None` when the element has none or is an SVG element (which reads
 /// SVG's grammar too). `in_svg` says the element is inside an `svg`, and
-/// `animated` that its `animation` sets `transform`.
+/// `animated` that one of its animations sets `transform`.
 pub(crate) fn lower(
     tag: &str,
     in_svg: bool,
@@ -105,10 +105,12 @@ fn transitions(attrs: &[Attr], property: TransitionProperty) -> bool {
 }
 
 impl Lowerer<'_> {
-    /// Whether the element's `animation` names keyframes that set `transform`.
+    /// Whether the element's `animation` or `-exact-exit-animation` names
+    /// keyframes that set `transform`.
     pub(crate) fn animates_transform(&self, attrs: &[Attr]) -> bool {
         let mut animates = false;
-        for a in attrs.iter().filter(|a| a.name == "animation") {
+        let plays = |a: &&Attr| matches!(a.name.as_str(), "animation" | "-exact-exit-animation");
+        for a in attrs.iter().filter(plays) {
             crate::svg::each_literal(&a.value, &mut |text, _| {
                 let list = Animations::parse(text).unwrap_or_default();
                 animates |= (list.0.iter()).any(|a| self.transform_keyframes.contains(&a.name));
@@ -119,36 +121,37 @@ impl Lowerer<'_> {
         animates
     }
 
-    /// Record that a `keyframes` declaration sets `transform`, if it does.
-    pub(crate) fn note_keyframes(&mut self, decl: &KeyframesDecl) {
-        let mut attrs = decl.frames.iter().flat_map(|f| &f.attrs);
-        if let Some(a) = attrs.find(|a| a.name == "transform") {
-            self.transform_keyframes.insert(decl.name.clone());
-            self.note_transform(&a.value, a.span);
+    /// Record that the keyframes `name` set `transform` to `lists`, if any.
+    pub(crate) fn note_keyframes(&mut self, name: &str, lists: &[(String, Span)]) {
+        if !lists.is_empty() {
+            self.transform_keyframes.insert(name.into());
+            self.note_lists(lists);
         }
     }
 
-    /// Record the first `transform` list, which only the web draws.
+    /// Record a box's checked `transform`.
     pub(crate) fn note_transform(&mut self, value: &Expr, span: Span) {
-        let Some(sites) = self.sites.as_mut().filter(|s| s.transform.is_none()) else {
-            return;
-        };
-        let mut any = false;
-        let mut odd = None;
+        let mut lists = Vec::new();
         crate::svg::each_literal(value, &mut |text, _| {
-            // A list that does not parse has its own refusal.
-            let _ = each(text, |name, _| {
-                any = true;
-                let lower = name.to_ascii_lowercase();
-                if odd.is_none() && (lower.starts_with("skew") || lower == "matrix") {
-                    odd = Some(name.to_owned());
-                }
-                Ok(())
-            });
+            lists.push((text.to_owned(), span));
             Ok(())
         })
         .expect("the visit refuses nothing");
-        sites.transform = any.then_some((span, odd));
+        self.note_lists(&lists);
+    }
+
+    /// Record the first `transform`, which only the web draws: the list with a
+    /// function that has no row, or else the first list.
+    fn note_lists(&mut self, lists: &[(String, Span)]) {
+        let Some(sites) = self.sites.as_mut().filter(|s| s.transform.is_none()) else {
+            return;
+        };
+        let odd = lists.iter().find_map(|(text, span)| {
+            let mut names = text.split([' ', '(']);
+            let name = names.find(|n| n.starts_with("skew") || *n == "matrix")?;
+            Some((*span, Some(name.to_owned())))
+        });
+        sites.transform = odd.or_else(|| lists.first().map(|(_, span)| (*span, None)));
     }
 }
 

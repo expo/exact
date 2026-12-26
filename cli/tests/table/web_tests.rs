@@ -1214,22 +1214,46 @@ fn fixed_position_is_web_only_and_outside_virtual_rows() {
             out.findings
         );
     }
-    let keyframes = "keyframes k:\n  from transform=\"skewX(5deg)\"\n  to transform=\"none\"\ncomponent App:\n  view:\n    box animation=\"k 1s\"\n";
-    for list in [
-        "component App:\n  view:\n    box transform=\"scaleY(2) skewX(5deg)\"\n",
-        keyframes,
+    let sway = |rule: &str| {
+        format!("fn lean(on: bool) -> string:\n  on ? \"skewX(5deg)\" : \"none\"\nkeyframes k:\n{rule}component App:\n  view:\n    box animation=\"k 1s\"\n")
+    };
+    for (list, named) in [
+        (
+            "component App:\n  view:\n    box transform=\"scaleY(2) skewX(5deg)\"\n".into(),
+            "`skewX()` in `transform`",
+        ),
+        (
+            "component App:\n  view:\n    box transform=\"scale(2) translate(10px)\"\n".into(),
+            "this `transform` list",
+        ),
+        (
+            "component App:\n  view:\n    box transform=\"none\" transition=\"transform 1s\"\n"
+                .into(),
+            "this `transform` list",
+        ),
+        (
+            sway("  from transform=\"skewX(5deg)\"\n  to transform=\"none\"\n"),
+            "`skewX()` in `transform`",
+        ),
+        (
+            sway("  from transform=\"none\"\n  to transform=\"skewX(5deg)\"\n"),
+            "`skewX()` in `transform`",
+        ),
+        (
+            sway("  from transform=lean(true)\n").replace("animation=\"k 1s\"", "opacity=1"),
+            "`skewX()` in `transform`",
+        ),
+        (sway("  to transform=\"none\"\n"), "this `transform` list"),
     ] {
-        let web = check("web", list);
+        let web = check("web", &list);
         assert_eq!(web.exit_code, 0, "{:?}", web.findings);
         for host in ["ios", "android", "macos", "linux", "windows"] {
-            let out = check(host, list);
-            assert_ne!(out.exit_code, 0, "{host}");
+            let out = check(host, &list);
+            assert_ne!(out.exit_code, 0, "{host}: {list}");
+            let refusal = format!("{named} is drawn on the web only");
             assert!(
-                out.findings.iter().any(|f| f
-                    .message
-                    .contains("`skewX()` in `transform` is drawn on the web only")
-                    && f.range.is_some()),
-                "{host}: {:?}",
+                (out.findings.iter()).any(|f| f.message.contains(&refusal) && f.range.is_some()),
+                "{host}: {list}{:?}",
                 out.findings
             );
         }
