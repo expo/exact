@@ -465,7 +465,6 @@ pub(super) use roles::structure;
 pub(super) use roles::structures;
 use roles::{role, standalone_image};
 pub(super) use rows::{plain as plain_row, Mounts};
-#[cfg(feature = "commands")]
 pub(super) mod history;
 
 impl Native {
@@ -992,7 +991,6 @@ impl Native {
             let differs = || field.text().as_str() != c.title;
             if edit.ready(ack, differs) && differs() {
                 self.applying.set(true);
-                #[cfg(feature = "commands")]
                 history::invalidate(edit);
                 replace_entry(field, &c.title);
                 self.applying.set(false);

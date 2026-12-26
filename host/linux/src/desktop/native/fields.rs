@@ -73,7 +73,6 @@ pub(super) struct FieldEdit {
     pub(super) marked: Cell<bool>,
     pub(super) settling: Cell<bool>,
     deferred: Cell<bool>,
-    #[cfg(feature = "commands")]
     pub(super) selection: Cell<u64>,
 }
 
@@ -90,7 +89,6 @@ impl FieldEdit {
             marked: Cell::default(),
             settling: Cell::default(),
             deferred: Cell::default(),
-            #[cfg(feature = "commands")]
             selection: Cell::default(),
         })
     }
@@ -107,7 +105,6 @@ impl FieldEdit {
         move |text| {
             let Some(edit) = weak.upgrade() else { return };
             preedit(!text.is_empty());
-            #[cfg(feature = "commands")]
             history::invalidate(&edit);
             let active = !text.is_empty();
             if edit.marked.replace(active) == active {
@@ -196,7 +193,6 @@ pub(in crate::desktop) struct Editors {
 impl Editors {
     pub fn register(&self, native: &Native) {
         if let Some(edit) = &native.edit {
-            #[cfg(feature = "commands")]
             history::watch(native, edit);
             self.fields
                 .borrow_mut()
