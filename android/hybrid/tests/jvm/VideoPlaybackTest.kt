@@ -589,6 +589,7 @@ internal object VideoPlaybackTest {
         clip.told("", "a scene after it, and an id of no video")
         clip.row(PLAYING or TICKS, position = 9f, seek = 3_000)
         clip.told("seek 9000 closest start seek 3000 closest", "with Play and a bound time")
+        clip.player.finishSeek(9_000)
         clip.player.finishSeek(3_000)
         heard.expect("play, timeupdate 3.0", "with Play and a bound time")
 

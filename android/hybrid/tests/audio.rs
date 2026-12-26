@@ -474,7 +474,7 @@ fn each_run_of_fast_seek_sends_its_move() {
   state step = 0
   state track = "song"
   action again
-    fastSeek("song", 2.0004)
+    fastSeek("song", 2.01)
   action both
     step = step + 1
     fastSeek(track, 5)
@@ -508,7 +508,7 @@ fn each_run_of_fast_seek_sends_its_move() {
         applied.seeks
     };
     for now in [10, 20] {
-        assert_eq!(press("again", now), [(song.node, 2000)]);
+        assert_eq!(press("again", now), [(song.node, 2010)]);
     }
     // The node that moves with it would otherwise take the short form of a frame.
     let all = [(song.node, 5000), (ping.node, 0), (song.node, 1500)];

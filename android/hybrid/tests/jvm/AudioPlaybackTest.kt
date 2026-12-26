@@ -211,6 +211,7 @@ internal object AudioPlaybackTest {
         room.send(Row(1, PAUSED or TICKS))
         room.send(Row(1, TICKS))
         song.told("start", "Play after it")
+        room.connect()
         room.press("Pause")
         song.take()
         room.seek(60_000)
@@ -224,7 +225,7 @@ internal object AudioPlaybackTest {
         early.seek(60_000)
         MediaPlayer.latest.prepare()
         val opened = MediaPlayer.latest.take()
-        check(opened.endsWith("seek 60000 closest start")) { "a sound that plays ends at once: $opened" }
+        check(opened == "seek 60000 closest volume 1.0,1.0 start") { "a sound that plays ends at once: $opened" }
         early.onDestroy()
     }
 
