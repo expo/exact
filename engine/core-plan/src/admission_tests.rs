@@ -1069,6 +1069,39 @@ component App
 
 #[cfg(exact_native)]
 #[test]
+fn a_native_drop_target_takes_one_type_of_the_app() {
+    for (accepted, gap) in [
+        ("x-exact/card", None),
+        ("x-exact/card, x-exact/note", Some(&1)),
+        ("x-exact/card ", Some(&1)),
+        ("X-Exact/card", Some(&1)),
+        ("files", Some(&1)),
+        ("image/*, .csv", Some(&1)),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state got = false
+  action take:
+    got = true
+  view:
+    column dropAccept="{accepted}" drop=take:
+      text `${{got}}`
+"#
+        ))
+        .unwrap();
+        for host in [
+            AdmissionHost::UIKit,
+            AdmissionHost::AppKit,
+            AdmissionHost::AndroidCanvas,
+        ] {
+            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            assert_eq!(missing.get("value.prop.dropAccept"), gap, "{accepted}");
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
 fn a_canvas_asks_for_a_text_keyboard_or_none_and_a_view_for_no_keyboard() {
     let missing = |tag, mode| {
         let plan = contract::compile(&format!(

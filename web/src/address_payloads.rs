@@ -193,7 +193,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::Number
                 | Carried::Key
                 | Carried::ImageError
-                | Carried::Drag
+                | Carried::Drag(_)
                 | Carried::Paste(_) => {}
             }
         }

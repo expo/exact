@@ -969,7 +969,7 @@ Write a nonnegative number literal. With `cardInset=8`, the card starts 24 point
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources and `dropAccept`. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
 
 On Linux the drop target needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
 
@@ -991,27 +991,35 @@ component App:
       text (over ? "Release to import" : status)
 ```
 
-[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the paths in `e.files` and the selections that macOS refuses. iOS and Linux do not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
+[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the records in `e.files` and the selections that macOS refuses. iOS and Linux do not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
 
-On the web, bind `drop` without `dropAccept` or `dragover`. If the `drop` action reads its event, supply a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). To show where the files can be dropped, bind `dragenter` and `dragleave`:
+On the web, an element with a `drop` action takes files of any type. To take only some, list them in `dropAccept` as in the `accept` of a [file input](controls.md#which-control-each-host-draws). To show where the files can be dropped, bind `dragenter` and `dragleave`:
 
 ```contract
 component App:
   state over = false
-  state got = 0
+  state got: Picked[] = []
   action enter:
     over = true
   action leave:
     over = false
-  action receive:
+  action receive(e: DragEvent):
     over = false
-    got = got + 1
+    got = e.files
   view:
-    column padding=24 dragenter=enter dragleave=leave drop=receive:
-      text (over ? "Drop it here" : `Received ${got}`)
+    column padding=24 dropAccept="image/*, .csv" dragenter=enter dragleave=leave drop=receive:
+      text (over ? "Drop it here" : "Drag pictures or tables here")
+      for file in got key=file.path:
+        text `${file.name}: ${file.size} B`
 ```
 
-Only a drag that holds files sends them. Moving over the element’s own children does not. When one of two nested targets takes the drop, it receives `drop` and the other receives `dragleave`.
+An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. The other hosts refuse lists and take one type of your app.
+
+An element hears only a drag that it takes, and the pointer shows whether it does. The list must match every file. Moving over the element’s own children sends nothing. If two targets are nested, the inner one decides, and the outer one does not take what the inner one refuses. When the inner target takes the drop, it receives `drop` and the outer one receives `dragleave`.
+
+A browser tells the types of the files during a drag, but their names only at the drop. A file with another ending can therefore look accepted by `.csv` until then. The element receives `dragleave` instead of `drop`.
+
+In an app with a target for files, a file that is dropped anywhere else does nothing. Without a target, the browser opens the file and leaves the app. A file input still takes files, and text and links keep the browser’s behavior.
 
 To reorder rows in a virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 

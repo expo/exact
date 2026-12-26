@@ -191,7 +191,7 @@ internal class HandoffTarget(node: SceneNode) {
 
 // Keep the stream on the common parent once the canvas takes it. Scrolling can
 // move the original editor under a footer and remove it before the finger lifts.
-internal open class FieldScrollLayout(context: Context) : ControlLayout(context) {
+internal open class FieldScrollLayout(context: Context) : NodeViewLayout(context) {
     private var fields: SparseArray<ArrayList<ExactEditText>>? = null
 
     fun assignPort(edit: ExactEditText, port: Int) {

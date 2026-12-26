@@ -149,7 +149,7 @@ class ExactCanvasView(
         }
     } else null
     private var rippleAt: FieldPlacement? = null
-    private val ax: CanvasAccessibility = CanvasAccessibility(
+    internal val ax: CanvasAccessibility = CanvasAccessibility(
         this,
         scene,
         gestures,
