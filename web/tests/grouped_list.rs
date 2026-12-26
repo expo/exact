@@ -219,7 +219,7 @@ fn grouped_list_browser_products() {
             } else {
                 ("", "selected = day")
             };
-            let days = |head: &str| {
+            let days = |head: &str, label: &str, component: &str| {
                 format!(
                     r#"component App:
   state selected = 0
@@ -240,16 +240,21 @@ fn grouped_list_browser_products() {
           section testId=`day-${{day}}`:
 {head}            row:
               button `Day ${{day + 1}}` press=choose(day) testId=`choose-${{day}}`
-            footer:
+{label}            footer:
               if selected == day:
                 text "Includes new cards"
-"#
+{component}"#
                 )
             };
-            emit(format!("optional-{kind}-{development}"), days(""));
+            emit(format!("optional-{kind}-{development}"), days("", "", ""));
             emit(
                 format!("optional-headed-{kind}-{development}"),
-                days("            header:\n              text `Week ${day}`\n"),
+                // A row whose component has a state is built before it comes into view.
+                days(
+                    "            header:\n              text `Week ${day}`\n",
+                    "            row:\n              Visits()\n",
+                    "component Visits:\n  state visits = 0\n  view:\n    text `${visits} visits`\n",
+                ),
             );
         }
         for word in ["", " compact"] {

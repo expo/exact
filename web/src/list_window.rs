@@ -24,8 +24,8 @@ pub(crate) struct Window {
     pub widget: Option<Widget>,
     pub pitch: f64,
     pub section_spacing: Option<(f64, f64)>,
-    /// The top margin of each section, where a footer chooses the margin above it.
-    pub section_gap: Option<f64>,
+    /// Set where each section's footer chooses the margin below it.
+    pub section_gap: Option<SectionGap>,
     project_sections: bool,
     pub port: Option<f64>,
     pub document: bool,
@@ -82,7 +82,7 @@ impl Window {
             fields.push_str(&format!(",sectionTop:{top},sectionInset:{inset}"));
         }
         if let Some(gap) = self.section_gap {
-            fields.push_str(&format!(",sectionGap:{gap}"));
+            fields.push_str(&format!(",sectionGap:{},sectionBare:{}", gap.top, gap.bare));
         }
         if let Some(code) = self.keep {
             fields.push_str(&format!(
@@ -269,12 +269,12 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     };
     let sectioned = prop(node, PropId::ListStyle)
         .is_some_and(|value| matches!(value.as_str(), Some("plain" | "grouped" | "inset-grouped")));
-    let chosen_bottom = sectioned && chooses_bottom(plan, &row);
+    let chosen_bottom = sectioned.then(|| chosen_bottom(plan, &row)).flatten();
     // A negative margin makes a slot shorter than its row, and a computed one can be negative.
     // Contract refuses both on this element, except in `margin-block`.
     let overlaps = |margin| {
         has_style(&row, margin)
-            && !(margin == MarginBottom && chosen_bottom)
+            && !(margin == MarginBottom && chosen_bottom.is_some())
             && !style(&row, margin).is_some_and(|value| match value.as_str() {
                 Some(text) => !text.contains('-'),
                 None => matches!(value, Value::Number(n) if n >= 0.),
@@ -406,9 +406,9 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let (section_spacing, section_gap) = if sectioned {
         // Contract proves each margin is a fixed length across rows and modes.
         let top = fixed_margin(plan, &crate::mode::style(plan, &row, MarginTop)?)?;
-        if chosen_bottom {
+        if let Some((bare, bottom)) = chosen_bottom {
             // The stylesheet collapses the chosen margin with the next section's top.
-            (Some((0., top)), Some(top))
+            (Some((0., top)), Some(SectionGap { top, bare, bottom }))
         } else {
             let bottom = crate::mode::style(plan, &row, MarginBottom)?;
             let inset = top.min(fixed_margin(plan, &bottom)?);
@@ -471,15 +471,36 @@ fn fixed_margin(plan: &Plan, binding: &BindingsRow) -> Option<f64> {
     margin_length(plan, binding, &scalar_literal(plan, binding.expr)?)
 }
 
-/// Whether a section's footer chooses the margin below it between fixed lengths.
-fn chooses_bottom(plan: &Plan, row: &NodesRow) -> bool {
-    crate::mode::style(plan, row, StyleId::MarginBottom).is_some_and(|binding| {
-        scalar_literal(plan, binding.expr).is_none()
-            && exact_core_plan::binding_closed_values(plan, &binding, |value| {
-                (margin_length(plan, &binding, &value)? >= 0.).then_some(())
-            })
-            .is_some()
-    })
+/// The margins around a section whose footer chooses the one below it.
+#[derive(Clone, Copy)]
+pub(crate) struct SectionGap {
+    pub top: f64,
+    /// The bottom margin without the footer.
+    bare: f64,
+    bottom: exact_plan::Code,
+}
+
+impl SectionGap {
+    /// Whether a section has its footer, as script inside its row's `scope`. The plan holds both
+    /// margins in pixels, and the one below a footer is the smaller.
+    pub fn footed(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
+        let bottom = crate::expr::lower(plan, self.bottom, scope)?;
+        Ok(format!("({bottom})<{}", self.bare))
+    }
+}
+
+/// The bottom margin without a footer, where a section's footer chooses between two.
+fn chosen_bottom(plan: &Plan, row: &NodesRow) -> Option<(f64, exact_plan::Code)> {
+    let binding = crate::mode::style(plan, row, StyleId::MarginBottom)?;
+    if scalar_literal(plan, binding.expr).is_some() {
+        return None;
+    }
+    let mut bare = 0_f64;
+    exact_core_plan::binding_closed_values(plan, &binding, |value| {
+        bare = bare.max(margin_length(plan, &binding, &value).filter(|n| *n >= 0.)?);
+        Some(())
+    })?;
+    Some((bare, binding.expr))
 }
 
 fn can_pin(plan: &Plan, node: &NodesRow) -> bool {

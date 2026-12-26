@@ -155,8 +155,8 @@ fn emit_window(
         .section_spacing
         .map(|(n, _)| format!(";--exact-section-top:{n}px"))
         .unwrap_or_default();
-    if let Some(n) = window.section_gap {
-        gap.push_str(&format!(";--exact-section-gap:{n}px"));
+    if let Some(section) = window.section_gap {
+        gap.push_str(&format!(";--exact-section-gap:{}px", section.top));
     }
     page.html.push_str(&format!(
         "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;height:{}px{gap}\">",

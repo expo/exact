@@ -881,6 +881,8 @@ test('a windowed section with an optional footer stands where the whole list put
     // The last section shows its footer, and then others follow it or it leaves.
     await scroll(page, 1e6);
     await both('choose-59');
+    // The footer that left is out of view.
+    expect((await read(page, 59)).total, `${at}: another day takes the footer`).toBe((await read(other, 59)).total);
     await compare('chooses the last day', 60);
     // Another section becomes the last while neither is mounted. The new days have the estimate.
     await both('more');
@@ -891,9 +893,19 @@ test('a windowed section with an optional footer stands where the whole list put
     await both('fewer');
     expect((await read(page, 19)).total, `${at}: the last days leave`).toBe((await read(other, 19)).total);
     await compare('has fewer days', 20);
+    // Days that leave after a change of width take all that was measured with them.
     await both('more');
     await page.send('Page.bringToFront');
+    await page.evaluate(`{const {set}=Map.prototype;globalThis.kept=new Set();Map.prototype.set=function(...entry){if(this.lacks)kept.add(this);return set.apply(this,entry);};}`);
+    await scroll(page, 1e6);
     await scroll(page, 0);
+    await page.evaluate(`document.querySelector(${literal(testId('list'))}).style.width='380px'`);
+    await settle(page);
+    await click(page, 'fewer');
+    await settle(page);
+    expect(await page.evaluate('kept.size&&[...kept].every(heights=>[...heights.lacks.keys()].every(key=>heights.has(key)))'), `${at}: measured keys`).toBe(true);
+    await click(page, 'more');
+    await settle(page);
     await click(page, 'jump');
     await settle(page);
     await fixtureReady(page, 'the chosen day', `(()=>{

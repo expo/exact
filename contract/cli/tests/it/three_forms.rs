@@ -121,6 +121,30 @@ fn a_windowed_section_chooses_its_margin_by_the_conditions_of_its_footer() {
         let e = hidden.unwrap_err();
         assert_eq!(e.id, "lower-grouped-list", "{e}");
         assert!(e.message.contains("move that condition out"), "{e}");
+        // A margin of the footer's own would add to the section's.
+        let spaced = "        if on\n          text \"On\"";
+        for (footer, margin) in [
+            ("footer margin-bottom=20", ""),
+            ("footer class=Spaced", ""),
+            ("footer", " margin-bottom=20"),
+        ] {
+            let source = windowed(
+                &format!("listStyle=\"{style}\""),
+                &format!("{spaced}{margin}"),
+            );
+            let source = source.replace("footer\n", &format!("{footer}\n"))
+                + "\nstyle Spaced\n  margin-bottom = 20\n";
+            let e = contract::compile(&source).unwrap_err();
+            assert_eq!(e.id, "lower-grouped-list", "{e}");
+            assert!(e.message.contains("use `padding-bottom`"), "{e}");
+            contract::compile(&source.replace("margin-bottom", "padding-bottom")).unwrap();
+            contract::compile(
+                &source
+                    .replace(" virtualized=true", "")
+                    .replace("height=400", ""),
+            )
+            .unwrap();
+        }
     }
     // An author's margin is one length for every section.
     let source = windowed(

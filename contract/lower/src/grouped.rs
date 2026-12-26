@@ -543,6 +543,21 @@ fn section(
                 last[0].span(),
             );
         };
+        // In a slot, a margin inside the section adds to the section's own.
+        let spaced = Node::walk(last).find_map(|node| match node {
+            Node::Element { attrs, .. } => class
+                .written(attrs)
+                .into_iter()
+                .find(|a| tags::rows(a).contains(&StyleId::MarginBottom)),
+            _ => None,
+        });
+        if let Some(margin) = spaced {
+            return err(
+                "lower-grouped-list",
+                "in a `virtualized` list, a `footer` that comes and goes leaves the space below it to its section: use `padding-bottom` in the `footer`, or set `margin-bottom` on the `section`",
+                margin.span,
+            );
+        }
         Some(shown)
     } else {
         None

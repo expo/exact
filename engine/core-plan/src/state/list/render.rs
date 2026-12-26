@@ -229,21 +229,10 @@ impl List {
                     scope.reads().unwrap().extend(&style.reads);
                 }
                 let mut r = result?;
-                if let Some(space) = &self.section_space {
-                    use exact_core::style_ir::StylePropId as P;
+                if let Some(space) = self.section_space.filter(|space| space.places(i)) {
                     let section = r.nodes.first_mut().ok_or(Trap::Malformed { pc: 0 })?;
-                    for (field, value) in &mut section.fields {
-                        let margin = match field {
-                            Field::Style(P::MARGIN_TOP, _) if i != 0 => Some(space.following),
-                            Field::Style(P::MARGIN_BOTTOM, _) if i + 1 != self.len() => value
-                                .as_ref()
-                                .and_then(|v| space.before_next(p, section.declaration, v)),
-                            _ => None,
-                        };
-                        if let Some(margin) = margin {
-                            *value = Some(Value::Number(margin));
-                        }
-                    }
+                    let ends = (i == 0, i + 1 == self.len());
+                    space.place(p, section.declaration, ends, section.fields.iter_mut());
                 }
                 #[cfg(exact_list_selection)]
                 self.project_selection(p, scope, i, initial, &mut r.nodes, &mut r.reads)?;
