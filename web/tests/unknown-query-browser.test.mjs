@@ -24,6 +24,10 @@ component App:
 ${['home', 'a'].map(name => `      if top(nav).name == "${name}":\n${page}\n`).join('')}`;
 const small = '        text "Small"';
 const declared = 'a "/a" ?q: string = ""';
+// A page whose script is this large starts it with the first link or press.
+const large = app(declared, 'top(nav).name', Array.from({length: 40}, (_, i) =>
+  `        button \`Add ${i} to \${n}\` press=add`).join('\n'))
+  .replace('  view:', '  state n = 0\n  action add():\n    n = n + 1\n  view:');
 const query = 'searchParam(top(nav), "q")';
 
 const pages = [
@@ -34,6 +38,7 @@ const pages = [
   ...[['_context', '#part'], ['%5Fcontext', '']].map(([name, part]) => [`a page over a tab, ${name}`, {
     source: app('a "/a"', 'top(nav).name', prose, 'tab home "/"\n  tab away "/away"'),
     split: true, deferred: true, part, kept: `${name}=%2Faway`, reads: 'a'}]),
+  ['a sleeping page', {source: large, split: true, sleeps: true, kept: 'q=hi', reads: 'a'}],
   ['a declared parameter', {source: app(declared, query), split: true, kept: 'q=hi', reads: 'hi'}],
   ['a declared parameter without a split', {source: app(declared, query, small), kept: 'q=hi', reads: 'hi'}],
   ['a page without a split', {source: app('a "/a"', 'top(nav).url', small), reads: '/a'}],
@@ -57,10 +62,13 @@ describe('An address with parameters that the app does not declare opens its pag
         expect(readFileSync(join(site.out, document), 'utf8'), title).not.toContain('routeURL');
       }
       const search = [outside[0], page.kept, outside[1]].filter(Boolean).join('&');
-      const kept = dev || !page.static ? page.kept?.replace('%5F', '_') : search;
       const {part = '#part'} = page;
+      const at = query => `/a${query ? '?' + query : ''}${part}`;
+      // The router writes the plain name. Before it starts, a page shows the escape.
+      const address = at(!dev && page.static ? search : page.kept?.replace('%5F', '_'));
+      const opened = dev ? address : page.sleeps ? at(search) : page.deferred ? at(page.kept) : address;
       sites.push({title: `${title}, ${dev ? 'development' : 'release'}`, site, ...page,
-        opens: `/a?${search}${part}`, address: `/a${kept ? '?' + kept : ''}${part}`});
+        opens: at(search), opened, address});
     }
   }, 120000);
   afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
@@ -68,30 +76,33 @@ describe('An address with parameters that the app does not declare opens its pag
   for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
     const browser = await suiteBrowser(engine);
     try {
-      const results = await Promise.allSettled(sites.map(({title, site, opens, address, reads, document}) =>
+      const results = await Promise.allSettled(sites.map(({title, site, opens, opened, address, reads, document}) =>
         inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
           page.setDefaultTimeout(10000);
           const shows = (name, value) => page.waitForFunction(([name, value]) =>
             document.querySelector('h1')?.textContent === `Page ${name}` &&
             document.querySelector('[data-testid=reads]').textContent === `Reads ${value}`, [name, value])
             .catch(async () => { throw Error(`${title}: Page ${name} with ${value}, not ${await page.locator('body').innerText()}`); });
-          const showsA = async () => {
+          const showsA = async (address) => {
             await shows('a', reads);
-            // A page before its router shows the escape. The router writes the plain name.
-            await page.waitForFunction(want => (location.pathname + location.search + location.hash).replace('%5F', '_') === want, address)
+            await page.waitForFunction(want => location.pathname + location.search + location.hash === want, address)
               .catch(async () => { throw Error(`${title}: ${page.url()}, not ${address}`); });
           };
+          const visits = () => page.evaluate(() =>
+            (self.navigation ? navigation.currentEntry.getState() : history.state)?.router?.stack);
           for (const reload of [false, true]) {
             await open(opens);
-            await showsA();
-            if (reload) { await page.reload(); await showsA(); }
+            await showsA(opened);
+            if (reload) { await page.reload(); await showsA(opened); }
             await page.getByRole('link', {name: 'Home'}).click();
             await page.getByRole('heading', {name: 'Page home'}).waitFor();
             if (reload) { await page.reload(); await page.getByRole('heading', {name: 'Page home'}).waitFor(); }
             await page.goBack();
-            await showsA();
+            await showsA(address);
+            const before = await visits();
             await page.reload();
-            await showsA();
+            await showsA(address);
+            expect(await visits(), `${title}, visits after a reload`).toEqual(before);
           }
           expect(errors, title).toEqual([]);
         }, {document})));

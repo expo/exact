@@ -444,11 +444,13 @@ fn split_scope(session: &str) -> Result<(&str, &str), String> {
 
 /// Drop the undeclared query of the address as a page with a deferred router opens
 /// (LLP 1172.007 E10). Such a page declares none, and its codec arrives with the first link.
-/// In an app with tab contexts, the reserved names stay for that codec to check.
+/// In an app with tab contexts, the reserved names stay for that codec to check. An address that
+/// keeps its whole query is not replaced: `replaceState` clears the entry's Navigation API state,
+/// which holds its visits, focus and scroll.
 pub(crate) fn open_address(plan: &Plan) -> &'static str {
     choose(
         crate::routes::tab_contexts(plan),
-        r"location.search&&history.replaceState(history.state,'',location.pathname+location.search.slice(1).split('&').filter(p=>/^_(context$|outlet\.)/.test([...new URLSearchParams(p).keys()][0])).map((p,i)=>(i?'&':'?')+p).join('')+location.hash);",
+        r"(q=>q!==location.search&&history.replaceState(history.state,'',location.pathname+q+location.hash))(location.search.slice(1).split('&').filter(p=>/^_(context$|outlet\.)/.test([...new URLSearchParams(p).keys()][0])).map((p,i)=>(i?'&':'?')+p).join(''));",
         "location.search&&history.replaceState(history.state,'',location.pathname+location.hash);",
     )
 }
