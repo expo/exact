@@ -233,7 +233,7 @@ impl Lowerer<'_> {
         font: &[FontUse],
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
-            "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            "decorations" => return self.bind_decorations(a, scope, locals, bindings),
             "markup"
                 if tag == "textarea"
                     && siblings.iter().any(|a| a.name == "atoms")
@@ -767,6 +767,10 @@ impl Lowerer<'_> {
                     );
                 }
                 let command_key = contract_analyze::shortcut_modifier(self.cx.shortcut_platform);
+                let shortcut_host = match self.profile {
+                    crate::Profile::Terminal => Some("terminal"),
+                    _ => self.cx.shortcut_platform,
+                };
                 let mut computed_keys = None;
                 let rewritten = match values::prop_syntax(&a.name, prop) {
                     _ if prop == PropId::AccessibilityKeyShortcuts => {
@@ -775,7 +779,7 @@ impl Lowerer<'_> {
                             if !matches!(v, Expr::Str(..) | Expr::None(_)) {
                                 computed_keys = command_key;
                             }
-                            crate::menus::shortcut(v, command_key)
+                            crate::menus::shortcut(v, command_key, shortcut_host)
                         })?;
                         Some(value)
                     }
@@ -860,6 +864,10 @@ impl Lowerer<'_> {
             tags::AttrTarget::DataTransfer => self.bind_transfer(a, scope, locals, bindings)?,
             // `check_required_row` has read it, before the row's other attributes.
             tags::AttrTarget::RequiredLayout => {}
+            // `bar_words` has taken it from a header button.
+            tags::AttrTarget::FallbackTitle => {
+                return err("lower-attr-tag", crate::bar_words::NEEDS_ROLE, a.span)
+            }
             tags::AttrTarget::MediaMetadata => self.media_metadata(a, scope, locals, bindings)?,
         }
         Ok(())

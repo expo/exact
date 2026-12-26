@@ -111,6 +111,35 @@ fn build_macos_notarization_requires_an_explicit_direct_release_identity() {
     assert_eq!(preview.result["distributable"], false);
 }
 
+/// A development build opens in a host that can have more than the app uses. It still refuses
+/// each kind of declaration that AppKit lacks.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_development_build_refuses_what_check_refuses() {
+    for (key, element) in [
+        ("node.Audio", r#"audio "https://example.com/a.mp3""#),
+        (
+            "prop.writingSuggestions",
+            r#"input aria-label="Name" writingsuggestions=false"#,
+        ),
+        ("style.filter", r#"view filter="hue-rotate(20deg)""#),
+        (
+            "value.style.user_select",
+            r#"button "Hello" user-select="text""#,
+        ),
+    ] {
+        let source = format!("component App:\n  view:\n    {element}\n");
+        let files: Files = &[("app.contract", source.as_bytes())];
+        let (check, _) = run("exact check macos", files);
+        let expected = finding(&check, key).unwrap_or_else(|| panic!("{:?}", check.findings));
+        let (build, _) = run("exact build macos --unsigned", files);
+        let refused = finding(&build, key).unwrap_or_else(|| panic!("{key}: {build:?}"));
+        assert_eq!(build.exit_code, 1);
+        assert_eq!(refused.message, expected.message);
+        assert_eq!(refused.range, expected.range);
+    }
+}
+
 #[test]
 fn mac_host_packs_require_one_pinned_operation() {
     for bad in [

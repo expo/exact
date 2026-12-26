@@ -183,6 +183,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Input(String),
         Frame(String),
         FrameCommand(String),
+        Decorations(String),
         Seek,
     }
 
@@ -219,6 +220,15 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                     Gap::Input(kind.into()),
                     AdmissionSite::Node(NodesId(i as u32)),
                 );
+            }
+        }
+    }
+    if let Err(error) = crate::check_decorations(p, exact_core_plan::AdmissionHost::AndroidCanvas) {
+        for (i, node) in p.nodes.iter().enumerate() {
+            let decorations = exact_core_plan::vocab::PropId::Decorations;
+            if exact_core_plan::node_bindings(p, &node).any(|b| b.is_prop(decorations)) {
+                let site = AdmissionSite::Node(NodesId(i as u32));
+                record(Gap::Decorations(error.clone()), site);
             }
         }
     }
@@ -345,6 +355,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.iframe".into(),
                 message,
                 r#"Use an HTTPS source with a `partition`, or an HTTPS or data:text/html source with sandbox="" or sandbox="allow-scripts". It takes the load, navigate, currententrychange, navigatesuccess and navigateerror handlers, and message with `messageOrigins`."#.into(),
+            ),
+            Gap::Decorations(message) => (
+                "prop.decorations".into(),
+                message,
+                "Omit `decorations` to keep the plain field.".into(),
             ),
         };
         PresenterRefusal { key, message, repair, sites }

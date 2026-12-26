@@ -110,6 +110,9 @@ final class SessionView: UIView {
   var platformFonts: [UInt32: UIFont] = [:]
 
   func controlFace(_ id: UInt32) { buttonFace(id) }
+  func buttonSymbolIdentity(_ button: SceneButton) -> (UInt32, UInt32, String)? {
+    (button.symbolKey as? String).map { (0, 0, $0) }
+  }
   func fittedCorners(_ id: UInt32) -> [CGFloat]? { nil }
   func platformFont(_ id: UInt32) -> UIFont {
     platformFonts[id] ?? .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
@@ -281,6 +284,43 @@ private func checkSubtitle(_ host: SessionView, _ snap: Snapshot) {
   check(texts() == ["Good", nil], "a reused button kept a subtitle")
   button.removeFromSuperview()
   host.views[20] = nil
+}
+
+/// A spinner stands beside the title in the place of the symbol, and says what it waits for.
+@MainActor
+private func checkSpinner(_ host: SessionView, _ snap: Snapshot) {
+  let button = SceneButton(type: .system)
+  host.addSubview(button)
+  host.views[30] = button
+  snap.nodes[30] = ExactSceneNode(node: 30, flags: SceneFlag.pressable)
+  snap.faces[30] = ButtonFaceOverride(style: 7)
+  snap.captions[30] = (first: 31, title: "Save")
+  func present(_ source: String) {
+    button.symbolImage = buttonSpinnerImage(source)?.image ?? UIImage(systemName: source)
+    button.symbolKey = source
+    host.buttonFace(30)
+  }
+  func says(_ busy: Bool, _ value: String?, _ message: String) {
+    let config = button.configuration
+    check(config?.title == "Save", "a spinner changed the title")
+    check(config?.showsActivityIndicator == busy, message)
+    check((config?.image == nil) == busy, "a spinner and a symbol share a button")
+    check(button.accessibilityValue == value, "the button says \(button.accessibilityValue ?? "-")")
+  }
+  present("checkmark")
+  says(false, nil, "a button without a progress shows a spinner")
+  present("-exact-progress|Saving")
+  says(true, "Saving", "a busy button shows no spinner")
+  present("-exact-progress|Almost done")
+  says(true, "Almost done", "new words removed the spinner")
+  present("-exact-progress")
+  let turning = UIActivityIndicatorView()
+  turning.startAnimating()
+  says(true, turning.accessibilityLabel, "a spinner needs words")
+  present("checkmark")
+  says(false, nil, "the spinner is left on the button")
+  host.views.removeValue(forKey: 30)
+  button.removeFromSuperview()
 }
 
 @main
@@ -482,6 +522,7 @@ struct GlassButtonProbeMain {
         "removing caption carried stale titleLabel.font into configuration")
 
       checkSubtitle(host, snap)
+      checkSpinner(host, snap)
 
       // 3. Hit slop updates alongside unified configuration.
       snap.captions[1] = (first: 2, title: "Configured")

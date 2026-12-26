@@ -124,6 +124,9 @@ pub struct Sides {
     /// Arguments to an app's `Surface`, and messages from it.
     #[cfg(feature = "surface")]
     pub link: exact_gpu_surface::Link,
+    /// The faces of the app's `font` declarations, for its `Surface`.
+    #[cfg(feature = "surface")]
+    pub fonts: &'static [exact_game_os_text::Face],
     /// A behaviour broken on purpose in the world these sides are handed to.
     #[cfg(test)]
     pub(crate) seed: hosted::Seed,
@@ -138,6 +141,8 @@ impl Sides {
             audio: Arc::default(),
             #[cfg(feature = "surface")]
             link: exact_gpu_surface::Link::new(wake.clone()),
+            #[cfg(feature = "surface")]
+            fonts: &[],
             wake,
             fault_sink: None,
             shaders: None,
@@ -173,8 +178,9 @@ pub struct WorldRow {
 /// Defines `exact_world_mount` (`exact_world.h`) over an app's world table,
 /// one row a `worlds` entry of its manifest: `"surface" => make`, where `make`
 /// is a [`WorldMake`]. After a `;` comes one row a `surfaces` entry:
-/// `"surface" => Type => shaders`, where `Type` is a
-/// [`Surface`](crate::surface::Surface). The Apple build writes the one invocation an app's
+/// `"surface" => Type => shaders => fonts`, where `Type` is a
+/// [`Surface`](crate::surface::Surface) and `fonts` a slice of
+/// [`Face`](crate::surface::Face). The Apple build writes the one invocation an app's
 /// archive holds, in a crate of its own that links only the worlds its
 /// manifest names (A8); this crate defines no `exact_world_mount` itself, so an
 /// app with no world links none of this.
@@ -214,7 +220,7 @@ macro_rules! __world_row {
 #[macro_export]
 macro_rules! world_table {
     ($($surface:literal => $make:path $(=> $shaders:expr $(=> $assets:expr)?)?),* $(,)?
-     $(; $($drawn:literal => $drawer:path => $baked:expr),* $(,)?)?) => {
+     $(; $($drawn:literal => $drawer:path => $baked:expr => $fonts:expr),* $(,)?)?) => {
         /// Mounts the world a surface of the app's world table names; see
         /// `exact_world.h`.
         ///
@@ -241,6 +247,7 @@ macro_rules! world_table {
                     surface: $drawn,
                     make: |_args, _kept, _at, mut sides| {
                         sides.shaders = ::core::option::Option::Some($baked);
+                        sides.fonts = $fonts;
                         $crate::surface::make::<$drawer>($drawn, sides)
                     },
                     saves: false,

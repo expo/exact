@@ -98,7 +98,7 @@ private fun hitVirtualNode(
     }
     if (node.inert && !hasActiveModal) return hostId
     val gt = transformFor(node.id)
-    val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
+    val effAlpha = parentAlpha * node.foundOpacity(gt)
     if (effAlpha <= 0f) return hostId
     val column = scene.columnOf(node.id)
     val colX = column?.colX ?: 0f

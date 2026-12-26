@@ -1,7 +1,7 @@
 use super::*;
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
-use exact_plan::{BindingKind, BindingsId, BindingsRow, NodesId, TypeKind};
+use exact_plan::{BindingKind, BindingsId, BindingsRow, EventKind, NodesId, TypeKind};
 use exact_schema::{NodeType, PropId, StyleId};
 
 #[test]
@@ -1451,14 +1451,20 @@ fn an_android_host_links_the_key_route_for_a_tab_stop_that_hears_keys() {
         };
         let quiet = plan("");
         assert_eq!(
-            (routes_keys(&quiet), canvas_keyboard(&quiet)),
+            (
+                routes_keys(&quiet),
+                canvas_keyboard(&quiet, &[EventKind::Key])
+            ),
             links,
             "{body}"
         );
         // The route carries `stopPropagation()` for any key.
         let stops = plan("\n    stopPropagation()");
         assert_eq!(
-            (routes_keys(&stops), canvas_keyboard(&stops)),
+            (
+                routes_keys(&stops),
+                canvas_keyboard(&stops, &[EventKind::Key])
+            ),
             (true, links.1),
             "{body}"
         );

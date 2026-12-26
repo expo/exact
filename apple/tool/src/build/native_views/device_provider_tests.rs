@@ -171,7 +171,19 @@ fn builds_device_providers_for_both_apple_hosts() {
 #[test]
 #[ignore = "hourly: compiles the Swift passkey provider"]
 fn builds_the_passkey_provider_for_both_apple_hosts() {
-    let app = root().join("modules/packages/passkeys/tests/account");
+    compile_example("passkeys/tests/account");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: compiles the Swift search for services on the local network"]
+fn builds_the_search_for_nearby_services_for_both_apple_hosts() {
+    compile_example("local-network/tests/speakers");
+}
+
+#[cfg(target_os = "macos")]
+fn compile_example(app: &str) {
+    let app = root().join("modules/packages").join(app);
     for (host, resolve) in [("ios", ios as fn(&_, &_) -> _), ("macos", macos)] {
         let entry = app.join("app.contract");
         let contract::PortCompiled::Ordinary(plan, _) =

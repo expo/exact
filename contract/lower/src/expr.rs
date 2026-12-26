@@ -116,6 +116,8 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     let order: &[&str] = match name {
         "share" if named("html").is_some() => &["title", "text", "url", "files", "html"],
         "share" => &["title", "text", "url", "files"],
+        // One source has one signature, so a send always has the place of `html`.
+        exact_plan::SHARE_SEND => &["title", "text", "url", "files", "html"],
         "stopSounds" => &["group"],
         "setSounds" => &["group", "gain", "playbackRate", "pan", "ramp"],
         _ => return args.iter().map(Some).collect(),

@@ -289,6 +289,10 @@ impl Session {
         {
             return false;
         }
+        #[cfg(exact_android_keyframes)]
+        if !_rev.keyframe_anims.is_empty() {
+            return false;
+        }
         #[cfg(all(exact_native, exact_dialogs))]
         if self.dialogs.pending_tail_sync
             || self.dialogs.projection_dirty
@@ -337,6 +341,10 @@ impl Session {
         }
         #[cfg(all(exact_native, exact_inline_atoms))]
         if !_rev.markdown_runs.is_empty() {
+            return false;
+        }
+        #[cfg(all(exact_native, exact_field_decorations))]
+        if !_rev.field_decorations.is_empty() {
             return false;
         }
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]

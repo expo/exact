@@ -18,6 +18,7 @@ pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "updateActivity",
     "endActivity",
     crate::COMMIT_TEXT_RANGE,
+    crate::SHARE_SEND,
 ];
 
 impl crate::Plan {

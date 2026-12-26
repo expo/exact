@@ -10,6 +10,11 @@ pub(super) fn isolated_panel(links: &Path, root: &Path) -> PathBuf {
             "fixtureActive, window.isVisible, host.isWindowKey",
         ),
         ("let panel = NSSavePanel()", "let panel = fixturePanel()"),
+        // AppKit restores the folder of the last run with the identifier.
+        (
+            "panel.message = \"Choose a new file for this copy.\"",
+            "panel.directoryURL = exportFolder",
+        ),
     ] {
         assert_eq!(source.matches(original).count(), 1);
         source = source.replace(original, fixture);

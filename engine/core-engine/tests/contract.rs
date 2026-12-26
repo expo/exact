@@ -47,6 +47,7 @@ fn host(viewport: Viewport) -> exact_core_engine::HostInputs {
 #[path = "contract/button_metrics.rs"]
 mod button_metrics;
 
+mod modes;
 mod sizing_titles;
 mod text;
 
@@ -253,10 +254,10 @@ fn check_display_plan(designs: [&Plan; 2], initial: &[f32], alternate: &[f32]) {
         #[cfg(feature = "development")]
         {
             let bytes = _design.encode();
-            if bytes == designs[0].encode() {
+            // Outside a native host, the first palette edit publishes the button's typography.
+            if cfg!(exact_native) || bytes == designs[0].encode() {
                 replace_layout(&mut engine, &mut scene, &bytes);
             } else {
-                // The first palette edit publishes the button's typography.
                 engine.replace_design_plan(&bytes).unwrap();
                 present(&mut engine, &mut scene);
             }

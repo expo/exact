@@ -93,6 +93,8 @@ pub enum HostCommand<Id = u32, Target = u32> {
     FloatVideo(Option<Id>),
     /// The authored URL. The host checks it, since only the host knows its schemes.
     OpenUrl(String),
+    /// The focus interval of the press, then the file's name, a NUL and the command's `id`, and
+    /// the text.
     #[cfg(exact_mac_text_export)]
     TextExport(u32, Box<(String, String)>),
 }
@@ -318,8 +320,7 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
     let [id, Value::Option(None), name, text] = args else {
         return None;
     };
-    id.as_str()?;
-    let (name, text) = (name.as_str()?, text.as_str()?);
+    let (id, name, text) = (id.as_str()?, name.as_str()?, text.as_str()?);
     let (stem, ext) = name.rsplit_once('.')?;
     if name.len() > 255
         || stem.trim().is_empty()
@@ -335,7 +336,7 @@ fn text_export(args: &[Value]) -> Option<Box<(String, String)>> {
     {
         return None;
     }
-    Some(Box::new((name.to_owned(), text.to_owned())))
+    Some(Box::new(([name, id].join("\0"), text.to_owned())))
 }
 
 fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequest<String>>> {
@@ -791,6 +792,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .or_insert(target);
         }
         targets
+    }
+
+    /// Gives every mounted element with this id, in the order of the page.
+    #[cfg(any(not(exact_core_product), exact_audio_level))]
+    pub fn named_elements(&self, id: &str, mut each: impl FnMut(u32)) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let reader = session.reader();
+        for slot in self.mounted_slots(&reader) {
+            let own = reader
+                .get(slot)
+                .and_then(|row| row.properties.string(StringProperty::Id));
+            if own.is_some_and(|own| own == id) {
+                let node = self.view.numbers.held(slot);
+                node.or_else(|| reader.number(slot)).map(&mut each);
+            }
+        }
     }
 
     /// The one element in the open with this id, as the origin of a call that presents beside it.

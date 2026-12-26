@@ -36,11 +36,14 @@ pub(crate) const PUSH_WORKER: &str = "exact-pkg/notifications/push-worker.js";
 const PICTURES: [&str; 8] = ["avif", "gif", "ico", "jpeg", "jpg", "png", "svg", "webp"];
 const BROWSER: &str = "in-app-browser";
 /// The standard packages whose calls wait for a person.
-const WAITS: [&str; 5] = [
+const WAITS: [&str; 8] = [
     "auth-session",
     "contacts",
     "location",
+    "media",
+    "notifications",
     "passkeys",
+    "photos",
     "sign-in",
 ];
 const BETA: &[(&str, &[Adapter])] = &[
@@ -266,6 +269,7 @@ impl Modules {
                 continue;
             } else if pkg == NOTIFICATIONS {
                 let has = |slice: &str| reached.iter().any(|(p, s)| p == pkg && s == slice);
+                let others = ["local", "push", "events"].into_iter().any(has);
                 let mut entry = "exact-pkg/notifications/notifications.mjs";
                 if has("local") {
                     let local = include_bytes!(
@@ -287,6 +291,20 @@ impl Modules {
                         source = select_template(&source, slice, has(slice));
                     }
                     assets.insert(entry.into(), source.into_bytes());
+                }
+                if has("badge") {
+                    let badge =
+                        include_bytes!("../../modules/packages/notifications/web/badge.mjs");
+                    assets.insert("exact-pkg/notifications/badge.mjs".into(), badge.to_vec());
+                    if others {
+                        let join = format!("import {{implementation as badge}} from \"./badge.mjs\";\nimport {{implementation as rest}} from \"./{}\";\nexport const implementation = context => ({{...rest(context), ...badge()}});\n", &entry["exact-pkg/notifications/".len()..]);
+                        assets.insert("exact-pkg/notifications/both.mjs".into(), join.into_bytes());
+                    }
+                    entry = if others {
+                        "exact-pkg/notifications/both.mjs"
+                    } else {
+                        "exact-pkg/notifications/badge.mjs"
+                    };
                 }
                 loaders.insert(ext.to_owned(), entry.into());
             } else if let Some(&(_, files)) = BETA.iter().find(|(name, _)| *name == slug) {
@@ -478,6 +496,10 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
+        let reads = waits(&loaders, "clipboard")
+            && plan.modules.iter().any(|row| {
+                row_name(plan, row) == "clipboard" && plan.str(row.declared) == "readText"
+            });
         let waits: Vec<_> = WAITS
             .into_iter()
             .filter(|name| waits(&loaders, name))
@@ -485,6 +507,7 @@ impl Modules {
             .collect();
         runtime = select_template(&runtime, "waits", !waits.is_empty())
             .replace("extension === \"location\"", &waits.join(" || "));
+        runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
         let runtime = runtime.into_bytes();

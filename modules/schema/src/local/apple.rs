@@ -20,6 +20,9 @@ pub struct AppleAccess {
     pub live_activities: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub passkey_domain: Option<String>,
+    /// The Bonjour services that the app can search for.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub service_types: BTreeSet<String>,
     /// The CloudKit container that the grant names. Without one it follows the iOS bundle ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icloud_container: Option<String>,
@@ -492,6 +495,12 @@ pub fn apple_access(
                 location_keys(&manifest)?;
                 &[PURPOSE]
             }
+            local_network::GRANT => {
+                result
+                    .service_types
+                    .extend(service_types(&manifest).map(str::to_owned));
+                &["NSLocalNetworkUsageDescription"]
+            }
             passkeys::GRANT => {
                 result.passkey_domain = Some(passkeys::rp_id(&manifest)?.into());
                 continue;
@@ -588,6 +597,7 @@ pub fn apple_provider(
         contacts_schema,
         device_schema,
         local_auth_schema,
+        local_network_schema,
         location_schema,
         passkeys_schema,
     ): (
@@ -599,21 +609,30 @@ pub fn apple_provider(
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
+        impl FnOnce() -> ModuleSchema,
     ),
 ) -> Result<AppleProvider, AppleAccessError> {
-    let recording = matches!(target, Target::Ios | Target::Macos)
+    let mut recording = matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == media::PACKAGE_ID;
     let (schema, folder, mut sources) = if recording {
         let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
+        let playback = schema.slice(media::PLAYBACK).is_some();
+        recording = !playback || schema.slices.len() > 1;
         let control =
             target == Target::Ios && release::read_manifest(app)?.get("controls").is_some();
-        let mut sources = vec![folder.join("ExactMedia.swift")];
-        sources.push(folder.join(if control {
-            "ControlProvider.swift"
+        let mut sources = if recording {
+            vec![
+                folder.join("ExactMedia.swift"),
+                folder.join(if control {
+                    "ControlProvider.swift"
+                } else {
+                    "RecordingProvider.swift"
+                }),
+            ]
         } else {
-            "RecordingProvider.swift"
-        }));
+            vec![folder.join("PlaybackProvider.swift")]
+        };
         let audio = schema.slice(media::AUDIO).is_some();
         if audio {
             sources.push(folder.join("Voice.swift"));
@@ -625,11 +644,14 @@ pub fn apple_provider(
             if !audio {
                 sources.push(folder.join("MovieProvider.swift"));
             }
-        } else if !control {
+        } else if recording && !control {
             sources.push(folder.join("AudioProvider.swift"));
         }
-        if !schema.streams.is_empty() {
+        if schema.streams.iter().any(|s| s.name == media::LEVEL) {
             sources.push(folder.join("RecordingLevel.swift"));
+        }
+        if playback {
+            sources.push(folder.join("PlaybackLevel.swift"));
         }
         (schema, folder, sources)
     } else if provider_interface(id) == browser::PACKAGE_ID {
@@ -651,6 +673,7 @@ pub fn apple_provider(
     | device::PACKAGE_ID
     | dictionary::PACKAGE_ID
     | local_auth::PACKAGE_ID
+    | local_network::PACKAGE_ID
     | location::PACKAGE_ID
     | passkeys::PACKAGE_ID) = provider_interface(id)
     {
@@ -659,6 +682,7 @@ pub fn apple_provider(
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
             dictionary::PACKAGE_ID => dictionary_provider(plan, id),
             local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
+            local_network::PACKAGE_ID => local_network_provider(plan, id, local_network_schema()),
             location::PACKAGE_ID => location_provider(plan, id, location_schema()),
             _ => passkeys_provider(plan, id, passkeys_schema()),
         }?;
@@ -696,7 +720,8 @@ pub fn apple_provider(
     } else if matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == NOTIFICATIONS
     {
-        let mut allowed: Vec<(&str, &[&str])> = vec![("local", &[SCHEDULE])];
+        let mut allowed: Vec<(&str, &[&str])> =
+            vec![("local", &[SCHEDULE]), ("dismiss", &[CANCEL]), BADGE];
         if target == Target::Ios {
             allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE]));
         }
@@ -708,7 +733,8 @@ pub fn apple_provider(
             include_bytes!("../../../registry/declarations/notifications.json"),
         )?;
         let folder = root.join("modules/packages/notifications/swift");
-        let mut sources = if schema.operations.iter().any(|op| op.name == SCHEDULE) {
+        let calls = |name| schema.operations.iter().any(|op| op.name == name);
+        let mut sources = if calls(SCHEDULE) {
             vec![
                 folder.join("ExactNotifications.swift"),
                 folder.join("NotificationProvider.swift"),
@@ -716,8 +742,17 @@ pub fn apple_provider(
         } else {
             vec![folder.join("PushOnly.swift")]
         };
-        if schema.operations.iter().any(|op| op.name == SUBSCRIBE) {
+        if calls(CANCEL) {
+            sources.push(folder.join("CancelProvider.swift"));
+        }
+        if calls(SUBSCRIBE) {
             sources.push(folder.join("PushProvider.swift"));
+        }
+        if schema.slices.iter().any(|slice| slice.name == BADGE.0) {
+            sources.push(folder.join(match target {
+                Target::Macos => "DockBadge.swift",
+                _ => "BadgeProvider.swift",
+            }));
         }
         (schema, folder, sources)
     } else {
@@ -776,9 +811,12 @@ pub fn apple_provider(
     let mut implementations = BTreeMap::new();
     if !app_owned(id) && id != MAPS_PROVIDER {
         let package = &schema.package_id;
-        // An update can change neither: the binary holds the purposes and the domain.
+        // An update can change none of these: the binary holds the purposes, the domain and the types.
         let fixed = match &access.passkey_domain {
             Some(domain) => serde_json::to_vec(domain),
+            None if !access.service_types.is_empty() => {
+                serde_json::to_vec(&(&access.purposes, &access.service_types))
+            }
             None => serde_json::to_vec(&access.purposes),
         }
         .map_err(|e| e.to_string())?;

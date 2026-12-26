@@ -96,7 +96,9 @@ extension SessionView {
     let next = ButtonSymbolKey(id, generation, source, style, symbolConfig, traitCollection)
     let key = AnyHashable(next)
     if button.symbolKey == key, button.symbolImage != nil { return false }
-    guard let (image, tint) = styledButtonSymbolParts(source, style) else { return clear() }
+    guard
+      let (image, tint) = buttonSpinnerImage(source) ?? styledButtonSymbolParts(source, style)
+    else { return clear() }
     button.symbolImage = image
     button.symbolConfig = symbolConfig
     button.symbolKey = key
@@ -110,4 +112,9 @@ extension SessionView {
     }
     return (key.node, key.generation, key.source)
   }
+}
+
+/// An app whose buttons can show a spinner links the concrete overload.
+@inline(__always) private func buttonSpinnerImage<T>(_: T) -> (image: UIImage, tint: UIColor?)? {
+  nil
 }

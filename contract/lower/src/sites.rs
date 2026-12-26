@@ -141,6 +141,9 @@ pub struct Sites {
     pub list_action: Option<Span>,
     /// First keyed list selection binding.
     pub list_selection: Option<Span>,
+    /// First use of `compact` and `readable` in a `listStyle`, and of a section's prominent
+    /// heading (`strong`), for host admission.
+    pub list_looks: std::collections::BTreeMap<&'static str, Span>,
     /// First dialog bound to an item.
     pub dialog_bind: Option<Span>,
     /// First query of a split decision.
@@ -160,6 +163,8 @@ pub struct Sites {
     pub undrawn_atoms: Option<Span>,
     /// First node whose atoms no Android canvas draws: a `textarea`, or a `text` inside another.
     pub apple_atoms: Option<Span>,
+    /// First `input` with decorations, which iOS paints on a `textarea` alone.
+    pub input_decorations: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
     /// First drop that needs a host with section-local row positions.
@@ -182,6 +187,10 @@ pub struct Sites {
     pub return_default: Option<Span>,
     /// First header button with a system role.
     pub button_role: Option<Span>,
+    /// First native button that shows a spinner.
+    pub button_spinner: Option<Span>,
+    /// First alert with a severity.
+    pub severity: Option<Span>,
     /// Native buttons outside a menu that can stack two texts, for host admission.
     pub button_subtitles: std::collections::BTreeSet<Span>,
     /// First keyframe with independent horizontal and vertical scale.
@@ -218,6 +227,8 @@ pub enum Presentation {
     Grouped(Result<&'static str, (Span, &'static str)>),
     /// The mounted route decides whether this header projects.
     Header,
+    /// A `listStyle` with a word after the style.
+    List(&'static str),
 }
 
 /// One plan node's declaration.

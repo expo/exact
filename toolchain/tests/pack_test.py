@@ -177,6 +177,7 @@ class PackHost(unittest.TestCase):
                          "modules/packages/in-app-browser/swift/Browser.swift",
                          "modules/packages/local-auth/swift/ExactLocalAuth.swift",
                          "modules/packages/local-auth/swift/LocalAuthProvider.swift",
+                         "modules/packages/local-network/swift/LocalNetwork.swift",
                          "modules/packages/location/swift/Location.swift",
                          "modules/packages/media/swift/RecordingProvider.swift",
                          "modules/packages/media/swift/RecordingLevel.swift",

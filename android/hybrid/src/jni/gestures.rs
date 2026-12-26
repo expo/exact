@@ -413,6 +413,18 @@ session_jni!(Java_exact_android_Native_gestureSetBoxStyle(
     ) as JBoolean
 });
 
+#[cfg(exact_android_keyframes)]
+session_jni!(Java_exact_android_KeyframesNative_play(
+    env, session: &mut HybridGestureSession,
+    node: JLong,
+    wire: JString,
+    now: JDouble,
+    still: JBoolean,
+) -> JBoolean, fallback(0) {
+    let wire = read_jstring(env, wire);
+    session.play_keyframes(node as u64, &wire, now, still != 0) as JBoolean
+});
+
 #[test]
 fn a_percent_knee_takes_the_width_from_kotlin() {
     let mut session = HybridGestureSession::new(8.);

@@ -38,6 +38,8 @@ pub enum AttrTarget {
     DataTransfer,
     /// `requires=` on a grouped row: the compiler checks it and no host reads it.
     RequiredLayout,
+    /// The title of a header button where the platform has no system toolbar buttons.
+    FallbackTitle,
 }
 /// A tag's node type, its fixed rows, and how positional arguments land.
 #[derive(Debug, Clone, PartialEq)]
@@ -463,6 +465,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // seek moves when the platform gives none.
         "metadata" => MediaMetadata,
         "requires" => AttrTarget::RequiredLayout,
+        "-exact-fallback-title" => AttrTarget::FallbackTitle,
         "dataTransfer" => DataTransfer,
         "decorations" => Prop(Decorations),
         // LLP 1045.000 D3: a Markdown node's atom kinds and faces (the
@@ -694,6 +697,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-menu-keys" => Prop(MenuKeys),
         "-exact-return-presses" => Prop(ReturnPresses),
         "-exact-button-role" => Prop(ButtonRole),
+        "-exact-severity" => Prop(Severity),
         "aria-keyshortcuts" => Prop(AccessibilityKeyShortcuts),
         "aria-description" => Prop(AccessibilityHint),
         "aria-level" => Prop(AccessibilityHeadingLevel),
@@ -1010,6 +1014,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "speechSpellsOutCharacters" | "speechAlwaysIncludesPunctuation" => "speak-as",
         "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
         "neutralValue" => "-exact-neutral-value",
+        "severity" | "dialogSeverity" => "-exact-severity",
         "inputMode" | "keyboardType" => "inputmode",
         "enterKeyHint" | "returnKeyType" => "enterkeyhint",
         "autoComplete" | "textContentType" | "autoCompleteType" => "autocomplete",

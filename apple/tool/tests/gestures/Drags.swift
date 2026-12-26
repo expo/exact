@@ -629,6 +629,53 @@ final class Observe: XCTestCase {
     XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
   }
 
+  // The card is blue on white. Its own mark is white and shows a swipe right. The mark below it is
+  // black and shows a swipe left.
+  func testDragTimeline() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let card = app.descendants(matching: .any)["Card"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    let rest = card.frame
+    let start = CGPoint(x: rest.midX, y: rest.minY + 20)
+    for finger in [0.0, 24, 44, 60, -40] {
+      var picture: XCUIScreenshot?
+      let taken = DispatchSemaphore(value: 0)
+      DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+        picture = XCUIScreen.main.screenshot()
+        taken.signal()
+      }
+      let held = CGPoint(x: start.x + finger, y: start.y)
+      // Lifting where the drag began grades nothing.
+      try touches([[(start, 0), (held, 0.5), (held, 3), (start, 3.5), (start, 3.8)]])
+      XCTAssertEqual(taken.wait(timeout: .now() + 5), .success)
+      let shot = try XCTUnwrap(picture)
+      func red(_ x: Double, _ y: Double) throws -> Double {
+        Double(try pixel(CGPoint(x: x, y: y), of: shot)[0]) / 255
+      }
+      // The gesture keeps the first points of a drag for itself, so read where the card is.
+      let edge = try stride(from: rest.minX - 80, to: rest.maxX, by: 1.0 / 3).first {
+        try red($0, start.y) < 0.5
+      }
+      let moved = try XCTUnwrap(edge) - rest.minX
+      XCTAssertTrue(abs(moved) <= abs(finger) + 1, "the card is at \(moved)")
+      XCTAssertEqual(finger != 0, abs(moved) > 8, "the card is at \(moved)")
+      let good = try red(rest.minX + 100 + moved, rest.minY + 80)
+      let again = 1 - (try red(rest.minX - 90, rest.minY + 210))
+      XCTAssertEqual(good, min(max(moved / 64, 0), 1), accuracy: 0.03, "right at \(moved)")
+      XCTAssertEqual(again, min(max(-moved / 64, 0), 1), accuracy: 0.03, "left at \(moved)")
+      print("UIKIT FIELD drag timeline moved=\(moved) right=\(good) left=\(again)")
+      XCTAssertTrue(app.staticTexts["Graded none"].exists, "a drag that came back graded the card")
+    }
+    let shot = XCUIScreen.main.screenshot()
+    let mark = try pixel(CGPoint(x: rest.minX + 100, y: rest.minY + 80), of: shot)
+    XCTAssertLessThan(mark[0], 8, "the mark stayed after the drag")
+    let end = CGPoint(x: start.x + 110, y: start.y)
+    try touches([[(start, 0), (end, 0.4), (end, 0.6)]])
+    XCTAssertTrue(app.staticTexts["Graded Good"].waitForExistence(timeout: 5))
+  }
+
   private func pixel(_ point: CGPoint, of picture: XCUIScreenshot) throws -> [UInt8] {
     let scale = picture.image.scale
     let place = CGRect(x: point.x * scale, y: point.y * scale, width: 1, height: 1)

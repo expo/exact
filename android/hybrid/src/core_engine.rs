@@ -7,6 +7,10 @@ use exact_plan::input::{PlanInput, PlanRef};
 #[cfg(not(exact_core_product))]
 use exact_plan::Plan;
 
+// The linked keyframes name `alloc::borrow::Cow`.
+#[cfg(all(exact_core_product, exact_android_keyframes))]
+extern crate alloc;
+
 #[cfg(exact_core_product)]
 const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
 
@@ -162,6 +166,16 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && exact_core_plan::access_actions(plan)
     {
         "aria-actions requires --cfg exact_native --cfg exact_access_actions"
+    } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_access_sets))
+        && exact_core_plan::access_sets(plan)
+    {
+        "An app's own list box, tree or grid requires --cfg exact_native --cfg exact_access_sets"
+    } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_android_shortcuts))
+        && exact_core_plan::key_shortcuts(plan)
+    {
+        "aria-keyshortcuts requires --cfg exact_native --cfg exact_android_shortcuts"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date and time inputs require --cfg exact_native --cfg exact_date_input"
     } else if let Err(error) =
@@ -182,6 +196,9 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
+    } else if !(native && cfg!(exact_field_decorations)) && exact_core_plan::field_decorations(plan)
+    {
+        "Android decorations require --cfg exact_native --cfg exact_field_decorations"
     } else if !(native && cfg!(exact_inline_atoms)) && exact_core_plan::atom_faces(plan) {
         "Android atomFaces require --cfg exact_native --cfg exact_inline_atoms"
     } else if !(native && cfg!(exact_atom_press)) && exact_core_plan::atom_press(plan) {
@@ -209,6 +226,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
             cfg!(exact_dynamic_colours),
             native && cfg!(exact_scene_admission),
         )?;
+        link::check_decorations(plan, exact_core_plan::AdmissionHost::AndroidCanvas)?;
         if !(native && cfg!(exact_native_views)) && link::plan_uses_native_views(plan) {
             return Err(
                 "node.NativeView requires --cfg exact_native --cfg exact_native_views".into(),
@@ -285,7 +303,7 @@ fn from_plan(
 
 /// Share `app.plan()` across multiple Android Activities in one process (`LLP 1212.003` D3).
 pub(crate) fn boot_in_app(
-    app: std::sync::Arc<exact_core_engine::ExactApp>,
+    app: &crate::window::AndroidApp,
     session_id: u64,
     is_primary: bool,
     rooted: bool,
@@ -293,9 +311,14 @@ pub(crate) fn boot_in_app(
     viewport: Viewport,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> Result<CoreEngine, String> {
-    let mut engine = from_plan(&app.plan_input(), session_id, platform, viewport)?;
+    let mut engine = from_plan(&app.app.plan_input(), session_id, platform, viewport)?;
     engine.set_rooted(rooted);
-    engine.attach_app(app, is_primary, wake);
+    // Attaching shares the installed store with the app's other windows (LLP 1172.009 E7).
+    #[cfg(any(test, exact_root_settings))]
+    if let Some(settings) = &app.settings {
+        engine.set_root_settings(settings.clone());
+    }
+    engine.attach_app(app.app.clone(), is_primary, wake);
     Ok(engine)
 }
 

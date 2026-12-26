@@ -529,6 +529,8 @@ pub(crate) struct Transport {
     pub misfit: &'static str,
     pub account: bool,
     pub modules: bool,
+    /// Whether a mutation takes the outcome of a `share`.
+    pub shares: bool,
     pub timeouts: bool,
 }
 
@@ -865,6 +867,18 @@ pub(crate) fn wire_transport(
     } else {
         factory
     };
+    let share_factory;
+    let factory = if transport.shares {
+        let request = if transport.account {
+            "accountSend({share:args,gen:accountGen})"
+        } else {
+            "{share:args}"
+        };
+        share_factory = format!("source==='{}'?{request}:{factory}", exact_plan::SHARE_SEND);
+        &share_factory
+    } else {
+        factory
+    };
     let prepare = if launch {
         format!("const requestFor=(source,args)=>{{const request={factory};if(launch)request[requestArgs]=args;return request;}};")
     } else if transport.direct {
@@ -950,6 +964,12 @@ pub(crate) fn wire_transport(
         format!("if(entry.request.module){{moduleStart(entry);continue;}}{send}")
     } else {
         send
+    };
+    let (send, decode) = if transport.shares {
+        (format!("if(entry.request.share){{shareStart(entry);continue;}}{send}"),
+         format!("if(entry.request.share)return reply.kind?{{failure:['refused','share: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
+    } else {
+        (send, decode)
     };
     let mut carrier = carrier + "\n";
     if transport.app_mutations {

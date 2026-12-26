@@ -11,14 +11,14 @@ fn light(picture: &Picture, x: u32, y: u32) -> i32 {
     (picture.pixels[(y * picture.width + x) as usize] >> 16 & 255) as i32
 }
 
-fn number(picture: &Picture) -> u32 {
+pub(super) fn number(picture: &Picture) -> u32 {
     let (block, y) = (picture.width / 5, picture.height / 4);
     let bit = |n| u32::from(light(picture, n * block + block / 2, y) > 127) << n;
     (0..5).map(bit).sum()
 }
 
 /// The mean difference of two pixels side by side in the lines.
-fn contrast(picture: &Picture) -> i32 {
+pub(super) fn contrast(picture: &Picture) -> i32 {
     let (y, last) = (picture.height * 3 / 4, picture.width - 1);
     let step = |x| (light(picture, x, y) - light(picture, x + 1, y)).abs();
     (0..last).map(step).sum::<i32>() / last as i32
@@ -43,15 +43,22 @@ fn seeded_a_paused_clip_shows_the_frame_it_sought_as_sharp_as_its_box() {
         let _ = tx.send(());
     };
     thread::scope(|scope| {
-        let playback = Playback::start(scope, files, true, true, wake, |_| ());
+        let playback = Playback::start(scope, 0, files, true, true, wake, |_| ());
         let (mut pictures, seek) = (playback.pictures(), playback.seeker());
         let mut duration = false;
         // Take each picture as the window does, until one of them is `right`.
         let mut until = |what, track: &AudioTrack, room, right: &dyn Fn(&Picture) -> bool| {
             let limit = Instant::now() + Duration::from_secs(30);
             loop {
-                let event =
-                    playback.update(Some(track), None, None, Some(room), false, None, || true);
+                let (event, _) = playback.update(
+                    Some(track),
+                    None,
+                    None,
+                    Some((room, Target::Painter)),
+                    false,
+                    None,
+                    || true,
+                );
                 assert!(
                     !matches!(event, Some(AudioEvent::Error)),
                     "{what}: no playback"
@@ -83,5 +90,13 @@ fn seeded_a_paused_clip_shows_the_frame_it_sought_as_sharp_as_its_box() {
         assert_eq!((size(&small), number(&small)), ((480, 270), 12));
         let large = until("a large box", &track, (9000, 8000), &|_| true);
         assert_eq!((size(&large), number(&large)), ((3862, 2172), 12));
+
+        // While the clip plays, no picture has the size of the box. Its last one does.
+        seek(&track, 2.55);
+        until("a frame near the end", &track, full, &|p| number(p) == 25);
+        track.paused = false;
+        until("the last frame", &track, full, &|p| {
+            size(p) == full && number(p) == 29
+        });
     });
 }

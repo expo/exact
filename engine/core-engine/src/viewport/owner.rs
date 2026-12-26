@@ -140,7 +140,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 continue;
             };
             let current = |stamp: &u32| *stamp == generation;
-            let edges = self.view.scroll_insets.get(&slot);
+            let edges = self.view.measured.as_ref();
+            let edges = edges.and_then(|measured| measured.insets.get(&slot));
             let edges = edges.filter(|(stamp, _)| current(stamp));
             let (fields, measured) = session.scroll_request(slot).unwrap_or_default();
             let prior = edges.map(|(_, edges)| {
@@ -183,14 +184,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     // A scroller that left its window has no bars around it.
                     let edges = values.map(|[edges, ..]| (owner.generation, edges));
-                    let old = match edges {
-                        Some(edges) => view.scroll_insets.insert(slot, edges),
-                        None => view.scroll_insets.remove(&slot),
-                    };
-                    if old != edges {
-                        view.forget_frames();
-                        let mounted = |slot: &_, _: &mut _| view.numbers.held(*slot).is_some();
-                        view.scroll_insets.retain(mounted);
+                    if view.measured.is_some() || edges.is_some() {
+                        let insets = &mut view.measured.get_or_insert_default().insets;
+                        let old = match edges {
+                            Some(edges) => insets.insert(slot, edges),
+                            None => insets.remove(&slot),
+                        };
+                        if old != edges {
+                            insets.retain(|slot, _| view.numbers.held(*slot).is_some());
+                            view.forget_frames();
+                        }
                     }
                 }
                 #[cfg(all(exact_core_product, not(exact_scroll_metrics)))]

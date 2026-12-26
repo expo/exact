@@ -333,7 +333,7 @@ fn press(session: &mut Session, time: u64) -> (u32, u32) {
         }
         item.children.iter().find_map(|&child| button(snap, child))
     }
-    session.take_and_acknowledge_delta().unwrap();
+    session.take_and_acknowledge_delta();
     let snapshot = session.snapshot();
     let (id, generation) = session
         .roots()
@@ -342,6 +342,56 @@ fn press(session: &mut Session, time: u64) -> (u32, u32) {
         .unwrap();
     assert!(session.press(snapshot.header.revision, id, generation, time));
     (id, generation)
+}
+
+#[test]
+fn a_setting_saved_in_one_window_reaches_the_other() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let plan = contract::compile(COUNTER).unwrap();
+    let mut app = super::AndroidApp::from_bytes(&plan.encode()).unwrap();
+    let store = Store::default();
+    app.settings = Some(preferences(&store));
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let open = |id: u64| {
+        let wakes = wakes.clone();
+        Session::new_in_app(
+            &app,
+            id,
+            id == 1,
+            id != 1,
+            "/",
+            None,
+            exact_engine_api::DEFAULT_VIEWPORT,
+            Default::default(),
+            crate::FixedMeasure,
+            move || {
+                wakes.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .unwrap()
+    };
+    let shows = |session: &mut Session, count: u32| {
+        session.take_and_acknowledge_delta().unwrap();
+        let texts = session.snapshot().tables().sides.texts;
+        let due = format!("Count: {count}");
+        assert!(texts.values().any(|(_, text)| *text == due), "{texts:?}");
+    };
+    let (mut main, mut editor) = (open(1), open(2));
+    shows(&mut main, 0);
+
+    press(&mut editor, 1);
+    assert_eq!(wakes.load(Ordering::SeqCst), 5);
+    assert!(main.wake_window(2));
+    shows(&mut main, 1);
+    assert!(!main.wake_window(3));
+
+    // A press before the wake acts on the saved value and is not dropped.
+    press(&mut editor, 4);
+    press(&mut main, 5);
+    assert!(main.wake_window(6));
+    shows(&mut main, 3);
+    assert!(editor.wake_window(7));
+    shows(&mut editor, 3);
 }
 
 #[test]

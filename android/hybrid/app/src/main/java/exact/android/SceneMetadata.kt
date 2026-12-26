@@ -59,7 +59,7 @@ const val FIT_NONE = 3
 const val FIT_SCALE_DOWN = 4
 internal const val FIT_MASK = 7
 
-class SceneNode(var id: Int) : LanguageNode() {
+class SceneNode(var id: Int) : AccessSetNode() {
     var generation: Int = 0
     var kind: Int = KIND_BOX
     var role: Int = 0
@@ -217,6 +217,7 @@ class SceneNode(var id: Int) : LanguageNode() {
         inputToken = null
         if (NATIVE_CONTROLS) nativeControl = false
         if (CONTEXT_MENUS) clearContext()
+        if (ACCESS_SETS) forgetAccessSet()
         layoutSample = null
         id = newId
         generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0
@@ -524,7 +525,7 @@ internal inline fun SceneState.walkScrollChain(
     var aboveModal = false
     while (true) {
         if (node.isCovered || ++depth > nodes.size || (node === start && node.inert)) return false
-        if (!captured && (node.opacity <= 0f || (node.inert && !aboveModal))) return false
+        if (!captured && (node.unseen || (node.inert && !aboveModal))) return false
         if (node.isDialogRoot && node.id != root) return false
         visit(node)
         if (root != 0 && node.id == root) return true

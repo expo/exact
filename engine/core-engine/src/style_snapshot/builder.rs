@@ -138,11 +138,13 @@ impl<'a> Builder<'a> {
 
     pub(super) fn build_roots(&mut self) {
         let _theme_tables = bridge::hold_theme_tables(self.plan);
-        let prev_tuple = bridge::set_tuple(0);
-        let _theme_scope = (!self.plan.theme.is_empty())
-            .then(|| exact_kernel_style::style::theme::bind(&bridge::theme_table_at(self.plan, 0)));
+        let tuple = self.eval.mode;
+        let prev_tuple = bridge::set_tuple(tuple);
+        let _theme_scope = (!self.plan.theme.is_empty()).then(|| {
+            exact_kernel_style::style::theme::bind(&bridge::theme_table_at(self.plan, tuple))
+        });
         let mut roots = Vec::new();
-        self.collect_children_into(None, None, 0, None, &mut roots);
+        self.collect_children_into(None, None, tuple, None, &mut roots);
         self.ops
             .extend(roots.into_iter().map(|id| Op::AttachRoot { id }));
         bridge::set_tuple(prev_tuple);

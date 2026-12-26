@@ -67,7 +67,7 @@ final class CanvasContactTest {
         box.setWidth(400);
         box.setHeight(1000);
         var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
-        box.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1));
+        box.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1, null));
         scene.getNodes().put(4, box);
         scene.getMotionIds$main().add(4);
         list.setChildren(new int[]{4});
