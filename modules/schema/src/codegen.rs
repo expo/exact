@@ -996,9 +996,11 @@ mod service;
 /// Emit the worker and GTK bindings of a Linux package (LLP 1231.000 D29).
 pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     let id = &schema.package_id;
-    if !schema.streams.is_empty() || !schema.published_values.is_empty() {
+    let stream = schema.streams.first().map(|s| ("stream", &s.name));
+    let value = schema.published_values.first().map(|v| ("value", &v.name));
+    if let Some((kind, name)) = stream.or(value) {
         return Err(format!(
-            "Linux has no streams or published values for {id}. Declare a `read`, and refresh its resource for a new value"
+            "Linux has no streams or published values, so it refuses `{kind} {name}` of {id}. Declare a `read`, and refresh its resource for a new value"
         ));
     }
     if schema.operations.is_empty() && schema.views.is_empty() {
@@ -1011,6 +1013,19 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     linux::emit(schema, &mut out)?;
     linux::operations(schema, &mut out)?;
     Ok(out)
+}
+
+/// A stream's `Sender` stands beside the types of the module.
+fn refuse_sender(schema: &ModuleSchema) -> Result<(), String> {
+    let types = schema.shapes.iter().map(|shape| &shape.name);
+    let mut types = types.chain(schema.enums.iter().map(|e| &e.name));
+    if types.any(|name| name == "Sender") {
+        return Err(format!(
+            "Rename the type `Sender` of {}. A stream in Rust has a `Sender` of its own",
+            schema.package_id
+        ));
+    }
+    Ok(())
 }
 
 /// Emit the bindings of a Windows package (LLP 1271.008).
@@ -1036,6 +1051,7 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
             ));
         }
     }
+    refuse_sender(schema)?;
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str(
         "pub use exact_windows_app::modules::{app_window, hold_shape, shaped, windows_sys, Context, Sender};\n",
@@ -1086,12 +1102,8 @@ pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<S
     if operations.is_empty() {
         return Err(format!("{id} needs an operation in Rust"));
     }
-    let types = schema.shapes.iter().map(|shape| &shape.name);
-    let mut types = types.chain(schema.enums.iter().map(|e| &e.name));
-    if !streams.is_empty() && types.any(|name| name == "Sender") {
-        return Err(format!(
-            "Rename the type `Sender` of {id}. A stream in Rust has a `Sender` of its own"
-        ));
+    if !streams.is_empty() {
+        refuse_sender(schema)?;
     }
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use super::module::Context;\n");

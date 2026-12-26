@@ -2343,6 +2343,14 @@
       "locale": true,
       "returns": "string",
       "_comment": "Milliseconds as whole units, `1 hr 1 min` or `1 hour, 1 minute`, with the units and joins of CLDR in another locale. Nothing is rounded up. Hours have no upper end. A part that is zero is left out, and a length shorter than the smallest unit is shown in seconds. An omitted third argument is `\"\"`, which means `hours-minutes`. A non-finite length prints `\"\"`. `locale` is `formatDate`'s."
+    },
+    {
+      "name": "relativeTime",
+      "params": ["number", "\"seconds\" | \"minutes\" | \"hours\" | \"days\" | \"months\" | \"years\""],
+      "optional": ["\"\""],
+      "locale": true,
+      "returns": "string",
+      "_comment": "Milliseconds from now as Intl.RelativeTimeFormat's long form with `numeric: \"always\"`: `in 5 minutes`, `5 minutes ago` when negative. The count is rounded to a whole number, half away from zero. An omitted unit is `\"\"`, which takes the largest unit that fits the rounded count. A time that rounds to zero in the unit asked for takes the smaller unit that fits, and zero seconds are `now`. A month and a year are the mean Gregorian ones. A non-finite time prints `\"\"`. `locale` is `formatDate`'s."
     }
   ],
   "_sources": "LLP 1027 D2: the data seam's signatures. One row per data-source name the app's `resource` and `send` declarations use, with the parameter types and the result type every use agrees on (the compiler refuses a disagreement by name). An executor that marshals by shape \u2014 the TypeScript module's \u2014 reads this table at bind; a Rust crate ignores it. formatVersion 3.",

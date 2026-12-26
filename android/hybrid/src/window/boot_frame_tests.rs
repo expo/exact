@@ -149,6 +149,89 @@ fn iframe_commands_and_reports_reach_a_page_behind_inert_content_and_a_dialog() 
 
 #[cfg(all(exact_native, exact_android_frames))]
 #[test]
+fn a_tab_states_its_storage_and_answers_the_message_by_its_id() {
+    let plan = contract::compile(
+        r#"component App:
+  state asked = ""
+  state seen = ""
+  action heard(e: FrameMessage):
+    asked = e.id
+    seen = e.origin + " " + e.data
+  action answer:
+    replyMessage(asked, "yes\né")
+  view:
+    column:
+      button "Answer" press=answer
+      text seen
+      iframe id="tab" src="https://example.com/" partition="persist:work" height=200 messageOrigins="https://pay.example.com" message=heard
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    let bytes = session.take_and_acknowledge_delta().unwrap();
+    let at = bytes.windows(4).position(|tag| tag == b"EXWF").unwrap();
+    let frame = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap());
+    assert_eq!(
+        &bytes[at + 8..at + 68],
+        b"\x41\x14\0\0\0https://example.com/\x04\0\0\0work\x17\0\0\0https://pay.example.com"
+    );
+    let hear = |session: &mut Session, value: &str| {
+        let revision = session.snapshot().header.revision;
+        let generation = session.snapshot().item(frame).unwrap().node.generation;
+        let kind = exact_scene::NativeEvent::Message as u32;
+        session.native_event(revision, frame, generation, kind, value.into(), 1);
+    };
+    let message = |source: &str| format!("{frame}.7\nhttps://pay.example.com\n{source}\npay\n12");
+    // Another source and a short report change nothing.
+    for refused in [&message("https://old.example.com/"), "short"] {
+        hear(&mut session, refused);
+        assert!(session.take_and_acknowledge_delta().is_none(), "{refused}");
+    }
+    hear(&mut session, &message("https://example.com/"));
+    press(&mut session, 1);
+    let shown = "https://pay.example.com pay\n12";
+    let snapshot = session.snapshot();
+    let tables = snapshot.tables();
+    assert!(tables.sides.texts.values().any(|(_, text)| text == shown));
+    drop(tables);
+    let mut sent = Vec::new();
+    while let Some(bytes) = session.take_and_acknowledge_delta() {
+        sent.extend_from_slice(bytes.as_ref());
+    }
+    let at = sent.windows(4).position(|tag| tag == b"EXWR").unwrap();
+    assert_eq!(sent[at + 4..at + 8], frame.to_le_bytes());
+    assert_eq!(
+        &sent[at + 8..at + 23],
+        b"\x04\x07\0\0\0\x06\0\0\0yes\n\xc3\xa9"
+    );
+}
+
+#[cfg(all(exact_native, exact_android_frames))]
+#[test]
+fn a_reply_to_anything_but_a_mounted_page_reaches_nobody() {
+    // No node, the button, a number that Android cannot hold, and no number.
+    for id in ["0.1", "2.1", "3000000000.1", "tab.1"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  action answer:
+    replyMessage("{id}", "yes")
+  view:
+    column:
+      button "Answer" press=answer
+      iframe id="tab" src="https://example.com/" height=200 partition="persist:work"
+"#
+        ))
+        .unwrap();
+        let mut session = open_with_kept(&Store::default(), &plan, None);
+        press(&mut session, 1);
+        while let Some(bytes) = session.take_and_acknowledge_delta() {
+            assert!(!bytes.windows(4).any(|w| w == b"EXWR"), "{id}");
+        }
+    }
+}
+
+#[cfg(all(exact_native, exact_android_frames))]
+#[test]
 fn a_command_to_an_iframe_that_left_reaches_nobody() {
     let plan = contract::compile(
         r#"component App:

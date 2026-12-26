@@ -13,6 +13,34 @@ func suppressLayerActions(_ layer: CALayer) {
   if layer.actions == nil { layer.actions = disabledLayerActions }
 }
 
+extension CALayer {
+  /// Resizes a layer that fills `face` on the clocks that resize the face. Core Animation moves
+  /// a sublayer with its parent but does not resize it.
+  func followSize(of face: CALayer) {
+    for (size, place, origin) in [
+      ("bounds.size.width", "position.x", position.x - bounds.width / 2),
+      ("bounds.size.height", "position.y", position.y - bounds.height / 2),
+    ] {
+      let names = ["exact." + size, "exact." + place]
+      guard let track = face.animation(forKey: names[0]) as? CABasicAnimation,
+        let from = track.fromValue as? CGFloat, let to = track.toValue as? CGFloat,
+        let move = track.copy() as? CABasicAnimation
+      else {
+        for name in names { removeAnimation(forKey: name) }
+        continue
+      }
+      (move.keyPath, move.fromValue, move.toValue) = (place, origin + from / 2, origin + to / 2)
+      if let running = animation(forKey: names[1]) as? CABasicAnimation,
+        running.beginTime == move.beginTime, running.toValue as? CGFloat == origin + to / 2
+      {
+        continue
+      }
+      add(track, forKey: names[0])
+      add(move, forKey: names[1])
+    }
+  }
+}
+
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
   var hasClipMask = false

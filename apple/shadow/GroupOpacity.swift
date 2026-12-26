@@ -22,11 +22,21 @@ import UIKit
       || (paint.top == 0 && paint.right == 0 && paint.bottom == 0 && paint.left == 0))
   if inside != nested {
     // The fill owns its colour clock in both positions. Only the sibling needs a copy of the pose.
+    // `resizeNestedPaint` gives a nested fill the size tracks for its own place.
     // A held link and a lifted row clear only the layers they animated, so a copy would stay.
     let source = inside ? layer : face
+    if !inside {
+      // The size tracks of the nested fill belong to its place in the face.
+      for key in layer.animationKeys() ?? []
+      where key.hasPrefix("exact.bounds.size.") || key.hasPrefix("exact.position.") {
+        layer.removeAnimation(forKey: key)
+      }
+    }
     for key in source.animationKeys() ?? [] where key != "exact.link" && key != "exact.reorder" {
       guard let curve = source.animation(forKey: key) as? CAPropertyAnimation,
-        let path = curve.keyPath, path == "opacity" || path.hasPrefix("transform")
+        let path = curve.keyPath,
+        path == "opacity" || path.hasPrefix("transform") || key.hasPrefix("exact.bounds.size.")
+          || key.hasPrefix("exact.position.")
       else { continue }
       if inside {
         layer.removeAnimation(forKey: key)
@@ -54,6 +64,12 @@ import UIKit
 
 func inheritsPose(_: SessionView, _ layer: CALayer, _ layers: [CALayer]) -> Bool {
   layer.superlayer === layers.first
+}
+
+@MainActor func resizeNestedPaint(_ layers: [CALayer], with face: CALayer) -> [CALayer] {
+  guard let paint = layers.last, paint.superlayer === face else { return [] }
+  paint.followSize(of: face)
+  return [paint]
 }
 
 func faceLayer(_ layers: [CALayer]) -> CALayer? {

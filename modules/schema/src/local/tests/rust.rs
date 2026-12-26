@@ -433,8 +433,13 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
         assert!(api.contains(part), "{api}");
     }
     let sender = "type Sender = { id: string }\nmodule:\n  stream codes: Sender lossless(3)\n";
-    let error = crate::codegen::generate_rust_provider(&meter_schema(sender), Target::Android);
-    assert!(error.unwrap_err().contains("Rename the type `Sender`"));
+    let sender = meter_schema(sender);
+    for api in [
+        crate::codegen::generate_rust_provider(&sender, Target::Android),
+        crate::codegen::generate_windows(&sender),
+    ] {
+        assert!(api.unwrap_err().contains("Rename the type `Sender`"));
+    }
 }
 
 #[allow(dead_code)]

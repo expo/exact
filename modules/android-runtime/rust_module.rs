@@ -27,6 +27,8 @@ const GET_DIRECT_BUFFER_ADDRESS: usize = 230;
 struct Provider<P> {
     module: Module<P>,
     data_dir: PathBuf,
+    #[cfg(exact_streams)]
+    lines: super::native_stream::Lines,
 }
 
 pub unsafe fn open<P: Service + Default>(env: Env, folder: Object) -> i64 {
@@ -34,6 +36,8 @@ pub unsafe fn open<P: Service + Default>(env: Env, folder: Object) -> i64 {
     let provider = Provider {
         module: Module::<P>::default(),
         data_dir: folder.into(),
+        #[cfg(exact_streams)]
+        lines: Default::default(),
     };
     Box::into_raw(Box::new(provider)) as i64
 }
@@ -54,7 +58,7 @@ pub unsafe fn invoke<P: Service + Default>(
     let arguments = unsafe { bytes(env, arguments) };
     let context = Context::new(&provider.data_dir, unsafe { flag(env, cancelled) });
     #[cfg(exact_streams)]
-    let (context, arguments) = unsafe { super::native_stream::start(context, &arguments) };
+    let (context, arguments) = unsafe { provider.lines.start(context, &arguments) };
     let fields = Reader(&arguments).fields(names(&operation));
     let result = provider.module.call(&context, &operation, fields);
     if let Some(panic) = provider.module.panic.take() {
@@ -75,6 +79,8 @@ pub unsafe fn cancel(env: Env, cancelled: Object) {
 
 pub unsafe fn free<P>(provider: i64) {
     let provider = unsafe { Box::from_raw(provider as *mut Provider<P>) };
+    #[cfg(exact_streams)]
+    provider.lines.close();
     if let Err(panic) = catch_unwind(AssertUnwindSafe(|| drop(provider))) {
         log("drop", &*panic);
     }

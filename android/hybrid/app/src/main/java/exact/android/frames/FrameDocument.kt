@@ -3,7 +3,14 @@ package exact.android
 import java.net.URLDecoder
 import java.util.Base64
 
-internal data class FrameDocument(val source: String, private val flags: Int) {
+internal data class FrameDocument(
+    val source: String,
+    private val flags: Int,
+    /** The name of the tab's own cookies and storage, or an empty string for the app's. */
+    val partition: String = "",
+    /** The origins whose pages can send a message, separated by spaces. */
+    val origins: String = "",
+) {
     val scripts = flags and 1 != 0
     val inline = source.startsWith("data:text/html", ignoreCase = true)
     val address = if (inline) source else source.trim { it <= ' ' }

@@ -447,6 +447,10 @@ fn each_box_feature_ships_only_its_own_reader() {
         (shadow, Some(2)),
         (" -exact-press-opacity=0.5", Some(3)),
         (
+            ":\n      :active:\n        #dot:\n          opacity=0.5\n      view#dot",
+            Some(3),
+        ),
+        (
             "\n      image \"assets/a.png\" filter=\"blur(4px)\"",
             Some(4),
         ),
@@ -488,6 +492,42 @@ fn only_aria_actions_ship_the_actions_of_an_element() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("press/ElementActions.kt"), ships);
         assert_eq!(has("ElementActionsStub.kt"), !ships);
+    }
+}
+
+#[test]
+fn only_an_own_spinbutton_ships_its_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (role, ships) in [("group", false), ("spinbutton", true)] {
+        let source = format!(
+            r#"component App:
+  state boxes = 2
+  action adjust(key: string):
+    boxes = key == "ArrowUp" ? boxes + 1 : boxes - 1
+  view:
+    column role="{role}" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=boxes:
+      text `${{boxes}}`
+"#
+        );
+        write_contract(app, &source);
+        let plan = android::compile(app, Some(app), false).unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, app)
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("controls/Spinbutton.kt"), ships);
+        assert_eq!(has("SpinbuttonStub.kt"), !ships);
+        for (class, right) in [
+            ("SpinbuttonKt", ships),
+            ("TextKt", !ships),
+            ("SpinbuttonStubKt", false),
+        ] {
+            let dex = [format!("exact.android.{class}")].into();
+            let verdict = crate::hybrid_verify::jni::verify(&plan, false, &dex, "");
+            assert_eq!(verdict.is_ok(), right, "{role}, {class}: {verdict:?}");
+        }
     }
 }
 

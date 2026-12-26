@@ -10,7 +10,7 @@ use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-const ORIGIN: &str = "net.fetch https://api.example.test";
+pub(super) const ORIGIN: &str = "net.fetch https://api.example.test";
 const FILES: &str = "fs.read app:/tmp";
 const URL: &str = "https://api.example.test/part";
 
@@ -117,7 +117,7 @@ impl HttpTransport for Files {
     }
 }
 
-fn session(grants: &[&str], max_request_bytes: Option<u64>) -> CapSecSession {
+pub(super) fn session(grants: &[&str], max_request_bytes: Option<u64>) -> CapSecSession {
     use exact_grants::policy::{AppGrantPolicy, CarrierBudgetSpec};
     let mut policy = AppGrantPolicy::empty();
     policy.app = exact_grants::GrantSet::parse(&grants.join("\n")).unwrap();
@@ -254,7 +254,7 @@ function send(name) {
 }
 export { send };"#;
 
-fn module(source: &str, grants: &[&str]) -> Vec<u8> {
+pub(super) fn module(source: &str, grants: &[&str]) -> Vec<u8> {
     let range = source.rfind("export {").unwrap()..source.len();
     let names = source[range.clone()]
         .trim_start_matches("export { ")
@@ -273,6 +273,15 @@ fn module(source: &str, grants: &[&str]) -> Vec<u8> {
 }
 
 fn app(transport: &Arc<impl HttpTransport + 'static>, config: EngineConfig) -> IbexAppCarrier {
+    app_of(module(SOURCE, &[ORIGIN, FILES]), transport, config)
+}
+
+/// An app whose action sends `sent` through the export `send`.
+pub(super) fn app_of(
+    bytecode: Vec<u8>,
+    transport: &Arc<impl HttpTransport + 'static>,
+    config: EngineConfig,
+) -> IbexAppCarrier {
     let mut b = PlanBuilder::new(0, 0);
     let text = b.primitive(TypeKind::String);
     b.source("send", &[text], text);
@@ -286,14 +295,10 @@ fn app(transport: &Arc<impl HttpTransport + 'static>, config: EngineConfig) -> I
         .send(target, source, 1);
     let code = b.code(asm);
     b.action("go", &[], &[], code);
-    IbexAppCarrier::from_plan(
-        b.finish().unwrap(),
-        module(SOURCE, &[ORIGIN, FILES]),
-        config,
-    )
-    .unwrap()
-    .with_http_transport(transport.clone())
-    .unwrap()
+    IbexAppCarrier::from_plan(b.finish().unwrap(), bytecode, config)
+        .unwrap()
+        .with_http_transport(transport.clone())
+        .unwrap()
 }
 
 #[test]

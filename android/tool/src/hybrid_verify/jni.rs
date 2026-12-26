@@ -64,6 +64,8 @@ pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("TogglesStubKt", false, &[]),
         ("SliderKt", exact_core_plan::needs_slider(plan), &[]),
         ("SliderStubKt", false, &[]),
+        ("SpinbuttonKt", exact_core_plan::own_spinbutton(plan), &[]),
+        ("SpinbuttonStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
         ("SelectHost", exact_core_link::plan_uses_select(plan), &[]),

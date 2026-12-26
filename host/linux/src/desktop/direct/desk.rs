@@ -46,11 +46,12 @@ fn accent(name: &str) -> Option<u32> {
 
 fn system(interface: &gio::Settings) -> System {
     let schema = interface.settings_schema();
-    let named = schema.filter(|s| s.has_key("accent-color"));
+    let has = |key| schema.as_ref().is_some_and(|s| s.has_key(key));
+    let named = has("accent-color").then(|| interface.string("accent-color"));
     System {
         dark: interface.string("color-scheme") == "prefer-dark",
-        accent: named.and_then(|_| accent(&interface.string("accent-color"))),
-        reduced: !interface.boolean("enable-animations"),
+        accent: named.and_then(|name| accent(&name)),
+        reduced: has("enable-animations") && !interface.boolean("enable-animations"),
     }
 }
 

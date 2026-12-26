@@ -65,6 +65,7 @@ private class Session(name: String) {
         operation: String,
         module: String = "my-notes",
         page: Page? = null,
+        left: Boolean = false,
         arguments: Answer.() -> Unit = { list(emptyList<Unit>(), 0) {} },
     ): Call {
         val lease = ExactModuleContext(
@@ -77,6 +78,7 @@ private class Session(name: String) {
             session = context,
             publish = page?.let { it::publish },
         ).also(leases::add)
+        if (left) lease.close()
         val answer = CompletableFuture<ByteArray>()
         val bytes = Answer().apply(arguments).finish()
         val invoke = suspend {
@@ -90,14 +92,15 @@ private class Session(name: String) {
 
     fun fail(how: String) = call("fail") { list(listOf(how), 1) { record(1) { text(it) } } }
 
-    fun open(stream: String, page: Page, how: String, count: Int = 6) = call(stream, "feed", page) {
-        list(listOf(how), 1) {
-            record(2) {
-                number(count.toDouble())
-                text(it)
+    fun open(stream: String, page: Page, how: String, count: Int = 6, left: Boolean = false) =
+        call(stream, "feed", page, left) {
+            list(listOf(how), 1) {
+                record(2) {
+                    number(count.toDouble())
+                    text(it)
+                }
             }
         }
-    }
 
     fun go() = check(call("go", "feed").bytes().contentEquals(byteArrayOf(3)))
 
@@ -132,11 +135,27 @@ private class Session(name: String) {
         error("the provider did not start")
     }
 
+    /** Wait until the closed session has dropped a module's provider. */
+    fun dropped(module: String) {
+        Thread.getAllStackTraces().keys.filter { it.name == module }.forEach { it.join(20_000) }
+    }
+
     /** The calls that the provider had counted when the closed session dropped it. */
     fun counted(): String {
-        Thread.getAllStackTraces().keys.filter { it.name == "my-notes" }.forEach { it.join(20_000) }
+        dropped("my-notes")
         return File(folder, "closed").readText()
     }
+
+    /** What the hook of a stream wrote each time it ran. */
+    fun heard() = File(files, "modules/feed/heard").readText()
+}
+
+private fun readers() = Thread.getAllStackTraces().keys.filter { it.name == "module stream" }
+
+/** Wait until no stream has a thread but those `but`. */
+private fun streamsLeave(but: Collection<Thread> = emptyList()) = (readers() - but.toSet()).forEach {
+    it.join(20_000)
+    check(!it.isAlive) { "a thread waits for a closed stream:\n${it.stackTrace.joinToString("\n")}" }
 }
 
 /** A value of each kind goes to Rust and comes back. */
@@ -352,10 +371,69 @@ private fun aSessionClosesItsStreams() {
     session.sent(1)
     session.close()
     check(session.ended() == "true") { "a sender outlived its session" }
-    Thread.getAllStackTraces().keys.filter { it.name == "module stream" }.forEach {
-        it.join(20_000)
-        check(!it.isAlive) { "a thread waits for a closed stream" }
-    }
+    streamsLeave()
+}
+
+private fun aPageCanLeaveBetweenTwoValues() {
+    val session = Session("between")
+    val page = Page()
+    val stream = session.open("messages", page, "run")
+    val (_, taken) = page.hold()
+    stream.lease.close()
+    taken.resume(Unit)
+    check(Arguments(stream.bytes()).message() == 1.0) { "the stream did not end with its last value" }
+    session.sent(3, refused = 1, closed = 1)
+
+    // A page that left before its stream began does not reach the provider.
+    check(session.open("messages", page, "run", left = true).declined())
+    session.sent(3, refused = 1, closed = 1)
+    session.close()
+}
+
+/** The provider's thread can be busy for long, and a stream that waits for it can be left. */
+private fun aStreamThatWaitsForTheProviderCanClose() {
+    streamsLeave()
+    val session = Session("queued")
+    val page = Page()
+    val first = session.open("messages", page, "at once")
+    page.hold()
+    val own = readers()
+    session.open("messages", Page(), "run").lease.close()
+    streamsLeave(but = own)
+    first.lease.close()
+    // The provider does not hear of the second stream at all.
+    session.sent(3, refused = 1, closed = 1)
+    session.close()
+}
+
+/** The thread that closes a page is the app's own. */
+private fun aLongHookDoesNotHoldThePage() {
+    val session = Session("hook")
+    val page = Page()
+    val stream = session.open("recent", page, "late", count = 1)
+    page.hold()
+    CompletableFuture.runAsync { stream.lease.close() }.get(20, TimeUnit.SECONDS)
+    session.go()
+    session.sent(1, closed = 1)
+    streamsLeave()
+    session.close()
+}
+
+/** The provider can go before the host closes the calls, and its last sender with it. */
+private fun aProviderThatKeepsItsSenderHearsTheEnd() {
+    val session = Session("keeps")
+    val page = Page()
+    // A page that has left hears once, and the end of the session does not repeat it.
+    val left = session.open("recent", page, "keep", count = 1)
+    page.hold()
+    left.lease.close()
+    streamsLeave()
+    check(session.heard() == "closed;") { "a page that left: ${session.heard()}" }
+
+    session.open("recent", page, "keep", count = 1)
+    page.hold()
+    session.close { session.dropped("feed") }
+    check(session.heard() == "closed;") { "the end of the session: ${session.heard()}" }
 }
 
 private fun aStreamThatFailsSaysSo() {
@@ -398,6 +476,10 @@ fun main() {
     theOtherStreamsLetTheOldestValueGiveWay()
     aClosedPageFreesAWaitingSender()
     aSessionClosesItsStreams()
+    aPageCanLeaveBetweenTwoValues()
+    aStreamThatWaitsForTheProviderCanClose()
+    aLongHookDoesNotHoldThePage()
+    aProviderThatKeepsItsSenderHearsTheEnd()
     aStreamThatFailsSaysSo()
     aStreamCanCloseAtAnyMoment()
 }

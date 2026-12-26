@@ -5,7 +5,10 @@ use super::{
     native::{array, write, Env, Object},
     stream::{self, Line},
 };
-use std::{ptr::null_mut, sync::Arc};
+use std::{
+    ptr::null_mut,
+    sync::{Arc, Weak},
+};
 
 /// Precedes the address of a line and the arguments of a stream. No encoding of a value has it.
 const STREAM: u8 = 0xff;
@@ -31,22 +34,39 @@ pub fn open(capacity: i32, lossless: u8) -> i64 {
     Arc::into_raw(Arc::new(line)) as i64
 }
 
-/// A call that starts a stream sends its values to the line that Kotlin opened for it.
-pub unsafe fn start<'a, 'b>(
-    mut context: Context<'a>,
-    arguments: &'b [u8],
-) -> (Context<'a>, &'b [u8]) {
-    let stream = arguments.strip_prefix(&[STREAM]);
-    let Some((line, arguments)) = stream.and_then(<[u8]>::split_first_chunk) else {
-        return (context, arguments);
-    };
-    let line = i64::from_le_bytes(*line) as *const Line;
-    let line = unsafe {
-        Arc::increment_strong_count(line);
-        Arc::from_raw(line)
-    };
-    context.output = Some(Arc::new(Output(line)));
-    (context, arguments)
+/// The lines of one provider that can still be open.
+#[derive(Default)]
+pub struct Lines(Vec<Weak<Line>>);
+
+impl Lines {
+    /// A call that starts a stream sends its values to the line that Kotlin opened for it.
+    pub unsafe fn start<'a, 'b>(
+        &mut self,
+        mut context: Context<'a>,
+        arguments: &'b [u8],
+    ) -> (Context<'a>, &'b [u8]) {
+        let stream = arguments.strip_prefix(&[STREAM]);
+        let Some((line, arguments)) = stream.and_then(<[u8]>::split_first_chunk) else {
+            return (context, arguments);
+        };
+        let line = i64::from_le_bytes(*line) as *const Line;
+        let line = unsafe {
+            Arc::increment_strong_count(line);
+            Arc::from_raw(line)
+        };
+        self.0.retain(|line| line.strong_count() > 0);
+        self.0.push(Arc::downgrade(&line));
+        context.output = Some(Arc::new(Output(line)));
+        (context, arguments)
+    }
+
+    /// The session has closed. Call it before the provider drops, because a stream forgets its
+    /// hooks with its last sender, which the provider can hold.
+    pub fn close(&self) {
+        for line in self.0.iter().filter_map(Weak::upgrade) {
+            line.close();
+        }
+    }
 }
 
 /// Wait for a value. It is null once the stream has ended, and empty if it has no encoding.

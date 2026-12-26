@@ -14,8 +14,8 @@ fn an_app_with_its_own_id_embeds_its_watch_app_and_links_the_declared_states() {
         let selected = own.select_watch(&action, &manifest);
         let (mut registry, mut sources) = (String::new(), Vec::new());
         own.link_watch_state(&mut registry, &mut sources);
-        assert_eq!(own.config.watch_state, sources.len() == 1);
-        assert!(!own.config.watch_state || own.is_core());
+        assert_eq!(own.config.uikit.watch_state, sources.len() == 1);
+        assert!(!own.config.uikit.watch_state || own.is_core());
         selected.map(|()| (own.watch.is_some(), registry))
     };
     let app = serde_json::json!({"id": "dev.exact.workout", "name": "Workout"});

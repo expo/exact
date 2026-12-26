@@ -732,6 +732,47 @@ fn centered_caption_matches_a_centered_button_in_both_directions() {
     }
 }
 
+/// The host places a caption with `text-align="start"` by the direction of its button.
+#[test]
+fn a_button_tells_its_host_the_direction_it_inherits() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      view direction="rtl":
+        button text-align="start":
+          text "Inherits"
+      with style(direction="rtl"):
+        button text-align="start":
+          text "Styled"
+      button text-align="start":
+        text "Neither"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let mirrored = |label: &str| {
+        let tables = scene.tables();
+        let text = tables.items.iter().map(|item| item.node.node);
+        let is_label = |id: &u32| {
+            scene
+                .row::<Text>(*id)
+                .is_some_and(|(_, text)| text == label)
+        };
+        let text = text.filter(is_label).last();
+        let button = scene.item(scene.parent(text.unwrap()).unwrap()).unwrap();
+        assert_eq!(button.node.kind, exact_scene::Kind::Button as u32);
+        button.node.flags & exact_scene::flag::LAYOUTRTL != 0
+    };
+    assert_eq!(
+        ["Inherits", "Styled", "Neither"].map(mirrored),
+        [true, true, false]
+    );
+}
+
 /// The host's body font is the root's size; a change restyles what inherits it. A named
 /// text style opens at the size its row gives at the host's body.
 #[test]

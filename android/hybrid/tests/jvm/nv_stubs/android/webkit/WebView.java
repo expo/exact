@@ -34,6 +34,7 @@ public class WebView extends ViewGroup {
     }
     public void goBackOrForward(int steps) { index += steps; }
     public void reload() {}
+    public void onPause() {}
     public void stopLoading() {}
     public void destroy() { index = -1; }
 }
