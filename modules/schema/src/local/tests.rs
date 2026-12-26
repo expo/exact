@@ -602,6 +602,7 @@ fn seeded_a_view_command_answers_once_and_not_on_apple_hosts() {
         ("command undo() -> UndoResult replay-safe", "runs once"),
         ("command undo() -> UndoResult", "runs once"),
         ("command undo() -> unit once", "omit `-> unit`"),
+        ("command undo() -> unit  once", "omit `-> unit`"),
         ("command undo() -> Missing once", "Missing"),
     ] {
         declare(wrong);
@@ -613,6 +614,28 @@ fn seeded_a_view_command_answers_once_and_not_on_apple_hosts() {
     replayed.views[0].commands[0].replay = ViewReplayPolicy::ReplaySafe;
     let errors = replayed.validate().unwrap_err();
     assert_eq!(errors[0].code, "module.schema.view-command-answer");
+}
+
+#[test]
+fn seeded_the_answer_of_a_view_command_reserves_names_as_a_result_does() {
+    let refusal = |name: &str, answer: &str| {
+        meter_schema(&format!(
+            "type {name} = {{ text: string }}\nmodule:\n  view ink-canvas:\n    command undo() -> {answer} once\n"
+        ))
+        .validate()
+        .err()
+        .map(|errors| errors[0].path.clone())
+    };
+    for (name, answer) in [
+        ("Option", "Option?"),
+        ("Vec", "Vec[]"),
+        ("Default", "Default"),
+    ] {
+        assert_eq!(refusal(name, answer), Some(format!("shapes.{name}")));
+    }
+    // The generated code does not name these types here.
+    assert_eq!(refusal("Option", "Option"), None);
+    assert_eq!(refusal("Vec", "Vec"), None);
 }
 
 fn meter_schema(source: &str) -> ModuleSchema {

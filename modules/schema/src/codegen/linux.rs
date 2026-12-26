@@ -53,12 +53,6 @@ fn commands(view: &ViewDecl) -> Result<Commands, String> {
         if cmd.answers() {
             service::check(HOST, name, &cmd.result)?;
             let method = snake_ident(name);
-            if matches!(&*method, "new" | "widget" | "update" | "command") {
-                return Err(format!(
-                    "Rename the command {name} of {}. A Linux view has a method of that name",
-                    view.name
-                ));
-            }
             let args = rust_args(name);
             let answer = answer_type(&cmd.result);
             writeln!(out.types, "pub struct {args} {{ {fields} }}").unwrap();

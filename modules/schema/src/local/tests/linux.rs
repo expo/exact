@@ -82,8 +82,7 @@ fn seeded_linux_view_command_answers_with_fields_that_linux_carries() {
         app.file("modules/item-entry/module.contract", &format!(
             "type Detail = {{ note: {field} }}\ntype Entry = {{ value: string, detail: Detail }}\nmodule:\n  view item-entry:\n    prop prompt: string\n    command {command}() -> Entry once\n"
         ));
-        let schema = load(&app.0, "local/item-entry", Target::Linux).unwrap();
-        crate::codegen::generate_linux(&schema)
+        crate::codegen::generate_linux(&load(&app.0, "local/item-entry", Target::Linux)?)
     };
     let binding = generate("take", "string").unwrap();
     assert!(binding.contains("fn take(&mut self, args: TakeArgs) -> Result<super::Entry, String>;"));
@@ -91,7 +90,13 @@ fn seeded_linux_view_command_answers_with_fields_that_linux_carries() {
     let refusal = generate("take", "bytes").unwrap_err();
     assert!(refusal.contains("Detail.note for take"), "{refusal}");
     let refusal = generate("update", "string").unwrap_err();
-    assert!(refusal.contains("Rename the command update"), "{refusal}");
+    assert!(
+        refusal.contains("a Linux view has a method named `update`"),
+        "{refusal}"
+    );
+    // Another host has no such method.
+    app.file("modules/item-entry/web/index.js", "");
+    load(&app.0, "local/item-entry", Target::Web).unwrap();
 }
 
 #[test]

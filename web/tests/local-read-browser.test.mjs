@@ -863,18 +863,22 @@ const ink = {
   'app.contract': `use UndoResult, ink-canvas from "local/ink"
 component App:
   state shown = true
+  state strokes = 2
   mutation undone as shape UndoResult
   action undo:
     send undone = ink-canvas.undo(target="a")
   action toggle:
     shown = !shown
+  action redraw:
+    strokes = 7
   view:
     column:
       if shown:
-        ink-canvas id="a" strokes=2 height=60
+        ink-canvas id="a" strokes=strokes height=60
       ink-canvas id="b" strokes=5 height=60
       button "Undo" press=undo
       button "Toggle" press=toggle
+      button "Redraw" press=redraw
       match failure(undone):
         some(lost):
           text lost.code testId="failure"
@@ -897,6 +901,7 @@ module:
 `,
   'modules/ink/web/index.mjs': `export const roster = {"ink-canvas": {view: class {
   constructor({props}) { this.strokes = props.strokes; }
+  setProps(props) { window.redrawn = props.strokes; }
   command(name) {
     (window.undos ??= []).push(this.strokes);
     const changed = this.strokes > 0;
@@ -929,7 +934,13 @@ for (const dev of [false, true]) test('a view command answers the mutation that 
     await page.goto(server.url.href);
     await press('Undo');
     await shows('answer', 'true 1');
+    // New props reach the view while it works on its answer. The answer still arrives.
+    await page.evaluate(() => { window.hold = true; });
     await press('Undo');
+    await page.waitForFunction(() => window.finish);
+    await press('Redraw');
+    await page.waitForFunction(() => window.redrawn === 7);
+    await page.evaluate(() => { window.finish(); window.finish = null; window.hold = false; });
     await shows('answer', 'true 0');
     // An empty canvas answers. It does not fail.
     await press('Undo');

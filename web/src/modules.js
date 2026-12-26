@@ -307,15 +307,13 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       const {target: _, ...args} = options;
       const schema = s.mod.__exact.commands?.[s.viewName]?.[command.command];
       if (!schema) throw Error("unknown view command");
-      /*answers{*/
-      if (Array.isArray(schema)) {
+      /*answers{*/if (Array.isArray(schema)) {
         const answer = await s.instance.command(command.command, mapFields(s.mod.__exact, schema[0], args, false));
         // The view can go away while its command waits. Another one may stand in its place.
         if (s.destroyed || mountedViews.get(node) !== s) throw Error("view command target retired", {cause: "targetGone"});
         return convert(s.mod.__exact, schema[1], answer, true);
       }
-      /*}else{*//*}answers*/
-      return s.instance.command(command.command, mapFields(s.mod.__exact, schema, args, false));
+      /*}else{*//*}answers*/return s.instance.command(command.command, mapFields(s.mod.__exact, schema, args, false));
     }
     /*}else{*//*}local*/const {impl, mod} = entry, api = mod.__exact/*streams{*/ ?? standardStreams[extension]/*}else{*//*}streams*/;
     const fn = impl?.[op];

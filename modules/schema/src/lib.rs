@@ -1201,6 +1201,8 @@ impl ModuleSchema {
         errors: &mut Vec<SchemaError>,
     ) {
         let mut vseen = BTreeSet::new();
+        let mut targets = self.providers.iter().flat_map(|p| &p.targets);
+        let linux = targets.any(|t| t.target == Target::Linux && t.supported);
         for v in &self.views {
             let tag = v.name.contains('-') && is_slug(&v.name);
             if !(is_ident(&v.name) || tag) || !vseen.insert(v.name.as_str()) {
@@ -1251,6 +1253,16 @@ impl ModuleSchema {
                         path: result(),
                         message: "a view command that answers its caller cannot run again".into(),
                         fix: "declare it `once`".into(),
+                    });
+                }
+                let method = names::snake_case(&cmd.name);
+                let method = matches!(&*method, "new" | "widget" | "update" | "command");
+                if linux && cmd.answers() && method {
+                    errors.push(SchemaError {
+                        code: "module.schema.view-command",
+                        path: format!("views.{}.commands.{}", v.name, cmd.name),
+                        message: format!("a Linux view has a method named `{}`", cmd.name),
+                        fix: "rename the command".into(),
                     });
                 }
             }

@@ -2771,7 +2771,8 @@ component App:
 
 `failure(undone).code` is `targetGone` when no single visible view has the ID,
 or when that view left before it answered. The command did not reach another
-view. An answer of the wrong type, or an error in the view, gives `refused` on
+view. On the web, a view can take time to answer. New props or a hidden view do
+not end the wait. An answer of the wrong type, or an error in the view, gives `refused` on
 the web and `error` on Android and Linux.
 
 - On the web, return the value from `command(name, args)`, or a promise of it.

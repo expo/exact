@@ -173,7 +173,7 @@ fn view_member(
                 None => (TypeRef::Unit, end),
                 Some(answer) => match answer.trim().rsplit_once(char::is_whitespace) {
                     Some((ty, "once")) if ty.trim() != "unit" => (result(ty.trim())?, "once"),
-                    Some(("unit", _)) => {
+                    Some((ty, _)) if ty.trim() == "unit" => {
                         return Err(format!("omit `-> unit`: command {name}(…) once"));
                     }
                     _ => {
