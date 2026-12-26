@@ -23,7 +23,7 @@ for await(const line of createInterface({input:process.stdin})){
     keep('launches',launch);
     emit(refused?{error:'Error: the browser refused locale "xx"',setting:'Locale'}:{configured:true});
   }
-  else if(record==='close'){server.stop(true);emit({at,result:{Ok:'closed'}});break;}
+  else if(record==='close'){server.stop(true);emit({at,result:{Ok:'closed'}});process.stdin.destroy();break;}
   else if(record.press)process.exit(1);
   else if(record.next_request)emit({request:requests.shift()??null});
   else if(record.answer_request){keep('replies',record.answer_request);emit({answered:true});}

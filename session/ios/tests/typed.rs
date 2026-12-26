@@ -431,14 +431,14 @@ fn typed_replay_keeps_a_compiler_selected_design() {
 fn typed_replay_keeps_each_edited_file() {
     let (app, _) = fixture(112, properties().nth(1).unwrap(), 0);
     let dir = app.0.join("app");
-    let row = |gap| {
-        format!("component Row\n  view\n    column testId=\"sample\" row-gap={gap}\n      text \"Row\" testId=\"ink\" color=\"ink\"\n")
+    let row = |opacity| {
+        format!("component Row\n  view\n    column testId=\"sample\" opacity={opacity}\n      text \"Row\" testId=\"ink\" color=\"ink\"\n")
     };
-    let entry = "use Row from \"./row.contract\" by platform\ncomponent App\n  view\n    column testId=\"root\" row-gap=1\n      Row()\n";
+    let entry = "use Row from \"./row.contract\" by platform\ncomponent App\n  view\n    column testId=\"root\" opacity=0.5\n      Row()\n";
     for (file, text) in [
         ("app.contract", entry),
-        ("row.contract", &row(2)),
-        ("row.ios.contract", &row(3)),
+        ("row.contract", &row("1")),
+        ("row.ios.contract", &row("0.75")),
         (
             "app.forma",
             "forma row\n\ntheme\n  ink = #1d4ed8  scheme=fixed\n",
@@ -450,21 +450,21 @@ fn typed_replay_keeps_each_edited_file() {
     let opened = session.answer(Record::Open("/".into()));
     assert!(matches!(opened.result, Ok(Answered::Opened(Ok(_)))));
     let shown = || {
-        let gap = |id| session.style_at(id, "row_gap").1;
+        let opacity = |id| session.style_at(id, "opacity").1;
         [
-            gap("root"),
-            gap("sample"),
+            opacity("root"),
+            opacity("sample"),
             session.style_at("ink", "text_color").1,
         ]
     };
-    assert_eq!(shown(), ["1px", "3px", "#1d4ed8ff"]);
+    assert_eq!(shown(), ["0.5", "0.75", "#1d4ed8ff"]);
     let mut points = vec![];
     for record in [
-        set_style("row-gap", "16"),
+        set_style("opacity", "0.125"),
         Record::SetStyle {
             test_id: "root".into(),
-            property: "row-gap".into(),
-            value: "5".into(),
+            property: "opacity".into(),
+            value: "0.25".into(),
         },
         Record::SetToken {
             name: "ink".into(),
@@ -476,20 +476,20 @@ fn typed_replay_keeps_each_edited_file() {
         assert!(matches!(edited, Ok(Said::Edited { .. })), "{edited:?}");
         points.push(session.client.checkpoint());
     }
-    let all = ["5px", "16px", "#15803dff"];
+    let all = ["0.25", "0.125", "#15803dff"];
     assert_eq!(shown(), all);
     let read = |file: &str| fs::read_to_string(dir.join(file)).unwrap();
-    assert_eq!(read("row.contract"), row(2));
-    assert_eq!(read("row.ios.contract"), row(16));
+    assert_eq!(read("row.contract"), row("1"));
+    assert_eq!(read("row.ios.contract"), row("0.125"));
     assert_eq!(
         read("app.contract"),
-        entry.replace("row-gap=1", "row-gap=5")
+        entry.replace("opacity=0.5", "opacity=0.25")
     );
 
     assert_eq!(session.reopen(&points[2]).unwrap(), "/");
     assert_eq!(shown(), all);
     assert_eq!(session.reopen(&points[0]).unwrap(), "/");
-    assert_eq!(shown(), ["1px", "16px", "#1d4ed8ff"]);
+    assert_eq!(shown(), ["0.5", "0.125", "#1d4ed8ff"]);
 }
 
 #[test]
