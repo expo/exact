@@ -1305,10 +1305,10 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
 `exact module new barcode` writes modules/barcode and adds it to app.json.
 `exact module install NAME` adds Apple camera, contacts, reminders, scanner or
-speech, Apple/Android storage, web camera, maps or reading-text, Windows
-global-shortcuts or screen-capture, Mac/Windows desktop-window, Android/web
-microphone, audio or midi there and on standalone iOS, or speech-synthesis also
-on macOS.
+speech, Apple/Android storage, Android documents, web camera, maps or
+reading-text, Windows global-shortcuts or screen-capture, Mac/Windows
+desktop-window, Android/web microphone, audio or midi there and on standalone
+iOS, or speech-synthesis also on macOS.
 `exact module inspect ios` lists members and grants.
 
 Hosts: none; it takes no host.
