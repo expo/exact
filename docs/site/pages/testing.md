@@ -494,6 +494,24 @@ If several requests match, `has header` checks the last one the app sent, regard
 
 The [Notes tests](../../@main/apps/notes/app.test.contract) also check the body of each save request with `expect request` and retry after a failed read.
 
+### Tell requests to one URL apart
+
+An `answer fetch` rule matches the URL and the method. It does not read the body, so two requests that differ only in their body get the same answer. Check each body with `expect request`, and put the next answer before the step that sends the next request:
+
+```contract-test
+test "Each week asks for its own hauls":
+  clock data
+  expect request POST "https://api.example.com/hauls" {"week":1}
+  expect text "hauls" == "3 hauls"
+  answer fetch "https://api.example.com/hauls" method POST with 200 {"count":5}
+  tap "next-week"
+  clock data
+  expect request POST "https://api.example.com/hauls" {"week":2}
+  expect text "hauls" == "5 hauls"
+```
+
+Two requests that one step sends to the same URL with the same method cannot get different answers. If they only read, put what differs in the URL.
+
 ### Deliver an old reply late
 
 A read that began before a save can answer after it. To check that the old answer does not replace the saved one, hold the read's reply with `defer fetch` and release it after the save. `before data` keeps the replies from launch waiting until the first `clock data`, so the deferral can still catch the first read.
