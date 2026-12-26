@@ -15,8 +15,9 @@ language.
 
 The probe also checks a revealed item painted outside its row and status icon
 choices during height changes, translation, clipping and predictive Back.
-It checks both bars before attachment, navigation alone after attachment and
-the status icons in an open dialog. It turns a mouse
+It checks both bars before attachment, navigation alone after attachment and an
+update of the window's attributes, the status icons in an open dialog and the
+contrast setting of a new dialog. It turns a mouse
 wheel over a nested list, a snapping rail, a native view and a multiline editor.
 It checks offset reports during row reveals and verifies that an aligned row
 cancels a pending snap. Back must block wheel input on the canvas of a page,
