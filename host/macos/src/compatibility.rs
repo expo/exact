@@ -19,7 +19,6 @@ pub(super) fn requirements(
     let plan = &app.plan;
     let mut required = app.select_modules(config, false).capabilities();
     let delivery = dir.join("delivery.json").is_file();
-    let sources = dir.join("app.ts").is_file() || exact_core_plan::has_app_sources(plan);
     for (selected, binding) in [
         (app.packages.selected(), "packages"),
         (!app.resources.is_empty(), "resources"),
@@ -28,7 +27,10 @@ pub(super) fn requirements(
         (config.workspace.is_some(), "workspace_bindings"),
         (!config.url_schemes.is_empty(), "url_schemes"),
         (delivery, "delivery"),
-        (sources, "app_sources"),
+        (
+            contract::Manifest::read(dir).is_ok_and(|m| !m.data_actor().is_empty()),
+            "data_actor",
+        ),
         (crate::reader::selected(plan), "reader"),
     ] {
         required.extend(selected.then_some(binding));

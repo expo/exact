@@ -58,8 +58,8 @@ fn the_shared_host_restores_persisted_state() {
 
 #[test]
 fn seeded_a_dedicated_host_survives_an_edit_that_uses_another_feature() {
-    // The shared host has neither a runtime for app.ts nor the text that wraps anywhere.
-    edits_keep_the_host("ibex-carrier", |app| app.archive_plan.ibex_carrier = true);
+    // The shared host does not keep the screen awake and has no text that wraps anywhere.
+    edits_keep_the_host("exact_wakelock", |app| app.archive_plan.wakelock = true);
     edits_keep_the_host("tier2-text", |app| {
         (app.tier2, app.archive_plan.tier2) = (true, true)
     });
@@ -73,6 +73,52 @@ fn the_first_compile_of_a_dedicated_host_names_what_the_shared_host_lacks() {
     assert!(why.ends_with(": launch, tier2"), "{why}");
     std::fs::create_dir(core.path().join("rust-core-dynamic")).unwrap();
     assert!(super::compatibility::first_compile(&report, core.path()).is_none());
+}
+
+/// What an author is likely to add in an afternoon (LLP 1172.008.002 D1).
+#[test]
+fn the_shared_host_opens_an_app_with_app_ts_copied_text_and_sounds() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+    std::fs::create_dir(dir.join("assets")).unwrap();
+    std::fs::copy(
+        super::root().join("semantics/corpus/actions/assets/tick.wav"),
+        dir.join("assets/chime.wav"),
+    )
+    .unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.trial","name":"Trial"},"grants":["clipboard.write"]}"#,
+    );
+    write("app.ts", "export const shout = (word: string) => word;");
+    write(
+        "app.contract",
+        "sound \"assets/chime.wav\"
+component App:
+  resource loud = shout(\"a\") as shape string else empty()
+  action go:
+    copyText(\"a\")
+    playSound(\"assets/chime.wav\")
+  view:
+    button `${loud}` press=go
+",
+    );
+    let app = super::compile_presented_app(dir, None, false).unwrap();
+    let config = MacosAppConfig::defaults_for("trial");
+    let (compatible, report) = super::compatibility::requirements(&app, &config, dir, false);
+    let needs: Vec<_> = report["required"].as_array().unwrap().iter().collect();
+    for need in ["core.ibex_carrier", "core.clipboard_writer", "core.sounds"] {
+        assert!(needs.iter().any(|name| *name == need), "{need}");
+    }
+    assert!(compatible, "{}", report["missing"]);
+    // Its worker and player find out from the bundle whether the app has code and sounds.
+    let (_, swift) = emit_links(&dynamic_dev_selection(&config.minimum_os));
+    assert!(swift.contains("macDeliveryIbc == nil { return true }"));
+    assert!(swift.contains("macDeliveryIbc == nil { return macEditsSettled(host) }"));
+    assert!(swift.contains("forResource: \"sounds\""));
+    let (_, release) = emit_links(&select_for_plan(&app.plan, &config, true));
+    assert!(!release.contains("macDeliveryIbc == nil") && !release.contains("\"sounds\""));
 }
 
 /// `exact build macos` then links the archive that `exact dev macos` has compiled.
@@ -245,9 +291,13 @@ fn the_shared_host_typechecks() {
     let sdk = super::sdk_tool("xcrun", &sdk).unwrap();
     let triple = super::swift_target_triple(crate::DEFAULT_MIN_OS);
     let mut args = super::swift_driver(&triple, &sdk);
+    super::clipboard::attach(work, &sdk, &triple, work, &mut args, None).unwrap();
+    args.extend(super::path_args([
+        super::root().join("apple/clipboard/ClipboardCommands.swift")
+    ]));
     args.extend(super::swift_imports(work));
     args.extend(super::strings(&["-typecheck", "-suppress-warnings"]));
     args.extend(super::swift_defines(&host));
-    args.extend(super::path_args(super::host_sources(&host, work, false)));
+    args.extend(super::path_args(super::host_sources(&host, work, true)));
     super::run_swift(&args, work).unwrap();
 }
