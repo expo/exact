@@ -849,6 +849,8 @@ fn check_report(
                             .map(|_| exact_core_link::ANDROID_FILTER_REPAIR.into())
                     }
                     (_, "android", "prop.navigationDetent") => Some(ANDROID_DETENT.into()),
+                    // The repair for every other host follows.
+                    (_, "android", "value.style.fit") => None,
                     _ => exact_macos::format_refusal_guidance(k).1,
                 },
                 &mut findings,
