@@ -19,8 +19,9 @@ pub fn inline_digest(bytes: &[u8]) -> String {
 }
 
 /// The bodies of a finished document's scripts that the browser runs or reads as its import
-/// map, in order, and `None` for a script that it loads from a file. Comments and the text of raw-text elements are passed whole and attribute
-/// values are read quoted, so no markup inside them is taken for a tag.
+/// map, in order, and `None` for a script that it loads from a file. Comments and the text of
+/// raw-text elements are passed whole and attribute values are read quoted, so no markup inside
+/// them is taken for a tag.
 pub(super) fn page_scripts(html: &str) -> Result<Vec<Option<&str>>, String> {
     const RAW: [&str; 8] = [
         "script", "style", "textarea", "title", "noscript", "iframe", "xmp", "noembed",
@@ -54,10 +55,7 @@ pub(super) fn page_scripts(html: &str) -> Result<Vec<Option<&str>>, String> {
                 .find(|c: char| c == '=' || c.is_ascii_whitespace())
                 .unwrap_or(attrs.len());
             let (key, rest) = attrs.split_at(end);
-            if key == "src" {
-                linked = true;
-                break;
-            }
+            linked |= key == "src";
             attrs = rest.trim_start();
             if let Some(value) = attrs.strip_prefix('=') {
                 let quote = value.chars().next().ok_or("Missing attribute value")?;

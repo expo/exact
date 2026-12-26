@@ -155,6 +155,10 @@ fn a_reader_policy_covers_a_document_with_a_script_file_and_no_scriptless_one() 
                 "<script type=\"application/ld+json\">{}</script><p>a</p>",
             ),
             (
+                "data-file.html",
+                "<script src=\"/x.js\" type=\"application/json\"></script><p>a</p>",
+            ),
+            (
                 "text.html",
                 "<style>/* <script src=\"/x.js\"> */</style><p>a</p>",
             ),
