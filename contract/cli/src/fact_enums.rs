@@ -7,7 +7,8 @@ use exact_plan_analysis::{midi, page, transport, viewport};
 fn answers(source: &str, field: &str) -> &'static [&'static str] {
     match (source, field) {
         (viewport::SOURCE, "pointer") => &["fine", "coarse", "none"],
-        (viewport::SOURCE, "hover") => &["hover", "none"],
+        (viewport::SOURCE, "hover" | "anyHover") => &["hover", "none"],
+        (viewport::SOURCE, "anyPointer") => &["coarse", "fine"],
         (viewport::SOURCE, "colorGamut") => &["srgb", "p3", "rec2020"],
         (viewport::SOURCE, "update") => &["fast", "slow", "none"],
         (viewport::SOURCE, "prefersContrast") => &["no-preference", "more", "less", "custom"],
@@ -41,7 +42,12 @@ pub(super) fn check(
     ty: TypesId,
     id: &'static str,
 ) -> Result<(), BakeError> {
-    let ty = plan.type_(ty);
+    let mut ty = plan.type_(ty);
+    let mut open = "string";
+    if let Some(elem) = ty.elem.filter(|_| ty.kind == TypeKind::List) {
+        ty = plan.type_(elem);
+        open = "string[]";
+    }
     // String enums carry their members in the field table. Plain strings have none.
     if ty.kind != TypeKind::String || ty.fields.len == 0 {
         return Ok(());
@@ -55,7 +61,7 @@ pub(super) fn check(
             return Err(BakeError::Lint {
                 site: None,
                 id,
-                message: format!("`{source}().{field}` can return {answer:?}. Include it in the enum or declare the field as `string`."),
+                message: format!("`{source}().{field}` can return {answer:?}. Include it in the enum or declare the field as `{open}`."),
             });
         }
     }

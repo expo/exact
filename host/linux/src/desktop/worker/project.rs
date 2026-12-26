@@ -55,7 +55,7 @@ pub(super) struct Pictures<'a> {
     pub whole: bool,
     #[cfg(feature = "commands")]
     pub panes: &'a [String],
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     pub documents: Option<&'a reader::Documents>,
     #[cfg(feature = "showcase")]
     pub registry: Option<&'a dyn regions::Registry>,
@@ -81,7 +81,7 @@ pub(super) fn project<const MOTION: bool>(
         whole,
         #[cfg(feature = "commands")]
         panes,
-        #[cfg(feature = "reader-trial")]
+        #[cfg(feature = "reader")]
         documents,
         #[cfg(feature = "showcase")]
         registry,
@@ -422,7 +422,7 @@ pub(super) fn project<const MOTION: bool>(
                 group = true;
                 String::new()
             }
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             Kind::WebView => String::new(),
             Kind::Progress => String::new(),
             Kind::Field => paint::field_value(scene, companion, host.view.typed, node).to_owned(),
@@ -570,7 +570,7 @@ pub(super) fn project<const MOTION: bool>(
             choices: exact_core_engine::forms::Choices::read(scene, node).map(std::sync::Arc::new),
             #[cfg(feature = "transfers")]
             transfer,
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             document: documents
                 .filter(|_| kind == Kind::WebView)
                 .and_then(|d| d.packet(host, active, node, rect.w)),

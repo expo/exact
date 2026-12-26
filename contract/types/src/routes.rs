@@ -6,9 +6,7 @@ use contract_syntax::RouteParamKindAst;
 #[path = "routes_reserved.rs"]
 mod reserved;
 use reserved::Pattern;
-pub use reserved::{
-    check_mounts, check_reserved_paths, conflict, overlapping_captures, reservations, Reservation,
-};
+pub use reserved::{check_reserved_paths, conflict, reservations, shared_urls, Reservation};
 #[path = "routes_guards.rs"]
 mod guards;
 #[path = "routes_results.rs"]
@@ -126,7 +124,7 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
         };
         let row = routes.rows.get(e.route);
         let pair = (id == "route-shadowed")
-            .then(|| conflict(file, table, Some(&table.routes[e.route].name), false))
+            .then(|| conflict(file, table, &table.routes[e.route].name))
             .flatten();
         let message = pair.unwrap_or_else(|| match row.and_then(|r| r.mount) {
             Some(at) => format!("{}. Check the fragment mounted at {at}", e.message),
@@ -1181,13 +1179,15 @@ fn path_parts<'a>(
         .iter()
         .find(|r| r.name == name)
         .expect("Table::path checked the name");
+    // A route can hold raw text, such as a space. The link is an address.
+    let pattern = exact_route::canonical(&route.pattern);
     // Keep a static path as one literal so the runner never joins its segments.
     if args.len() == 1 {
-        return Ok(vec![PathPart::Text(route.pattern.clone())]);
+        return Ok(vec![PathPart::Text(pattern)]);
     }
     let mut values = positional.into_iter();
     let mut parts = Vec::new();
-    for (i, segment) in route.pattern.split('/').enumerate() {
+    for (i, segment) in pattern.split('/').enumerate() {
         if i > 0 {
             parts.push(PathPart::Text("/".into()));
         }

@@ -584,7 +584,7 @@ internal fun shouldFirePressOnUp(
     if (EXACT_VIDEO_CONTROLS_ENABLED && videoTap != null) {
         return live.kind == KIND_VIDEO && scene.videoControls?.invoke(live.id) === videoTap
     }
-    return live.isPressable
+    return live.isPressable || INLINE_ATOMS && live.hearsAtoms
 }
 
 internal fun VelocityTracker?.scrollVelocity(owner: Int, index: Int, across: Boolean, maxFlingVel: Int): Float =

@@ -299,60 +299,6 @@ final class NavigationChecks {
     }
     if covered { check(h.contentRect == h.bounds, "cover includes safe area") }
   }
-  private func checkCard(
-    _ host: SessionView, _ list: UIScrollView, _ heading: UILabel, _ page: UIView
-  ) {
-    guard let snapshot = host.snapshot,
-      let label = host.views.values.compactMap({ $0 as? UILabel }).first(where: {
-        $0.text == "Trail" && $0.isDescendant(of: list)
-      }),
-      let text = snapshot.node(label.tag), let row = snapshot.node(snapshot.parent(label.tag))
-    else {
-      check(false, "missing pushed card")
-      return
-    }
-    // Use the same controller and allocation so both lists inherit the same margins.
-    let layout = UICollectionViewCompositionalLayout.list(using: .init(appearance: .insetGrouped))
-    let native = UICollectionView(
-      frame: list.convert(list.bounds, to: page), collectionViewLayout: layout)
-    native.alpha = 0
-    page.addSubview(native)
-    defer { native.removeFromSuperview() }
-    let cell = UICollectionView.CellRegistration<UICollectionViewListCell, String> {
-      cell, _, title in
-      var content = cell.defaultContentConfiguration()
-      content.text = title
-      cell.contentConfiguration = content
-    }
-    let source = UICollectionViewDiffableDataSource<Int, String>(collectionView: native) {
-      view, path, title in
-      view.dequeueConfiguredReusableCell(using: cell, for: path, item: title)
-    }
-    var data = NSDiffableDataSourceSnapshot<Int, String>()
-    data.appendSections([0])
-    data.appendItems(["Trail"])
-    source.applySnapshotUsingReloadData(data)
-    defer { withExtendedLifetime(source) {} }
-    native.layoutIfNeeded()
-    guard let item = native.cellForItem(at: IndexPath(item: 0, section: 0)) else {
-      check(false, "missing native card")
-      return
-    }
-    let margins = item.contentView.layoutMargins
-    let edge = item.convert(item.bounds, to: page).minX + margins.left
-    let title = label.convert(label.bounds, to: page).minX
-    let header = heading.convert(heading.bounds, to: page).minX
-    geometry.append([
-      "listStart": native.frame.minX,
-      "card": row.frame.width, "nativeCard": item.bounds.width,
-      "inset": text.frame.minX, "nativeInset": margins.left, "title": title, "header": header,
-      "nativeTitle": edge,
-    ])
-    check(abs(row.frame.width - item.bounds.width) <= 0.5, "card width")
-    check(abs(text.frame.minX - margins.left) <= 0.5, "inner cell margin")
-    check(abs(title - edge) <= 0.5, "row label edge")
-    check(abs(header - edge) <= 0.5, "section label edge")
-  }
   func next() {
     guard let h = host, !finished else { return }
     if let failure = h.failure {
@@ -399,8 +345,7 @@ final class NavigationChecks {
         "bar": bar.convert(bar.bounds, to: window).maxY,
       ])
       guard argument("--pushed-list") != nil else { return finish() }
-      checkCard(h, list, heading, page)
-      PanelPush(self).start()
+      checkCard(h, list, heading, page) { PanelPush(self).start() }
       return
     }
     if argument("--automatic-route-insets") != nil {

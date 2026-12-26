@@ -20,6 +20,7 @@
 mod account;
 mod actions;
 mod activities;
+mod text_ranges;
 pub use activities::option_type as activity_option_type;
 mod bounds;
 mod calls;
@@ -82,12 +83,13 @@ use surface_arguments::SurfaceArguments;
 mod tagged_enums;
 mod tasks;
 pub use bounds::{free_type_name, MAX_TYPE_DEPTH};
+pub use exact_plan::TEXT_RANGE;
 pub use holes::HoleInfo;
 pub use payload::{
     handler_accepts, handler_arity, handler_arity_message, handler_parameters, handler_payload,
     handler_signature, is_handler, HANDLERS,
 };
-pub use selection::event_record;
+pub use selection::{event_hands, event_record};
 pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).
 pub mod strings;
@@ -267,11 +269,11 @@ pub struct Shapes {
     pub(crate) expanded_comparison: Option<Arc<AtomicBool>>,
     /// Expression spans where a number-carried `Id<T, number>` widens to string.
     pub(crate) id_prints: Arc<std::sync::Mutex<std::collections::BTreeSet<Span>>>,
-    /// Set by a read of `PointerEvent.characterRange` (`selection::drop_unread_character`).
-    pub(crate) reads_character: Arc<AtomicBool>,
-    /// Set by a read of the built-in `ExactTime.firstDayOfWeek`; `None` when the app
+    /// Set by a read of each of `selection::POINTER_FIELDS` (`selection::drop_unread_pointer`).
+    pub(crate) reads_pointer: Arc<[AtomicBool; selection::POINTER_FIELDS.len()]>,
+    /// Set by reads of the built-in `ExactTime`'s optional fields; `None` when the app
     /// declares the record itself.
-    pub(crate) reads_first_day: Option<Arc<AtomicBool>>,
+    pub(crate) reads_clock: Option<Arc<selection::ClockReads>>,
     track_list_maxima: bool,
     shadows_array: bool,
     collections: Option<Box<collections::Collections>>,
@@ -309,14 +311,10 @@ impl Shapes {
 
     /// A field's position and borrowed type in a shape.
     pub fn field(&self, shape: &str, name: &str) -> Option<(usize, &Ty)> {
-        if selection::is_character(shape, name) {
-            self.reads_character.store(true, Ordering::Relaxed);
+        if let Some(field) = selection::pointer_field(shape, name) {
+            self.reads_pointer[field].store(true, Ordering::Relaxed);
         }
-        if let Some(read) =
-            (self.reads_first_day.as_ref()).filter(|_| selection::is_first_day(shape, name))
-        {
-            read.store(true, Ordering::Relaxed);
-        }
+        selection::read_clock(self, shape, name);
         records::field(self, shape, name)
     }
 }
@@ -701,6 +699,15 @@ pub(crate) fn source_argument(
             _ => false,
         }
     }
+    if let Expr::NamedArg(_, _, span) = arg {
+        if !shapes.declared_sources.contains_key(source) {
+            return err(
+                "type-named-argument",
+                format!("`{source}` is not a name of this file, and only a module's operation takes named arguments here. If a module of the app declares `{source}`, add it to the names of that module's `use` line, as in `use {source} from \"local/name\"`. A function of the app's own code takes its arguments in order, without names"),
+                *span,
+            );
+        }
+    }
     let t = infer(arg, scope, shapes)?;
     if let Some(declared) = declared::argument(arg, index, source, &t, scope, shapes) {
         return Ok(declared);
@@ -790,6 +797,7 @@ pub fn check_declarations(
     selection::declare(file, &mut shapes);
     geometry::declare(file, &mut shapes);
     decorations::declare(&mut shapes);
+    text_ranges::declare(file, &mut shapes);
     failure::declare(&mut shapes);
     for s in &file.shapes {
         if shapes.map.contains_key(&s.name) {
@@ -1098,8 +1106,8 @@ fn check_with_sites(
     contract_syntax::hygiene(&mut expanded, file);
     let holes = sink.holes;
     if sink.errors.is_empty() {
-        selection::drop_unread_character(&mut types.shapes);
-        selection::drop_unread_first_day(&mut types.shapes);
+        selection::drop_unread_pointer(&mut types.shapes);
+        selection::drop_unread_clock(&mut types.shapes);
         (
             Ok(Checked {
                 file,

@@ -106,7 +106,7 @@ import UIKit
   }
 }
 
-final class RadioSegments: UISegmentedControl {
+final class RadioSegments: RepeatTapSegments {
   private let group: UInt32
   private let buttons: [SceneButton]
   private let ids: [Int]

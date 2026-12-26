@@ -60,7 +60,7 @@ type Properties = HashMap<String, Variant>;
 /// A status item as the worker staged it.
 #[derive(Clone, PartialEq)]
 pub(super) struct Item {
-    status: Status,
+    pub status: Status,
     /// A name in the icon theme, which the panel draws in its own colour.
     name: Option<&'static str>,
     pixels: Vec<Pixels>,
@@ -444,16 +444,32 @@ impl Drop for Placed {
     }
 }
 
-/// Show or hide the app's window. Only the window that the launch opened has a tray.
-pub(super) fn ask(tray: Option<&Tray>, show: bool) {
-    if show {
-        if let Some(tray) = tray {
-            tray.shared.show();
+/// What the app asked for with `focus()`, `hideWindow()` or `close()`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Ask {
+    Show,
+    Hide,
+    Close,
+}
+
+/// Do as the app asked. Only the window that the launch opened has a tray.
+pub(super) fn ask(window: &Window, tray: Option<&Tray>, ask: Ask) {
+    match (ask, tray) {
+        (Ask::Show, Some(tray)) => tray.shared.show(),
+        (Ask::Show, None) => {}
+        (Ask::Hide, tray) => {
+            if !tray.is_some_and(|tray| tray.shared.put_away()) {
+                eprintln!(
+                    "hideWindow() did nothing, because no icon in a panel can bring this window back."
+                );
+            }
         }
-    } else if !tray.is_some_and(|tray| tray.shared.put_away()) {
-        eprintln!(
-            "hideWindow() did nothing, because no icon in a panel can bring this window back."
-        );
+        (Ask::Close, tray) => {
+            if let Some(tray) = tray {
+                tray.shared.kept.set(false);
+            }
+            window.close();
+        }
     }
 }
 
@@ -466,12 +482,24 @@ pub(super) struct Tray {
 impl Tray {
     pub fn new(
         window: &Window,
+        ground: &Ground,
         input: Sender<Action>,
         spec: Spec,
         kept: Rc<Cell<bool>>,
-        quit: impl Fn() + 'static,
-        skip_paint: impl Fn(Option<u64>) + 'static,
+        quit: Box<dyn Fn()>,
     ) -> Self {
+        let (ground, tx) = (ground.downgrade(), input.clone());
+        let skip_paint = move |receipt: Option<u64>| {
+            let Some(ground) = ground.upgrade() else {
+                return;
+            };
+            let pending = &ground.imp().pending;
+            if receipt.is_none_or(|id| pending.get() == Some(id)) {
+                if let Some(id) = pending.take() {
+                    let _ = tx.send(Action::Presented(id));
+                }
+            }
+        };
         let shared = Rc::new(Shared {
             window: window.clone(),
             input,
@@ -480,7 +508,7 @@ impl Tray {
             restores: Cell::default(),
             hidden: Cell::default(),
             token: RefCell::default(),
-            quit: Box::new(quit),
+            quit,
             skip_paint: Box::new(skip_paint),
         });
         let shown = Rc::downgrade(&shared);
@@ -652,6 +680,6 @@ fn refresh(shared: &Shared, items: &RefCell<Vec<Placed>>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "commands"))]
 #[path = "tray_tests.rs"]
 mod tests;

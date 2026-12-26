@@ -1,6 +1,9 @@
 #![cfg(target_os = "macos")]
 
-use exact_apple_tool::{build::emit_row_raster_list_links, root, Result};
+use exact_apple_tool::{
+    build::{emit_row_raster_list_links, link_moments},
+    root, Result,
+};
 use std::{fs, path::Path, process::Command};
 
 fn compile_list_swift_object(dir: &Path, row_raster: bool) -> Result<String> {
@@ -34,6 +37,7 @@ fn compile_list_swift_object(dir: &Path, row_raster: bool) -> Result<String> {
             root().join("apple/row-raster/RowRasterHost.swift"),
         ]);
     }
+    link_moments(dir, &mut sources).map_err(|e| e.to_string())?;
 
     let out = Command::new("xcrun")
         .args([

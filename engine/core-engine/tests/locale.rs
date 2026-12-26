@@ -335,6 +335,46 @@ fn the_week_starts_on_the_day_of_the_region_or_of_the_person() {
 }
 
 #[test]
+fn direction_is_that_of_the_layout_and_turns_with_the_table() {
+    let source = r#"component App:
+  resource clock = exactTime()
+  action english:
+    setLocale("en")
+  view:
+    column:
+      text clock.direction
+      text t("title")
+      button "English" press=english
+"#;
+    let tables = [
+        ("en", r#"{"title":"Title"}"#),
+        ("ar", r#"{"title":"عنوان"}"#),
+    ];
+    let p = compiled(&tables, source);
+    let mut session = open(&p, 1, "ar-EG", "");
+    let read = |session: &Session, name: &str, layout: exact_core_plan::Direction| {
+        let Some(Value::Record(clock)) = session.resource_by_name("clock") else {
+            panic!("missing clock");
+        };
+        assert_eq!(clock.last(), Some(&Value::str(name)));
+        assert_eq!(session.locale().unwrap().1, layout);
+    };
+    read(&session, "rtl", exact_core_plan::Direction::Rtl);
+    session.action(ActionsId(0), &[]).unwrap();
+    read(&session, "ltr", exact_core_plan::Direction::Ltr);
+
+    // Without a table the layout runs from left to right in every language.
+    let plain =
+        "component App:\n  resource clock = exactTime()\n  view:\n    text clock.direction\n";
+    let p = contract::compile(plain).unwrap();
+    let session = open(&p, 1, "ar-EG", "");
+    let Some(Value::Record(clock)) = session.resource_by_name("clock") else {
+        panic!("missing clock");
+    };
+    assert_eq!(clock.last(), Some(&Value::str("ltr")));
+}
+
+#[test]
 fn a_format_in_a_named_zone_follows_the_format_locale() {
     let p = compiled(
         &[("en", "{}"), ("de", "{}")],

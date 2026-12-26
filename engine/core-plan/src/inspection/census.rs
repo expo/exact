@@ -124,6 +124,7 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
                         }
                     }
                     ("scrollBy", 2) => record("command.scrollBy.page", count),
+                    ("requestFullscreen", 0) => record("command.requestFullscreen.window", count),
                     ("openURL", 2) if one_way_url => record("command.openURL.reply", count),
                     ("setSelectionRange", 4) if commands && uikit => {
                         record("command.setSelectionRange.direction", count)

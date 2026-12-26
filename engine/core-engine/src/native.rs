@@ -116,13 +116,20 @@ const HOST_POPOVERS: bool = cfg!(any(exact_host_appkit, exact_android_canvas));
 pub(super) const UIKIT_BAR_MENUS: bool =
     !HOST_POPOVERS && cfg!(any(not(exact_core_product), exact_bar_menus));
 
-fn popover_default_closedby(popover: Option<&Value>) -> u32 {
-    let light =
-        |s: &str| s.is_empty() || s.eq_ignore_ascii_case("auto") || s.eq_ignore_ascii_case("hint");
+/// The mode of a popover: `manual` (0), `hint` (1) or `auto` (2).
+fn popover_mode(popover: Option<&Value>) -> u32 {
+    let mode = |s: &str| match s {
+        s if s.is_empty() || s.eq_ignore_ascii_case("auto") => 2,
+        s => u32::from(s.eq_ignore_ascii_case("hint")),
+    };
     match popover {
-        Some(Value::Str(mode)) if mode.with_str(light) => 2,
+        Some(Value::Str(words)) => words.with_str(mode),
         _ => 0,
     }
+}
+
+fn popover_default_closedby(popover: Option<&Value>) -> u32 {
+    2 * u32::from(popover_mode(popover) != 0)
 }
 
 #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
@@ -132,6 +139,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn inherit_modal_panels(&mut self, shown: &Snapshot) {
         self.view.scene.inherit_modal_panels(shown);
         self.view.covered.clear();
+    }
+
+    /// The mode that `popover` has now, as [`popover_mode`] counts it.
+    pub fn popover_mode(&self, node: u32) -> u32 {
+        let props = self.session.as_ref().and_then(|session| {
+            let reader = session.reader();
+            let slot = self.view.numbers.resolve(&reader, node)?;
+            reader.get(slot)?.properties.carried()
+        });
+        props.map_or(0, |props| popover_mode(props.get(PropId::Popover as u16)))
     }
 
     /// On the Android canvas, the scene carries the modal policy. Only a popover opening uses HTML mode defaults.

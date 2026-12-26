@@ -201,6 +201,23 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
 }
 
 #[test]
+fn seeded_the_updates_setting_links_every_expression() {
+    let plan = contract::compile(include_str!("../../../apps/hello/app.contract")).unwrap();
+    for any in [false, true] {
+        let mut config = super::MacosAppConfig::defaults_for("Hello");
+        config.any_expression = any;
+        let (selected, _) = super::preview_recipe_args(&plan, &config, true).unwrap();
+        let mut archive = selected.archive_plan.clone();
+        let links = archive
+            .emit_links(&plan, true, None, &mut Default::default())
+            .unwrap();
+        assert_eq!(links.contains("lower: exact_core_eval::lower"), any);
+        // An update that a build with the setting signs asks for it by name.
+        assert_eq!(selected.capabilities().contains("core.any_expression"), any);
+    }
+}
+
+#[test]
 fn only_an_app_that_sets_font_smoothing_builds_its_reader() {
     let config = super::MacosAppConfig::defaults_for("Smooth");
     for (style, enabled) in [("", false), (" -webkit-font-smoothing=\"auto\"", true)] {

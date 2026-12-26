@@ -74,6 +74,9 @@ pub(super) fn resolve_flex_child_container(
             Err(earlier) => child_prev = again.or(earlier),
         }
     }
+    if cold.only_places(ctx.tree, ch) {
+        return None;
+    }
     // Laid out again, the item reuses what its layout earlier in the run can.
     if let Some(id) = again.filter(|_| cold.answers_generally()) {
         core::hint::cold_path();

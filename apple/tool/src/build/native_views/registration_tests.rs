@@ -99,12 +99,16 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     var activeModules = 0
     manager.forEachModule { _ in activeModules += 1 }
     precondition(activeModules == CommandLine.arguments.count - 2)
+    let window = NSView()
+    AppModuleHost.move(from: owner, to: window)
+    precondition(AppModuleHost.attached(to: owner) == nil)
+    precondition(AppModuleHost.owned(by: window) === manager)
     var visits = 0
     manager.forEachModule { _ in
       visits += 1
-      AppModuleHost.detach(from: owner)
+      AppModuleHost.detach(from: window)
     }
-    precondition(visits == 1 && AppModuleHost.attached(to: owner) == nil)
+    precondition(visits == 1 && AppModuleHost.attached(to: window) == nil)
     print("linked")
   }
 }

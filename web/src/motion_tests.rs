@@ -751,3 +751,47 @@ component App:
         }
     }
 }
+
+#[test]
+fn a_canvas_keeps_its_keyboard_mode_and_check_says_a_phone_ignores_it() {
+    for (mode, warns) in [("text", true), ("none", false)] {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action hear(key: string):
+    last = key
+  view:
+    column:
+      canvas surface=world() width=80 height=48 aria-label="World" tabindex=0 inputmode="{mode}" keydown=hear
+      text last
+"#
+        );
+        let (_dir, request) = fixture(&source);
+        let app = r#"{"app":{"id":"dev.exact.test","name":"Test"},"worlds":{"world":"exact-game-plant-life"}}"#;
+        fs::write(request.app.join("app.json"), app).unwrap();
+        let page = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&page.files["index.html"]).unwrap();
+        assert!(html.contains(&format!("inputmode=\"{mode}\"")), "{html}");
+        let findings = crate::check_source(&request.app.join("app.contract"), &source);
+        let ids = findings.iter().map(|f| &*f.id).collect::<Vec<_>>();
+        assert_eq!(ids == ["web.canvas-keyboard"], warns, "{findings:?}");
+        assert_eq!(ids.is_empty(), !warns, "{findings:?}");
+    }
+    let source = r#"component App:
+  state last = ""
+  action hear(key: string):
+    last = key
+  view:
+    column:
+      view tabindex=0 inputmode="text" keydown=hear
+      text last
+"#;
+    let (_dir, request) = fixture(source);
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.message.contains("inputMode is not supported on a view")),
+        "{findings:?}"
+    );
+}

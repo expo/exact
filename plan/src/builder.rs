@@ -639,8 +639,8 @@ impl PlanBuilder {
     }
 
     /// The action run after each of `mutation`'s answers lands. Set the mode and the failure
-    /// action first: a `parallel` mutation's action receives each reply, as the
-    /// second of two rows. Without a failure action it is the first one too.
+    /// action first: an action that receives each reply is the second of two rows.
+    /// Without a failure action it is the first one too.
     pub fn set_mutation_then(&mut self, mutation: MutationsId, action: ActionsId) {
         self.plan.mutations[mutation.0 as usize].then = Some(action);
         if self.plan.receives_replies(mutation.0 as usize) {
@@ -1029,6 +1029,7 @@ impl PlanBuilder {
     /// Node `id`'s host-known state looks (LLP 1121 D8): each `(state,
     /// bindings)`, its rows after every binding so far, in node order (the
     /// node is the last made) and state order, whatever order they came in.
+    /// [`LooksRow::held`] and [`LooksRow::up`] read the state.
     pub fn set_looks(&mut self, id: NodesId, looks: &[(u8, Vec<BindingsRow>)]) {
         let mut looks: Vec<_> = looks.iter().collect();
         looks.sort_by_key(|(state, _)| *state);

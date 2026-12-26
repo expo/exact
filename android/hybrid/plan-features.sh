@@ -3,7 +3,10 @@
 # seldom touch the same place.
 plan_answers \
     --has-accent-color \
+    --has-access-actions \
     --has-app-sources \
+    --has-atom-faces \
+    --has-atom-press \
     --has-audio \
     --has-backdrop-blur \
     "--has-background-playback=$app_dir/app.json" \
@@ -17,8 +20,10 @@ plan_answers \
     --has-color-scheme \
     --has-colour-roles \
     --has-composition-end \
+    --has-context-menus \
     --has-date-picker \
     --has-dialogs \
+    --has-disclosures \
     --has-field-commands \
     --has-field-sizing \
     --has-font-typography \
@@ -29,6 +34,7 @@ plan_answers \
     --has-head \
     --has-hit-slop \
     --has-hrefs \
+    --has-image-blur \
     --has-image-events \
     --has-image-sizes \
     --has-images \
@@ -82,7 +88,10 @@ plan_answers \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r \
     has_accent_color \
+    has_access_actions \
     has_ibc \
+    has_atoms \
+    has_atom_press \
     has_audio \
     has_backdrop_blur \
     has_background_playback \
@@ -96,8 +105,10 @@ read -r \
     has_color_scheme \
     has_colour_roles \
     has_composition \
+    has_context \
     has_date_picker \
     has_dialogs \
+    has_disclosures \
     has_field_commands \
     has_field_sizing \
     has_font_typography \
@@ -108,6 +119,7 @@ read -r \
     has_head \
     has_hit_slop \
     has_hrefs \
+    has_image_blur \
     has_image_events \
     has_image_sizes \
     has_images \

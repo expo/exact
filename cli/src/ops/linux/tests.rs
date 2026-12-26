@@ -240,6 +240,74 @@ fn seeded_a_package_that_sends_from_typescript_needs_certificates() {
     }
 }
 
+#[test]
+fn seeded_a_package_with_an_iframe_installs_its_library() {
+    let dir = tempfile::tempdir().unwrap();
+    for (view, page) in [
+        (r#"text "Hello""#, false),
+        (r#"iframe "data:text/html,Hello" sandbox="""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
+        std::fs::write(dir.path().join("app.contract"), source).unwrap();
+        let (app, plan, _) = super::compile(dir.path(), false, None).unwrap();
+        let depends = super::debian_dependencies(&app, &plan, false);
+        for package in ["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"] {
+            assert_eq!(depends.contains(package), page, "{depends}");
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn seeded_only_a_package_with_an_iframe_lets_its_app_start_a_sandbox() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+    let made = tempfile::tempdir().unwrap();
+    let made = made.path();
+    let manifest = r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
+    fs::write(made.join("app.json"), manifest).unwrap();
+    for file in ["app", "app.exact"] {
+        fs::write(made.join(file), file).unwrap();
+    }
+    for (name, view, page) in [
+        ("plain", r#"text "Hello""#, false),
+        ("page", r#"iframe "data:text/html,Hello" sandbox="""#, true),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {view}\n");
+        fs::write(made.join("app.contract"), source).unwrap();
+        let (app, plan, _) = super::compile(made, false, None).unwrap();
+        let package = super::debian(made, &app, "1", "libc6", &plan).unwrap();
+        let root = made.join(name);
+        let mut unpack = Command::new("dpkg-deb");
+        let unpack = unpack.arg("--raw-extract").args([&package, &root]).status();
+        assert!(unpack.unwrap().success());
+        let load = root.join("DEBIAN/postinst");
+        assert_eq!((root.join("etc").exists(), load.exists()), (page, page));
+        if !page {
+            continue;
+        }
+        let read = |file: &str| fs::read_to_string(root.join(file)).unwrap();
+        // The kernel applies the profile to this program alone, and it only allows the namespace.
+        let program = "/usr/lib/org.example.notes/app";
+        assert!(root.join(&program[1..]).is_file());
+        let file = "/etc/apparmor.d/org.example.notes";
+        let profile = read(&file[1..]);
+        let rules =
+            format!("\nprofile org.example.notes {program} flags=(unconfined) {{\n  userns,\n}}\n");
+        assert!(profile.ends_with(&rules), "{profile}");
+        assert_eq!(read("DEBIAN/conffiles"), format!("{file}\n"));
+        assert!(read("DEBIAN/postinst").contains(&format!("apparmor_parser -r -T -W {file} ")));
+        assert_eq!(load.metadata().unwrap().permissions().mode() & 0o777, 0o755);
+        // Compile the profile where the system has AppArmor, without loading it.
+        let parsed = Command::new("/usr/sbin/apparmor_parser")
+            .args(["--skip-kernel-load", "--skip-cache", "--names"])
+            .arg(root.join(&file[1..]))
+            .output();
+        if let Ok(parsed) = parsed {
+            assert_eq!(parsed.stdout, b"org.example.notes\n", "{parsed:?}");
+        }
+    }
+}
+
 /// Add what a presenter must support to the root container of an app's view.
 fn with(source: &str, extra: &str) -> String {
     let count = "  state probes = 0\n  action probe:\n    probes = probes + 1\n";
@@ -731,22 +799,17 @@ fn seeded_collection_reminder_can_handle_external_navigation() {
 
 #[test]
 fn seeded_collection_reminder_checks_menus_and_shortcuts() {
-    for (control, diagnostic) in [
-        (
-            r#"button "Options" popovertarget="menu"
+    let with = |control: &str| {
+        let list = format!("{control}\n      list virtualized");
+        collection_reminder(&COLLECTION_REMINDER.replace("list virtualized", &list))
+    };
+    let menu = r#"button "Options" popovertarget="menu"
+      text "Notes" contextmenu=remind contextPopover="menu"
       column id="menu" popover="auto" role="menu" position="absolute":
-        button "Remind" role="menuitem" press=remind"#,
-            "popover",
-        ),
-        (r#"text "Notes" aria-keyshortcuts="Escape""#, "shortcut"),
-    ] {
-        let source = COLLECTION_REMINDER.replace(
-            "list virtualized",
-            &format!("{control}\n      list virtualized"),
-        );
-        let reason = collection_reminder(&source).unwrap_err();
-        assert!(reason.contains(diagnostic), "{reason}");
-    }
+        button "Remind" role="menuitem" press=remind"#;
+    assert_eq!(with(menu).unwrap(), super::api::Provider::Providers);
+    let reason = with(r#"text "Notes" aria-keyshortcuts="Escape""#).unwrap_err();
+    assert!(reason.contains("shortcut"), "{reason}");
 }
 
 #[test]
@@ -767,6 +830,36 @@ component Notes:
     .unwrap();
     let (app, plan, _) = super::compile(root, false, None).unwrap();
     assert_eq!(app.provider(&plan), super::api::Provider::Providers);
+}
+
+#[test]
+fn seeded_apps_with_packages_and_collections_may_have_a_status_item() {
+    let item = r#"button "Notes" -exact-menu="status" title="2 due" popovertarget="tools"
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "Remind" role="menuitem" press=remind
+      list virtualized"#;
+    let collection = COLLECTION_REMINDER.replace("list virtualized", item);
+    let ordinary = |source: &str| {
+        let types = source.find("type Note").unwrap()..source.find("component Notes").unwrap();
+        let list = source.find("      list virtualized").unwrap();
+        format!("{}{}", &source[..types.start], &source[types.end..list])
+    };
+    for source in [collection.clone(), ordinary(&collection)] {
+        let provider = collection_reminder(&source);
+        assert_eq!(provider.unwrap(), super::api::Provider::Providers);
+        // Spaces around a word change nothing.
+        let spaced = source.replace("\"status\"", "\" status \"").replace(
+            "column navigationKey",
+            "column -exact-menu-remove=\" status-quit \" navigationKey",
+        );
+        let provider = collection_reminder(&spaced);
+        assert_eq!(provider.unwrap(), super::api::Provider::Providers);
+        // Without a menu bar, a tooltip in the page is still refused.
+        let tooltip = source.replace("\"Remind\" press", "\"Remind\" title=\"Later\" press");
+        assert_ne!(tooltip, source);
+        let reason = collection_reminder(&tooltip).unwrap_err();
+        assert!(reason.contains("title"), "{reason}");
+    }
 }
 
 #[test]
@@ -876,7 +969,8 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         vectors: Default::default(),
         hint_delays: Default::default(),
     };
-    let package = super::debian(made.path(), &app, "1", "libc6", false).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let package = super::debian(made.path(), &app, "1", "libc6", &plan).unwrap();
     let list = std::process::Command::new("dpkg-deb")
         .arg("--contents")
         .arg(package)

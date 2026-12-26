@@ -207,6 +207,7 @@ impl Recipe {
             (!canvas, "exact_key_routes"),
             (!canvas, "exact_context_events"),
             (!canvas || app.localized, "exact_wall_clock"),
+            (shared || app.page, "exact_page"),
             (!canvas || app.localized, "exact_localized"),
             (self.kind.calls(), "exact_app_calls"),
             (shared || app.markdown, "exact_apple_markdown"),
@@ -261,6 +262,7 @@ impl Recipe {
             (ordinary, "REMOTE_TAB_ICONS"),
             (ordinary, "IMAGE_CONTROL_HIT"),
             (ordinary, "VECTORS"),
+            (ordinary, "VECTOR_MOTION"),
             (true, "ACCESSIBILITY"),
             (true, "TEST_IDENTIFIERS"),
             (ordinary, "ACCEPTANCE"),
@@ -598,7 +600,7 @@ pub(super) fn stamp_with<'a>(
     if previous.is_some() {
         resident::Resident::validate(session, app)?;
     }
-    resident::check_swift(app, &manifest, &plan)?;
+    resident::check_swift(app, &manifest, &plan, &map)?;
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
     let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None)?;
     let output = output()?;

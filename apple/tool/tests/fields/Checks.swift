@@ -17,6 +17,10 @@ final class FieldChecks {
       Task { @MainActor in await checkMenus(host) }
       return
     }
+    if let host, CommandLine.arguments.contains("--text-ranges") {
+      Task { @MainActor in await checkRanges(host) }
+      return
+    }
     if let host, CommandLine.arguments.contains("--composition") {
       return checkWord(host, step: 0)
     }
@@ -403,51 +407,58 @@ final class FieldChecks {
     }
   }
 
+  @MainActor private let system = [
+    UIAction(title: "Cut") { _ in }, UIAction(title: "Copy") { _ in },
+  ]
+
+  @MainActor private func shows(_ text: String) -> Bool {
+    host!.views.values.contains { ($0 as? UILabel)?.text == text }
+  }
+
+  @MainActor private func expect(_ name: String, _ ready: () -> Bool) async {
+    let deadline = Date().addingTimeInterval(5)
+    while host!.acknowledgement != nil || host!.postedRuns != 0 || !ready() {
+      guard Date() < deadline else {
+        let labels = host!.views.values.compactMap { ($0 as? UILabel)?.text }
+        return failures.append("\(name): \(labels)")
+      }
+      try? await Task.sleep(nanoseconds: 20_000_000)
+    }
+    comparisons += 1
+  }
+
+  @MainActor private func menu(_ input: TextInputView) -> [UIMenuElement] {
+    guard let range = input.textInputSelection else { return [] }
+    let menu: UIMenu?
+    if let field = input as? UITextField {
+      if #available(iOS 26.0, *) {
+        menu = field.delegate?.textField?(
+          field, editMenuForCharactersInRanges: [NSValue(range: range)], suggestedActions: system)
+      } else {
+        menu = field.delegate?.textField?(
+          field, editMenuForCharactersIn: range, suggestedActions: system)
+      }
+    } else {
+      let area = input as! UITextView
+      menu = area.delegate?.textView?(area, editMenuForTextIn: range, suggestedActions: system)
+    }
+    return menu?.children ?? []
+  }
+
+  @MainActor private func select(_ input: TextInputView, _ range: NSRange) {
+    input.selectedTextRange = input.textInputRange(range)
+  }
+
+  @MainActor private func press(_ label: String) {
+    host!.press(
+      host!.views.values.compactMap { $0 as? UIButton }.first {
+        ($0.accessibilityLabel ?? $0.currentTitle) == label
+      }!)
+  }
+
   /// UIKit asks the delegate for each menu and keeps its actions while the menu is up.
   @MainActor private func checkMenus(_ host: SessionView) async {
     defer { finish() }
-    let system = [UIAction(title: "Cut") { _ in }, UIAction(title: "Copy") { _ in }]
-    func shows(_ text: String) -> Bool {
-      host.views.values.contains { ($0 as? UILabel)?.text == text }
-    }
-    func expect(_ name: String, _ ready: () -> Bool) async {
-      let deadline = Date().addingTimeInterval(5)
-      while host.acknowledgement != nil || host.postedRuns != 0 || !ready() {
-        guard Date() < deadline else {
-          let labels = host.views.values.compactMap { ($0 as? UILabel)?.text }
-          return failures.append("\(name): \(labels)")
-        }
-        try? await Task.sleep(nanoseconds: 20_000_000)
-      }
-      comparisons += 1
-    }
-    func menu(_ input: TextInputView) -> [UIMenuElement] {
-      guard let range = input.textInputSelection else { return [] }
-      let menu: UIMenu?
-      if let field = input as? UITextField {
-        if #available(iOS 26.0, *) {
-          menu = field.delegate?.textField?(
-            field, editMenuForCharactersInRanges: [NSValue(range: range)], suggestedActions: system)
-        } else {
-          menu = field.delegate?.textField?(
-            field, editMenuForCharactersIn: range, suggestedActions: system)
-        }
-      } else {
-        let area = input as! UITextView
-        menu = area.delegate?.textView?(
-          area, editMenuForTextIn: range, suggestedActions: system)
-      }
-      return menu?.children ?? []
-    }
-    func select(_ input: TextInputView, _ range: NSRange) {
-      input.selectedTextRange = input.textInputRange(range)
-    }
-    func press(_ label: String) {
-      host.press(
-        host.views.values.compactMap { $0 as? UIButton }.first {
-          ($0.accessibilityLabel ?? $0.currentTitle) == label
-        }!)
-    }
     let sender = UIControl()
     await expect("mount") { host.window?.isKeyWindow == true && shows("asked 0 0:0") }
     guard
@@ -538,6 +549,115 @@ final class FieldChecks {
     sender.sendAction(stale)
     press("Close")
     await expect("no stale quote ran") { !disabled() && shows("quoted 1 4:7") }
+  }
+
+  /// Replaces the text of ranges that a menu, the page or a selection event gave to the app.
+  @MainActor private func checkRanges(_ host: SessionView) async {
+    defer { finish() }
+    func check(_ holds: Bool, _ claim: String) { if !holds { failures.append(claim) } }
+    func word() -> UITextField? {
+      host.views.values.compactMap { $0 as? UITextField }.first { $0.accessibilityLabel == "Word" }
+    }
+    var asked = 0
+    func ask(_ button: String) {
+      asked += 1
+      press(button)
+    }
+    func put(_ name: String, _ answer: String) async {
+      press("Tick")
+      ask("Put")
+      await expect(name) { shows("\(asked) \(answer)") }
+    }
+    await expect("mount") { host.window?.isKeyWindow == true && shows("none") }
+    guard let note = host.views.values.compactMap({ $0 as? SceneTextArea }).first,
+      note.becomeFirstResponder()
+    else { return failures.append("missing note") }
+    let second = NSRange(location: 2, length: 1)
+    func keep() async {
+      note.becomeFirstResponder()
+      note.selectedRange = second
+      press("Edit Reading")
+      await expect("kept") { shows("2:3") }
+    }
+    note.selectedRange = second
+    guard let edit = menu(note).last as? UIAction, edit.title == "Edit Reading"
+    else { return failures.append("missing action") }
+    UIControl().sendAction(edit)
+    await expect("the menu gives the second occurrence") { shows("2:3") }
+    ask("Check")
+    await expect("check") { shows("\(asked) current 2:3") }
+
+    // A picker takes the focus, and an unrelated state changes.
+    note.resignFirstResponder()
+    await put("insert", "applied 2:5")
+    check(note.text == "生とせ\nい", "insert \(note.text ?? "")")
+    check(!note.isFirstResponder, "the insertion took the focus")
+    note.becomeFirstResponder()
+    note.undoManager?.undo()
+    await expect("one undo step") { note.text == "生と生" }
+    check(note.undoManager?.canUndo == false, "the insertion took several undo steps")
+    await put("an undo ends the range", "stale")
+    check(note.text == "生と生", "stale \(note.text ?? "")")
+
+    await keep()
+    select(note, NSRange(location: 1, length: 1))
+    note.insertText("や")
+    note.selectedRange = second
+    await put("an edit of the same length ends the range", "stale")
+    check(note.text == "生や生", "same length \(note.text ?? "")")
+    select(note, NSRange(location: 1, length: 1))
+    note.insertText("と")
+    await keep()
+    note.insertText("き")
+    note.deleteBackward()
+    note.insertText("生")
+    await put("a reverted edit ends the range", "stale")
+    check(note.text == "生と生", "reverted \(note.text ?? "")")
+
+    await keep()
+    press("Rewrite")
+    await expect("rewrite") { note.text == "生と生。" }
+    press("Restore")
+    await expect("restore") { note.text == "生と生" }
+    await put("a write by the app ends the range", "stale")
+
+    await keep()
+    select(note, NSRange(location: 3, length: 0))
+    note.setMarkedText("せい", selectedRange: NSRange(location: 2, length: 0))
+    await put("a composition keeps its text", "composing")
+    check(note.markedTextRange != nil && note.text == "生と生せい", "composing \(note.text ?? "")")
+    note.setMarkedText("", selectedRange: NSRange())
+    note.unmarkText()
+    await put("a composition ends the range", "stale")
+
+    await keep()
+    press("Lock")
+    await expect("locked") { !note.isEditable }
+    await put("read-only", "readonly")
+    press("Lock")
+    await expect("unlocked") { note.isEditable }
+    // Another selection stays on its text.
+    note.selectedRange = NSRange(location: 0, length: 1)
+    await put("insert beside a selection", "applied 2:5")
+    check(note.selectedRange == NSRange(location: 0, length: 1), "moved \(note.selectedRange)")
+
+    // Two records with the same text in one place are two fields.
+    guard let first = word(), first.becomeFirstResponder() else {
+      return failures.append("missing word")
+    }
+    select(first, NSRange(location: 0, length: 2))
+    await expect("selected") { shows("0:2") }
+    press("Turn")
+    await expect("another record") { word() != nil && word() !== first }
+    check(word()?.text == "生と生", "record \(word()?.text ?? "")")
+    await put("another record ends the range", "stale")
+    guard let line = word(), line.becomeFirstResponder() else {
+      return failures.append("missing second word")
+    }
+    select(line, NSRange(location: 1, length: 2))
+    await expect("selected again") { shows("1:3") }
+    line.resignFirstResponder()
+    await put("a line takes no newline", "applied 1:3")
   }
 
   private func finish() {

@@ -1070,8 +1070,9 @@ fn the_session_confirms_only_a_committed_sample_on_the_current_lease() {
         r#"use observeDeck, Sample from "local/meter"
 component App:
   resource page = observeDeck(deckID="birds", search="red") as shape Sample
+  resource total = observeDeck(deckID="birds", search="red") as shape Sample
   view:
-    text page.code
+    text `${page.code} ${total.code}`
 "#,
     );
     let mut session = exact_core_plan::boot_selected(
@@ -1096,15 +1097,21 @@ component App:
         );
         bytes
     };
-    let cap = session.take_calls().remove(0).capability;
+    let calls = session.take_calls();
+    let readers = [0, 1].map(|i| calls[i].capability);
+    let [cap, other] = readers;
+    let positions =
+        |session: &exact_core_plan::Session| [0, 1].map(|i| session.next_module_sequence(i));
     assert!(session
-        .publish_module_value(cap, Value::Bool(false), None)
+        .publish_shared_value(&readers, Value::Bool(false), None)
         .is_err());
     assert!(!session.is_resource_current(0));
+    assert_eq!(positions(&session), [Some(1), Some(1)]);
     session
-        .publish_module_value(cap, sample("finch"), None)
+        .publish_shared_value(&readers, sample("finch"), None)
         .unwrap();
-    assert!(session.is_resource_current(0));
+    assert!(session.is_resource_current(0) && session.is_resource_current(1));
+    assert_eq!(positions(&session), [Some(2), Some(2)]);
     // The next expected position is state even when the value repeats.
     let first = canonical(&session);
     session
@@ -1114,6 +1121,12 @@ component App:
     session.settle_answer(cap, None).unwrap();
     assert!(!session.is_resource_current(0));
     assert_eq!(session.resource_value(0), Some(&sample("finch")));
+    // A reader whose request has ended refuses the value for both.
+    assert!(session
+        .publish_shared_value(&[other, cap], sample("kite"), None)
+        .is_err());
+    assert_eq!(session.resource_value(1), Some(&sample("finch")));
+    assert_eq!(positions(&session)[1], Some(2));
 }
 
 #[test]

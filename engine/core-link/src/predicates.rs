@@ -280,11 +280,12 @@ fn field_command(name: &str, n: u64) -> bool {
 
 /// UIKit can install field commands independently of app appearance.
 pub fn plan_uses_field_commands(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, field_command)
+    p.uses_text_ranges() || exact_core_plan::any_command(p, field_command)
 }
 
 fn window_command(name: &str, argc: u64) -> bool {
-    exact_core_plan::appkit_command(name) || (name == "focus" && argc == 0)
+    exact_core_plan::appkit_command(name)
+        || (argc == 0 && matches!(name, "focus" | "requestFullscreen"))
 }
 
 /// Only a bare focus() brings a window forward. Named focus targets a field.
@@ -294,11 +295,12 @@ pub fn plan_uses_window_commands(p: &Plan) -> bool {
 
 /// Host commands share one ordered drain (LLP 1258.001 D3).
 pub fn plan_uses_host_commands(p: &Plan) -> bool {
-    exact_core_plan::any_command(p, |name, argc| {
+    let drained = exact_core_plan::any_command(p, |name, argc| {
         matches!(name, "setScheme" | "setSelectionRange" | "removeAllRanges")
             || field_command(name, argc)
             || window_command(name, argc)
-    })
+    });
+    drained || p.uses_text_ranges()
 }
 
 /// Whether `p` invokes `setScheme(...)`.
@@ -632,6 +634,14 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
 }
 
+/// Whether a long press or a right click does something: an action, or a menu it opens.
+pub fn plan_uses_context_menus(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Contextmenu)
+        || p.bindings.iter().any(|b| b.is_prop(PropId::ContextPopover))
+}
+
 /// Whether a modal route in `p` declares the heights at which its sheet rests.
 pub fn plan_uses_route_sheets(p: &Plan) -> bool {
     p.routes
@@ -762,16 +772,7 @@ pub fn plan_uses_paragraphs(p: &Plan) -> bool {
 
 /// A press handler or href on a run needs the geometry of its enclosing paragraph.
 pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
-    let mut cache = Default::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
-    let text = NodeType::Text as u8;
-    plan.nodes.iter().filter(|n| n.node_type == text).any(|n| {
-        exact_core_plan::has_press_action(plan, &n)
-            && mounts
-                .ancestors(&n)
-                .iter()
-                .any(|&id| plan.node(id).node_type == text)
-    })
+    exact_core_plan::any_run(plan, |n| exact_core_plan::has_press_action(plan, n))
 }
 
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).

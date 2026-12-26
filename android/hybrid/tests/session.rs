@@ -917,6 +917,11 @@ fn toggle_frames(style: &str) -> [wire::Node; 3] {
 /// The "box" node before and after two presses of a button that flips `on`.
 #[cfg(exact_native)]
 fn frames(main: &str, child: &str) -> [wire::Node; 3] {
+    frames_of("box", main, child)
+}
+
+#[cfg(exact_native)]
+fn frames_of(node: &str, main: &str, child: &str) -> [wire::Node; 3] {
     let plan = compile_plan(&format!(
         r#"component App:
   state on = true
@@ -938,7 +943,7 @@ fn frames(main: &str, child: &str) -> [wire::Node; 3] {
         }
         let delta = scene.apply(&session.take_and_acknowledge_delta().unwrap());
         assert_eq!(delta.whole, step == 0);
-        scene.nodes[&scene.by_test_id("box").unwrap()].clone()
+        scene.nodes[&scene.by_test_id(node).unwrap()].clone()
     })
 }
 
@@ -997,6 +1002,16 @@ fn a_solid_border_clears_its_pattern() {
     );
     let dotted = 0x04040404;
     assert_eq!(frames.map(|n| n.border_patterns), [dotted, 0, dotted]);
+}
+
+#[test]
+#[cfg(all(exact_native, exact_canvas_images))]
+fn an_image_blur_arrives_after_the_shadow_and_returns_to_zero() {
+    let image = r##"      image "assets/a.png" testId="photo" box-shadow="0 1px 2px #000000" filter=(on ? "blur(6px)" : "none")
+"##;
+    let frames = frames_of("photo", "", image);
+    assert!(frames.iter().all(|n| n.shadows.len() == 1));
+    assert_eq!(frames.map(|n| n.image_blur), [Some(6.), Some(0.), Some(6.)]);
 }
 
 #[cfg(all(exact_native, exact_scene_admission))]
@@ -1090,6 +1105,52 @@ fn hit_slop_arrives_with_each_mount() {
     assert!(!delta.whole);
     let icon = mirror.by_test_id("icon").unwrap();
     assert_eq!(mirror.nodes[&icon].hit_slop, edges);
+}
+
+#[cfg(exact_native)]
+#[test]
+fn element_actions_follow_their_buttons() {
+    let plan = compile_plan(
+        r#"component App:
+  state quantity = 2
+  state clearable = true
+  action reset:
+    quantity = 2
+  action toggle:
+    clearable = !clearable
+  view:
+    column:
+      text "Order" aria-actions="clear" testId="order"
+      text `${quantity} boxes` aria-actions="clear reset" testId="boxes"
+      button "Reset" id="reset" press=reset testId="reset"
+      if clearable:
+        button "Clear" id="clear" press=toggle testId="clear"
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let [order, boxes, toggle] =
+        ["order", "boxes", "toggle"].map(|name| mirror.by_test_id(name).unwrap());
+    let generation = mirror.nodes[&toggle].generation;
+    for time in 1..=3 {
+        let reset = mirror.by_test_id("reset").unwrap();
+        let clear = mirror.by_test_id("clear");
+        assert_eq!(clear.is_some(), time != 2);
+        let clear = Vec::from_iter(clear);
+        assert_eq!(mirror.nodes[&order].actions, clear, "{time}");
+        assert_eq!(mirror.nodes[&boxes].actions, [clear, vec![reset]].concat());
+        assert!(session.press(mirror.revision, toggle, generation, time));
+        let delta = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(!delta.whole && [order, boxes].iter().all(|id| delta.masks[id] & 0x80 != 0));
+    }
 }
 
 #[path = "session/scheme.rs"]

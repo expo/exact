@@ -863,10 +863,15 @@ fn paint_field(
     } else {
         raw_val
     };
+    // Without a colour that the terminal can show, only faint text tells the hint from a value.
+    let hint = meta
+        .filter(|_| showing_placeholder && ctx.colors != ColorDepth::Monochrome)
+        .and_then(|m| m.preferences.as_ref()?.placeholder_colour)
+        .and_then(|[light, dark]| pick_color(light, dark, ctx.dark));
     let style = Style {
-        fg,
+        fg: hint.or(fg),
         bg,
-        faint: faint || showing_placeholder,
+        faint: faint || showing_placeholder && hint.is_none(),
         ..Style::default()
     };
 

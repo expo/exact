@@ -748,10 +748,19 @@ fn ios_fixture() -> (Fixture, Vec<u8>) {
 }
 
 fn build_record(plan: &[u8], bootstrap: &[u8]) -> exact_apple_tool::build::delivery::BuildRecord {
+    release_record(plan, bootstrap, false)
+}
+
+/// The record of a release, with `any` for one whose app.json asks for every expression.
+fn release_record(
+    plan: &[u8],
+    bootstrap: &[u8],
+    any: bool,
+) -> exact_apple_tool::build::delivery::BuildRecord {
     use exact_apple_tool::build::delivery::{BuildRecord, LinkedValues};
     let plan = exact_plan::Plan::decode(plan).unwrap();
     exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
-    let links = LinkedValues::collect(&plan, false).unwrap();
+    let links = LinkedValues::collect(&plan, false, any).unwrap();
     BuildRecord::new(b"release", Some(bootstrap), links)
 }
 
@@ -1051,6 +1060,77 @@ fn android_first_cannot_stage_a_set_before_ios_coverage() {
         out.findings
     );
     assert!(!dir.0.join("origin").exists());
+}
+
+#[test]
+fn seeded_a_release_that_links_any_expression_takes_a_new_condition() {
+    let (f, bootstrap) = ios_fixture();
+    let compile = |condition: &str, padding: &str, more: &str| {
+        contract::compile(&format!(
+            "component App:\n  state count = 1\n  view:\n    column padding-top={padding}:\n      text ({condition} ? \"Today\" : \"Away\")\n{more}"
+        ))
+        .unwrap()
+        .encode()
+    };
+    let installed = compile("count == 1", "24", "");
+    let record = release_record(&installed, &bootstrap, true);
+    let mut lacking = release_record(&installed, &bootstrap, true);
+    let names = &mut lacking.links.any_expression.as_mut().unwrap().instructions;
+    names.retain(|name| name != "opcode.Lt");
+    let insets = "\"env(safe-area-inset-top)\"";
+    let added = "      text \"New\"\n";
+    for (record, next, refusal) in [
+        (
+            build_record(&installed, &bootstrap),
+            compile("count > 0 && count < 3", "24", added),
+            Some("evaluator.body-unlinked: 2 uses"),
+        ),
+        (
+            lacking,
+            compile("count > 0 && count < 3", "24", added),
+            Some("evaluator.body-unlinked: 1 use "),
+        ),
+        (
+            record.clone(),
+            compile("count > 0 && count < 3", "24", added),
+            None,
+        ),
+        (
+            record.clone(),
+            compile("count == 1", insets, ""),
+            Some("style.value-unlinked: 1 binding"),
+        ),
+        (
+            record,
+            compile("count == 1", "24", "      input aria-label=\"Name\"\n"),
+            Some("plan.kind-unlinked: "),
+        ),
+    ] {
+        let pair = Pair::signed(
+            &f,
+            f.root.issued_at + 15,
+            bootstrap.clone(),
+            [
+                (1, &[("evolution.json", STATE), ("hello.plan", &installed)]),
+                (2, &[("evolution.json", STATE), ("hello.plan", &next)]),
+            ],
+        );
+        let raw = serde_json::to_vec(&record).unwrap();
+        let mut files = pair.inputs();
+        files.push(("App.app/App", b"release"));
+        files.push(("linked-expressions.json", &raw));
+        let (out, _) = super::run(&format!("{CHECK} {}", selected_build(&raw)), &files);
+        let expressions = &out.result["ios_expressions"];
+        match refusal {
+            Some(reason) => assert!(out.findings[0].message.contains(reason), "{out:?}"),
+            None => {
+                assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+                assert_eq!(expressions["status"], "checked");
+                assert_eq!(expressions["scope"], "hello.plan evaluator instructions");
+                assert_eq!(out.result["ios_kinds"]["status"], "checked");
+            }
+        }
+    }
 }
 
 #[test]

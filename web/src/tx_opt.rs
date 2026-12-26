@@ -1091,6 +1091,7 @@ pub(crate) fn emit_source_tables(
                 at(failure.0)
             ));
         }
+        handlers.push_if(plan.receives_replies(mutation_id), ",takes:true");
         let failure = plan.failure_action(mutation_id);
         if failure.is_some() || plan.receives_replies(mutation_id) {
             let failed = mutation_handler(plan, census, mutation_id, failure);

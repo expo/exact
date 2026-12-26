@@ -1,12 +1,12 @@
 //! The grouped list's refusals that name an edit (LLP 1116.014 D1, LLP 1116.018).
 
 use super::{is, Stray};
-use contract_syntax::{Attr, Expr, Node};
+use contract_syntax::{Attr, Expr, Node, Span};
 use std::collections::HashSet;
 
 /// LLP 1116.014 D1: the edit that puts a `header` or `footer` where UIKit
-/// draws one. Its words may change (`text (on ? "A" : "B")`); what comes and
-/// goes is the whole section.
+/// draws one. Its words may change (`text (on ? "A" : "B")`), and a `footer`
+/// may hold a text only while a condition does ([`conditional_footer`]).
 pub(super) fn stray_message(stray: &Stray) -> String {
     let (tag, place) = (
         &stray.tag,
@@ -23,10 +23,37 @@ pub(super) fn stray_message(stray: &Stray) -> String {
         Some("for") => format!(
             "move `{tag}` to the section's {place} line, outside `for`: a section has one `{tag}`"
         ),
+        Some(flow @ ("if" | "match")) if tag == "footer" => format!(
+            "move `footer` to the section's last line and put the `{flow}` inside it, around its `text`: without a text the section has no footer and no space for one, and its rows stay as they are"
+        ),
         Some(flow) => format!(
-            "move `{tag}` to the section's {place} line, outside `{flow}`: a {tag} that changes is `text (cond ? \"A\" : \"B\")` in it, and one that comes and goes means two `section`s under `{flow}`"
+            "move `{tag}` to the section's {place} line, outside `{flow}`: a {tag} that changes is `text (cond ? \"A\" : \"B\")` in it{}",
+            if tag == "header" { HEADER_STAYS } else { "" }
         ),
     }
+}
+
+/// A `header` has no condition of its own: only a whole section comes and goes.
+const HEADER_STAYS: &str = "; one that comes and goes means two `section`s under the condition, where a field in the rows loses its focus as they change";
+
+/// The edit for a chain of texts that `attr` keeps from being one.
+fn differs(tag: &str, attr: &Attr, how: &How) -> String {
+    let name = &attr.name;
+    let what = match how {
+        How::Alone => format!("`{name}` is on this `text`, but not on every `text` in the `{tag}`"),
+        How::Value => format!(
+            "`{name}` has another value on this `text` than on the one before it in the `{tag}`"
+        ),
+        How::Computed => {
+            format!("`{name}` is computed on this `text`, one of several in the `{tag}`")
+        }
+        How::Order => format!(
+            "`{name}` is in another place on this `text` than on the one before it in the `{tag}`"
+        ),
+    };
+    format!(
+        "{what}. A section's `{tag}` is one label, so the texts that a condition chooses take the same attributes, with the same literal values in the same order; only the words and `testId` can differ. Make `{name}` the same on each, or write one `text` with it: `text (cond ? \"A\" : \"B\") {name}=…`"
+    )
 }
 
 /// How many texts an `if` / `else if` / `else` chain chooses between, when
@@ -48,8 +75,17 @@ fn texts_chosen(node: &Node) -> Option<usize> {
 
 /// LLP 1116.018: the edit for a `header` or `footer` that holds more than one
 /// `text`. A repair told only the rule moved or dropped the status a chain of
-/// texts showed; this names the edit that keeps every arm.
-pub(super) fn label(tag: &str, children: &[Node]) -> String {
+/// texts showed; this names the edit that keeps every arm, and where it goes.
+pub(super) fn label(tag: &str, children: &[Node], span: Span) -> (String, Span) {
+    if let [chain] = children {
+        if let Err(Unfolded::Differs(attr, how)) = fold(chain) {
+            return (differs(tag, &attr, &how), attr.span);
+        }
+    }
+    (shape(tag, children), span)
+}
+
+fn shape(tag: &str, children: &[Node]) -> String {
     if tag == "header" && !matches!(children, [Node::When { .. }]) {
         return "Put one `text` or a `column` of text labels in the section header. A label in the column can be a `row` of one `text` and its images.".into();
     }
@@ -58,9 +94,10 @@ pub(super) fn label(tag: &str, children: &[Node]) -> String {
             Some(n) => format!(
                 "write this `{tag}`'s {n} texts as one `text` whose words the same conditions choose, in order: `text (first ? \"A\" : second ? \"B\" : \"C\")` for `if first` / `else if second` / `else`. UIKit draws a section's `{tag}` as one string"
             ),
-            None if matches!(chain, Node::When { otherwise, .. } if otherwise.is_empty()) => format!(
-                "a `{tag}` shown only while a condition holds is two `section`s under that `if`, the same rows in each and the `{tag}` in one: UIKit draws a section's `{tag}` as one string, and a section with one is spaced differently"
+            None if tag == "header" && partial(children) => format!(
+                "give this `header` a `text` for every case, as an `else` or in one `text (cond ? \"A\" : \"B\")`{HEADER_STAYS}"
             ),
+            None if partial(children) => "a `footer` that comes and goes holds one `text` in each case that shows it; with more than one such case, their components have no `state`, `resource` or `mutation`".into(),
             None => format!("a section's `{tag}` holds one `text`, the words UIKit draws there"),
         },
         _ => format!(
@@ -95,24 +132,146 @@ pub(super) fn text_label(tag: &str, children: &[Node]) -> bool {
                     .all(|label| is(label, "text") || pictured(label));
         }
     }
-    matches!(children, [only] if is(only, "text") || fold(only).is_some())
+    matches!(children, [only] if is(only, "text") || !partial(children) && fold(only).is_ok())
 }
 
-/// Whether `c` is a `header` or `footer` lowering folds into one text
-/// ([`fold_label`]) when it labels a grouped list's section: the design
-/// server's write check leaves its rows to the build (`theme::scan`).
+/// The two arms of an `if` or a `match`.
+fn arms(node: &Node) -> Option<(&[Node], &[Node])> {
+    match node {
+        Node::When {
+            then, otherwise, ..
+        } => Some((then, otherwise)),
+        Node::Match { some, none, .. } => Some((&some.1, none)),
+        _ => None,
+    }
+}
+
+/// Whether a condition can leave `nodes`, a label's children or an arm of
+/// its chain, without a text.
+fn partial(nodes: &[Node]) -> bool {
+    match nodes {
+        [] => true,
+        [Node::When {
+            cond: Expr::Bool(true, _),
+            then,
+            otherwise,
+            ..
+        }] if otherwise.is_empty() => partial(then),
+        [only] => arms(only).is_some_and(|(a, b)| partial(a) || partial(b)),
+        _ => false,
+    }
+}
+
+/// Whether `nodes` show a text, by the chain's own conditions.
+fn shown(nodes: &[Node], span: Span) -> Expr {
+    match nodes {
+        [chain] if partial(nodes) => {
+            let (first, second) = arms(chain).expect("only a chain is partial");
+            choose(chain, shown(first, span), shown(second, span))
+        }
+        _ => Expr::Bool(!nodes.is_empty(), span),
+    }
+}
+
+/// LLP 1116.017 D3: a `footer` whose chain leaves some case without a text is
+/// in the section only while there is one. The rows stay outside the
+/// condition, so a field among them keeps its node. `spaces` are the boxes
+/// below the footer, and in its place while there is none.
+pub(super) fn conditional_footer(
+    label: &Node,
+    spaces: Option<&[Node; 2]>,
+    declaration_arms: &HashSet<(u32, u8)>,
+) -> Option<Node> {
+    let Node::Element {
+        tag,
+        children,
+        span,
+        ..
+    } = label
+    else {
+        return None;
+    };
+    let [chain] = children.as_slice() else {
+        return None;
+    };
+    if tag != "footer" || !partial(children) {
+        return None;
+    }
+    let [below, bare] = [0, 1].map(|at| spaces.map(|boxes| boxes[at].clone()));
+    let mut out = chain.clone();
+    let (first, second) = match &mut out {
+        Node::When {
+            then, otherwise, ..
+        } => (then, otherwise),
+        Node::Match { some, none, .. } => (&mut some.1, none),
+        _ => return None,
+    };
+    // One arm has the text: the footer goes into it, where the arm's names
+    // and declarations stay in reach.
+    if first.is_empty() != second.is_empty() {
+        let (arm, empty) = if first.is_empty() {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        empty.extend(bare);
+        let mut inner = label.clone();
+        if let Node::Element { children, .. } = &mut inner {
+            *children = std::mem::take(arm);
+        }
+        *arm = match conditional_footer(&inner, spaces, declaration_arms) {
+            Some(chain) => vec![chain],
+            None => {
+                let footer = fold_label(&inner, declaration_arms).or_else(|| {
+                    let Node::Element { children, .. } = &inner else {
+                        return None;
+                    };
+                    text_label(tag, children).then(|| inner.clone())
+                })?;
+                std::iter::once(footer).chain(below).collect()
+            }
+        };
+        return Some(out);
+    }
+    let (Node::When { tag: region, .. } | Node::Match { tag: region, .. }) = chain else {
+        return None;
+    };
+    let footer = folded(label, declaration_arms)?;
+    Some(Node::When {
+        tag: *region,
+        cond: shown(children, *span),
+        then: std::iter::once(footer).chain(below).collect(),
+        otherwise: bare.into_iter().collect(),
+        span: chain.span(),
+    })
+}
+
+/// Whether `c` is a `header` or `footer` that lowering writes anew
+/// ([`fold_label`], [`conditional_footer`]) when it labels a grouped list's
+/// section: the design server's write check leaves its rows to the build
+/// (`theme::scan`).
 pub(crate) fn folds(c: &Node, declaration_arms: &HashSet<(u32, u8)>) -> bool {
     fold_label(c, declaration_arms).is_some()
+        || conditional_footer(c, None, declaration_arms).is_some()
 }
 
 /// LLP 1116.017 D3: a `header` or `footer` whose one child is an `if` /
 /// `else if` / `else` chain, every arm one `text` with the same literal
 /// attributes, is that one `text` with its words chosen by the same
-/// conditions in order. A `match` among them is read as an `if` is, its
-/// words chosen by a `match` expression. `None` leaves the label as
-/// written. A chain is not folded away when one of its arms owns a
-/// declaration (`declaration_arms`): what the arm owns would go with it.
+/// conditions in order, and its `testId` too when the arms' differ. A
+/// `match` among them is read as an `if` is, its words chosen by a `match`
+/// expression. `None` leaves the label as written. A chain is not folded
+/// away when one of its arms owns a declaration (`declaration_arms`): what
+/// the arm owns would go with it.
 pub(super) fn fold_label(label: &Node, declaration_arms: &HashSet<(u32, u8)>) -> Option<Node> {
+    match label {
+        Node::Element { children, .. } if !partial(children) => folded(label, declaration_arms),
+        _ => None,
+    }
+}
+
+/// [`fold_label`] of any chain: a case without a text has the empty string.
+fn folded(label: &Node, declaration_arms: &HashSet<(u32, u8)>) -> Option<Node> {
     let Node::Element {
         tag,
         positional,
@@ -140,7 +299,7 @@ pub(super) fn fold_label(label: &Node, declaration_arms: &HashSet<(u32, u8)>) ->
     {
         return None;
     }
-    let (words, text_attrs, text_span) = fold(chain)?;
+    let (words, text_attrs, text_span) = fold(chain).ok()?;
     Some(Node::Element {
         tag: tag.clone(),
         positional: positional.clone(),
@@ -158,23 +317,38 @@ pub(super) fn fold_label(label: &Node, declaration_arms: &HashSet<(u32, u8)>) ->
     })
 }
 
-/// The chain's words as one expression, with the attributes every arm shares.
-fn fold(node: &Node) -> Option<(Expr, Vec<Attr>, contract_syntax::Span)> {
-    let arm = |nodes: &[Node]| -> Option<(Expr, Vec<Attr>, contract_syntax::Span)> {
-        match nodes {
-            [Node::Element {
-                tag,
-                positional,
-                attrs,
-                children,
-                span,
-                ..
-            }] if tag == "text" && positional.len() == 1 && children.is_empty() => {
-                Some((positional[0].clone(), attrs.clone(), *span))
-            }
-            [inner @ (Node::When { .. } | Node::Match { .. })] => fold(inner),
-            _ => None,
+/// Why a chain is not one `text`.
+enum Unfolded {
+    /// An arm is something else than one `text` of words alone.
+    Shape,
+    Differs(Attr, How),
+}
+
+/// How an attribute keeps two arms from being one `text`.
+enum How {
+    Alone,
+    Value,
+    Computed,
+    Order,
+}
+
+type Folded = (Expr, Vec<Attr>, Span);
+
+/// The chain's words as one expression, with the attributes of its one `text`.
+fn fold(node: &Node) -> Result<Folded, Unfolded> {
+    let arm = |nodes: &[Node]| match nodes {
+        [Node::Element {
+            tag,
+            positional,
+            attrs,
+            children,
+            span,
+            ..
+        }] if tag == "text" && positional.len() == 1 && children.is_empty() => {
+            Ok((positional[0].clone(), attrs.clone(), *span))
         }
+        [inner @ (Node::When { .. } | Node::Match { .. })] => fold(inner),
+        _ => Err(Unfolded::Shape),
     };
     // A constant `if` with one live arm around an owning arm is that arm.
     if let Node::When {
@@ -193,22 +367,38 @@ fn fold(node: &Node) -> Option<(Expr, Vec<Attr>, contract_syntax::Span)> {
             return arm(live);
         }
     }
-    let (first, second) = match node {
-        Node::When {
-            then, otherwise, ..
-        } => (then.as_slice(), otherwise.as_slice()),
-        Node::Match { some, none, .. } => (some.1.as_slice(), none.as_slice()),
-        _ => return None,
+    let (first, second) = arms(node).ok_or(Unfolded::Shape)?;
+    let empty = |(_, attrs, at): &Folded| (Expr::Str(String::new(), *at), attrs.clone(), *at);
+    let ((yes, mut attrs, at), (no, mut others, _)) = match (first, second) {
+        (first, []) => {
+            let shown = arm(first)?;
+            let hidden = empty(&shown);
+            (shown, hidden)
+        }
+        ([], second) => {
+            let shown = arm(second)?;
+            (empty(&shown), shown)
+        }
+        _ => (arm(first)?, arm(second)?),
     };
-    let (yes, yes_attrs, at) = arm(first)?;
-    let (no, no_attrs, _) = arm(second)?;
-    if !same_literals(&yes_attrs, &no_attrs) {
-        return None;
+    let test_ids = [&mut attrs, &mut others].map(|attrs| {
+        let at = attrs.iter().position(|a| a.name == "testId")?;
+        Some((at, attrs.remove(at)))
+    });
+    if let Some((attr, how)) = difference(&attrs, &others) {
+        return Err(Unfolded::Differs(attr.clone(), how));
     }
+    if let Some((at, id)) = test_id(node, test_ids) {
+        attrs.insert(at, id);
+    }
+    Ok((choose(node, yes, no), attrs, at))
+}
+
+/// What `node` chooses between, as one expression. A `match`'s is a `match` expression, its
+/// arm's name bound in the `some` value as in the `some` arm.
+fn choose(node: &Node, yes: Expr, no: Expr) -> Expr {
     let (yes, no) = (Box::new(yes), Box::new(no));
-    // A `match`'s words are a `match` expression, its arm's name bound in
-    // the `some` words as in the `some` arm.
-    let words = match node {
+    match node {
         Node::Match {
             subject,
             some: (var, _),
@@ -222,24 +412,59 @@ fn fold(node: &Node) -> Option<(Expr, Vec<Attr>, contract_syntax::Span)> {
             span: *span,
         },
         Node::When { cond, span, .. } => Expr::Ternary(Box::new(cond.clone()), yes, no, *span),
-        _ => return None,
-    };
-    Some((words, yes_attrs, at))
+        _ => unreachable!("only an `if` or a `match` is folded"),
+    }
 }
 
-/// Whether two arms' attributes are the same names with the same literal
-/// values, so the one text can carry them.
-fn same_literals(a: &[Attr], b: &[Attr]) -> bool {
-    let literal = |e: &Expr| match e {
+/// The one text's `testId`, and its place among the attributes. It draws nothing, so each arm
+/// keeps its own. An empty one names no node, as on an arm without one.
+fn test_id(node: &Node, ids: [Option<(usize, Attr)>; 2]) -> Option<(usize, Attr)> {
+    let (at, attr) = ids.iter().flatten().next()?.clone();
+    let [yes, no] = ids.map(|id| match id {
+        Some((_, id)) => id.value,
+        None => Expr::Str(String::new(), attr.span),
+    });
+    let value = if same_literal(&yes, &no) {
+        yes
+    } else {
+        choose(node, yes, no)
+    };
+    Some((at, Attr { value, ..attr }))
+}
+
+/// The first attribute that keeps `a` and `b` from being the same names with the same literal
+/// values, so that one text cannot carry both. A later style can override an earlier one, so
+/// their order counts.
+fn difference<'a>(a: &'a [Attr], b: &'a [Attr]) -> Option<(&'a Attr, How)> {
+    let lacks = |attrs: &[Attr], x: &Attr| attrs.iter().all(|y| x.name != y.name);
+    let alone = (a.iter().find(|x| lacks(b, x))).or_else(|| b.iter().find(|y| lacks(a, y)));
+    if let Some(attr) = alone {
+        return Some((attr, How::Alone));
+    }
+    if a.len() != b.len() {
+        let longer = if a.len() > b.len() { a } else { b };
+        return longer.last().map(|attr| (attr, How::Order));
+    }
+    a.iter().zip(b).find_map(|(x, y)| {
+        if x.name != y.name {
+            return Some((y, How::Order));
+        }
+        if let Some(attr) = [x, y].into_iter().find(|a| literal(&a.value).is_none()) {
+            return Some((attr, How::Computed));
+        }
+        (!same_literal(&x.value, &y.value)).then_some((y, How::Value))
+    })
+}
+
+fn literal(e: &Expr) -> Option<String> {
+    match e {
         Expr::Str(s, _) => Some(format!("s{s}")),
         Expr::Number(n, _) => Some(format!("n{n}")),
         Expr::Bool(v, _) => Some(format!("b{v}")),
         _ => None,
-    };
-    a.len() == b.len()
-        && a.iter().zip(b).all(|(x, y)| {
-            x.name == y.name
-                && literal(&x.value).is_some()
-                && literal(&x.value) == literal(&y.value)
-        })
+    }
+}
+
+fn same_literal(a: &Expr, b: &Expr) -> bool {
+    literal(a).is_some_and(|a| literal(b) == Some(a))
 }

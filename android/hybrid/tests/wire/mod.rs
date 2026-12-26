@@ -58,7 +58,12 @@ pub struct Node {
     pub shadows: Vec<(bool, [f32; 4], u32)>,
     /// One pattern tag a byte: the top side in the lowest, then clockwise.
     pub border_patterns: u32,
+    pub image_blur: Option<f32>,
     pub hit_slop: Option<[f32; 4]>,
+    /// Whether a long press runs an action, and the menu it opens or zero.
+    pub context: Option<(bool, u32)>,
+    /// The buttons whose presses the element offers.
+    pub actions: Vec<u32>,
     pub press: Option<(u8, [f32; 2], u32)>,
     pub backdrop: f32,
     pub solid: u32,
@@ -142,6 +147,9 @@ pub struct Mirror {
     pub glyph_lines: HashMap<u32, String>,
     #[cfg(all(exact_native, exact_gradients))]
     pub gradients: Option<gradients::GradientTail>,
+    /// The removals and the rows of the last `ATOM` tail: node, dark scheme and runs with pills.
+    #[cfg(all(exact_native, exact_inline_atoms))]
+    pub atoms: Option<(Vec<u32>, Vec<(u32, bool, String)>)>,
     #[cfg(all(exact_native, exact_android_placement))]
     pub placements: HashMap<u32, [u32; 5]>,
     #[cfg(all(exact_native, exact_dialogs))]
@@ -398,10 +406,20 @@ impl Mirror {
                     node.border_patterns = r.u32();
                     has_hints = r.u8();
                 }
+                node.image_blur = (has_hints == 0x22).then(|| {
+                    let radius = r.f32();
+                    has_hints = r.u8();
+                    radius
+                });
                 node.hit_slop = (has_hints == 0x20).then(|| {
                     let edges = std::array::from_fn(|_| r.f32());
                     has_hints = r.u8();
                     edges
+                });
+                node.context = (has_hints & 0xfe == 0x24).then(|| {
+                    let context = (has_hints & 1 != 0, r.u32());
+                    has_hints = r.u8();
+                    context
                 });
                 node.press = (has_hints & 0xf0 == 0x10).then(|| {
                     let flags = has_hints & 0x0f;
@@ -409,6 +427,11 @@ impl Mirror {
                     has_hints = r.u8();
                     press
                 });
+                node.actions = Vec::new();
+                if has_hints == 0x23 {
+                    node.actions = r.ids();
+                    has_hints = r.u8();
+                }
                 let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
                 node.max_length = has_limit.then(|| r.u32());
                 if has_limit {
@@ -695,6 +718,18 @@ impl Mirror {
                     .expect("valid EXGR gradient tail");
                 self.gradients = Some(tail);
                 r.at += consumed;
+            }
+        }
+        #[cfg(all(exact_native, exact_inline_atoms))]
+        {
+            self.atoms = None;
+            if bytes[r.at..].starts_with(b"ATOM") {
+                r.u32();
+                let removals = (0..r.u32()).map(|_| r.u32()).collect();
+                let rows = (0..r.u32())
+                    .map(|_| (r.u32(), r.u8() != 0, r.string()))
+                    .collect();
+                self.atoms = Some((removals, rows));
             }
         }
         #[cfg(all(exact_native, exact_dialogs))]

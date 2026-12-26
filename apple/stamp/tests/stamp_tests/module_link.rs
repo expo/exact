@@ -160,6 +160,22 @@ fn a_passkey_app_links_with_its_domain() {
 }
 
 #[test]
+fn a_module_that_runs_at_launch_needs_a_standalone_build() {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tool/tests/fixtures/track-probe");
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(&app, sdk, &HostPackManifest::default_for(sdk));
+        assert!(!plan.stampable && !plan.module_link, "{sdk:?}");
+        assert!(
+            plan.native_reasons
+                .iter()
+                .any(|r| r.kind == "app_launch_unsupported" && r.detail.contains("standalone")),
+            "{:?}",
+            plan.native_reasons
+        );
+    }
+}
+
+#[test]
 fn old_module_sdk_names_the_http_source_without_its_url() {
     let app = TempDir::new().unwrap();
     write_hello_app(
@@ -367,6 +383,32 @@ fn native_tabs_run_on_both_hosts_with_and_without_a_module_link() {
             // The Simulator template has always linked it.
             assert_eq!(gap.is_some(), link || sdk == SdkTarget::Device, "{sdk:?}");
             assert!(gap.is_none_or(|r| r.detail.contains("Update the pack")));
+        }
+    }
+}
+
+/// `app-sources` tells the web to run `app.ts` in the page. Other entries name elements.
+#[test]
+fn seeded_the_webs_app_sources_needs_no_native_binary() {
+    for (modules, native) in [
+        (vec!["app-sources"], false),
+        (vec!["app-sources", "photo-map"], true),
+    ] {
+        let app = TempDir::new().unwrap();
+        write_hello_app(
+            app.path(),
+            serde_json::json!({"app":{"id":"org.example.web","name":"Web"},"modules":modules}),
+        );
+        for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
+            let host = HostPackManifest::default_for(sdk);
+            let reasons = classify_template(app.path(), sdk, &host).native_reasons;
+            let keys = reasons.iter().filter_map(|r| r.key.as_deref());
+            let expected = native.then_some("/modules");
+            assert_eq!(
+                keys.collect::<Vec<_>>(),
+                Vec::from_iter(expected),
+                "{sdk:?}"
+            );
         }
     }
 }

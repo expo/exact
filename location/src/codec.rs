@@ -149,7 +149,7 @@ fn push_encoded_path(
             }
             path_params += 1;
         } else {
-            out.push_str(part);
+            crate::url::push_literal(part, out);
         }
     }
     if out.len() == start {

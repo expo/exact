@@ -93,7 +93,7 @@ fn run_targets(app: &str, manifest: Value, files: &[(&str, &str)], targets: &[&s
         target: targets.next(),
         more: targets.collect(),
         flags: Default::default(),
-        args: Default::default(),
+        args: [("target", None)].into(),
         argv: Vec::new(),
         cwd: root,
     };

@@ -449,6 +449,13 @@ pub(super) fn open(
             continue;
         }
         let mut attribute = || {
+            // A canvas and a view print the same element.
+            if id == PropId::InputMode && node.node_type == NodeType::View {
+                return Err(needs(
+                    "property inputMode is not supported on a view; put it on an input, textarea or canvas"
+                        .into(),
+                ));
+            }
             props::attribute_at(plan, runner, node, id, value, (tag, namespace), ids).map_err(needs)
         };
         let result = (|| -> Result<(), Box<Diagnostic>> {

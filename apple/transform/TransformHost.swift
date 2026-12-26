@@ -3,6 +3,10 @@ import UIKit
 
 @inline(__always)
 private func outerShadowLayers<T: UIView>(_: T, _: UInt32) -> [CALayer] { [] }
+@inline(__always)
+private func resizeOuterShadows<T: UIView>(_: T, _: UInt32, with _: CALayer) {}
+@inline(__always)
+private func stopShadowPaths(_: some Sequence<CALayer>) {}
 
 /// Session-owned model transforms.
 @MainActor
@@ -60,7 +64,7 @@ final class TransformHost {
       dx += CGFloat(row.tx_pct) * 0.01 * bounds.width
       dy += CGFloat(row.ty_pct) * 0.01 * bounds.height
     }
-    if row.continuous != 0 || row.touch_action != 0 || row.transitions != 0 {
+    if row.touch_action != 0 || row.transitions != 0 {
       let policy = policies[id] ?? PresentationPolicy(row)
       policies[id] = policy
       policy.sync(row, in: session)
@@ -112,9 +116,14 @@ final class TransformHost {
         setTransform(matrix, to: p.node, on: session)
       }
       for r in revision.removals where r.table == SceneTable.transform.rawValue {
-        retire(UInt32(truncatingIfNeeded: r.key), on: session)
+        let id = UInt32(truncatingIfNeeded: r.key)
+        retire(id, on: session)
+        session.shapeCorners(id)
       }
-      for row in revision.transforms { applyRow(row, on: session) }
+      for row in revision.transforms {
+        applyRow(row, on: session)
+        session.shapeCorners(row.node)
+      }
     }
   }
 
@@ -169,6 +178,11 @@ extension SessionView {
       TransformHost.ensure(on: self).applyDelta(revision, on: self)
     }
     TransformHost.attached(to: self)?.finish(in: self)
+  }
+
+  func cornerCurve(_ id: UInt32) -> CALayerCornerCurve {
+    let row: ExactSceneTransform? = snapshot?.row(id, .transform)
+    return (row?.continuous ?? 0) != 0 ? .continuous : .circular
   }
 
   func syncTransform(_ id: UInt32) {
@@ -237,7 +251,7 @@ private final class PresentationPolicy {
   var background: BackgroundTransition?
   private var previous: [ObjectIdentifier: [String: CGFloat]] = [:]
   private var layers: [CALayer] = []
-  private var fadingShadows: [CALayer] = []
+  private var shadows: [CALayer] = []
   private let keys = [
     "transform.scale.x", "transform.scale.y", "opacity", "transform.translation.x",
     "transform.translation.y", "bounds.size.height", "position.y", "bounds.size.width",
@@ -258,12 +272,12 @@ private final class PresentationPolicy {
   private func clearAnimations() {
     background?.cancel()
     background = nil
-    for layer in layers {
-      if row.continuous != 0 { layer.cornerCurve = .circular }
-      for key in keys { layer.removeAnimation(forKey: "exact." + key) }
+    for key in keys {
+      for layer in layers { layer.removeAnimation(forKey: "exact." + key) }
+      for shadow in shadows { shadow.removeAnimation(forKey: "exact." + key) }
     }
-    for layer in fadingShadows { layer.removeAnimation(forKey: "exact.opacity") }
-    fadingShadows.removeAll()
+    stopShadowPaths(shadows)
+    shadows.removeAll()
     layers.removeAll()
     previous.removeAll()
   }
@@ -273,7 +287,7 @@ private final class PresentationPolicy {
     let generation = next.touch_action & 4 != 0 ? host.snapshot?.node(next.node)?.generation : nil
     if target !== view || row.touch_action != next.touch_action || generation != panGeneration {
       clear()
-    } else if row.continuous != next.continuous || row.transitions != next.transitions {
+    } else if row.transitions != next.transitions {
       // A pan handler can turn easing off during the drag without losing its contact.
       clearAnimations()
     }
@@ -309,12 +323,19 @@ private final class PresentationPolicy {
     if !transformsOnly, let background, let target = layers.last {
       background.painted(target, reduced: UIAccessibility.isReduceMotionEnabled)
     }
-    if row.transitions == 64 && row.continuous == 0 { return }
-    if !transformsOnly && row.transitions & 2 != 0 {
-      fadingShadows = outerShadowLayers(host, row.node)
+    if row.transitions == 64 { return }
+    // Outer shadows are siblings of the face and play copies of its tracks. A new one joins them.
+    let face = faceLayer(layers)
+    let outer = outerShadowLayers(host, row.node)
+    let joining = outer.filter { !shadows.contains($0) }
+    if !joining.isEmpty {
+      for key in keys {
+        guard let track = face?.animation(forKey: "exact." + key) else { continue }
+        for shadow in joining { shadow.add(track, forKey: "exact." + key) }
+      }
     }
+    shadows = outer
     for layer in layers {
-      if row.continuous != 0 { layer.cornerCurve = .continuous }
       guard row.transitions != 0 else { continue }
       let id = ObjectIdentifier(layer)
       if inheritsPose(host, layer, layers) {
@@ -330,8 +351,8 @@ private final class PresentationPolicy {
       ) {
         let old = values.updateValue(value, forKey: key)
         let name = "exact." + key
-        // Only the face owns the fade, including its starting point on reversal.
-        let mirrors = key == "opacity" && layer === fadeOwner(layers) ? fadingShadows : []
+        // The face alone supplies the starting point on reversal.
+        let mirrors = layer === face ? shadows : []
         func cancel() {
           layer.removeAnimation(forKey: name)
           for shadow in mirrors { shadow.removeAnimation(forKey: name) }
@@ -401,6 +422,9 @@ private final class PresentationPolicy {
       }
       previous[id] = values
     }
+    if !transformsOnly, row.transitions & 24 != 0, !shadows.isEmpty, let face {
+      resizeOuterShadows(host, row.node, with: face)
+    }
   }
 }
 
@@ -414,6 +438,6 @@ private func cancelFoldAnimations<T: UIView>(_: T, _: CALayer, verticalOnly: Boo
 @inline(__always) private func inheritsPose(_: some UIView, _: CALayer, _: [CALayer]) -> Bool {
   false
 }
-@_transparent private func fadeOwner(_ layers: some BidirectionalCollection<CALayer>)
+@_transparent private func faceLayer(_ layers: some BidirectionalCollection<CALayer>)
   -> CALayer?
 { layers.last }

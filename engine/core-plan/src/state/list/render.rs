@@ -168,6 +168,7 @@ impl List {
             writes: &LocalWrites::new(),
             keyed: self.row(i),
             index: i,
+            charged: 0,
         };
         let mut live = Instances::default();
         let hook = &mut Some(&mut window as &mut dyn exact_core_regions::template::Sole);
@@ -209,6 +210,7 @@ impl List {
                     writes,
                     keyed: self.row(i),
                     index: i,
+                    charged: 0,
                 };
                 let result = self.with_row_inputs(p, scope, |scope| {
                     (program.links.occurrence)(

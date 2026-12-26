@@ -1351,3 +1351,104 @@ fn a_match_arm_limits_a_transform_target_to_the_rows_that_take_it() {
         assert_eq!(owners, count, "{src}");
     }
 }
+
+/// CSS applies a box's `translate`, `rotate` and `scale` before `transform`,
+/// so any list that those rows cannot express stays one value.
+#[test]
+fn a_box_takes_css_transform_lists() {
+    let rows = |attrs: &str| {
+        let source = format!("component App:\n  view:\n    box {attrs}\n");
+        contract::compile(&source).unwrap().encode()
+    };
+    // The rows in their order are the rows, so such an app keeps its plan.
+    assert_eq!(
+        rows("transform=\"translate(10px) rotate(45deg) scale(2)\""),
+        rows("scale=2 rotate=\"45deg\" translate=\"10px\""),
+    );
+    let source = r#"keyframes sway:
+  from transform="skewX(-3deg) scaleY(1.06)"
+  to transform="none"
+style Sheared:
+  transform="skewX(12deg)"
+component App:
+  state on = true
+  view:
+    column:
+      box testId="skew" transform="skewX(-3deg) scaleY(106%)"
+      box testId="order" transform="scale(2) translate(10px) rotateZ(0.25turn)"
+      box testId="matrix" transform="matrix(1, 0, 0.5, 1, 0, 0)"
+      box testId="both" translate="50% 0" scale=3 transform="scale(2)"
+      box testId="class" class=Sheared
+      box testId="mixed" transform=(on ? "scale(2)" : "skew(1deg)")
+      box testId="moves" transform=(on ? "rotate(5deg)" : "none") transition="transform 300ms ease"
+      box testId="all" transform=(on ? "scale(5)" : "none") transition="all 300ms ease"
+      box testId="sways" transform="rotate(5deg)" animation="sway 1s"
+      box testId="leaves" transform="rotate(5deg)" -exact-exit-animation="sway 1s"
+"#;
+    let r = Runner::boot(
+        contract::compile(source).unwrap(),
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    for (id, list, scale) in [
+        ("skew", "skewX(-3deg) scale(1, 1.06)", 1.),
+        (
+            "order",
+            "scale(2, 2) translate(10px, 0px) rotate(90deg)",
+            1.,
+        ),
+        ("matrix", "matrix(1, 0, 0.5, 1, 0, 0)", 1.),
+        ("both", "scale(2, 2)", 3.),
+        ("class", "skewX(12deg)", 1.),
+        ("mixed", "scale(2, 2)", 1.),
+        // As a row, the rotation would not move, or would add to the keyframes'.
+        ("moves", "rotate(5deg)", 1.),
+        ("all", "none", 5.),
+        ("sways", "rotate(5deg)", 1.),
+        ("leaves", "rotate(5deg)", 1.),
+    ] {
+        let k = r.kernel();
+        let style = &k.node_by_key(k.find_by_test_id(id)[0]).unwrap().style;
+        assert_eq!(style.transform.css(), list, "{id}");
+        assert_eq!(style.scale.x, scale, "{id}");
+    }
+}
+
+#[test]
+fn a_moving_transform_names_the_same_functions_at_each_stop() {
+    let rule = |to: &str| {
+        format!("keyframes k:\n  from transform=\"skewX(5deg)\"\n  to transform=\"{to}\"\ncomponent App:\n  view:\n    box animation=\"k 1s\"\n")
+    };
+    let choice = |other: &str, transition: &str| {
+        format!("component App:\n  state on = true\n  view:\n    box transform=(on ? \"skewX(5deg)\" : \"{other}\") transition=\"{transition} 1s\"\n")
+    };
+    for source in [
+        rule("skewX(0deg)"),
+        rule("none"),
+        choice("none", "transform"),
+        choice("skewX(9deg)", "all"),
+        choice("skewY(5deg)", "opacity"),
+    ] {
+        contract::compile(&source).unwrap();
+    }
+    for source in [
+        rule("skewY(0deg)"),
+        rule("skewX(0deg) scaleY(1)"),
+        choice("skewY(5deg)", "transform"),
+        choice("scaleY(2)", "all"),
+    ] {
+        let error = contract::compile(&source).unwrap_err().to_string();
+        let same = "Give each stop the same functions in the same order";
+        assert!(error.contains(same), "{source}{error}");
+    }
+    for (value, clause) in [
+        ("skewX(5)", "takes one angle"),
+        ("rotateY(5deg)", "is a 3D function"),
+    ] {
+        let error = contract::compile(&rule(value)).unwrap_err().to_string();
+        assert!(error.contains(clause), "{error}");
+    }
+}

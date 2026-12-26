@@ -794,6 +794,7 @@ impl<'a> Lowerer<'a> {
             }
             let parents = self.fill_parents(name, self.parents)?;
             let outer = std::mem::replace(&mut self.parents, parents);
+            self.fills.push((fill_arm, (parent, arm)));
             self.nodes_ordered(
                 children,
                 None,
@@ -803,6 +804,7 @@ impl<'a> Lowerer<'a> {
                 locals,
                 parent_tag,
             );
+            self.fills.pop();
             self.parents = outer;
             if host_instance.is_some() {
                 self.site_slot_hosts.pop();

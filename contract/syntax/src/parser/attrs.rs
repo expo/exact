@@ -2,6 +2,15 @@
 
 use super::*;
 
+fn range_usage(span: Span) -> R<Vec<Expr>> {
+    Err(SyntaxError {
+        id: "syntax-commit-text-range",
+        message: "Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range."
+            .into(),
+        span,
+    })
+}
+
 impl Parser<'_> {
     /// Whether the line begins `name=`: an element's continued attributes.
     pub(super) fn at_continuation(&self) -> bool {
@@ -164,6 +173,27 @@ impl Parser<'_> {
             ),
             span: Span { end_col: next.end_col, ..*at },
         })
+    }
+
+    /// The values of `commitTextRange(range=…, replacement=…)`, in that order.
+    pub(super) fn range_args(&self, args: Vec<Expr>, span: Span) -> R<Vec<Expr>> {
+        let mut values = [None, None];
+        for arg in args {
+            let at = match &arg {
+                Expr::NamedArg(name, ..) => ["range", "replacement"].iter().position(|n| n == name),
+                _ => None,
+            };
+            match (at, arg) {
+                (Some(at), Expr::NamedArg(_, value, _)) if values[at].is_none() => {
+                    values[at] = Some(*value);
+                }
+                (_, arg) => return range_usage(arg.span()),
+            }
+        }
+        match values {
+            [Some(range), Some(replacement)] => Ok(vec![range, replacement]),
+            _ => range_usage(span),
+        }
     }
 
     pub(super) fn call_args(&mut self) -> R<Vec<Expr>> {

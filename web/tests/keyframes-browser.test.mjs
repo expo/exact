@@ -646,6 +646,80 @@ async function checkScroll(page) {
   expect(await barWidths(page, ids)).toEqual([60, 60]);
 }
 
+const awning = `keyframes awningSway:
+  0% transform="skewX(-3deg) scaleY(1.06)"
+  35% transform="skewX(2deg) scaleY(1)"
+  65% transform="skewX(-1deg) scaleY(1)"
+  100% transform="skewX(0deg) scaleY(1)"
+component App:
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column padding=60 gap=40 align-items="flex-start":
+      box width=200 height=80 testId="awning" transform-origin="50% 0" animation="awningSway 1500ms ease-out both paused"
+      button "Sheet" appearance="none" width=100 height=100 testId="sheet" press=tap transform="skewX(30deg) scaleY(1.2)"
+      text taps.toString() testId="taps"
+      box width=100 height=100 testId="moves" transform=(taps == 0 ? "none" : "skewX(45deg)") transition="transform 200ms linear"
+`;
+
+async function checkTransform(page) {
+  // The engine's own test samples the same rows (`motion/tests/it/transform.rs`).
+  const rows = readFileSync(resolve(root, 'motion/tests/fixtures/transform-chrome.tsv'), 'utf8').trimEnd().split('\n')
+    .map(row => row.split('\t')).map(([at, matrix, body]) => [Number(at), matrix.split(' ').map(Number), body]);
+  const measured = await page.evaluate(rows => {
+    const style = document.head.appendChild(document.createElement('style'));
+    const box = document.body.appendChild(document.createElement('div'));
+    const matrices = rows.map(([at,, body], i) => {
+      style.textContent = `@keyframes sample${i}{${body}}`;
+      box.style.animation = `sample${i} 1s ease-out both paused`;
+      box.getAnimations()[0].currentTime = at * 1000;
+      const {a, b, c, d, e, f} = new DOMMatrix(getComputedStyle(box).transform);
+      return [a, b, c, d, e, f];
+    });
+    style.remove();
+    box.remove();
+    return matrices;
+  }, rows);
+  for (const [i, [,, body]] of rows.entries()) {
+    rows[i][1].forEach((n, j) => expect(measured[i][j], `${body} ${j}`).toBeCloseTo(n, 3));
+  }
+  const rect = (width, height, [ox, oy], [a, b, c, d, e, f]) => {
+    const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => [x - ox, y - oy])
+      .map(([x, y]) => [a * x + c * y + e + ox, b * x + d * y + f + oy]);
+    const [xs, ys] = [0, 1].map(i => corners.map(corner => corner[i]));
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+  };
+  const box = (id, ms) => page.getByTestId(id).evaluate((el, ms) => {
+    if (ms !== undefined) el.getAnimations()[0].currentTime = ms;
+    const {x, y, width, height} = el.getBoundingClientRect();
+    const {left, top} = el.parentElement.getBoundingClientRect();
+    return [x - left - 60, y - top - el.offsetTop, width, height];
+  }, ms);
+  const close = (actual, expected) => expected.forEach((n, i) => expect(actual[i]).toBeCloseTo(n, 1));
+  const sway = rows.filter(row => row[2] === rows[0][2] && row[0] !== 0.75);
+  expect(sway.map(row => row[0])).toEqual([0, 0.25, 0.5, 1]);
+  for (const [at, matrix] of sway) close(await box('awning', at * 1500), rect(200, 80, [100, 0], matrix));
+  const tan = Math.tan(Math.PI / 6);
+  close(await box('sheet'), rect(100, 100, [50, 50], [1, 0, 1.2 * tan, 1.2, 0, 0]));
+  const sheet = await page.getByTestId('sheet').boundingBox();
+  const taps = () => page.getByTestId('taps').textContent();
+  // The shear moves the top edge to the left and the bottom edge to the right.
+  await page.mouse.click(sheet.x + sheet.width - 5, sheet.y + 3);
+  expect(await taps()).toBe('0');
+  await page.mouse.click(sheet.x + 5, sheet.y + 3);
+  expect(await taps()).toBe('1');
+  const half = await page.getByTestId('moves').evaluate(el => {
+    const [move] = el.getAnimations();
+    move.pause();
+    move.currentTime = 100;
+    return [move.transitionProperty, new DOMMatrix(getComputedStyle(el).transform).c];
+  });
+  expect(half[0]).toBe('transform');
+  // Halfway to 45 degrees the angle is 22.5 degrees; a matrix would be at half the slope.
+  expect(half[1]).toBeCloseTo(Math.tan(Math.PI / 8), 3);
+}
+
 test('the browser runs the document’s selected keyframes and changes animations on a press', async () => {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-keyframes-'));
   let browser, server, site;
@@ -668,7 +742,7 @@ test('the browser runs the document’s selected keyframes and changes animation
       ['guarded', guarded], ['timing', timing], ['shifts', shifts], ['lazy', lazy],
       ['loading', loading], ['live', live], ['still', still], ['swap', swap], ['passive', passive],
       ['scroll', scroll], ['factors', factors], ['view', view], ['fields', fields], ['paint', paint],
-      ['frames', frames], ['grouped', grouped], ['edge', edge], ['collapsed', collapsed]]) {
+      ['frames', frames], ['grouped', grouped], ['edge', edge], ['collapsed', collapsed], ['awning', awning]]) {
       const manifest = JSON.parse(config);
       if (name === 'routed') manifest.web_routes = {client_shell:true};
       if (name === 'slide') manifest.web_routes = {client_shell:true, transition:'slide'};
@@ -822,6 +896,8 @@ theme
             await checkFade(page, ['rows','list','retained'].includes(name));
           } else if (name === 'fields' || name === 'paint') {
             await checkCopy(page, name === 'fields');
+          } else if (name === 'awning') {
+            await checkTransform(page);
           } else if (name === 'factors') {
             await checkFactors(page);
           } else if (name === 'swap' || name === 'passive') {

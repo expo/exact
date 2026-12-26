@@ -7,6 +7,8 @@ use exact_engine_api::{Deadline, TestClock};
 use exact_js_value::Shape;
 use std::sync::Arc;
 
+const MAX_STARTS: u32 = 1000;
+
 #[derive(Clone)]
 enum Provider {
     Http(contract::ResolvedStream),
@@ -15,8 +17,12 @@ enum Provider {
 
 #[derive(Clone)]
 pub(crate) struct Fixture {
+    resource: String,
     provider: Provider,
     events: Arc<[(u32, StreamEvent)]>,
+    /// Whether the test gave these events, and whether a subscription has played them.
+    given: bool,
+    played: bool,
 }
 
 pub(crate) fn local_streams(
@@ -38,8 +44,11 @@ impl Table {
         }
         let mut add = |name: &str, provider| {
             let fixture = Fixture {
+                resource: name.to_owned(),
                 provider,
                 events: Arc::default(),
+                given: false,
+                played: false,
             };
             self.streams.insert(name.to_owned(), fixture);
         };
@@ -55,14 +64,42 @@ impl Table {
 
     pub fn arm_stream(&mut self, name: &str, events: &[(u32, StreamEvent)]) {
         match self.streams.get_mut(name) {
-            Some(fixture) => fixture.events = Arc::from(events),
+            Some(fixture) => {
+                fixture.events = Arc::from(events);
+                (fixture.given, fixture.played) = (true, false);
+            }
             None => self.error(format!("No stream resource named {name:?}. Use a resource declared in event_streams or backed by a local module stream.")),
         }
+    }
+
+    /// The events for a call that `readers` share. They follow from any one of the readers.
+    fn shared_stream(&mut self, source: &str, readers: &[String]) -> Option<Fixture> {
+        let given: Vec<_> = (readers.iter())
+            .filter(|name| self.streams.get(*name).is_some_and(|f| f.given))
+            .collect();
+        let first = given.first().copied().or(readers.first())?;
+        let fixture = self.streams.get(first)?.clone();
+        for name in given {
+            let other = self.streams.get_mut(name).expect("a given fixture");
+            other.played = true;
+            if other.events != fixture.events {
+                self.two_answers(source, first, name);
+            }
+        }
+        Some(fixture)
+    }
+
+    fn two_answers(&mut self, source: &str, first: &str, second: &str) {
+        self.error(format!(
+            "{first:?} and {second:?} read one call of `{source}`, because they ask it the same question, so they get the same events. The test gives them different ones. Keep one `answer events` of the two, or give {second:?} other arguments."
+        ));
     }
 }
 
 pub(super) struct Subscription {
     fixture: Fixture,
+    /// The resources that share the call.
+    readers: Vec<String>,
     start: f64,
     open: Option<exact_plan::ActionsId>,
     next: usize,
@@ -165,21 +202,31 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.engine.test_matches(path, comparison)
     }
 
-    pub(super) fn subscribe(&mut self, ticket: Ticket, table: &Table) -> bool {
-        let (cap, work) = &self.books.held[&ticket];
-        let Some(fixture) = table.streams.get(&work.target) else {
+    /// Whether `ticket` belongs to a stream of the test. Two streams can close and open each
+    /// other without end, so past a limit of starts at one time a stream neither opens nor has
+    /// events.
+    pub(super) fn subscribe(&mut self, ticket: Ticket, table: &mut Table) -> bool {
+        let readers = self.stream_readers(ticket);
+        let work = &self.books.held[&ticket].1;
+        let Some(mut fixture) = table.shared_stream(&work.url, &readers) else {
             return false;
         };
-        let open = match &fixture.provider {
+        let mut open = match &fixture.provider {
             Provider::Http(spec) if work.method == "GET" => spec.on_open,
             Provider::Module(_) if work.method == CALL => None,
             _ => return false,
         };
         let start = self.engine.read_engine().now_ms();
+        if self.starts_without_end(&readers[0], table) {
+            fixture.events = Arc::default();
+            open = None;
+        }
+        let (cap, work) = &self.books.held[&ticket];
         self.streams.insert(
             ticket,
             Subscription {
-                fixture: fixture.clone(),
+                fixture,
+                readers,
                 start,
                 open,
                 next: 0,
@@ -195,10 +242,63 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         true
     }
 
+    fn starts_without_end(&mut self, reader: &str, table: &mut Table) -> bool {
+        let now = self.engine.read_engine().now_ms();
+        if self.stream_starts.0 != now {
+            self.stream_starts = (now, 0);
+        }
+        self.stream_starts.1 += 1;
+        let endless = self.stream_starts.1 > MAX_STARTS;
+        if endless {
+            table.error(format!(
+                "Streams started more than {MAX_STARTS} times without the clock moving, the last one for {reader:?}. A stream opens itself again, or two streams open each other."
+            ));
+        }
+        endless
+    }
+
+    /// The resources that read the call `ticket`.
+    fn stream_readers(&self, ticket: Ticket) -> Vec<String> {
+        let shared = self.engine.read_engine().stream_readers(ticket);
+        if shared.is_empty() {
+            return vec![self.books.held[&ticket].1.target.clone()];
+        }
+        shared.into_iter().map(str::to_owned).collect()
+    }
+
+    /// A resource that joins a call can bring its events. They answer a call that had none, and
+    /// are refused beside others.
+    pub(super) fn check_joined(&mut self, table: &mut Table) {
+        let now = self.engine.read_engine().now_ms();
+        let tickets: Vec<_> = self.streams.keys().copied().collect();
+        for ticket in tickets {
+            let readers = self.stream_readers(ticket);
+            let stream = self.streams.get_mut(&ticket).expect("a listed stream");
+            for name in readers.iter().filter(|name| !stream.readers.contains(name)) {
+                let Some(brought) = (table.streams.get_mut(name)).filter(|f| f.given && !f.played)
+                else {
+                    continue;
+                };
+                brought.played = true;
+                if !stream.fixture.given {
+                    (stream.fixture, stream.start, stream.next) = (brought.clone(), now, 0);
+                } else if brought.events != stream.fixture.events {
+                    let source = &self.books.held[&ticket].1.url;
+                    table.two_answers(source, &stream.fixture.resource, name);
+                }
+            }
+            stream.readers = readers;
+        }
+    }
+
+    /// A resource that joined a call takes its latest value now.
     fn next_stream(&self) -> Option<(Ticket, f64)> {
+        let engine = self.engine.read_engine();
+        let joined = engine.joined_stream().map(|t| (t, engine.now_ms()));
         self.streams
             .iter()
             .filter_map(|(&ticket, stream)| Some((ticket, stream.deadline()?)))
+            .chain(joined.filter(|(ticket, _)| self.streams.contains_key(ticket)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
@@ -255,6 +355,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             return false;
         }
         let now = self.engine.read_engine().now_ms();
+        let readers = self.stream_readers(ticket);
+        let joined = self.engine.read_engine().joined_stream() == Some(ticket);
         let stream = self.streams.get_mut(&ticket).unwrap();
         if stream.lost {
             let mut work = self.books.held[&ticket].1.clone();
@@ -268,7 +370,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Provider::Http(spec) => spec.on_end,
             Provider::Module(_) => None,
         };
-        let next = match stream.take(end) {
+        let next = if joined {
+            Ok(TestStream::Join)
+        } else {
+            stream.take(end)
+        };
+        let next = match next {
             // A clean end reconnects too, because a server closes a connection to recycle it.
             Ok(TestStream::End(..)) if stream.reconnects() => {
                 stream.lose(now);
@@ -305,9 +412,15 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             invalid |= verdict == Verdict::ReplyRefused;
             event = TestStream::End(Some("Invalid stream event"), end);
         }
-        // A refused callback is reported by its own turn.
-        if invalid {
-            self.record_test_failure(ticket, Verdict::ReplyRefused);
+        // A refused callback is reported by its own turn. A reader that could not take the value
+        // has left the call, which goes on for the others.
+        let reading = self.engine.read_engine().stream_readers(ticket);
+        let failed = |name: &String| invalid || !reading.contains(&name.as_str());
+        let failed: Vec<_> = readers.into_iter().filter(failed).collect();
+        if invalid || !reading.is_empty() {
+            for name in failed {
+                self.record_stream_failure(ticket, name);
+            }
         }
         true
     }

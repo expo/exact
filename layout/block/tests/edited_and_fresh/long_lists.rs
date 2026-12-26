@@ -525,7 +525,7 @@ fn an_item_added_to_a_column_shares_the_last_baseline() {
 }
 
 /// The rows of a list are not asked again when only the box that scrolls them gets another
-/// height, though the fast path declines each row.
+/// height, though the fast path declines each row, nor those that it takes.
 #[test]
 fn a_scrolled_list_keeps_its_declined_rows_at_a_new_height() {
     let root = |height| BoxStyle {
@@ -539,19 +539,21 @@ fn a_scrolled_list_keeps_its_declined_rows_at_a_new_height() {
         overflow: [Overflow::Auto; 2],
         ..style(Display::Block)
     };
-    let declined = BoxStyle {
-        order: 1,
-        ..style(Display::Block)
-    };
-    let work = |rows: usize| {
-        let rows = (0..rows).map(|_| row(vec![text(declined.clone(), 1)]));
+    let work = |rows: usize, align_self| {
+        let item = BoxStyle {
+            align_self,
+            ..style(Display::Block)
+        };
+        let rows = (0..rows).map(|_| row(vec![text(item.clone(), 1)]));
         let page = node(root(400.), vec![node(port.clone(), rows.collect())]);
         let edits = [380., 360.].map(|height| Edit::Style(0, root(height)));
         assert_fresh(page, &edits).map(|charges| charges[1..].to_vec())
     };
-    let [short, long] = [20, 60].map(|rows| work(rows).concat());
-    let same = short.iter().zip(&long).all(|(s, l)| *l <= s + 1);
-    assert!(same, "{short:?} {long:?}");
+    for align in [AlignSelf::LastBaseline, AlignSelf::Auto] {
+        let [short, long] = [20, 60].map(|rows| work(rows, align).concat());
+        let same = short.iter().zip(&long).all(|(s, l)| *l <= s + 1);
+        assert!(same, "{short:?} {long:?}");
+    }
 }
 
 /// Words that count how often they are measured.
@@ -653,7 +655,7 @@ fn a_column_measured_first_lays_out_its_content_once() {
     assert!(given * 4 <= automatic * 5, "{given} {automatic}");
 }
 
-/// The fast path declines the innermost row for its alignment. A resize tries the columns
+/// The fast path declines the innermost container for its styles. A resize tries the columns
 /// around it once, and the next resizes do not.
 #[test]
 fn resizes_do_not_try_again_the_boxes_around_one_declined_for_its_styles() {
@@ -662,12 +664,7 @@ fn resizes_do_not_try_again_the_boxes_around_one_declined_for_its_styles() {
         size: [px(width), LengthValue::Auto],
         ..flex(FlexDirection::Column)
     };
-    let nested = |align_items| {
-        let line = BoxStyle {
-            align_items,
-            ..flex(FlexDirection::Row)
-        };
-        let mut inner = node(line, vec![words(2), words(1)]);
+    let nested = |mut inner: Node| {
         for _ in 0..6 {
             let list = node(
                 flex(FlexDirection::Column),
@@ -678,10 +675,41 @@ fn resizes_do_not_try_again_the_boxes_around_one_declined_for_its_styles() {
         let edits = [290., 280., 270., 260., 250.].map(|width| Edit::Style(0, page(width)));
         assert_fresh(node(page(300.), vec![inner]), &edits)
     };
-    let [declined, taken] = [AlignItems::LastBaseline, AlignItems::FlexStart].map(nested);
-    let [work, steps] = declined;
-    assert!(work[2] * 4 < work[1] * 3 && work[1] < steps[1], "{work:?}");
-    assert!(work[2] * 3 < taken[0][2] * 5, "{work:?} {taken:?}");
+    let row = flex(FlexDirection::Row);
+    let of_words = |innermost| node(innermost, vec![words(2), words(1)]);
+    let taken = nested(of_words(row.clone()));
+    let columns = grid(Display::Grid, 2);
+    let mut rows = columns.clone();
+    let fit = GridTrackSize::FitContent(px(30.));
+    rows.grid.rows = [fit].into_iter().collect();
+    let declined = [
+        BoxStyle {
+            align_items: AlignItems::LastBaseline,
+            ..row.clone()
+        },
+        BoxStyle {
+            flex_wrap: FlexWrap::WrapReverse,
+            ..row.clone()
+        },
+        BoxStyle {
+            flex_wrap: FlexWrap::Wrap,
+            max_size: [LengthValue::Auto, px(900.)],
+            ..flex(FlexDirection::Column)
+        },
+        style(Display::Grid),
+        BoxStyle {
+            align_items: AlignItems::LastBaseline,
+            ..columns
+        },
+        rows.clone(),
+    ];
+    // A row also declines an item for the width of what is in it.
+    let holder = node(row, vec![block(vec![of_words(rows)]), words(1)]);
+    for innermost in declined.map(of_words).into_iter().chain([holder]) {
+        let [work, steps] = nested(innermost);
+        assert!(work[2] * 5 < work[1] * 4 && work[1] < steps[1], "{work:?}");
+        assert!(work[2] < taken[0][2] * 5 / 2, "{work:?} {taken:?}");
+    }
 }
 
 /// A resize that changes only the height leaves the rows of a list where they are, though the

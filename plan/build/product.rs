@@ -175,6 +175,7 @@ fn readers(plan: &str) -> Selection {
             shared_answers,
             send_keys,
             shared_derives: true,
+            run_room: true,
         };
         return whole(code, general);
     };

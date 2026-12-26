@@ -768,6 +768,22 @@ struct GlassButtonProbeMain {
         "first glass configuration transition kept stale legacy image")
       btn.symbolTint = nil
 
+      // On an iPad UIKit draws one pointer highlight for a native face, and none for a reused view.
+      check(!btn.isPointerInteractionEnabled, "a phone's button must not track a pointer")
+      if #available(iOS 17.0, *) {
+        btn.traitOverrides.userInterfaceIdiom = .pad
+        btn.updateTraitsIfNeeded()
+        for title in ["Good", "Again"] {
+          snap.captions[1] = (first: 2, title: title)
+          host.buttonFace(1)
+          check(btn.isPointerInteractionEnabled, "an iPad button must have a pointer highlight")
+        }
+        btn.resetSceneConfiguration()
+        check(!btn.isPointerInteractionEnabled, "a reused button kept its pointer highlight")
+        btn.traitOverrides.remove(UITraitUserInterfaceIdiom.self)
+        btn.faceSignature = nil
+      }
+
       // Uncolored non-filled disabled_styled button preserves active tint foreground without double-dimming.
       btn.tintColor = .systemBlue
       btn.isEnabled = false

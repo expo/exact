@@ -195,6 +195,7 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
                 Value::Number(exact_plan::strings::first_day_of_week(format_locale).into())
             }
             "resolvedLocale" => Value::str(&facts.resolved_locale),
+            "direction" => Value::str(plan.direction_in(&facts.resolved_locale)),
             "timeZone" => Value::str(&facts.time_zone),
             "seed" => Value::Number(facts.seed),
             _ => return None,

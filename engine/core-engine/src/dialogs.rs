@@ -23,7 +23,7 @@ pub(super) struct DialogState {
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
     pub(super) invoker_shows: Vec<(Node, bool)>,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
-    pub(super) live_request: Option<u64>,
+    pub(super) live_request: Option<(u64, bool)>,
 }
 
 impl DialogState {
@@ -223,6 +223,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref().expect("mounted dialog target");
         let live = |(node, g)| session.shown_target(&self.view.numbers, node, g).is_some();
         let scene = self.view.scene.snapshot();
+        // Its host knows whether the search of a header is open (LLP 1263.002 D1).
+        let is_search = |id| {
+            scene
+                .item(id)
+                .is_some_and(|item| item.node.kind == Kind::Field as u32)
+                && scene.row::<exact_scene::ChromeItem>(id).is_some()
+        };
         let is_sheet = |id| {
             cfg!(exact_host_appkit)
                 && matches!(scene.row::<exact_scene::Dialog>(id), Some((r, _)) if r.kind == 1)
@@ -240,6 +247,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let source = command.popover.and_then(|p| p.source);
             let pos = open.iter().position(|&(node, _)| node == id);
             match (command.action, pos) {
+                (Close, None) if is_search(id) => {}
                 (Close | Hide, None) => return false,
                 (Show, Some(i)) if open[i].1.is_none() || open[i].1 == source => return false,
                 (Show, Some(i)) => open[i].1 = source,
@@ -300,9 +308,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// A pending invoker uses the policy that will be projected after due work.
+    /// `popover` says that the dialog was opened as one.
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
-    pub fn check_live_request(&mut self, request: u64) {
-        self.view.dialogs.live_request = Some(request);
+    pub fn check_live_request(&mut self, request: u64, popover: bool) {
+        self.view.dialogs.live_request = Some((request, popover));
+    }
+
+    /// Whether the dialog of a live request can still be asked to close.
+    #[cfg(all(exact_canvas_pans, exact_dialogs))]
+    pub(super) fn takes_live_request(&self, node: u32, _popover: bool) -> bool {
+        self.with_input_scene(|scene| {
+            let Some((row, _)) = scene.row::<exact_scene::Dialog>(node) else {
+                return false;
+            };
+            let closedby = row.closedby;
+            #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+            let closedby = if _popover {
+                self.popover_closedby(row)
+            } else {
+                closedby
+            };
+            row.commanded != 0 && closedby != 0
+        })
+        .unwrap_or(false)
     }
 
     /// If an earlier transition wins after due work, leave the request in the host

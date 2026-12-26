@@ -89,21 +89,25 @@ pub fn uikit_search(plan: &Plan) -> bool {
     header_search(plan) || plan.router.is_some() && toolbar_search(plan)
 }
 
-/// Whether a search field can be a direct child of a row that the engine's `publish_toolbar` takes.
-fn toolbar_search(plan: &Plan) -> bool {
+/// Whether a row asks for the page's bottom toolbar, which the engine's `publish_toolbar` fills.
+pub(super) fn bottom_toolbar(plan: &Plan, row: &NodesRow) -> bool {
     use exact_apple_stamp::popovers::last_prop;
+    !appearance_none(plan, row)
+        && last_prop(plan, row, PropId::AccessibilityRole)
+            .is_some_and(|b| names_role(plan, b.expr, &["toolbar"]))
+        && last_prop(plan, row, PropId::ToolbarPlacement)
+            .is_some_and(|b| may_return_word(plan, &b, "bottom"))
+}
+
+/// Whether a search field can be a direct child of a bottom toolbar.
+fn toolbar_search(plan: &Plan) -> bool {
     let mut cache = ComponentCache::default();
     let mounts: Mounts = Mounts::new(plan, &mut cache);
-    let toolbar = |row: &NodesRow| {
-        !appearance_none(plan, row)
-            && last_prop(plan, row, PropId::AccessibilityRole)
-                .is_some_and(|b| names_role(plan, b.expr, &["toolbar"]))
-            && last_prop(plan, row, PropId::ToolbarPlacement)
-                .is_some_and(|b| may_return_word(plan, &b, "bottom"))
-    };
     search_fields(plan).any(|field| {
         let parents = mounts.ancestors_until(field.parent, field.arm, None, |_, _, _| true);
-        parents.into_iter().any(|id| toolbar(&plan.node(id)))
+        parents
+            .into_iter()
+            .any(|id| bottom_toolbar(plan, &plan.node(id)))
     })
 }
 

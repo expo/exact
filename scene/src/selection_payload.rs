@@ -27,6 +27,8 @@ pub struct SelectionPayload<'a, Fragment> {
     pub replacement: Option<&'a str>,
     pub offsets: [u32; 2],
     pub direction: &'a str,
+    /// The host's name for the text of a field, for a `TextRange` (LLP 1258.001 D3.2).
+    pub name: Option<&'a str>,
     pub changed: bool,
     pub bounds: Option<[f64; 4]>,
     pub fragments: Vec<Fragment>,
@@ -55,7 +57,7 @@ impl<'a, Fragment> SelectionPayload<'a, Fragment> {
             (None, raw)
         };
         let (header, text) = raw.split_once('\n')?;
-        let mut words = header.split_ascii_whitespace();
+        let mut words = header.split_ascii_whitespace().peekable();
         let start = words.next()?.parse::<u32>().ok()?;
         let end = words.next()?.parse::<u32>().ok()?;
         let direction = words.next()?;
@@ -66,6 +68,8 @@ impl<'a, Fragment> SelectionPayload<'a, Fragment> {
             (false, "measure") => false,
             _ => return None,
         };
+        let name = words.next_if(|word| word.starts_with('#'));
+        let name = name.map(|word| &word[1..]);
         let length = end.checked_sub(start)?;
         if secure && !replacing {
             if !text.is_empty() {
@@ -113,6 +117,7 @@ impl<'a, Fragment> SelectionPayload<'a, Fragment> {
             replacement,
             offsets: [start, end],
             direction,
+            name,
             changed,
             bounds,
             fragments,

@@ -1085,6 +1085,39 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
                     with self.assertRaisesRegex(ValueError, name):
                         grants()
 
+            # App Store Connect refuses a CloudKit app that signs no Production environment (90046).
+            services, containers, environment = (f"com.apple.developer.icloud-{name}" for name in (
+                "services", "container-identifiers", "container-environment"))
+            record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": "device.cloudkit"}]}))
+            shared = "device.cloudkit iCloud.org.example.shared"
+            for grant, container in (("device.cloudkit", "iCloud.dev.exact.shop"), (shared, shared.split()[1])):
+                config["grants"] = [grant]
+                allowed = {services: "*", containers: [container], environment: ["Production", "Development"]}
+                with patch.dict(profile["Entitlements"], allowed):
+                    signed = grants()
+                    self.assertEqual({key: signed[key] for key in allowed},
+                                     {services: ["CloudKit"], containers: [container], environment: "Production"})
+                    for key, value in ((services, ["CloudDocuments"]), (containers, ["iCloud.other"]),
+                                       (environment, ["Development"]), (environment, None)):
+                        with patch.dict(profile["Entitlements"], {key: value}), \
+                             self.assertRaisesRegex(ValueError, f"{container}.*{key}"):
+                            grants()
+            config["grants"] = []
+            with self.assertRaisesRegex(ValueError, "Approve device.cloudkit in app.json"):
+                grants()
+            # `exact check` answers the same cases, in the tests of device.rs.
+            cases = json.loads((worker.ROOT / "plan/analysis/src/cloudkit_grants.json").read_bytes())
+            with patch.dict(profile["Entitlements"], dict.fromkeys((services, containers, environment), "*")):
+                for case in cases:
+                    config["grants"] = case["grants"]
+                    with self.subTest(case=case):
+                        if "refused" in case:
+                            with self.assertRaises(ValueError) as error:
+                                grants()
+                            self.assertIn(case["refused"][0], str(error.exception))
+                        else:
+                            self.assertEqual(grants()[containers], [case["container"] or "iCloud.dev.exact.shop"])
+
     def test_store_checks_declared_apple_purposes_without_a_provider(self):
         root, meta, app, info = self.unsigned_archive()
         key = "NSMicrophoneUsageDescription"

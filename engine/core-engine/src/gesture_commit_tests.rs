@@ -48,9 +48,12 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
         (Contextmenu, "3,4,5,6,0,0,48"),
         (PointerMove, "3,4,5,6,0,0,16"),
     ] {
-        assert!(parse_core_gesture_commit(kind, payload, [0.; 2], true).is_none());
+        assert!(parse_core_gesture_commit(kind, payload, [0.; 2], [false, true]).is_none());
     }
-    assert!(parse_core_gesture_commit(PointerMove, "-120,4,5,6,0.5,1,3", [0.; 2], true).is_some());
+    assert!(
+        parse_core_gesture_commit(PointerMove, "-120,4,5,6,0.5,1,3", [0.; 2], [false, true])
+            .is_some()
+    );
     let click = |pointer, button, buttons, flags, character| {
         super::super::pointer_record(
             pointer,
@@ -60,7 +63,7 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
             buttons,
             0.,
             flags,
-            character,
+            [None, character],
         )
     };
     let character = Value::record(vec![Value::Number(2.), Value::Number(3.)]);
@@ -79,15 +82,36 @@ fn pointer_records_refuse_invalid_edges_and_coordinates() {
         ),
     ] {
         assert_eq!(
-            parse_core_gesture_commit(Contextmenu, payload, [0.; 2], true),
+            parse_core_gesture_commit(Contextmenu, payload, [0.; 2], [false, true]),
             Some(vec![record])
         );
     }
     // The development host measures for every plan, and this one does not name the field.
     assert_eq!(
-        parse_core_gesture_commit(Contextmenu, "3,4,5,6,0,2,0,2,3", [0.; 2], false),
+        parse_core_gesture_commit(Contextmenu, "3,4,5,6,0,2,0,2,3", [0.; 2], [false; 2]),
         Some(vec![click("mouse", 2., 2., 0, None)])
     );
+    // A menu's event has no primary pointer, as in a browser.
+    for (kind, payload, primary) in [
+        (PointerDown, "3,4,5,6,0,1,0", true),
+        (Contextmenu, "3,4,5,6,0,1,0", false),
+    ] {
+        let at = ([3., 4.], [5., 6.]);
+        let record = super::super::pointer_record(
+            "mouse",
+            at.0,
+            at.1,
+            0.,
+            1.,
+            0.,
+            0,
+            [Some(Value::Bool(primary)), None],
+        );
+        assert_eq!(
+            parse_core_gesture_commit(kind, payload, [0.; 2], [true, false]),
+            Some(vec![record])
+        );
+    }
 }
 
 #[test]
@@ -120,12 +144,12 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
         assert_eq!(super::super::native_kind(kind), Some(event));
         let expected = args.iter().copied().map(Value::Number).collect();
         assert_eq!(
-            parse_core_gesture_commit(kind, payload, [0.; 2], true),
+            parse_core_gesture_commit(kind, payload, [0.; 2], [false, true]),
             Some(expected)
         );
     }
     assert_eq!(
-        parse_core_gesture_commit(DoubleTap, "100.5,-7", [0.; 2], true),
+        parse_core_gesture_commit(DoubleTap, "100.5,-7", [0.; 2], [false, true]),
         Some(vec![Value::record(vec![
             Value::Number(100.5),
             Value::Number(-7.)
@@ -133,7 +157,7 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
     );
     let record = [40., 146., 1.].map(Value::Number).to_vec();
     assert_eq!(
-        parse_core_gesture_commit(PanRelease, "0,-7.5,40,146,1", [0.; 2], true),
+        parse_core_gesture_commit(PanRelease, "0,-7.5,40,146,1", [0.; 2], [false, true]),
         Some(vec![
             Value::Number(0.),
             Value::Number(-7.5),
@@ -163,7 +187,7 @@ fn gesture_commit_core_parser_validates_domains_and_bounds() {
         (TransformRelease, "10,20,0,1,2,0.1"),
     ] {
         assert!(
-            parse_core_gesture_commit(kind, payload, [0.; 2], true).is_none(),
+            parse_core_gesture_commit(kind, payload, [0.; 2], [false, true]).is_none(),
             "{kind:?} {payload}"
         );
     }
@@ -207,6 +231,73 @@ fn a_positionless_double_tap_runs_only_a_fully_bound_action() {
         assert_eq!(
             host.engine.slot_by_name("result"),
             Some(&Value::Number(result))
+        );
+    }
+}
+
+// The core refuses the event for a host other than AppKit and UIKit.
+#[test]
+#[cfg(exact_host_appkit)]
+fn a_hover_hands_its_box_only_to_an_action_that_takes_it() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state result = 0
+  action enter(inside: bool):
+    result = inside ? 1 : 2
+  action show(id: number, inside: bool, e: HoverEvent):
+    result = inside && e.pointerType == "pen" ? id + e.x + e.width : e.width
+  view:
+    column:
+      view testId="plain" height=80 hover=enter
+      view testId="photo" height=80 hover=show(1000)
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.install_hover_receiver();
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    for (name, kind, value, verdict, result) in [
+        ("plain", NativeEvent::HoverEnter, "", Verdict::Accepted, 1.),
+        ("plain", NativeEvent::HoverLeave, "", Verdict::Accepted, 2.),
+        (
+            "photo",
+            NativeEvent::HoverEnter,
+            "4,5,30,20,1",
+            Verdict::Accepted,
+            1034.,
+        ),
+        (
+            "photo",
+            NativeEvent::HoverEnter,
+            "4,5,30",
+            Verdict::AppRefused,
+            1034.,
+        ),
+        (
+            "photo",
+            NativeEvent::HoverEnter,
+            "4,5,30,20,0",
+            Verdict::Accepted,
+            30.,
+        ),
+        ("photo", NativeEvent::HoverLeave, "", Verdict::Accepted, 0.),
+    ] {
+        let node = host.node(name);
+        let generation = host.scene.item(node).unwrap().node.generation;
+        let event = Event::Native {
+            target: Target::new(host.scene.header.revision, node, generation),
+            kind,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), verdict, "{name} {value}");
+        assert_eq!(
+            host.engine.slot_by_name("result"),
+            Some(&Value::Number(result)),
+            "{name} {value}"
         );
     }
 }

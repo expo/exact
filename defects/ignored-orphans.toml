@@ -338,6 +338,7 @@ web = [
     "web/tests/adoption/cut.test.mjs",
     "web/tests/app-data-browser.test.mjs",
     "web/tests/app-data-trial.test.mjs",
+    "web/tests/app-files-browser.test.mjs",
     "web/tests/baked-arrangement-browser.test.mjs",
     "web/tests/baked-guards-browser.test.mjs",
     "web/tests/bar-activation.test.mjs",

@@ -913,7 +913,8 @@ class ExactFieldHost {
     }
     val scene = SceneState()
 }
-class CanvasPrimitives
+typealias LabelPaint = android.text.TextPaint
+class CanvasPrimitives { fun leading(node: SceneNode, paint: LabelPaint) = 0f }
 class OwnerGate { fun post(block: Runnable) = false }
 class Tier2Host {
     fun clear() {}
@@ -1003,6 +1004,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SelectMenuStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TextSelectionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ContextPressStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/Toggles.kt"))
             .arg(root.join("app/src/main/java/exact/android/SliderStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
@@ -1012,8 +1014,10 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/MaterialBackdropStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/BorderPatternStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/BoxShadowStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ImageBlurStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/HitSlopStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PressFeedbackStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/press/ElementActions.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
@@ -1028,6 +1032,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/CanvasMotion.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactTransformsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactGradientsStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/AtomsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactBackdropBlurStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/CanvasEffects.kt"))
             .arg(root.join("app/src/main/java/exact/android/LayoutMotionStub.kt"))
@@ -1037,6 +1042,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PlacementStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/DisclosureStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldCommandsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ParagraphStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/InlineControlsStub.kt"))
@@ -1114,12 +1120,15 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("tests/jvm/NativeModuleContextTest.kt"))
             .arg(root.join("tests/jvm/NativeViewOcclusionAndLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHostLifecycleTest.kt"))
+            .arg(root.join("tests/jvm/NativeViewImages.kt"))
+            .arg(root.join("app/src/main/java/exact/android/images/ImageResults.kt"))
             .arg(root.join("tests/jvm/NativeHandoffTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHardeningTest.kt"))
             .arg(root.join("tests/jvm/NativeServiceTest.kt"))
             .arg(root.join("tests/jvm/Activity.kt"))
             .arg(root.join("tests/jvm/NativeStretchTest.kt"))
             .arg(root.join("tests/jvm/ToggleStateTest.kt"))
+            .arg(root.join("tests/jvm/ElementActionsTest.kt"))
             .output()
             .expect("invoke kotlinc for JVM tests");
         assert!(
@@ -1131,6 +1140,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
 
         std::fs::remove_file(prod_classes.join("exact/android/ExactGradientsStubKt.class"))
             .unwrap();
+        std::fs::remove_file(prod_classes.join("exact/android/AtomsStubKt.class")).unwrap();
         // D8 keeps field reads even when every backdrop has a null gradient.
         let plan = jdk
             .command("javap")

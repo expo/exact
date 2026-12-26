@@ -71,7 +71,7 @@ pub fn compile_applier_probe(
     for (name, old, new, expected) in [
         (
             "border_change",
-            "if border != retainedBorder(id, whole: whole)",
+            "if border != (whole ? 0 : scrollBorder(views[id]))",
             "if false",
             "border missed the port",
         ),
@@ -86,6 +86,12 @@ pub fn compile_applier_probe(
             "let border = scrollBorder(parent)",
             "let border = scrollBorder(resolved)",
             "border missed a row",
+        ),
+        (
+            "skip_field_place",
+            "      placeField?()\n",
+            "",
+            "a taller port did not place its field again",
         ),
         (
             "leaf_rows_only",
@@ -421,7 +427,7 @@ void exact_session_free(void *raw) { (void)raw; }
         &links_path,
         format!(
             "{fold_hooks}\n{hatch_hooks}\n\
-             @MainActor @inline(__always) func materialFace(_ view: SessionView, _ id: UInt32) {{ view.syncMaterialFace(id) }}\n\
+             @MainActor @inline(__always) func syncLinkedFaces(_ view: SessionView, _ id: UInt32) {{ view.syncMaterialFace(id) }}\n\
              {extents}\n"
         ),
     )

@@ -677,6 +677,31 @@ fn an_action_that_nothing_calls_links_no_haptics() {
     }
 }
 
+/// LLP 1263.004 D13: Android has no swipe groups, and reveals Delete for a row and a card.
+#[test]
+fn android_takes_a_cards_delete_and_no_authored_swipe_group() {
+    let scroll = "scroll height=60 swipeContent=\"row\" swipeTrailing=SwipeActions(ids=[\"go\"], allowsFullSwipe=true) overflow-x=\"scroll\" overflow-y=\"hidden\" scroll-snap-type=\"x mandatory\":\n        row id=\"row\" width=\"100%\" scroll-snap-align=\"start\":\n          text \"Row\"\n        button \"Go\" id=\"go\" press=go width=80";
+    for (view, refused) in [
+        ("column delete=go:\n        text \"Card\"", None),
+        (
+            "list:\n        row delete=go:\n          text \"Row\"",
+            None,
+        ),
+        (scroll, Some(1)),
+    ] {
+        let source = format!(
+            "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n    column width=390 height=600:\n      {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let missing = |host| {
+            let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+            report.missing.get("value.SwipeActions").copied()
+        };
+        assert_eq!(missing(AdmissionHost::AndroidCanvas), refused, "{view}");
+        assert_eq!(missing(AdmissionHost::UIKit), None, "{view}");
+    }
+}
+
 #[test]
 fn android_open_url_and_share_need_the_command_drain() {
     let compile = |command: &str| {
@@ -957,6 +982,62 @@ fn android_pan_needs_one_drag_owner() {
     }
 }
 
+#[test]
+fn a_native_host_refuses_a_swipe_that_cancels_a_press_at_its_knee() {
+    use AdmissionHost::*;
+    let refused = |gesture: &str, host| {
+        let source = format!(
+            r#"component App:
+  state n = 0
+  state held = "swipe(both, cancel-press=knee)"
+  action more:
+    n = n + 1
+  view:
+    column:
+      text "cancel-press=knee"
+      column gesture="swipe(left)" data-note="cancel-press=knee":
+        button "More" press=more
+      column gesture={gesture}
+"#
+        );
+        // An unread state still keeps its text in the plan.
+        let source = match gesture {
+            "held" => source,
+            _ => source.replace(", cancel-press=knee)\"\n  action", ")\"\n  action"),
+        };
+        let plan = contract::compile(&source).unwrap();
+        let mut sites = 0;
+        let gaps = DYNAMIC.admit_on(host, &plan, |at, key| {
+            let named = matches!(at, AdmissionSite::NodeBinding(..));
+            sites += usize::from(named && key == presentation::CANCEL_PRESS);
+        });
+        let count = gaps
+            .unwrap()
+            .missing
+            .get(presentation::CANCEL_PRESS)
+            .copied();
+        (count.unwrap_or(0), sites)
+    };
+    for host in [Gtk, UIKit, AppKit, AndroidCanvas, AndroidHybrid] {
+        for (gesture, expected) in [
+            (r#""swipe(both, knee=64)""#, (0, 0)),
+            (r#""swipe(both, cancel-press=knee)""#, (1, 1)),
+            (
+                r#"(n > 1 ? "swipe(left, cancel-press = knee)" : "pan")"#,
+                (1, 1),
+            ),
+            ("`swipe(both, cancel-press=knee, commit=${n})`", (1, 1)),
+            ("held", (1, 0)),
+        ] {
+            assert_eq!(refused(gesture, host), expected, "{} {gesture}", host as u8);
+        }
+    }
+    assert_eq!(
+        refused(r#""swipe(both, cancel-press=knee)""#, Portable),
+        (0, 0)
+    );
+}
+
 #[cfg(exact_native)]
 #[test]
 fn viewport_fit_can_follow_the_top_route_only_with_valid_results() {
@@ -983,6 +1064,43 @@ component App
     }
     for (yes, no) in [("unknown", "auto"), ("cover", "unknown")] {
         assert_eq!(missing(yes, no).get("value.prop.viewportFit"), Some(&1));
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_canvas_asks_for_a_text_keyboard_or_none_and_a_view_for_no_keyboard() {
+    let missing = |tag, mode| {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state on = false
+  action hear(key: string)
+    on = !on
+  view
+    column
+      {tag} tabindex=0 inputmode={mode} keydown=hear
+"#
+        ))
+        .unwrap();
+        DYNAMIC
+            .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
+            .unwrap()
+            .missing
+    };
+    for mode in [r#""text""#, r#"(on ? "text" : "none")"#] {
+        assert!(missing("canvas", mode).is_empty(), "{mode}");
+    }
+    for (tag, mode) in [
+        ("canvas", r#""email""#),
+        ("canvas", r#"(on ? "numeric" : "none")"#),
+        ("view", r#""text""#),
+        ("view", r#""none""#),
+    ] {
+        assert_eq!(
+            missing(tag, mode).get("value.prop.inputMode"),
+            Some(&1),
+            "{tag} {mode}"
+        );
     }
 }
 
@@ -1332,6 +1450,23 @@ pub(super) fn local_drawing_rows() -> [&'static str; 10] {
         assert_eq!(report.missing.contains_key(key), absent, "{key}");
     }
     keys
+}
+
+#[cfg(any(not(exact_core_product), exact_vectors))]
+#[test]
+fn the_units_of_a_literal_dash_offset_are_the_catalogues() {
+    for offset in ["2", "\"2\"", "\"2px\"", "\"10pt\"", "\"-1mm\""] {
+        let source = format!("component App:\n  view:\n    svg width=9 height=9:\n      circle r=4 stroke=\"red\" stroke-dasharray=4 stroke-dashoffset={offset}\n");
+        for host in [
+            AdmissionHost::UIKit,
+            AdmissionHost::AppKit,
+            AdmissionHost::AndroidCanvas,
+        ] {
+            let plan = contract::compile(&source).unwrap();
+            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            assert!(missing.is_empty(), "{offset}: {missing:?}");
+        }
+    }
 }
 
 #[cfg(any(not(exact_core_product), exact_vector_gradients))]

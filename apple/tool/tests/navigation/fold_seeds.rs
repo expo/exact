@@ -11,6 +11,7 @@ pub const STRIPS: &str = concat!(
     include_str!("../../../swift/ScrollPositionAxes.swift"),
     include_str!("../../../swift/ScrollPosition.swift"),
     include_str!("../../../swift/Reveal.swift"),
+    include_str!("../../../reveal/RevealOffset.swift"),
     include_str!("../ScrollPositionScene.swift"),
     include_str!("InsetStrips.swift"),
     include_str!("LayoutPublication.swift"),

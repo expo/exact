@@ -311,6 +311,28 @@ component App:
                 with self.assertRaisesRegex(dev.Refusal, key):
                     dev.grants(dict(self.profile, Entitlements={**allowed, **replacement}),
                                REQUIRED, None, self.now)
+        icloud = {dev.SERVICES: ["CloudKit"], dev.CONTAINERS: ["iCloud.org.example.shared"],
+                  dev.ENVIRONMENT: "Development"}
+        profile = {**self.profile["Entitlements"], dev.SERVICES: "*",
+                   dev.CONTAINERS: ["iCloud.org.example.other", "iCloud.org.example.shared"],
+                   dev.ENVIRONMENT: ["Production", "Development"]}
+        required = {**REQUIRED, **icloud}
+        result = dev.grants(dict(self.profile, Entitlements=profile), required, None, self.now)
+        self.assertEqual({key: result[key] for key in icloud}, icloud)
+        for key, values in ((dev.SERVICES, ["CloudDocuments"]), (dev.CONTAINERS, ["iCloud.org.example"]),
+                            (dev.ENVIRONMENT, "Production")):
+            for value in (values, None):
+                with self.assertRaisesRegex(dev.Refusal, key) as refused:
+                    dev.grants(dict(self.profile, Entitlements={**profile, key: value}), required, None, self.now)
+                self.assertIn("iCloud.org.example.shared", refused.exception.fix)
+        other = "com.apple.developer.icloud-other"
+        wide = dict(self.profile, Entitlements={**profile, **dict.fromkeys((*icloud, other), "*")})
+        for key, value in ((dev.SERVICES, []), (dev.CONTAINERS, []), (dev.CONTAINERS, None),
+                           (dev.ENVIRONMENT, ""), (dev.ENVIRONMENT, "Production"), (other, ["CloudKit"])):
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(dev.Refusal, key):
+                dev.grants(wide, {**required, key: value}, None, self.now)
+        with self.assertRaisesRegex(dev.Refusal, dev.CONTAINERS):
+            dev.grants(wide, {k: v for k, v in required.items() if k != dev.CONTAINERS}, None, self.now)
         push = "aps-environment"
         required = {**REQUIRED, push: "development"}
         self.assertEqual(dev.grants(self.profile, required, None, self.now)[push], "development")

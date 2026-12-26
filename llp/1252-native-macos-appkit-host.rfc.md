@@ -2797,7 +2797,9 @@ displayed frame until it takes another frame or closes the window.
 The shaper and mutable catalogue stay on the worker.
 
 Tier-2 text under `line-height: normal` rounds the ascent, descent and
-line gap of its face to whole pixels, as browsers do (LLP 1186). On a
+line gap of its face to whole pixels, as browsers do (LLP 1186). AppKit
+text does the same in an app with fonts of its own, for each line and in
+editors (LLP 1172.001). On a
 1x display AppKit aligns a fractional box to the pixel grid. System text at 14 px is 16.49 px high before rounding, so its
 raster could be 16 px high and cut the tails of `g`, `p` and `y`.
 `mail::selection::character_ranges_on_appkit` checks for 17 px in both tiers.

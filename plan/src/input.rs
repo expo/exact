@@ -179,7 +179,7 @@ pub struct Tables {
     /// Limits on one request.
     #[cfg(exact_timeouts)]
     pub timeouts: bool,
-    /// Expressions read when gated or keyed one-shots arm.
+    /// Expressions read when gated or keyed tasks arm.
     pub timer_delays: bool,
     /// Declared scalar literals for omitted fields.
     #[cfg(exact_field_defaults)]

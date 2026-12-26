@@ -49,6 +49,19 @@ private fun testSheetBars() {
     requireHybridEquals(true, attached === bars(hidden, previous = attached), "a repeat dispatch reuses the appearance")
 }
 
+private fun testPopoversLeaveThePageInReach() {
+    val popovers = setOf(3, 4)
+    fun reach(vararg open: Int) = (listOf(0) + open.toList())
+        .filter { isUnderPopoversOnly(open.toList(), it, popovers::contains) }
+    requireHybridEquals(listOf(0), reach(), "the page alone")
+    requireHybridEquals(listOf(0, 3), reach(3), "the page under a popover")
+    requireHybridEquals(listOf(0, 3, 4), reach(3, 4), "two popovers")
+    requireHybridEquals(listOf(1), reach(1), "a modal dialog covers the page")
+    requireHybridEquals(listOf(1, 3), reach(1, 3), "a popover in a sheet")
+    requireHybridEquals(listOf(1), reach(3, 1), "a dialog over a popover")
+    requireHybridEquals(false, isUnderPopoversOnly(listOf(3), 1, popovers::contains), "a dialog that has left")
+}
+
 private fun testPopoverPlaces() {
     val free = Rect(0, 100, 1000, 2000)
     val (above, below, left, right) = listOf(1, 2, 3, 4)
@@ -89,6 +102,7 @@ private fun testPopoverPlaces() {
 
 internal fun testDialogSheetDetentsAndGrabber() {
     testPopoverPlaces()
+    testPopoversLeaveThePageInReach()
     // 1. Detent grammar parsing parity with kernel/schema/src/detents.rs.
     requireHybridEquals(listOf(SheetDetent.FitContent), parseSheetDetents(""), "empty detents")
     requireHybridEquals(listOf(SheetDetent.Medium), parseSheetDetents("medium"), "medium")

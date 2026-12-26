@@ -36,8 +36,11 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
         ("/*work{*/", "/*work{*//*work{*/"),
         ("/*args{*/", ""),
         ("/*settle{*/", ""),
+        ("/*sent{*/", ""),
     ] {
-        assert!(launch_template(&template.replacen(marker, seed, 1), true, true, true).is_err());
+        assert!(
+            launch_template(&template.replacen(marker, seed, 1), true, true, true, true).is_err()
+        );
     }
 }
 
@@ -427,7 +430,7 @@ component App:
 fn assert_launch(plan: &Plan, path: &str, args: &str) {
     let runner = crate::projection::boot(exact_plan::Plan::clone(plan), path).unwrap();
     let set = LaunchSet::<String>::derive(plan);
-    let html = document(plan, &runner, &set, false).unwrap().html;
+    let html = document(plan, &runner, &set, false, false).unwrap().html;
     assert!(
         html.contains("<script data-exact-route-requests>"),
         "{path}: {html}"
@@ -518,7 +521,7 @@ fn seeded_route_requests_refuses_non_scalar_source_param_while_admitting_scalar_
     let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/items/7").unwrap();
     let set = LaunchSet::<String>::derive(&compiled);
     assert!(
-        !document(&Plan::new(&compiled), &runner, &set, false)
+        !document(&Plan::new(&compiled), &runner, &set, false, false)
             .unwrap()
             .html
             .is_empty(),
@@ -538,7 +541,7 @@ fn seeded_route_requests_refuses_non_scalar_source_param_while_admitting_scalar_
     let param_idx = mutated.sources[0].params.start as usize;
     mutated.source_params[param_idx].ty = exact_plan::TypesId(list_ty_idx);
     let plan_mutated = Plan::new(&mutated);
-    let launched = document(&plan_mutated, &runner, &set, false).unwrap();
+    let launched = document(&plan_mutated, &runner, &set, false, false).unwrap();
     assert!(
         launched.html.is_empty(),
         "seeded non-scalar source parameter must still bail out: {}",
@@ -552,7 +555,7 @@ fn apps_shop_emits_web_launch_script_and_preconnect_while_hello_emits_zero() {
     let (compiled, _) = contract::compile_path_mapped(std::path::Path::new(shop)).unwrap();
     let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/").unwrap();
     let set = LaunchSet::<String>::derive(&compiled);
-    let launched = document(&Plan::new(&compiled), &runner, &set, false).unwrap();
+    let launched = document(&Plan::new(&compiled), &runner, &set, false, false).unwrap();
     assert!(
         launched.html.contains("data-exact-route-requests")
             && launched.html.contains("https://shop.example/api")
@@ -571,7 +574,14 @@ fn apps_shop_emits_web_launch_script_and_preconnect_while_hello_emits_zero() {
     let (hello_plan, _) = contract::compile_path_mapped(std::path::Path::new(hello)).unwrap();
     let hello_runner = crate::projection::boot(exact_plan::Plan::clone(&hello_plan), "/").unwrap();
     let hello_set = LaunchSet::<String>::derive(&hello_plan);
-    let hello_launch = document(&Plan::new(&hello_plan), &hello_runner, &hello_set, false).unwrap();
+    let hello_launch = document(
+        &Plan::new(&hello_plan),
+        &hello_runner,
+        &hello_set,
+        false,
+        false,
+    )
+    .unwrap();
     assert!(hello_launch.html.is_empty());
     assert!(hello_launch.preconnect.is_empty());
 }

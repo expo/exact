@@ -19,6 +19,9 @@ pub struct Images {
     #[serde(skip)]
     first: Option<Box<FirstFrame>>,
     urls: BTreeSet<String>,
+    /// The HTML files of the app's `iframe` elements, by the number of the declaration.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub documents: BTreeMap<u32, String>,
     origins: BTreeSet<String>,
     /// The upright size of each file that the packager reduced.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -249,7 +252,7 @@ impl Images {
     }
 
     pub fn empty(&self) -> bool {
-        self.files.is_empty() && !self.remote()
+        self.files.is_empty() && self.documents.is_empty() && !self.remote()
     }
 
     fn required(plan: &Plan, mut first: Option<&mut FirstFrame>) -> Result<Self, String> {

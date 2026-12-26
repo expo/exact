@@ -102,11 +102,13 @@ impl<'a, const META: bool> Lowering<'a, META> {
             let what = prop.map_or_else(|| format!("property id {id}"), attribute_name);
             self.refuse_binding(site, BindingKind::Prop, id, format!("{what} {v:?} on <{tag}>"), fix);
         }
+        self.transitions(site, ty, true);
         let mut current = inherited.current;
         for &(id, v) in &b.styles {
             let style = StyleId::from_bit(id.into());
             let axis = [StyleId::Cx, StyleId::Cy, StyleId::R].iter().position(|&s| style == Some(s));
             let fix = match (style, axis) {
+                (Some(StyleId::Transition), _) => continue,
                 (Some(StyleId::TextColor), _) if v != Value::Bound => {
                     current = self.color(site, Dynamic::Color, v, current).unwrap_or(current);
                     continue;
@@ -131,6 +133,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
 
     fn stop(&mut self, site: u32, inherited: Paint, b: &mut Bindings<'a>, stops: &mut Vec<Stop>) {
         self.refuse_regions(site);
+        self.transitions(site, NodeType::SvgStop, true);
         b.fill(self.plan, site);
         let unit = |v| match coordinate(v)? {
             Coordinate::Number(n) | Coordinate::Fraction(n) => Some(n.clamp(0.0, 1.0)),
@@ -155,6 +158,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
             get(StyleId::TextColor).and_then(|v| self.color(site, Dynamic::Color, v, inherited)).unwrap_or(inherited);
         for &(id, v) in &b.styles {
             match (StyleId::from_bit(id.into()), unit(v)) {
+                (Some(StyleId::Transition), _) => {}
                 (Some(StyleId::TextColor | StyleId::StopColor), _) if v != Value::Bound => {}
                 (Some(StyleId::StopOpacity), Some(n)) => stop.opacity = n,
                 (s, _) => self.refuse_binding(

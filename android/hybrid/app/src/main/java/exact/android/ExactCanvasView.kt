@@ -21,7 +21,7 @@ class ExactCanvasView(
     context: Context,
     internal val scene: SceneState,
     private val measurer: TextMeasurer,
-    private val images: ImageStore,
+    @JvmField internal val images: ImageStore,
     private val vectors: ExactVectorRenderer,
     private val themeState: ExactThemeState,
     private val onPress: (Long, Int, Int) -> Unit,
@@ -31,7 +31,7 @@ class ExactCanvasView(
     private val onLocalScroll: () -> Unit,
 ) : ControlCanvas(context) {
     internal val density = resources.displayMetrics.density
-    private val symbols = ExactSymbolRenderer()
+    @JvmField internal val symbols = ExactSymbolRenderer()
     internal fun releaseSettlement(id: Int, wireKind: Int) =
         (if (SLIDERS) scene.sliderSettlement(this, id, wireKind) else null) ?: gestures.releaseSettlement(id, wireKind)
     /** Where the node takes touches. A pressed control is drawn with [gestureTransform]. */
@@ -253,6 +253,7 @@ class ExactCanvasView(
         downTargetGen = 0
         if (ripple.targetId != 0) ripple.cancel()
         if (PRESS_FEEDBACK) press?.cancel()
+        if (CONTEXT_MENUS) scene.dropContext(this)
     }
 
     internal fun cancelActiveInteractionForPredictiveBack() {
@@ -816,7 +817,9 @@ class ExactCanvasView(
             } else {
                 val requestW = scene.keyboardMotion.imageWidth(node)?.times(density) ?: if (node.animatingLayout) node.width * density else wPx
                 val requestH = scene.keyboardMotion.imageHeight(node)?.times(density) ?: if (node.animatingLayout) node.height * density else hPx
-                val bmp = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), node.objectFit)
+                val fit = if (IMAGE_BLUR) scene.imageFit(node, density) else node.objectFit
+                val ready = images.getOrFetch(node.imageUrl, ceil(requestW).toInt(), ceil(requestH).toInt(), fit)
+                val bmp = if (IMAGE_BLUR) scene.shownImage(node, ready) else ready
                 if (bmp != null) {
                     primitives.drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)
                 }
@@ -829,6 +832,7 @@ class ExactCanvasView(
         }
         if (node.kind == KIND_TEXT && wPx > 0f) {
             canvas.drawLabel(node, density, wPx, hPx, overflows = {
+                if (INLINE_ATOMS) layAtoms(node, it)
                 primitives.overflows(scene, node, it, ink())
             }, drawGlyphs = {
                 scene.tier2.draw(canvas, scene, node, density, isDarkMode)
@@ -836,6 +840,7 @@ class ExactCanvasView(
                 when {
                     INLINE_PARAGRAPHS && node.children.isNotEmpty() -> primitives.drawParagraph(canvas, scene, node, textWidth, ink())
                     node.text.isNotEmpty() -> {
+                        if (INLINE_ATOMS) layAtoms(node, textWidth)
                         if (TEXT_SELECTION) scene.drawHighlight(this, canvas, node)
                         primitives.drawTextFast(canvas, node, textWidth, ink())
                     }
@@ -998,6 +1003,7 @@ class ExactCanvasView(
         }
         if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
         if (TEXT_SELECTION && action != MotionEvent.ACTION_DOWN && scene.touchSelection(this, event)) return true
+        if (CONTEXT_MENUS && action != MotionEvent.ACTION_DOWN && scene.touchContext(this, event)) return true
         // The controller retires its owner on lift. Keep the id for the canvas release.
         val pan = LAYOUT_PANS && gestures.hasActivePan
         val route = action != MotionEvent.ACTION_DOWN && !pan && gestures.hasGestures()
@@ -1058,6 +1064,10 @@ class ExactCanvasView(
                     releaseVelocityTracker()
                     return false
                 }
+                if (CONTEXT_MENUS && scene.holdContext(this, hits, event)) {
+                    finishTouch()
+                    return true
+                }
                 downTargetId = hits.pressableId
                 downTargetGen = hits.pressableGen
                 downTargetRev = scene.revision
@@ -1066,6 +1076,7 @@ class ExactCanvasView(
                 if (LAYOUT_PANS && hits.hasPan) hits.rememberPanDown(event)
                 if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 &&
                     !(LAYOUT_PANS && hits.hasPan) && hits.gestures.isEmpty() && !(TEXT_SELECTION && hits.textId != 0) &&
+                    !(CONTEXT_MENUS && hits.contextId != 0) &&
                     !(nativeViewsEnabled && hits.hitAny && hasVisibleNativeViewAt?.invoke(event.x, event.y) == true)
                 ) {
                     releaseVelocityTracker()
@@ -1096,7 +1107,7 @@ class ExactCanvasView(
             MotionEvent.ACTION_MOVE -> {
                 // The finger can leave the tap radius and return within one batch.
                 for (i in 0 until event.historySize) {
-                    if (downTargetId == 0) break
+                    if (downTargetId == 0 && !(CONTEXT_MENUS && downHit?.contextId != 0)) break
                     val dx = event.getHistoricalX(i) - event.x + x - downX
                     val dy = event.getHistoricalY(i) - event.y + y - downY
                     if (exceededTouchSlop(dx, dy, touchSlop.toFloat())) cancelActivePress()
@@ -1182,7 +1193,10 @@ class ExactCanvasView(
                     } else {
                         ripple.release()
                         if (PRESS_FEEDBACK) press?.release()
-                        if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && scene.recordsPress(downTargetId)) {
+                        val atom = if (INLINE_ATOMS) downHit?.atom else null
+                        if (INLINE_ATOMS && atom != null) {
+                            pressAtom(downTargetId, atom, event.metaState)
+                        } else if (PRESS_DETAIL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER) && scene.recordsPress(downTargetId)) {
                             val detail = rippleLayer.releaseCount(event, downTargetId, downTargetGen)
                             val sample = gestures.pressSample(this, event, index, downTargetId, detail)
                             onGestureCommit(downTargetRev, downTargetId, downTargetGen, ACTIVATE, sample)
@@ -1275,9 +1289,10 @@ class ExactCanvasView(
 
     fun syncAccessibilityTrackingBeforeDelta() = ax.syncTrackingBeforeDelta()
 
+    /** `active` is false under any dialog. A popover leaves the surface under it to accessibility services. */
     fun onSurfaceActivityChanged(active: Boolean) {
         if (LAYOUT_PANS && !active) gestures.cancelLayoutPan(downHit, drain = true)
-        ax.onSurfaceActivityChanged(active)
+        ax.onSurfaceActivityChanged(isAnnouncementSurfaceActive())
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {

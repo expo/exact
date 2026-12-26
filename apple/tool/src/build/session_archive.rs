@@ -37,6 +37,7 @@ pub(super) struct SessionArchive {
     pub background_layers: bool,
     pub localized: bool,
     pub wall_clock: bool,
+    pub page: bool,
     pub markdown_runs: bool,
     pub bundle_version: bool,
     pub development: bool,
@@ -100,8 +101,8 @@ impl SessionArchive {
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
             localized: exact_origin_state::time::reads_region(plan),
-            // A `live` read that waits after a failure asks when the app returns.
-            wall_clock: exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources(),
+            wall_clock: exact_origin_state::time::reads_wall_clock(plan),
+            page: exact_core_plan::host_facts::reads_window_visibility(plan),
         };
         (archive != Self::default()).then_some(archive)
     }
@@ -217,6 +218,7 @@ impl SessionArchive {
             ),
             (self.localized, "-localized", "exact_localized"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
+            (self.page, "-page", "exact_page"),
         ] {
             if needed {
                 dir.push_str(suffix);

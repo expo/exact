@@ -1,4 +1,4 @@
-use super::{link_product, Admission, AdmissionHost, StyleColumn, DYNAMIC_LITERAL_COLOURS};
+use super::{link_product, Admission, AdmissionHost, Reach, StyleColumn, DYNAMIC_LITERAL_COLOURS};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingsId, BindingsRow, EventKind::Scrolldragstart, NodesId, Plan};
@@ -138,7 +138,8 @@ pub fn admit_appkit_with_sites(
         scene_admission: native.then_some(scene),
         host: AdmissionHost::AppKit,
     });
-    link_product::<false>(p, false, images, false, target, true, true, sites).map(drop)
+    let reach = Reach::Development;
+    link_product::<false>(p, false, images, false, target, true, reach, sites).map(drop)
 }
 
 /// Return the generated links and their property mask for archive selection.
@@ -148,28 +149,45 @@ pub fn emit_apple_with_sites(
     tier2: bool,
     host: AdmissionHost,
     scene_admission: Option<bool>,
-    dev: bool,
+    reach: Reach,
     gaps: &mut ProductGaps,
 ) -> Result<(String, u32), String> {
     let target = Some(NativeTarget {
         host,
         scene_admission,
     });
-    link_product::<true>(p, false, images, tier2, target, true, dev, gaps)
+    link_product::<true>(p, false, images, tier2, target, true, reach, gaps)
         .map(|(src, _, mask)| (src, mask))
 }
 
+const fn android_unit<const ROWS: u32, const PREVIEW: bool>(
+    base: super::StyleUnit,
+) -> super::StyleUnit {
+    super::StyleUnit {
+        parse: super::style::android,
+        paint: Some(&const { super::links::loader_paint::<ROWS, PREVIEW>().picture_filters() }),
+        ..base
+    }
+}
+
 pub const ANDROID_STYLES: super::Links = {
-    use super::{dynamic, style, Links, StyleUnit};
+    use super::{dynamic, Links, BOUND_ROWS};
     const BASE: Links = dynamic(StyleColumn::Web);
     Links {
-        styles: Some(&StyleUnit {
-            parse: style::android,
-            ..*BASE.styles.unwrap()
-        }),
+        styles: Some(&const { android_unit::<BOUND_ROWS, true>(*BASE.styles.unwrap()) }),
         ..BASE
     }
 };
+
+/// The links of a check for Android. A build selects the image host by its plan.
+pub const fn android_target() -> super::Links {
+    use super::{dynamic_images, links::IMAGE_ROWS, Links};
+    const BASE: Links = dynamic_images(StyleColumn::Web);
+    Links {
+        styles: Some(&const { android_unit::<IMAGE_ROWS, false>(*BASE.styles.unwrap()) }),
+        ..BASE
+    }
+}
 
 pub(super) fn product_styles(
     terminal_surface: bool,
@@ -330,24 +348,22 @@ pub(super) fn read_values(
     styles: &mut String,
     theme: &mut String,
 ) {
-    let column = match host {
-        AdmissionHost::UIKit => "Ios",
-        AdmissionHost::AppKit => "Mac",
+    let links = match (host, images) {
+        (AdmissionHost::UIKit, false) => "dynamic(exact_core_plan::StyleColumn::Ios)",
+        (AdmissionHost::UIKit, true) => "dynamic_images(exact_core_plan::StyleColumn::Ios)",
+        (AdmissionHost::AppKit, false) => "appkit_development(false)",
+        (AdmissionHost::AppKit, true) => "appkit_development(true)",
         _ => return,
     };
-    let links = if images { "dynamic_images" } else { "dynamic" };
     for (link, field) in [(styles, "styles"), (theme, "theme")] {
         if link != "None" {
-            *link =
-                format!("exact_core_link::{links}(exact_core_plan::StyleColumn::{column}).{field}");
+            *link = format!("exact_core_link::{links}.{field}");
         }
     }
 }
 
-pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<String, String> {
-    let mut out = String::from(exact_plan::code_links::header(
-        development || p.needs_code_paging(),
-    ));
+pub(super) fn body_links(p: &Plan, session: bool, any: bool) -> Result<String, String> {
+    let mut out = String::from(exact_plan::code_links::header(any || p.needs_code_paging()));
     let mut bodies = BTreeSet::new();
     if session {
         p.each_step_body(&mut |row| {
@@ -358,7 +374,7 @@ pub(super) fn body_links(p: &Plan, session: bool, development: bool) -> Result<S
     }
     // Local packages can relocate every string operand without changing a host feature.
     // Validate the same code as a release, then resolve it from the current plan on boot.
-    if session && development {
+    if session && any {
         for bytes in bodies {
             exact_core_eval::lower(&bytes)?;
         }
@@ -460,9 +476,10 @@ fn capped_bodies(
     Ok(())
 }
 
-pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
+pub(super) fn decoder_link(p: &Plan, property_mask: u32, reach: Reach) -> String {
+    let open = reach == Reach::Expressions;
     let failures = !p.mutation_failures.is_empty();
-    let mut decoder = if !p.has_timer_delays() {
+    let mut decoder = if !(open || p.has_timer_delays()) {
         let name = if failures { "with_failures" } else { "new" };
         format!("{name}({property_mask}, PAGED_CODE)")
     } else {
@@ -471,7 +488,7 @@ pub(super) fn decoder_link(p: &Plan, property_mask: u32) -> String {
     if !p.declared_defaults().is_empty() {
         decoder.push_str(exact_plan::code_links::FIELD_DEFAULTS);
     }
-    if p.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0 {
+    if open || p.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0 {
         decoder.push_str(exact_plan::code_links::FUNCTIONS);
     }
     if !p.refusals.is_empty() {
@@ -655,7 +672,8 @@ pub(super) fn emit_for(
     dev: bool,
 ) -> Result<(String, bool), String> {
     let mut sites = ProductGaps::default();
-    link_product::<true>(p, term, images, tier2, target, colours, dev, &mut sites)
+    let reach = if dev { Reach::Development } else { Reach::Plan };
+    link_product::<true>(p, term, images, tier2, target, colours, reach, &mut sites)
         .map(|(src, data, _)| (src, data))
 }
 
@@ -713,16 +731,17 @@ pub struct ProductGaps {
 // The census counts each call. One Send site can locate several calls of the same module.
 type Reports = BTreeMap<String, (usize, BTreeSet<AdmissionSite>)>;
 
+pub(super) fn is_filter(plan: &Plan, site: &AdmissionSite) -> bool {
+    site.binding(plan)
+        .is_some_and(|b| b.is_style(StyleId::Filter))
+}
+
 pub fn refused_filter<'a>(
     plan: &Plan,
     sites: impl Fn(&str) -> Option<&'a BTreeSet<AdmissionSite>>,
 ) -> bool {
     sites(FILTER_VALUE).is_some()
-        || sites(COMPUTED).is_some_and(|group| {
-            group
-                .iter()
-                .any(|s| s.binding(plan).is_some_and(|b| b.is_style(StyleId::Filter)))
-        })
+        || sites(COMPUTED).is_some_and(|group| group.iter().any(|s| is_filter(plan, s)))
 }
 
 impl ProductGaps {
@@ -747,6 +766,7 @@ impl ProductGaps {
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
+pub const ANDROID_FILTER_REPAIR: &str = "Android supports `filter` only on an `image`, as one `blur()` from 0px to 64px, written out or chosen between written values. An image of a symbol takes no filter. Move the blur to an image or omit `filter`.";
 pub const UIKIT_FILTER_REPAIR: &str = r#"UIKit supports one drop-shadow() or one blur() between 0px and 64px. To combine them or stack shadows, put the shadow on an element around it. Use a string in scope, as in filter=(query.trim().isEmpty() ? "none" : "blur(4px)")."#;
 
 /// A grouped diagnostic can suggest a blur only if it covers filters alone.

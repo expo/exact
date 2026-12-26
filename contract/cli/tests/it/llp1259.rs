@@ -630,6 +630,14 @@ fn llp1259_builtin_host_shapes() {
 "#;
     contract::compile(src).expect("compile exactTime() and exactAccount() without as shape");
 
+    // A plan carries the direction only for an app that reads it.
+    for (view, present) in [("clock.timeZone", false), ("clock.direction", true)] {
+        let plan = contract::compile(&src.replace("clock.timeZone", view)).unwrap();
+        let clock = &plan.resources[0];
+        assert_eq!(plan.field_index(clock.ty, "direction").is_some(), present);
+        assert!(plan.field_index(clock.ty, "firstDayOfWeek").is_none());
+    }
+
     // User-shadowed ExactTime still compiles cleanly.
     let shadowed = r#"type ExactTime = { epochAtZero: number }
 component App:
@@ -709,13 +717,31 @@ component Leaf:
 }
 
 #[test]
-fn list_selection_needs_root_state() {
+fn a_list_selects_into_a_state_of_its_own_component() {
     let child = BOUND_LIST.replace("component App", "component Child");
-    let source = format!("component App:\n  state visible = true\n  view:\n    column:\n      if visible:\n        Child()\n{child}");
-    let errors = contract::compile(&source)
-        .err()
-        .expect("accepted child state");
-    assert!(errors.message.contains("root state"), "{errors:?}");
+    let parent = "component App:\n  state visible = true\n  view:\n    column:\n";
+    for uses in [
+        "      if visible:\n        Child()\n",
+        "      Child()\n      Child()\n",
+    ] {
+        contract::compile(&format!("{parent}{uses}{child}")).unwrap();
+    }
+    let list = BOUND_LIST.split_once("    column:\n").unwrap().1;
+    for (source, refusal) in [
+        (
+            format!("{BOUND_LIST}{list}"),
+            "Give each list its own state for `bind`.",
+        ),
+        (
+            format!("{parent}      Child(visible)\n{child}")
+                .replace("Child:", "Child(selected: bool):")
+                .replace("  state selected: number[] = []\n", ""),
+            "List `bind` needs a state of this component. A field of that state cannot hold the selection",
+        ),
+    ] {
+        let error = contract::compile(&source).err().expect(refusal);
+        assert_eq!(error.message, refusal);
+    }
 }
 
 #[test]

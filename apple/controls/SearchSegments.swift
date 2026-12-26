@@ -10,12 +10,15 @@ func isSearchSegments(_ view: UIView) -> Bool { view is SearchSegments }
 
   func apply(_ host: SessionView, _ id: UInt32) {
     guard let scene = host.snapshot, let generation = scene.node(id)?.generation else { return }
-    let (titles, selected) = scene.searchOptions(id)
+    let (titles, enabled, selected) = scene.searchOptions(id)
     if titles != (0..<numberOfSegments).map({ titleForSegment(at: $0) ?? "" }) {
       removeAllSegments()
       for (i, title) in titles.enumerated() {
         insertSegment(withTitle: title, at: i, animated: false)
       }
+    }
+    for (i, on) in enabled.enumerated() where isEnabledForSegment(at: i) != on {
+      setEnabled(on, forSegmentAt: i)
     }
     selectedSegmentIndex = selected
     accessibilityLabel = scene.name(id)

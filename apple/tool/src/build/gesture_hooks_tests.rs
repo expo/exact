@@ -332,6 +332,48 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
 }
 
 #[test]
+fn every_sheet_route_continues_its_page_colour_and_only_a_bar_follows_it() {
+    for (modal_sheets, appearance, chrome_badges, grouped_rows) in [
+        (true, true, true, true),
+        (true, true, true, false),
+        (true, true, false, false),
+        (true, false, false, false),
+        (false, true, true, false),
+    ] {
+        let hooks = SwiftHooks {
+            window_host: true,
+            modal_sheets,
+            appearance,
+            chrome_badges,
+            grouped_rows,
+            route_detents: vec![(2, vec!["medium".into(), "large".into()])],
+            ..Default::default()
+        };
+        let mut output = String::new();
+        hooks.emit(&mut output);
+        let painted = modal_sheets && appearance;
+        assert_eq!(output.contains("func applyFitSheetGround"), painted);
+        assert_eq!(
+            output.contains("root.presentation != ScenePresentation.inspector.rawValue\n  else"),
+            painted
+        );
+        assert_eq!(
+            output.contains("width: host.entryContent(entry).width"),
+            painted
+        );
+        assert_eq!(output.contains("func barGround("), painted && chrome_badges);
+        assert_eq!(
+            output.contains("host.refreshBarGround(page, id)"),
+            painted && chrome_badges
+        );
+        assert_eq!(
+            output.contains("base: groupedSheetGround(host, id)"),
+            painted && grouped_rows
+        );
+    }
+}
+
+#[test]
 fn a_dialog_sheet_continues_its_surface_only_in_an_app_with_dialogs_and_paint() {
     for (alerts, appearance) in [(true, true), (true, false), (false, true)] {
         let mut links = String::new();

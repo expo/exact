@@ -37,6 +37,7 @@ impl CoreLayoutDriver {
             default_viewport: _,
             intrinsic,
             reservations,
+            face_rooms,
             names_titles: _,
             viewport_space,
             viewport_space_before,
@@ -134,7 +135,7 @@ impl CoreLayoutDriver {
         );
         let _ = writeln!(
             out,
-            "intrinsic {intrinsic:?} reservations {reservations:?} viewport {viewport_space:?} kept {} tables {tables:?} kept {} text_runs {} styles kept {}",
+            "intrinsic {intrinsic:?} reservations {reservations:?} faces {face_rooms:?} viewport {viewport_space:?} kept {} tables {tables:?} kept {} text_runs {} styles kept {}",
             viewport_space_before.is_some(),
             tables_before.is_some(),
             text_runs.len(),

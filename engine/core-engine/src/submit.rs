@@ -203,6 +203,8 @@ pub(super) fn native_flags<const SELECT: u32>(
         if exact_core_plan::suppress_focus_ring::<SELECT>(&sites.plan, &node) {
             flags |= flag::SUPPRESSFOCUSRING;
         }
+        #[cfg(any(exact_host_appkit, exact_key_routes))]
+        let mut release = false;
         // Emit `FIELDKEY`, `FIELDFOCUS`, and `FIELDBLUR` for any node declaring those handlers
         // (not only `EDITABLE` fields) so desktop/native hosts can dispatch shortcuts and
         // focus/blur on buttons, controls, and containers (`LLP 1258.001` D3).
@@ -219,14 +221,34 @@ pub(super) fn native_flags<const SELECT: u32>(
                 EventKind::Contextmenu => flags |= flag::NATIVECONTEXTMENU,
                 #[cfg(any(exact_host_appkit, exact_key_routes))]
                 EventKind::Keycapture => flags |= flag::FIELDKEY | flag::KEYCAPTURE,
-                EventKind::Key => flags |= flag::FIELDKEY,
+                #[cfg(any(exact_host_appkit, exact_key_routes))]
+                EventKind::Keyup => release = true,
+                EventKind::Key => {
+                    flags |= flag::FIELDKEY;
+                    #[cfg(any(not(exact_core_product), exact_key_routes))]
+                    if site.node_type == NodeType::Canvas as u8 && opens_keyboard(&row.properties) {
+                        flags |= flag::FIELDEDITABLE;
+                    }
+                }
                 EventKind::Focus => flags |= flag::FIELDFOCUS,
                 EventKind::Blur => flags |= flag::FIELDBLUR,
                 _ => {}
             }
         }
+        // `KEYCAPTURE` alone marks an element that hears a release and no press.
+        #[cfg(any(exact_host_appkit, exact_key_routes))]
+        if release && flags & flag::FIELDKEY == 0 {
+            flags |= flag::KEYCAPTURE;
+        }
     }
     (flags, preview)
+}
+
+/// A focused canvas asks for the software keyboard with `inputmode="text"`.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_key_routes)))]
+fn opens_keyboard(props: &exact_core::scene_delta::Properties) -> bool {
+    crate::carried::owned_text(props, PropId::InputMode)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("text"))
 }
 
 #[cfg(exact_native)]
@@ -581,25 +603,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         target: Target,
         id: exact_core::SlotId,
+        up: bool,
         event: (String, Value),
         writes: &mut Vec<Write>,
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted key target");
         let reader = session.reader();
+        let heard = if up { EventKind::Keyup } else { EventKind::Key };
         let mut capture = Vec::new();
         let mut bubble = Vec::new();
         let mut listen = true;
         reader.ancestor(id, |slot| {
             if self.view.sites.key_capture
+                && !up
                 && session.handler(slot, EventKind::Keycapture).is_some()
                 && !self.view.slot_disabled(&reader, slot)
             {
                 capture.push((slot, EventKind::Keycapture));
             }
             if listen {
-                if let Some(action) = session.handler(slot, EventKind::Key) {
-                    if !self.view.slot_disabled(&reader, slot) {
-                        bubble.push((slot, EventKind::Key));
+                if let Some(action) = session.handler(slot, heard) {
+                    if up || !self.view.slot_disabled(&reader, slot) {
+                        bubble.push((slot, heard));
                         listen = self.view.sites.bubbling_keys.contains(&action);
                         if !listen && !self.view.sites.key_capture {
                             return true;
@@ -618,7 +643,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             self.view.is_active_modal_slot(&reader, slot)
         });
-        if capture.is_empty() && bubble.first().map(|entry| entry.0) != Some(id) {
+        let own = bubble.first().map(|entry| entry.0) == Some(id);
+        // An element that listens only for the release leaves the press to its parents.
+        let passes = up || session.handler(id, EventKind::Keyup).is_some();
+        if capture.is_empty() && !own && (!passes || bubble.is_empty()) {
             return Verdict::Dropped;
         }
         let mut route = capture.into_iter().rev().chain(bubble).peekable();
@@ -631,7 +659,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return verdict;
             }
             // Closing a palette can retire or disable the original field.
-            if self.live_native_slot(target, true) != Some(id)
+            if self.key_slot(target, up) != Some(id)
                 || self.session.as_ref().is_some_and(|s| s.stopped_key())
             {
                 return Verdict::Accepted;
@@ -940,6 +968,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Native {
                 target,
                 ref mut kind,
+                value: ref _value,
                 request: _request,
                 ..
             } if captured => {
@@ -951,8 +980,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 // Only handler events require an interactive target. Intrinsic size
                 // validates the displayed native view at delivery. A ticket names the
-                // reveal that ended.
-                if matches!(*kind, NativeEvent::IntrinsicSize | NativeEvent::RevealEnd) {
+                // reveal that ended or the text range that was committed.
+                if matches!(
+                    *kind,
+                    NativeEvent::IntrinsicSize | NativeEvent::RevealEnd | NativeEvent::RangeCommit
+                ) {
+                    return Ok(*input);
+                }
+                #[cfg(any(exact_host_appkit, exact_key_routes))]
+                if *kind == NativeEvent::Key && self.admits_release(target, _value) {
                     return Ok(*input);
                 }
                 if self.navigable(target, *kind).is_some() {

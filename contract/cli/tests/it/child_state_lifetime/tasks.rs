@@ -121,14 +121,11 @@ component Clock(idle: number):
     let root = format!("component Clock:\n  inject:\n    idle: number = 5{clock}");
     for source in [source, &root] {
         contract::compile(source).unwrap();
-        for (schedule, id) in [
-            ("after(500, tick, tolerance=idle)", "lower-timer-wait"),
-            ("every(idle, tick)", "lower-timer-literal"),
-            ("after(idle, tick)", "lower-timer-computed"),
-        ] {
-            let invalid = source.replace("after(500, tick, wait=idle)", schedule);
-            let error = contract::compile(&invalid).expect_err(schedule);
-            assert_eq!(error.id, id, "{error}");
+        let replace = |schedule| source.replace("after(500, tick, wait=idle)", schedule);
+        let error = contract::compile(&replace("after(500, tick, tolerance=idle)")).unwrap_err();
+        assert_eq!(error.id, "lower-timer-wait", "{error}");
+        for schedule in ["every(idle, tick)", "after(idle, tick)"] {
+            contract::compile(&replace(schedule)).expect(schedule);
         }
     }
 }

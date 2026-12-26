@@ -32,7 +32,7 @@ use super::swift_link::{self, SwiftFlags};
 use super::{haptics, strings, SwiftFiles};
 use crate::{selection, Failure, Result};
 use exact_plan::{
-    EventKind::{Change, Hover, Input},
+    EventKind::{Change, Hover, Input, Keyup},
     Plan,
 };
 use std::path::{Path, PathBuf};
@@ -253,6 +253,7 @@ impl Host {
             || commands.share
             || commands.open_url
             || commands.player
+            || commands.key_surface
             || owner.element_scroll
             || scheme;
 
@@ -274,7 +275,7 @@ impl Host {
             material => "apple/glass/GlassHost.swift",
             box_shadow => "apple/shadow/BoxShadowHost.swift",
             transform => "apple/transform/TransformHost.swift",
-            hover => "apple/swift/Hover.swift with HOVER",
+            hover => "apple/hover/Hover.swift with HOVER",
             visual_effects => "apple/swift/NativeAppearance.swift with VISUAL_STYLE",
             test_identifiers => "apple/accessibility/TestIdentifiers.swift with TEST_IDENTIFIERS",
             scene_content => "the SceneContent view of apple/swift/App.swift",
@@ -327,6 +328,7 @@ impl Host {
         hooks.smart_typing = hooks.field && selection::smart_typing(plan);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
+        hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
@@ -359,6 +361,7 @@ impl Host {
         files.swift(hooks.button, "glass/ButtonConfiguration");
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(hooks.line_room, "fonts/LineRoom");
+        files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);
         }
@@ -371,7 +374,13 @@ impl Host {
 
         let submit = selection::field_submit(plan);
         let separator = selection::separator_keys(plan);
-        files.swift(separator, "swift/Separator");
+        files.swift(separator, "accessibility/Separator");
+        let key_surface = selection::key_box(plan);
+        files.swift(key_surface, "keyboard/KeySurface");
+        files.focus(key_surface);
+        if separator {
+            *swift += selection::separator_base(key_surface);
+        }
         let disclosures = selection::disclosures(plan);
         files.swift(disclosures, "swift/Disclosure");
         files.swift(disclosures && hooks.field, "swift/HiddenEditor");
@@ -395,7 +404,7 @@ impl Host {
             player: self.command_drain,
             ..commands
         };
-        let answers = commands.reveal_results;
+        let answers = commands.reveal_results || commands.text_ranges;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);

@@ -364,7 +364,12 @@ fn icon(plan: &Plan, source: &str) -> (u32, String) {
     let resolved = exact_core_plan::icons::resolve_source(plan, source);
     let source = resolved.as_deref().unwrap_or(source);
     if let Some(symbol) = source.strip_prefix("symbol:") {
-        (2, exact_schema::apple_symbol_name(symbol).into())
+        let name = if cfg!(exact_android_canvas) {
+            symbol
+        } else {
+            exact_schema::apple_symbol_name(symbol)
+        };
+        (2, name.into())
     } else if source.starts_with("https://") || source.starts_with("http://") {
         (0, source.into())
     } else {

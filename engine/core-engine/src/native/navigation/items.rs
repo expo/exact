@@ -118,7 +118,10 @@ impl Navigation {
                 .get(&u64::from(id))
                 .is_some_and(|(a, _)| a.state & exact_scene::state::PRESSED != 0);
             let selector = facts & fact::PRESS == 0;
-            row.flags |= (1 << 11) | (u32::from(pressed) << 9) | (u32::from(selector) << 10);
+            row.flags |= (1 << 11)
+                | (u32::from(pressed) << 9)
+                | (u32::from(selector) << 10)
+                | (u32::from(node.props.scopes_on_entry) << 15);
         }
         Some((row, encode_chrome_spec(&title, &symbol, &label)))
     }

@@ -2,7 +2,8 @@
 // Refuses direct `libloading`/`dlopen`/`dlopen2` Cargo dependencies, `crate-type = ["dylib"]`
 // app/game reload crates, and non-allowlisted `dlopen` / native hot-patching hooks in non-test
 // sources under `host/`, `data/`, `cli/`, and `game/`.
-// One file may load a library: the one that the build made for a provider of the installed app.
+// Two files may load a library: one takes the library that the build made for a provider of the
+// installed app, the other a library of the system.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
@@ -29,12 +30,26 @@ const PROVIDER_LIBRARY_RULES = [
       /let program = std::env::current_exe\(\)[^;]*;\s*let path = program\.with_file_name\(file\);\s*Self::linked\(bytes, move \|\| Box::new\(Library::new\(path, build\)\)\)/.test(code)],
 ];
 
+/** Opens the system's WebKitGTK for an `iframe`, while the file holds `SYSTEM_LIBRARY_RULES`. */
+export const SYSTEM_LIBRARY = 'host/linux/src/desktop/reader/webkit.rs';
+const SYSTEM_LIBRARY_MANIFEST = 'host/linux/Cargo.toml';
+const SYSTEM_LIBRARY_RULES = [
+  ['second-library-load', 'loads a library in more than one place', code =>
+    (code.match(FORBIDDEN_CRATES_ANYWHERE) ?? []).length === 2 && /\blibloading::Library::new\(name\)/.test(code) &&
+      /\blibloading::Error\b/.test(code) && !code.match(LOADERS)],
+  ['library-unload', 'can unload the library, so another build could take its place', code => /\bstd::mem::forget\(library\);/.test(code)],
+  ['library-path', 'takes a name that the program does not hold as a constant', code =>
+    (code.match(/\bfn open\(/g) ?? []).length === 1 && /\bfn open\(name: &'static str\)/.test(code)],
+];
+const LOADED_LIBRARIES = new Map([[PROVIDER_LIBRARY, PROVIDER_LIBRARY_RULES], [SYSTEM_LIBRARY, SYSTEM_LIBRARY_RULES]]);
+
 const ALLOWED_OS_LIBC_NAMES = /(?:libSystem\.B\.dylib|libc\.so\.6|kernel32\.dll|process\.platform)/;
 const SCAN_DIRS = ['host', 'data', 'cli', 'game'];
 const SKIP_DIRS = new Set(['target', 'node_modules', '.git', 'dist', 'dist-kept', 'tests', 'benches', 'examples', 'trials', 'fixtures']);
 const FORBIDDEN_CARGO_DEPS = /^\s*(libloading|dlopen|dlopen2)\s*=/m;
 const FORBIDDEN_DYLIB_CRATE_TYPE = /^\s*crate-type\s*=\s*\[[^\]]*["']dylib["'][^\]]*\]/m;
 const FORBIDDEN_CRATES = /\b(?:libloading::|dlopen2::)/;
+const FORBIDDEN_CRATES_ANYWHERE = /\b(?:libloading|dlopen2)\b/g;
 const FORBIDDEN_SOURCE_CALLS = /\b(?:libloading::|dlopen2::|libc::dlopen\b|dlopen\s*\()/;
 
 function walk(root, dir, out = []) {
@@ -61,7 +76,8 @@ export function scanCargoManifestText(relPath, text) {
     '',
   );
   const depMatch = withoutDev.match(FORBIDDEN_CARGO_DEPS);
-  if (depMatch) {
+  const system = relPath === SYSTEM_LIBRARY_MANIFEST && depMatch?.[1] === 'libloading';
+  if (depMatch && !system) {
     violations.push({
       file: relPath,
       kind: 'forbidden-dep',
@@ -80,9 +96,10 @@ export function scanCargoManifestText(relPath, text) {
 
 /** Scans a single non-test source file for forbidden `dlopen` / `libloading` patching hooks. */
 export function scanSourceText(relPath, text) {
-  if (relPath === PROVIDER_LIBRARY) {
+  const rules = LOADED_LIBRARIES.get(relPath);
+  if (rules) {
     const code = text.replace(/^\s*\/\/.*$/gm, '');
-    return PROVIDER_LIBRARY_RULES.filter(([, , holds]) => !holds(code)).map(([kind, problem]) => ({
+    return rules.filter(([, , holds]) => !holds(code)).map(([kind, problem]) => ({
       file: relPath,
       kind,
       detail: `${relPath} ${problem}, which LLP 1229 D2 refuses`,

@@ -263,12 +263,21 @@ impl Plan {
 
     /// Whether pointer events have `characterRange`: only an app that reads the field has it.
     pub fn names_character(&self) -> bool {
+        self.pointer_has("characterRange")
+    }
+
+    /// Whether pointer events have `isPrimary`: only an app that reads the field has it.
+    pub fn names_primary(&self) -> bool {
+        self.pointer_has("isPrimary")
+    }
+
+    fn pointer_has(&self, field: &str) -> bool {
         self.types.iter().any(|ty| {
             self.str(ty.name) == "PointerEvent"
                 && ty
                     .fields
                     .iter()
-                    .any(|f| self.str(self.field(f).name) == "characterRange")
+                    .any(|f| self.str(self.field(f).name) == field)
         })
     }
 

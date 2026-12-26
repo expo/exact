@@ -203,7 +203,6 @@ func projectNativeNavigationItem(_ host: SessionView, _ controller: UIViewContro
 
 func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
 final class SessionView: UIView {
-  var contentRect: CGRect { bounds }
   var sheetStack: UINavigationController?
   var publishingLayout = false
   func routeSplitWidths() -> [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] { [:] }

@@ -98,6 +98,8 @@ pub(crate) struct Scope {
     pub(crate) ordered: bool,
     pub(crate) page: bool,
     pub(crate) timer_clock: bool,
+    /// The body runs for a caller that is not the person, so it leaves their view alone.
+    pub(crate) tool: bool,
     pub(crate) root_background: bool,
     pub(crate) swatch: Option<Swatch>,
     pub(crate) svg_length: Option<exact_kernel_style::StyleId>,
@@ -1035,12 +1037,7 @@ fn lower_ops(
                 Opcode::Field if std::mem::take(&mut projected_record) => None,
                 Opcode::Field => {
                     let record = pop(&mut stack)?;
-                    if record.failure
-                        && id == 1
-                        && plan.mutations.is_empty()
-                        && plan.resource_pages.is_empty()
-                        && !plan.facts.replies.has_streams()
-                    {
+                    if record.failure && id == 1 && !crate::resource::sources::has_messages(plan) {
                         return Err("resource failure message is host-specific".into());
                     }
                     let printed = record.project(plan, id);
@@ -1281,7 +1278,9 @@ fn lower_ops(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
+                    if scope.tool && contract_lower::TOOL_SKIPS.contains(&command) {
+                        statements.push_str(&format!("$skipped.push({});", quote(command)));
+                    } else if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
                         statements.push_str(&crate::commands::lower(
                             plan,
                             command,

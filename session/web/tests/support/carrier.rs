@@ -3,6 +3,8 @@ use exact_session_host::{Completion, Through};
 use serde_json::{json, Value};
 use std::net::{TcpListener, TcpStream};
 
+#[path = "clock.rs"]
+mod clock;
 #[path = "replies.rs"]
 mod replies;
 
@@ -125,6 +127,27 @@ impl Running {
                     let guard = "if(revision!==source_revision)throw Error('The publication source changed; reopen the page before lookup');";
                     assert_eq!(source.matches(guard).count(), 1);
                     source = source.replacen(guard, "", 1);
+                }
+            }
+            "clock-back" | "clock-order" | "clock-date" | "clock-reload" | "clock-return"
+            | "clock-held" | "clock-any-timer" | "clock-call-limit" => {
+                let mut replace = |rule: &str, broken: &str| {
+                    assert_eq!(source.matches(rule).count(), 1, "{seed}: {rule}");
+                    source = source.replacen(rule, broken, 1);
+                };
+                if matches!(seed, "clock-back" | "clock-return") {
+                    // Only the full build keeps a document that the page leaves.
+                    replace("=chromium();", "=chromium({needs:['bfcache']});");
+                }
+                match seed {
+                    "clock-order" => replace("while(host.calling().some(call=>!calls.has(call))", "while(false"),
+                    "clock-date" => replace("self.Date=movableDate(()=>held?", "movableDate(()=>held?"),
+                    "clock-reload" => replace("await carryClock(start+by);", "moved=start+by;"),
+                    "clock-return" => replace("evaluate(`exactSessionClock.follow(${moved})`)", "{}"),
+                    "clock-held" => replace("let held;", "let held={at:0,from:0,date:0};"),
+                    "clock-call-limit" => replace("real()+5000", "real()+50"),
+                    "clock-any-timer" => replace("first(task=>task.deadline)", "first()"),
+                    _ => {}
                 }
             }
             "missing-surface" | "accept-elsewhere" | "first-row-only" | "stale-texts" | "table-style" | "" => {}
@@ -450,7 +473,7 @@ mod inspection;
 mod tokens;
 
 #[test]
-fn scroll_moves_a_real_dom_port_and_clock_is_refused_by_name() {
+fn scroll_moves_a_real_dom_port() {
     use exact_session_host::ScrollMotion;
     let mut run = Running::launch("");
     inspection::loaded(&mut run.host);
@@ -481,13 +504,6 @@ fn scroll_moves_a_real_dom_port_and_clock_is_refused_by_name() {
             _ => assert_eq!(position.offset, 880.0),
         }
     }
-    let refusal = run
-        .host
-        .send(Record::Clock { by_ms: Some(1.0) })
-        .result
-        .unwrap_err();
-    assert_eq!(refusal.id, "cli.host-unsupported");
-    assert!(refusal.message.contains("clock"));
     run.host.send(Record::Close).result.unwrap();
 }
 

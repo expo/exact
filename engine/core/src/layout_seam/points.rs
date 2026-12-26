@@ -64,6 +64,9 @@ pub struct OwnedTextRun {
     pub color_rgba: u32,
     /// Optional decoration bitmask (`1` = underline, `2` = line-through).
     pub decorations: u8,
+    /// Points before and after the text, which the padding of the elements around it adds.
+    #[cfg(exact_run_room)]
+    pub room: [f32; 2],
 }
 
 /// What a point-space host measures: the text, its resolved style and the offered width,
@@ -138,6 +141,20 @@ impl PlatformText {
         let (typography, displayed) = runs::mac_measure_text(runs, typography);
         #[cfg(not(exact_host_appkit))]
         let displayed: &[alloc::string::String] = &[];
+        #[cfg(exact_run_room)]
+        let displayed = if runs.iter().any(|r| r.room != [0.; 2]) {
+            let shown = |(i, r): (usize, &OwnedTextRun)| {
+                let text = displayed.get(i).unwrap_or(&r.text);
+                if r.room == [0.; 2] || text.is_empty() {
+                    text.clone()
+                } else {
+                    runs::with_room(r.room, text)
+                }
+            };
+            runs.iter().enumerate().map(shown).collect()
+        } else {
+            Vec::from(displayed)
+        };
         fn span<'a>(
             r: &'a OwnedTextRun,
             displayed: &'a [alloc::string::String],

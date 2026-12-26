@@ -59,7 +59,7 @@ struct ButtonFaceSignature: Equatable {
   let image: ButtonImageKey
   var subtitle: AnyHashable?
   #if TEXT_STYLES
-    let textStyle: ExactSceneTextStyle?
+    var textStyle: ExactSceneTextStyle?
     static func == (l: Self, r: Self) -> Bool {
       guard l.face == r.face, l.disabledStyled == r.disabledStyled,
         l.isSelected == r.isSelected, l.isRtl == r.isRtl, l.title == r.title,
@@ -255,9 +255,9 @@ func applyButtonImage(
 
 @MainActor
 func applyButtonTitleAttributes(
-  _ config: inout UIButton.Configuration, explicitFont: UIFont?, hasFontDelta: Bool,
-  deco: UInt32, kern: Float, fallbackFont: UIFont, customFamilyFont: UIFont?,
-  styledFont: ((UIFont) -> UIFont)?
+  _ config: inout UIButton.Configuration, explicitFont: UIFont?, hasFontDelta: Bool = false,
+  deco: UInt32 = 0, kern: Float = 0, fallbackFont: UIFont = .preferredFont(forTextStyle: .body),
+  customFamilyFont: UIFont? = nil, styledFont: ((UIFont) -> UIFont)? = nil
 ) {
   if let explicitFont {
     config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
@@ -323,6 +323,7 @@ extension UIButton {
     tintAdjustmentMode = .automatic
     configurationUpdateHandler = nil
     configuration = nil
+    if isPointerInteractionEnabled { isPointerInteractionEnabled = false }
     if image(for: .normal) != nil { setImage(nil, for: .normal) }
     if title(for: .normal) != nil { setTitle(nil, for: .normal) }
   }
@@ -336,6 +337,11 @@ extension UIButton {
       setImage(nil, for: .normal)
     }
     configuration = face
+    // UIKit draws the highlight of an iPad pointer only for a button that asks for it.
+    // A button without a window already has the device's traits.
+    if traitCollection.userInterfaceIdiom == .pad, !isPointerInteractionEnabled {
+      isPointerInteractionEnabled = true
+    }
     if configurationUpdateHandler != nil { setNeedsUpdateConfiguration() }
   }
 }

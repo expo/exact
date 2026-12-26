@@ -1,7 +1,7 @@
 //! Single changes that the bar item walk must detect.
 pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         (
-            "updateLeadingTitleFont(item)",
+            "updateLeadingTitleStyle(item)",
             "",
             "leading title missed a change in text size",
         ),
@@ -21,9 +21,29 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "another bar must dim the page again",
         ),
         (
-            "if opaque { appearance.configureWithOpaqueBackground() }",
+            "appearance.configureWithOpaqueBackground()",
             "",
             "an opaque bar must cover the page at every position",
+        ),
+        (
+            "let ink = barInk(ground, bar.traitCollection)",
+            "let ink: UIColor? = nil",
+            "a dark sheet must have a light title",
+        ),
+        (
+            "index >= 2, weight == 0, saved[index] ?? base == nil",
+            "false",
+            "a light title must keep the bar clear at the top",
+        ),
+        (
+            "guard sheetEntry(host, node) != nil, let ground",
+            "guard let ground",
+            "a page outside a sheet coloured its bar",
+        ),
+        (
+            "if let ground { appearance.backgroundColor = ground.color }",
+            "",
+            "an opaque bar must take the sheet's colour",
         ),
         (
             "large, index == 2 { opaque = false }",

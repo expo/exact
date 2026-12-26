@@ -170,3 +170,27 @@ fn a_passkey_app_runs_in_development_without_its_entitlement() {
     let product = super::build_dev_generation_observing(&app, cache.path(), Some(1), None).unwrap();
     assert!(product.signed && product.entitlements_path.is_none());
 }
+
+/// The shared host links more of the Swift than any app here, so no build of an app checks it.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "typechecks all the Swift of the shared development host"]
+fn the_shared_host_typechecks() {
+    let work = tempfile::tempdir().unwrap();
+    let work = work.path();
+    let host = dynamic_dev_selection(crate::DEFAULT_MIN_OS);
+    super::write_host_headers(work, &host, emit_links(&host), true).unwrap();
+    let sdk = super::strings(&["--sdk", "macosx", "--show-sdk-path"]);
+    let sdk = super::sdk_tool("xcrun", &sdk).unwrap();
+    let triple = super::swift_target_triple(crate::DEFAULT_MIN_OS);
+    let mut args = super::swift_driver(&triple, &sdk);
+    args.extend(super::swift_imports(work));
+    args.extend(super::strings(&[
+        "-typecheck",
+        "-suppress-warnings",
+        "-D",
+        "CAPTURED_SHOWN",
+    ]));
+    args.extend(super::path_args(super::host_sources(&host, work, false)));
+    super::run_swift(&args, work).unwrap();
+}

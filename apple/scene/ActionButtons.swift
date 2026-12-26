@@ -17,6 +17,15 @@ extension Snapshot {
     return actions
   }
 
+  func selectionEditor(before button: UInt32) -> UInt32? {
+    guard row(button, .menucommand) as ExactSceneMenuCommand? != nil,
+      let parent = UInt32(exactly: parent(button))
+    else { return nil }
+    return children(parent).first { sibling in
+      selectionActions(after: sibling).contains { $0.button.node == button }
+    }
+  }
+
   func runs(_ button: ExactSceneNode) -> Bool {
     acceptsTarget(button.node, generation: button.generation)
       && (node(button.node)?.flags ?? SceneFlag.disabled) & SceneFlag.disabled == 0

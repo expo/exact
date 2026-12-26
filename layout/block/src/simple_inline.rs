@@ -181,6 +181,10 @@ fn try_answer_cold_block_inner(
     if depth == 0 && !simple() || s.is_scroll_container() && cold.has_patched(node) {
         return None;
     }
+    if s.is_scroll_container() && cold.keeps_rows(tree, (node, info), sp) {
+        cold.mark_transient_decline();
+        return None;
+    }
     let shrink_to_fit = s.position == Position::Static
         && sp.fixed[0].is_none()
         && sp.available[0] == Available::MaxContent
@@ -407,7 +411,12 @@ fn try_answer_cold_block_inner(
                     let child = (ch, cinfo, source);
                     solve_simple_child(child, &child_space, earlier, ctx, cold, budget, depth)
                 }
-                None => None,
+                None => {
+                    if depth < MAX_BLOCK_INLINE_DEPTH {
+                        cold.note_misfit(node);
+                    }
+                    None
+                }
             },
         };
         let Some((child_id, child_run, child)) = solved else {

@@ -243,10 +243,12 @@ impl Plan {
             && self.mutation(row.mutation).then == Some(row.action)
     }
 
-    /// Whether each reply runs `then` with that reply, since the slot can skip one.
+    /// Whether each reply runs `then` with that reply. It must for a `parallel` mutation,
+    /// whose slot can skip one.
     pub fn receives_replies(&self, index: usize) -> bool {
         let row = &self.mutations[index];
-        row.mode == MutationMode::Parallel && row.then.is_some()
+        row.then
+            .is_some_and(|id| row.mode == MutationMode::Parallel || self.action(id).params.len != 0)
     }
 
     pub(crate) fn validate_mutation_failures(&self) -> Result<(), PlanError> {

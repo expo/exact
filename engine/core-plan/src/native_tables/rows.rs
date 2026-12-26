@@ -54,6 +54,16 @@ pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
                 Some(PropId::AlertPart) if MASK & super::DIALOG_PART != 0 => {
                     |s| part_value(s).is_ok()
                 }
+                Some(PropId::InputMode)
+                    if MASK & super::FIELD != 0 && node.node_type == NodeType::Canvas as u8 =>
+                {
+                    |s| matches!(&*s.to_ascii_lowercase(), "text" | "none")
+                }
+                Some(PropId::InputMode)
+                    if MASK & super::FIELD != 0 && node.node_type == NodeType::View as u8 =>
+                {
+                    |_| false
+                }
                 _ if MASK & super::FIELD == 0 || node.node_type != NodeType::TextInput as u8 => {
                     continue;
                 }

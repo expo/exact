@@ -170,7 +170,7 @@ component App:
 }
 
 #[test]
-fn a_header_selects_the_bar_of_each_page_that_uikit_presents() {
+fn a_header_or_a_bottom_toolbar_selects_the_bars_of_a_page_that_uikit_presents() {
     let selects = |root: &str, page: &str, header: &str| {
         let header = header.replace('\n', "\n          ");
         let (_, plan) = compile_ios_plan(&format!(
@@ -197,8 +197,11 @@ component App:
     let key = "navigationKey=`${top(nav).id}`:";
     let named = key.replace(':', " navigationBack=\"back\":");
     let sheet = "navigationPresentation=\"modal\" position=\"absolute\" inset=0";
+    let toolbar = r#"row role="toolbar" toolbarPlacement="bottom":
+  button "Close" press=close"#;
     for header in [
         close,
+        toolbar,
         &close.replace("button", "button id=\"back\""),
         title,
         "header:\n  h2 \"Not Found\"",
@@ -216,11 +219,24 @@ component App:
     assert!(selects(key, "testId=\"not-found\"", missing));
 
     let shared = format!("{key}\n      header:\n        h1 \"Shared\"");
+    let row = format!("{key}\n      {}", toolbar.replace('\n', "\n      "));
     for (root, header) in [
         // Without a navigation root, UIKit has no bar.
         (":", close),
+        (":", toolbar),
         // UIKit presents the pages of a root, not the root.
         (&*shared, "text \"Above\""),
+        (&*row, "text \"Above\""),
+        // The engine takes only a direct child of the page that asks for the bottom.
+        (
+            key,
+            &format!("column:\n  {}", toolbar.replace('\n', "\n  ")),
+        ),
+        (key, &toolbar.replace("bottom", "")),
+        (
+            key,
+            &toolbar.replace("\"bottom", "\"bottom\" appearance=\"none"),
+        ),
         // The page that Contract adds for an unknown address has a header too.
         (key, "text \"Above\""),
         (key, &format!("text \"Above\"\n{title}")),

@@ -110,12 +110,11 @@ impl Graph {
         (action, index): (ActionsId, usize),
         site: Site,
         value: usize,
-        first: usize,
     ) {
         let param = plan.action(action).params.iter().nth(index);
         match param.filter(|&param| self.numbers.is_some() && checks(plan, action, param)) {
             Some(param) => self.stop(plan, plan.param(param).ty, site, value),
-            None => self.edge(value, first + index),
+            None => self.edge(value, self.actions[action.0 as usize].params + index),
         }
     }
 }

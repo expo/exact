@@ -4,10 +4,11 @@
 use super::helpers::declarations;
 use super::{described, name_error, use_error, Loader};
 use crate::resolve::{resolve_reading_in, Origin, Refusal, ResolveInputs, Resolved, Unreadable};
-use crate::{CompileError, RelatedLocation, MODULE_TARGETS};
+use crate::{CompileError, Manifest, RelatedLocation, MODULE_TARGETS};
 use contract_syntax::ast::vnext::{RefinementKind, RefinementTarget};
 use contract_syntax::scope::Kind;
 use contract_syntax::{Component, File, Node, Span, TypeExpr, UseDecl, UseName};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The file a `use` line loads.
@@ -19,7 +20,72 @@ pub(super) struct Selected {
     pub(super) interface: Option<Resolved>,
 }
 
+/// One entry of the app, as admission loads it.
+pub(super) struct Entry<'e> {
+    pub(super) root: &'e Path,
+    pub(super) path: &'e Path,
+    pub(super) key: &'e Path,
+    pub(super) src: &'e str,
+    pub(super) roots: (bool, Vec<String>),
+    pub(super) data_module: Option<&'e Path>,
+}
+
 impl Loader<'_, '_> {
+    pub(super) fn chooses_by_platform(&self) -> bool {
+        let mut uses = self.units.iter().flat_map(|unit| &unit.file.uses);
+        uses.any(|u| u.by_platform)
+    }
+
+    /// Remove from `unused` each package that `entry` uses on another target. Only
+    /// sources are loaded. If the files of a target do not load, what they use is
+    /// unknown, so no package stays: the check of that target reports the error.
+    pub(super) fn keep_unused_everywhere(
+        &mut self,
+        entry: &Entry<'_>,
+        manifest: &Manifest,
+        unused: &mut BTreeSet<String>,
+    ) {
+        let target = self.cx.page_target.take();
+        let named = std::iter::once(None);
+        for other in named.chain(MODULE_TARGETS.iter().copied().map(Some)) {
+            if unused.is_empty() {
+                break;
+            }
+            if other == target.as_deref() {
+                continue;
+            }
+            self.cx.page_target = other.map(str::to_owned);
+            let mut files = std::mem::take(&mut self.declaration_files);
+            let path = entry.path.to_path_buf();
+            let mut loader =
+                Loader::new(self.cx, entry.root, entry.path, path, entry.src, entry.key);
+            let boundary = files.boundary.replace(entry.root.to_path_buf());
+            loader.manifest_root = self.manifest_root;
+            loader.declaration_files = files;
+            // Refusals of the target itself do not change what its files use.
+            let calls = loader.load_for_admission(
+                entry.key,
+                entry.src,
+                entry.roots.clone(),
+                entry.data_module,
+                manifest,
+                None,
+            );
+            if loader.complete() {
+                for (_, package) in loader.packages(&calls) {
+                    unused.remove(package.name);
+                }
+            } else {
+                unused.clear();
+            }
+            loader.observe_paths();
+            files = std::mem::take(&mut loader.declaration_files);
+            files.boundary = boundary;
+            self.declaration_files = files;
+        }
+        self.cx.page_target = target;
+    }
+
     fn resolve_line(
         &mut self,
         spec: &str,

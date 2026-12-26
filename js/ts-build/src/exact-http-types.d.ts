@@ -15,6 +15,8 @@ declare module "exact:http" {
     readonly status: number;
     /** Lowercase names map to the values reported by the transport, joined with `, `. */
     readonly headers: Readonly<Record<string, string | undefined>>;
+    /** Each `Set-Cookie` value on its own, with its attributes. Empty when there is none. */
+    readonly setCookies: readonly string[];
     /** The whole body, held in the call's heap. */
     readonly body: ArrayBuffer;
   }

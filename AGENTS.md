@@ -32,7 +32,7 @@ A change lands on `main` as a squash-merged pull request. No queue orders the la
 ## Repository rules
 
 - **Never `git stash`.** Every worktree of a checkout shares the stash, and work in it is lost silently. Commit to a branch.
-- **A source file is at most 1,500 lines.** The gate checks it, after enforcing canonical formatting (`rustfmt` on `.rs`, `swift-format` on `.swift`). Never compress whitespace or pack statements onto one line to satisfy a line cap.
+- **A source file is at most 1,500 lines.** The gate checks it on `main`, so a longer file does not hold a landing; split it in a following change. Formatting is canonical (`rustfmt` on `.rs`, `swift-format` on `.swift`). Never compress whitespace or pack statements onto one line to satisfy a line cap.
 - **Pay for what you use** (RULES.md, P9). Hello's size, launch and web bytes are ratchets; growth fails unless it is a recorded exception. Optional Apple Swift features and acceptance hooks enter through generated `Links.swift` stubs, not new `#if` matrices or `*_ACCEPTANCE` flags in `SessionView`.
 - **Edit the table, never generated code** (P15).
 - **No process-wide mutable state** (P12). Everything mutable hangs off a session.

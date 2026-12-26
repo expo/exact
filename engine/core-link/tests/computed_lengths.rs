@@ -27,7 +27,7 @@ fn refusals(plan: &exact_plan::Plan) -> Vec<String> {
         false,
         host,
         Some(true),
-        false,
+        exact_core_link::Reach::Plan,
         &mut gaps,
     );
     assert!(gaps.other.is_empty());

@@ -1162,9 +1162,8 @@ fn uikit_composition() -> Result<()> {
     Ok(())
 }
 
-#[test]
-#[ignore = "opens the selection menus of mounted UIKit editors"]
-fn app_actions_join_the_uikit_selection_menu() -> Result<()> {
+/// Runs the checks of `suite` in a fixture with mounted editors.
+fn run_editors(suite: &str, fixture: &str) -> Result<Simulator> {
     let product = build::build_app_core_from(
         Options {
             simulator: true,
@@ -1172,15 +1171,28 @@ fn app_actions_join_the_uikit_selection_menu() -> Result<()> {
             reference: false,
         },
         "phase-field-composition",
-        &field_source("selection-menu", include_str!("selection-menu.contract")),
+        &field_source(suite, fixture),
     )?;
-    let mut device = Simulator::named("field-selection-menu")?;
+    let mut device = Simulator::named(&format!("field-{suite}"))?;
     device.install(&product)?;
     let _ = fs::remove_file(device.documents(&product)?.join("fields.json"));
-    let pid = device.start(&product, &["--fields-suite", "--selection-menu"])?;
+    let pid = device.start(&product, &["--fields-suite", &format!("--{suite}")])?;
     let row = device.tree(&product, "fields.json", pid)?;
     device.stop(pid)?;
     assert_eq!(row["failures"], json!([]), "{row}");
+    Ok(device)
+}
+
+#[test]
+#[ignore = "opens the selection menus of mounted UIKit editors"]
+fn app_actions_join_the_uikit_selection_menu() -> Result<()> {
+    let mut device = run_editors("selection-menu", include_str!("selection-menu.contract"))?;
     super::run_field_xctest(&device, "testSelectionMenu")?;
     device.delete()
+}
+
+#[test]
+#[ignore = "replaces text ranges in mounted UIKit editors"]
+fn a_text_range_ends_with_the_text_it_was_taken_from() -> Result<()> {
+    run_editors("text-ranges", include_str!("text-ranges.contract"))?.delete()
 }

@@ -159,6 +159,9 @@ class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
       keepEditor(next.visit, sheet)
       let surface = sheet.presentationController?.containerView
       host.modals.retire(keeping: [])
+      // UIKit raises an exception when it lays out a visible bar whose title
+      // already belongs to the panel's bar.
+      sheet.setViewControllers([], animated: false)
       // UIKit can keep the emptied sheet onscreen past a nonanimated dismissal.
       if sheet.isBeingDismissed, let surface, !host.isDescendant(of: surface) {
         surface.isHidden = true

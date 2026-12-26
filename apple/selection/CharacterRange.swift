@@ -33,8 +33,12 @@ extension SelectionLayout {
 @MainActor func characterRange(_ view: UIView, _ point: CGPoint) -> String {
   var found: NSRange?
   if let label = view as? UILabel ?? controlLabel(view) {
-    found = shownText(label).flatMap {
-      SelectionLayout(label, $0).character(at: view.convert(point, to: label))
+    // A sign that holds room beside an element is no character of the text.
+    if let text = shownText(label),
+      let drawn = SelectionLayout(label, text).character(at: view.convert(point, to: label))
+    {
+      let own = appRange(text, drawn)
+      if own.length > 0 { found = own }
     }
   } else {
     found = glyphCharacter(view, point)
@@ -42,6 +46,9 @@ extension SelectionLayout {
   let range = found ?? NSRange(location: -1, length: 0)
   return ",\(range.location),\(NSMaxRange(range))"
 }
+
+/// `ShownWords` replaces this in a build with signs or pills.
+@inline(__always) private func appRange<T>(_: T, _ range: NSRange) -> NSRange { range }
 
 /// `TextControl` replaces this where a `text` is a control.
 @MainActor private func controlLabel(_: some UIView) -> UILabel? { nil }

@@ -343,10 +343,10 @@ pub fn sites(
     let rows = (plan.nodes.iter().enumerate())
         .map(|(i, node)| (i, node.bindings, None))
         .chain(plan.looks.iter().map(|l| {
-            let state = if l.state == 1 {
-                "hover"
-            } else {
-                "focus-visible"
+            let state = match l.held() {
+                1 => "hover",
+                2 => "focus-visible",
+                _ => "active",
             };
             (l.node.0 as usize, l.bindings, Some(state))
         }));
