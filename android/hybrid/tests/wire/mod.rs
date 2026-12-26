@@ -770,10 +770,14 @@ impl Mirror {
                 let ovs = r.u32() as usize;
                 for _ in 0..ovs {
                     let _rel = r.u32();
-                    let _pflags = r.u8();
+                    let pflags = r.u8();
                     let _fill = r.u32();
                     let _stroke = r.u32();
                     let _pcur = r.u32();
+                    if pflags & 8 != 0 {
+                        let _scalars = [r.f32(), r.f32(), r.f32()];
+                        let _outline = r.string();
+                    }
                 }
             }
         }

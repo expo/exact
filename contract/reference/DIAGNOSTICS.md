@@ -10985,7 +10985,6 @@ a … dial has a closed range: `in low..high`
 
 ```text
 `in …..…` does not end on a step of `…`, which changes while the app runs: from …, each step adds …
-`persist` on `…` is not built yet. Remove it to change the value while the app runs
 `step=…`: the step of `…`, which changes while the app runs, is a number above 0
 `…` changes while the app runs, and this value is fixed at build. Read it in a component and pass it on
 `…` changes while the app runs, so its line needs a range and a step: `…: number = … in … step=… runtime`
@@ -12025,7 +12024,9 @@ rename the `…` router; the snapshot reader reserves that binding for entry dat
 
 ### `snapshot-refresh`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+widget …: `refresh` names `…` of the root component; give it the type `{ date: number, props: … }[]`, with the date in Unix milliseconds
+```
 
 ### `snapshot-request`
 

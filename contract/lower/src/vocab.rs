@@ -82,6 +82,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-severity" => Some(
             r#""critical" on a `dialog role="alertdialog"`. macOS then shows the caution symbol with the app's icon. Keep it for an unexpected loss of data, such as quitting after a save that failed. Deleting what the person chose to delete is no such case. iOS shows the alert as usual."#,
         ),
+        "app-region" => Some(
+            r#""drag" on a box lets a person move the macOS window by the empty space in it, as by the title bar. Controls, selectable text, scroll bars and boxes with a pointer handler inside it keep their own drag. "no-drag" on a box inside takes that box out. In a browser the CSS property works in an installed app that covers its title bar, and has no effect in a tab. iOS ignores it. Android, Linux and Windows refuse it."#,
+        ),
         "searchBarPlacement" => Some(
             r#""stacked" on the `input type="search"` of a route's `header`, on iOS. The field gets a row of its own below the title on every width. "automatic" (the default) lets UIKit choose, which puts it beside the title on iPad and in the bottom toolbar on iPhone."#,
         ),
@@ -92,7 +95,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. Standalone UIKit apps and Android keep the display awake while a foreground window's session holds a request. In standalone AppKit apps, a visible window counts even when another app has focus. Hiding, fully covering or miniaturizing the window withdraws its contribution. Tests read the session request with `expect wakelock held` or `expect wakelock released`. The web refuses this property at target admission (LLP 1172.008.001)."#,
         ),
         "orientationlock" => Some(
-            r#"A request can narrow the manifest's `orientation`. Contract accepts "portrait", "landscape", their "-primary" and "-secondary" forms, "natural", "any", "current" and "none". A literal outside the manifest's allowed orientations or a lock written inside a dialog or popover fails the bake. UIKit and Android refuse this property at target admission (LLP 1172.008.001)."#,
+            r#"A request can narrow the manifest's `orientation`. Contract accepts "portrait", "landscape", their "-primary" and "-secondary" forms, "natural", "any", "current" and "none". A literal outside the manifest's allowed orientations or a lock written inside a dialog or popover fails the bake. Standalone UIKit apps and Android turn the window while a displayed element on a visible route holds a request. The web, AppKit, Linux and Windows refuse this property at target admission (LLP 1172.008.001)."#,
         ),
         _ => None,
     }
@@ -292,7 +295,7 @@ pub const BUTTON_DEFAULT_NOTE: &str = button_default!();
 /// What a tag means beyond its node, where the hosts make more of it than
 /// the web: `contract vocab <tag>` prints it under the tag.
 pub const TAG_NOTES: &[(&str, &str)] = &[
-    ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`. Web only."),
+    ("source", "In a `video` or `audio` without a `src`, one of its files: `source \"assets/clip.webm\" type=\"video/webm; codecs=vp9\"`. The browser plays the first that it can, by `type`, and an iOS or macOS app the first that is no WebM or Ogg file."),
     ("optgroup", "In a `select`, options under a heading in the menu: `optgroup label=\"Installed\":` and its `option`s. `label` is required, and `disabled` disables them all. Web, iOS and macOS."),
     ("option", "One choice of a `select`: `option \"Team\" value=\"team\"`. On the web, iOS and macOS it can hold two `text`s, its title and the line under it in the menu, and then needs a `value`."),
     ("text", "A `text` can hold others, each with its own style, `href` or `press`: `contract vocab rich-text`."),

@@ -562,9 +562,7 @@ class ExactCanvasView(
                     scene.backdrops.prepare(scene, 0, this, density, drawPbFrame == null, themeState.surfaceArgb(isDarkMode)) { drawPage(it) }
                 }
                 drawPage(canvas)
-                if (SHARED_ELEMENTS) scene.shared.draw(scene, canvas, density) { node, w, h ->
-                    drawNodeBody(canvas, node, w, h, childrenCanCache = false, childCacheDepth = 1)
-                }
+                if (SHARED_ELEMENTS) scene.shared.paint(scene, canvas, this)
                 if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
                     pbRender?.drawCommitExitOverlay(canvas, density, pb)
                 }

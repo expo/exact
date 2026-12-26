@@ -150,9 +150,45 @@ final class ExitMotionTest {
         trial.gone(300, "in a dialog");
     }
 
+    private static void startsTurnedAsItWas() {
+        var trial = new ExitMotionTest();
+        var turn = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+        turn.putInt(0x45585446).put((byte) 3).putInt(0).putInt(1).putInt(3);
+        turn.putFloat(8).putFloat(0).putFloat(0).putFloat(0).putFloat(0).putFloat(45).flip();
+        trial.scene.getTransforms$main().applyTail(turn, trial.scene);
+        trial.remove(2, new int[]{4}, 3);
+        var picture = pictures(trial.at(0)).get(0);
+        same(List.of(8f, 45f), List.of(picture.x, picture.rotation), "where the page had turned it");
+        same(false, picture.recorded.ops.stream().anyMatch(op -> op.op.equals("rotate")), "turned once");
+        trial.gone(300, "a turned element");
+    }
+
+    /** A frame that ends in its list of exits, and says that there are so many of them. */
+    private void breaks(int count, int length, int live, String why) {
+        var buf = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putLong(2).putInt(0).put((byte) 3).putInt(count).putInt(3).putInt(1).put((byte) '5');
+        buf.putInt(4).putInt(length);
+        try {
+            scene.applyDelta(java.util.Arrays.copyOf(buf.array(), buf.position()));
+        } catch (IllegalStateException refused) {
+            same(live, ExitNative.live, why);
+            scene.resetOnDecodeFailure();
+            same(0, ExitNative.live, why + ", and nothing is kept");
+            return;
+        }
+        throw new AssertionError(why + " is accepted");
+    }
+
+    private static void refusesABrokenFrame() {
+        new ExitMotionTest().breaks(-1, 0, 0, "a count below zero");
+        new ExitMotionTest().breaks(1 << 20, 0, 0, "more exits than the frame can hold");
+        new ExitMotionTest().breaks(2, 9, 1, "a second exit that ends too early");
+    }
+
     private static void goesAtOnce() {
         var trial = new ExitMotionTest();
         ValueAnimator.enabled = false;
+        trial.scene.getExits$main().setSheet(node -> { throw new AssertionError("a picture for an exit that is off"); });
         trial.remove(2, new int[]{4}, 3);
         trial.gone(0, "animations are off");
         ValueAnimator.enabled = true;
@@ -192,6 +228,8 @@ final class ExitMotionTest {
         leavesAnEmptyContainer();
         drawsAScrollerAnew();
         isDrawnByItsDialog();
+        startsTurnedAsItWas();
+        refusesABrokenFrame();
         goesAtOnce();
         SystemClock.setUptimeMillisForTest(1000);
     }

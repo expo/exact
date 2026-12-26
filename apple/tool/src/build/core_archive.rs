@@ -147,6 +147,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.uikit.section_reorder, "exact_section_reorder"),
         (plan.root_settings, "exact_root_settings"),
         (plan.uikit.watch_state, "exact_watch_state"),
+        (plan.uikit.widget_values, "exact_widget_values"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.uikit.page, "exact_page"),
         (plan.uikit.activities, "exact_activities"),
@@ -278,6 +279,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
         (true, "exact_scroll_metrics"),
+        (true, "exact_swipe_toggles"),
         (true, "exact_text_language"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
@@ -381,6 +383,7 @@ pub struct UIKitFeatures {
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
     pub(super) watch_state: bool,
+    pub(super) widget_values: bool,
 }
 
 /// Shared single-archive Apple Core-product recipe plan (`LLP 1252` D1.2, `P11`).
@@ -498,6 +501,7 @@ pub struct CoreArchivePlan {
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
+    pub swipe_toggles: bool,
     pub text_language: bool,
     pub root_settings: bool,
     /// A plan that opens a second window or scene and persists root state: its
@@ -585,6 +589,7 @@ impl CoreArchivePlan {
             && !self.bundle_version
             && !self.root_settings
             && !self.uikit.button_metrics
+            && !self.uikit.widget_values
             && !self.images
             && !self.worlds
             && !self.tier2
@@ -652,6 +657,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
+        (plan.swipe_toggles, "exact_swipe_toggles"),
         (plan.text_language, "exact_text_language"),
     ])
 }

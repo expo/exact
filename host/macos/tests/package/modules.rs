@@ -398,6 +398,19 @@ fn a_menu_command_reads_what_another_app_copied() {
     );
 }
 
+#[test]
+#[ignore = "asks the system about a named pasteboard from an AppKit window"]
+fn a_menu_offers_to_paste_only_an_address() {
+    let ws = workspace_root();
+    exercise_window(
+        &ws.join("modules/packages/clipboard/tests/article"),
+        &ws.join("target/macos-article"),
+        "Article",
+        include_str!("ArticleWindow.swift"),
+        false,
+    );
+}
+
 pub(super) fn check_app_modules(cache: &Path) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
