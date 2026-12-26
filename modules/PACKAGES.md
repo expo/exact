@@ -877,7 +877,7 @@ component App:
 | `status` | Meaning |
 |---|---|
 | `"searching"` | The search runs. An empty list means that nothing has answered yet. |
-| `"denied"` | The app may not use the local network. iOS and macOS also answer this while they ask the person. |
+| `"denied"` | The app may not use the local network. While iOS or macOS asks the person, the answer is this or `"searching"` with an empty list. |
 | `"unavailable"` | The device has neither Wi-Fi nor a wired network, and nothing is found. |
 
 Each entry of `services` has these fields. The list is sorted by name.
