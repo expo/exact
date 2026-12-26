@@ -9517,6 +9517,7 @@ Use openBrowser from … on … in a standalone app without ….
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
+… does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.
 … is not supported on `…`: …
 ```
 

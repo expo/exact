@@ -190,7 +190,9 @@ than the beta still needs that reason answered.
 - **Declared HTTP refusal codes** (LLP 1172.000 E16). The panel granted
   this beta waiver and renewed it on 2026-12-20, pending owner ratification.
   A source can name one fallback field after `reason`. An `api` can set the
-  default. Nested paths and automatic field selection remain deferred.
+  default. The owner waiver of 2026-12-23 for requested improvements covers
+  a JSON Pointer to a nested field. Automatic field selection remains
+  deferred.
 
 - **Local iPhone development signing** (LLP 1242 D3, LLP 1246 §3).
   The panel granted this beta waiver on 2026-12-19, pending owner
