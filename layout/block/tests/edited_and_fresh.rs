@@ -14,6 +14,8 @@ mod declined;
 mod edges;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
+#[path = "edited_and_fresh/held_items.rs"]
+mod held_items;
 #[path = "edited_and_fresh/images.rs"]
 mod images;
 #[path = "edited_and_fresh/least_sizes.rs"]

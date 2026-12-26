@@ -984,6 +984,12 @@ fn associated_domains_resident_refusal_names_a_supported_link() {
             link,
         ),
         (
+            "appGroups",
+            "group.org.example.shared",
+            r#"text "Test""#,
+            link,
+        ),
+        (
             "associatedDomains",
             "applinks:example.org",
             r#"video "assets/tour.mp4" aria-label="Tour""#,

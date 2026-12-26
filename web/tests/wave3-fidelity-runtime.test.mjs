@@ -777,7 +777,7 @@ for (const kind of ['latest-value','lossless']) {
         };
       },
     }));
-    host({ownerDocument:{defaultView:{}}});
+    host({ownerDocument:{defaultView:{clearTimeout}}});
     const abort = new AbortController();
     const call = host.call('local/meter','samples',[],abort.signal,undefined,()=>{throw Error('late')});
     await opened;
@@ -795,6 +795,7 @@ test('latest-value coalesces a burst and leaves no idle frame when the lease end
   const clock = {
     requestAnimationFrame(fn) { frames++; nextFrame = fn; return frames; },
     cancelAnimationFrame() { nextFrame = null; },
+    setTimeout, clearTimeout,
   };
   const {host} = localFixture(() => ({
     __exact: {...meterApi, streams:{samples:[{kind:'string'}, {kind:'latest-value',window_ms:16}]}},

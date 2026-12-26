@@ -440,6 +440,23 @@ fn all_render(plan: &Plan, policy: RenderPolicy) -> bool {
     plan.routes.iter().all(|r| r.render == policy)
 }
 
+/// The declared redirects, for the server that reads `routes.json`.
+pub(crate) fn redirect_rows<'a>(plan: &'a Plan) -> impl Iterator<Item = serde_json::Value> + 'a {
+    plan.redirects.iter().filter_map(|rd| {
+        let target = plan.routes.get(rd.to_route.0 as usize)?;
+        let mut row = json!({
+            "pattern": plan.str(rd.from_pattern),
+            "redirect": plan.str(target.pattern),
+            "status": rd.status,
+        });
+        let param_map = plan.str(rd.param_map);
+        if !param_map.is_empty() {
+            row["param_map"] = json!(param_map);
+        }
+        Some(row)
+    })
+}
+
 pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) -> DocumentResult {
     let shell = plan.facts.route_options.client_shell;
     if shell
@@ -511,20 +528,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) 
         documents.push((sample, document.clone()));
         rows.push(json!({"pattern":pattern,"document":document}));
     }
-    for rd in &plan.redirects {
-        if let Some(target) = plan.routes.get(rd.to_route.0 as usize) {
-            let param_map = plan.str(rd.param_map);
-            let mut row = json!({
-                "pattern": plan.str(rd.from_pattern),
-                "redirect": plan.str(target.pattern),
-                "status": rd.status,
-            });
-            if !param_map.is_empty() {
-                row["param_map"] = json!(param_map);
-            }
-            rows.push(row);
-        }
-    }
+    rows.extend(redirect_rows(plan));
     if shell {
         documents.push(("/".into(), "index.html".into()));
         shells.insert("index.html".into());

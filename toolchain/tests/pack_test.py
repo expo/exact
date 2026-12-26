@@ -173,6 +173,7 @@ class PackHost(unittest.TestCase):
                          "modules/packages/contacts/swift/Contacts.swift",
                          "modules/packages/device/swift/DeviceProvider.swift",
                          "modules/packages/device/swift/ExactDevice.swift",
+                         "modules/packages/dictionary/swift/Dictionary.swift",
                          "modules/packages/in-app-browser/swift/Browser.swift",
                          "modules/packages/local-auth/swift/ExactLocalAuth.swift",
                          "modules/packages/local-auth/swift/LocalAuthProvider.swift",

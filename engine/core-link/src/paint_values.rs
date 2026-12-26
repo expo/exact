@@ -225,7 +225,8 @@ pub fn plan_uses_translate(p: &Plan) -> bool {
 }
 
 /// Whether `p` declares any tactile press-feedback style binding (`press_opacity`,
-/// `press_opacity_to`, `press_scale`, `press_background_color`) whose value is not statically a no-op.
+/// `press_opacity_to`, `press_scale`, `press_background_color`) whose value is not statically a
+/// no-op, on a control or on a child that a control names.
 pub fn plan_uses_press_feedback(p: &Plan) -> bool {
     press_feedback_bindings(p).next().is_some()
 }
@@ -262,7 +263,10 @@ pub fn press_feedback_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '
                 _ => true,
             }
     });
-    active.map(|(index, _)| BindingsId(index as u32))
+    let named = exact_core_plan::pressed_rows(p).map(|(id, _)| id);
+    active
+        .map(|(index, _)| BindingsId(index as u32))
+        .chain(named)
 }
 
 /// Check both entry and exit animations for a potentially active binding.

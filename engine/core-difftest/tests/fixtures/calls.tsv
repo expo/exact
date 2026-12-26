@@ -68,3 +68,4 @@ foldAccents	foldAccents(word)
 graphemes	graphemes(word).length
 isIdeographic	isIdeographic(word)
 timestampAt	timestampAt("2026-03-08", "05:00", "America/New_York")
+relativeTime	relativeTime(n * 1234567)

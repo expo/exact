@@ -1174,11 +1174,15 @@ fn compile_file_as_shared<'a>(
     }
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
-    let platform = exact_plan::page::PLATFORMS
-        .into_iter()
-        .find(|&p| Some(p) == host);
+    let known = |host: Option<&str>| {
+        let mut platforms = exact_plan::page::PLATFORMS.into_iter();
+        platforms.find(|&p| Some(p) == host)
+    };
+    let platform = known(host);
+    let named_host = known(host.or(cx.page_target.as_deref()));
     let mut lower_options = LowerOptions {
         shortcut_platform: platform,
+        named_host,
         hostless: cx.hostless,
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),

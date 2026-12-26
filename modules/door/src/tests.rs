@@ -1012,6 +1012,41 @@ fn admit_outer(door: &mut ModuleDoor, coords: &mut HostCoordinatorRegistry) -> (
 }
 
 #[test]
+fn a_refused_reply_still_wakes_the_next_host() {
+    let (mut door, mut coords) = make_door(Target::Ios, Binding::Double);
+    let (holder, _) = admit_outer(&mut door, &mut coords);
+    let (local, _) = admit_outer(&mut door, &mut coords);
+    let (foreign, _) = admit_outer(&mut door, &mut coords);
+    door.register_response_predicates(
+        "@exact/demo",
+        vec![ResponsePredicate {
+            name: "deny".into(),
+            operation: "outerRetained".into(),
+            lhs: PredicateTerm::IntLit { value: 1 },
+            op: PredicateOp::Eq,
+            rhs: PredicateTerm::IntLit { value: 2 },
+            admission: true,
+        }],
+    );
+    let (held, woken) = door.settle_operation(&mut coords, holder, Ok(json!(true)));
+    assert!(matches!(held, Err(DoorError::ProtocolViolation { .. })));
+    let mut results = Vec::new();
+    let other = door.drain_woken(
+        &mut coords,
+        woken,
+        &mut results,
+        |_, id| (id == local).then_some(Ok(json!(true))),
+        |rows| rows,
+    );
+    assert!(
+        matches!(results.as_slice(), [(id, Err(DoorError::ProtocolViolation { .. }))] if *id == local)
+    );
+    assert!(
+        matches!(other.as_slice(), [(id, lease)] if *id == foreign && door.holds_grant(*id, *lease))
+    );
+}
+
+#[test]
 fn cancelling_a_granted_waiter_before_it_runs_releases_its_lease() {
     let (mut door, mut coords) = make_door(Target::Ios, Binding::Double);
     let (holder, adm) = admit_outer(&mut door, &mut coords);

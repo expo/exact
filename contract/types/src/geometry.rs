@@ -16,6 +16,9 @@ use exact_plan::Stdlib;
 /// What `scrollMetrics` answers: the numbers of a `scroll` event, in its order.
 const METRICS: &str = "ScrollMetrics";
 
+/// What `graphemes` lists.
+const GRAPHEME: &str = "Grapheme";
+
 /// Whether the app declares a type of this name. That type stays, and the call that
 /// answers the compiler's is refused.
 fn declares(file: &File, name: &str) -> bool {
@@ -33,8 +36,6 @@ pub(super) fn declare_grapheme(file: &File, shapes: &mut Shapes) {
         shapes.map.insert(GRAPHEME.into(), fields.into());
     }
 }
-
-const GRAPHEME: &str = "Grapheme";
 
 /// The record both reads answer, in the order the runner builds it:
 /// the border box, then whether it is provisional or unavailable.

@@ -364,6 +364,24 @@ fn smoothed_text_typechecks_without_a_field() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn buttons_in_the_designs_accent_typecheck_without_an_accent_color() {
+    let dir = tempfile::tempdir().unwrap();
+    let forma = "forma tint\n\ntheme\n  AccentColor = light-dark(#0b6b3a, #7fe0a8)\n";
+    fs::write(dir.path().join("app.forma"), forma).unwrap();
+    for style in ["filled", "prominent-glass"] {
+        let source =
+            format!("component App:\n  view:\n    button \"Go\" buttonStyle=\"{style}\"\n");
+        fs::write(dir.path().join("app.contract"), source).unwrap();
+        let app = super::compile_presented_app(dir.path(), None, false).unwrap();
+        let mut config = super::MacosAppConfig::defaults_for("Tint");
+        let selected = app.select(&mut config, true);
+        assert!(selected.button_tint && !selected.scene_admission, "{style}");
+        typecheck_host(&config, selected);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn image_events_links_typecheck_with_host_sources() {
     let (config, selected) = image_events_release();
     typecheck_host(&config, selected);
@@ -963,7 +981,7 @@ fn missing_native_features_prevent_reuse() {
     assert!(host.video);
     assert!(host.dialog_commands);
     assert!(host.field_selection);
-    assert!(!host.archive_plan.delivery_check);
+    assert_eq!(host.archive_plan.uikit, Default::default());
     assert!(host.archive_plan.appkit_host);
     assert!(host.capabilities().contains("core.bound_path"));
     assert!(host.capabilities().contains("core.select_control"));
@@ -983,6 +1001,9 @@ fn missing_native_features_prevent_reuse() {
         missing,
         ["core.clipboard_writer", "core.mac_table", "prepare_editor"]
     );
+    app.widen("14.0");
+    assert_eq!(app.archive_plan.uikit, Default::default());
+    assert!(app.capabilities().contains("core.mac_table"));
     app.reader_navigations.push(1);
     assert!(app.capabilities().contains("reader"));
 }

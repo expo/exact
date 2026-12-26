@@ -77,6 +77,7 @@ pub(crate) fn refusals_view(
 pub fn warnings(checked: &Checked<'_>, platform: Option<&'static str>) -> Vec<LowerError> {
     let cx = crate::cx::LowerCx {
         shortcut_platform: platform,
+        named_host: platform,
         ..Default::default()
     };
     with_text_styles(&cx, checked, &TextStyles::new(), Vec::new())
@@ -92,7 +93,10 @@ pub(crate) fn with_text_styles(
 ) -> Vec<LowerError> {
     let root = &checked.expanded.root;
     let controlled = roles::controlled(checked);
-    routeless_header::check(checked, &mut out);
+    let ios = crate::icons::concerns_ios(cx);
+    if ios {
+        routeless_header::check(checked, &mut out);
+    }
     // Track the navigation root (the outermost `navigationKey`) and its `navigationBack`.
     crate::menu_rows::notes(&root.view, &mut out);
     crate::symbols::tints(&root.view, checked.file, lowered, &mut out);
@@ -101,9 +105,6 @@ pub(crate) fn with_text_styles(
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
     let mut symbols = crate::symbols::Seen::new();
     let mut transform_drag = false;
-    let shipped = crate::icons::shipped(cx);
-    // `fixed_beside` is about the bar that iOS draws. An app without a manifest can ship there.
-    let ios = shipped.is_empty() || shipped.iter().any(|t| t.name == "ios");
     while let Some((node, in_root, back)) = stack.pop() {
         match node {
             Node::Element {
@@ -145,15 +146,13 @@ pub(crate) fn with_text_styles(
                 let route = in_root && keyed && !has(attrs, "navigationBack");
                 // A route that says it has no bar (LLP 1115.000 D5.2) draws its header as written.
                 let no_bar = literal(attrs, "navigationBar") == Some("none");
-                if route && !no_bar {
+                if ios && route && !no_bar {
                     let styles = &checked.file.styles;
                     header_bar::route_header(children, &[], styles, &mut out);
                     nested_header::nested_header(children, &mut out);
-                    if ios {
-                        fixed_beside::fixed_beside((tag, attrs), children, styles, &mut out);
-                    }
+                    fixed_beside::fixed_beside((tag, attrs), children, styles, &mut out);
                 }
-                if let (true, Some(name)) = (route, back) {
+                if let (true, Some(name)) = (ios && route, back) {
                     drawn_back(attrs, children, name, &mut out);
                 }
                 if ios && fresh {
