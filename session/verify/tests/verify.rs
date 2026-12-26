@@ -383,17 +383,18 @@ fn native(source: &str, call: &str, json: &str) -> (Receipt, String) {
 /// Exact owns the package. The failure and ordering checks still run on each call.
 #[test]
 fn a_native_call_beside_a_state_write_is_walked_for_each_package() {
+    let browser = format!("{}/in-app-browser", "@exact");
     let exact = LOCAL
         .replace(
             "use ask from \"local/desk\"",
-            "use openBrowser, BrowserResult from \"@exact/in-app-browser\"",
+            &format!("use openBrowser, BrowserResult from \"{browser}\""),
         )
         .replace("as shape string", "as shape BrowserResult")
         .replace("ask()", "openBrowser(url=\"https://example.com\")")
         .replace("text answer ", "text `${answer.dismissed}` ");
     for (source, call, json, package) in [
         (LOCAL, "ask", "\"A\"", "local/desk"),
-        (&exact, "openBrowser", "{\"dismissed\":true}", "@exact/in-app-browser"),
+        (&exact, "openBrowser", "{\"dismissed\":true}", &browser),
     ] {
         let (r, text) = native(source, call, json);
         assert!(r.exit_ok(), "{text}");
@@ -420,7 +421,7 @@ fn a_native_call_beside_a_state_write_is_walked_for_each_package() {
 /// A package operation without an answer has no mutation that `failed` could name.
 #[test]
 fn a_native_call_that_answers_nothing_asks_for_no_failure_view() {
-    let source = r#"use cancelLocal from "@exact/notifications"
+    let source = r#"use cancelLocal from "{scope}/notifications"
 component App:
   state asked = false
   action press:
@@ -431,8 +432,9 @@ component App:
       button "Ask" press=press testId="ask"
       if asked:
         text "Asked"
-"#;
-    let (r, text) = native(source, "cancelLocal", "null");
+"#
+    .replace("{scope}", "@exact");
+    let (r, text) = native(&source, "cancelLocal", "null");
     assert!(r.exit_ok(), "{text}");
     let requests = r.claim(Fact::Requests).to_string();
     assert!(requests.contains("which no app can show as failed: 1"), "{requests}");
