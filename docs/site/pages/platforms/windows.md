@@ -10,10 +10,10 @@ The Windows host is an alpha. It shows an app in a native window on 64-bit x86 W
 exact check windows
 ```
 
-For example, a column that should scroll produces this message.
+For example, a shadow around a box produces this message.
 
 ```text
-Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.
+Windows does not draw the style `box-shadow` yet.
 ```
 
 The build and the window apply the same check, so an app that passes opens.
@@ -351,7 +351,7 @@ $to.Dispose(); $copy.Dispose()
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, links, lists, `sans-serif`, `serif` and `monospace`, spacing, underline and line limits | `text-transform`, named fonts |
-| Layout | Columns, rows, grids, `scroll`, long lists, sticky headers and scroll snapping | Scrolling by `overflow` on any other element |
+| Layout | Columns, rows, grids, `scroll`, long lists, sticky headers and scroll snapping | A scrolling `overflow` that changes with state |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date, time, file and color inputs |
 | Controls | Buttons, checkboxes, switches, sliders, `select`, progress bars, and `details` with a `summary`, `open` and `toggle` | Radio buttons, and `details` missing `open` or `toggle` |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
@@ -556,7 +556,7 @@ The stream ends when the last sender is dropped, and the resource keeps the last
 
 ## Use a Rust crate
 
-A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions, and [the same provider runs on iOS, macOS, Android and Linux](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
+A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions and [sends streams](../../../@main/modules/AUTHORING.md#send-a-stream-from-rust), which Android runs too. Without a stream, [the same provider also runs on iOS, macOS and Linux](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
 
 This one shows a HEIC photo on a computer without the [extensions from the Microsoft Store](#show-heic-and-avif-photos). It decodes the photo with a crate and saves a PNG for the page. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
 
@@ -640,6 +640,31 @@ The module numbers its files, because the page does not notice a change under th
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 
 `exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes.
+
+### Open a dialog over the app's window
+
+A dialog of Windows needs the window that it belongs to. On Windows, `context.app_window()` gives the provider the `HWND` of the app's window, or `None` if the app has none. This provider asks a question with version 0.62 of the [`windows`](https://crates.io/crates/windows) crate and its feature `Win32_UI_WindowsAndMessaging`. The module declares `async ask() -> boolean`.
+
+```rust
+use super::api::{AskArgs, Context, Operations};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_YESNO, MessageBoxW};
+use windows::core::w;
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn ask(&mut self, context: &Context, _: AskArgs) -> Result<bool, String> {
+        let window = context.app_window().ok_or("the app has no window")?;
+        let (text, title) = (w!("Start the recording?"), w!("Clips"));
+        let answer = unsafe { MessageBoxW(Some(HWND(window)), text, title, MB_YESNO) };
+        Ok(answer == IDYES)
+    }
+}
+```
+
+The person cannot use the page until the question is answered, and the module's other calls wait too. A provider for several systems keeps such a call behind `#[cfg(windows)]`.
 
 ## Build an app with its own Windows host
 

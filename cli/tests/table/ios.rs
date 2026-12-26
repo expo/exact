@@ -1289,6 +1289,49 @@ fn compositionstart_needs_the_web_or_android() {
 }
 
 #[test]
+fn pointercancel_needs_the_web_or_a_range_on_linux() {
+    let app = |handles: &str, around: &str| {
+        format!(
+            r#"component App:
+  state page = 2
+  state saved = 2
+  action begin:
+    page = saved
+  action preview(n: number):
+    page = n
+  action commit(n: number):
+    saved = n
+  view:
+    column {around}:
+      input type="range" min=1 max=5 value=page {handles} input=preview change=commit aria-label="Page"
+"#
+        )
+    };
+    let press = "pointerdown=begin pointerup=begin pointercancel=begin";
+    let check = |host: &str, source: &str| {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", source.as_bytes()),
+                ("app.json", include_bytes!("../../../apps/hello/app.json")),
+            ],
+        );
+        (report.exit_code == 0, format!("{:?}", report.findings))
+    };
+    for host in ["web", "linux", "macos", "ios", "android", "windows"] {
+        let (admitted, text) = check(host, &app(press, "gap=0"));
+        assert_eq!(admitted, matches!(host, "web" | "linux"), "{host} {text}");
+        for part in ["pointercancel", "the value from its last `change`"] {
+            assert_eq!(text.contains(part), !admitted, "{host} {text}");
+        }
+    }
+    let (admitted, text) = check("linux", &app("", press));
+    assert!(!admitted && text.contains("only on an `input`"), "{text}");
+    let (admitted, text) = check("linux", &app("pointermove=begin", "gap=0"));
+    assert!(!admitted && text.contains("pointermove"), "{text}");
+}
+
+#[test]
 fn writingsuggestions_needs_the_web() {
     let app = br#"component App:
   state answer = ""
@@ -1376,6 +1419,55 @@ fn block_handles_need_a_host_that_offers_the_moves() {
             !out.findings.is_empty(),
             "{host} {:?}",
             out.findings
+        );
+    }
+}
+
+#[test]
+fn a_pan_with_a_condition_needs_the_web() {
+    let check = |host: &str, pan: &str| {
+        let source = format!(
+            r#"component App:
+  state drawing = false
+  state x = 0
+  action drag(dx: number, dy: number):
+    x = x + dx
+  action mode:
+    drawing = !drawing
+  view:
+    column pan={pan}:
+      button "Mode" press=mode
+      text x.toString()
+"#
+        );
+        let manifest = br#"{"app":{"id":"dev.exact.card","name":"Card"}}"#;
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
+        run(&format!("exact check {host}"), &files).0.findings
+    };
+    let choice = "(drawing ? none : drag)";
+    let findings = check("web", choice);
+    assert!(findings.is_empty(), "{findings:?}");
+    for host in ["ios", "macos", "android"] {
+        assert!(check(host, "drag").is_empty(), "{host}");
+        let findings = check(host, choice);
+        assert_eq!(findings.len(), 1, "{host} {findings:?}");
+        let message = &findings[0].message;
+        assert!(
+            message.contains(&format!(
+                "`{host}` cannot turn a `pan` off with a condition. Name one action in `pan=`"
+            )),
+            "{message}"
+        );
+    }
+    for host in ["linux", "windows"] {
+        let findings = check(host, choice);
+        assert!(!findings.is_empty(), "{host}");
+        assert!(
+            findings.iter().all(|f| !f.message.contains("condition")),
+            "{host} {findings:?}"
         );
     }
 }

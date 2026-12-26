@@ -48,6 +48,9 @@ pub enum FrameCommand {
     /// A text for a document of the app (LLP 1253.002 D4).
     #[cfg(exact_mac_frames)]
     Post(Box<str>),
+    /// The system's Find bar over the document (LLP 1253.002 D7).
+    #[cfg(exact_mac_frames)]
+    Find,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,6 +202,8 @@ fn element_command(name: &str, args: &[Value]) -> Option<PendingHostCommand> {
         // The app holds its documents, so there is no cache to ignore.
         #[cfg(all(exact_native, exact_mac_frames))]
         ("reload", [_]) => Some(Frame(id, FrameCommand::Reload)),
+        #[cfg(all(exact_native, exact_mac_frames))]
+        ("openFind", []) => Some(Frame(id, FrameCommand::Find)),
         #[cfg(all(exact_native, exact_android_frames))]
         ("reload", [Value::Option(None)]) => Some(Frame(id, FrameCommand::Reload)),
         #[cfg(all(exact_native, exact_android_frames))]
@@ -795,6 +800,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .or_insert(target);
         }
         targets
+    }
+
+    /// The id of a mounted element, for a host that keeps it beside its own copy of the element.
+    #[cfg(any(not(exact_core_product), exact_audio_level))]
+    pub fn element_id(&self, node: u32, generation: u32) -> Option<exact_core::scene_delta::Text> {
+        let (session, slot) = self.shown_node(node, generation)?;
+        session
+            .reader()
+            .get(slot)?
+            .properties
+            .string(StringProperty::Id)
     }
 
     /// Gives every mounted element with this id, in the order of the page.

@@ -6,6 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "tests/support/android_cases.rs"]
+mod android_cases;
 #[path = "tests/support/border_cases.rs"]
 mod border_cases;
 #[path = "tests/support/height_cases.rs"]
@@ -115,6 +117,10 @@ fn main() {
         let android = exact_core_link::emit_android(&plan).unwrap();
         fs::write(output.join(format!("{name}.android.rs")), android).unwrap();
         write(name, "links", plan, true);
+    }
+    for (name, plan) in android_cases::products() {
+        let links = exact_core_link::emit_android(&plan).unwrap_or_else(|e| panic!("{name}: {e}"));
+        fs::write(output.join(format!("{name}.links.rs")), links).unwrap();
     }
     for (name, plan) in border_cases::products() {
         let links = exact_core_link::emit_android(&plan).unwrap_or_else(|e| panic!("{name}: {e}"));

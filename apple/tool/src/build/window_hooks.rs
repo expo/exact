@@ -302,6 +302,7 @@ impl super::SwiftHooks {
 pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     // An account scene lives for one mount. Never export its navigation to another login.
     let activity = hooks.window_host && !hooks.account_view;
+    let scenes = hooks.window_host && hooks.account_windows;
     let live = hooks.live_routes() && hooks.window_host;
     let mut cases = String::new();
     if hooks.window_host && !live {
@@ -326,7 +327,8 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     out.when(activity, "  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
     methods! { out;
         activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
-        activity, "drainWindowIntents()" => "ensureWindowHost().drainIntents(self)";
+        activity || scenes, "drainWindowIntents()" =>
+            if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
         activity, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
         activity, "exportWindowRestorationActivity() -> NSUserActivity?" =>
             "ensureWindowHost().exportRestorationActivity(self)", "nil";
@@ -1245,6 +1247,7 @@ pub(crate) fn attach_effect_hosts(
         hooks.vector_colours = exact_vector::uikit_system_colors(plan);
     }
     hooks.vector_motion = enabled(exact_vector::uikit_moves);
+    hooks.vector_loops = enabled(exact_vector::has_loops);
     if !canvas && reloadable {
         hooks.background_colours = crate::build::system_colours::all();
     } else if !canvas {

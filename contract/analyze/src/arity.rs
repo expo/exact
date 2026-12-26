@@ -422,7 +422,8 @@ impl Graph<'_> {
                             continue;
                         }
                         let event = contract_syntax::typed_event(&attr.name, control);
-                        let (name, given) = match &attr.value {
+                        let action = contract_syntax::switched_handler(&attr.name, &attr.value).0;
+                        let (name, given) = match action {
                             Expr::Ident(name, _) => (name, 0),
                             Expr::Call(name, args, _) => (name, args.len()),
                             _ => continue,
