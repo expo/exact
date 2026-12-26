@@ -463,6 +463,61 @@ test "Changing sensors retires pending samples and errors":
     );
 }
 
+#[test]
+fn a_stream_that_another_ones_event_opens_plays_its_own_schedule() {
+    let dir = Dir::fresh().unwrap();
+    let app = &dir.0;
+    std::fs::create_dir_all(app.join("modules/meter/apple")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("modules/meter/apple/Meter.swift"),
+        "struct Meter {}",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("modules/meter/module.contract"),
+        "module:\n  stream samples(sensor: string): number latest-value\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"use samples from "local/meter"
+component Meter:
+  resource reading = samples(sensor="left") as shape number else empty()
+  resource detail = samples(sensor="right") when reading > 1 as shape number else empty()
+  view:
+    column:
+      text `${detail} ${failed(detail) ? "failed" : current(detail) ? "current" : "waiting"}` testId="detail"
+"#,
+    )
+    .unwrap();
+    run(
+        app,
+        r#"test "At once":
+  answer events "reading" with [at 0 2]
+  answer events "detail" with [at 0 7]
+  expect text "detail" == "7 current"
+test "Later":
+  answer events "reading" with [at 10 2, at 40 1, at 50 3]
+  answer events "detail" with [at 5 7, at 30 8]
+  clock +10
+  expect text "detail" == "0 waiting"
+  clock +5
+  expect text "detail" == "7 current"
+  clock +25
+  expect text "detail" == "0 waiting"
+  clock +15
+  expect text "detail" == "7 current"
+  expect sent samples times == 3
+"#,
+        "2 tests, 0 failed",
+    );
+}
+
 /// `share` cannot be computed once `ratio` is zero, so a callback that writes zero refuses.
 const REFUSING: &str = r#"type Message = { text: string }
 source chat() -> Message:
