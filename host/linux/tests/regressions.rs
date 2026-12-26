@@ -189,6 +189,28 @@ fn nested_scroller_reveal_subtracts_inner_scroll_offset_and_prunes_unmounted_fie
 }
 
 #[test]
+fn circular_picture_blends_the_rim_without_painting_outside_the_clip() {
+    let mut frame = Frame::new(8, 8, 0x0000_00ff);
+    let bounds = frame.bounds();
+    let clip = Clip {
+        rect: Rect { h: 7, ..bounds },
+        round: Some((bounds, [(4, 4); 4])),
+    };
+    let white = Picture {
+        width: 1,
+        height: 1,
+        pixels: vec![0xffff_ffff],
+    };
+    frame.picture(&white, bounds, clip);
+    let level = |x, y| frame.pixel(x, y).unwrap() as u8;
+    assert_eq!(level(0, 0), 0);
+    assert!((1..255).contains(&level(1, 0)));
+    assert_eq!(level(1, 0), level(6, 0));
+    assert_eq!(level(4, 4), 255);
+    assert_eq!(level(4, 7), 0);
+}
+
+#[test]
 fn frame_pill_radius_vertical_divider_and_picture_bounds() {
     // 1. Pill border-radius on a wide box must not overflow i32 in `fitted`.
     let mut wide = Frame::new(2600, 40, 0xffff_ffff);
@@ -330,6 +352,110 @@ fn seeded_text_alignment_places_ink_in_the_requested_third() {
         let ink = (0..120).find(|&x| (0..32).any(|y| frame.pixel(x, y) == Some(0xff00_0000)));
         assert_eq!(ink.map(|x| x / 40), Some(third), "{align}");
     }
+}
+
+#[test]
+fn half_point_divider_and_border_have_the_same_coverage() {
+    use exact_linux::frame::Grid;
+    use exact_linux::paint::{paint_native, Native, Surface};
+
+    struct Scale(u32);
+    impl Native for Scale {
+        fn grid(&self) -> Grid {
+            Grid::new((4, 4), (self.0, self.0))
+        }
+    }
+    let host = support::boot(
+        r#"component App:
+  view:
+    column width=4 height=4 background-color="white":
+      box width=4 height=2 box-sizing="border-box" border-right="0.5px solid black"
+      box position="absolute" left=3.5 top=2 width=0.5 height=2 background-color="black"
+"#,
+        (4, 4),
+    );
+    for (pixels, expected) in [(4, 128), (6, 191), (8, 255), (12, 383)] {
+        let frame = paint_native(&host.view(), Surface::default(), &mut Scale(pixels)).frame;
+        let row = |y| {
+            (0..pixels as i32)
+                .map(|x| 255 - (frame.pixel(x, y).unwrap() & 255))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(row(0).iter().sum::<u32>(), expected);
+        assert_eq!(row(0), row(pixels as i32 - 1));
+    }
+}
+
+#[test]
+fn selection_uses_the_local_palette_with_or_without_a_background() {
+    use exact_linux::paint::{paint_native, Native, Surface};
+    struct Highlight;
+    impl Native for Highlight {
+        fn selection_fill(&self, dark: bool) -> Option<u32> {
+            Some(if dark { 0x4060_80ff } else { 0xa0c0_e0ff })
+        }
+    }
+    let host = support::boot(
+        r##"component App:
+  view:
+    row width=12 height=4 background-color="#ffffff":
+      box width=4 height=4 backgroundMaterial="selection"
+      box width=4 height=4 backgroundMaterial="selection" color-scheme="dark" background-color="#123456"
+      box width=4 height=4 background-color="#123456"
+"##,
+        (12, 4),
+    );
+    let view = host.view();
+    let plain = paint_native(&view, Surface::default(), &mut |_, _, _| false);
+    let selected = paint_native(&view, Surface::default(), &mut Highlight);
+    assert_eq!(plain.frame.pixel(1, 1), Some(0xffff_ffff));
+    assert_eq!(plain.frame.pixel(5, 1), Some(0xff12_3456));
+    assert_eq!(selected.frame.pixel(1, 1), Some(0xffa0_c0e0));
+    assert_eq!(selected.frame.pixel(5, 1), Some(0xff40_6080));
+    assert_eq!(selected.frame.pixel(9, 1), Some(0xff12_3456));
+}
+
+#[test]
+fn a_toolbar_and_panel_share_a_backdrop_only_when_enabled() {
+    use exact_linux::paint::{paint_native, Native, Surface};
+    struct Toolbar(u32);
+    impl Native for Toolbar {
+        fn is_backdrop(&self, node: u32) -> bool {
+            self.0 == node
+        }
+    }
+    let host = support::boot(
+        r##"component App:
+  view:
+    column width=16 height=10 background-color="#101820":
+      column position="absolute" left=0 top=0 width=4 height=10 testId="panel"
+      column position="absolute" left=4 top=0 width=12 height=3 testId="bar":
+        column width=2 height=2 background-color="#00ff00"
+"##,
+        (16, 10),
+    );
+    let mut native = Toolbar(host.find("bar").unwrap());
+    let mut draw = |backdrop| {
+        paint_native(
+            &host.view(),
+            Surface {
+                backdrop,
+                dark: false,
+            },
+            &mut native,
+        )
+        .frame
+    };
+    let opaque = draw(None);
+    let glass = draw(host.find("panel"));
+    let toolbar = draw(host.find("bar"));
+    assert_eq!(opaque.pixel(8, 1), Some(0xff10_1820));
+    assert_eq!(toolbar.pixel(1, 8), Some(0xff10_1820));
+    assert_eq!(toolbar.pixel(8, 1), Some(0));
+    assert_eq!(glass.pixel(1, 8), Some(0));
+    assert_eq!(glass.pixel(8, 1), Some(0));
+    assert_eq!(glass.pixel(4, 1), Some(0xff00_ff00));
+    assert_eq!(glass.pixel(8, 3), Some(0xff10_1820));
 }
 
 #[test]

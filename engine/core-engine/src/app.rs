@@ -468,18 +468,11 @@ where
     /// router and viewport/fold geometry (`LLP 1212.003` D1, D3).
     pub fn column_rects(&self) -> Vec<exact_route::ColumnRect> {
         let geom = self.window.split_geometry();
-        let single = || {
-            vec![exact_route::ColumnRect {
-                column: 0,
-                x_px: 0,
-                width_px: geom.width_px,
-                visible: true,
-            }]
-        };
+        let single = || exact_route::compute_column_rects(0, geom.width_px, &[None], geom, false);
         if !ROUTES || self.plan.route_splits.is_empty() {
             return single();
         }
-        let Some(session) = self.session.as_ref() else {
+        let Some(session) = &self.session else {
             return single();
         };
         let Some((routes, value)) = session.route() else {
@@ -488,9 +481,10 @@ where
         let Some(router) = routes.router(value) else {
             return single();
         };
-        let splits = session
-            .expanded_splits()
-            .map_or(routes.splits(), |s| s.as_ref());
+        let splits = exact_route::SplitPanes {
+            specs: routes.splits(),
+            widths: session.pane_widths().map(|map| map.as_ref()),
+        };
         let projected = exact_route::project_stacks_with_presentation_requests(
             &routes.table,
             &router,
@@ -499,19 +493,9 @@ where
             geom,
             |visit| session.presentation_request(visit),
         );
-        let (outlet_x, outlet_w, rtl, has_placeholder) =
-            crate::routing::outlet_geometry(session, geom.width_px);
-        exact_route::active_split_layout(
-            &router,
-            &projected,
-            splits,
-            geom,
-            outlet_x,
-            outlet_w,
-            rtl,
-            has_placeholder,
-        )
-        .columns
+        let (x, width, rtl, empty) = crate::routing::outlet_geometry(session, geom.width_px);
+        exact_route::active_split_layout(&router, &projected, splits, geom, x, width, rtl, empty)
+            .columns
     }
 
     /// Configure the optional origin prefix used when deriving `targetContentIdentifier`

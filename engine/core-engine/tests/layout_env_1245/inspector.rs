@@ -997,17 +997,23 @@ component App:
 fn hiding_a_declared_column_keeps_the_detail_and_its_visit() {
     let plan = compile(
         r#"
+type Viewport = { width: number, height: number }
 routes nav:
   home "/" split width=320 minWidth=600:
     detail "/detail"
 component App:
+  resource viewport = exactViewport() as shape Viewport
   state hidden = false
+  state resized = false
+  derive preferred = viewport.width < 1050 ? "280" : "288.5"
+  derive pane = hidden || viewport.height < 800 ? "collapsed" : resized && viewport.width < 1100 ? preferred : "none"
   action toggle:
     hidden = !hidden
+    resized = true
   view:
     main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
       for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` navigationSplit=(hidden && e.name=="home" ? "collapsed" : "none") position="absolute" inset=0:
+        column navigationKey=`${e.id}` navigationSplit=(e.name=="home" ? pane : "none") position="absolute" inset=0:
           if e.name=="detail":
             button "Sidebar" testId="toggle" press=toggle
           else:
@@ -1025,13 +1031,8 @@ component App:
         .find(|(e, _)| e.column == 1)
         .unwrap()
         .0;
-    for column in [0, 1] {
-        assert_eq!(
-            engine.post(exact_engine_api::Event::Press { node: button }),
-            Verdict::Queued
-        );
-        assert_eq!(engine.run(), Verdict::Accepted);
-        sync_snapshot(&mut engine, &mut scene);
+    let mut check = |engine: &mut CoreEngine, column, width| {
+        sync_snapshot(engine, &mut scene);
         let entry = scene
             .entries()
             .into_iter()
@@ -1039,6 +1040,156 @@ component App:
             .unwrap()
             .0;
         assert_eq!((entry.node, entry.column), (detail.node, column));
-        assert_eq!(node_id(&mut engine, "toggle"), button);
+        assert_eq!(node_id(engine, "toggle"), button);
+        assert_eq!(scene.item(entry.node).unwrap().node.width, width);
+        assert_eq!(
+            engine.column_rects()[column as usize].width_px as f32,
+            width
+        );
+    };
+    check(&mut engine, 1, 704.);
+    for (column, width) in [(0, 1024.), (1, 744.)] {
+        assert_eq!(
+            engine.post(exact_engine_api::Event::Press { node: button }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        check(&mut engine, column, width);
     }
+    // Stay in the same width class through both viewport entry points.
+    assert_eq!(
+        engine.resize(sample_at(1024., 790.).viewport()),
+        Verdict::Accepted
+    );
+    check(&mut engine, 0, 1024.);
+    assert_eq!(
+        engine.resize_with_sample(sample_at(1024., 810.)),
+        Verdict::Accepted
+    );
+    check(&mut engine, 1, 744.);
+    for (viewport, width) in [(1080., 791.), (1120., 800.)] {
+        assert_eq!(
+            engine.resize(sample_at(viewport, 810.).viewport()),
+            Verdict::Accepted
+        );
+        check(&mut engine, 1, width);
+    }
+}
+
+#[test]
+fn split_width_follows_shortcuts_locale_and_focus_without_navigation() {
+    let plan = compile(
+        r#"
+type Clock = { locale: string }
+type Page = { hasFocus: bool }
+routes nav:
+  home "/" split width=320 minWidth=600:
+    detail "/detail"
+component App:
+  resource clock = exactTime() as shape Clock
+  resource page = exactPage() as shape Page
+  state compact = false
+  action shortcut(key: string):
+    compact = key=="c"
+  derive pane = compact || clock.locale=="fr" || !page.hasFocus ? "collapsed" : "280"
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" keydown=shortcut width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationSplit=(e.name=="home" ? pane : "none") testId=e.name position="absolute" inset=0:
+          text e.name
+"#,
+    );
+    let collapse = |change: fn(&mut CoreEngine)| {
+        let mut engine =
+            CoreEngine::new(&plan, 1, host(sample_at(1024., 810.).viewport())).unwrap();
+        engine.open("/detail").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let detail = node_id(&mut engine, "detail");
+        let column = |scene: &Snapshot| {
+            scene
+                .entries()
+                .into_iter()
+                .find(|(e, _)| e.node == detail)
+                .unwrap()
+                .0
+                .column
+        };
+        assert_eq!(column(&scene), 1);
+        change(&mut engine);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(scene.item(detail).unwrap().node.width, 1024.);
+        column(&scene)
+    };
+    let key = collapse(|e| assert!(e.dispatch_terminal_key(None, None, "c").unwrap()));
+    let locale = collapse(|e| assert_eq!(e.set_place("fr", "fr", "UTC", 0.), Verdict::Accepted));
+    let focus = collapse(|e| assert_eq!(e.set_window_focus(false), Verdict::Accepted));
+    assert_eq!([key, locale, focus], [0, 0, 0]);
+}
+
+#[test]
+fn each_visit_of_a_split_keeps_its_own_width() {
+    let plan = compile(
+        r#"
+routes nav:
+  home "/" split width=320 minWidth=600:
+    detail "/detail"
+component App:
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationSplit=(e.name == "home" && e.id != 0 ? "180" : "none") position="absolute" inset=0:
+          if e.name == "home":
+            button "Detail" press=follow("/detail") testId=`detail-${e.id}`
+          else:
+            button "Home" press=follow("/") testId=`home-${e.id}`
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(1024., 810.).viewport())).unwrap();
+    engine.open("/detail").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for target in ["home-1", "detail-2"] {
+        let node = node_id(&mut engine, target);
+        assert_eq!(
+            engine.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+    }
+    let columns = engine.column_rects();
+    assert_eq!(columns.len(), 3);
+    for (entry, _) in scene.entries() {
+        let column = entry.column as usize;
+        let width = [320, 180, 524][column];
+        assert_eq!(columns[column].width_px, width);
+        assert_eq!(scene.item(entry.node).unwrap().node.width, width as f32);
+    }
+}
+
+#[test]
+fn the_navigation_root_cannot_override_its_own_pane_width() {
+    let plan = compile(
+        r#"
+routes nav:
+  home "/" split width=320 minWidth=600:
+    detail "/detail"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigationSplit="102" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          text e.name
+          if e.name == "home":
+            box navigationSplit="placeholder" width=10 height=10
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(1024., 810.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(engine.column_rects()[0].width_px, 320);
 }

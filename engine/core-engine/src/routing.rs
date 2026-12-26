@@ -4,10 +4,10 @@ use exact_scene::{Entry, Presentation, Rows};
 #[derive(Default)]
 pub(super) struct Entries {
     pub rows: Rows<Entry>,
-    pub expanded: Option<alloc::rc::Rc<[exact_route::SplitSpec]>>,
+    pub pane_widths: Option<alloc::rc::Rc<alloc::collections::BTreeMap<u64, u32>>>,
     #[cfg(all(exact_native, exact_host_appkit))]
     pub history: Option<Box<crate::input::wheel::History>>,
-    inspector: Option<Inspector>,
+    inspector: Option<Box<Inspector>>,
     undimmed: Vec<(u64, exact_core::SlotId)>,
     #[cfg(exact_host_appkit)]
     inspector_column: Option<exact_route::ColumnRect>,
@@ -36,7 +36,7 @@ impl Entries {
         }
     }
 
-    fn attach(&mut self, inspector: Inspector) {
+    fn attach(&mut self, inspector: Box<Inspector>) {
         // The first three partitions belong to the route's split columns.
         let row = &mut self.rows.get_mut(&inspector.visit).unwrap().0;
         row.column = 3;
@@ -154,38 +154,29 @@ pub(super) fn outlet_geometry<const DATA: bool, const SELECT: u32>(
     session: &Session<DATA, SELECT>,
     fallback_width: u32,
 ) -> (u32, u32, bool, bool) {
+    use exact_core::scene_delta::StringProperty::NavigationBack;
     let reader = session.reader();
-    let mut outlet_x = 0u32;
-    let mut outlet_w = fallback_width;
-    let mut rtl = false;
-    let mut found_outlet = false;
-    let mut has_placeholder = false;
-    for i in 0..reader.len() {
-        let Some(node) = reader.node_at(i) else {
-            continue;
-        };
-        if !found_outlet
-            && node
-                .properties
-                .string(exact_core::scene_delta::StringProperty::NavigationBack)
-                .is_some()
-        {
-            if let Some(layout) = node.layout {
-                let w = u32::try_from((layout.rect.width / 64).max(0)).unwrap_or(0);
-                let x = u32::try_from((layout.rect.x / 64).max(0)).unwrap_or(0);
-                if w > 0 {
-                    outlet_x = x;
-                    outlet_w = w;
-                }
-                rtl = layout.direction == exact_core::style_ir::Direction::Rtl;
-                found_outlet = true;
-            }
+    let mut outlet = None;
+    let mut placeholder = false;
+    for node in (0..reader.len()).filter_map(|i| reader.node_at(i)) {
+        if outlet.is_none() && node.properties.string(NavigationBack).is_some() {
+            outlet = node.layout;
         }
-        if !has_placeholder && publication::is_split_placeholder(&node) {
-            has_placeholder = true;
+        placeholder = placeholder || publication::is_split_placeholder(&node);
+        if outlet.is_some() && placeholder {
+            break;
         }
     }
-    (outlet_x, outlet_w, rtl, has_placeholder)
+    let Some(layout) = outlet else {
+        return (0, fallback_width, false, placeholder);
+    };
+    let rtl = layout.direction == exact_core::style_ir::Direction::Rtl;
+    let width = u32::try_from(layout.rect.width / 64).unwrap_or(0);
+    if width == 0 {
+        return (0, fallback_width, rtl, placeholder);
+    }
+    let x = u32::try_from(layout.rect.x / 64).unwrap_or(0);
+    (x, width, rtl, placeholder)
 }
 
 /// True iff resizing between `old` and `next` crosses any `plan.route_splits` `min_width`
@@ -227,10 +218,13 @@ pub(super) fn projection<const DATA: bool, const ROUTES: bool, const SELECT: u32
     let router = routes.router(value).expect("validated router");
     let url = routes.spelled(value, |router| spelled(plan, router))??;
     let mut entries = Entries {
-        expanded: session.expanded_splits().cloned(),
+        pane_widths: session.pane_widths().cloned(),
         ..Entries::default()
     };
-    let splits = entries.expanded.as_deref().unwrap_or(routes.splits());
+    let splits = exact_route::SplitPanes {
+        specs: routes.splits(),
+        widths: entries.pane_widths.as_deref(),
+    };
     #[cfg(all(exact_native, exact_host_appkit))]
     if plan
         .handlers
@@ -460,7 +454,7 @@ where
                     next.interaction(visit, slot, true);
                 }
             }
-            if let Some(held) = entries.inspector {
+            if let Some(held) = entries.inspector.take() {
                 let pair = session
                     .route()
                     .and_then(|(routes, value)| routes.router(value))
@@ -575,7 +569,8 @@ where
                 self.view.status.changed(true);
             }
         }
-        let (Some(held), Some(session)) = (self.view.entries.inspector, &self.session) else {
+        let (Some(held), Some(session)) = (self.view.entries.inspector.as_deref(), &self.session)
+        else {
             return;
         };
         if session.reader().get(held.slot).is_none() {
@@ -665,12 +660,12 @@ where
             slot,
         };
         let entries = &mut self.view.entries;
-        let was_attached = entries.inspector == Some(report);
+        let was_attached = entries.inspector.as_deref() == Some(&report);
         if attached == was_attached {
             return Verdict::Idle;
         }
         if attached {
-            entries.attach(report);
+            entries.attach(Box::new(report));
         } else {
             entries.detach(visit);
         }
@@ -680,7 +675,7 @@ where
     }
 
     fn live_inspector(&self) -> Option<Inspector> {
-        let held = self.view.entries.inspector?;
+        let held = *self.view.entries.inspector.as_deref()?;
         self.session.as_ref()?.reader().get(held.slot)?;
         Some(held)
     }

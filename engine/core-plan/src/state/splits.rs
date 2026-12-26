@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use exact_core::style_ir::{Display, StyleOperand, StylePropId, StyleValue};
 use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_eval::routes::{
-    active_split_layout, project_stacks_with_presentation_requests, ColumnRect, SplitSpec,
+    active_split_layout, project_stacks_with_presentation_requests, ColumnRect, SplitPanes,
     StackPresentation, ViewportGeometry,
 };
 use exact_plan::{Plan, Value};
@@ -186,7 +186,7 @@ impl SavedPane {
 #[derive(Clone, Default)]
 pub(super) struct PaneStyleState {
     pub(super) saved: BTreeMap<SlotId, SavedPane>,
-    expanded: Option<alloc::rc::Rc<[SplitSpec]>>,
+    widths: Option<alloc::rc::Rc<BTreeMap<u64, u32>>>,
     pub(super) requests: Option<BTreeMap<u64, StackPresentation>>,
     pub(super) modal_bounds: BTreeMap<u32, (i32, i32)>,
 }
@@ -203,10 +203,10 @@ impl PaneStyleState {
 }
 
 impl<const DATA: bool, const SELECT: u32> super::Session<DATA, SELECT> {
-    pub fn expanded_splits(&self) -> Option<&alloc::rc::Rc<[SplitSpec]>> {
+    pub fn pane_widths(&self) -> Option<&alloc::rc::Rc<BTreeMap<u64, u32>>> {
         self.state
             .as_ref()
-            .and_then(|s| s.split_saved_styles.expanded.as_ref())
+            .and_then(|s| s.split_saved_styles.widths.as_ref())
     }
 
     pub fn presentation_request(&self, visit: u64) -> Option<StackPresentation> {
@@ -666,32 +666,30 @@ pub(super) fn route_columns(
             }
         }
     }
-    let expanded = &mut state.split_saved_styles.expanded;
-    let specs = routes.splits();
-    if sites.collapsed.is_empty() {
-        *expanded = None;
+    // The outlet itself also carries a visit key, but only its panes can request widths.
+    let outlet_keyed: Vec<_> = sites
+        .keyed
+        .iter()
+        .filter_map(|&(s, v)| Some((s, v, enclosing_outlet(turn, s, &sites.outlets)?)))
+        .collect();
+    let widths = &mut state.split_saved_styles.widths;
+    if !has_splits || sites.widths.is_empty() {
+        *widths = None;
     } else {
-        // Only the selected stack can collapse a split in this outlet.
-        let mut names = alloc::collections::BTreeSet::new();
-        if let Some(tab) = router.tabs.iter().find(|t| t.name == router.tab) {
-            for &(slot, visit) in &sites.keyed {
-                if sites.collapsed.contains(&slot) {
-                    if let Some(v) = tab.stack.iter().find(|v| v.id == visit) {
-                        names.insert(v.name.as_str());
-                    }
-                }
-            }
-        }
-        let visible = || {
-            specs.iter().copied().filter(|s| {
-                !names.contains(routes.table.routes[s.route].name.as_str())
-            })
-        };
-        if !visible().eq(expanded.as_deref().unwrap_or(specs).iter().copied()) {
-            *expanded = Some(visible().collect::<Vec<_>>().into());
+        let requested: BTreeMap<_, _> = outlet_keyed
+            .iter()
+            .filter_map(|&(slot, visit, _)| Some((visit, *sites.widths.get(&slot)?)))
+            .collect();
+        if requested.is_empty() {
+            *widths = None;
+        } else if widths.as_deref() != Some(&requested) {
+            *widths = Some(alloc::rc::Rc::new(requested));
         }
     }
-    let splits = expanded.as_deref().unwrap_or(specs);
+    let splits = SplitPanes {
+        specs: routes.splits(),
+        widths: widths.as_deref(),
+    };
     let projected = project_stacks_with_presentation_requests(
         &routes.table,
         &router,
@@ -719,12 +717,6 @@ pub(super) fn route_columns(
     if sites.outlets.is_empty() || (sites.keyed.is_empty() && sites.placeholders.is_empty()) {
         return Ok(());
     }
-    // Only panes strictly nested inside an outlet (`NavigationBack`) participate in column/modal bounds layout.
-    let outlet_keyed: Vec<_> = sites
-        .keyed
-        .iter()
-        .filter_map(|&(s, v)| Some((s, v, enclosing_outlet(turn, s, &sites.outlets)?)))
-        .collect();
     let outlet_placeholders: Vec<_> = sites
         .placeholders
         .iter()

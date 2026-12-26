@@ -1151,20 +1151,35 @@ where
         ROUTES && self.plan.router.is_some_and(|id| slots.contains(&id))
     }
 
-    pub(super) fn project_window(&mut self, routed: bool, offset_only: bool) -> WindowCommit {
-        let reflow = ROUTES
-            && self.session.as_ref().and_then(|s| s.expanded_splits())
-                != self.view.entries.expanded.as_ref();
-        if routed || reflow {
+    // A keyed pane can change its width or collapse without changing the URL.
+    pub(super) fn panes_changed(&self) -> bool {
+        ROUTES
+            && self.session.as_ref().and_then(|s| s.pane_widths())
+                != self.view.entries.pane_widths.as_ref()
+    }
+
+    fn refresh_columns(&mut self, routed: bool) -> bool {
+        let changed = routed || self.panes_changed();
+        if changed {
             self.reproject(self.window.split_geometry());
         }
+        changed
+    }
+
+    pub(super) fn publish_layout(&mut self, routed: bool) {
+        let changed = self.refresh_columns(routed);
+        self.view.status.changed(changed);
+    }
+
+    pub(super) fn project_window(&mut self, routed: bool, offset_only: bool) -> WindowCommit {
+        let changed = self.refresh_columns(routed);
         let session = self.session.as_mut().expect("committed session");
         let (reset, opened) =
             Self::collect_window_commit(session, &mut self.view, &mut self.window, &self.plan);
-        if offset_only && !reflow {
+        if offset_only && !changed {
             self.view.status.scrolled(session.core());
         } else {
-            self.view.status.changed(routed || reflow);
+            self.view.status.changed(changed);
         }
         WindowCommit {
             routed,

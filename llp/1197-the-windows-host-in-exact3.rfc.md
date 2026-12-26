@@ -20,6 +20,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
+- **Shared caption.** The window reports the system buttons in client pixels.
+  A retained bitmap reserves their width against the live right edge.
+  Extend the system backdrop behind the left panel and the toolbar together.
+  Tint the caption only when the adjacent page pixel is opaque. A transparent
+  surface leaves the native caption clear. Restoring the system colour in
+  high contrast preserves the window theme. Check margins, partial repaints
+  and tint in `retained` and the [window test](../host/windows/tests/titlebar.rs).
+  Check the shared backdrop, local selection colours and embedded field
+  text in the [DirectWrite test](../host/windows/tests/labels.rs).
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. Include the [shared repair advice](../engine/core-plan/src/admission_support.rs) for unsupported list layouts in a display plan. The loose-plan preview checks at load and has no update channel.
 - **Keyboard focus.** Use the [two Windows focus borders](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-visualfeedback)
   for authored faces on a DirectWrite display. Keep the inversion
@@ -929,8 +938,10 @@ A packaged display with its own field presenter can select
 `Sources::SINGLE_INPUT`. Admit one permanent, labeled input or textarea
 outside scroll areas and conditional or repeated rows. Give it a
 constant initial string and a maximum of 1 to 4,096 UTF-16 units.
-Use the [form rules](../host/windows/src/field/admit.rs) for properties
-and the assignment. Only its input action may write the slot.
+The display and the fixed form use the same [field checks](../plan/analysis/fields/src/lib.rs).
+The check reads the binding and its input action together. Only that action
+may write the slot. The [writer test](../plan/analysis/fields/tests/writers.rs)
+checks the different rules for later assignments on each surface.
 In a packaged display the assignment can precede literal writes to
 other transient state. Accept only number, string and boolean literals.
 Reject a transformed input, another write to the field, a computed
