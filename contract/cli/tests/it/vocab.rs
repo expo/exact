@@ -503,6 +503,7 @@ fn contextual_attributes_are_refused_elsewhere() {
             "view",
             r#"-exact-fallback-title="Close""#,
         ),
+        ("-exact-max-zoom", "view", "-exact-max-zoom=4"),
         (
             "-exact-lift-shape",
             "view",
@@ -513,7 +514,6 @@ fn contextual_attributes_are_refused_elsewhere() {
             "view",
             r#"-exact-lift-background="auto""#,
         ),
-        ("-exact-max-zoom", "view", "-exact-max-zoom=4"),
         ("draggable", "view", "draggable=true"),
         (
             "dataTransfer",
