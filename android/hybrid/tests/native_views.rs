@@ -914,6 +914,9 @@ class ExactFieldHost {
     }
     val scene = SceneState()
 }
+// ShortcutsStub.kt names them.
+open class AudioActivity : android.app.Activity()
+class ExactDialogHost
 typealias LabelPaint = android.text.TextPaint
 class CanvasPrimitives { fun leading(node: SceneNode, paint: LabelPaint) = 0f }
 class OwnerGate { fun post(block: Runnable) = false }
@@ -1026,7 +1029,9 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ImageBlurStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/HitSlopStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PressFeedbackStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/KeyframesStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/press/ElementActions.kt"))
+            .arg(root.join("app/src/main/java/exact/android/controls/AccessSets.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/Spinbutton.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
@@ -1053,6 +1058,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/KeyboardDismissalStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollDragsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeySurfaceStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ShortcutsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactWindowInsets.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
@@ -1147,6 +1153,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("tests/jvm/SvgNameTest.kt"))
             .arg(root.join("tests/jvm/ToggleStateTest.kt"))
             .arg(root.join("tests/jvm/ElementActionsTest.kt"))
+            .arg(root.join("tests/jvm/AccessSetsTest.kt"))
             .arg(root.join("tests/jvm/SpinbuttonTest.kt"))
             .output()
             .expect("invoke kotlinc for JVM tests");

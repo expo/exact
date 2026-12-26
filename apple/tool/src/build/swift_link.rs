@@ -20,8 +20,8 @@ impl crate::admit::Playback {
     pub fn swift(self) -> String {
         // AVPlayer's automatic policy can continue an audio-only file in a video element.
         let video_policy = self.video_policy || self.background || self.picture;
-        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n}}\n",
-            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks, self.video_ticks);
+        let mut out = format!("enum MediaPlayback {{\n  static let background = {}\n  static let mix = {}\n  static let videoPolicy = {}\n  static let audioReports = {}\n  static let audioTicks = {}\n  static let videoTicks = {}\n  static let audioLevel = {}\n}}\n",
+            self.background, !self.exclusive, video_policy, self.audio_reports, self.audio_ticks, self.video_ticks, self.audio_level);
         crate::swift_sources! { out;
             self.now_playing() => [include_str!("../../../video/NowPlaying.swift")]
             else "import AVFoundation
@@ -366,6 +366,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn needs_native_hints(&self, plan: &Plan) -> bool {
         self.reads_native_rows()
+            || self.surface_events
             || self.padded_fields
             || self.native_views
             || self.material
@@ -396,6 +397,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/Audio");
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
+    sources.swift(own.config.playback.audio_level, "video/AudioLevel");
     sources.swift(video, "video/VideoView");
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
@@ -488,7 +490,14 @@ pub(super) fn select_opt_in_hosts(
                         && b.direct_text(plan)
                             .is_none_or(|v| v.trim().starts_with("--"))
                 });
+        hooks.drag_timelines = hooks.scroll_timelines
+            && (reloadable
+                || plan.bindings.iter().any(|b| {
+                    b.is_style(exact_schema::StyleId::DragTimeline)
+                        && b.direct_text(plan).is_none_or(|v| v.trim() != "none")
+                }));
         sources.swift(hooks.scroll_timelines, "motion/ScrollTimelines");
+        sources.swift(hooks.drag_timelines, "motion/DragTimeline");
         sources.swift(hooks.box_shadow, "motion/ShadowExit");
         hooks.keyframe_shadows =
             hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));
@@ -655,7 +664,7 @@ pub(super) struct SwiftLinkInputs<'a> {
     pub probe: Option<origin_product::Probe<'a>>,
     pub selected_inputs: Option<captured_inputs::CapturedInputs>,
     pub app_worlds: &'a BTreeMap<String, String>,
-    pub surface_calls: &'a surface::Calls,
+    pub given: &'a surface::Given,
     pub two_contacts: bool,
     pub delivery_json: Option<&'a [u8]>,
     pub auth: Option<&'a str>,

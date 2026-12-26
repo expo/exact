@@ -292,8 +292,11 @@ pub(super) fn style_entries<const EMIT: bool>(
                     };
                     format!("Timeline(exact_core_plan::paint::Timeline::{expr})")
                 }
-                Declaration::KeyframeAnims(a) if host == AdmissionHost::AndroidCanvas => {
-                    format!("EmptyAnim({})", a.is_exit())
+                // Android keeps no picture of a box that has left.
+                Declaration::KeyframeAnims(a)
+                    if host == AdmissionHost::AndroidCanvas && a.is_exit() =>
+                {
+                    "EmptyAnim(true)".into()
                 }
                 Declaration::KeyframeAnims(a) => style::paint_values::render_anim_list(&a),
                 Declaration::EmptyAnim(is_exit) => format!("EmptyAnim({is_exit})"),

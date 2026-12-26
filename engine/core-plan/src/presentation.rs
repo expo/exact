@@ -981,6 +981,59 @@ pub(crate) fn swipe_cue(text: &str) -> bool {
     })
 }
 
+/// The code of a computed dataset after its gesture key.
+#[cfg(not(exact_core_product))]
+fn gesture_code<'a>(
+    p: &'a Plan,
+    b: &BindingsRow,
+) -> impl Iterator<Item = exact_plan::bytecode::Instruction> + 'a {
+    exact_plan::bytecode::instructions_of(p.read_code_at(b.expr).0)
+        .flatten()
+        .skip_while(|i| i.op != Opcode::Str || p.str(StrId(i.args[0] as u32)) != GESTURE)
+        .skip(1)
+}
+
+/// The gesture in a computed dataset. One string, before the next key or the end of the record,
+/// is the whole gesture.
+#[cfg(not(exact_core_product))]
+fn whole_gesture<'a>(p: &'a Plan, b: &BindingsRow) -> Option<&'a str> {
+    let mut code = gesture_code(p, b);
+    let first = code.next().filter(|i| i.op == Opcode::Str)?;
+    code.next()
+        .is_some_and(|i| matches!(i.op, Opcode::Str | Opcode::NativeProps))
+        .then(|| p.str(StrId(first.args[0] as u32)))
+}
+
+/// Whether the gesture of an element can move it along the x axis, or else the y axis. A gesture
+/// that reads a value can.
+#[cfg(not(exact_core_product))]
+pub fn may_drag_along(p: &Plan, node: &NodesRow, x: bool) -> bool {
+    use exact_motion::gesture::{parse_gesture_dsl, GestureClause, GestureProgram, InputChannel};
+    let spec = node_bindings(p, node)
+        .filter(|b| b.is_prop(PropId::Dataset))
+        .find_map(|b| match crate::native_tables::literal_string(p, b.expr) {
+            Some(json) => gesture_spec(json),
+            None => whole_gesture(p, &b).map(str::to_owned),
+        });
+    may_have_gesture(p, node)
+        && spec
+            .and_then(|spec| parse_gesture_dsl(&spec).ok())
+            .is_none_or(|dsl| {
+                dsl.clauses.iter().any(|clause| match clause {
+                    GestureClause::Program(GestureProgram::Single(program)) => {
+                        program.property == Property::Translate
+                            && match program.channel {
+                                InputChannel::PanX => x,
+                                InputChannel::PanY => !x,
+                                _ => true,
+                            }
+                    }
+                    GestureClause::Program(GestureProgram::TransformPair(_)) => true,
+                    GestureClause::Recognizer { .. } => false,
+                })
+            })
+}
+
 /// Report the site of each gesture whose text `has` an option, or `None` when a gesture that
 /// reads a value can take the option from text elsewhere in the plan.
 #[cfg(not(exact_core_product))]
@@ -989,7 +1042,6 @@ pub(crate) fn gesture_option_sites(
     has: fn(&str) -> bool,
     mut report: impl FnMut(Option<crate::AdmissionSite>),
 ) {
-    use exact_plan::bytecode::{instructions_of, Instruction};
     if !p.strings.iter().any(has) {
         return;
     }
@@ -1006,26 +1058,11 @@ pub(crate) fn gesture_option_sites(
             if let Some(json) = crate::native_tables::literal_string(p, b.expr) {
                 return gesture_spec(json).is_some_and(|spec| has(&spec));
             }
-            let text = |i: &Instruction| p.str(StrId(i.args[0] as u32));
-            let mut value = instructions_of(p.read_code_at(b.expr).0)
-                .flatten()
-                .skip_while(|i| i.op != Opcode::Str || text(i) != GESTURE)
-                .skip(1)
-                .peekable();
-            // One string, before the next key or the end of the record, is the whole gesture.
-            if let Some(first) = value.next_if(|i| i.op == Opcode::Str) {
-                if has(text(&first)) {
-                    return true;
-                }
-                if value
-                    .peek()
-                    .is_some_and(|i| matches!(i.op, Opcode::Str | Opcode::NativeProps))
-                {
-                    return false;
-                }
+            if let Some(spec) = whole_gesture(p, &b) {
+                return has(spec);
             }
             reads = true;
-            value.any(|i| i.op == Opcode::Str && has(text(&i)))
+            gesture_code(p, &b).any(|i| i.op == Opcode::Str && has(p.str(StrId(i.args[0] as u32))))
         });
         if let Some(id) = held {
             named = true;

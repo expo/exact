@@ -536,6 +536,17 @@ fn nested_sheet_chain() {
 }
 
 #[test]
+#[ignore = "moves a mounted page between the window and a sheet as it asks"]
+fn a_mounted_page_changes_its_presentation() {
+    exercise_list_fixture(
+        false,
+        "SheetRequest",
+        include_str!("../../../../apple/tool/tests/sheet_request/app.contract"),
+        include_str!("SheetRequest.swift"),
+    );
+}
+
+#[test]
 #[ignore = "compares a viewport-only resource with a fixed-size AppKit content view"]
 fn viewport_edges_without_fit_or_style_reads() {
     let source = r#"type Viewport = { safeAreaTop: number, safeAreaRight: number, safeAreaBottom: number, safeAreaLeft: number }
