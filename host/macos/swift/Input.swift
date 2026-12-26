@@ -352,6 +352,10 @@ extension SessionView {
     }
     guard ready else { return shortcut }
     guard stillEligible() else { return false }
+    func done() -> Bool {
+      postMacDoubleClick(self, id, node.generation, mouse)
+      return true
+    }
     var mouseValue = ""
     if macMouseValues, let mouse {
       let p = pointerRoot.convert(mouse.locationInWindow, from: nil)
@@ -361,8 +365,8 @@ extension SessionView {
       mouseValue =
         "\(p.x),\(p.y),\(macMouseModifiers(mouse)),\(mouse.clickCount),\(local.x - box.minX),\(local.y - box.minY)"
     }
-    if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return true }
-    if macosHasHrefs && followAppHref(self, id, snapshot) { return true }
+    if macosHasDialogs && handleAppDialogPress(self, id, snapshot, mouseValue) { return done() }
+    if macosHasHrefs && followAppHref(self, id, snapshot) { return done() }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: node.generation)
     let activation = editorData.textExport.activation(self)
@@ -376,8 +380,7 @@ extension SessionView {
     }
     activateNativeModules(self)
     take()
-    activateMacListRow(self, target, mouse)
-    return true
+    return done()
   }
 }
 

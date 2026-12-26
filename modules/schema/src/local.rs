@@ -24,6 +24,8 @@ pub use apple::{
     apple_access, apple_provider, check_ios_background, ios_background_audio, ios_calls_requested,
     requests_background_audio, AppleAccess, AppleAccessError, AppleProvider,
 };
+mod info_keys;
+pub use info_keys::info_keys;
 pub mod install;
 pub mod linked;
 mod linux;
@@ -490,6 +492,10 @@ fn add_sources(
             refusal_reason: refusal.or_else(|| {
                 (!supported).then(|| {
                     let slug = &schema.package_id[6..];
+                    let places = schema.operations.iter().any(|op| op.name == "setBounds");
+                    if slug == "desktop-window" && places && target == Target::Linux {
+                        return "Wayland does not let an app place its window.".into();
+                    }
                     let file = match target {
                         Target::Tvos | Target::Web => String::new(),
                         Target::Linux | Target::Windows => {
