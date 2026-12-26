@@ -125,6 +125,7 @@ fn a_literal_tilde_beside_a_strike_stays_apart_from_its_marker() {
         ("\\~|a|", "\\~~~|a|~~"),
         ("|`~a`|", "~~|`~a`|~~"),
         ("`x |~a| y`", "`x ~~|~a|~~ y`"),
+        ("**`x |~a| y`**", "**`x ~~|~a|~~ y`**"),
     ] {
         assert_eq!(run(before, Command::Strike), after, "{before:?}");
     }
