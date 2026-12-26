@@ -48,7 +48,7 @@ mod markdown;
 mod native;
 mod photo;
 mod raster;
-#[cfg(feature = "reader-trial")]
+#[cfg(feature = "reader")]
 pub mod reader;
 #[cfg(feature = "showcase")]
 pub mod regions;
@@ -589,6 +589,13 @@ impl WindowState {
                 back.grab_focus();
             }
         }
+        #[cfg(feature = "reader")]
+        for (node, ask) in frame.asks {
+            let mut shown = self.widgets.iter_mut();
+            if let Some((_, native)) = shown.find(|(target, _)| target.node == node) {
+                native.ask(ask);
+            }
+        }
         for (target, urgent, message) in frame.live {
             use gtk4::AccessibleAnnouncementPriority::{High, Medium};
             if let Some(native) = self.widgets.get(&target) {
@@ -682,6 +689,8 @@ struct Options {
     member: Option<windows::Member>,
     #[cfg(feature = "origin")]
     collection: Option<opening::Collection>,
+    #[cfg(feature = "reader")]
+    pages: Rc<reader::App>,
     dev: bool,
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
@@ -749,6 +758,8 @@ impl Options {
             #[cfg(feature = "transfers")]
             photos: app.images.photos.clone(),
             settings: settings::open(plan, || data_dir(app)),
+            #[cfg(feature = "reader")]
+            pages: reader::App::shared(app),
             system_titlebar: entry::system_titlebar(plan),
             skip_theme_row: plan.nodes.iter().all(visual),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
@@ -797,8 +808,6 @@ async fn session(
     };
     #[cfg(not(feature = "commands"))]
     let window = new_window(&name);
-    #[cfg(feature = "reader-trial")]
-    reader::traversal(&window);
     let ground: Ground = glib::Object::new();
     ground.set_size_request(320, 360);
     let fixed = Fixed::new();
@@ -986,6 +995,12 @@ async fn session(
         }
     });
     let mounted = ground.downgrade();
+    #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
+    let mut mounts = native::Mounts::default();
+    #[cfg(feature = "reader")]
+    {
+        mounts.pages = options.pages;
+    }
     let mut state = WindowState {
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected,
@@ -1014,7 +1029,7 @@ async fn session(
         body: scroll,
         card,
         card_background: native::Background::default(),
-        mounts: Default::default(),
+        mounts,
         return_to: None,
         back,
         visit,

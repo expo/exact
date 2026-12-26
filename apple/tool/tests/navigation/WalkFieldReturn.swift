@@ -637,6 +637,7 @@ extension FrameObserver {
       reading["windowSize"] = [window.bounds.width, window.bounds.height]
       reading["searchMark"] = field.markedTextRange.flatMap { field.text(in: $0) } ?? ""
       reading["searchText"] = field.text
+      reading["searchActive"] = search.isActive
       if #available(iOS 17.0, *) {
         reading["toolFrames"] = nav.topViewController?.toolbarItems?.map {
           rect($0.frame(in: window) ?? .zero)

@@ -132,12 +132,10 @@ impl Package {
 }
 
 pub(super) fn print_protocol(provider: api::Provider) {
-    let tray = if cfg!(feature = "tray") {
-        api::TRAY
-    } else {
-        ""
-    };
-    println!("{}{tray}", provider.protocol());
+    let tray = cfg!(feature = "tray").then_some(api::TRAY);
+    let reader = cfg!(feature = "reader").then_some(api::READER);
+    let linked: String = tray.into_iter().chain(reader).collect();
+    println!("{}{linked}", provider.protocol());
 }
 
 pub(super) fn package_for<const MOTION: bool>(

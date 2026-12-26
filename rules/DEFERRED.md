@@ -75,9 +75,10 @@ than the beta still needs that reason answered.
   `host/web/`, `host/web-capabilities/`, `markdown/editor/`, and exact2-only `tools/browser/`
   scripts): `8f99fc310` (shared `web/serve/`, `web/motion/`, `store/collection-host/typed-slab.js`,
   `modules/web/`, and `tools/browser/` browser/schema/test helpers remain).
-- **Client adoption of server-rendered documents** (LLP 1153.004, LLP 1207 D8).
-  The owner waiver of 2026-12-23 covers anonymous, script-free request documents.
-  Reusing the server answers in an interactive client remains deferred.
+- **Personal and time-dependent pages rendered for a request** (LLP 1153.004, LLP 1207 D8).
+  The owner waiver of 2026-12-23 covers anonymous request documents, without scripts or
+  taken over by the browser with their answers. Request pages that read an account, the
+  viewport, the clock, persisted state or a timer remain deferred.
 - **Further investment in Thin Hermes** (`js/hermes`, `js/hermes-sys`, `tools/hermes-thin`). Retired
   in favor of `ibex3` behind `js/api` (LLP 1207 D3, LLP 1208).
 - **The earlier custom JavaScript prototype** (`js/vm`, `js/builtins`, LLP 1189) and W3 interim
@@ -170,10 +171,10 @@ than the beta still needs that reason answered.
 
 - **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the camera, read settled bounds and draw routes and areas under tappable markers on iOS and macOS with MapKit and on the web with MapLibre GL JS. Markers can show pictures of the app and give way to each other. MapKit offers its map types. The owner also released bottom camera padding for MapKit and both web maps.
 
-- **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
+- **Workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
-  With `web_routes.reserved_literals`, two capture patterns may overlap in a
-  table of plain literals and untyped captures. The earlier row must hold
+  On every host, two capture patterns may overlap in a table of plain
+  literals and untyped captures. The earlier row must hold
   the literal at the first literal versus capture position. It owns the
   shared URLs. Redirects and static pages remain excluded.
 
@@ -223,7 +224,8 @@ than the beta still needs that reason answered.
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
   actor in ordinary standalone iOS and macOS development apps. The owner
-  waiver of 2026-12-23 lets several sources share that actor.
+  waiver of 2026-12-23 lets several sources share that actor, and
+  `exact test` runs it.
   The Apple worker retains its realm from first use until navigation
   resets, the session ends or code changes. Standalone apps must reset
   navigation on every account change. Changing only the user in state
@@ -438,7 +440,7 @@ than the beta still needs that reason answered.
   syntax grammar (`P11`/`P15`), `exact fmt`, and save-time `exact check --json` diagnostics.
   The owner waiver of 2026-12-23 admits `exact lsp` for live Contract checks,
   completion, hover, signature help, symbol navigation, rename, formatting
-  and suggested edits.
+  and suggested edits, and the VS Code and Zed extensions in `editors/`.
 - **Reactive documents, server-driven screens, and streamed widgets**
   ([LLP 1210](../llp/1210-server-driven-ui-and-streamed-widgets.research.md),
   [LLP 1210.000](../llp/1210.000-reactive-documents-and-streamed-widgets.rfc.md) D1–D7; owner

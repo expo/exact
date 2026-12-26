@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `image-load-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -358,6 +358,26 @@ component App:
 
 ```text
 1:15 [syntax-color-profile-name] a color profile's name is a dashed ident, as CSS's: `--brand`, found `brand`
+```
+
+### `syntax-commit-text-range`
+
+```contract
+component App:
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range, "Buy milk")
+      none:
+        saved = none
+  view:
+    button "Insert" press=insert
+```
+
+```text
+7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range.
 ```
 
 ### `syntax-continuation-indent`
@@ -2332,7 +2352,7 @@ component A:
 ### `type-close`
 
 ```text
-`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`; nothing else
+`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`, or on iOS the search of a header whose field has it; nothing else
 ```
 
 ### `type-collection-count`
@@ -2634,7 +2654,7 @@ component App:
 ### `type-exit-fullscreen`
 
 ```text
-`exitFullscreen()` takes no arguments: the document (on the Mac, the window) leaves full screen
+`exitFullscreen()` takes no arguments: the page or window leaves full screen
 ```
 
 ### `type-failed-argument`
@@ -4484,6 +4504,26 @@ component A:
 a template part must be a number, string, or bool, not `…`…
 ```
 
+### `type-text-range`
+
+```contract
+component App:
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, replacement="Buy milk")
+      none:
+        saved = none
+  view:
+    button "Insert" press=insert
+```
+
+```text
+7:64 [type-text-range] `replacement=` takes the new text as `some(text)`, or `none` to only check the range, not `string`
+```
+
 ### `type-timer`
 
 ```contract
@@ -4538,7 +4578,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -5583,7 +5623,7 @@ component App:
 ```
 
 ```text
-4:3 [route-shadowed] person and newPerson both match /people/new. Choose disjoint patterns.
+4:3 [route-shadowed] person and newPerson both match /people/new. Declare newPerson first. Of two routes that match one URL, the first in the table opens it.
 ```
 
 ### `route-sheet-options`
@@ -6597,6 +6637,12 @@ component App:
 3:17 warning [lower-colour-one-scheme] `red` on `accent-color` stays the same in dark mode while the platform's text and controls change: name a role (`-exact-system-teal`) or write one `light-dark(light, dark)` pair. Leave the accent unsaid (the platform's; a brand is an `app.forma`), or write it as a role or one `light-dark(light, dark)` pair on `accent-color`. A forced `color-scheme` is no repair: the app then has no dark mode (docs/contract-for-agents.md, "Colours: say a role, not a value")
 ```
 
+### `lower-command`
+
+```text
+`close("…")` ends the search of a route's `header` on iOS. Use `blur("…")` to leave this field.
+```
+
 ### `lower-command-id`
 
 ```contract
@@ -7491,7 +7537,7 @@ component A:
 ```
 
 ```text
-2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, translate, scale, rotate, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
+2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
 ```
 
 ### `lower-keyframes`
@@ -8996,6 +9042,13 @@ component App:
 3:5 warning [lower-text-px-width] this box's absolute `width` keeps its width bounded while its text can grow at accessibility sizes and may overrun it: express the width and its bounds in `rem` (for example, `width="3rem"`) so they follow the root font, or let the content determine the width. Native Apple controls use the Apple control font, which can scale with Dynamic Type; web controls inherit, and Linux control defaults are fixed
 ```
 
+### `lower-text-range`
+
+```text
+A password field gives no `TextRange`, because the range would lead back to the secret. Let the person edit the field.
+`TextRange` requires iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
+```
+
 ### `lower-theme-name`
 
 ```text
@@ -10155,7 +10208,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -10459,6 +10512,12 @@ Declared event_streams require the web publisher. Use a web entry or a separate 
 
 ```text
 `…` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web.
+```
+
+### `image-load-target`
+
+```text
+`…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action or target web.
 ```
 
 ### `ios-image-data-url`

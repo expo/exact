@@ -61,21 +61,24 @@ pub fn compile(
 /// For a session without a host. Exact's own Ibex carrier runs the calls there, and it
 /// enforces stateless confinement (LLP 1192.001 D2). With `kept`, the session has a store for
 /// `exact:secrets`, and the bytecode carries the `secret.keep` names that `kept` leaves free.
+/// The module of a session actor cannot keep secrets, here or on a device.
 pub fn compile_hostless(
     dir: &Path,
     declarations: &str,
     sources: &[String],
     env: &PublicEnv,
     kept: Option<&Reservations>,
+    actor: &[String],
 ) -> Result<Vec<u8>, String> {
+    let publication = publication(sources, actor)?;
     app_bytecode_with_env(
         dir,
         declarations,
         sources,
         build_mode(false),
         env,
-        Publication::Stateless,
-        kept,
+        publication,
+        kept.filter(|_| actor.is_empty()),
     )
     .map(|(bytes, _)| bytes)
 }
@@ -104,6 +107,17 @@ pub fn compile_windows(
     Ok(bytes)
 }
 
+fn publication(sources: &[String], actor: &[String]) -> Result<Publication, String> {
+    if let Some(name) = actor.iter().find(|name| !sources.contains(name)) {
+        return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
+    }
+    Ok(if actor.is_empty() {
+        Publication::Stateless
+    } else {
+        Publication::Actor
+    })
+}
+
 /// The iOS and macOS carriers can enforce stateless confinement.
 pub fn compile_app(
     dir: &Path,
@@ -113,14 +127,7 @@ pub fn compile_app(
     env: &PublicEnv,
     actor: &[String],
 ) -> Result<Vec<u8>, String> {
-    if let Some(name) = actor.iter().find(|name| !sources.contains(name)) {
-        return Err(format!("dataActor requires app.ts to own `{name}`. Remove the native provider for this source."));
-    }
-    let publication = if actor.is_empty() {
-        Publication::Stateless
-    } else {
-        Publication::Actor
-    };
+    let publication = publication(sources, actor)?;
     app_bytecode_with_env(
         dir,
         declarations,

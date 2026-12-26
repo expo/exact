@@ -346,7 +346,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let field_event = matches!(
                 kind,
-                E::Focus | E::Blur | E::Key | E::RequestClose | E::MarkedInput | E::CompositionEnd
+                E::Focus
+                    | E::Blur
+                    | E::Key
+                    | E::Toggle
+                    | E::RequestClose
+                    | E::MarkedInput
+                    | E::CompositionEnd
             ) || cfg!(exact_selection_events)
                 && matches!(kind, E::SelectionChange | E::RangeReplacement);
             let chrome = kind == E::Activate
@@ -354,7 +360,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || field_event && node.kind == Kind::Field as u32;
             let refused = &self.receiver.refused;
             // A view reports on its own, so another page over it does not stop the report.
-            node.flags & exact_scene::flag::DISABLED == 0
+            // A search can also close after its field was disabled.
+            (node.flags & exact_scene::flag::DISABLED == 0 || kind == E::Toggle)
                 && (node.kind != Kind::NativeView as u32
                     || refused.binary_search(&target.revision).is_err())
                 && (!scene.inert(t.node)
@@ -769,6 +776,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind == NativeEvent::RevealEnd {
             return self.finish_reveal(request, value, writes);
         }
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        if kind == NativeEvent::RangeCommit {
+            return self.finish_range_commit(request, value, writes);
+        }
         let Some(event_kind) = native_kind(kind) else {
             return self.dispatch_native_size(target, request, value);
         };
@@ -1049,7 +1060,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         kind,
                         value,
                         [0.; 2],
-                        self.names_character(),
+                        self.pointer_names(),
                     ) {
                         Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
                         None => Verdict::AppRefused,
@@ -1155,23 +1166,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         };
         #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
-        if event == EventKind::Cancel
-            && self.view.dialogs.live_request == Some(request)
-            && !self.begin_pan_request(false)
+        if let Some((_, popover)) = self
+            .view
+            .dialogs
+            .live_request
+            .filter(|&(live, _)| event == EventKind::Cancel && live == request)
         {
-            return Verdict::Dropped;
-        }
-        #[cfg(all(exact_canvas_pans, exact_dialogs, not(exact_core_no_std)))]
-        if event == EventKind::Cancel && self.view.dialogs.live_request == Some(request) {
+            if !self.begin_pan_request(false) {
+                return Verdict::Dropped;
+            }
             self.view.dialogs.live_request = None;
-            if !self
-                .with_input_scene(|scene| {
-                    scene
-                        .row::<exact_scene::Dialog>(target.node)
-                        .is_some_and(|(row, _)| row.commanded != 0 && row.closedby != 0)
-                })
-                .unwrap_or(false)
-            {
+            if !self.takes_live_request(target.node, popover) {
                 return Verdict::Dropped;
             }
         }
@@ -1179,7 +1184,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.collect_before_cancel(event);
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
+        // The host cannot see which record a selection action takes, so the range follows the mouse.
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        let (value, range) = match value.split_once(' ').filter(|_| event == EventKind::Press) {
+            Some(_) if !has => {
+                return self.dispatch(&mut Event::Press { node: target.node }, writes)
+            }
+            Some((mouse, range)) => {
+                let range = range_commits::parse(range);
+                (mouse, range.filter(|_| self.takes_text_range(id, event)))
+            }
+            None => (value, None),
+        };
+        let session = self.session.as_mut().expect("displayed document");
         let (payload, prior_commands, dialog_cmds_before) = match event {
+            #[cfg(any(not(exact_core_product), exact_text_ranges))]
+            EventKind::Press if range.is_some() => (range, None, 0),
             EventKind::Press
                 if cfg!(any(exact_host_appkit, exact_press_detail)) && !value.is_empty() =>
             {
@@ -1303,7 +1323,7 @@ pub(super) fn pointer_record(
     buttons: f64,
     pressure: f64,
     flags: u8,
-    character: Option<Value>,
+    [primary, character]: [Option<Value>; 2],
 ) -> Value {
     // PointerEvent fields follow the Contract declaration order.
     let mut fields = Vec::with_capacity(13);
@@ -1311,6 +1331,6 @@ pub(super) fn pointer_record(
     fields.push(Value::str(pointer));
     fields.extend([1., client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
-    fields.extend(character);
+    fields.extend(primary.into_iter().chain(character));
     Value::record(fields)
 }

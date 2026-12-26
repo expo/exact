@@ -337,6 +337,7 @@ extension SessionView: UITextFieldDelegate {
       input.textInputText = value
       if let observer, before != input.textInputSelection { observer.observe(input) }
     }
+    editorChanged(input)
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     clearTextInputPrivateCapture(id)
   }
@@ -484,6 +485,8 @@ extension SessionView: UITextFieldDelegate {
       writeTextInput(id, input, value, from: previous, source: .assignment)
     }
   }
+  // RangeCommits.swift supplies the TextInputView overload when the plan selects it.
+  @inline(__always) private func editorChanged<T>(_: T) {}
   @objc func edit(_ field: UITextField) {
     textInputDidEdit(field)
   }

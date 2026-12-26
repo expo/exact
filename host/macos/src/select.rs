@@ -261,7 +261,7 @@ selection_flags! {
         file_picker: true from selection::native(plan, "File"),
         file_cancel: true [hint] from exact_core_plan::file_inputs(plan)
             .any(|id| exact_core_plan::handles(plan, &plan.node(id), Cancel)),
-        slider_text: false,
+        slider_text: true from exact_core_plan::own_spinbutton(plan),
         slider_neutral: true from exact_core_plan::slider_neutral(plan),
         vector_clips: false,
         vector_gradients: false,
@@ -283,6 +283,7 @@ selection_flags! {
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         reveal_results: true [input] from !plan.reveal_actions().is_empty(),
+        text_ranges: true [input] from plan.uses_text_ranges(),
         sheet_return: false,
         modal_blur: false,
         share_html: true from exact_core_plan::share_html_required(plan),
@@ -332,7 +333,9 @@ selection_flags! {
         grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
-        system_scheme: true derived(base.screen_reader || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
+        fullscreen: true from selection::reads_resource(plan, "exactViewport", &["displayMode", "fullscreen"]),
+        system_scheme: true derived(base.screen_reader || base.fullscreen
+            || selection::reads_resource(plan, "exactViewport", &["prefersColorScheme"])),
         default_focus: true from exact_core_plan::default_focus(plan),
         access_actions: true from exact_core_plan::access_actions(plan),
         stepper: true from exact_core_plan::needs_stepper(plan),
@@ -694,10 +697,12 @@ pub(crate) fn select_with_modules(
         exact_core_plan::native_tables::listeners(plan, Selectionchange)
             .any(|(_, node)| node.node_type == kind as u8)
     };
-    s.replace_text = s.field && (command("setRangeText") || command("format"));
+    let text_ranges = plan.uses_text_ranges();
+    s.replace_text = s.field && (command("setRangeText") || command("format") || text_ranges);
     s.textarea_input = s.textarea && selection::textarea_input(plan);
     s.field_selection = s.field
         && (s.range_frame
+            || text_ranges
             || command("setSelectionRange")
             || listens(NodeType::TextInput)
             || (command("setRangeText") && plan.takes_event_record(Input, 1)));

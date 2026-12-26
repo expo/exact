@@ -699,7 +699,8 @@ pub fn stands_at_content_height(
 /// Whether an item can be shorter in its layout than while its content width is found, which
 /// counts percentages as nothing. A minimum of its own can widen it. As in Chromium, an item
 /// whose own width is a percentage also counts where a box inside that gets less than its
-/// content width, by a percentage or a flex basis, can make another taller.
+/// content width, by a percentage or a flex basis, can make another taller. A margin of a negative
+/// percentage takes from the height too.
 pub fn percentages_shorten_items(tree: &dyn LayoutTree, items: &[NodeKey]) -> bool {
     /// `found`: a box that can get less than its content width, and one whose height follows.
     fn squeezes(tree: &dyn LayoutTree, kids: &[NodeKey], found: &mut [bool; 2]) -> bool {
@@ -717,7 +718,12 @@ pub fn percentages_shorten_items(tree: &dyn LayoutTree, items: &[NodeKey]) -> bo
         && items.iter().any(|&item| {
             let info = tree.node_info(item);
             let s = info.style;
-            s.min_size[0].reads_basis(calc)
+            let shortens = |m: &LengthValue| match m {
+                LengthValue::Percent(share) => *share < 0.,
+                m => m.reads_basis(calc),
+            };
+            s.margin.iter().any(shortens)
+                || s.min_size[0].reads_basis(calc)
                 // A text that shrinks to its box is lower in a narrower one.
                 || info.has_leaf && s.max_size[0].reads_basis(calc)
                 || s.size[0].reads_basis(calc)

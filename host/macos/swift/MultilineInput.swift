@@ -94,7 +94,7 @@ class MacInputArea: MacInputBase {
     var kind = command ?? (inserted.isEmpty ? "deleteContentBackward" : "insertText")
     // A move inside the field inserts the text and then takes it from its old place.
     if inserted.isEmpty, kind == "insertFromDrop" { kind = "deleteByDrag" }
-    let record = "\(kind)\n\(macReplacement(inserted, caret, text))"
+    let record = "\(kind)\n\(macReplacement(inserted, caret, text, macTextName(selectionWatch)))"
     inserted = ""
     guard
       postAppNativeEventWithRequest(
@@ -108,7 +108,9 @@ class MacInputArea: MacInputBase {
 }
 
 /// A large text that ends the caret's range goes by its size, so a paste is sent once.
-func macReplacement(_ data: String, _ caret: NSRange, _ text: String) -> String {
+func macReplacement(_ data: String, _ caret: NSRange, _ text: String, _ name: String = "")
+  -> String
+{
   var text = text
   let size = data.utf8.count
   var sent = "\(size)\n\(data)"
@@ -122,7 +124,7 @@ func macReplacement(_ data: String, _ caret: NSRange, _ text: String) -> String 
       sent = "=\(size)\n"
     }
   }
-  return "\(sent)\(caret.location) \(NSMaxRange(caret)) none measure\n\(text)"
+  return "\(sent)\(caret.location) \(NSMaxRange(caret)) none measure\(name)\n\(text)"
 }
 
 @MainActor func macPostEdit(_ draft: any MacTextDraft, _ host: SessionView, _ value: String)

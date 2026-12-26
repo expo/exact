@@ -94,6 +94,7 @@ pub(crate) fn document(
     runner: &DevStyleSnapshot,
     set: &LaunchSet,
     keep_headers: bool,
+    answers: bool,
 ) -> Result<Launch, String> {
     // The paired lab check publishes the same fixture through the ordinary request path.
     #[cfg(debug_assertions)]
@@ -238,8 +239,14 @@ pub(crate) fn document(
         plan.facts.development,
         compares,
         eager,
+        answers && plan.routes[route].render == RenderPolicy::Request,
     )?
     .replace("/*decode*/", shared_decoder(plan));
+    let boot = if boot.contains("/*plan*/") {
+        boot.replace("/*plan*/", &quote(&crate::web_keep::plan_digest12(plan)))
+    } else {
+        boot
+    };
     let (dev_cold, caught) = pick(
         plan.facts.development,
         ("||globalThis.exactSessionCold", "work.caught++"),
@@ -436,6 +443,7 @@ fn launch_template(
     development: bool,
     compares: bool,
     startup: bool,
+    answers: bool,
 ) -> Result<String, String> {
     for (marker, count) in [
         ("/*work{*/", 8),
@@ -444,13 +452,19 @@ fn launch_template(
         ("/*}args*/", 2),
         ("/*settle{*/", 1),
         ("/*}settle*/", 1),
-        ("/*}else{*/", 11),
+        ("/*sent{*/", 2),
+        ("/*}sent*/", 2),
+        ("/*rest{*/", 1),
+        ("/*}rest*/", 1),
+        ("/*}else{*/", 14),
     ] {
         if template.matches(marker).count() != count {
             return Err(format!("Restore the launch alternatives: {marker}"));
         }
     }
     let template = super::select_template(template, "work", development);
+    let template = super::select_template(&template, "sent", answers);
+    let template = super::select_template(&template, "rest", answers);
     let template = super::select_template(&template, "settle", startup);
     Ok(super::select_template(&template, "args", compares)
         .lines()

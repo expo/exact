@@ -374,6 +374,7 @@ impl Lowerer<'_> {
             let mut css = String::new();
             let mut ok = true;
             let mut pair = None;
+            let mut lists = Vec::new();
             for frame in &decl.frames {
                 let selectors: Vec<String> = frame
                     .selectors
@@ -384,17 +385,12 @@ impl Lowerer<'_> {
                 css.push('{');
                 for a in &frame.attrs {
                     // `border-color` is its four sides' (LLP 1062 D9).
-                    let sides = [
-                        "border-top-color",
-                        "border-right-color",
-                        "border-bottom-color",
-                        "border-left-color",
-                    ];
                     let names: &[&str] = match a.name.as_str() {
-                        "border-color" => &sides,
+                        "border-color" => &crate::states::SIDES,
                         name => &[name],
                     };
-                    let known = a.name == "animation-timing-function"
+                    let known = ["animation-timing-function", "transform"]
+                        .contains(&a.name.as_str())
                         || names.iter().all(|n| {
                             Property::from_author_name(n).is_some_and(|p| p != Property::Height)
                         });
@@ -412,7 +408,7 @@ impl Lowerer<'_> {
                         errors.push(LowerError {
                             id: "lower-keyframe-property",
                             message: format!(
-                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function",
+                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function",
                                 a.name
                             ),
                             span: a.span,
@@ -469,7 +465,9 @@ impl Lowerer<'_> {
                             continue;
                         }
                     };
-                    let hint = crate::keyframes::separator(&value)
+                    let (value, refused) = crate::box_transform::keyframe(&a.name, value);
+                    let hint = refused
+                        .or_else(|| crate::keyframes::separator(&value))
                         .or_else(|| {
                             crate::style_names::renamed_token(&value, rows)
                                 .map(|(old, new)| format!("`{old}` is spelled `{new}`"))
@@ -492,6 +490,9 @@ impl Lowerer<'_> {
                         });
                         continue;
                     }
+                    if a.name == "transform" {
+                        lists.push((value.clone(), a.span));
+                    }
                     for name in names {
                         css.push_str(&format!("{name}:{value};"));
                     }
@@ -508,6 +509,7 @@ impl Lowerer<'_> {
                     }
                     self.b.keyframes(&decl.name, &rule.css());
                     *properties = rule.properties();
+                    self.note_keyframes(&decl.name, &lists);
                 }
                 Err(e) => errors.push(LowerError {
                     id: "lower-keyframes",
@@ -988,7 +990,7 @@ fn exit_ends(value: &Expr) -> Result<(), LowerError> {
 /// name is its value. Like the length checks, the visits are bounded, as
 /// shared derives can expand exponentially; past the bound the rest is the
 /// runtime's.
-fn each_literal(
+pub(crate) fn each_literal(
     value: &Expr,
     check: &mut dyn FnMut(&str, Span) -> Result<(), LowerError>,
 ) -> Result<(), LowerError> {

@@ -21,7 +21,7 @@ fn hosts_without_element_actions_refuse_the_attribute() {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let saved = contract::check_plan_target(&plan, host, None, path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "web" | "ios" | "macos") {
+        if matches!(host, "web" | "ios" | "macos" | "android") {
             built.unwrap();
             saved.unwrap();
             checked.unwrap();

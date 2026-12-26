@@ -514,7 +514,13 @@ fn build_at(
         if hooks.navigation_acceptance {
             sources.group(
                 "tool/tests/navigation",
-                &["Checks", "HeaderChecks", "LateScroll", "ModalRaceSupport"],
+                &[
+                    "Checks",
+                    "HeaderChecks",
+                    "LateScroll",
+                    "ModalRaceSupport",
+                    "NativeCard",
+                ],
             );
             sources.swift(development, "tool/tests/navigation/SheetPicker");
         }
@@ -533,6 +539,7 @@ fn build_at(
         own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.share_html = commands.share_html;
         own.config.reveal_results = commands.reveal_results;
+        own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
         hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
         own.config.field_length = (origin.is_none() || account) && enabled(selection::field_length);
@@ -600,7 +607,7 @@ fn build_at(
         hooks.select_gestures(&plan, &own, resident);
         own.config.gestures = hooks.gestures;
         let separator_keys = shared_submit || selection::separator_keys(&plan);
-        sources.swift(separator_keys, "swift/Separator");
+        sources.swift(separator_keys, "accessibility/Separator");
         let disclosures = reloadable || selection::disclosures(&plan);
         sources.swift(disclosures, "swift/Disclosure");
         sources.swift(disclosures && hooks.field, "swift/HiddenEditor");
@@ -640,6 +647,7 @@ fn build_at(
                 || own.config.playback.video_reports
                 || own.config.playback.picture
                 || own.config.reveal_results
+                || own.config.text_ranges
                 || own.config.atom_press
                 || input_controls,
         );
@@ -733,7 +741,9 @@ fn build_at(
                 clock,
                 scroll || reports,
                 companion,
-                hooks.needs_shown_input(dialogs.is_some() || own.config.reveal_results),
+                hooks.needs_shown_input(
+                    dialogs.is_some() || own.config.reveal_results || own.config.text_ranges,
+                ),
             )
         };
         // Swift must pass a registry to every general archive, including a literal
@@ -1095,6 +1105,9 @@ fn build_at(
         // A development host for a canvas links the key route only for an app that hears keys.
         let key_surface = hooks.field_keys && (key_canvas || enabled(selection::key_box));
         sources.swift(key_surface, "keyboard/KeySurface");
+        if separator_keys {
+            registry += selection::separator_base(key_surface);
+        }
         sources.swift(key_canvas, "keyboard/KeyCanvas");
         sources.focus(key_surface);
         sources.swift(hooks.hover, "swift/Hover");

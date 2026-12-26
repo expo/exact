@@ -426,14 +426,16 @@ impl Cx<'_, '_> {
                         *span,
                     )?;
                 }
-                let mut params = Vec::with_capacity(args.len());
-                for (i, arg) in args.iter().enumerate() {
+                let result = self.ct.mutations[mi].clone();
+                let ranges = crate::text_ranges::send(source, args, scope, shapes, &result, *span)?;
+                let built_in = ranges.is_some();
+                let mut params = ranges.unwrap_or_default();
+                for (i, arg) in args.iter().enumerate().filter(|_| !built_in) {
                     params.push(match crate::activity_option_type(source, i) {
                         Some(ty) => ty,
                         None => crate::source_argument(arg, i, source, scope, shapes)?,
                     });
                 }
-                let result = self.ct.mutations[mi].clone();
                 if args.is_empty() && matches!(source.as_str(), "exactSignIn" | "exactSignOut") {
                     crate::account::fields(source, &result, shapes, *span)?;
                 } else {
