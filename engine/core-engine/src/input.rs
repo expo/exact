@@ -338,6 +338,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if self.recorded_blur(target, kind).is_some() {
                 return true;
             }
+            #[cfg(exact_tab_images)]
+            if super::tab_bar::owns_image(scene, t.node, kind) {
+                return true;
+            }
             let field_event = matches!(
                 kind,
                 E::Focus | E::Blur | E::Key | E::RequestClose | E::MarkedInput | E::CompositionEnd
@@ -663,7 +667,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             return verdict;
                         }
                         // Hosts report a refused turn as an error and ignore a dropped press.
-                        if empty_link {
+                        let doubles = cfg!(exact_host_appkit)
+                            && self.session.as_ref().is_some_and(|session| {
+                                session.handler(id, EventKind::Dblclick).is_some()
+                            });
+                        if empty_link || doubles {
                             return Verdict::Dropped;
                         }
                     }
@@ -1048,11 +1056,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(exact_host_appkit)]
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
-            #[cfg(exact_mac_paste)]
+            #[cfg(exact_paste)]
             NativeEvent::Paste => {
-                #[cfg(not(exact_mac_paste_html))]
+                #[cfg(not(exact_paste_html))]
                 let record = controls::clipboard_event(value).filter(|_| request == 0);
-                #[cfg(exact_mac_paste_html)]
+                #[cfg(exact_paste_html)]
                 let record = controls::clipboard_html_event(
                     value,
                     request,

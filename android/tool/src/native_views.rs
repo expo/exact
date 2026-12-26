@@ -3,6 +3,7 @@
 mod account;
 use crate::Result;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
+use exact_pkg_contacts as contacts;
 use exact_pkg_device as device;
 use exact_pkg_in_app_browser as browser;
 use exact_pkg_local_auth as local_auth;
@@ -90,8 +91,10 @@ fn bindings(
         let (ty, _, encode) = codec(&stream.item, "sample", 0)?;
         use exact_module_schema::StreamContract;
         let latest = matches!(stream.contract, StreamContract::LatestValue { .. });
-        let call = format!("{receiver}.`{name}`(context) {{ sample: {ty} ->\n            val out = Answer()\n            {encode}\n            emit(out.finish(), {latest})\n        }}");
-        calls.insert(name.clone(), (Vec::new(), &stream.item, Some(call)));
+        let args: Vec<_> = stream.args.iter().map(arg).collect();
+        let passed: String = (0..args.len()).map(|i| format!(", a{i}")).collect();
+        let call = format!("{receiver}.`{name}`(context{passed}) {{ sample: {ty} ->\n            val out = Answer()\n            {encode}\n            emit(out.finish(), {latest})\n        }}");
+        calls.insert(name.clone(), (args, &stream.item, Some(call)));
     }
     for view in &schema.views {
         let tag = local::view_tag(&schema.package_id, &view.name);
@@ -280,6 +283,7 @@ fn granted(
     root: &Path,
 ) -> Result<(ModuleSchema, Option<String>)> {
     let mut schema = match local::provider_interface(id) {
+        contacts::PACKAGE_ID => local::contacts_provider(plan, id, contacts::schema()),
         device::PACKAGE_ID => local::device_provider(plan, id, device::schema()),
         local_auth::PACKAGE_ID => local::local_auth_provider(plan, id, local_auth::schema()),
         location::PACKAGE_ID => local::location_provider(plan, id, location::schema()),
@@ -324,6 +328,10 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     let packages = local::native_packages(plan)?;
     let routes = local::protocol_routes(&root)?;
     contract::native::check_protocol_routes(plan, &routes)?;
+    if push::used(plan) {
+        let config = crate::hybrid_verify::app_config(app)?;
+        push::settings(&root, &crate::hybrid_verify::hybrid_package(&config)?)?;
+    }
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
         libraries::Libraries::for_app(&root, &routes)?
     } else {
@@ -331,6 +339,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     };
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
         if let local::media::PACKAGE_ID
+        | contacts::PACKAGE_ID
         | device::PACKAGE_ID
         | local_auth::PACKAGE_ID
         | location::PACKAGE_ID
@@ -407,6 +416,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         String::new()
     };
     let mut custom_tabs = false;
+    let pushes = push::used(plan);
     let mut prompts = String::new();
     let mut permissions = BTreeSet::new();
     let mut held = String::new();
@@ -488,19 +498,54 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             // An app that only removes reminders asks for nothing.
             let (schema, permission) = granted(plan, id, &root)?;
             write(dir, "ReminderProvider.kt", notifications::ANDROID_SOURCE)?;
-            let channels = channels::stage(&root, dir)?;
+            let settings = if pushes {
+                // A build can override the package that app.json names.
+                let package = crate::hybrid_verify::build_package()
+                    .or_else(|_| crate::hybrid_verify::hybrid_package(&config))?;
+                Some(push::settings(&root, &package)?)
+            } else {
+                None
+            };
+            let mut channels = channels::stage(&root, dir, settings)?;
+            if pushes {
+                push::sources(dir, &channels)?;
+                channels = format!("{}.pushChannels", notifications::KOTLIN_PACKAGE);
+            }
             held.push_str(&format!("    private val reminders = exact.modules.exact_notifications.ReminderProvider({channels})\n"));
             closes.push("reminders.close()");
-            let provider = Some((notifications::KOTLIN_PACKAGE, "ReminderProvider"));
-            let bindings = bindings(&schema, "exact.android.app", provider)?
-                .ok_or("Missing reminder operations")?;
-            write(dir, "ReminderBindings.kt", &bindings)?;
-            sources += 2;
+            let mut targets = Vec::new();
+            for (class, field, push) in [
+                ("ReminderProvider", "reminders", false),
+                ("PushProvider", "push", true),
+            ] {
+                let mut part = schema.clone();
+                part.slices.retain(|s| (s.name == "push") == push);
+                part.operations.retain(|op| (op.slice == "push") == push);
+                let provider = Some((notifications::KOTLIN_PACKAGE, class));
+                if let Some(bindings) = bindings(&part, "exact.android.app", provider)? {
+                    let file = class.replace("Provider", "Bindings.kt");
+                    write(dir, &file, &bindings)?;
+                    targets.push(field);
+                    sources += 2;
+                }
+            }
+            if pushes {
+                held.push_str("    private val push = exact.modules.exact_notifications.PushProvider(reminders)\n");
+            }
             if let Some(permission) = permission {
-                prompts.push_str(&prompt(id, local::SCHEDULE, &permission));
+                for operation in [local::SCHEDULE, local::SUBSCRIBE] {
+                    if schema.operations.iter().any(|op| op.name == operation) {
+                        prompts.push_str(&prompt(id, operation, &permission));
+                    }
+                }
                 permissions.insert(permission);
             }
-            calls.push_str(&format!("        \"{id}\" -> reminders.invokeExact(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
+            let receiver = match targets[..] {
+                [_, _] => "(if (operation.endsWith(\"Push\")) push::invokeExact else reminders::invokeExact)".into(),
+                [one] => format!("{one}.invokeExact"),
+                _ => bail!("Missing reminder operations"),
+            };
+            calls.push_str(&format!("        \"{id}\" -> {receiver}(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
             continue;
         }
         let mut library = None;
@@ -510,6 +555,11 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             custom_tabs = true;
             sources += 1;
             (schema, browser::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if local::provider_interface(id) == contacts::PACKAGE_ID {
+            let (schema, _) = granted(plan, id, &root)?;
+            write(dir, "Contacts.kt", contacts::ANDROID_SOURCE)?;
+            sources += 1;
+            (schema, contacts::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == local_auth::PACKAGE_ID {
             let (schema, permission) = permitted(plan, id, &root)?;
             // The permission is granted at install, so no call asks for it.
@@ -599,6 +649,10 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             ));
         }
     }
+    if pushes {
+        // After the app's modules, so that none of them uses what only this package approves.
+        push::link(&mut libraries, dir, min_sdk)?;
+    }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
     let (mut contributions, package) = libraries.publish(dir, permissions, playback)?;
@@ -671,9 +725,9 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         fs::create_dir(dir.join("url")).map_err(|e| e.to_string())?;
         write(dir, "url/OpenUrlGrants.kt", &grants)?;
     }
-    let manifest = protocol::stage(dir, manifest, &routes, document)?;
+    let manifest = protocol::stage(dir, manifest, &routes, document, pushes)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
-    if let Some(release) = local::release(&root, plan, Target::Android)? {
+    if let Some(release) = push::record(&root, plan)? {
         let linked = libraries.resources.link(dir, &release, package.is_some())?;
         let notices = if libraries.notices.is_empty() {
             None
@@ -822,6 +876,7 @@ mod gradle;
 mod libraries;
 pub(crate) mod library;
 pub(crate) mod protocol;
+pub(crate) mod push;
 pub(crate) mod resources;
 
 #[cfg(test)]

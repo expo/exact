@@ -252,6 +252,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     emit_host_init_and_window_links(selected, swift);
     crate::links_desktop::emit_live_regions(selected, swift);
     crate::links_desktop::emit_default_focus(selected, swift);
+    crate::links_desktop::emit_access_actions(selected, swift);
     crate::links_desktop::emit_disclosures(selected, swift);
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
@@ -345,6 +346,7 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         @MainActor "macTabKeyView(_ view: NSView?) -> NSView?" => "MacTabStrip.inGroup(view)", "nil";
         @MainActor "macTabFocusNode(_ view: NSView) -> UInt32?" => "(view as? MacTabStrip)?.selectedNode", "nil";
     }
+    swift_sources!(swift; selected.tab_sidebar => [include_str!("../swift/TabSidebar.swift")]);
     emit_scroll_and_recycle_links(selected, header, swift);
     if selected.archive_plan.interest {
         for (name, delay) in ["Hover", "Focus"].into_iter().zip(selected.tooltip_delays) {
@@ -500,16 +502,15 @@ struct MacSectionHeaders {
         else "@inline(__always) func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?) -> [NSAccessibilityElementProtocol]? { sorted }\n");
     swift_sources!(swift; selected.scroll && selected.reveal => [include_str!("../swift/Reveal.swift")]
         else "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
+@inline(__always) func carryMacReveal(_: NSView, by _: CGFloat, _ move: () -> Void) { move() }
 ");
     let results = selected.scroll && selected.reveal && selected.archive_plan.reveal_results;
     swift_sources!(swift; results => [
         include_str!("../../../apple/scene/RevealResults.swift"),
         include_str!("../swift/RevealFollowing.swift")
     ]
-        else r#"@inline(__always) func measuresReveal(_: SessionView) -> Bool { false }
-@inline(__always) func measureReveal(_: SessionView, _: UInt32, _: CGPoint) -> Bool { false }
-@inline(__always) func followMacReveal(_: SessionView, _: UInt32, _: UInt32, _: (id: UInt32, row: Bool)?, _: () -> Void) -> Bool { false }
-"#);
+        else "@inline(__always) func followMacReveal(_: SessionView, _: UInt32, _: UInt32, _: UInt32?, _: (((UInt32, CGPoint) -> Void)?) -> Void) -> Bool { false }
+");
     hooks! { swift, selected.scroll;
         @MainActor "macScrollIsLive(_ view: NSView) -> Bool" =>
             ["{ (view as? SceneScrollView)?.isLiveScrolling == true }"], "false";
@@ -684,7 +685,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 "#] else r#"typealias AppMenuBar = NSMenu
 @inline(__always) func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
 "#);
-    swift_sources!(swift; menus || (selected.native_hints && selected.nav_chrome) => [r#"private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
+    swift_sources!(swift; menus || selected.tab_sidebar || (selected.native_hints && selected.nav_chrome) => [r#"private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
   var bytes = ArraySlice(raw.utf8)
   func nextPart() -> String {
     guard let colon = bytes.firstIndex(of: 58),
@@ -831,6 +832,10 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
         @MainActor r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
+    hooks! { swift, selected.dialogs && selected.native_hints && selected.archive_plan.popover_anchor;
+        "followAppNamedBoxes(_ host: SessionView, _ snapshot: Snapshot)" =>
+            "(host.dialogHostStorage as? MacDialogHost)?.stack.forEach { $0.movePopover?(snapshot) }";
+    }
     let custom_sheet = selected.focus_events || orders_items(selected);
     swift_sources!(swift; selected.dialogs && selected.native_hints => [
         if selected.archive_plan.popover_side {
@@ -841,6 +846,13 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
 @inline(__always) func macPopoverOrigin(_: Snapshot, _: UInt32, _: UInt32?, _: NSView, rect: NSRect, _: CGFloat, _: CGFloat) -> NSPoint {
   NSPoint(x: rect.minX, y: rect.maxY + 6)
 }
+"#
+        },
+        if selected.archive_plan.popover_anchor {
+            include_str!("../swift/PopoverAnchor.swift")
+        } else {
+            r#"@inline(__always) func macStandsAtBox(_: SessionView, _: UInt32, _: Snapshot, _: inout MacPopoverHost.Anchor) -> Bool { false }
+@inline(__always) func macNamedMovement(_: SessionView, _: Snapshot, _: UInt32, _: UInt32?, _: MacPopoverHost.Anchor?, _: MacPopoverHost.Anchor, _: NSView?, _: NSPopover?) -> ((Snapshot) -> Void)? { nil }
 "#
         },
         if selected.alert_default {
@@ -1009,6 +1021,9 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
     swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
              @inline(__always) func focusAppSearchField(_ host: SessionView, _ id: UInt32, _ notifyEngine: Bool) -> Bool? { nil }\n");
+    if search && selected.archive_plan.field_length {
+        swift.push_str(&crate::links::asks_before_edits("MacHeaderSearch"));
+    }
     swift_sources!(swift; selected.nav_chrome && selected.native_hints => [
         include_str!("../swift/NavigationCover.swift"),
         optional(!search, "@inline(__always) func macToolbarSearch(_: SessionView, _: Snapshot, _: NSWindow, _: MacToolbarHost, _: Set<UInt32>, _: [MacToolbarHost.Action]) -> NSToolbarItem? { nil }\n"),
@@ -1101,7 +1116,8 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
       nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
-      flags: row.flags & (2048 | 512 | 1024 | macHeaderDefaultFlag), scopeContents: scopes ? title : nil)
+      flags: row.flags & (2048 | 512 | 1024 | macHeaderDefaultFlag), scopeContents: scopes ? title : nil,
+      hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false

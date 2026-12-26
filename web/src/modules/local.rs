@@ -68,6 +68,15 @@ fn link_modules(
     if app.join("modules/web").is_dir() {
         bundle_app_web_dir(app, &mut published)?;
     }
+    for name in contract::Manifest::read(app)?.assets(app)? {
+        let bytes = fs::read(app.join(&name)).map_err(|e| format!("Cannot read {name}: {e}"))?;
+        if published
+            .insert(format!("{APP_FILES}{name}"), bytes)
+            .is_some()
+        {
+            return Err(format!("modules/web/{name} has the address of {name}. Rename it").into());
+        }
+    }
     let names: Vec<_> = published
         .keys()
         .map(|path| path[APP_FILES.len()..].to_owned())
@@ -88,7 +97,9 @@ fn link_modules(
             continue;
         };
         if !names.iter().any(|known| known == name) {
-            let known = if names.is_empty() {
+            let known = if name.starts_with("assets/") {
+                "List the file or its folder in `assets` in app.json".into()
+            } else if names.is_empty() {
                 "That directory has no files".into()
             } else {
                 format!("Use one of {}", names.join(", "))
@@ -127,6 +138,8 @@ fn name_helper(why: &str, mark: &str) -> String {
 
 pub(super) struct Bundle {
     pub path: String,
+    /// The operations that work without a recent press.
+    pub press_free: Vec<String>,
     pub needs_activation: bool,
     /// The provider can start a worker of `modules/web`.
     pub workers: bool,
@@ -143,7 +156,10 @@ pub(super) fn bundle(
     let standard_map = pkg == local::MAPS_PROVIDER;
     let layers = standard_map && local::maps::has_layers(plan);
     let (slug, schema) = if standard_map {
-        ("maps", local::maps::projected(layers))
+        let mut schema = local::maps::projected(layers);
+        // A web app cannot set it.
+        schema.views[0].props.retain(|p| p.name != "mapType");
+        ("maps", schema)
     } else {
         (local::slug(pkg)?, local::load(app, pkg, Target::Web)?)
     };
@@ -293,8 +309,11 @@ pub(super) fn bundle(
     let digest = Sha256::digest(bytes.as_bytes());
     let name = format!("exact-pkg/local/{slug}/{digest:x}.mjs");
     assets.insert(name.clone(), bytes.into_bytes());
+    let free = schema.operations.iter();
+    let free = free.filter(|op| !op.requires_user_activation);
     Ok(Bundle {
         path: name,
+        press_free: free.map(|op| op.name.clone()).collect(),
         needs_activation: schema
             .operations
             .iter()
@@ -305,25 +324,34 @@ pub(super) fn bundle(
 
 // Contract has already checked the entity. Use the browser's string codec
 // even when the ID is nested in a list or option.
-fn wire_type(ty: &TypeRef) -> TypeRef {
+fn wire_type(schema: &ModuleSchema, ty: &TypeRef) -> TypeRef {
     let mut wire = ty.clone();
     let mut leaf = &mut wire;
     while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = leaf {
         leaf = inner;
     }
-    if matches!(leaf, TypeRef::Id { .. }) {
+    let text = match leaf {
+        TypeRef::Id { .. } => true,
+        TypeRef::Named { name } => schema.enums.iter().any(|e| e.name == *name),
+        _ => false,
+    };
+    if text {
         *leaf = TypeRef::String { max_bytes: None };
     }
     wire
 }
 
 pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
-    fn fields(fields: &[FieldDecl]) -> BTreeMap<&str, TypeRef> {
-        fields
-            .iter()
-            .map(|f| (f.name.as_str(), wire_type(&f.ty)))
-            .collect()
-    }
+    let wire_type = |ty: &TypeRef| wire_type(schema, ty);
+    let fields = |fields: &[FieldDecl]| -> BTreeMap<String, TypeRef> {
+        let wire = |f: &FieldDecl| match wire_type(&f.ty) {
+            inner if f.optional && !matches!(inner, TypeRef::Option { .. }) => TypeRef::Option {
+                inner: Box::new(inner),
+            },
+            ty => ty,
+        };
+        fields.iter().map(|f| (f.name.clone(), wire(f))).collect()
+    };
     let mut api = serde_json::json!({"ops":{},"events":{},"commands":{},"streams":{},"props":{},"values":{},"types":{},"grants":schema.slices[0].grants});
     for op in &schema.operations {
         api["ops"][&op.name] = serde_json::json!([
@@ -336,7 +364,14 @@ pub(super) fn provider_api(schema: &ModuleSchema) -> Value {
         api["types"][&shape.name] = serde_json::json!(fields(&shape.fields));
     }
     for st in &schema.streams {
-        api["streams"][&st.name] = serde_json::json!([wire_type(&st.item), st.contract]);
+        let mut row = vec![
+            serde_json::json!(wire_type(&st.item)),
+            serde_json::json!(st.contract),
+        ];
+        if !st.args.is_empty() {
+            row.push(serde_json::json!(fields(&st.args)));
+        }
+        api["streams"][&st.name] = row.into();
     }
     for value in &schema.published_values {
         api["values"][&value.name] = serde_json::json!(wire_type(&value.ty));

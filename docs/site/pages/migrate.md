@@ -73,7 +73,7 @@ cargo run --locked -p exact-cli --bin exact -- migrate ../my-app/app.contract --
 
 For an Exact 2 file, it updates retired syntax, such as ending each block's first line with a colon and turning a `shape` into a `type`. This Exact 2 declaration:
 
-```contract
+```text
 shape Note
   id: string
   title: string
@@ -81,7 +81,7 @@ shape Note
 
 becomes:
 
-```contract
+```text
 type Note = {
   id: string,
   title: string,
@@ -104,7 +104,7 @@ Then check the app for each platform you ship. A check without a host can pass e
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 19 `@exact/*` packages: `auth-session`, `background`, `barcode-scanner`, `clipboard`, `device`, `in-app-browser`, `keyboard`, `local-auth`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `photos`, `sign-in`, `translation` and `webview`.
+Exact 3 has 20 `@exact/*` packages: `auth-session`, `background`, `barcode-scanner`, `clipboard`, `contacts`, `device`, `in-app-browser`, `keyboard`, `local-auth`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `photos`, `sign-in`, `translation` and `webview`.
 
 Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone iOS, macOS and Android apps without collections support `scheduleLocal`. Adding a grant cannot enable a missing operation.
 
@@ -187,7 +187,7 @@ component App:
 
 For a changing line, replace the first `path` in `defs` with the group below and set `state paths = ["M20 40H140"]` in the component. An action can move the stroke with `paths = ["M20 32H140"]`. Keep the ID on the group. An ID inside the loop belongs to one iteration, so the five `use` elements outside it would lose their reference.
 
-```contract
+```text
 g id="line":
   for line in paths key=line:
     path d=line fill="none" stroke-width=12 stroke-linecap="round"
@@ -219,7 +219,7 @@ To show the video alone, use `requestFullscreen("clip")` and move `fullscreencha
 
 If a link inside the player pushes a page onto the [stack](contract.md#routes-and-overlays), the browser stays in full screen. The new page may not respond to clicks, and Back returns to the full-screen player. To leave full screen when following the link, set `navigate=follow` on `main` and call `exitFullscreen()` before `go`.
 
-```contract
+```text
 action follow(url: string):
   exitFullscreen()
   nav = go(nav, url)
@@ -257,7 +257,7 @@ Ship a new mobile binary for Exact 3. For [signed Exact 3 updates](../../@main/t
 
 Exact 3 has no `exactHost()` global in `app.ts`. In `app.contract`, declare `type Page = { platform: string }` above your component. Inside it, use `exactPage()` to pass the platform to a [TypeScript source](typescript.md#export-a-function).
 
-```contract
+```text
   resource page = exactPage() as shape Page
   resource host = readHost(page.platform) as shape string
 ```

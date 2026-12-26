@@ -31,6 +31,12 @@ fn hello() -> (exact_windows_api::App, Plan) {
 }
 
 #[test]
+fn seeded_a_textarea_accepts_rows() {
+    let plan = view(r#"textarea rows=4 aria-label="Note""#);
+    assert_eq!(admit(&plan, &App::default()).unwrap(), Runner::Standard);
+}
+
+#[test]
 fn a_text_app_uses_the_smallest_program() {
     assert_eq!(admit(&hello().1, &hello().0).unwrap(), Runner::Plain);
 }
@@ -120,6 +126,23 @@ fn a_page_with_a_source_is_an_ordinary_page() {
     assert_eq!(refused(&page), "");
 }
 
+/// An app for a Mac too asks for its sidebar only there. Windows draws the row.
+#[test]
+fn a_sidebar_for_another_host_is_admitted() {
+    let row = |role: &str, word: &str| {
+        plan(&format!(
+            r#"component App:
+  state wide = false
+  view:
+    row role="{role}" toolbarPlacement=(wide ? "{word}" : ""):
+      text "One"
+"#
+        ))
+    };
+    assert_eq!(refused(&row("tablist", "sidebar-adaptable")), "");
+    assert!(refused(&row("toolbar", "bottom")).contains("ToolbarPlacement"));
+}
+
 #[test]
 fn seeded_what_the_window_does_not_perform_is_refused() {
     for (body, reason) in [
@@ -146,7 +169,6 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         ("text \"a\" font-family=\"Inter, serif\"", "generic font"),
         ("column overflow-y=\"auto\"", "`scroll` or a list"),
         ("input type=\"date\" aria-label=\"Day\"", "`date`"),
-        ("textarea aria-label=\"Letter\"", "`textarea`"),
         ("input type=\"radio\" aria-label=\"Yes\"", "`radio`"),
         ("column transition=\"opacity 1s\"", "`transition"),
     ] {

@@ -963,6 +963,43 @@ export async function countFiles(): Promise<number> {
 }
 
 #[test]
+fn seeded_a_desktop_app_moves_its_window_without_a_press() {
+    use exact_module_schema::{local, Target};
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.reader","name":"Reader"}}"#,
+    )
+    .unwrap();
+    let run = |line: &str| {
+        let arguments: Vec<String> = line.split(' ').map(String::from).collect();
+        let out = exact_cli::run(&arguments, app);
+        (out.verdict == Verdict::Pass, format!("{:?}", out.findings))
+    };
+    let (passed, said) = run("module install desktop-window");
+    assert!(passed, "{said}");
+    let page =
+        include_str!("../../modules/schema/src/local/install/desktop-window/reader.contract");
+    let guide = include_str!("../../modules/AUTHORING.md");
+    assert!(guide.contains(page), "the guide has another page");
+    fs::write(app.join("app.contract"), page).unwrap();
+    let (passed, said) = run("check macos");
+    assert!(passed, "{said}");
+    // The page moves the window when a reply arrives and at launch.
+    let schema = local::load(app, "local/desktop-window", Target::Macos).unwrap();
+    assert!(schema
+        .operations
+        .iter()
+        .all(|op| !op.requires_user_activation));
+    let (passed, said) = run("check windows");
+    assert!(passed, "{said}");
+    let (passed, said) = run("check linux");
+    let reason = "Wayland does not let an app place its window.";
+    assert!(!passed && said.contains(reason), "{said}");
+}
+
+#[test]
 fn scan_labels_from_bytes_without_camera_access() {
     use exact_module_schema::{local, Target};
     let tmp = tempfile::tempdir().unwrap();
@@ -1360,4 +1397,43 @@ export async function lockState(): Promise<{ text: string }> {
         "{:?}",
         result.findings
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_plan_lists_the_info_plist_keys_of_the_app_or_refuses_them() {
+    let app = tempfile::tempdir().unwrap();
+    let source = "component App:\n  view:\n    text \"Hello\"\n";
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    for host in ["ios", "macos"] {
+        let plan = |keys: serde_json::Value| {
+            let doc = serde_json::json!({
+                "app":{"id":"org.example.demo","name":"Demo"},"host":{(host):{"infoPlist":keys}}
+            });
+            fs::write(app.path().join("app.json"), doc.to_string()).unwrap();
+            exact_cli::run(&["build".into(), host.into(), "--plan".into()], app.path())
+        };
+        let keys = serde_json::json!({"SdkAppId":"a1"});
+        assert_eq!(plan(keys.clone()).result["info_plist"], keys, "{host}");
+        if host == "ios" {
+            // An app with this setting takes the standalone build.
+            let doc = serde_json::json!({
+                "app":{"id":"org.example.demo","name":"Demo"},"frame_health":{"mode":"core"},
+                "host":{"ios":{"minimumOS":"18.0","infoPlist":keys}}
+            });
+            fs::write(app.path().join("app.json"), doc.to_string()).unwrap();
+            let args = ["build", "ios", "--plan", "--sdk", "simulator"].map(String::from);
+            let result = exact_cli::run(&args, app.path());
+            assert_eq!(result.result["info_plist"], keys, "{:?}", result.findings);
+        }
+        let refused =
+            plan(serde_json::json!({"NSAppTransportSecurity":{"NSAllowsArbitraryLoads":true}}));
+        let setting = format!("host.{host}.appTransportSecurity");
+        assert_ne!(refused.exit_code, 0);
+        assert!(
+            format!("{:?}", refused.findings).contains(&setting),
+            "{:?}",
+            refused.findings
+        );
+    }
 }

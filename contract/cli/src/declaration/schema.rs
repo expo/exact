@@ -1,6 +1,6 @@
 //! Compiler input exported from a module schema.
 
-use contract_syntax::{File, Span};
+use contract_syntax::{FieldDefault, FieldLiteral, File, Span};
 use exact_module_schema::local::{webview, BROWSER_PROVIDER};
 use serde_json::{json, Value};
 
@@ -10,12 +10,29 @@ pub(super) fn read(json: &Value, digest: &str, span: Span, file: &mut File) -> R
     }
     let package = json["name"].as_str().ok_or("declaration missing `name`")?;
     let local = package.starts_with("local/");
+    // A caller can leave an optional field of a record out.
+    for (shape, fields) in super::object(&json["shapes"]) {
+        for (field, _) in super::object(fields)
+            .iter()
+            .filter(|(_, f)| f["optional"] == true)
+        {
+            let absent = FieldDefault {
+                literal: FieldLiteral::None,
+                optional: true,
+                span,
+            };
+            let defaults = &mut file.names.vnext_mut().field_defaults;
+            defaults.insert((shape.clone(), field.clone()), absent);
+        }
+    }
     let mut add = |entry: &Value, slice: &str| -> Result<(), String> {
         let mut module = super::module(entry, package, json, span)?;
         if local {
             module.extension = package.to_owned();
         }
         module.request = format!("schema:{slice}:{digest}");
+        let command = &entry["substitute"]["viewCommand"];
+        module.command_view = command["tag"].as_str().map(str::to_owned);
         if package == webview::PACKAGE_ID && slice == webview::BROWSER {
             module.extension.clone_from(&module.request);
         }

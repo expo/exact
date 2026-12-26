@@ -1317,7 +1317,7 @@ fn video_reports_what_its_player_does() {
     let (view, _) = include_str!("../../video/VideoView.swift")
         .split_once("  func clipVideoCorners(")
         .unwrap();
-    let reports = include_str!("../../video/VideoReports.swift")
+    let uikit = include_str!("../../video/VideoReportsUIKit.swift")
         .replace("UIApplication.shared.applicationState", "applicationState");
     let policy = exact_apple_tool::admit::Playback {
         video_reports: true,
@@ -1330,7 +1330,8 @@ fn video_reports_what_its_player_does() {
     check_simulator_sources(
         &[
             &format!("{policy}{view}}}"),
-            &reports,
+            include_str!("../../video/VideoReports.swift"),
+            &uikit,
             include_str!("../../image-pipeline/ExactAppFiles.swift"),
             &probe,
         ],
@@ -1397,6 +1398,7 @@ mod playback;
 fn swipe_actions_follow_the_current_row() {
     let presenter = concat!(
         include_str!("../../list-placement/SwipeRow.swift"),
+        include_str!("../../accessibility/ElementActions.swift"),
         include_str!("../../swift/SwipeActions.swift"),
         include_str!("SwipeReuse.swift"),
     );

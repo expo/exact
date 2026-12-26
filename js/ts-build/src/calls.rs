@@ -10,21 +10,6 @@ pub fn watch_inputs(dir: &Path) -> BTreeSet<PathBuf> {
     watch_hoisted_inputs(dir, "app.ts")
 }
 
-/// Contract follows app-owned imports. Package exports need the native build's resolver.
-pub fn check_android(dir: &Path) -> Result<(), String> {
-    if dir.join("app.ts").is_file() {
-        let mut roots = snapshot::PackageRoots::default();
-        let staged = snapshot::stage(dir, "app.ts", None, Some(&mut roots), None)
-            .map_err(|e| e.to_string())?;
-        if staged.work.http {
-            return Err(
-                "Android cannot load `exact:http`. Use a Contract HTTP source instead.".into(),
-            );
-        }
-    }
-    Ok(())
-}
-
 /// Remove each native source once. An omitted or repeated owner would
 /// leave the host and the generated declarations with different routes.
 pub fn partition(mut sources: Vec<String>, native: &[String]) -> Result<Vec<String>, String> {
@@ -52,7 +37,7 @@ fn build_mode(release: bool) -> BuildMode {
     }
 }
 
-/// Linux and hostless sessions use the portable product.
+/// Linux and interactive sessions use the portable product.
 pub fn compile(
     dir: &Path,
     declarations: &str,
@@ -72,8 +57,8 @@ pub fn compile(
     .map(|(bytes, _)| bytes)
 }
 
-/// As [`compile`], for a hostless session with a secret store: the bytecode carries the
-/// `secret.keep` lines that neither `auth_secret` nor a `{secret:name}` header reserves.
+/// Hostless tests and verification run calls in the stateless Ibex carrier.
+/// The bytecode carries only `secret.keep` names that auth and headers leave free.
 pub fn compile_keeping_secrets(
     dir: &Path,
     declarations: &str,
@@ -92,7 +77,7 @@ pub fn compile_keeping_secrets(
         sources,
         build_mode(false),
         env,
-        Publication::Shared,
+        Publication::Stateless,
         Some(&reserved),
     )
     .map(|(bytes, _)| bytes)

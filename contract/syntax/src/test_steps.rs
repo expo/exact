@@ -138,6 +138,7 @@ impl Step {
     /// Why a hostless fixture cannot run on `host`. Never quote a stored secret.
     pub fn host_refusal(&self, host: &str) -> Option<String> {
         let word = match self {
+            Self::Burst { .. } if host == "web" => return None,
             Self::Burst { .. } => return Some(format!(
                 "{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host, on macOS or Linux, to hold replies between inputs."
             )),
@@ -494,7 +495,7 @@ pub enum Step {
         path: String,
         /// The body, as JSON text.
         body: Option<String>,
-        /// Whose bearer token it carries.
+        /// Whose cookies and bearer token it carries.
         persona: Option<String>,
         /// `expect 409` (LLP 1116.010 D3): the refusal's status; `None`: any 2xx.
         status: Option<u16>,

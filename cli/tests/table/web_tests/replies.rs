@@ -218,6 +218,52 @@ test "module failure":
   expect text "status" == "failed"
   expect text "status" == "closed" // wrong
 "#;
+    let links = r#"use openBrowser, BrowserResult from "@exact/in-app-browser"
+routes nav:
+  home "/"
+    more "/more"
+component App:
+  action go:
+    nav = push(nav, path("more"))
+  action leave:
+    nav = back(nav)
+  view:
+    main:
+      button "More" press=go testId="go"
+      button "Back" press=leave testId="leave"
+      for e in stack(nav) key=e.id:
+        for page in ["privacy", "terms"] key=page:
+          ExternalLink(page=page, id=`${e.name}-${page}`)
+component ExternalLink(page: string, id: string):
+  mutation opened as shape BrowserResult
+  action open:
+    send opened = openBrowser(url=`https://example.org/${page}`)
+  view:
+    button page press=open testId=id
+    text (pending(opened) ? "open" : match opened { case some(r) => "closed", case none => "ready" }) testId=`${id}-status`
+"#;
+    let opening = r#"answer call "openBrowser" with {"dismissed":true}
+test "a link keeps its own answer":
+  defer call "openBrowser"
+  tap "home-terms"
+  tap "go"
+  expect text "home-terms-status" == "open"
+  expect text "home-privacy-status" == "ready"
+  expect text "more-terms-status" == "ready"
+  release call "openBrowser"
+  expect text "home-terms-status" == "closed"
+  expect text "more-terms-status" == "ready"
+  expect text "home-privacy-status" == "closed" // wrong
+test "a link that left gets no answer":
+  tap "go"
+  defer call "openBrowser"
+  tap "more-terms"
+  tap "leave"
+  tap "go"
+  release call "openBrowser"
+  expect text "more-terms-status" == "ready"
+  expect text "more-terms-status" == "closed" // wrong
+"#;
     let packages = r#""packages":["@exact/in-app-browser"]"#;
     let near = r#"import { getCurrentPosition } from "@exact/location";
 export async function near(label: string): Promise<{ text: string }> {
@@ -263,6 +309,7 @@ test "the function runs while its reply waits":
         (&format!("{grants},{streams}"), feed, "", listening),
         (grants, caller, functions, calls),
         (packages, reader, "", reading),
+        (packages, links, "", opening),
         (located, finder, near, finding),
     ] {
         only_the_wrong_lines_fail(&app_json(manifest), app, functions, suite);
@@ -508,4 +555,90 @@ fn seeded_web_deferred_replies_match_the_hostless_driver() {
         fixture!("held-calls/app.ts"),
         fixture!("held-calls/app.test.contract"),
     );
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_resize_matches_the_hostless_driver() {
+    let app = r#"type Window = { width: number, height: number }
+type Note = { title: string }
+source note(id: string) -> Note:
+  url "https://api.example.com/{id}"
+style side:
+  width=100  height=50
+  @media (min-width: 600px):
+    width=200
+component App:
+  state count = 0
+  resource view = exactViewport() as shape Window
+  resource first = note("first") as shape Note
+  resource more = note("more") when view.width >= 600 as shape Note
+  derive wide = view.width >= 600
+  action press:
+    count = count + 1
+  view:
+    column width="100%" height="100%" testId="page":
+      text `${view.width}x${view.height}` testId="size"
+      text (pending(first) ? "waiting" : first.title) testId="first"
+      text (wide ? pending(more) ? "asking" : more.title : "narrow") testId="more"
+      if wide:
+        text "Wide" testId="wide"
+      box class=side testId="side"
+      button "Press" press=press testId="press"
+"#;
+    let suite = r#"answer fetch "https://api.example.com/" with 200 {"title":"One"}
+test "a wider window":
+  size 400x600
+  expect text "size" == "400x600"
+  expect tree missing "wide"
+  expect layout "side" width == 100
+  expect fetch "https://api.example.com/more" times == 0
+  resize 700x500
+  expect text "size" == "700x500"
+  expect tree has "wide"
+  expect layout "page" width == 700
+  expect layout "page" height == 500
+  expect layout "side" width == 200
+  expect state wide == true
+  expect text "more" == "One"
+  expect fetch "https://api.example.com/more" times == 1
+  resize 400x600
+  expect tree missing "wide"
+  expect layout "side" width == 100
+  expect text "more" == "narrow"
+  expect state wide == true // wrong
+test "a reload keeps the size":
+  size 400x600
+  resize 640x480
+  reload
+  expect layout "page" width == 640
+  expect layout "page" height == 480
+  expect text "size" == "640x480"
+  expect text "size" == "400x600" // wrong
+test "held replies stay held":
+  size 400x600
+  before data
+  resize 800x600
+  expect text "first" == "waiting"
+  expect text "more" == "asking"
+  clock data
+  expect text "first" == "One"
+  expect text "more" == "asking" // wrong
+test "the requests since the last input":
+  size 400x600
+  resize 500x600
+  expect request GET "https://api.example.com/first"
+  resize 800x600
+  expect request GET "https://api.example.com/more"
+  expect no requests
+  expect text "size" == "400x600" // wrong
+test "a tap in the new window":
+  resize 700x300
+  resize 700x300
+  tap "press"
+  expect state count == 1
+  expect no requests
+  expect layout "page" height == 600 // wrong
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }

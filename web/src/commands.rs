@@ -67,6 +67,8 @@ pub(crate) struct Selection {
     pub(crate) root_font: bool,
     haptic: bool,
     sounds: bool,
+    /// A sound that repeats until it is stopped or its page is left.
+    sound_loops: bool,
     pub window: bool,
     pub(crate) open_window: bool,
     /// True only when a synchronous user-input handler reaches a command requiring
@@ -394,6 +396,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.root_font |= name == "setRootFontSize";
                     seen.haptic |= name == "haptic";
                     seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
+                    seen.sound_loops |= name == "playSound" && instruction.args[1] == 7;
                     seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
                 }
             }
@@ -414,23 +417,26 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
         let sync_handler_codes = crate::active::handler_roots(plan, |e| {
             matches!(e, EventKind::Press | EventKind::Submit)
         });
-        seen.activation_gated_handler = reached(plan, sync_handler_codes).any(|name| {
-            !matches!(
-                name,
-                "setMode"
-                    | "setScheme"
-                    | "setLocale"
-                    | "setRootFontSize"
-                    | "haptic"
-                    | "showModal"
-                    | "close"
-                    | "exitFullscreen"
-                    | "blur"
-                    | "scrollIntoView"
-            ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
-        });
+        seen.activation_gated_handler =
+            reached(plan, sync_handler_codes).any(|name| needs_activation(plan, name));
         seen
     })
+}
+/// Whether the browser can refuse this command outside a press.
+pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
+    !matches!(
+        name,
+        "setMode"
+            | "setScheme"
+            | "setLocale"
+            | "setRootFontSize"
+            | "haptic"
+            | "showModal"
+            | "close"
+            | "exitFullscreen"
+            | "blur"
+            | "scrollIntoView"
+    ) && !(plan.sounds.is_empty() && exact_plan::SOUND_COMMANDS.contains(&name))
 }
 fn reached<'a>(plan: &'a Plan, codes: Vec<Code>) -> impl Iterator<Item = &'a str> {
     crate::active::walk(plan, codes)
@@ -1103,21 +1109,28 @@ pub(crate) fn wire(
     }
     script.push_if(selection.root_font, include_str!("root-font.js"));
     if selection.sounds {
+        let loops = selection.sound_loops;
         let files: Vec<_> = played_sounds(plan)
             .into_iter()
             .map(|sound| {
                 let path = plan.str(sound.src);
-                (
-                    path,
-                    (
-                        crate::assets::url_for(plan, path),
-                        sound.frames as f64 / sound.rate as f64,
-                    ),
-                )
+                let url = crate::assets::url_for(plan, path);
+                let mut file = vec![
+                    serde_json::json!(url),
+                    serde_json::json!(sound.frames as f64 / sound.rate as f64),
+                ];
+                if loops {
+                    file.push(serde_json::json!(sound.rate));
+                }
+                (path, file)
             })
             .collect();
         let files = crate::sanitize::escape_inline_script(&serde_json::to_string(&files).unwrap());
-        script.push_str(&include_str!("sounds.js").replace("SOUND_FILES", &files));
+        let modal = crate::routes::split::has_presentation(plan);
+        let source = select_template(include_str!("sounds.js"), "loop-modal", modal);
+        let source = select_template(&source, "loop-routes", activated);
+        let source = select_template(&source, "loop", loops);
+        script.push_str(&source.replace("SOUND_FILES", &files));
     }
     if selection.haptic {
         let kinds = serde_json::to_string(&exact_plan::HAPTIC_KINDS).unwrap();
@@ -1139,9 +1152,13 @@ pub(crate) fn wire(
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
+        let turn = select_template(&turn, "loop", selection.sound_loops);
         let kept = activated && scrolls_placed(plan);
         let turn = select_template(&turn, "kept", kept);
         let turn = select_template(&turn, "covered", covers);
+        // A `behavior` or a `scroll-behavior` names a smooth scroll.
+        let glides = selection.scrolls && plan.strings.iter().any(|s| s == "smooth");
+        let turn = select_template(&turn, "glides", glides);
         script.push_str(&select_template(
             &turn,
             "commit-blur",
@@ -1275,91 +1292,5 @@ pub(crate) fn scheme_turn(
 mod popover_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn seeded_module_commands_need_one_turn_and_keep_the_retry_argument() {
-        let turn = "function turn(body,retry){return retry;}";
-        assert_eq!(
-            module_turn(turn).unwrap(),
-            "function commitBrowserTurn(body,retry){return retry;}"
-        );
-        assert!(module_turn("").is_err());
-        assert!(module_turn(&turn.repeat(2)).is_err());
-    }
-
-    #[test]
-    fn seeded_dialog_command_hooks_refuse_missing_and_duplicate_anchors() {
-        let plan=contract::compile("component App\n  action reveal\n    showModal(\"confirm\")\n  view\n    button press=reveal\n      text \"Reveal\"\n").unwrap();
-        let plan = crate::plan::Plan::new(&plan);
-        let runtime = include_str!("mutation.js");
-        let template = turn_template(&plan, runtime, true).unwrap();
-        let wired = wire(&plan, template, false, true, false).unwrap();
-        assert!(wired.contains("queueMicrotask(()=>complete(capability,reply))"));
-        assert!(wired.contains("queueMicrotask(()=>deliver(capability,reply))"));
-        assert!(wired.contains("queueMicrotask(land)"));
-        let turn_body = &wired[wired.find("function turn(body)").expect("turn body")..];
-        let close_pos = turn_body
-            .find("closeDialogs(_d)")
-            .expect("closeDialogs hook");
-        let put_back_pos = turn_body.find("putBack(saved)").expect("putBack call");
-        let restore_pos = turn_body
-            .find("restoreDialogs(_df,_po)")
-            .expect("restoreDialogs hook");
-        let busy_clear_pos = turn_body[restore_pos..]
-            .find("dialogBusy=0")
-            .map(|o| restore_pos + o)
-            .expect("dialogBusy clear after restoreDialogs");
-        assert!(
-            close_pos < put_back_pos && put_back_pos < restore_pos && restore_pos < busy_clear_pos,
-            "closeDialogs must run before DOM rollback and restoreDialogs after DOM rollback before clearing dialogBusy"
-        );
-        for (from, _) in TRANSACTION {
-            for changed in [
-                runtime.replace(from, ""),
-                runtime.replace(from, &from.repeat(2)),
-            ] {
-                assert!(turn_template(&plan, &changed, true)
-                    .unwrap_err()
-                    .contains(from));
-            }
-        }
-    }
-    #[test]
-    fn dialog_command_helper_stays_under_its_byte_row() {
-        fn compressed(source: &str) -> usize {
-            let mut output = Vec::new();
-            {
-                let mut w = brotli::CompressorWriter::new(&mut output, 4096, 11, 22);
-                std::io::Write::write_all(&mut w, source.as_bytes()).unwrap();
-            }
-            output.len()
-        }
-        let limits: toml::Value = crate::recorded::ratchets();
-        let accepts = |source: &str| {
-            source.len() <= limits["browser_commands"]["raw"].as_integer().unwrap() as usize
-                && compressed(source)
-                    <= limits["browser_commands"]["brotli"].as_integer().unwrap() as usize
-        };
-        // The helper with its popover stack is the largest a page ships.
-        let helper = stack(&HELPER, true);
-        println!(
-            "browser command helper: raw={} Brotli={}",
-            helper.len(),
-            compressed(&helper)
-        );
-        assert!(accepts(&helper));
-        let seed = format!(
-            "{helper}{}",
-            "x".repeat(
-                limits["browser_commands"]["raw"].as_integer().unwrap() as usize + 1 - helper.len()
-            )
-        );
-        assert!(!accepts(&seed));
-    }
-    mod acceptance {
-        use crate as exact_static_web;
-        include!("../tests/dialog_commands.rs");
-        include!("../tests/modal_derive.rs");
-    }
-}
+#[path = "commands_tests.rs"]
+mod tests;
