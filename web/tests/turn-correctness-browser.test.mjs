@@ -28,9 +28,10 @@ function serveCase(name,mutate){
  const site=resolve(temp,name);
  let html,boot;
  if(name==='blur-shell-release'){
-  const path=source.match(/<script src="(\/assets\/session\.[a-f0-9]+\.js)">/)[1];
+  const [tag,path]=source.match(/<script src="(\/assets\/session\.[a-f0-9]+\.js)" integrity="[^"]+">/);
   boot={path,body:mutate(readFileSync(resolve(site,path.slice(1)),'utf8'))};
-  html=source;
+  // A mutated body does not have the integrity of the published file.
+  html=source.replace(tag,`<script src="${path}">`);
  }else if(name.startsWith('blur-store')&&!source.includes('const loadNav=')){
   const map=JSON.parse(source.match(/<script type="importmap">([^<]+)<\/script>/)[1]);
   const paths=Object.keys(map.integrity);

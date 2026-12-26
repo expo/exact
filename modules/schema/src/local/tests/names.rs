@@ -84,24 +84,31 @@ fn string_ids_reach_swift_arguments_and_result_fields() {
 }
 
 #[test]
-fn only_swift_needs_declarations_for_string_ids() {
+fn each_language_declares_the_string_ids_its_bindings_name() {
     let schema = meter_schema(
         "type Unused = { key: Id<Book> }\nmodule:\n  async read() -> option<Id<Card>[]>\n",
     );
-    let kotlin = codegen::generate_kotlin_package(&schema, &["core"]).unwrap();
-    assert_eq!(kotlin.len(), 1);
-    assert!(kotlin[0].content.contains("List<String>?"));
     let swift = codegen::generate_swift6_package(&schema, &["core"], "ExactModules").unwrap();
-    assert!(swift[0].content.contains("struct ExactId_Card:"));
-    assert!(!swift[0].content.contains("ExactId_Book"));
-    assert!(swift[1].content.contains("[ExactId_Card]?"));
-    let schema = cards_schema();
-    assert!(codegen::generate_typescript_dts(&schema)
-        .content
-        .contains("card: string"));
-    assert!(codegen::generate_linux(&schema)
-        .unwrap()
-        .contains("pub card: String"));
+    let kotlin = codegen::generate_kotlin_package(&schema, &["core"]).unwrap();
+    for (files, declaration, ty) in [
+        (&swift, "struct ExactId_Card:", "[ExactId_Card]?"),
+        (&kotlin, "value class ExactId_Card(", "List<ExactId_Card>?"),
+    ] {
+        assert!(files[0].content.contains(declaration));
+        assert!(!files[0].content.contains("ExactId_Book"));
+        assert!(files[1].content.contains(ty));
+    }
+    let rust = codegen::generate_rust_provider(&schema).unwrap();
+    assert!(rust.contains("pub struct ExactId_Card(pub String);"));
+    assert!(rust.contains("Option<Vec<ExactId_Card>>") && !rust.contains("ExactId_Book"));
+    // TypeScript declares every record, so it needs the IDs of each.
+    let ts = codegen::generate_typescript_dts(&schema).content;
+    for entity in ["Book", "Card"] {
+        assert!(ts.contains(&format!(
+            "export type ExactId_{entity} = string & {{ readonly __exactId: \"{entity}\" }};"
+        )));
+    }
+    assert!(ts.contains("Promise<Array<ExactId_Card> | null>"));
 }
 
 #[test]

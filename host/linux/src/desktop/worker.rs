@@ -71,6 +71,8 @@ pub(super) struct Control {
     pub state: u32,
     pub value: u32,
     pub symbol: Option<&'static str>,
+    /// The line runs right to left, so a theme icon that points along it is mirrored.
+    pub rtl: bool,
     pub graphic: Option<vector::Graphic>,
     pub photo: Option<raster::Photo>,
     pub multiline: bool,
@@ -146,6 +148,8 @@ pub(super) struct Frame {
     pub edit: u64,
     pub receipt: Receipt,
     pub parts: HashMap<u32, exact_core_engine::ReorderPart>,
+    /// The nodes in closed disclosures, each with the button that opens it.
+    pub folded: HashMap<u32, u32>,
     pub blur: Option<crate::host::Editor>,
     pub aim: Vec<(u32, crate::host::Aimed)>,
 }
@@ -558,6 +562,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         Default::default()
                     },
                     parts,
+                    folded: disclosure::folded(scene),
                     url: surface.engine.url(),
                     title: if read_only {
                         Some("Settings won’t be saved in this window".into())

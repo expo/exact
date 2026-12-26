@@ -70,7 +70,7 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
-- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches only a text field.
+- The web, iOS, Android, macOS and Linux send `focus` and `blur`, while Windows refuses both events. On iOS only a text field sends them. Every host carries out `focus("id")` and `blur()`. On iOS, `focus("id")` reaches a text field, and a `canvas` or box with `tabindex` and `keydown`. On Android it reaches only a text field.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. The web, iOS, Android, macOS, Linux and [terminal apps](platforms/terminal.md) cut a paste to fit and never keep half an emoji. Text that an input method composes is cut when it is committed. An action can still assign a longer value. Windows takes a limit from 1 to 4,096 and refuses a whole edit that does not fit. A field with `type="email" multiple` has no limit on iOS, Android or macOS.
 - The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only.
@@ -118,7 +118,7 @@ component Keys:
 ```
 
 - The web and macOS send `keydown` and `keyup`.
-- iOS sends hardware keyboard presses to the focused editor or a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
+- iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing. iOS does not send `keyup`.
 - Android accepts `keydown`, `keyup` and `keycapture`, but does not send them yet. `exact check android` warns once for each of these events and lists every place that uses it.
 - `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
 - Windows does not send them, and `exact check windows` refuses all three. Use `submit` for Enter in a field.
@@ -143,6 +143,36 @@ button "Open" aria-keyshortcuts="Mod+Shift+O" title=formatShortcut("Mod+Shift+O"
 The label reads `⇧⌘O` on macOS, iOS and iPadOS and `Ctrl+Shift+O` on Windows, Linux and Android. Pass one chord at a time. An invalid chord or a list gives `""`. On the web the published HTML leaves the label empty until the page starts and reads the reader’s platform. Set a `min-width` on a visible label to reserve its space.
 
 [Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Linux, Windows and [terminal apps](platforms/terminal.md#add-keyboard-shortcuts) support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`. Android does not dispatch these shortcuts.
+
+### Type into a canvas
+
+A terminal or a game that draws its own text can take keys without a field. Give the `canvas` `tabindex=0` and a `keydown` action. A tap or `focus("id")` gives it the focus.
+
+```contract
+component Terminal:
+  state typed = ""
+  state typing = true
+  action key(name: string, e: KeyboardEvent):
+    typed = e.ctrlKey ? `${typed}^${name}` : `${typed}${name}`
+  action toggle:
+    typing = !typing
+    focus("screen")
+  view:
+    column gap=8:
+      canvas id="screen" tabindex=0 keydown=key inputmode=(typing ? "text" : "none") aria-label="Terminal" height=300
+      button (typing ? "Hide keyboard" : "Show keyboard") press=toggle
+      text typed
+```
+
+With `inputmode="text"`, a focused canvas on iOS opens the software keyboard. With `"none"`, or without `inputmode`, only a hardware keyboard types into it. Changing the value opens or closes the keyboard and keeps the focus. A canvas accepts no other value.
+
+Each software key calls `keydown` once, with the character, `Enter` or `Backspace` as the key and an empty `code`. The keyboard does not correct, capitalize or replace what a person types, and Backspace always arrives. A held hardware key repeats with `repeat` set to `true`.
+
+A canvas does not show text while a person composes it, as in Japanese or Chinese, and has no selection or paste menu. The page hears only the finished characters. Use an `input` or a `textarea` for messages, names and any other text that people write in their own language.
+
+- On the web, a phone opens its keyboard only for a field. `exact check web` warns about a canvas that asks for it. A hardware keyboard works.
+- Android does not send `keydown` yet, so a canvas there gets no keys.
+- On iOS, a `view` with `tabindex=0` and `keydown` takes keys from a hardware keyboard in the same way. It never opens the software keyboard, so it takes no `inputmode`.
 
 ## Dialogs, menus and sheets
 
@@ -232,7 +262,7 @@ The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort 
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
+For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. You can put one `symbol:` image before the label, as in `image "symbol:star"`, and a second `text` after it as a subtitle. iOS refuses a menu whose image has a size, a color or `alt`.
 
 Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). An iOS page menu cannot open a submenu, so list those choices in a section of their own.
 
@@ -304,6 +334,28 @@ component App:
 - A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS and Linux draw it on elements, and iOS draws it on routed `link` elements. Android does not draw it yet and runs no `contextmenu` action. On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
 - A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page. On the web, macOS and Linux a right click opens the menu. `exact check android` refuses it and asks for a second button with `popovertarget`.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
+
+### Open a dialog from a menu
+
+An item with `commandfor` and `command="show-modal"` closes the menu and opens the dialog of that `id`. It needs no `popovertarget` and no `press` action. If you add `press`, the action runs too, and the dialog shows the state that it leaves.
+
+```contract
+component App:
+  state deleted = false
+  action remove:
+    deleted = true
+  view:
+    column gap=8:
+      button "Options" popovertarget="item-menu"
+      column id="item-menu" popover="auto" role="menu":
+        button "Delete" commandfor="confirm-delete" command="show-modal" destructive=true
+      dialog id="confirm-delete" role="alertdialog" aria-label="Delete this item?":
+        button "Cancel" commandfor="confirm-delete" command="close"
+        button "Delete" press=remove commandfor="confirm-delete" command="close" destructive=true
+      text (deleted ? "Deleted" : "Kept")
+```
+
+This works in the menus of the web, iOS, macOS, Android and Linux. If the app decides whether to ask, call `showModal("confirm-delete")` in the item's `press` action instead, and close the menu with `popovertarget` and `popovertargetaction="hide"`.
 
 ### Title and group an iOS menu
 
@@ -570,6 +622,32 @@ component App:
 - In a right-to-left layout, only the web opens at the end. iOS, macOS and Android ignore `scroll-start` there, and `exact check` does not warn.
 - Linux and Windows refuse `scroll-start` on a `scroll`. For those hosts, leave it out and put the newest item first.
 
+### Know when an element comes into view
+
+`intersect` tells an action whether an element is in view, on any element. Use it to load an image late, to count what people have seen, or to mark the current slide:
+
+```contract
+component Slides:
+  state current = 0
+  action middle(i: number, e: IntersectionObserverEntry):
+    if e.isIntersecting:
+      current = i
+  view:
+    column gap=8:
+      scroll width="18rem" height="6rem" overflow-x="scroll" overflow-y="hidden":
+        row:
+          for i in range(4) key=i:
+            text `Slide ${i + 1}` width="18rem" height="6rem" flex-shrink=0 intersect=middle(i) intersect-margin="0px -50%"
+      text `${current + 1} of 4`
+```
+
+- The action runs once soon after the element appears, in view or not. It runs again every time the element comes into view and every time it leaves, so check `e.isIntersecting`. To act only the first time, remember it in state.
+- It does not run while the visible part of the element grows or shrinks. `e.intersectionRatio` is the part that was visible when the action ran, from 0 to 1.
+- "In view" means inside the nearest scroller around the element, or inside the window when there is none. A box with `overflow="hidden"` counts as a scroller.
+- `intersect-margin` makes that area larger or smaller, with one to four px or % lengths. `"200px 0px"` reports an element 200 pixels early. `"0px -50%"` leaves only the vertical line in the middle, so the slide on that line is the current one. The value is written out in the app and cannot follow state.
+- An element that only touches the edge of the area is in view, with a ratio of 0. Slides that are as wide as their scroller always touch it, so give them a margin as above.
+- The web, macOS and standalone iOS apps send `intersect`. `exact check` refuses it for Android, Linux and Windows. `exact test` accepts it and never runs its action.
+
 ### Pull to refresh
 
 On iOS, macOS and the web, set `refresh=reload` on a `list` or `scroll` to run `reload` when someone pulls down from the top and releases. Use a trackpad on macOS or a touch screen on the web. iOS and macOS 27 show the refresh control of the system. Set `refreshing` to `true` while the request runs and clear it on success or failure.
@@ -598,6 +676,16 @@ component Feed:
           text i.title
 ```
 
+On the web, a list can also scroll sideways. Give it a `height` in points and `display="flex" flex-direction="row"`. The page holds every row, and the browser lays out only those in and near the visible area. `estimated-item-width` is the width of a row that it has not laid out yet. Choose a value close to the real width: the browser does not hold the place while it measures rows. With a wrong estimate, a jump to a row far ahead can end beside that row, and rows shift when someone scrolls back over them. iOS, macOS, Android, Linux and Windows refuse such a list.
+
+```contract
+component Shelf:
+  view:
+    list virtualized=true height=120 display="flex" flex-direction="row" gap=8 estimated-item-width=96:
+      for i in range(200) key=i:
+        text `Card ${i}`
+```
+
 On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
 
 ```contract
@@ -620,7 +708,7 @@ component Cards:
           button card press=open(card) height=48
 ```
 
-On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. On macOS, Command-click toggles a row and Shift-click selects a range. The keys stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key. To tell the system which items are selected, [map the keys to App Entities](../../@main/modules/AUTHORING.md#tell-the-system-which-rows-are-selected).
+On iOS, tap a row or its circle to toggle selection. A two-finger drag can start selection and select several rows at once. Hold the fingers near the top or bottom edge to scroll on and keep selecting. On macOS, Command-click toggles a row and Shift-click selects a range without its disabled rows. The keys belong to the component that declares the state, so each visit to a page has its own selection. They stay in collection order. Scrolling a row offscreen keeps its key selected. Removing it from the collection drops its key. To tell the system which items are selected, [map the keys to App Entities](../../@main/modules/AUTHORING.md#tell-the-system-which-rows-are-selected).
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 

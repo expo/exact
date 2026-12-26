@@ -1,0 +1,11 @@
+component App:
+  state log = ""
+  action hear(key: string):
+    log = `${log}${key}|`
+  action enter:
+    focus("terminal")
+  view:
+    column width="100%" height="100%":
+      text `Log ${log}`
+      button "Enter" press=enter
+      canvas id="terminal" testId="terminal" surface=rectangle(40, "#202020") tabindex=0 keydown=hear inputmode="text" aria-label="Terminal" width="100%" flex=1

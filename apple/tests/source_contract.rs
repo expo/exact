@@ -31,6 +31,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "excerpt",
     "fold",
     "keyboard",
+    "page",
     "panes",
     "press",
     "reveal",
