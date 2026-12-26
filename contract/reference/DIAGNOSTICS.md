@@ -9721,8 +9721,10 @@ saved entry `…` is no longer declared; rebuild the bake
 ### `contract-use-interface`
 
 ```text
-`by platform` chooses components, and `…` declares no component `…`: declare it there, or name it in a `use` line of its own without `by platform`
+`by platform` needs `…` to declare every name of the line, and it declares no `…`: declare it there, or `use` it from the file that does
+`…` declares `…`, and `…` declares `…`: both need the same parameters, result, fields or values
 `…` declares no component `…`, which `…` does: declare it with the same props and slot
+`…` declares no … `…`, which `…` does: declare it in both files
 `…` in `…` …: match the props, callbacks and slot that `…` declares
 …: the file does not parse…
 ```
@@ -10284,6 +10286,7 @@ Write a nonempty usage description for `…`.
 ```text
 Add the required array entries.
 Choose one of … instead of ….
+Remove `…`. `…` opens the system's picker, which gives the app only the contacts that a person chooses and needs no permission.
 Remove the excess object members.
 Set `…` to a ….
 Use a number within the manifest schema's range.
