@@ -949,6 +949,7 @@ grow = [
   [7, "Blur images on Android and keep detail in thumbnails."],
   [183, "Read the clipboard's text on Android and Linux, choose the platform of a test run, and report images and dialogs without a name."],
   [9, "Ask for an Android development host only in an `exact build android` for the author, and name the command for an APK to share (LLP 1172.008.002 D1)."],
+  [9, "Open `exact dev ios` without a web build until the person presses `w`, and watch the files that the iOS app reads."],
 ]
 
 [[piece]]
@@ -2261,6 +2262,7 @@ grow = [
   [30, "Match the corners and footers of UIKit's inset-grouped lists."],
   [4079, "Send all pointer input to an app's own canvas and exchange messages with it, animate SVG drawings, put symbols and edges on inline elements, keep the line height that mixed fonts ask for, list page commands in the app icon's menu, and answer scrollMetrics."],
   [13, "Open an app's first app.ts, copied text, sound or fully shaped text in a macOS development host that is already compiled, and say why a host compiles again (LLP 1172.008.002 D1)."],
+  [29, "Play an app's declared sounds in the shared host of `exact dev ios`."],
 ]
 
 [[piece]]
