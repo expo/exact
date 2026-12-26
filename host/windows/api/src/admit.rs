@@ -918,6 +918,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
+                false if name == "motion" => "Remove `motion(transition=\"none\")` from the Windows entry. Windows plays no transition, so each change already shows at once.".into(),
                 false => format!("Windows does not run the command `{name}` yet."),
             };
             report.refuse(message, None);

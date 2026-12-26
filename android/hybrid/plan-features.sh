@@ -56,6 +56,7 @@ plan_answers \
     --has-markdown \
     --has-media-artwork \
     --has-media-seek \
+    --has-motion-transaction \
     --has-own-spinbutton \
     --has-page \
     --has-pan \
@@ -161,6 +162,7 @@ read -r \
     has_markdown \
     has_media_artwork \
     has_media_seek \
+    has_motion_transaction \
     has_own_spinbutton \
     has_page \
     has_pan \

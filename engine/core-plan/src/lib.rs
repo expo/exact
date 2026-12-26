@@ -156,8 +156,8 @@ pub use queries::{
     hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
     open_url_required, opens_find, paste_html_required, root_font_command_required, route_sheets,
     routes_keys, share_html_required, share_required, shares_stream, shares_streams,
-    sounds_required, surface_resource_reads, uses_media_seek, uses_range_frame,
-    uses_scroll_metrics, FRAME_EVENTS,
+    sounds_required, surface_resource_reads, uses_media_seek, uses_motion_transaction,
+    uses_range_frame, uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
 pub use button_subtitles::button_subtitles;
@@ -956,6 +956,7 @@ impl Links {
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
+                    "command.motion" => support::MOTION_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,

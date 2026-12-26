@@ -625,28 +625,32 @@ fn seeded_a_status_item_leaves_with_the_account_and_returns() {
         send(Action::Presented(locked.receipt.id));
         let row = locked.status[0].status.menu[0].clone().unwrap();
         send(Action::Status(row.node, row.generation));
-        wait_for(input, pages, |f| f.asked == Some(tray::Ask::Close));
+        wait_for(input, pages, |f| f.closes);
     });
 }
 
 #[test]
-fn seeded_an_account_app_asks_for_the_full_screen() {
+fn seeded_an_account_app_asks_for_the_full_screen_and_closes_its_window() {
     let source = fixture::NOTES
         .replacen(
             "column gap=8:",
-            "column gap=8:\n      button \"Fill\" press=fill",
+            "column gap=8:\n      button \"Fill\" press=fill\n      button \"Leave\" press=leave",
             1,
         )
         .replacen(
             "  view:",
-            "  action fill:\n    requestFullscreen()\n  view:",
+            "  action fill:\n    requestFullscreen()\n  action leave:\n    close()\n  view:",
             1,
         );
     signed_in(&source, |input, pages, list, _, _| {
-        input
-            .send(Action::Press(target(&list, "Fill").unwrap()))
-            .unwrap();
+        let press = |name| {
+            let press = Action::Press(target(&list, name).unwrap());
+            input.send(press).unwrap();
+        };
+        press("Fill");
         wait_for(input, pages, |f| f.fill == Some(true));
+        press("Leave");
+        wait_for(input, pages, |f| f.closes);
     });
 }
 
