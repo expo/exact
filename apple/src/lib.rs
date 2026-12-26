@@ -1083,7 +1083,10 @@ pub type CoreEngine = core_product::Interim;
 pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
 #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
 mod activities;
-#[cfg(any(exact_widget_values, all(test, not(exact_core_product))))]
+#[cfg(all(
+    target_vendor = "apple",
+    any(exact_widget_values, all(test, not(exact_core_product)))
+))]
 mod widget_values;
 #[cfg(any(exact_page, all(test, not(exact_core_product))))]
 mod page;

@@ -1,7 +1,7 @@
 //! The saving of the values that `refresh` names, linked into the app (LLP 1126.000 D8).
 use super::{BuildAction, Own, Selected};
 use crate::build::widgets::declared;
-use crate::{return_if, Failure, Result};
+use crate::{Failure, Result};
 use contract::snapshot::timelines;
 use std::path::{Path, PathBuf};
 
