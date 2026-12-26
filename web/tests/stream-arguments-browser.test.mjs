@@ -496,6 +496,35 @@ test('a silent connection is replaced, and a closed gate ends the wait',()=>room
   await show('ends','0');
 },{...again,streams:{event:{...again.streams.event,idle_ms:300}}}),30000);
 
+test('a connection that lasted 30 seconds starts the delay again',()=>rooms(roomApp(),async({page,call})=>{
+  const lasts=async(n,ms)=>{const c=await call(n);await page.evaluate(ms=>window.later+=ms,ms);c.end();};
+  await page.evaluate(()=>{
+    const now=performance.now.bind(performance);
+    window.later=0;
+    performance.now=()=>now()+window.later;
+  });
+  await lasts(0,0);
+  await lasts(1,30000);
+  await lasts(2,29000);
+  await call(3);
+  expect(await page.evaluate(()=>window.waits)).toEqual([1000,1000,2000]);
+},again),30000);
+
+for(const dev of [false,true])
+test('a page that refuses to wait ends the stream, dev='+dev,()=>rooms(roomApp({
+  extra:'---  derive share = 10 / (pending(event) && current(event) ? 0 : 1)',views:'      text share testId="share"\n',
+}),async({page,call,calls,text,show})=>{
+  const first=await call(0);
+  first.send(frame({text:'a1'}));
+  await show('event','a1');
+  await page.evaluate(()=>window.heldWait=true);
+  first.end();
+  await show('status','failed');
+  expect([await text('event'),await text('ends')]).toEqual(['a1','1']);
+  expect(await page.evaluate(()=>window.held.cleared)).toBe(true);
+  expect(calls.length).toBe(1);
+},{...again,dev}),30000);
+
 test('a busy server is asked again, and a missing address is not',()=>rooms(roomApp(),async({page,refused,calls,show,text})=>{
   await show('ends','1');
   expect(await text('status')).toBe('failed');

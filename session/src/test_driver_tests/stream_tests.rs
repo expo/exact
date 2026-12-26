@@ -274,9 +274,16 @@ fn a_dropped_connection_opens_again_after_a_growing_delay() {
     std::fs::write(
         app.join("app.json"),
         r#"{"app":{"id":"dev.exact.chat","name":"Chat"},
-        "event_streams":{"message":{"on_event":"received","on_end":"ended","reconnect":true}}}"#,
+        "event_streams":{"message":{"on_open":"opened","on_event":"received","on_end":"ended","reconnect":true}}}"#,
     )
     .unwrap();
+    let source = REFUSING
+        .replace("  state seen", "  state opens = 0\n  state seen")
+        .replace(
+            "  action received",
+            "  action opened:\n    opens = opens + 1\n  action received",
+        );
+    std::fs::write(app.join("app.contract"), &source).unwrap();
     run(
         app,
         r#"test "Two drops and an event":
@@ -288,8 +295,10 @@ fn a_dropped_connection_opens_again_after_a_growing_delay() {
   answer events "message" with [] close at 5
   clock +999
   expect fetch "https://chat.example/messages" times == 1
+  expect state opens == 1
   clock +1
   expect fetch "https://chat.example/messages" times == 2
+  expect state opens == 2
   clock +5
   answer events "message" with [at 1 {"text":"b"}] close at 2
   clock +1999
@@ -301,6 +310,7 @@ fn a_dropped_connection_opens_again_after_a_growing_delay() {
   expect text "status" == "waiting"
   clock +1000
   expect fetch "https://chat.example/messages" times == 4
+  expect state opens == 4
   expect state atEnd == "none"
   expect no failures
 test "A connection that stayed open starts the delay again":
@@ -324,6 +334,23 @@ test "A bad value ends the stream":
   expect fetch "https://chat.example/messages" times == 1
 "#,
         "4 tests, 0 failed",
+    );
+    let refuses_wait = "10 / (pending(message) && current(message) ? 0 : ratio)";
+    std::fs::write(
+        app.join("app.contract"),
+        source.replace("10 / ratio", refuses_wait),
+    )
+    .unwrap();
+    run(
+        app,
+        r#"test "An app that refuses to wait ends the stream":
+  answer events "message" with [at 1 {"text":"a"}] close at 2
+  clock +60000
+  expect text "status" == "failed"
+  expect state atEnd == "current"
+  expect fetch "https://chat.example/messages" times == 1
+"#,
+        "1 tests, 0 failed",
     );
 }
 

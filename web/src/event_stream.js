@@ -6,6 +6,7 @@ function streamFamily(row){
 }
 /*}else{*//*}family*//*reconnect{*/
 // The request stays pending while it waits. A gate, a refresh or changed arguments retire it.
+// Return false if the page refuses to show that it waits.
 function reopen(entry,spec,lasted){
   if(lasted>=30000)entry.tries=0;
   const waiting=entry.controller=new AbortController(),
@@ -13,7 +14,9 @@ function reopen(entry,spec,lasted){
   entry.tries++;
   waiting.signal.onabort=()=>{clearTimeout(timer);book.delete(entry.capability);};
   const row=resources[entry.resource];
-  if(!row.pending)turn(()=>{row.pending=true;/*family{*/streamFamily(row);/*}else{*//*}family*/});
+  if(row.pending||turn(()=>{row.pending=true;/*family{*/streamFamily(row);/*}else{*//*}family*/})!=='CommitRefused')return true;
+  waiting.abort();
+  return false;
 }
 /*}else{*//*}reconnect*/// The request book owns the reader. A callback can retire it even in the
 // middle of a network read, so recheck ownership before consuming each line.
@@ -109,8 +112,8 @@ async function startEvents(entry,spec){
     controller.abort();
     reader?.releaseLock();/*reconnect{*/
     if(spec.reconnect&&entry.dropped&&current()){
-      reopen(entry,spec,performance.now()-began);
-      return;
+      if(reopen(entry,spec,performance.now()-began))return;
+      failure=['error','Stream turn refused',''];
     }/*}else{*//*}reconnect*/
     book.delete(entry.capability);
     if(current()){
