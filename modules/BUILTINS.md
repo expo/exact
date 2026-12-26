@@ -890,7 +890,7 @@ component App:
 
 - `pushToStartToken` is a hex string. iOS 17.2 or later gives it, up to a
   minute or more after the first launch, and the app reads each new one while
-  it runs. It is absent before that and when Live Activities are off for the
+  it runs. It is absent before that and while Live Activities are off for the
   app. The task of the example runs again for each new token, so the server
   always has the last one.
 - `pushToStartActivities` has one item for each entry with `"push": true`.
@@ -930,8 +930,8 @@ of the state type, with `null` for an absent one:
 On macOS, Android and Linux, and in an iOS app that declares an origin
 collection, the token is absent and the list is empty. Linux refuses an app
 that also calls a URL source, and Windows refuses `exactActivities()`.
-`exact dev` does not read the token, and a prebuilt host pack refuses the
-app: run `exact build ios`. In `exact test`, give each field that
+`exact dev` does not read the token, and a prebuilt host pack refuses an app
+with `live_activities`: run `exact build ios`. In `exact test`, give each field that
 the app declares except `linked`:
 
 ```contract-test

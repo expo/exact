@@ -427,9 +427,6 @@ pub(crate) fn classify_and_compile(
         if manifest.runs_at_launch() {
             standalone("app_launch_unsupported", "app.launch support");
         }
-        if exact_core_plan::host_facts::reads_push_start(full) && manifest.takes_activity_pushes() {
-            standalone("push_start_unsupported", "push-to-start tokens");
-        }
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = format!(
                 "The host pack's {part} lacks {feature} support. Update the pack or build from source."

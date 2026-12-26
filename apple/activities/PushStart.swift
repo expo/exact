@@ -4,8 +4,8 @@ import UIKit
 
 extension ExactActivityAttributes: ActivityAttributes {}
 
-/// Give the session the push-to-start token before it opens, then each new one. ActivityKit has
-/// the first after the app may show Live Activities, and none before iOS 17.2.
+/// Give the session the push-to-start token that ActivityKit has kept, before it opens, then each
+/// new one. No version before iOS 17.2 has one.
 @MainActor
 func followActivities(_ view: SessionView) {
   guard #available(iOS 17.2, *) else { return }
@@ -26,7 +26,9 @@ private final class PushStart {
   init(_ view: SessionView) {
     self.view = view
     publish()
-    let changes = permission.frequentPushEnablementUpdates
+    let (changes, frequent) = (
+      permission.activityEnablementUpdates, permission.frequentPushEnablementUpdates
+    )
     following = [
       Task { [weak self] in
         for await token in Live.pushToStartTokenUpdates {
@@ -37,6 +39,9 @@ private final class PushStart {
       Task { [weak self] in
         for await _ in changes { self?.publish() }
       },
+      Task { [weak self] in
+        for await _ in frequent { self?.publish() }
+      },
     ]
   }
 
@@ -46,11 +51,13 @@ private final class PushStart {
 
   private func publish() {
     guard let view, let session = view.session else { return }
-    let token = current?.map { String(format: "%02x", $0) }.joined()
+    // A token from before the person turned Live Activities off starts nothing.
+    let token = permission.areActivitiesEnabled ? current : nil
+    let hex = token?.map { String(format: "%02x", $0) }.joined()
     let text = """
       {"activities":[],"frequentPushesEnabled":\(permission.frequentPushesEnabled),\
       "pushToStartActivities":\(pushStartEntries),\
-      "pushToStartToken":\(token.map { "\"\($0)\"" } ?? "null")}
+      "pushToStartToken":\(hex.map { "\"\($0)\"" } ?? "null")}
       """
     var facts = Array(text.utf8)
     switch setSessionActivities(session, &facts, facts.count) {

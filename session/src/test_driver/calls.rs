@@ -132,7 +132,7 @@ pub(super) fn configure(client: &Client, step: &Step) -> Result<(), String> {
     match call(client, op)? {
         Answer::Verdict(Verdict::Accepted | Verdict::Idle) => Ok(()),
         Answer::Verdict(Verdict::AppRefused) => Err(format!(
-            "line {line}: unsupported test preference `prefer {name} {value}`"
+            "line {line}: unsupported test preference `{word} {name} {value}`"
         )),
         other => Err(format!(
             "line {line}: `{word} {name} {value}` returned {other:?}"

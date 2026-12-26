@@ -50,7 +50,8 @@ impl Selected {
         registry.push_str(include_str!("../../../activities/Attributes.swift"));
         registry.push_str(include_str!("../../../activities/PushStart.swift"));
         let declared = manifest.live_activities()?;
-        let frequent = declared.iter().any(|activity| activity.frequent);
+        let mut pushed = declared.iter().filter(|activity| activity.push);
+        let frequent = pushed.any(|activity| activity.frequent);
         self.packages.start_activities_by_push(frequent);
         Ok(())
     }
