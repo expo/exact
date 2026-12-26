@@ -1,5 +1,5 @@
 //! Where an iPhone app finds the values of its placed widgets (LLP 1126.000 D8).
-use super::{refusal, Declaration, Entry, PROPS_SLOT};
+use super::{refresh::shape, refusal, Declaration, Entry, PROPS_SLOT};
 use crate::CompileError;
 use contract_syntax::Span;
 use exact_plan::{bytecode::instructions_of, Code, Opcode, Plan, TypeKind, TypesId};
@@ -20,13 +20,21 @@ fn reads(plan: &Plan, code: Code, resources: &mut BTreeSet<usize>, derives: &mut
     for inst in instructions_of(plan.code_at(code)).flatten() {
         let index = inst.args[0] as u32;
         match inst.op {
-            Opcode::LoadResource => {
-                resources.insert(index as usize);
-            }
+            Opcode::LoadResource => add(plan, index as usize, resources, derives),
             Opcode::LoadDerive if derives.insert(index) => {
                 reads(plan, plan.derives[index as usize].body, resources, derives);
             }
             _ => {}
+        }
+    }
+}
+
+/// Add a resource and those that its request reads.
+fn add(plan: &Plan, index: usize, resources: &mut BTreeSet<usize>, derives: &mut BTreeSet<u32>) {
+    if resources.insert(index) {
+        let row = &plan.resources[index];
+        for arg in row.gate.iter().chain(row.args.iter()) {
+            reads(plan, plan.arg(arg).expr, resources, derives);
         }
     }
 }
@@ -45,7 +53,7 @@ fn root_value(plan: &Plan, name: &str) -> Option<(TypesId, BTreeSet<usize>)> {
         return Some((row.ty, resources));
     }
     let index = plan.resources.iter().position(|row| named(row.name))?;
-    resources.insert(index);
+    add(plan, index, &mut resources, &mut BTreeSet::new());
     Some((plan.resources[index].ty, resources))
 }
 
@@ -82,8 +90,7 @@ pub fn timelines(
         let slots = &mut entry.plan.slots.iter();
         let own = slots.find(|slot| entry.plan.str(slot.name) == PROPS_SLOT);
         let own = own.expect("a widget has its props").ty;
-        let shape = |plan: &Plan, ty| exact_plan_observe::record_shape(plan, ty);
-        if props(plan, ty).and_then(|ty| shape(plan, ty)) == shape(&entry.plan, own) {
+        if props(plan, ty).is_some_and(|ty| shape(plan, ty) == shape(&entry.plan, own)) {
             found.push(Timeline {
                 kind: kind.clone(),
                 value: widget.refresh.clone(),
@@ -111,11 +118,11 @@ mod tests {
 
     #[test]
     fn a_value_names_the_resources_that_it_reads_through_others() {
-        let source = "type Props = { title: string }\ntype Entry = { date: number, props: Props }\ntype Time = { epochAtZero: number }\ncomponent App\n  resource zone = exactTime() as shape Time\n  resource other = exactTime() as shape Time\n  state title = \"Tea\"\n  derive hour = zone.epochAtZero + 1\n  derive next = [Entry(date=hour, props=Props(title=title))]\n  view\n    text \"{hour} {other.epochAtZero}\"\ncomponent Card\n  props\n    title: string\n  view\n    text title\n";
+        let source = "type Props = { title: string, tone: \"calm\" | \"loud\" }\ntype Entry = { date: number, props: Props }\ntype Time = { epochAtZero: number }\ncomponent App\n  resource clock = exactTime() as shape Time\n  resource zone = names(clock.epochAtZero) as shape Time\n  resource other = exactTime() as shape Time\n  state title = \"Tea\"\n  derive hour = zone.epochAtZero + 1\n  derive next = [Entry(date=hour, props=Props(title=title, tone=\"calm\"))]\n  view\n    text \"{hour} {other.epochAtZero}\"\ncomponent Card\n  props\n    title: string\n    tone: \"calm\" | \"loud\"\n  view\n    text \"{title}{tone}\"\n";
         let manifest = serde_json::json!({
             "app": {"id": "example.card", "name": "Card"},
             "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
-                "props": "Props", "refresh": "next", "preview": {"title": "Card"}}]
+                "props": "Props", "refresh": "next", "preview": {"title": "Card", "tone": "loud"}}]
         });
         let files = [
             ("app.contract", source),
@@ -127,7 +134,7 @@ mod tests {
         let expected = Timeline {
             kind: "card".into(),
             value: "next".into(),
-            resources: vec!["zone".into()],
+            resources: vec!["clock".into(), "zone".into()],
         };
         assert_eq!(timelines(&entries, &plan).unwrap(), [expected]);
         // The app answers it, so neither the bake nor `app.ts` needs a function.
@@ -137,5 +144,10 @@ mod tests {
             .iter()
             .any(|s| declared.str(s.name) == "next"));
         super::super::bake_app(&entries, plan, (), ()).unwrap();
+        // An app that spells a choice another way has another type.
+        let other = source.replacen("loud", "wild", 1);
+        let plan = crate::compile(&other).unwrap();
+        let errors = timelines(&entries, &plan).unwrap_err();
+        assert!(errors[0].to_string().contains("props: Props"), "{errors:?}");
     }
 }

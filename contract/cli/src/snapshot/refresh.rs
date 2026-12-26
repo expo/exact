@@ -223,23 +223,25 @@ pub fn source_plan(entries: &BTreeMap<String, Entry>, plan: &Plan) -> Result<Pla
         .map_err(|e| format!("invalid entry source contract: {e:?}"))
 }
 
+/// A type as text, equal for the same type of two plans.
+pub(super) fn shape(plan: &Plan, id: TypesId) -> String {
+    let ty = plan.type_(id);
+    format!(
+        "{:?}({})[{}]",
+        ty.kind,
+        ty.elem.map(|id| shape(plan, id)).unwrap_or_default(),
+        ty.fields
+            .iter()
+            .map(|id| {
+                let f = plan.field(id);
+                format!("{:?}:{}", plan.str(f.name), shape(plan, f.ty))
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
 fn signature(plan: &Plan, source: &exact_plan::SourcesRow) -> String {
-    fn shape(plan: &Plan, id: TypesId) -> String {
-        let ty = plan.type_(id);
-        format!(
-            "{:?}({})[{}]",
-            ty.kind,
-            ty.elem.map(|id| shape(plan, id)).unwrap_or_default(),
-            ty.fields
-                .iter()
-                .map(|id| {
-                    let f = plan.field(id);
-                    format!("{:?}:{}", plan.str(f.name), shape(plan, f.ty))
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        )
-    }
     format!(
         "({})->{}",
         source

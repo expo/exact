@@ -62,7 +62,6 @@ exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
 exact-plan-analysis = { path = "../../plan/analysis" }
 exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers" }
-exact-plan-observe = { path = "../../plan/observe" }
 exact-route = { path = "../../route" }
 icu_casemap = { version = "2.3", default-features = false, features = ["compiled_data"] }
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
@@ -101,6 +100,7 @@ exact-core-engine = { path = "../../engine/core-engine", features = ["ssr"] }
 exact-engine-api = { path = "../../engine/api" }
 exact-scene = { path = "../../scene" }
 exact-origin-state = { path = "../../engine/origin-state" }
+exact-plan-observe = { path = "../../plan/observe" }
 
 [[test]]
 name = "it"

@@ -453,14 +453,19 @@ fn widgets(
 ) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
     let entries = contract::snapshot::compile_drawn(app_dir, manifest)?;
     let timelines = contract::snapshot::timelines(&entries, plan)?;
-    let valued = |kind: &str| !collection && timelines.iter().any(|t| t.kind == kind);
+    let product = if collection {
+        Some("a collection")
+    } else {
+        exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
+            .then_some("canvas drawers")
+    };
+    let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
     let missing = entries.keys().filter(|kind| !valued(kind));
     Ok(missing
         .map(|kind| {
-            let reason = if collection {
-                "An app with a collection gives its widgets no values yet."
-            } else {
-                "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`."
+            let reason = match product {
+                Some(product) => format!("An app with {product} gives its widgets no values yet."),
+                None => "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`.".into(),
             };
             let message = format!("widget {kind}: on the Home Screen it shows only the app's name. {reason}");
             Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets")
