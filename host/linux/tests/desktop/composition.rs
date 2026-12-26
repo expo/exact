@@ -358,16 +358,16 @@ fn seeded_field_font_size_changes_without_an_edit() {
             c.font = font;
             native.apply(c, 0, &mut Default::default());
             wait_for_editor_frame(&window);
-            editor.pango_context().font_description().unwrap().size()
+            let font = editor.pango_context().font_description().unwrap();
+            (font.is_size_absolute(), font.size())
         };
         let theme = size(None);
-        let small = size(Some(16.));
-        let large = size(Some(32.));
-        assert!(
-            large.abs_diff(2 * small) <= 1,
-            "multiline={multiline}: {small} → {large}"
-        );
-        assert_eq!(size(None), theme);
+        for px in [18, 32] {
+            // The label's size is absolute too, so a field matches the text beside it.
+            let want = (true, px * gtk4::pango::SCALE);
+            assert_eq!(size(Some(px as f32)), want, "multiline={multiline}");
+        }
+        assert_eq!(size(None), theme, "multiline={multiline}");
         assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
         window.close();
     }
