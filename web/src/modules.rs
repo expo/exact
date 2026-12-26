@@ -3,6 +3,7 @@
 pub(crate) mod local;
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::{input_error, Refused};
+use crate::regions::data_library::word;
 use crate::routes::select_template;
 use crate::{plan::Plan, projection::props, resource::quote, ResolveInput};
 use exact_kernel_style::{NodeType, PropId};
@@ -66,6 +67,11 @@ pub(crate) struct Modules {
     /// An action can reach `copyText`, and the app has its grant.
     pub(crate) copies: bool,
     needs_activation: bool,
+    /// The operations of `local/*` packages that their schema lets run without a recent press,
+    /// each with its extension.
+    press_free: BTreeSet<(String, String)>,
+    /// A script of the app or of a provider can need more than the policy of a split page admits.
+    beyond_policy: bool,
     /// A `local/*` provider can start a worker of `modules/web`.
     pub(crate) local_workers: bool,
     /// The page loads the app's trusted module, which can hold file handlers.
@@ -89,6 +95,29 @@ impl Modules {
     /// Held clicks in a shared document cannot supply transient activation.
     pub(crate) fn can_share_data(&self) -> bool {
         !self.needs_activation && self.loaders.keys().all(|id| id.starts_with("local/"))
+    }
+
+    /// Whether the browser can refuse what this operation does without a recent press. Only the
+    /// schema of a `local/*` package can rule that out. The adapter of a standard package can need
+    /// a press that its schema does not state.
+    pub(crate) fn needs_press(&self, plan: &Plan, name: &str) -> bool {
+        if let Some(row) = plan.module_named(name) {
+            let of = |id| plan.str(id).to_owned();
+            return !self
+                .press_free
+                .contains(&(of(row.extension), of(row.declared)));
+        }
+        // Without `app-sources`, `app.ts` can use no browser interface except through a `local/*`
+        // operation that it imports.
+        let app = &plan.facts.app_module;
+        app.has_source(name)
+            && (app.has_owned_sources() || app.local_imports && self.needs_activation)
+    }
+
+    /// Whether the app's module files run under a split client shell's policy. A page with a live
+    /// reader has that policy without the split too.
+    pub(crate) fn fits_policy(&self, plan: &Plan) -> bool {
+        !self.beyond_policy || plan.facts.replies.reads()
     }
 
     pub(crate) fn has_views(&self) -> bool {
@@ -207,6 +236,7 @@ impl Modules {
             }
         }
         let mut own = Vec::new();
+        let mut providers = Vec::new();
         for (ext, pkg) in packages {
             // An installed package can share a standard package's short name.
             let slug = match pkg.split_once('/') {
@@ -276,6 +306,7 @@ impl Modules {
                 })?;
                 let emitted = format!("exact-pkg/{ext}.mjs");
                 assets.insert(emitted.clone(), bytes);
+                providers.push(emitted.clone());
                 loaders.insert(ext.to_owned(), emitted);
             } else {
                 return Err(
@@ -379,6 +410,10 @@ impl Modules {
         for (ext, pkg) in own {
             let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut local_grants)?;
             modules.needs_activation |= bundle.needs_activation;
+            let free = bundle.press_free.into_iter();
+            modules
+                .press_free
+                .extend(free.map(|op| (ext.to_owned(), op)));
             modules.local_workers |= bundle.workers;
             loaders.insert(ext.to_owned(), bundle.path);
         }
@@ -455,8 +490,18 @@ impl Modules {
             .collect::<Vec<_>>()
             .join("\n");
 
+        // The packages of the SDK run under the policy. Without an entry of the app's own, its
+        // files are the workers of a provider, which the page's policy does not govern.
+        let workers = modules.local_workers;
+        let beyond_policy = assets.iter().any(|(path, js)| {
+            let page = path.starts_with("exact-pkg/local/")
+                || providers.contains(path)
+                || path.starts_with(APP_FILES) && loaders.contains_key("app");
+            page && beyond_policy(path, js, workers)
+        });
         Ok(Self {
             host,
+            beyond_policy,
             account_sources,
             app_sources,
             file_picker: file_picker && app_sources,
@@ -878,6 +923,34 @@ pub(crate) fn digest<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -
         hash.update(Sha256::digest(bytes));
     }
     format!("{:x}", hash.finalize())[..12].to_owned()
+}
+
+/// Whether a module file names what `script-src 'self'` refuses, or a worker where the policy
+/// does not admit the app's `workers`. A name in a comment counts too, which only keeps the page
+/// whole.
+fn beyond_policy(path: &str, js: &[u8], workers: bool) -> bool {
+    const WORKERS: [&str; 3] = ["Worker", "SharedWorker", "serviceWorker"];
+    const NAMES: [&str; 4] = ["WebAssembly", "importScripts", "eval", "Function"];
+    let text = String::from_utf8_lossy(js);
+    // An element name and a scheme can have capitals.
+    let lower = text.to_ascii_lowercase();
+    let script = ["\"script\"", "'script'", "`script`"];
+    // `import x from "https://…"` and `import("//…")`.
+    let remote = |(at, _): (usize, &str)| {
+        let before = lower[..at].trim_end_matches("https:");
+        let before = before.trim_end_matches("http:");
+        let Some(before) = before.strip_suffix(['"', '\'', '`']) else {
+            return false;
+        };
+        ["from", "import", "import("]
+            .iter()
+            .any(|import| before.trim_end().ends_with(import))
+    };
+    path.ends_with(".wasm")
+        || NAMES.iter().any(|name| word(&text, name))
+        || !workers && WORKERS.iter().any(|name| word(&text, name))
+        || script.iter().any(|tag| lower.contains(tag))
+        || lower.match_indices("//").any(remote)
 }
 
 pub(crate) fn app_sources(manifest: &Value) -> bool {

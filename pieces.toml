@@ -924,6 +924,7 @@ grow = [
   [5, "`exact check <host>` says when errors in the app kept it from asking the host."],
   [8, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
   [4, "`exact check` refuses `--stdin-as` without `--stdin`, so an editor never gets a result for a saved file in place of its buffer."],
+  [3, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
 ]
 
 [[piece]]
@@ -2176,9 +2177,9 @@ grow = [
   [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [18, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
+  [4, "Every native host draws a seed for `exactTime()` at launch, as the web does."],
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
   [59, "A bar button or a page button on iOS runs its action on a tap and opens a menu on a hold."],
-  [191, "Lets VoiceOver offer the presses of other buttons as actions on an element, and read a merged group as one named item."],
 ]
 
 [[piece]]
@@ -3378,9 +3379,14 @@ grow = [
   [27, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
   [21, "A test that cannot run without a host names a layout that a state changes, with its line."],
   [13, "Keep a query's panic in its call, and follow deletions and broken links in dev. Three gaps for an app that brings its own Rust:"],
+  [2, "A Mac draws the tabs that an app wrote, because AppKit has no bar in their place."],
+  [7, "An action that is refused because 64 of its calls still wait says so, and the steps of a macOS script leave the main queue room to answer them."],
   [89, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
   [33, "A button with an action names the menu that a hold opens, and Android refuses such a button with the edit that works there."],
-  [54, "Lets VoiceOver offer the presses of other buttons as actions on an element, and read a merged group as one named item."],
+  [12, "A keyboard on a Linux panel, the system's own included, stops at a field's maxlength, and an input type to which HTML gives no maxlength reports none."],
+  [36, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
+  [11, "The compiler and the terminal host decide by one rule whether two keyboard shortcuts are the same, whatever the order of the modifiers and the letter case."],
+  [3, "Give navigation its own file in the engine's native rows. `native.rs` held 1,477 of the 1,500 lines that a file may have, and most changes to dialogs, menus or bars add to it."],
 ]
 
 [[piece]]
@@ -3519,6 +3525,7 @@ grow = [
   [37, "Run exact:secrets in hostless tests and refuse disclosed values. An app.ts that imports exact:secrets can now run in exact test and exact verify."],
   [20, "An app can send an app file, or a range of it, as a request body without holding it in memory."],
   [6, "Read private keyword names and for await headers as JavaScript does in admission. Admission splits JavaScript into tokens before it looks for forbidden calls."],
+  [22, "Admission asks the parsed module whether a package reads a host global inside a function, because its token scan cannot tell the body of a method from a block."],
 ]
 
 [[piece]]
@@ -4565,6 +4572,7 @@ grow = [
   [2, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
   [4, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [15, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
+  [1, "An action that is refused because 64 of its calls still wait says so, and the steps of a macOS script leave the main queue room to answer them."],
 ]
 
 [[piece]]
@@ -4899,6 +4907,7 @@ grow = [
   [6, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [44, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [4, "Tell an Android app that its native call failed. Since 5d41657e66e, an Android app heard nothing when a call to a native module failed: `failure(...)` stayed empty and the screen showed no error, for example after a refused permission or without a network."],
+  [2, "Every native host draws a seed for `exactTime()` at launch, as the web does."],
 ]
 
 [[piece]]
@@ -5292,6 +5301,7 @@ grow = [
   [3, "A page of a Windows app can show a picture that the app's own native module saved."],
   [27, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
   [2, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
+  [5, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
 ]
 
 [[piece]]
@@ -5840,6 +5850,10 @@ grow = [
   [9, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
   [32, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
   [4, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [18, "A keyboard on a Linux panel, the system's own included, stops at a field's maxlength, and an input type to which HTML gives no maxlength reports none."],
+  [37, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
+  [171, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
+  [2, "Compile the examples of every guide. The guide test now reads every page under `docs/site/pages`, so an example that stops compiling fails the gate."],
 ]
 
 [[piece]]
@@ -5948,6 +5962,8 @@ grow = [
   [80, "Let shared components take the actions of a Linux game and a live GTK page. The compiler shares a component that takes an action, such as a control with `press=choose(name)` that a page calls three times."],
   [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
   [5, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
+  [6, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
+  [55, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
 ]
 
 [[piece]]
@@ -6522,11 +6538,13 @@ grow = [
   [257, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
   [1, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
   [5, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [10, "An action that is refused because 64 of its calls still wait says so, and the steps of a macOS script leave the main queue room to answer them."],
   [2, "A blurred inset shadow draws the same way on screen and in a picture, and its spread keeps the authored opacity."],
   [35, "A large paste into a macOS textarea is reported once, and AppKit's own edits have the names of a browser."],
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
   [45, "A right click or a Control-click on a toolbar button opens the button's menu."],
-  [131, "Lets VoiceOver offer the presses of other buttons as actions on an element, and read a merged group as one named item."],
+  [210, "A macOS app that sets maxlength cuts typing, pastes, drops and committed compositions in its fields and text areas, and an iOS account app links the same limit as other iOS apps."],
+  [47, "A shadow of a card that rounds only some of its corners follows each corner, instead of the largest radius for all four."],
 ]
 
 [[piece]]
@@ -6605,6 +6623,7 @@ check = "cargo test -p exact-origin-state"
 seeded = "cargo test -p exact-origin-state seeded_"
 interface = "engine/origin-state/src/lib.rs"
 ceiling = 3270
+grow = [[12, "Every native host draws a seed for `exactTime()` at launch, as the web does."]]
 
 [[piece]]
 path = "game/fixtures/vector-swarm"
