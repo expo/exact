@@ -689,7 +689,7 @@ impl CoreLayoutDriver {
                 next
             }
         };
-        self.job.txn_set_shared_style(key, next);
+        self.set_solver_style(key, next);
         Ok(true)
     }
 
@@ -1027,23 +1027,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let redisplayed = old.display != box_style.display;
         let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
         let renested = redisplayed || contained(&old) != contained(&box_style);
-        self.job.txn_set_shared_style(key, box_style);
+        self.set_solver_style(key, box_style);
         if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
             self.releaf_stale_children(key);
-        }
-        if redisplayed && self.buttons.is_some() {
-            // A button box is sized by a rule its parent's display selects.
-            let child_count = self.job.tree().children(key).len();
-            for idx in 0..child_count {
-                let child = self.job.tree().children(key)[idx];
-                let slot = self.key_to_slot.find(&child);
-                let button = slot.and_then(|slot| self.nodes.find(&slot_key(*slot)));
-                if button.is_some_and(|meta| meta.kind == LayoutKind::ButtonBox) {
-                    let style = self.job.tree().style(child).clone();
-                    self.update_button_registration(child, LayoutKind::ButtonBox, &style);
-                    self.job.mark_dirty(child);
-                }
-            }
         }
         if switched {
             self.switch_paragraph(id, key, kind, style)?;
@@ -1283,9 +1269,11 @@ impl LayoutDriver for CoreLayoutDriver {
             return Ok(());
         };
         if meta.parent.is_some() {
-            // A promoted top-layer child already had its own solver viewport.
+            // A promoted top-layer child already had its own solver viewport. Its place was
+            // told from the boxes around it, which can go without a box laid out anew.
             self.save_meta(id);
             self.nodes.find_mut(&slot_key(id)).unwrap().parent = None;
+            self.releafed.push(id);
         } else if meta.root_space() == Some(space) {
             return Ok(());
         }

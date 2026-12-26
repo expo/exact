@@ -48,6 +48,53 @@ pub(crate) fn apply_next(engine: &mut CoreEngine, snapshot: &mut Snapshot) {
 }
 
 #[test]
+fn appkit_gets_a_swipe_beside_the_transform_and_no_other_gesture() {
+    use exact_scene::{Gesture, Transform};
+    let plan = contract::compile(
+        r#"component App:
+  action done:
+    haptic("success")
+  view:
+    column:
+      box testId="swipe" translate="30px 0px" gesture="tap(taps=2); swipe(both)" swiperight=done width=80 height=40
+      box testId="drawer" translate="30px 0px" gesture="detents(translate, 0, 300)" width=80 height=40
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::new(
+        &plan,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.,
+                height: 844.,
+                font: 17.,
+            },
+            platform: Box::new(FixedMeasure),
+            column: StyleColumn::Web,
+        },
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    let mut snapshot = Snapshot::default();
+    apply_next(&mut engine, &mut snapshot);
+    let rows = ["swipe", "drawer"].map(|id| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("missing {id}");
+        };
+        (
+            snapshot.row::<Gesture>(node).is_some(),
+            snapshot.row::<Transform>(node).map(|(row, _)| row.tx),
+        )
+    });
+    let (appkit, swipes) = (cfg!(exact_host_appkit), cfg!(exact_mac_swipes));
+    let other = (!appkit, appkit.then_some(30.0));
+    assert_eq!(rows[0], if swipes { (true, Some(30.0)) } else { other });
+    assert_eq!(rows[1], other);
+}
+
+#[test]
 fn native_surface_overflow_uses_the_padding_edge_even_without_contract_children() {
     let plan = compile_app(
         r#"{"name":"Panel","app":{"id":"dev.exact.panel","name":"Panel"},"modules":["clip-panel"]}"#,
@@ -521,6 +568,7 @@ fn scale_origin_tracks_the_mounted_border_box() {
       view testId="panel" width=(wide ? 240 : 180) height=100 scale=0.5 transform-origin="left center" transition="scale 200ms ease-in"
       view testId="badge" width=120 height=80 scale=1.25 transform-origin="75% 10px"
       view testId="default" width=120 height=80 scale=1.25
+      view testId="meter" width=120 height=80 scale="1 0.5" transform-origin="left top"
 "#).unwrap();
     let host = HostInputs {
         viewport: Viewport {
@@ -548,6 +596,7 @@ fn scale_origin_tracks_the_mounted_border_box() {
     let panel = find("panel");
     let badge = find("badge");
     let centered = find("default");
+    let meter = find("meter");
     let row = |s: &Snapshot, id| s.row::<exact_scene::Transform>(id).unwrap().0;
     let initial = row(&snapshot, panel);
     assert_eq!((initial.tx, initial.ty, initial.scale), (-45., 0., 0.5));
@@ -558,6 +607,10 @@ fn scale_origin_tracks_the_mounted_border_box() {
     assert_eq!((corner.tx, corner.ty), (-7.5, 7.5));
     let middle = row(&snapshot, centered);
     assert_eq!((middle.tx, middle.ty), (0., 0.));
+    // Half of the lost height is above the centre, and no width is lost.
+    let level = row(&snapshot, meter);
+    assert_eq!((level.tx, level.ty), (0., -20.));
+    assert_eq!((level.scale, level.scale_y), (1., 0.5));
     assert_eq!(engine.post(Event::Press { node: resize }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     apply_next(&mut engine, &mut snapshot);

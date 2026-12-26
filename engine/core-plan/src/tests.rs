@@ -693,10 +693,12 @@ component App:
             lookup("style.control_size"),
             Some(Lower::Style(StylePropId::CONTROL_SIZE))
         ));
-        if host == AdmissionHost::AppKit {
-            assert!(matches!(lookup("style.cursor"), Some(Lower::Paint(_))));
-        } else {
-            assert_eq!(lookup("style.cursor"), Some(Lower::Metadata));
+        for key in ["style.cursor", "style.font_smoothing"] {
+            if host == AdmissionHost::AppKit {
+                assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
+            } else {
+                assert_eq!(lookup(key), Some(Lower::Metadata), "{key}");
+            }
         }
         if host != AdmissionHost::UIKit {
             assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
@@ -1269,4 +1271,19 @@ fn component_frame_arity_uses_the_first_definition_frame() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
+    use crate::presentation::swipes;
+    for (spec, found) in [
+        ("swipe(both, knee=64)", true),
+        ("tap(taps=2); swipe(left); exclusive(0, 1)", true),
+        ("tap(taps=2);swipe(left)", true),
+        ("pan", false),
+        ("detents(translate, 0, 300)", false),
+        ("", false),
+    ] {
+        assert_eq!(swipes(spec), found, "{spec}");
+    }
 }

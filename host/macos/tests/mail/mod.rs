@@ -3,6 +3,7 @@ mod bar;
 mod blank;
 pub(super) mod clipboard;
 mod dialog;
+mod disclosure;
 mod file_drop;
 mod interrupted;
 mod leaves;
@@ -13,7 +14,9 @@ mod placement;
 mod probe;
 mod retained;
 mod selection;
+mod smoothing;
 mod store;
+mod text_label;
 mod unbound;
 mod video;
 mod zoom;
@@ -422,6 +425,19 @@ fn header_search_on_main() {
     exercise_search(false);
 }
 
+#[test]
+#[ignore = "opens a route sheet in front of a window with a toolbar search"]
+fn search_menu_behind_a_sheet() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "SearchSheet",
+            include_str!("search_sheet.contract"),
+            include_str!("SearchSheet.swift"),
+        );
+    }
+}
+
 fn exercise_search(worker: bool) {
     exercise_list_fixture(
         worker,
@@ -742,6 +758,27 @@ fn exercise_pointer(worker: bool) {
 }
 
 #[test]
+#[ignore = "drags cards with a swipe in a worker window"]
+fn swipes_on_appkit() {
+    exercise_swipes(true);
+}
+
+#[test]
+#[ignore = "drags cards with a swipe with the worker disabled"]
+fn swipes_on_main() {
+    exercise_swipes(false);
+}
+
+fn exercise_swipes(worker: bool) {
+    exercise_list_fixture(
+        worker,
+        "Swipe",
+        include_str!("swipe.contract"),
+        include_str!("SwipeWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "checks the advances of an unstyled system family on an AppKit worker"]
 fn system_label_widths_on_appkit() {
     exercise_weights(true);
@@ -902,7 +939,7 @@ pub(super) fn exercise_list_fixture(
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
     });
-    if case == "Tab" {
+    if matches!(case, "Tab" | "PressAtoms") {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
     }
     if case == "Protocol" {

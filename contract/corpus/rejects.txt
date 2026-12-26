@@ -3201,6 +3201,16 @@ component Sheet:
   view:
     text "Sheet"
 ---
+== syntax-route-presentation
+routes nav:
+  info "/info" inspector Info
+component App:
+  view:
+    outlet
+component Info:
+  view:
+    text "Info"
+---
 == syntax-slashdash-placement
 component A:
   derive x = 1 + /- 2
@@ -4287,6 +4297,14 @@ component App:
   view:
     button part="surface" class=Dim appearance="none":
       text "a"
+---
+== lower-atom-field
+component App:
+  state open = ""
+  action pressed(e: AtomEvent):
+    open = e.href
+  view:
+    text "By [Sam](who:1)" markup="markdown" atompress=pressed
 ---
 == lower-animation-longhand
 keyframes breathe:
