@@ -378,7 +378,7 @@ color-profile = "color-profile" "--" NAME row ;
   Linux and Windows refuse `sound` declarations and these commands, as do iOS and macOS apps with `worlds` or a `collection`, iOS apps with a `canvas` drawer, and the shared and prebuilt iOS hosts. To hear declared sounds on iOS, [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app). Installed Android toolchains and the Windows builder refuse them too, so build the Android app from a source checkout or [install the audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds).
 - `timeline Beat` names an animation clock. The compiler reads `animation-timeline=Beat` as `-exact-clock(Beat)`. All five hosts refuse that clock. The web accepts [CSS scroll and view timelines](../../@main/web/ELEMENTS-AND-STYLES.md) such as `animation-timeline="--feed"`, `animation-timeline="scroll()"` and `animation-timeline="view()"`. On iOS, give the scroller a name with `scroll-timeline="--feed y"` and set `animation-timeline="--feed"` on the animated view.
 - `decoration` [colours a range](#decorations) in a plain `textarea` on iOS.
-- `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, on Android a Markdown `text`, and on the web a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) does. It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
+- `atom` shows part of a text as an inline label. On iOS and macOS a [`textarea` or a Markdown `text`](#atoms) draws it, and on Android a Markdown `text`. So does the web, in a [`textarea`](../../@main/web/DATA.md#edit-plain-text-with-mentions) or a [Markdown `text`](../../@main/web/DATA.md#open-something-from-a-label-in-a-message). It takes `prefix="@"`, or `link="user:"` or `link="relative"` with `markup="markdown"`, and an optional `role` of `"button"`, `"link"` or `"none"`. The web takes an atom's colours from `atomFaces` and refuses style rows on the declaration.
 - `color-profile` registers an ICC profile with `src="assets/…"` and optional `rendering-intent` (`"relative-colorimetric"`, `"absolute-colorimetric"`, `"perceptual"` or `"saturation"`).
 
 ### decorations
@@ -437,7 +437,7 @@ A link with a declared scheme is a pill even without a face, so `atomFaces=[]` i
 
 The declaration takes `color`, `background-color`, `border`, `border-radius` in px, `text-decoration-line`, `padding-inline`, `gap` and `-exact-icon-size`. All three hosts refuse `outline` and do not use `:hover` or `:checked`.
 
-A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill on iOS, macOS and Android, and its label on the web. A selection takes a pill whole.
+A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill on iOS, macOS and Android, and its label on the web. On those three hosts a selection takes a pill whole.
 
 In a `textarea` on iOS and macOS the value stays the Markdown source. An arrow key passes a pill in one step. Backspace selects a pill, and a second Backspace deletes it. The pill stays while you edit the paragraph around it.
 
@@ -456,7 +456,7 @@ component Recipients:
 
 #### Press a pill
 
-`atompress` on the element runs an action when a person presses one of its pills: a `text` on iOS, macOS and Android, or a `textarea` on iOS and macOS. It needs `atoms` on the same element. The press does not reach a `press` around the text.
+`atompress` runs an action when a person presses one of the element's pills: a `text` on the web, iOS, macOS and Android, or a `textarea` on the web, iOS and macOS. It needs `atoms` on the same element. The press does not reach a `press` around the text.
 
 ```contract
 atom who link="who:"
@@ -1492,7 +1492,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | `selectionchange` | A text field | | `InputEvent` | Web, iOS, macOS |
 | `selectionchange` | A `text` | | `Selection` | Web, macOS |
 | `selectionchange` | A [preview column with `data-markdown-source`](../../@main/web/DATA.md#quote-across-a-markdown-preview) | | `Selection` | Web |
-| `atompress` | Text or a field with `atoms` | | `AtomEvent` | [iOS, macOS and Android](#press-a-pill) |
+| `atompress` | [Text or a field with `atoms`](#press-a-pill) | | `AtomEvent` | [Web](../../@main/web/DATA.md#open-something-from-a-label-in-a-message), iOS, macOS, Android (`text`) |
 
 `select` on a text field always passes its record, so its action must take it.
 

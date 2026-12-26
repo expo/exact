@@ -104,6 +104,7 @@ component App:
         ("android", &nested, false),
         ("ios", &nested, true),
         ("web", &field, true),
+        ("web", source, true),
     ] {
         session.set_contract_overlay(path, source);
         let result = session.check_target(path, Some(target), &mut Default::default());
@@ -119,8 +120,8 @@ component App:
         "{message}"
     );
     for word in [
+        "Markdown `text` on the web, iOS, macOS and Android",
         "`textarea` on the web, iOS and macOS",
-        "Markdown `text` on iOS, macOS and Android",
         "role=\"none\"",
         "Other native targets refuse",
         "trailing whitespace",

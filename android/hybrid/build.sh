@@ -1305,6 +1305,26 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
         shutil.copyfile(full, dest)
 PYEOF
 fi
+# The files that `assets` in app.json lists, of any type. Contract has checked that they exist.
+python3 - "$app_dir" "$stage/assets" <<'PYEOF'
+import json, sys
+from pathlib import Path
+from shutil import copyfile
+app, stage = map(Path, sys.argv[1:])
+manifest = app / "app.json"
+def stage_file(file):
+    if file.is_dir():
+        for child in file.iterdir():
+            if not child.name.startswith("."):
+                stage_file(child)
+        return
+    # The host names the app's `assets` folder `app_assets`.
+    to = stage / f"app_{file.relative_to(app).as_posix()}"
+    to.parent.mkdir(parents=True, exist_ok=True)
+    copyfile(file, to)
+for name in json.loads(manifest.read_text()).get("assets", []) if manifest.exists() else []:
+    stage_file(app / name)
+PYEOF
 delivery_assets
 if [ -d "$nv_stage/src/META-INF/services" ]; then
     cp -R "$nv_stage/src/META-INF" "$stage/"
