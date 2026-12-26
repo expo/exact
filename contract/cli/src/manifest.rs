@@ -794,6 +794,7 @@ impl Manifest {
             ("/widgets", manifest.widgets().map(|_| ())),
             ("/live_activities", manifest.live_activities().map(|_| ())),
             ("/watch", manifest.watch().map(|_| ())),
+            ("/host/ios/mailClient", manifest.check_mail_client()),
         ] {
             if let Err(message) = result {
                 if !issues
@@ -814,6 +815,30 @@ impl Manifest {
             diagnostics,
             input.ok().flatten().unwrap_or_default(),
         )
+    }
+
+    /// The system opens the default mail app with `mailto` URLs, so it has to register the scheme.
+    fn check_mail_client(&self) -> Result<(), String> {
+        let ios = &self.json["host"]["ios"];
+        if ios["mailClient"] != true {
+            return Ok(());
+        }
+        let list = |value: &serde_json::Value| value.as_array().cloned().unwrap_or_default();
+        let handlers = list(&self.json["protocol_handlers"]);
+        let schemes = handlers.iter().map(|handler| &handler["protocol"]);
+        let registered = list(&ios["urlSchemes"]);
+        let mailto = schemes
+            .chain(&registered)
+            .filter_map(serde_json::Value::as_str)
+            .any(|scheme| scheme.eq_ignore_ascii_case("mailto"));
+        if !mailto {
+            return Err(
+                "host.ios.mailClient needs the mailto scheme. Add { \"protocol\": \"mailto\", \
+                 \"url\": \"/compose?to=%s\" } to protocol_handlers, with a route of your app."
+                    .into(),
+            );
+        }
+        Ok(())
     }
 
     /// Whether a generated manifest was resolved from another authored manifest.

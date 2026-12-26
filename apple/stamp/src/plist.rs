@@ -4,12 +4,14 @@
 use crate::host_manifest::{RequiredPrivacyApi, SdkMetadata};
 use crate::{SdkTarget, StampError};
 use exact_module_schema::local::ios_entitlements;
+use exact_module_schema::local::LOCALIZATIONS;
 pub use exact_module_schema::{local::info_keys, Target};
 use exact_plan::Plan;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::path::Path;
 
 const PLIST_HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -413,6 +415,8 @@ pub struct PlistOptions {
     pub info_keys: BTreeMap<String, Value>,
     pub background_modes: Vec<String>,
     pub background_task_identifiers: Vec<String>,
+    /// The app's languages, the one it falls back to first.
+    pub languages: Vec<String>,
     pub sdk: Option<SdkMetadata>,
     pub usage_descriptions: BTreeMap<String, String>,
 }
@@ -483,6 +487,17 @@ impl PlistOptions {
             .with_url_schemes(manifest)
             .with_open_url_schemes(manifest)
             .with_background_tasks(manifest)
+    }
+
+    /// Declare the languages of the app in `app_dir`.
+    pub fn with_languages(
+        mut self,
+        app_dir: &Path,
+        manifest: &contract::Manifest,
+    ) -> Result<Self, StampError> {
+        self.languages =
+            languages(app_dir, manifest, &mut self.info_keys).map_err(invalid_manifest)?;
+        Ok(self)
     }
 
     /// Read the app's status bar, appearance, orientation and spoken names.
@@ -642,6 +657,31 @@ pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) 
         xml,
         "<key>NSAppTransportSecurity</key><dict><key>{key}</key><true/></dict>"
     );
+}
+
+/// The languages an Apple build declares: `CFBundleLocalizations`, which this takes out of the
+/// app's literal keys, or else the ones that the app's own files name.
+pub fn languages(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    keys: &mut BTreeMap<String, Value>,
+) -> Result<Vec<String>, String> {
+    match keys.remove(LOCALIZATIONS) {
+        Some(tags) => Ok(strings(&tags).map(str::to_owned).collect()),
+        None => contract::languages(app_dir, manifest),
+    }
+}
+
+/// The keys that declare `languages`. The system keeps its own texts in a bundle's language,
+/// and offers a choice of language in Settings, only for the ones the bundle names.
+pub fn language_keys(languages: &[String]) -> BTreeMap<String, Value> {
+    let Some(base) = languages.first() else {
+        return BTreeMap::new();
+    };
+    BTreeMap::from([
+        ("CFBundleDevelopmentRegion".into(), base.as_str().into()),
+        (LOCALIZATIONS.into(), languages.into()),
+    ])
 }
 
 /// Append the literal keys of app.json to a property list dictionary.
@@ -836,6 +876,7 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     if opts.game_mode {
         w.bool_entry("LSSupportsGameMode", true);
     }
+    write_info_keys(&mut w.0, &language_keys(&opts.languages));
     write_info_keys(&mut w.0, &opts.info_keys);
     format!("{PLIST_HEADER}<dict>\n{}</dict></plist>\n", w.0)
 }
@@ -866,6 +907,13 @@ pub struct Entitlements {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub application_groups: Vec<String>,
+    /// Lets a person choose the app as their mail app. Only the app itself may carry it.
+    #[serde(
+        rename = "com.apple.developer.mail-client",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub mail_client: bool,
     /// What the app's device grants sign.
     #[serde(flatten)]
     pub devices: BTreeMap<String, Value>,
@@ -934,6 +982,7 @@ impl Entitlements {
             team: "$(TeamIdentifier)".into(),
             get_task_allow: device && development,
             apple_sign_in: Vec::new(),
+            mail_client: ios["mailClient"] == true,
             devices: BTreeMap::new(),
             aps_environment: None,
             associated_domains: strings(&ios["associatedDomains"])
@@ -976,6 +1025,7 @@ impl Entitlements {
             application_groups,
             associated_domains: Vec::new(),
             apple_sign_in: Vec::new(),
+            mail_client: false,
             devices: BTreeMap::new(),
             aps_environment: None,
         }
@@ -1048,6 +1098,9 @@ impl Entitlements {
             "com.apple.security.application-groups",
             &self.application_groups,
         );
+        if self.mail_client {
+            w.bool_entry("com.apple.developer.mail-client", true);
+        }
         write_info_keys(&mut w.0, &self.devices);
         format!("{PLIST_HEADER}\n<dict>\n{}</dict>\n</plist>\n", w.0)
     }

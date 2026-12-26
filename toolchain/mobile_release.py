@@ -27,6 +27,7 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
 APP_GROUPS = "com.apple.security.application-groups"
 APPLE_SIGN_IN = "com.apple.developer.applesignin"
+MAIL_CLIENT = "com.apple.developer.mail-client"
 HEALTH = "com.apple.developer.healthkit"
 ICLOUD_CONTAINERS = "com.apple.developer.icloud-container-identifiers"
 ICLOUD_ENVIRONMENT = "com.apple.developer.icloud-container-environment"
@@ -625,6 +626,11 @@ def profile_grants(profile, meta):
         check(isinstance(allowed, list) and all(group in allowed for group in app_groups),
               "Enable App Groups for the App ID, assign it every group in host.ios.appGroups "
               "and regenerate the distribution profile.")
+    if meta.get("mail_client"):
+        check(permissions.get(MAIL_CLIENT) is True,
+              f"The profile lacks {MAIL_CLIENT}, which Apple grants on request. Ask Apple for the "
+              "default mail app entitlement for the App ID, add it to the distribution profile and "
+              "regenerate the profile, or remove host.ios.mailClient.")
     requested = signed_groups(meta, team)
     if requested:
         groups = permissions.get(KEYCHAIN)
@@ -642,6 +648,8 @@ def profile_grants(profile, meta):
         grants[DOMAINS] = domains
     if app_groups:
         grants[APP_GROUPS] = app_groups
+    if meta.get("mail_client"):
+        grants[MAIL_CLIENT] = True
     if meta.get("push"):
         check(permissions.get("aps-environment") == "production",
               "push requires a production aps-environment in the distribution profile")
@@ -749,6 +757,8 @@ def distribution(app, meta):
     # An imported app can also belong to groups that app.json does not name.
     check(set(meta.get("app_groups", [])) <= set(ent.get(APP_GROUPS, [])),
           f"Rebuild the archive with every group in host.ios.appGroups in {APP_GROUPS}.")
+    check(not meta.get("mail_client") or ent.get(MAIL_CLIENT) is True,
+          f"Rebuild the archive with {MAIL_CLIENT} as requested in host.ios.mailClient.")
     if allowed is not None or meta.get(KEYCHAIN):
         check(ent.get(KEYCHAIN, []) == signed_groups(meta, team),
               f"Rebuild with the approved {KEYCHAIN} entitlement.")
@@ -1024,6 +1034,10 @@ def approve(app, root, approval, platform, version, build):
               "Set host.ios.appGroups to distinct names like group.org.example.shared.")
         if app_groups:
             meta["app_groups"] = app_groups
+        mail_client = ios.get("mailClient", False)
+        check(isinstance(mail_client, bool), "Set host.ios.mailClient to true or false.")
+        if mail_client:
+            meta["mail_client"] = True
         domains = ios.get("associatedDomains", False)
         if not isinstance(domains, bool):
             check(isinstance(domains, list) and all(isinstance(v, str) and v for v in domains),
