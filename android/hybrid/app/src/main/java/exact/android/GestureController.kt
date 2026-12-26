@@ -769,7 +769,13 @@ class GestureController(
 
                 activeHitChain = LongArray(hitGestureChain.size) {
                     val id = hitGestureChain[it]
-                    registrations[id]?.let { binding -> binding.contactSequence++ }
+                    registrations[id]?.let { binding ->
+                        binding.contactSequence++
+                        // A knee in percent follows the width that the element has now.
+                        if ('%' in binding.spec) {
+                            Native.gestureMeasure(h, id.toLong(), (scene.nodes[id]?.width ?: 0f).toDouble())
+                        }
+                    }
                     id.toLong()
                 }
                 activeTargetNodeId = hitGestureChain[0]
