@@ -2166,6 +2166,7 @@ grow = [
   [7, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
   [247, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
   [50, "The iPad tab bar can turn into a sidebar, and each tab keeps its screens while the tabs beside it change."],
+  [55, "Cut an iOS box shadow off at the border of its box, so that a ring or a glass card keeps what is behind it visible (LLP 1258.003 D2)."],
   [7, "Move three more groups out of files near the line limit."],
   [2, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
   [5, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
@@ -2177,6 +2178,7 @@ grow = [
   [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
   [4, "Every native host draws a seed for `exactTime()` at launch, as the web does."],
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
+  [59, "A bar button or a page button on iOS runs its action on a tap and opens a menu on a hold."],
 ]
 
 [[piece]]
@@ -3379,6 +3381,9 @@ grow = [
   [2, "A Mac draws the tabs that an app wrote, because AppKit has no bar in their place."],
   [7, "An action that is refused because 64 of its calls still wait says so, and the steps of a macOS script leave the main queue room to answer them."],
   [89, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
+  [33, "A button with an action names the menu that a hold opens, and Android refuses such a button with the edit that works there."],
+  [12, "A keyboard on a Linux panel, the system's own included, stops at a field's maxlength, and an input type to which HTML gives no maxlength reports none."],
+  [36, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
 ]
 
 [[piece]]
@@ -4897,6 +4902,7 @@ grow = [
   [2, "Name the persisted state whose saved value was not read, and why, in the page's console or the device's log (LLP 1172.009 E9)."],
   [6, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [44, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [4, "Tell an Android app that its native call failed. Since 5d41657e66e, an Android app heard nothing when a call to a native module failed: `failure(...)` stayed empty and the screen showed no error, for example after a refused permission or without a network."],
   [2, "Every native host draws a seed for `exactTime()` at launch, as the web does."],
 ]
 
@@ -5839,6 +5845,8 @@ grow = [
   [9, "Move three groups out of files near the line limit. Three files stand within 21 lines of the 1,500 that a source file may have, so the next change to any of them would fail the gate."],
   [32, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
   [4, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [18, "A keyboard on a Linux panel, the system's own included, stops at a field's maxlength, and an input type to which HTML gives no maxlength reports none."],
+  [37, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
 ]
 
 [[piece]]
@@ -5947,6 +5955,7 @@ grow = [
   [80, "Let shared components take the actions of a Linux game and a live GTK page. The compiler shares a component that takes an action, such as a control with `press=choose(name)` that a page calls three times."],
   [1, "Linux opens a page with navigationSource without a zoom instead of refusing the app."],
   [5, "An app shows a hint beside a button or link on Windows, on hover and on keyboard focus, and aria-describedby reaches a screen reader there."],
+  [6, "A Linux menu opens beside the box that position-anchor names, in the painted window and in the GTK window, and moves to its button when the box is gone."],
 ]
 
 [[piece]]
@@ -6525,6 +6534,7 @@ grow = [
   [2, "A blurred inset shadow draws the same way on screen and in a picture, and its spread keeps the authored opacity."],
   [35, "A large paste into a macOS textarea is reported once, and AppKit's own edits have the names of a browser."],
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
+  [45, "A right click or a Control-click on a toolbar button opens the button's menu."],
 ]
 
 [[piece]]
