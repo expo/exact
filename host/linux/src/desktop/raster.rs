@@ -247,8 +247,8 @@ impl Cache {
     }
 
     #[cfg(feature = "commands")]
-    pub fn revoke(&mut self) {
-        self.imports.revoke();
+    pub fn revoke(&mut self, host: &impl backend::Backend) {
+        self.imports.revoke(host);
         // Keep serials and the in-flight count until old callbacks retire.
         self.current.clear();
         self.notified.clear();

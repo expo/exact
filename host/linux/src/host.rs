@@ -103,6 +103,10 @@ pub trait Calls {
     #[cfg(feature = "app-http")]
     fn picked(&self, _name: &str, _copy: &Arc<std::fs::File>, _bytes: std::ops::Range<u64>) {}
 
+    /// The window has given up every file that a person picked.
+    #[cfg(feature = "app-http")]
+    fn revoke_files(&self) {}
+
     #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
     fn view_command(&self, _name: &str, _args: &[Value]) -> Option<crate::providers::ViewCommand> {
         None

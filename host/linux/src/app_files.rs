@@ -17,7 +17,7 @@ use std::{
 /// The window tells this what its app can name. The worker opens it.
 #[derive(Default)]
 pub struct AppFiles {
-    folder: Mutex<Option<PathBuf>>,
+    folder: Mutex<Option<Result<PathBuf, String>>>,
     picked: Mutex<HashMap<String, (Weak<File>, Range<u64>)>>,
 }
 
@@ -29,13 +29,17 @@ impl Requests for Arc<AppFiles> {
         app.with_http_transport(Arc::new(Sender { owner, files }))
     }
 
-    fn keep(&self, folder: PathBuf) {
+    fn keep(&self, folder: Result<PathBuf, String>) {
         *self.folder.lock().unwrap() = Some(folder);
     }
 
     fn pick(&self, name: &str, copy: &Arc<File>, bytes: Range<u64>) {
         let mut picked = self.picked.lock().unwrap();
         picked.insert(name.into(), (Arc::downgrade(copy), bytes));
+    }
+
+    fn revoke(&self) {
+        self.picked.lock().unwrap().clear();
     }
 }
 
@@ -47,12 +51,14 @@ impl AppFiles {
             return Ok((copy, bytes.clone()));
         }
         if !name.starts_with("app:/data/") {
-            return Err(
-                "on Linux and Windows, send a file below app:/data/ or one a person picked".into(),
-            );
+            let picked = match cfg!(windows) {
+                true => "",
+                false => " or one that a person picked in this window",
+            };
+            return Err(format!("send a file below app:/data/{picked}"));
         }
         let folder = self.folder.lock().unwrap().clone();
-        let folder = folder.ok_or("the app has no folder")?;
+        let folder = folder.ok_or("the app has no folder")??;
         whole(exact_fs::open_data_file(&folder, name).map_err(|e| e.to_string())?)
     }
 }

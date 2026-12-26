@@ -49,11 +49,14 @@ pub trait Requests: Clone + Send + Sync + 'static {
         Ok(app)
     }
 
-    /// `app:/data/` names what is below `folder`.
-    fn keep(&self, _folder: PathBuf) {}
+    /// `app:/data/` names what is below `folder`. An error says why the app has no folder.
+    fn keep(&self, _folder: Result<PathBuf, String>) {}
 
     /// `name` is these bytes of a copy that the window made of a picked file.
     fn pick(&self, _name: &str, _copy: &Arc<File>, _bytes: Range<u64>) {}
+
+    /// End the names of all picked files.
+    fn revoke(&self) {}
 }
 
 impl Requests for () {}
@@ -202,6 +205,11 @@ impl<const DURABLE: bool, S: Requests> Calls for Worker<DURABLE, S> {
     #[cfg(feature = "app-http")]
     fn picked(&self, name: &str, copy: &Arc<File>, bytes: Range<u64>) {
         self.files.pick(name, copy, bytes);
+    }
+
+    #[cfg(feature = "app-http")]
+    fn revoke_files(&self) {
+        self.files.revoke();
     }
 
     fn call(&mut self, source: &str, arguments: &[Value], answer: Answer) {

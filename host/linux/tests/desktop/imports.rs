@@ -143,7 +143,7 @@ fn seeded_file_import_requires_the_original_live_session_even_after_copying() {
         };
         match attempt {
             "reset" => {
-                store.revoke();
+                store.revoke(&host);
                 assert!(cancel.is_cancelled());
                 assert!(store.reading.upgrade().is_some());
             }
@@ -166,7 +166,7 @@ fn seeded_file_import_requires_the_original_live_session_even_after_copying() {
         assert!(api::raster(&preview.read().unwrap()).is_ok());
     }
     let decoding = store.previews.values().next().unwrap().clone();
-    store.revoke();
+    store.revoke(&host);
     assert!(store.previews.is_empty());
     let budget = store.private.as_ref().unwrap();
     assert_eq!(budget.storage.lock().unwrap().files, 1);
@@ -175,9 +175,12 @@ fn seeded_file_import_requires_the_original_live_session_even_after_copying() {
 }
 
 /// The action that receives a picked file sends a part of it through app.ts (LLP 1185.002 D4).
+/// Only that window can send it, until it gives up the file. Each can send what is in the app's
+/// folder.
 #[cfg(feature = "script-http")]
 #[test]
 fn seeded_the_change_action_sends_a_part_of_the_picked_file() {
+    use crate::app_files::AppFiles;
     use std::io::{BufRead, BufReader};
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", server.local_addr().unwrap());
@@ -201,15 +204,27 @@ export {{ put }};"#
   action picked(items: Picked[]):
     send answer = put(match items.at(1) { case some(f) => f.path, case none => "" })
   view:
-    input type="file" change=picked testId="attach" aria-label="Attachment"
+    column:
+      input type="file" change=picked testId="attach" aria-label="Attachment"
+      text testId="answer" match answer { case some(t) => t, case none => "none" }
 "#,
     )
     .unwrap();
-    let calls = crate::worker::Worker::sending(&plan, module).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("own"), b"own").unwrap();
+    let open = script::opener::<Arc<AppFiles>>(Ok(dir.path().into()), module);
+    let [calls, other] = [(); 2].map(|()| open(&plan).unwrap());
+    for window in [&calls, &other] {
+        assert_eq!(window.files.open("app:/data/own").unwrap().1, 0..3);
+    }
+    let files = calls.files.clone();
     let mut host = crate::Host::<_, ()>::boot(plan, "/", calls, (), (300, 300)).unwrap();
+    let (tx, woken) = mpsc::channel();
+    host.wake_with(Box::new(move || {
+        let _ = tx.send(());
+    }));
     host.frame().unwrap();
     let node = host.find("attach").unwrap();
-    let dir = tempfile::tempdir().unwrap();
     // A second file shares the window's copy with it.
     let paths = ["other", "file"].map(|name| dir.path().join(name));
     std::fs::write(&paths[0], b"another").unwrap();
@@ -246,6 +261,24 @@ export {{ put }};"#
     let mut body = [0; 5];
     socket.read_exact(&mut body).unwrap();
     assert_eq!(&body, b"34567", "{head}");
+    let reply = b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n";
+    socket.get_mut().write_all(reply).unwrap();
+    while host.text("answer").as_deref() != Some("201") {
+        woken.recv_timeout(limit).unwrap();
+        host.settle().unwrap();
+        host.frame().unwrap();
+    }
+
+    // A picture that is still being decoded holds the copy.
+    let decoding = store.previews.clone();
+    for name in decoding.keys() {
+        assert!(files.open(name).is_ok());
+        assert!(other.files.open(name).is_err());
+    }
+    store.revoke(&host);
+    for name in decoding.keys() {
+        assert!(files.open(name).is_err());
+    }
 }
 
 #[cfg(feature = "origin")]

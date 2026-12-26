@@ -103,6 +103,8 @@ pub(super) trait Backend {
     fn settle(&mut self) -> Result<(), String>;
     #[cfg(feature = "commands")]
     fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String>;
+    #[cfg(feature = "commands")]
+    fn revoke_files(&self) {}
     #[cfg(feature = "script-http")]
     fn picked(&self, _: &str, _: &std::sync::Arc<std::fs::File>, _: std::ops::Range<u64>) {}
     #[cfg(feature = "origin")]
@@ -249,6 +251,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         bytes: std::ops::Range<u64>,
     ) {
         self.calls.picked(name, copy, bytes);
+    }
+    #[cfg(feature = "script-http")]
+    fn revoke_files(&self) {
+        self.calls.revoke_files();
     }
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {

@@ -461,7 +461,7 @@ export function sendPart(url: string, path: string, start: number, end: number):
 
 - Pass a path to send the whole file, or `{ path, start, end }` to send part of it. `end` is exclusive. Leave out `start` to begin at 0 and `end` to stop at the end of the file.
 - A path starts with `app:/data/`, `app:/cache/` or `app:/tmp/`. `grants` needs an `fs.read` line that covers it, beside the `net.fetch` line for the URL.
-- To send a file that a person picked with [`input type="file"`](controls.md) on iOS, macOS or Linux, pass the `path` of its `Picked` record and grant `fs.read app:/tmp`. On Linux the path works until the window closes.
+- To send a file that a person picked with [`input type="file"`](controls.md) on iOS, macOS or Linux, pass the `path` of its `Picked` record and grant `fs.read app:/tmp`. On Linux the path works only in the window where the person picked the file, until that window closes or the person signs out.
 - On Windows, only `app:/data/` holds files. A [native module](platforms/windows.md) saves its files in `app:/data/modules/<name>/`. On Linux, send a picked file or one in `app:/data/`, which is the app's folder below `$XDG_DATA_HOME/exact`. An app that sends requests there cannot have a native module.
 - A missing file, an ungranted path, a number that is not a whole number of bytes, or a range past the end of the file throws and sends nothing.
 - The file is opened once. Replacing it during the upload changes nothing. If the open file is cut short, the request fails.

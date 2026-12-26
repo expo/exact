@@ -73,7 +73,7 @@ impl Window {
         let owner = Arc::new(Owner::default());
         owner.issue(0, ());
         let files = Arc::new(AppFiles::default());
-        files.keep(folder.path().into());
+        files.keep(Ok(folder.path().into()));
         Self {
             clip: folder.path().join("clip"),
             _folder: folder,
@@ -130,7 +130,7 @@ impl Window {
     }
 
     #[track_caller]
-    fn refuses(&self, part: AppFilePart, why: &str) {
+    fn refuses(&self, part: AppFilePart, why: &str) -> String {
         let Err(CarrierError::Transport(refused)) = self.put(part, |_| ()).0 else {
             panic!("{why}");
         };
@@ -138,6 +138,7 @@ impl Window {
         self.listener.set_nonblocking(true).unwrap();
         assert!(self.listener.accept().is_err(), "a refused part connected");
         self.listener.set_nonblocking(false).unwrap();
+        refused
     }
 }
 
@@ -229,7 +230,10 @@ fn seeded_a_part_ends_with_its_file_and_none_goes_past_it() {
     window.refuses(clip(11, None), "10 bytes");
     window.refuses(part("app:/data/none", 0, None), "app:/data/none: ");
     window.refuses(part("app:/data", 0, None), "below app:/data/");
-    window.refuses(part("app:/tmp/clip", 0, None), "below app:/data/");
+    let offered = window.refuses(part("app:/tmp/clip", 0, None), "below app:/data/");
+    assert_eq!(offered.contains("picked"), !cfg!(windows), "{offered}");
+    window.files.keep(Err("HOME is not set".into()));
+    window.refuses(clip(0, None), "HOME is not set");
 }
 
 /// The window keeps all the files that a person picked in one copy.
@@ -278,12 +282,13 @@ fn seeded_a_large_file_stays_out_of_memory() {
     let window = Window::new();
     let file = File::create(&window.clip).unwrap();
     file.set_len(SIZE as u64).unwrap();
+    // The server's own buffer, written so that the system has given it memory.
+    let mut chunk = vec![1; MIB];
     let before = footprint();
     let (sent, (held, peak)) = window.put(clip(0, None), |progress| {
         let mut begun = window.receive();
         let held = settled(progress);
         let mut peak = footprint();
-        let mut chunk = vec![0; MIB];
         for _ in 0..SIZE / MIB {
             begun.socket.read_exact(&mut chunk).unwrap();
             peak = peak.max(footprint());
@@ -361,7 +366,10 @@ fn seeded_a_function_sends_a_part_of_a_file_in_the_apps_folder() {
     let folder = tempfile::tempdir().unwrap();
     std::fs::create_dir(folder.path().join("clips")).unwrap();
     std::fs::write(folder.path().join("clips/one"), b"abcdefg").unwrap();
-    let mut test = open_with(&page, FILES, |page| page.sends_from(folder.path().into()));
+    let mut test = open_with(&page, FILES, |page| {
+        let files = &page.script.as_ref().unwrap().files;
+        files.keep(Ok(folder.path().into()));
+    });
     test.press("part");
     let asked = test.next();
     assert_eq!(
@@ -374,4 +382,12 @@ fn seeded_a_function_sends_a_part_of_a_file_in_the_apps_folder() {
     test.page
         .says("other failed: exactBodyFrom: app:/data/none: ");
     assert!(test.asked.try_recv().is_err());
+
+    // The program looks for the app's folder itself, and only Windows has one.
+    #[cfg(not(windows))]
+    {
+        let mut test = open_with(&page, FILES, |_| ());
+        test.press("other");
+        test.page.says("app:/data/none: LOCALAPPDATA is not set");
+    }
 }

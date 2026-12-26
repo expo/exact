@@ -14,6 +14,8 @@ use crate::worker::QUEUE_CAPACITY;
 use crate::Answer;
 #[cfg(feature = "script")]
 use exact_plan::Plan;
+#[cfg(feature = "script")]
+use std::path::PathBuf;
 #[cfg(all(feature = "account", feature = "script"))]
 use std::sync::mpsc::SyncSender;
 #[cfg(feature = "origin")]
@@ -47,13 +49,22 @@ pub fn run<const MOTION: bool, S: Requests + Default>() -> Result<(), String> {
     let Some(api::Payload::Script(module)) = app.payload.take() else {
         return Err("Missing app.ts module".into());
     };
-    let files = S::default();
-    if S::HTTP {
-        files.keep(data_dir(&app)?);
+    let open = opener::<S>(data_dir(&app), module);
+    windows::run::<MOTION, _>(app, plan, entry, dev, open)
+}
+
+/// Starts the worker of each window. The windows share the app's folder, and each has its own
+/// picked files.
+#[cfg(feature = "script")]
+pub(super) fn opener<S: Requests + Default>(
+    folder: Result<PathBuf, String>,
+    module: Vec<u8>,
+) -> impl Fn(&Plan) -> Result<Worker<false, S>, String> {
+    move |plan| {
+        let files = S::default();
+        files.keep(folder.clone());
+        Worker::open(plan.clone(), module.clone(), None, files)
     }
-    windows::run::<MOTION, _>(app, plan, entry, dev, move |plan| {
-        Worker::<false, S>::open(plan.clone(), module.clone(), None, files.clone())
-    })
 }
 
 #[cfg(feature = "origin")]

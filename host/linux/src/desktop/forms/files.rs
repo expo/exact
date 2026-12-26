@@ -245,7 +245,8 @@ pub(in crate::desktop) struct Store {
 }
 
 impl Store {
-    pub(in crate::desktop) fn revoke(&mut self) {
+    pub(in crate::desktop) fn revoke(&mut self, host: &impl backend::Backend) {
+        host.revoke_files();
         // A blocked read or decode still owns its reservation across account changes.
         self.previews.clear();
         self.used = Usage::default();
