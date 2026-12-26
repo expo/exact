@@ -115,6 +115,6 @@ pub(super) fn yield_clicks(control: &Widget, kind: Kind) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "commands"))]
 #[path = "disclosure_tests.rs"]
 mod tests;
