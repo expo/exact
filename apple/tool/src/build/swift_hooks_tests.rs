@@ -500,6 +500,15 @@ fn modal_sheet_layout_hook_is_emitted_only_for_sheet_products() {
     assert!(sheet_out
         .contains("func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView)"));
     assert!(sheet_out.contains("func scheduleModalBoundsSyncHook(_ view: SessionView)"));
+
+    // A page can ask for the sheet where its route does not declare one.
+    for (request, sheets) in [("modal", true), ("fullscreen", false)] {
+        let plan = contract::compile(&format!("routes nav\n  home \"/\"\n    edit \"/edit\"\ncomponent App\n  view\n    main navigationKey=`${{top(nav).id}}` navigationBack=\"back\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` navigationPresentation=(e.name == \"edit\" ? \"{request}\" : \"\")\n          text e.name\n"))
+            .unwrap();
+        let mut hooks = SwiftHooks::default();
+        hooks.configure_window_hosts(&plan, true, false, false, false, false);
+        assert_eq!(hooks.modal_sheets, sheets, "{request}");
+    }
 }
 
 #[test]

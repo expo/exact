@@ -18,6 +18,7 @@ pub(crate) struct Features {
     field_length: bool,
     field_scheme: bool,
     caret: bool,
+    disclosures: bool,
     keyboard: bool,
     keyboard_dismissal: bool,
     key_routes: bool,
@@ -122,6 +123,7 @@ impl Features {
             key_routes,
             field_scheme: scheme && keyboard,
             caret,
+            disclosures: exact_core_plan::disclosures(plan),
             tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record() || context,
             images,
             image_sizes,
@@ -251,6 +253,7 @@ impl Features {
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),
             (self.caret, "fields", "Caret"),
+            (self.disclosures, "fields", "Disclosure"),
         ] {
             if selected {
                 let stub = format!("{name}Stub.kt");

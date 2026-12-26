@@ -374,7 +374,7 @@ impl App {
             webkit: OnceCell::new(),
             private: OnceCell::new(),
             kept: OnceCell::new(),
-            browse: Box::new(|address| entry::launch(address, None)),
+            browse: Box::new(entry::launch),
         }
     }
 

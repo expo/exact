@@ -21,13 +21,14 @@ final class SessionView: UIView {
   var snapshot: Snapshot?
   var sent: [String] = []
   var answers: [(Bool) -> Void] = []
+  var activations: [Bool] = []
   func postNativeInput(_ target: ExactSceneTarget, _ kind: SceneNativeEvent, value: String) -> Bool
   {
     sent.append("\(kind == .controlinput ? "input" : "change") \(value)")
     return true
   }
   func runPosted(shown: Bool, activation: Bool, completion: @escaping (Bool) -> Void) {
-    precondition(activation)
+    activations.append(activation)
     answers.append(completion)
   }
 }
@@ -50,10 +51,13 @@ struct Probe {
       host.sent = []
     }
     /// A standalone probe has no UIApplication to route sendActions.
-    func press(_ value: Double) {
-      stepper.value = value
-      let action = stepper.actions(forTarget: stepper, forControlEvent: .valueChanged)![0]
+    func fire(_ event: UIControl.Event) {
+      let action = stepper.actions(forTarget: stepper, forControlEvent: event)![0]
       _ = stepper.perform(Selector(action))
+    }
+    func step(_ value: Double) {
+      stepper.value = value
+      fire(.valueChanged)
     }
     func answer(_ count: Int) {
       for _ in 0..<count { host.answers.removeFirst()(true) }
@@ -69,23 +73,39 @@ struct Probe {
     precondition(stepper.accessibilityValue == "10")
 
     // Hold the button: the second step leaves before the scene shows the first.
-    press(15)
-    press(20)
+    fire(.touchDown)
+    step(15)
+    step(20)
     scene.form.value = 15
     scene.valueText = "15 cards"
     host.syncStepperFace(7)
-    answer(2)
-    expect(20, ["input 15.0", "change 15.0", "input 20.0", "change 20.0"], "held")
+    answer(1)
+    expect(20, ["input 15.0", "input 20.0"], "held")
     precondition(stepper.accessibilityValue == "20")
     scene.form.value = 20
     scene.valueText = "20 cards"
     host.syncStepperFace(7)
-    answer(2)
-    expect(20, [], "answered")
+    answer(1)
+    precondition(host.activations == [false, false])
+    fire(.touchUpInside)
+    precondition(stepper.accessibilityValue == "20")
+    answer(1)
+    expect(20, ["change 20.0"], "released")
+    precondition(host.activations == [false, false, true])
     precondition(stepper.accessibilityValue == "20 cards")
 
+    // Back where it started, there is nothing to save.
+    fire(.touchDown)
+    step(25)
+    step(20)
+    fire(.touchUpOutside)
+    answer(2)
+    expect(20, ["input 25.0", "input 20.0"], "returned")
+
     // The app keeps 20.
-    press(25)
+    fire(.touchDown)
+    step(25)
+    fire(.touchCancel)
     answer(2)
     expect(20, ["input 25.0", "change 25.0"], "refused")
 

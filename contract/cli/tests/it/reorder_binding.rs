@@ -283,7 +283,7 @@ fn preview_and_native_admission_locate_each_grid() {
       list id="b" display="grid" grid-template-columns="100px 100px" reorderdrop=move:
         for x in ["a", "b"] key=x:
           column width=100 height=100 reorderFor="b"
-      dialog:
+      dialog aria-label="Edit":
         ::backdrop:
           background-color="red"
         text "Edit"

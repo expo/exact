@@ -5,13 +5,6 @@ final class ScopedPaintLayer: CALayer {
   var paintedTraits: UITraitCollection?
 }
 
-func resetPooledLayerScope(_ layer: CALayer) {
-  if let scoped = layer as? ScopedPaintLayer {
-    scoped.traitOwner = nil
-    scoped.paintedTraits = nil
-  }
-}
-
 extension SceneBox {
   // A sheet can finish applying its appearance after its controller repaints.
   func refreshScopedPaint(after previous: UITraitCollection?) {

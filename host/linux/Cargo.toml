@@ -144,6 +144,8 @@ smooth-pictures = []
 web-links = ["exact-core-engine/web-links"]
 # `hideWindow()` and a bare `focus()` for an app that runs on without its window.
 kept-window = ["exact-core-engine/kept-window"]
+# `requestFullscreen()` and `exitFullscreen()` for a window that can fill its display.
+full-screen = ["exact-core-engine/full-screen"]
 # Say which hint the pointer or the focus asks for, for a host that draws it (LLP 1271.005).
 hints = ["pointing"]
 # Keep where each element was painted, for assistive technology.
