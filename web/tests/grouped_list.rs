@@ -209,6 +209,49 @@ fn grouped_list_browser_products() {
                 text `Item ${s}.${i}`
 "#;
         emit(format!("window-{development}"), window.into());
+        for kind in ["whole", "window"] {
+            // Only a virtualized list scrolls to a row by key.
+            let (window, jump) = if kind == "window" {
+                (
+                    " virtualized=true estimated-item-height=120",
+                    r#"scrollIntoView("list", day, block="start")"#,
+                )
+            } else {
+                ("", "selected = day")
+            };
+            let days = |head: &str| {
+                format!(
+                    r#"component App:
+  state selected = 0
+  state days = 60
+  action choose(day: number):
+    selected = day
+  action jump(day: number):
+    {jump}
+  action count(n: number):
+    days = n
+  view:
+    column width=400:
+      button "Jump" press=jump(45) testId="jump"
+      button "Fewer" press=count(20) testId="fewer"
+      button "More" press=count(70) testId="more"
+      list id="list" listStyle="inset-grouped"{window} height=500 testId="list":
+        for day in range(days) key=day:
+          section testId=`day-${{day}}`:
+{head}            row:
+              button `Day ${{day + 1}}` press=choose(day) testId=`choose-${{day}}`
+            footer:
+              if selected == day:
+                text "Includes new cards"
+"#
+                )
+            };
+            emit(format!("optional-{kind}-{development}"), days(""));
+            emit(
+                format!("optional-headed-{kind}-{development}"),
+                days("            header:\n              text `Week ${day}`\n"),
+            );
+        }
         for word in ["", " compact"] {
             let days = r#"
         section:

@@ -7,7 +7,7 @@ function windowRows(node,row){
     /*baked{*/if(!rail.style.position)/*}else{*//*}baked*/rail.style.cssText='position:relative;overflow-anchor:none;flex:none';
     rail.dataset.k='window-rail';
     rail._windowRail=true;
-    /*sections{*/if(row.sectionTop!=null)rail.style.setProperty('--exact-section-top',row.sectionTop+'px');/*}else{*//*}sections*/
+    /*sections{*/if(row.sectionTop!=null)rail.style.setProperty('--exact-section-top',row.sectionTop+'px');/*section-gaps{*/if(row.sectionGap!=null)rail.style.setProperty('--exact-section-gap',row.sectionGap+'px');/*}else{*//*}section-gaps*//*}else{*//*}sections*/
     const abort=new AbortController(),signal=abort.signal;
     const port=/*either-port{*/row.windowDocument?document.scrollingElement:node/*}else{*//*document-port{*/document.scrollingElement/*}else{*/node/*}document-port*//*}either-port*/;
     const scrollTarget=/*either-port{*/port===node?node:document/*}else{*//*document-port{*/document/*}else{*/node/*}document-port*//*}either-port*/;
@@ -132,7 +132,7 @@ function windowSlotStyle(top,slot){
   const row=/*widgets{*/windowPlaced(state.next,i,state.widget)/*}else{*/state.next[i]/*}widgets*/;
   return {tag:'div',key:'w:'+row.key,attrs:{/*widgets{*/
     ...(state.widget?{role:'none','data-window-pos':i+1}:{/*}else{*//*}widgets*//*sections{*/
-    ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*//*widgets{*/})/*}else{*//*}widgets*/,
+    ...(state.node.hasAttribute('data-exact-list-style')?{'data-section-pos':i+1/*section-gaps{*/,...(i+1===state.next.length&&{'data-section-end':''})/*}else{*//*}section-gaps*/}:{/*}else{*//*}sections*/role:'listitem','aria-posinset':i+1,'aria-setsize':state.next.length/*sections{*/})/*}else{*//*}sections*//*widgets{*/})/*}else{*//*}widgets*/,
     style:windowSlotStyle(state.offsetAt(i))},/*either-items{*/...(state.patchItems?{/*}else{*//*}either-items*//*patch-items{*/windowItem:row/*}else{*//*}patch-items*//*either-items{*/}:{/*}else{*//*}either-items*//*literal-items{*/children:[/*lazy{*/windowResolve(null,row)/*}else{*/row/*}lazy*/]/*}else{*//*}literal-items*//*either-items{*/})/*}else{*//*}either-items*/};
 }
 function windowBand(node,state/*fragments{*/,landing/*}else{*//*}fragments*//*measured{*/,placing/*}else{*//*}measured*/){

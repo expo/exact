@@ -4,7 +4,9 @@ use crate::events::{reach::EdgeMargin, Template};
 use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
 use exact_core_engine::{DevStyleSnapshot, SsrCollection};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
-use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value};
+use exact_plan::{
+    BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "list_window_lazy.rs"]
@@ -22,6 +24,8 @@ pub(crate) struct Window {
     pub widget: Option<Widget>,
     pub pitch: f64,
     pub section_spacing: Option<(f64, f64)>,
+    /// The top margin of each section, where a footer chooses the margin above it.
+    pub section_gap: Option<f64>,
     project_sections: bool,
     pub port: Option<f64>,
     pub document: bool,
@@ -76,6 +80,9 @@ impl Window {
         }
         if let Some((top, inset)) = self.section_spacing {
             fields.push_str(&format!(",sectionTop:{top},sectionInset:{inset}"));
+        }
+        if let Some(gap) = self.section_gap {
+            fields.push_str(&format!(",sectionGap:{gap}"));
         }
         if let Some(code) = self.keep {
             fields.push_str(&format!(
@@ -260,10 +267,14 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         first_style(plan, &row, id)
             .is_none_or(|b| crate::list_hint::literal_length(plan, b.expr, id).is_some())
     };
+    let sectioned = prop(node, PropId::ListStyle)
+        .is_some_and(|value| matches!(value.as_str(), Some("plain" | "grouped" | "inset-grouped")));
+    let chosen_bottom = sectioned && chooses_bottom(plan, &row);
     // A negative margin makes a slot shorter than its row, and a computed one can be negative.
     // Contract refuses both on this element, except in `margin-block`.
     let overlaps = |margin| {
         has_style(&row, margin)
+            && !(margin == MarginBottom && chosen_bottom)
             && !style(&row, margin).is_some_and(|value| match value.as_str() {
                 Some(text) => !text.contains('-'),
                 None => matches!(value, Value::Number(n) if n >= 0.),
@@ -392,24 +403,19 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let image = |node: &NodesRow, _| lazy::image(plan, node);
     // Section margins collapse in ordinary flow. An absolute slot already
     // includes the preceding section's full bottom margin in its measured height.
-    let section_spacing = if prop(node, PropId::ListStyle)
-        .is_some_and(|value| matches!(value.as_str(), Some("plain" | "grouped" | "inset-grouped")))
-    {
+    let (section_spacing, section_gap) = if sectioned {
         // Contract proves each margin is a fixed length across rows and modes.
-        let margin = |key| {
-            let binding = crate::mode::style(plan, &row, key)?;
-            let value = scalar_literal(plan, binding.expr)?;
-            let (style, _) = crate::mode::read(plan, &binding, &value, 0).ok()?;
-            let RowValue::Dimension(length) = style.get(key) else {
-                return None;
-            };
-            Some(f64::from(length.at_basis(&Default::default(), 0.)))
-        };
-        let top = margin(MarginTop)?;
-        let inset = top.min(margin(MarginBottom)?);
-        Some((top - inset, inset))
+        let top = fixed_margin(plan, &crate::mode::style(plan, &row, MarginTop)?)?;
+        if chosen_bottom {
+            // The stylesheet collapses the chosen margin with the next section's top.
+            (Some((0., top)), Some(top))
+        } else {
+            let bottom = crate::mode::style(plan, &row, MarginBottom)?;
+            let inset = top.min(fixed_margin(plan, &bottom)?);
+            (Some((top - inset, inset)), None)
+        }
     } else {
-        None
+        (None, None)
     };
     let role = fixed_role(plan, id).filter(|_| section_spacing.is_none());
     let widget = match role.as_deref().and_then(crate::press_keys::applied) {
@@ -421,6 +427,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         widget,
         pitch,
         section_spacing,
+        section_gap,
         project_sections: lazy
             && section_spacing.is_some()
             && prop(node, PropId::AccessibilityRole).is_none(),
@@ -449,6 +456,29 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         item_only_key,
         images: lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image)),
         row_root: root,
+    })
+}
+
+fn margin_length(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<f64> {
+    let (style, _) = crate::mode::read(plan, binding, value, 0).ok()?;
+    let RowValue::Dimension(length) = style.get(StyleId::from_bit(binding.id.into())?) else {
+        return None;
+    };
+    Some(f64::from(length.at_basis(&Default::default(), 0.)))
+}
+
+fn fixed_margin(plan: &Plan, binding: &BindingsRow) -> Option<f64> {
+    margin_length(plan, binding, &scalar_literal(plan, binding.expr)?)
+}
+
+/// Whether a section's footer chooses the margin below it between fixed lengths.
+fn chooses_bottom(plan: &Plan, row: &NodesRow) -> bool {
+    crate::mode::style(plan, row, StyleId::MarginBottom).is_some_and(|binding| {
+        scalar_literal(plan, binding.expr).is_none()
+            && exact_core_plan::binding_closed_values(plan, &binding, |value| {
+                (margin_length(plan, &binding, &value)? >= 0.).then_some(())
+            })
+            .is_some()
     })
 }
 
@@ -748,6 +778,7 @@ window_flags! {
     window,
     widgets => window.widget.is_some(),
     sections => window.section_spacing.is_some(),
+    pub section_gaps => window.section_gap.is_some(),
     project_sections => window.project_sections,
     document => window.document,
     element => !window.document,
@@ -987,6 +1018,7 @@ pub(crate) fn runtime(
         &source,
         &[
             ("widgets", selection.widgets),
+            ("section-gaps", selection.section_gaps),
             ("sections", selection.sections),
             ("section-roles", selection.project_sections),
             ("work", development),

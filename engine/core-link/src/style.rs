@@ -60,8 +60,9 @@ fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
     ))
 }
 
-// A class choice can omit a list's own padding on one arm. The product
-// evaluates that arm through the parser instead of the literal metric link.
+// A class choice can omit a list's own padding on one arm, and a windowed section's footer
+// chooses the margin below it. The product evaluates each arm through the parser instead of
+// the literal metric link.
 pub(super) fn product_literal(
     plan: &Plan,
     b: &BindingsRow,
@@ -76,7 +77,13 @@ pub(super) fn product_literal(
     if !b.written
         && matches!(
             value.as_str(),
-            Some("-exact-grouped-list-bottom" | "-exact-grouped-compact-list-top")
+            Some(
+                "-exact-grouped-list-bottom"
+                    | "-exact-grouped-compact-list-top"
+                    | "-exact-grouped-section-bottom"
+                    | "-exact-grouped-section-bottom-footer"
+                    | "-exact-grouped-compact-section-bottom"
+            )
         )
     {
         return metric_with_roles(plan, b, value, column, allow_roles);

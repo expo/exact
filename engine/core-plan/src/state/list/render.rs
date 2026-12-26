@@ -135,8 +135,12 @@ impl List {
         )
     }
 
-    pub(super) fn changed_opening(&self, a: usize, b: usize) -> bool {
-        self.following_top.is_some() && (a == 0) != (b == 0)
+    /// Whether a section that moved between two places, each an index and the length of its
+    /// list, takes other margins. The first and the last section have their own.
+    pub(super) fn changed_edge(&self, (a, old): (usize, usize), (b, new): (usize, usize)) -> bool {
+        self.section_space.is_some_and(|space| {
+            (a == 0) != (b == 0) || space.follows_end() && (a + 1 == old) != (b + 1 == new)
+        })
     }
 
     /// Read the rows of a section's loop without building one.
@@ -225,12 +229,19 @@ impl List {
                     scope.reads().unwrap().extend(&style.reads);
                 }
                 let mut r = result?;
-                if let Some(top) = self.following_top.filter(|_| i != 0) {
+                if let Some(space) = &self.section_space {
                     use exact_core::style_ir::StylePropId as P;
                     let section = r.nodes.first_mut().ok_or(Trap::Malformed { pc: 0 })?;
                     for (field, value) in &mut section.fields {
-                        if matches!(field, Field::Style(P::MARGIN_TOP, _)) {
-                            *value = Some(Value::Number(top));
+                        let margin = match field {
+                            Field::Style(P::MARGIN_TOP, _) if i != 0 => Some(space.following),
+                            Field::Style(P::MARGIN_BOTTOM, _) if i + 1 != self.len() => value
+                                .as_ref()
+                                .and_then(|v| space.before_next(p, section.declaration, v)),
+                            _ => None,
+                        };
+                        if let Some(margin) = margin {
+                            *value = Some(Value::Number(margin));
                         }
                     }
                 }

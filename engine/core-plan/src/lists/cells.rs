@@ -1,7 +1,7 @@
 //! A cells list supplies the padding its row's author left unsaid. Compile that
 //! decision against the host's metric column once for each row declaration.
 use super::*;
-use crate::{RegionLinks, StyleColumn};
+use crate::{Declaration, RegionLinks, StyleColumn};
 use alloc::{boxed::Box, vec::Vec};
 use core::any::Any;
 use exact_core::keyed::tree::Node;
@@ -99,7 +99,7 @@ struct Cells {
     links: RegionLinks,
     inset: f64,
     fields: Box<[(u32, u8)]>,
-    sections: Vec<(NodesId, f64)>,
+    sections: Vec<(NodesId, SectionSpace)>,
 }
 impl Cells {
     fn get(program: &dyn Any) -> Result<&Self, Trap> {
@@ -131,33 +131,76 @@ pub(crate) fn authored(program: &dyn Any) -> &dyn Any {
         .map_or(program, |c| c.program.as_ref())
 }
 
-// Each section in a window has the same fixed margins. The preceding
-// section already paid its full bottom margin inside its own flex wrapper.
-fn following_top(p: &Plan, id: NodesId, host: &crate::Links) -> Option<f64> {
-    let margin = |key| {
-        let b = style(p, id, key)?;
-        if let Some(points) = fixed(&crate::literal_value(p, &b)?) {
-            return Some(points);
-        }
-        let length = crate::translate::linked_literal(p, &b, *host)?;
-        let units = match length {
-            StyleValue::ControllerMargin(default) => default,
-            _ => length.length(0).ok()??,
-        };
-        Some(f64::from(units) / 64.)
-    };
-    let top = margin(StyleId::MarginTop)?;
-    let bottom = margin(StyleId::MarginBottom)?;
-    (top > 0. && bottom > 0.).then(|| (top - bottom).max(0.))
+/// The margins of a windowed section between two others. No margin collapses across the slots.
+#[derive(Clone, Copy)]
+pub(crate) struct SectionSpace {
+    /// The top margin of a section after the first.
+    pub following: f64,
+    chosen: Option<ChosenBottom>,
 }
 
-pub(crate) fn section_top(program: &dyn Any, list: NodesId) -> Option<f64> {
+/// A bottom margin that each section's footer chooses. Every section but the last holds the
+/// whole space to the next one, so that no slot reads another section's footer.
+#[derive(Clone, Copy)]
+struct ChosenBottom {
+    top: f64,
+    parse: crate::computed::StyleLink,
+}
+
+impl SectionSpace {
+    /// Whether the last section has another margin than it would have before a section.
+    pub(crate) fn follows_end(&self) -> bool {
+        self.chosen.is_some()
+    }
+
+    /// The bottom margin of a section before another, if its footer chose `value`.
+    pub(crate) fn before_next(&self, p: &Plan, section: u32, value: &Value) -> Option<f64> {
+        let chosen = self.chosen?;
+        let b = style(p, NodesId(section), StyleId::MarginBottom)?;
+        let Declaration::Set(length) = (chosen.parse)(p, &b, value)? else {
+            return None;
+        };
+        points(length).map(|bottom| bottom.max(chosen.top))
+    }
+}
+
+fn points(length: StyleValue) -> Option<f64> {
+    let units = match length {
+        StyleValue::ControllerMargin(default) => default,
+        _ => length.length(0).ok()??,
+    };
+    Some(f64::from(units) / 64.)
+}
+
+fn section_space(p: &Plan, id: NodesId, host: &crate::Links) -> Option<SectionSpace> {
+    let margin = |b: &BindingsRow| {
+        fixed(&crate::literal_value(p, b)?)
+            .or_else(|| points(crate::translate::linked_literal(p, b, *host)?))
+    };
+    let top = margin(&style(p, id, StyleId::MarginTop)?)?;
+    let bottom = style(p, id, StyleId::MarginBottom)?;
+    if crate::literal_value(p, &bottom).is_none() {
+        let parse = host.styles?.parse;
+        return Some(SectionSpace {
+            following: 0.,
+            chosen: Some(ChosenBottom { top, parse }),
+        });
+    }
+    // The preceding section already paid its full bottom margin inside its own flex wrapper.
+    let bottom = margin(&bottom)?;
+    (top > 0. && bottom > 0.).then(|| SectionSpace {
+        following: (top - bottom).max(0.),
+        chosen: None,
+    })
+}
+
+pub(crate) fn section_spacing(program: &dyn Any, list: NodesId) -> Option<SectionSpace> {
     Cells::get(program)
         .ok()?
         .sections
         .iter()
         .find(|(id, _)| *id == list)
-        .map(|(_, top)| *top)
+        .map(|(_, space)| *space)
 }
 
 /// Keep platform spacing with the region program. Only cell lists
@@ -197,8 +240,8 @@ pub(crate) fn select(
         let Some(list) = parent(&node) else { continue };
         if let Some(mask) = mask_for(&lists, list.0) {
             if mask & SECTION != 0 {
-                if let Some(top) = following_top(p, NodesId(i as u32), host) {
-                    sections.push((list, top));
+                if let Some(space) = section_space(p, NodesId(i as u32), host) {
+                    sections.push((list, space));
                 }
             }
             let mask = node_mask(p, NodesId(i as u32), mask & !SECTION);

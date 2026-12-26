@@ -10,7 +10,7 @@ pub(crate) use cell::value_row;
 pub(crate) mod count;
 mod inputs;
 mod inset;
-pub(crate) use inset::{list_space, sheet, CARD_INSET};
+pub(crate) use inset::{list_space, section_bottoms, sheet, CARD_INSET};
 use inset::{look, Look};
 mod lines;
 mod messages;
@@ -528,17 +528,25 @@ fn section(
             instance: *instance,
         })
     });
+    // A windowed host gives each section a slot, where an empty box's margin collapses with
+    // nothing. The section takes the margin by the footer's own conditions.
+    let boxes = spaces.as_ref().filter(|_| !list.windowed);
     let conditional = last
         .first()
-        .and_then(|footer| messages::conditional_footer(footer, spaces.as_ref(), declaration_arms));
-    let moved = conditional.is_some() && spaces.is_some();
-    if moved && list.windowed {
-        return err(
-            "lower-grouped-list",
-            "a `virtualized` list spaces its sections alike, so a section's `footer` in it cannot come and go: remove `virtualized` from the `list`, or give the `footer` a `text` for every case",
-            last[0].span(),
-        );
-    }
+        .and_then(|footer| messages::conditional_footer(footer, boxes, declaration_arms));
+    let moved = conditional.is_some() && boxes.is_some();
+    let shown = if list.windowed && conditional.is_some() && spaces.is_some() {
+        let Some(shown) = messages::footer_shown(&last[0], declaration_arms) else {
+            return err(
+                "lower-grouped-list",
+                "a `virtualized` list reads from the section whether this `footer` has a text, and here a condition inside a component with a `state`, `resource` or `mutation` decides it: move that condition out of the component, or give the component a `text` for every case",
+                last[0].span(),
+            );
+        };
+        Some(shown)
+    } else {
+        None
+    };
     if let Some(stray) = rows.iter().find_map(stray_label) {
         return err(
             "lower-grouped-list",
@@ -577,6 +585,14 @@ fn section(
         };
         let bottom = if moved {
             n("margin-bottom", 0.0, span)
+        } else if let Some(shown) = shown {
+            let value = Expr::Ternary(
+                Box::new(shown),
+                Box::new(mv("section-bottom-footer", span)),
+                Box::new(mv(list.gap("section-bottom"), span)),
+                span,
+            );
+            attr("margin-bottom", value, span)
         } else if tail == 1 {
             m("margin-bottom", "section-bottom-footer", span)
         } else {
