@@ -241,6 +241,8 @@ pub struct Inputs {
     crates: BTreeSet<PathBuf>,
     /// The manifests of the crates' workspaces, Cargo's configuration and the toolchain file.
     files: BTreeSet<PathBuf>,
+    /// Those of `files` that set up Cargo. Of two, Cargo prefers the first.
+    settings: Vec<PathBuf>,
     own_toolchain: bool,
 }
 
@@ -357,16 +359,17 @@ impl Inputs {
             .filter(|file| supply != Supply::Sdk && file.exists())
             .map(|file| read(&file))
             .transpose()?;
-        let mut files = rust::settings(data, Path::new(""))?;
-        let own_toolchain = files
+        let mut settings = rust::settings(data, Path::new(""))?;
+        let own_toolchain = settings
             .iter()
             .any(|file| rust::TOOLCHAINS.iter().any(|name| file.ends_with(name)));
         let cargo_home = tool_home(data, &env, "CARGO_HOME", ".cargo");
         for file in ["config.toml", "config"] {
             if let Some(home) = &cargo_home {
-                rust::configuration(&home.join(file), &mut files)?;
+                rust::configuration(&home.join(file), &mut settings)?;
             }
         }
+        let mut files = settings.iter().cloned().collect();
         let crates = rust::crates(data, &manifest, &mut files)?;
         let inputs = Self {
             data: data.to_owned(),
@@ -379,6 +382,7 @@ impl Inputs {
             lock_folder,
             crates,
             files,
+            settings,
             own_toolchain,
         };
         inputs.one_tree(named)?;
@@ -506,16 +510,19 @@ impl Inputs {
         all.push(" ");
         all.push(&text);
         cargo.env(name, all);
-        let mut options = Vec::new();
+        let (mut options, mut seen) = (Vec::new(), BTreeSet::new());
         // Cargo leaves out `build.rustflags` where a table for the target has flags.
-        for file in &self.files {
+        for file in &self.settings {
             let settings = read(file)?.parse::<toml::Table>().unwrap_or_default();
             let targets = settings.get("target").and_then(|t| t.as_table());
             for (target, table) in targets.into_iter().flatten() {
                 let Some(theirs) = table.get("rustflags") else {
                     continue;
                 };
-                // Cargo joins two lists, and takes the last of two strings.
+                // Cargo joins the lists of two files, and of two strings it takes the first here.
+                if !seen.insert(target.clone()) {
+                    continue;
+                }
                 let flags = match theirs.as_str() {
                     Some(theirs) => toml::Value::from(format!("{theirs} {text}")),
                     None => toml::Value::from(ours.to_vec()),

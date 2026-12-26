@@ -394,11 +394,14 @@ fn a_cfg_joins_the_flags_of_the_apps_configuration() {
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     let source = "#![allow(unexpected_cfgs)]\n#[cfg(not(all(app, ours, more)))]\ncompile_error!(\"a flag is missing\");\n";
     fs::write(f.leaf.join("src/lib.rs"), source).unwrap();
+    let other = "[target.'cfg(not(any()))']\nrustflags = '--cfg other'\n";
+    fs::write(settings.with_file_name("included.toml"), other).unwrap();
     for text in [
         "[build]\nrustflags = ['--cfg', 'app']\n",
         "[build]\nrustflags = '--cfg app'\n",
         "[target.'cfg(not(any()))']\nrustflags = ['--cfg', 'app']\n[build]\nrustflags = ['--cfg', 'other']\n",
         "[target.'cfg(not(any()))']\nrustflags = '--cfg app'\n",
+        "include = ['included.toml']\n[target.'cfg(not(any()))']\nrustflags = '--cfg app'\n",
         "[target.'cfg(any())']\nrustflags = ['--cfg', 'other']\n[build]\nrustflags = ['--cfg', 'app']\n",
     ] {
         fs::write(&settings, text).unwrap();
