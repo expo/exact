@@ -42,7 +42,7 @@ exact close
 - **Read:** [`show`](../../@main/cli/REFERENCE.md#show) prints the screen's or a node's text, [`style`](../../@main/cli/REFERENCE.md#style) a style value, and [`wait`](../../@main/cli/REFERENCE.md#wait) blocks until a node shows a text or a state holds.
 - **Answer the network:** [`requests`](../../@main/cli/REFERENCE.md#requests) lists the requests the app is waiting on, and [`answer`](../../@main/cli/REFERENCE.md#answer) replies to one with a body file or a failure. A `fetch` in `app.ts` waits for its answer the same way, under the ticket of the call that made it. `app.ts` runs one call at a time, so a later call can send its request only when the earlier one has ended.
 - **Explain:** [`why`](../../@main/cli/REFERENCE.md#why) names the turn and source line that set a state, node, request or style. [`record`](../../@main/cli/REFERENCE.md#record) prints what turns did, and [`inspect`](../../@main/cli/REFERENCE.md#inspect), [`provenance`](../../@main/cli/REFERENCE.md#provenance) and [`lookup`](../../@main/cli/REFERENCE.md#lookup) map nodes to source.
-- **Return to a checkpoint:** [`checkpoint`](../../@main/cli/REFERENCE.md#checkpoint) prints where the session stands, and [`reopen`](../../@main/cli/REFERENCE.md#reopen) replays a fresh engine to an earlier checkpoint.
+- **Return to a checkpoint:** [`checkpoint`](../../@main/cli/REFERENCE.md#checkpoint) prints where the session stands, and [`reopen`](../../@main/cli/REFERENCE.md#reopen) replays a fresh engine to an earlier checkpoint. A function in `app.ts` that was waiting for a reply there starts again, so answer its first request again.
 
 A session keeps the app it compiled at its first `open`. After you edit the source or change a setting, run `exact close` and open it again.
 
