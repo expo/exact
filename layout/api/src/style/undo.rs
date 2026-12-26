@@ -176,6 +176,9 @@ fn self_only_style_change(
                 != (new_s.align_content == AlignContent::Normal))
         || (old_s.display != Display::Block && !old_s.display.is_flex_or_grid())
         || !old_s.same_outer(new_s, false)
+        // A flex container's parent goes by whether its row gap reads its height. The number of
+        // lengths that do does not show it: grid rows count too, and have no effect here.
+        || old_s.gap[1].reads_basis(calc) != new_s.gap[1].reads_basis(calc)
     {
         return false;
     }
