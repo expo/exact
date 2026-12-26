@@ -2159,6 +2159,7 @@ grow = [
   [1, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [18, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
+  [2, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
 ]
 
 [[piece]]
@@ -3352,6 +3353,7 @@ grow = [
   [7, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
   [10, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [9, "Compile only the plan validator that a product selects."],
+  [27, "Index once what each element of a plan holds. Admission asks a selection group, a hidden box and a line that shrinks to its box what they hold."],
 ]
 
 [[piece]]
@@ -5241,7 +5243,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1382
+ceiling = 1383
 
 [[piece]]
 path = "host/windows/app"
