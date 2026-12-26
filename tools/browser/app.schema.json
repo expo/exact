@@ -504,7 +504,8 @@
           "on_event": {"type":"string","minLength":1},
           "on_open": {"type":"string","minLength":1},
           "on_end": {"type":"string","minLength":1},
-          "idle_ms": {"type":"integer","minimum":100,"maximum":3600000}
+          "idle_ms": {"type":"integer","minimum":100,"maximum":3600000},
+          "reconnect": {"type":"boolean"}
         }
       },
       "x-ios-impact": "metadata-only"
