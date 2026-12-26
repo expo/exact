@@ -1256,7 +1256,7 @@ test('standard map hides a covered marker until there is room', async () => {
     view.setProps(props({collisionPriority: undefined}));
     states.push(seen());
     const first = view.markers.get('station');
-    const look = () => [station.childElementCount, station.textContent, station.style.translate, station.querySelector('img')?.style.zoom];
+    const look = () => [station.childElementCount, station.textContent, station.style.translate, station.querySelector('img')?.style.zoom ?? ''];
     const looks = [];
     for (const image of ['assets/shop.png', double, undefined]) {
       view.setProps(props({collisionPriority: undefined, image, anchor: 'bottom'}));
@@ -1271,7 +1271,7 @@ test('standard map hides a covered marker until there is room', async () => {
   const [both, one] = [['visible', 'visible'], ['hidden', 'visible']];
   expect(result.states).toEqual([one, both, one, both, both]);
   expect(result.focused).toEqual([true, false]);
-  expect(result.looks).toEqual([[1, '', '0px -50%', '1'], [1, '', '0px -50%', '0.5'], [0, 'Central Station', '', undefined]]);
+  expect(result.looks).toEqual([[1, '', '0px -50%', '1'], [1, '', '0px -50%', '0.5'], [0, 'Central Station', '', '']]);
   expect(result.kept).toBe(true);
   expect(result.emitted).toEqual(['unavailable: Use a collisionPriority fr', 'unavailable: Add assets/none.png to the']);
 });
