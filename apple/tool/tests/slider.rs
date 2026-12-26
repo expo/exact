@@ -131,6 +131,12 @@ fn slider_delivers_snapped_input_then_one_change() {
         (source.clone(), 0),
         seed(&source, "send(.controlchange)", "send(.controlinput)", 42),
         seed(&source, "slider.fill(form)", "", 43),
+        seed(
+            &source,
+            "slider.semanticContentAttribute =",
+            "_ = slider.semanticContentAttribute; let _: UISemanticContentAttribute =",
+            44,
+        ),
     ];
     run_probe("Slider.swift", "Probe.swift", &versions);
 }
@@ -153,6 +159,12 @@ fn stepper_previews_while_held_and_saves_on_release() {
             "max(steps, 1) * step",
             "Double(form.max) - low",
             43,
+        ),
+        seed(
+            &source,
+            "? .rightToLeft : .leftToRight",
+            "? .leftToRight : .rightToLeft",
+            44,
         ),
     ];
     run_probe("Stepper.swift", "StepperProbe.swift", &versions);

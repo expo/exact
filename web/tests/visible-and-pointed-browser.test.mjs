@@ -338,6 +338,133 @@ test('an embedded app ends its observers when it is destroyed', () => embedded('
   expect(await page.evaluate(() => watched())).toBe(0);
 }), 60000);
 
+published('a condition turns a pan off and leaves its children alone', 'pan-switch', `component App:
+  state drawing = false
+  state moved = 0
+  state grades = 0
+  state cancels = 0
+  state page = 0
+  state taps = 0
+  state ended = ""
+  action slide(dx: number, dy: number):
+    ended = "sliding"
+  action stop(vx: number, vy: number):
+    ended = \`released \${vx}\`
+  action move(dx: number, dy: number):
+    let next = moved + dx
+    moved = next
+    if next >= 200:
+      drawing = true
+  action grade(vx: number, vy: number):
+    grades = grades + 1
+  action cancel:
+    cancels = cancels + 1
+  action turn(dx: number, dy: number):
+    page = page + dx
+  action mode:
+    drawing = !drawing
+    moved = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      column width=400 pan=turn:
+        Card(drawing=drawing, tap=tap, move=move, grade=grade, cancel=cancel)
+      text \`\${moved}|\${grades}|\${cancels}|\${page}|\${taps}\` testId="receipt"
+      button "Mode" press=mode
+      column testId="plain" height=40 pan=(drawing ? none : slide) panrelease=stop:
+        text ended testId="ended"
+component Card:
+  props:
+    drawing: bool
+    tap: action
+    move: action(dx: number, dy: number)
+    grade: action(vx: number, vy: number)
+    cancel: action
+  view:
+    column testId="card" height=200 pan=(drawing ? none : move) panrelease=grade pancancel=cancel:
+      input testId="note" aria-label="Note" height=30
+      button "Tap" press=tap height=100 width=380
+`, '/',
+  async page => {
+    const receipt = value => shows(page, 'receipt', value);
+    const mode = () => page.getByRole('button', {name:'Mode', exact:true}).press('Enter');
+    const card = page.getByTestId('card');
+    const {x, y} = await card.boundingBox();
+    const down = async () => {
+      await page.mouse.move(x + 20, y + 60);
+      await page.mouse.down();
+    };
+    const to = dx => page.mouse.move(x + 20 + dx, y + 60);
+    await page.getByTestId('note').fill('kept');
+    await card.evaluate(node => { window.card = node; });
+
+    // The change ends the drag at once. Its later moves and its lift report nothing.
+    await down();
+    await to(40);
+    await receipt('40|0|0|0|0');
+    await mode();
+    await receipt('0|0|1|0|0');
+    expect(await card.evaluate(node => node.hasPointerCapture(1))).toBe(false);
+    // Lifted below the card, the drag has no click that the card could take for its own.
+    await page.mouse.move(x + 20, y + 260);
+    await page.mouse.up();
+    // While the card is off, a press reaches the button and a drag belongs to the pan around it.
+    await press(page, 'Tap');
+    await receipt('0|0|1|0|1');
+    await down();
+    await to(30);
+    // A pan that comes back on waits for the next contact.
+    await mode();
+    await to(50);
+    await page.mouse.up();
+    await receipt('0|0|1|50|1');
+
+    // A contact that has not moved far enough to begin ends silently, and stays the button's.
+    await down();
+    await to(2);
+    await mode();
+    await to(60);
+    await page.mouse.up();
+    await mode();
+    await receipt('0|0|1|50|2');
+
+    // The action that a move runs can turn its own pan off.
+    await down();
+    await to(100);
+    await to(210);
+    await receipt('210|0|2|50|2');
+    await page.mouse.up();
+    await mode();
+    // So can the movement of the lift itself, which then releases nothing.
+    await down();
+    await to(100);
+    const devtools = await page.context().newCDPSession(page);
+    await devtools.send('Input.dispatchMouseEvent',
+      {type:'mouseReleased', x: x + 230, y: y + 60, button:'left', clickCount:1});
+    await receipt('210|0|3|50|2');
+    await page.mouse.up();
+    await mode();
+
+    // A drag with the pan on still ends in one release.
+    await down();
+    await to(40);
+    await page.mouse.up();
+    await receipt('40|1|3|50|2');
+    expect(await page.getByTestId('note').inputValue()).toBe('kept');
+    expect(await card.evaluate(node => node === window.card)).toBe(true);
+
+    // Without `pancancel`, turning the pan off releases it with no velocity.
+    const plain = await page.getByTestId('plain').boundingBox();
+    await page.mouse.move(plain.x + 20, plain.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(plain.x + 90, plain.y + 20);
+    await shows(page, 'ended', 'sliding');
+    await mode();
+    await shows(page, 'ended', 'released 0');
+    await page.mouse.up();
+  });
+
 published('a pan starts only near the side it names', 'pan-start', `component App:
   state drawer = 0
   state released = 0

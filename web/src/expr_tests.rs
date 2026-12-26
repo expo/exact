@@ -743,6 +743,24 @@ fn the_fixture_is_generated_from_the_table() {
     );
 }
 
+const ELSEWHERE: &str = r#"source archive(id: string) -> string:
+  url "https://mail.example/archive"
+  method "POST"
+  body json
+component App:
+  state n = 0
+  mutation archived as shape string parallel
+  action send_one:
+    send archived = archive("a") key="a"
+    n = n + 1
+  view:
+    column:
+      button "Send" press=send_one
+      text `${pending(archived, "a")} ${formatDuration(n, "long")} ${relativeTime(n)}`
+      text `${timestampAt("2026-03-08", "05:00", n > 0 ? "UTC" : "America/New_York") ?? 0}`
+      text canonicalLocale(`en-${n}`)
+"#;
+
 fn reached(plan: exact_plan::Plan) -> Vec<exact_plan::bytecode::Instruction> {
     let plan = crate::plan::Plan::new(&plan);
     crate::active::walk(
@@ -774,6 +792,9 @@ fn every_lowered_row_presents_what_the_runner_presents() {
     add(days::TIMESTAMP_BUTTON);
     add(&days::offsets());
     add(crate::regressions_tests::DECIMAL_COUNTER);
+    // `keyed-sends-browser`, `number_format_tests`, `days::offset_pages` and `locale_tests`
+    // compare these.
+    add(ELSEWHERE);
     let ops: Vec<_> = Opcode::ALL
         .iter()
         .map(|o| O(*o))

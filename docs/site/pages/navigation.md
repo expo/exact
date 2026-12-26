@@ -251,7 +251,7 @@ An `option` with `disabled` stays visible and cannot be chosen, on macOS and in 
 
 From iOS 26 an `opaque` bar has no background behind a large title, because UIKit would draw it over the title. It appears when the title shrinks. For a background from the start, give the heading a small title, such as `aria-level=2`.
 
-In an iOS [sheet](#sheets), an `opaque` bar takes the solid `background-color` of the route's outer element.
+On iOS, a solid `background-color` on the route's outer element continues behind the bar and the home indicator when that element covers the screen. The bar's title, the clock and the battery turn light or dark where the system's colour would be hard to read on it. Your own `status-bar-style` comes first. In a [sheet](#sheets), an `opaque` bar takes that colour too.
 
 `clear` and `opaque` change the iOS bar. Android, the web and macOS show your `header` as with `auto`, and Linux draws it without its background for `clear`.
 

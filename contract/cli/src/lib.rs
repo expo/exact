@@ -26,6 +26,7 @@ pub use collection::{
     has_mounted_reorder, CompiledCollection, PortCompiled,
 };
 mod activities;
+pub use exact_plan_kernel_helpers::drags;
 /// Build-time agent capability manifest and platform projections (LLP 1213.001).
 pub mod agent_manifest;
 mod assert_scenarios;
@@ -45,6 +46,7 @@ pub use formatting::format_source_at;
 pub mod testing;
 pub use excerpt::cap_diagnostics;
 mod declaration;
+mod dials;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
 pub mod faces;
 pub mod functions;
@@ -447,6 +449,13 @@ pub fn compile(src: &str) -> Result<Plan, CompileError> {
             related: Box::new([]),
         });
     }
+    // Without a design no dial can follow, so each use of the two words is refused.
+    dials::expand(
+        &mut file,
+        &[Default::default()],
+        dials::named(&[src.into()]),
+    )
+    .map_err(|mut all| all.remove(0))?;
     compile_file(file, None)
 }
 
@@ -1421,6 +1430,14 @@ pub fn check_plan_target(
         }
     }
     if let Some(map) = map {
+        let password =
+            (map.admitted_manifest()).and_then(|(manifest, _)| manifest.password_refusal(target));
+        if let Some(refusal) = password {
+            return Err(vec![CompileError {
+                file: Some(input.into()),
+                ..refusal
+            }]);
+        }
         map.check_host_support(target, plan)?;
         module_targets::check_plan_target(plan, target, Some(map), input)?;
     } else {

@@ -48,6 +48,16 @@ session_jni!(Java_exact_android_Native_gestureRegisterDsl(
     session.register_dsl(node_id as u64, &spec) as JInt
 });
 
+session_jni!(Java_exact_android_Native_gestureRetune(
+    env, session: &mut HybridGestureSession,
+    node_id: JLong,
+    from: JString,
+    to: JString,
+) -> JBoolean, fallback(0) {
+    let (from, to) = (read_jstring(env, from), read_jstring(env, to));
+    u8::from(session.retune(node_id as u64, &from, &to))
+});
+
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_gestureMeasure(
     _env: JNIEnv,
@@ -420,9 +430,10 @@ session_jni!(Java_exact_android_KeyframesNative_play(
     wire: JString,
     now: JDouble,
     still: JBoolean,
-) -> JBoolean, fallback(0) {
+) -> JInt, fallback(0) {
     let wire = read_jstring(env, wire);
-    session.play_keyframes(node as u64, &wire, now, still != 0) as JBoolean
+    let follows = session.play_keyframes(node as u64, &wire, now, still != 0);
+    follows.map_or(0, |follows| 1 + JInt::from(follows))
 });
 
 #[test]

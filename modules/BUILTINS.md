@@ -30,7 +30,7 @@ nothing.
 | `video` element | Yes | Yes | Yes | Yes | No | No |
 | `audio` element | Yes | Standalone only | Yes | No | No | No |
 | Live activities | No | [Push-to-start token](#start-an-activity-by-push-on-ios) | Accepted | Accepted | Yes | Accepted, but `exactActivities` is refused |
-| Account sign-in | Yes | Yes | Yes | One window (unverified) | Yes | No |
+| Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
 
 ## Read the time, the screen and the page
 
@@ -517,11 +517,8 @@ component App:
   open a tab or window.
 - On Android, it opens as a separate task. macOS and Linux open a window.
 - On iOS, an iPad app built with the standalone `core` host opens a second
-  scene, unless it has an [account
-  collection](../docs/site/pages/sign-in.md#keep-records-per-account). An
-  app with an account collection, an app that `exact build ios` stamps onto
-  a prebuilt host, and any app on an iPhone open the route in the current
-  window. See
+  scene. An app that `exact build ios` stamps onto a prebuilt host and any
+  app on an iPhone open the route in the current window. See
   [Build the app](../docs/site/pages/platforms/ios.md#build-the-app).
 
 ## Save a file
@@ -773,7 +770,7 @@ and `pause` does not fire. A modal sheet leaves it playing, and an `audio`
 in a `dialog` plays only while the dialog is open.
 A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 
-On the web, a level bar or a mouth can
+On the web, iOS and Android, a level bar or a mouth can
 [follow how loud the sound is](PACKAGES.md#show-the-level-of-a-playing-sound).
 
 ### Keep listening in the background
@@ -970,7 +967,9 @@ game](../web/AUTHORING.md#mount-a-built-game).
   Android](../docs/site/pages/sign-in.md#sign-in-on-android).
 - On iOS, macOS and Linux, the app needs an `auth` block with
   `"kind": "oauth2-pkce"` and an account-partitioned origin collection.
-  A macOS account app has one window, and its sign-in is [unverified for
+  Linux also takes [`"kind":
+  "password"`](../docs/site/pages/sign-in.md#sign-in-with-a-password-on-linux).
+  On macOS, sign-in is [unverified for
   distribution](../docs/site/pages/sign-in.md#try-sign-in-on-macos). See
   the [Notes example](../docs/site/pages/notes.md).
 
