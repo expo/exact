@@ -738,6 +738,10 @@ pub(super) fn route_columns(
         map.clear();
         for &(slot, visit) in &sites.keyed {
             if let Some(text) = sites.presentations.get(&slot) {
+                // No host presents a page that stands outside a navigation root.
+                if enclosing_outlet(turn, slot, &sites.outlets).is_none() {
+                    continue;
+                }
                 if let Some(request) = text.with_str(|s| match s {
                     "modal" => Some(StackPresentation::Sheet),
                     "push" => Some(StackPresentation::Push),
