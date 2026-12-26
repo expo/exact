@@ -2151,6 +2151,7 @@ grow = [
   [7, "Move three more groups out of files near the line limit."],
   [2, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
   [5, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
+  [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
@@ -3340,6 +3341,7 @@ grow = [
   [11, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
   [38, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
   [47, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
+  [2, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
@@ -4519,6 +4521,7 @@ grow = [
   [2, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
   [4, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [15, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
@@ -4843,6 +4846,7 @@ grow = [
   [4, "Log an event of a module's view that does not match its declaration (LLP 1172.008.003)."],
   [16, "A page grows out of the element that opened it as a part of the preview of Back; apps without navigationSource link none of it."],
   [5, "Scale a box by a factor for each axis on Android."],
+  [6, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
