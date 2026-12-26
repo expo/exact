@@ -511,8 +511,12 @@ first available table among `de-AT`, `de` and the base table. In a native app
 the switch takes effect when the action commits, and the app keeps the tag where it
 keeps persisted root state, so the first frame of the next launch is in that
 language. An app that cannot save persisted state keeps the choice for the session.
-A web page saves the tag when local storage is available
-and switches when the table is ready. Use `setLocale("")` to follow the system or browser language again.
+
+A web page switches when the table is ready. When browser storage is available,
+the page saves the tag, and a tab keeps its language when it reloads, whatever
+other tabs choose. A new tab normally starts in the language last chosen in the
+app. A new window that `openWindow` can reuse starts in the language of the tab
+that opened it. Use `setLocale("")` to follow the system or browser language again.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDateRange`,
 `formatDuration`, `formatDay`, `formatNumber` and `relativeTime` (ICU 78.1, CLDR 48). The runtime limits above still apply.

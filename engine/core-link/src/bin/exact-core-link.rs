@@ -61,6 +61,7 @@ const QUERIES: &[&str] = &[
     "--has-press-detail",
     "--has-press-feedback",
     "--has-progress",
+    "--has-pull-refresh",
     "--has-reduced-motion",
     "--has-resize",
     "--has-root-settings",
@@ -199,6 +200,7 @@ fn main() {
                 "--has-date-picker" => exact_core_plan::needs_date_picker(&plan),
                 "--has-disclosures" => exact_core_plan::disclosures(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),
+                "--has-pull-refresh" => exact_core_link::plan_uses_refresh(&plan),
                 "--has-key-routes" => exact_core_plan::routes_keys(&plan),
                 "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
                 "--has-dialogs" => {

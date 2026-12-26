@@ -1317,6 +1317,7 @@ pub(super) fn display_fields(
     let mut fields = row.display_fields(
         kind == Kind::Text,
         matches!(kind, Kind::Field | Kind::Select)
+            || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
             || (cfg!(all(
                 exact_native,
                 any(not(exact_core_product), exact_date_input)

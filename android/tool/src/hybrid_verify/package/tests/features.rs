@@ -560,6 +560,21 @@ fn only_a_select_ships_its_menu() {
 }
 
 #[test]
+fn only_a_refresh_ships_its_indicator() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (attributes, ships) in [("", false), ("refreshing=true ", true)] {
+        let body = format!("scroll {attributes}height=200:\n      text \"Hello\"");
+        let sources = Features::for_plan(&hello_plan(dir.path(), &body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("PullRefreshStub.kt"), !ships);
+        assert_eq!(has("scroll/PullRefresh.kt"), ships);
+    }
+}
+
+#[test]
 fn only_a_field_selects_keyboard_motion() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

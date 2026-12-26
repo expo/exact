@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -665,6 +666,10 @@ open class ExactActivity : AudioActivity() {
             requestTheme(if (VIEWPORT_SCHEME || APP_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
         }
         syncAuthFenceAsync()
+    }
+
+    override fun onWindowAttributesChanged(params: WindowManager.LayoutParams) {
+        window.keepBarIcons { super.onWindowAttributesChanged(params) }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

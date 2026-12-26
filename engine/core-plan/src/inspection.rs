@@ -744,7 +744,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         if words && name == Some("TextInput") {
             let bad = n.bindings.iter().filter(|&id| {
                 binding(id).literal.is_some()
-                    && native_tables::unsupported_field_type(p, &p.binding(id)).is_some()
+                    && native_tables::unsupported_field_type(p, &p.binding(id))
+                        .is_some_and(|word| !(crate::COLOR_WELLS && word == "color"))
             });
             a.count_str("value.prop.type", bad.count(), true);
         }
