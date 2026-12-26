@@ -39,8 +39,8 @@ use exact_plan::{BindingKind, EventKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
 pub use heif::{heif, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
-    open_window, large_jpeg, origin as http_origin, own_dimensions, own_raster, own_still, png, png_pixels,
-    raster, sources as image_sources, still, Images, Raster, Still, STILL_BYTES,
+    large_jpeg, open_window, origin as http_origin, own_dimensions, own_raster, own_still, png,
+    png_pixels, raster, sources as image_sources, still, Images, Raster, Still, STILL_BYTES,
 };
 pub use local::{Binding, Row};
 use remote::{network, window_sources};
