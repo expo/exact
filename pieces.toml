@@ -3459,6 +3459,7 @@ grow = [
   [1, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
   [23, "Read the manifests of a revision with one Git process. The queue looks up package directories in both revisions when a change touches a unit file."],
   [2, "Let the hourly row of the Apple archive keys pass on a sound tree. Its fixtures name a lockfile of their own to Cargo."],
+  [2, "Admit the example canvas app to the game workspace. The queue checks each change with the checker of `main`, and that checker refuses a member of the game workspace outside the folders it knows."],
 ]
 
 [[piece]]
