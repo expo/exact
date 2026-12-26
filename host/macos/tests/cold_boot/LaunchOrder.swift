@@ -78,6 +78,7 @@ struct ExactSceneMeasureRun {
   var style = ExactSceneTextStyle()
   var text_offset: UInt32 = 0, text_count: UInt32 = 0
 }
+typealias ExactSceneResolvedStyle = ExactSceneTextStyle
 struct ExactSceneMeasureParagraph {
   var strut = ExactSceneTextStyle()
   var whitespace: UInt32 = 0, clamp: UInt32 = 0, box_trim: UInt32 = 0, wrap: UInt32 = 0,
