@@ -505,6 +505,29 @@ component App:
             .into(),
         );
         emit(
+            format!("footer-role-{development}"),
+            r#"component App:
+  state listed = true
+  state hint = false
+  action toggle:
+    listed = !listed
+  action help:
+    hint = !hint
+  view:
+    main:
+      button "Toggle" press=toggle testId="toggle"
+      button "Help" press=help testId="help"
+      list listStyle="inset-grouped" role=(listed ? "list" : "group"):
+        section:
+          row:
+            text "Name"
+          footer:
+            if hint:
+              text "Enter a name"
+"#
+            .into(),
+        );
+        emit(
             format!("footer-{development}"),
             r#"component App:
   state name = ""

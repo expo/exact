@@ -80,6 +80,12 @@ fn a_footer_that_chooses_its_text_is_one_text() {
         let e = contract::compile(&refused).unwrap_err();
         assert_eq!(e.id, "lower-grouped-list", "{e}");
     }
+    // A component's state keeps two cases from being one text.
+    let source = list("footer\n  if on\n    Hint()\n  elif busy\n    text \"Busy\"")
+        + "component Hint\n  state word = \"On\"\n  view\n    text word\n";
+    let e = contract::compile(&source).unwrap_err();
+    assert_eq!(e.id, "lower-grouped-list", "{e}");
+    assert!(e.message.contains("have no `state`"), "{e}");
 }
 
 /// A windowed list gives its sections one spacing, so there only a list without section margins

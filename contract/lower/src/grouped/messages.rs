@@ -97,6 +97,7 @@ fn shape(tag: &str, children: &[Node]) -> String {
             None if tag == "header" && partial(children) => format!(
                 "give this `header` a `text` for every case, as an `else` or in one `text (cond ? \"A\" : \"B\")`{HEADER_STAYS}"
             ),
+            None if partial(children) => "a `footer` that comes and goes holds one `text` in each case that shows it; with more than one such case, their components have no `state`, `resource` or `mutation`".into(),
             None => format!("a section's `{tag}` holds one `text`, the words UIKit draws there"),
         },
         _ => format!(
@@ -174,11 +175,11 @@ fn shown(nodes: &[Node], span: Span) -> Expr {
 
 /// LLP 1116.017 D3: a `footer` whose chain leaves some case without a text is
 /// in the section only while there is one. The rows stay outside the
-/// condition, so a field among them keeps its node. `bare` stands in the
-/// footer's place while there is none.
+/// condition, so a field among them keeps its node. `spaces` are the boxes
+/// below the footer, and in its place while there is none.
 pub(super) fn conditional_footer(
     label: &Node,
-    bare: &[Node],
+    spaces: Option<&[Node; 2]>,
     declaration_arms: &HashSet<(u32, u8)>,
 ) -> Option<Node> {
     let Node::Element {
@@ -196,6 +197,7 @@ pub(super) fn conditional_footer(
     if tag != "footer" || !partial(children) {
         return None;
     }
+    let [below, bare] = [0, 1].map(|at| spaces.map(|boxes| boxes[at].clone()));
     let mut out = chain.clone();
     let (first, second) = match &mut out {
         Node::When {
@@ -212,20 +214,23 @@ pub(super) fn conditional_footer(
         } else {
             (first, second)
         };
-        empty.extend_from_slice(bare);
+        empty.extend(bare);
         let mut inner = label.clone();
         if let Node::Element { children, .. } = &mut inner {
             *children = std::mem::take(arm);
         }
-        let footer = conditional_footer(&inner, bare, declaration_arms)
-            .or_else(|| fold_label(&inner, declaration_arms))
-            .or_else(|| {
-                let Node::Element { children, .. } = &inner else {
-                    return None;
-                };
-                text_label(tag, children).then(|| inner.clone())
-            })?;
-        *arm = vec![footer];
+        *arm = match conditional_footer(&inner, spaces, declaration_arms) {
+            Some(chain) => vec![chain],
+            None => {
+                let footer = fold_label(&inner, declaration_arms).or_else(|| {
+                    let Node::Element { children, .. } = &inner else {
+                        return None;
+                    };
+                    text_label(tag, children).then(|| inner.clone())
+                })?;
+                std::iter::once(footer).chain(below).collect()
+            }
+        };
         return Some(out);
     }
     let (Node::When { tag: region, .. } | Node::Match { tag: region, .. }) = chain else {
@@ -235,8 +240,8 @@ pub(super) fn conditional_footer(
     Some(Node::When {
         tag: *region,
         cond: shown(children, *span),
-        then: vec![footer],
-        otherwise: bare.to_vec(),
+        then: std::iter::once(footer).chain(below).collect(),
+        otherwise: bare.into_iter().collect(),
         span: chain.span(),
     })
 }
@@ -247,7 +252,7 @@ pub(super) fn conditional_footer(
 /// (`theme::scan`).
 pub(crate) fn folds(c: &Node, declaration_arms: &HashSet<(u32, u8)>) -> bool {
     fold_label(c, declaration_arms).is_some()
-        || conditional_footer(c, &[], declaration_arms).is_some()
+        || conditional_footer(c, None, declaration_arms).is_some()
 }
 
 /// LLP 1116.017 D3: a `header` or `footer` whose one child is an `if` /

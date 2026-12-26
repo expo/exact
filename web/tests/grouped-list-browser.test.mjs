@@ -828,6 +828,22 @@ test('a footer that a condition shows leaves the field its focus, composition an
   }
 }, 120000);
 
+test('only the card of the rows takes a role in a section whose footer is hidden', async () => {
+  const roles = `[...document.querySelector(${literal(list)}).querySelectorAll(':scope>section>*')].map(e=>[e.localName,e.getAttribute('role')])`;
+  const press = name => page.evaluate(`document.querySelector(${literal(testId(name))}).click()`);
+  const until = (what, expected) => fixtureReady(page, what, `JSON.stringify(${roles})===${literal(literal(expected))}`);
+  for (const development of modes) {
+    await navigate(page, `footer-role-${development}`);
+    await until('listed', [['div', 'list'], ['div', null]]);
+    await press('toggle');
+    await until('grouped', [['div', 'group'], ['div', null]]);
+    await press('help');
+    await until('hint', [['div', 'group'], ['footer', null], ['div', null]]);
+    await press('help');
+    await until('hint hidden', [['div', 'group'], ['div', null]]);
+  }
+}, 120000);
+
 test('percentage padding uses the row content edge', async () => {
   const errors = [];
   for (const development of modes) {

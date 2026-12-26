@@ -494,30 +494,29 @@ fn section(
     let (above, last) = children.split_at(children.len() - tail);
     let rows = &above[head..];
     let plain = style == "plain";
-    // The margin below a conditional footer, or below the rows without it, collapses
-    // through the section. An authored margin replaces both.
+    // The margin below a conditional footer, or below the rows without it, is an empty
+    // box's: it collapses with the footer's own and through the section. An authored
+    // margin of the section replaces both.
     let authors_bottom = || {
         let written = class.written(attrs);
         written
             .iter()
             .any(|a| tags::rows(a).contains(&StyleId::MarginBottom))
     };
-    let bare = if plain || last.is_empty() || authors_bottom() {
-        Vec::new()
-    } else {
-        vec![Node::Element {
+    let spaces = (!plain && !last.is_empty() && !authors_bottom()).then(|| {
+        ["section-bottom-footer", "section-bottom"].map(|metric| Node::Element {
             tag: "view".into(),
             positional: Vec::new(),
-            attrs: vec![m("margin-bottom", "section-bottom", span)],
+            attrs: vec![m("margin-bottom", metric, span)],
             children: Vec::new(),
             span,
             instance: *instance,
-        }]
-    };
+        })
+    });
     let conditional = last
         .first()
-        .and_then(|footer| messages::conditional_footer(footer, &bare, declaration_arms));
-    let moved = conditional.is_some() && !bare.is_empty();
+        .and_then(|footer| messages::conditional_footer(footer, spaces.as_ref(), declaration_arms));
+    let moved = conditional.is_some() && spaces.is_some();
     if moved && list.windowed {
         return err(
             "lower-grouped-list",
@@ -693,8 +692,6 @@ fn section(
         });
         if !footer {
             rows.push(m("font-weight", "header-weight", span));
-        } else if moved {
-            rows.push(m("margin-bottom", "section-bottom-footer", span));
         }
         rows.extend(attrs.iter().cloned());
         Node::Element {

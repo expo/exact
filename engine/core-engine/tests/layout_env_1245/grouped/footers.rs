@@ -6,6 +6,9 @@ fn source(list: &str, section: &str, footer: &str) -> String {
     let footer: String = footer.lines().map(|l| format!("          {l}\n")).collect();
     format!(
         r#"
+style Tight:
+  margin-bottom=4
+
 component App:
   state name = ""
   state problem: option<string> = none
@@ -81,10 +84,10 @@ fn a_conditional_footer_takes_its_space_along_and_leaves_the_field() {
         ),
     ];
     let lists = [
-        ("listStyle=\"inset-grouped\" height=240", ""),
-        ("listStyle=\"grouped\" height=240", ""),
-        ("listStyle=\"plain\" height=240", ""),
-        ("listStyle=\"inset-grouped\" height=240", "margin-bottom=4"),
+        ("listStyle=\"inset-grouped\" height=100", ""),
+        ("listStyle=\"grouped\" height=100", ""),
+        ("listStyle=\"plain\" height=100", ""),
+        ("listStyle=\"inset-grouped\" height=100", "margin-bottom=4"),
         (
             "listStyle=\"plain\" virtualized=true estimated-item-height=160 height=600",
             "",
@@ -119,4 +122,50 @@ fn a_conditional_footer_takes_its_space_along_and_leaves_the_field() {
             }
         }
     }
+}
+
+/// A margin that the section or the footer writes counts as it does beside a fixed footer.
+#[test]
+fn a_conditional_footer_collapses_authored_margins_as_a_fixed_one_does() {
+    let sections = [
+        "",
+        "margin-bottom=(s == 0 ? 4 : none)",
+        "margin-bottom=(s == 0 ? none : 40)",
+        "class=(s == 0 ? Tight : none)",
+    ];
+    let footers = [
+        "",
+        " margin-bottom=8",
+        " margin-bottom=50",
+        " margin-bottom=-8",
+        " margin-bottom=(s == 0 ? 8 : none)",
+        " display=\"none\"",
+    ];
+    let mut wrong = Vec::new();
+    for column in [Column::Ios, Column::Mac, Column::Web] {
+        for style in ["inset-grouped", "grouped", "plain"] {
+            let list = format!("listStyle=\"{style}\" height=100");
+            for section in sections {
+                let still = |footer: &str| {
+                    let (mut engine, scene) = open(&source(&list, section, footer), column);
+                    places(&mut engine, &scene)
+                };
+                for footer in footers {
+                    let at = format!("{column:?} {style} {section}\nfooter{footer}");
+                    let shown = format!("footer{footer}:\n  if name == \"\":\n    text \"Hint\"");
+                    let (mut engine, mut scene) = open(&source(&list, section, &shown), column);
+                    let fixed = still(&format!("footer{footer}:\n  text \"Hint\""));
+                    if places(&mut engine, &scene) != fixed {
+                        wrong.push(format!("shown: {at}"));
+                    }
+                    let field = node_id(&mut engine, "field-0");
+                    enter(&mut engine, &mut scene, field, "x");
+                    if places(&mut engine, &scene) != still("") {
+                        wrong.push(format!("hidden: {at}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
