@@ -1,6 +1,7 @@
 //! `exact test`: the files that a command names, each reported by itself. Files of one app
 //! share its build, or its published page.
 use super::*;
+use crate::api::Commit;
 use crate::test_driver::{self, messages, SuitePlan, TestResult};
 use crate::Carrying;
 use contract_syntax::TestDecl;
@@ -228,8 +229,12 @@ fn browsed(publish: &web_test::Publish, files: &[&TestFile]) -> Vec<Vec<Ran>> {
         }
         let members = (first..files.len()).filter(|&at| files[at].app == file.app);
         let cases = members.clone().flat_map(|at| {
-            let TestFile { text, tests, .. } = files[at];
-            tests.iter().map(|test| (text.as_str(), test))
+            let file = files[at];
+            file.tests.iter().map(|test| web_test::Case {
+                root: &file.fixtures,
+                source: &file.text,
+                test,
+            })
         });
         let mut results = web_test::run(publish, &file.app, &cases.collect::<Vec<_>>());
         for at in members {
@@ -318,6 +323,7 @@ fn report(
     let name = file.name.display().to_string();
     let mut range = contract::edits::diagnostic_ranges(name.clone(), &file.text);
     let mut count = Count::default();
+    let mut limits = BTreeSet::new();
     let mut browser = browser.map(Vec::into_iter);
     for test in &file.tests {
         let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
@@ -342,6 +348,15 @@ fn report(
                 Err(failure) => result.failures.push(failure),
             }
         }
+        let mut asides = said.clone();
+        // No step fails when a reply's update passes the step limit, so say it beside the test.
+        for turn in &result.turns {
+            if let (Some(_), Commit::Refused { cause }) = (turn.completed, &turn.commit) {
+                if cause.contains("IterationLimit") && limits.insert(cause.clone()) {
+                    asides.push(format!("the app could not use a reply: {cause}"));
+                }
+            }
+        }
         inputs.extend(result.turns.into_iter().map(|turn| turn.input.to_string()));
         let hits: Vec<_> = result
             .hits
@@ -351,7 +366,7 @@ fn report(
         result.failures.append(&mut result.assertions);
         // What the session's end said that fails nothing: beside the test's row, and a
         // warning.
-        for sentence in &said {
+        for sentence in &asides {
             let mut finding = explain(ids::SESSION_REFUSED, sentence);
             finding.severity = exact_diag::Severity::Warning;
             findings.push(finding);

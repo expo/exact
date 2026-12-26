@@ -9,6 +9,8 @@ An app can keep two kinds of data on the device: a small value, such as a settin
 
 "Refused" means that `exact check <host>` stops at the declaration.
 
+This page covers the data. For a web app that also opens without a connection, add `"host": {"web": {"offline": true}}` to `app.json` and see [what it stores and needs](../../@main/web/REFERENCE.md#open-without-a-connection).
+
 Data from elsewhere has its own guides:
 
 - A server's answers: [Data on the web](../../@main/web/DATA.md) declares a `source` and reads it with a `resource`.
@@ -152,7 +154,7 @@ component Editor(id: string):
 - **When the list is full,** the editor of any other note is disabled. Dropping the oldest entry would lose its words.
 - **Until `notes` has loaded,** the editor is disabled too, because typing into an empty field would replace a text that the person has not seen.
 
-A value over [the size limit](#save-a-small-value) is not saved, and only the host's log says so. The limit is 256 KiB on a device and 65,536 characters in a browser, so 50 entries have room for 1,000 characters each. Linux refuses `maxlength`. Leave it out there and check the length in `edit`.
+A value over [the size limit](#save-a-small-value) is not saved, and only the host's log says so. The limit is 256 KiB on a device and 65,536 characters in a browser, so 50 entries have room for 1,000 characters each.
 
 Each request holds the whole text, so sending it twice does no harm. Without a `timeout`, a request that never gets an answer would stop the task on the web.
 
