@@ -199,6 +199,8 @@ component Notes:
         text "Deleted" role="status"
 ```
 
+The web draws the alert itself. It shows the `aria-label` above the texts, unless a heading or a text in the alert already says it, and gives the alert a plain look in both themes. Once you style the `dialog`, its box and its buttons look as you write them.
+
 Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
 
 Leave `press` off the Cancel button. A Cancel with a `press` counts as another action, and a dialog without a cancel is no longer an alert. On iOS it becomes a menu, and a tap beside the menu closes it.

@@ -56,7 +56,7 @@ pub(super) fn find(plan: &Plan) -> Names {
 }
 
 /// Some arms are in no document.
-fn shown(plan: &Plan, arm: Option<ArmsId>) -> bool {
+pub(crate) fn shown(plan: &Plan, arm: Option<ArmsId>) -> bool {
     let guards = crate::expr::constant_guards(plan);
     let taken = |arm, region: exact_plan::RegionsId| {
         let guard = guards.iter().find(|(id, _)| *id == region.0);
