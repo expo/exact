@@ -109,8 +109,6 @@ pub enum TicketTarget {
     Shown = 0,
     /// No reveal follows.
     Missing = 1,
-    /// A windowed list can drop the row while it scrolls there.
-    Row = 2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -492,7 +490,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let pending = &mut self.window.pending_host_commands;
                     let at = pending.len() - usize::from(revealed);
                     if let Some(Reveal(RevealTarget::Row(row), _)) = pending.get(at) {
-                        session.aim_reveal(ticket, *row, false);
+                        session.aim_reveal(ticket, Some(*row));
                     }
                     let target = if revealed {
                         TicketTarget::Shown
@@ -665,7 +663,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    // Keep the first mounted match. Only picture sharing needs to know whether it is unique.
+    // Keep the first mounted match that nothing covers: a screen or tab under the open one
+    // stays mounted. Only picture sharing needs to know whether the match is unique.
     pub(super) fn command_targets(&self) -> BTreeMap<String, CommandTarget> {
         let mut targets = BTreeMap::<_, CommandTarget>::new();
         let Some(session) = &self.session else {
@@ -677,17 +676,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let row = reader.get(slot)?;
             let id = row.properties.owned(StringProperty::Id).ok()??;
             let node = numbers.held(slot).or_else(|| reader.number(slot))?;
-            Some((id, node, slot))
+            let unique = true;
+            Some((id, CommandTarget { node, slot, unique }))
         };
-        for (id, node, slot) in self.mounted_slots(&reader).filter_map(target) {
-            targets
-                .entry(id)
-                .and_modify(|entry| entry.unique = false)
-                .or_insert(CommandTarget {
-                    node,
-                    slot,
-                    unique: true,
-                });
+        let mut mounted: Vec<_> = self.mounted_slots(&reader).filter_map(target).collect();
+        mounted.sort_by_key(|(_, target)| self.view.scene.snapshot().inert(target.node));
+        for (id, target) in mounted {
+            let entry = targets.entry(id);
+            entry.and_modify(|t| t.unique = false).or_insert(target);
         }
         targets
     }
@@ -699,6 +695,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return;
         }
         self.collect_host_commands(None);
+        // A command can name a row that the host does not have yet.
+        #[cfg(exact_later_rows)]
+        if self.view.scene.waits() && !self.window.pending_host_commands.is_empty() {
+            return self.view.scene.hurry();
+        }
         let pending = core::mem::take(&mut self.window.pending_host_commands);
         let targets = std::cell::OnceCell::new();
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
@@ -744,13 +745,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     None
                 }
                 Reveal(destination, position) => {
-                    #[cfg(any(not(exact_core_product), exact_reveal_results))]
-                    let found = match destination {
-                        RevealTarget::Element(_) => TicketTarget::Shown,
-                        RevealTarget::Row(_) => TicketTarget::Row,
-                    };
                     let node = match destination {
-                        RevealTarget::Element(id) => target(&id).map(|t| (t.node, t.slot)),
+                        RevealTarget::Element(id) => {
+                            let found = target(&id).map(|t| (t.node, t.slot));
+                            #[cfg(any(test, all(target_vendor = "apple", exact_core_dynamic)))]
+                            if found.is_none_or(|t| self.view.scene.snapshot().inert(t.0)) {
+                                self.window.missed_reveal = Some(id);
+                            }
+                            found
+                        }
                         RevealTarget::Row(slot) => self.session.as_ref().and_then(|s| {
                             let reader = s.reader();
                             reader.get(slot)?;
@@ -761,10 +764,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     };
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
                     if let Some(ticket) = ticket.take() {
-                        let found = node.map_or(TicketTarget::Missing, |_| found);
-                        if let (TicketTarget::Row, Some((_, row))) = (found, node) {
+                        let mut found = TicketTarget::Missing;
+                        if node.is_some() {
+                            found = TicketTarget::Shown;
                             let session = self.session.as_mut().expect("open session");
-                            session.aim_reveal(ticket, row, true);
+                            session.aim_reveal(ticket, None);
                         }
                         let commands = &mut self.window.resolved_host_commands;
                         commands.push(RevealTicket(ticket, found));

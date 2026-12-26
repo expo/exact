@@ -52,6 +52,7 @@ final class SessionView: SessionViewBase {
   let blockHover = MacBlockHover()
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
+  var accessActions = MacAccessActions()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
@@ -508,6 +509,7 @@ final class SessionView: SessionViewBase {
         pointerInput.revalidate(self)
         if accepted {
           liveRegions.applied(self, revision)
+          accessActions.applied(self, revision)
           defaultFocus.offer(self)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
@@ -592,7 +594,7 @@ final class SessionView: SessionViewBase {
       }
       applyWindowScheme(UInt32(scheme))
     case 10...15, 53, 83: sharing.apply(self, kind, arg)
-    case 16...52, 54...56, 100...102, Float.leastNormalMagnitude.bitPattern...:
+    case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)

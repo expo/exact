@@ -252,6 +252,7 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     emit_host_init_and_window_links(selected, swift);
     crate::links_desktop::emit_live_regions(selected, swift);
     crate::links_desktop::emit_default_focus(selected, swift);
+    crate::links_desktop::emit_access_actions(selected, swift);
     crate::links_desktop::emit_disclosures(selected, swift);
     if selected.choice_states || selected.collects_menu_rows() {
         use exact_scene::state::{CHECKED, PRESSED, SELECTED};
@@ -500,16 +501,15 @@ struct MacSectionHeaders {
         else "@inline(__always) func macReadingOrder(_: SessionView?, _ sorted: [NSAccessibilityElementProtocol]?) -> [NSAccessibilityElementProtocol]? { sorted }\n");
     swift_sources!(swift; selected.scroll && selected.reveal => [include_str!("../swift/Reveal.swift")]
         else "struct MacReveal { @inline(__always) func apply(_ host: SessionView, _ id: UInt32, _ kind: UInt32) {} }
+@inline(__always) func carryMacReveal(_: NSView, by _: CGFloat, _ move: () -> Void) { move() }
 ");
     let results = selected.scroll && selected.reveal && selected.archive_plan.reveal_results;
     swift_sources!(swift; results => [
         include_str!("../../../apple/scene/RevealResults.swift"),
         include_str!("../swift/RevealFollowing.swift")
     ]
-        else r#"@inline(__always) func measuresReveal(_: SessionView) -> Bool { false }
-@inline(__always) func measureReveal(_: SessionView, _: UInt32, _: CGPoint) -> Bool { false }
-@inline(__always) func followMacReveal(_: SessionView, _: UInt32, _: UInt32, _: (id: UInt32, row: Bool)?, _: () -> Void) -> Bool { false }
-"#);
+        else "@inline(__always) func followMacReveal(_: SessionView, _: UInt32, _: UInt32, _: UInt32?, _: (((UInt32, CGPoint) -> Void)?) -> Void) -> Bool { false }
+");
     hooks! { swift, selected.scroll;
         @MainActor "macScrollIsLive(_ view: NSView) -> Bool" =>
             ["{ (view as? SceneScrollView)?.isLiveScrolling == true }"], "false";

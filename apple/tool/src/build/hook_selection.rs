@@ -119,6 +119,7 @@ impl SwiftHooks {
         let appearance = shared || fades_disabled(plan);
         self.visual_effects = appearance || selection::visual_effects(plan);
         self.snap = shared || selection::snap(plan);
+        self.later_rows = !self.development && exact_core_plan::lists::opens_long_pages(plan);
         // A reloadable host has no pills, so only the app's own faces link their field.
         self.field_atoms = own.config.inline_atoms && exact_core_plan::field_atoms(plan);
         self.field_presses = self.field_atoms && own.config.atom_press;
@@ -154,7 +155,12 @@ impl SwiftHooks {
         self.appearance_acceptance = (development || simulator) && app == "apple-appearance";
         let accessibility_fixture = matches!(
             app,
-            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints" | "editor-hints"
+            "product-tabs"
+                | "hidden-row-access"
+                | "inline-access"
+                | "tab-hints"
+                | "editor-hints"
+                | "disclosure-access"
         );
         self.notes_acceptance = development && app == "notes" && !is_resident;
         self.captured_input_acceptance = simulator
