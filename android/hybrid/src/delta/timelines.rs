@@ -1,7 +1,24 @@
 //! The drag that each `animation-timeline` follows (LLP 1057.003 D4).
 use exact_scene::motion::{decode_base64_wire, encode_base64_motion, names_timeline, WireTimeline};
-use exact_scene::{KeyframeAnim, Snapshot};
-use std::collections::BTreeMap;
+use exact_scene::{KeyframeAnim, Revision, Snapshot, Table};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Whether a revision can change what a follower finds: a box that comes, goes or moves in the
+/// tree, or a row that names a timeline.
+pub(super) fn may_change(patch: Option<&Revision>) -> bool {
+    patch.is_none_or(|rev| {
+        !rev.nodes.is_empty()
+            || !rev.keyframe_anims.is_empty()
+            || (rev.removals.iter())
+                .any(|r| r.table == Table::Node as u32 || r.table == Table::KeyframeAnim as u32)
+    })
+}
+
+/// Whether one of these boxes has a timeline, whose name its row must replace.
+pub(super) fn any_follows(snapshot: &Snapshot, keys: &BTreeSet<u32>) -> bool {
+    keys.iter()
+        .any(|&id| (snapshot.row::<KeyframeAnim>(id)).is_some_and(|(_, wire)| names_timeline(wire)))
+}
 
 /// The row of each box that follows a drag, with the source's node in place of the name's id.
 /// A name with no single source in its scope leaves the source zero.

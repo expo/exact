@@ -2,7 +2,7 @@
 use exact_core_plan::{
     closed_string_words, node_bindings, presentation::may_drag_along, BindingKey,
 };
-use exact_kernel_style::timeline::{self, AnimationRange, Offset};
+use exact_kernel_style::timeline::{self, AnimationRange, Axis, DragTimeline, Offset};
 use exact_kernel_style::{PropId, StyleId};
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use std::collections::BTreeSet;
@@ -58,12 +58,13 @@ pub fn dragged(plan: &Plan) -> BTreeSet<String> {
 
 /// Whether the element's own gesture moves it along the axis that its drag timeline reads.
 fn drags_itself(plan: &Plan, node: &NodesRow) -> bool {
+    timeline::link();
     let mut moves = true;
     if let Some(b) = last_style(plan, node, StyleId::DragTimeline) {
         all_words(plan, &b, |value| {
-            let mut words = value.split_ascii_whitespace();
-            moves &= words.next() == Some("none")
-                || may_drag_along(plan, node, words.next() == Some("x"));
+            moves &= DragTimeline::parse(value).is_some_and(|drag| {
+                drag.name.is_none() || may_drag_along(plan, node, drag.axis == Axis::X)
+            });
             true
         });
     }

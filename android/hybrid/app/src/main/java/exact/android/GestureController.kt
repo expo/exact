@@ -466,7 +466,7 @@ class GestureController(
             val node = scene.nodes[id] ?: continue
             val m = slot.style
             val key = styleKey(id)
-            if (slot.pending || !animate) {
+            if (slot.pending || slot.active && !animate) {
                 setStyle(key, 1, m.timing.takeIf { animate }, now, m.scale, m.scaleY)
                 if (m.observesOpacity) setStyle(key, 3, m.opacityTiming.takeIf { animate }, now, slot.opacity)
                 if (m.observesTranslate) setStyle(key, 0, m.translateTiming.takeIf { animate }, now, m.tx, m.ty, m.txPct, m.tyPct, node)

@@ -100,6 +100,10 @@ component App:
         crate::check_source(&request.app.join("app.contract"), &source.replace(from, to))
     };
     assert!(check("", "").is_empty(), "{:?}", check("", ""));
+    for same in ["--grade inline", "--grade X", "NONE"] {
+        let found = check("--grade x", same);
+        assert!(found.is_empty(), "{same}: {found:?}");
+    }
     for (from, to, message) in [
         ("swipe(right)", "tap(taps=2)", "would stand still"),
         ("--grade x", "--grade y", "would stand still"),

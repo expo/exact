@@ -168,6 +168,21 @@ final class KeyframesTest {
         check(canvas.gestureTransform$main(2).getTy() == 40, "keyframes at rest were sampled again");
     }
 
+    /** With system animations off, a drag moves the box without sending its keyframes again. */
+    private void followsADragWithAnimatorsOff() {
+        android.animation.ValueAnimator.enabled = false;
+        Native.active = false;
+        movesTo(8);
+        row("drag");
+        for (double y : new double[]{16, 40}) {
+            movesTo(y);
+            update();
+            check(canvas.gestureTransform$main(2).getTy() == y, "the box did not follow the drag");
+        }
+        played("4294967298 drag true");
+        android.animation.ValueAnimator.enabled = true;
+    }
+
     private void movesTo(double y) {
         Native.style = new double[]{0, y, 1, 0, 0, Double.NaN, 0, 0, 1};
     }
@@ -264,6 +279,7 @@ final class KeyframesTest {
         new KeyframesTest().startsAgainWhenAnimatorsReturn();
         SdkLevel.at(33, () -> new KeyframesTest().startsAgainInView());
         new KeyframesTest().followsADrag();
+        new KeyframesTest().followsADragWithAnimatorsOff();
         new KeyframesTest().offersOnlyADrawnButton();
         new KeyframesTest().isFoundOnlyWhileDrawn(0);
         new KeyframesTest().isFoundOnlyWhileDrawn(1);

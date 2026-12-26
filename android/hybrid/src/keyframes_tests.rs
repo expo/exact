@@ -401,18 +401,35 @@ component App:
     let bytes = boot(&inner).take_and_acknowledge_delta().unwrap();
     assert_eq!(source(&bytes).0, 0);
 
+    let press = |session: &mut crate::Session| {
+        let snap = session.snapshot();
+        let button = (snap.all_reading_order().into_iter())
+            .map(|key| snap.item(key).unwrap().node)
+            .find(|node| node.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        assert!(session.press(snap.header.revision, button.node, button.generation, 100));
+        session.take_and_acknowledge_delta().unwrap()
+    };
+
     // The box hears of a drag that goes, though its own styles stay as they are.
     let mut going = boot(&format!("      if on:\n  {CARD}"));
     let bytes = going.take_and_acknowledge_delta().unwrap();
     assert_ne!(source(&bytes).0, 0);
-    let snap = going.snapshot();
-    let button = (snap.all_reading_order().into_iter())
-        .map(|key| snap.item(key).unwrap().node)
-        .find(|node| node.flags & exact_scene::flag::PRESSABLE != 0)
-        .unwrap();
-    assert!(going.press(snap.header.revision, button.node, button.generation, 100));
-    let bytes = going.take_and_acknowledge_delta().unwrap();
-    assert_eq!(source(&bytes).0, 0);
+    assert_eq!(source(&press(&mut going)).0, 0);
+
+    // A change that moves no box in the tree sends only the row that it changes, still bound.
+    let rows = |bytes: &[u8]| bytes.windows(5).filter(|at| at == b"RVhLQ").count();
+    let inside = r#"        column width=8 height=8 translate=(on ? "0px 0px" : "9px 0px") animation="show 1s linear both" animation-timeline="--grade" animation-range="0px -64px"
+"#;
+    let mut turning = boot(&format!("{CARD}{inside}"));
+    assert_eq!(rows(&turning.take_and_acknowledge_delta().unwrap()), 2);
+    let bytes = press(&mut turning);
+    assert_eq!((rows(&bytes), source(&bytes).0), (1, node(&turning)));
+    let mut painting = boot(&format!(
+        "{CARD}      column width=9 height=9 background-color=(on ? \"red\" : \"blue\")\n"
+    ));
+    assert_eq!(rows(&painting.take_and_acknowledge_delta().unwrap()), 1);
+    assert_eq!(rows(&press(&mut painting)), 0);
 }
 
 #[cfg(all(exact_native, exact_android_canvas, exact_android_keyframes))]

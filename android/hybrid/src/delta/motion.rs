@@ -14,15 +14,7 @@ pub(super) fn encode_motion(
     use exact_scene::{KeyframeAnim, NativeEvent};
     const KEYFRAMES: bool = cfg!(exact_android_keyframes);
 
-    // A box that comes, goes or takes another name can change what any follower finds.
-    #[cfg(any(test, exact_android_drag_timelines))]
-    let followers = super::timelines::followers(snapshot);
-    #[cfg(not(any(test, exact_android_drag_timelines)))]
-    let followers = std::collections::BTreeMap::<u32, String>::new();
     let mut keys = BTreeSet::new();
-    if KEYFRAMES {
-        keys.extend(followers.keys());
-    }
     if let Some(rev) = patch {
         keys.extend(rev.transforms.iter().map(|row| row.node));
         keys.extend(rev.gestures.iter().map(|row| row.node));
@@ -49,6 +41,21 @@ pub(super) fn encode_motion(
             keys.insert(id);
         }
     }
+    #[cfg(any(test, exact_android_drag_timelines))]
+    let followers = {
+        let moved = super::timelines::may_change(patch);
+        let found = if moved || super::timelines::any_follows(snapshot, &keys) {
+            super::timelines::followers(snapshot)
+        } else {
+            Default::default()
+        };
+        if KEYFRAMES && moved {
+            keys.extend(found.keys());
+        }
+        found
+    };
+    #[cfg(not(any(test, exact_android_drag_timelines)))]
+    let followers = std::collections::BTreeMap::<u32, String>::new();
     keys.retain(|id| snapshot.item(*id).is_some());
     if keys.is_empty() {
         return;
