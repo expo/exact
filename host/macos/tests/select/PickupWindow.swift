@@ -83,7 +83,7 @@ extension ExactMacAppDelegate {
       fatalError("accepted title history: \(history)")
     }
     checkFruit("Pear", 2)
-    precondition(fruitButton.itemTitles == ["Granny Smith", "Pear", "Other"])
+    precondition(fruitButton.itemTitles == ["Granny Smith", "Pear", "Other \u{585A}"])
     let revision = scene.header.revision
     precondition(select.selectValueFromScript("other"))
     checkFruit("Pear", 2)
@@ -153,6 +153,11 @@ extension ExactMacAppDelegate {
     check(6, decomposed)
     precondition(host.performAccessiblePress(swap))
     check(5, decomposed)
+    // Swift calls the old and the new title equal. The fonts draw them differently.
+    guard fruitButton.itemTitles[2].unicodeScalars.last?.value == 0xFA10 else {
+      fatalError("the menu kept a title of other code points")
+    }
+    checkFruit("Pear", 2)
     choose(6)
     check(6, "\u{304c}")
     choose(3)

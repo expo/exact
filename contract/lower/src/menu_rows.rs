@@ -30,12 +30,19 @@ fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a str> {
 /// A popover and its immediate sections can each supply native menu rows (LLP 1021 D3).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Parent {
+    /// `role="menu"`, or a popover whose role is not known here.
+    Menu,
+    /// Any other popover.
     Popover,
     Section,
     Alert,
 }
 
 impl Parent {
+    pub(crate) fn popover(self) -> bool {
+        matches!(self, Self::Menu | Self::Popover)
+    }
+
     /// Menu container state for this element's children, and the button context
     /// restriction (if any) inherited by its children.
     pub(crate) fn step(
@@ -51,8 +58,9 @@ impl Parent {
         {
             Some(Self::Alert)
         } else if has(attrs, "popover") {
-            Some(Self::Popover)
-        } else if parent == Some(Self::Popover)
+            let panel = literal(attrs, "role").map_or(!has(attrs, "role"), |role| role != "menu");
+            Some(if panel { Self::Popover } else { Self::Menu })
+        } else if parent.is_some_and(Self::popover)
             && !button
             && literal(attrs, "role") == Some("group")
         {
@@ -61,7 +69,8 @@ impl Parent {
             None
         };
         // A nested popover or section supplies its own rows; it is no row of its parent's.
-        let menu_row = matches!(parent, Some(Self::Popover | Self::Section)) && next.is_none();
+        let menu_row =
+            matches!(parent, Some(Self::Menu | Self::Popover | Self::Section)) && next.is_none();
         (
             next,
             crate::controls::button_context(tag, control, menu_row),

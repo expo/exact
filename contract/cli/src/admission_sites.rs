@@ -561,6 +561,15 @@ impl SourceMap {
                 ),
             ));
         }
+        if target != "ios" {
+            for &span in &sites.button_subtitles {
+                errors.push(refusal(
+                    "lower-button-style-attr",
+                    span,
+                    format!("`{target}` shows the two `text`s of a native button on one line and cannot stack them. Write one `text`, or a custom button (`appearance=\"none\"`) with both, or target web or iOS."),
+                ));
+            }
+        }
         let plays_axes = matches!(target, "ios" | "macos");
         if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
             errors.push(refusal(
