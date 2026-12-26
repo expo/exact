@@ -206,7 +206,7 @@ function styledEditor(){
     });
   }
   function input(type,data=null){
-    n.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:type,data,isComposing:!!composing}));
+    n.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:type,data/*task{*/,isComposing:!!composing/*}else{*//*}task*/}));
   }
   // A saved draft may already exceed the limit. Let each edit shorten it.
   function overLimit(text){
@@ -262,12 +262,15 @@ function styledEditor(){
 /*}else{*//*}beforeinput*/    read();
     if(splice(start,end,data,type))input(type,data);
   }
-  // The box of a task under the pointer, or beside it before the words of its first line.
+/*task{*/  // The box of a task under the pointer, or beside it before the words of its first line.
   function boxAt(e){
     const line=e.target.closest('[data-exact-line=task],[data-exact-line=done]');
     const run=line&&runs.find(([,,text,,node])=>/^[☐☑]$/.test(text)&&line.contains(node));
     if(!run||closed())return;
-    const mark=run[4].parentNode.getBoundingClientRect(),{top}=line.getBoundingClientRect();
+    const marker=run[4].parentNode;
+    // Words of a second row can stand below the box.
+    if(e.target!==line&&!marker.contains(e.target))return;
+    const mark=marker.getBoundingClientRect(),{top}=line.getBoundingClientRect();
     // As tall as the first line, and at least 24px where the item is.
     if(e.clientY<Math.max(top+24,mark.top+mark.bottom-top)&&
       (getComputedStyle(line).direction==='rtl'?e.clientX>mark.left:e.clientX<mark.right))return run;
@@ -294,7 +297,7 @@ function styledEditor(){
     // No blur follows to report the change.
     if(document.activeElement!==n)n.dispatchEvent(new Event('change',{bubbles:true}));
   }
-  function history(reverse){
+/*}else{*//*}task*/  function history(reverse){
     if(closed()||composing)return;
     const state=(reverse?undo:redo).pop();
     if(!state)return;
@@ -370,17 +373,18 @@ function styledEditor(){
     e.clipboardData.setData('text/plain',value.slice(start,end));
     if(type==='cut'&&/*beforeinput{*/propose('deleteByCut')&&/*}else{*//*}beforeinput*/splice(start,end,'','deleteByCut'))input('deleteByCut');
   });
-/*}else{*//*}atoms*/  let pressed;
+/*}else{*//*}atoms*//*task{*/  let pressed;
   n.addEventListener('mousedown',e=>{
     pressed=!e.button&&!e.defaultPrevented&&boxAt(e);
     // The focus and the caret stay where they are.
     if(pressed)e.preventDefault();
   });
   n.addEventListener('click',e=>{
-    const run=pressed&&boxAt(e);
+    // A click without a pointer has no detail and no place.
+    const run=pressed&&e.detail&&boxAt(e);
     if(run)tick(run);
   });
-  n.addEventListener('paste',e=>{
+/*}else{*//*}task*/  n.addEventListener('paste',e=>{
     if(e.defaultPrevented||composing||!e.clipboardData)return;
     e.preventDefault();insert(e.clipboardData.getData('text/plain').replace(/\r\n?/g,'\n'),'insertFromPaste');
   });
@@ -446,9 +450,9 @@ function styledEditor(){
   // cancelable beforeinput. Map only the changed visible text to source.
   n.addEventListener('input',e=>{
     if(composing){
-      // A press on a box does not end the composition.
+/*task{*/      // A press on a box does not end the composition.
       if(!e.isTrusted&&e.inputType==='insertReplacementText')return;
-      if(e.isComposing){
+/*}else{*//*}task*/      if(e.isComposing){
         composing.data=e.data;
         composing.pending=replace(composing[1],composing[2],e.data??'');
         return;

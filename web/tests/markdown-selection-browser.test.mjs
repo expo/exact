@@ -898,6 +898,16 @@ test.each(engines)('%s: a press on the box of a task ticks it and moves nothing'
         const {x,y,height}=await line('Send').boundingBox();
         await press(x+20,y+height-4);
         expect(await caret()).toBeGreaterThan(text.indexOf('Send'));
+        // Nor have its words, where the box hangs beside them and the rows are lower than the target.
+        await field.evaluate(n=>n.style.lineHeight='16px');
+        await line('Send').evaluate(n=>n.style.setProperty('--exact-hang','0em'));
+        const below=await line('Send').evaluate(n=>{
+          const {left,top}=n.getBoundingClientRect(),{paddingLeft}=getComputedStyle(n);
+          return [left+parseFloat(paddingLeft)+2,top+20];
+        });
+        await press(...below);
+        expect(await model()).toBe(text);
+        await field.evaluate(n=>{n.style.lineHeight='';n._styled.refresh()});
       }
       if(!touch){
         // A drag that starts on the words and ends on the box selects.
@@ -908,6 +918,12 @@ test.each(engines)('%s: a press on the box of a task ticks it and moves nothing'
         await page.mouse.up();
         expect((await live())[0]).toContain('Book');
         await page.mouse.click(mark.x+4,mark.y+mark.height/2,{button:'right'});
+        // A press that ends outside the field is over. A later click without a pointer is not its end.
+        await page.mouse.move(mark.x+4,mark.y+mark.height/2);
+        await page.mouse.down();
+        await other.hover();
+        await page.mouse.up();
+        await line('Book').locator('[data-exact-marker]').evaluate(n=>n.click());
       }
       expect(await model()).toBe(text);
       expect(await count()).toBe(edits);
@@ -918,9 +934,20 @@ test.each(engines)('%s: a press on the box of a task ticks it and moves nothing'
       expect(await model()).toBe(text=text.replace('[x] Ask','[ ] Ask'));
       await field.evaluate(n=>n.removeAttribute('dir'));
 
-      // A field that refuses edits refuses a press.
+      // A field that refuses edits refuses a press. An edit that keeps the length needs no room.
+      const cursor=()=>line('Send').locator('[data-exact-marker]').evaluate(n=>getComputedStyle(n).cursor);
+      expect(await cursor()).toBe('pointer');
+      await field.evaluate((n,max)=>n.setAttribute('maxlength',max),text.length);
+      await box('Ask');
+      await box('Ask');
+      expect(await count()).not.toBe(edits);
+      await field.evaluate((n,max)=>n.setAttribute('maxlength',max),text.length-1);
+      await box('Send');
+      expect(await model()).toBe(text);
+      await field.evaluate(n=>n.removeAttribute('maxlength'));
       await page.getByRole('button',{name:'Lock'}).click();
       await page.waitForFunction(()=>document.querySelector('[aria-label=Page]').readOnly);
+      expect(await cursor()).not.toBe('pointer');
       await box('Send');
       await page.getByRole('button',{name:'Lock'}).click();
       await page.waitForFunction(()=>!document.querySelector('[aria-label=Page]').readOnly);
