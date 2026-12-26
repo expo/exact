@@ -1181,6 +1181,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if guarded {
             self.discard_window_launches();
         }
+        self.drop_kept();
         guarded
+    }
+
+    /// A `reset` ends a person's use of the app, so the next launch starts without kept answers.
+    pub(super) fn drop_kept(&mut self) {
+        if let Some(store) = &mut self.kept {
+            store.dirty |= !store.image.entries.is_empty();
+            store.image.entries.clear();
+        }
     }
 }

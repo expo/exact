@@ -715,3 +715,215 @@ component App:
         }
     }
 }
+
+/// `GUARD` and `REFUSED` stand for the guards, so that one app has them and another has none.
+const SIGN_OUT: &str = r#"type Session = {
+  admin: bool,
+  signedIn: bool,
+}
+type Orders = {
+  title: string,
+}
+source getSession() -> Session:
+  url "https://notes.example/session"
+source getOrders(of: string) -> Orders:
+  url "https://notes.example/orders/{of}"
+routes nav:
+  tab home "/"
+  tab account "/account"GUARD
+  tab admin "/admin"REFUSED
+  login "/login"
+component App:
+  resource session = getSession() as shape Session else empty() keep
+  resource orders = getOrders("now") as shape Orders else empty(title="none") keep
+  resource past = getOrders("past") when top(nav).name == "home" as shape Orders else empty(title="no past") keep
+  action out():
+    nav = reset(nav, "/login")
+  action again():
+    refresh session
+    refresh orders
+  action enter():
+    nav = reset(nav, "/")
+    refresh orders
+  action open():
+    nav = go(nav, "/")
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text top(nav).name
+      text orders.title
+      text past.title
+      button "Out" press=out
+      button "Again" press=again
+      button "Enter" press=enter
+      button "Open" press=open
+"#;
+const OUT: usize = 0;
+const AGAIN: usize = 1;
+const ENTER: usize = 2;
+const OPEN: usize = 3;
+
+struct SignOut {
+    engine: CoreEngine,
+    scene: exact_scene::Snapshot,
+}
+
+impl SignOut {
+    fn plan(guards: bool) -> exact_plan::Plan {
+        let guard = |on: &str| match guards {
+            true => format!("\n    when session.{on} else redirect login"),
+            false => String::new(),
+        };
+        let app = SIGN_OUT.replace("GUARD", &guard("signedIn"));
+        contract::compile(&app.replace("REFUSED", &guard("admin"))).unwrap()
+    }
+
+    fn open(plan: &exact_plan::Plan, session: u64, image: &[u8]) -> Self {
+        let vp = Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        };
+        let mut engine = CoreEngine::new(plan, session, test_host(vp)).unwrap();
+        engine.open_kept("/account", image).unwrap();
+        let scene = exact_scene::Snapshot::default();
+        Self { engine, scene }
+    }
+
+    fn texts(&mut self) -> Vec<String> {
+        apply_and_texts(&mut self.engine, &mut self.scene).0
+    }
+
+    fn press(&mut self, button: usize) {
+        let (_, buttons) = apply_and_texts(&mut self.engine, &mut self.scene);
+        let node = buttons[button];
+        self.engine.post(Event::Press { node });
+        assert_eq!(self.engine.run(), Verdict::Accepted);
+    }
+
+    fn answer(&mut self, body: &str) {
+        for ask in self.engine.take_work() {
+            self.engine.deliver(&ask.capability, response(body));
+        }
+    }
+
+    /// The new image and the names of its answers, if the host has one to write.
+    fn kept(&mut self, plan: &exact_plan::Plan) -> Option<(Vec<u8>, Vec<String>)> {
+        let image = self.engine.take_kept()?;
+        let kept = exact_core_plan::kept::KeptImage::decode(plan, &image).unwrap();
+        Some((image, kept.entries.into_keys().collect()))
+    }
+}
+
+fn response(body: &str) -> Reply {
+    Reply::Response {
+        status: 200,
+        headers: vec![],
+        body: body.into(),
+    }
+}
+
+const FIRST: &str = r#"{"admin":true,"signedIn":true,"title":"first"}"#;
+
+#[test]
+fn a_reset_ends_every_kept_answer() {
+    for case in ["no guard", "the app", "a guard", "another window"] {
+        let plan = SignOut::plan(case != "no guard");
+        let mut window = SignOut::open(&plan, 1, &[]);
+        let app = ExactApp::new(&plan);
+        window.engine.attach_app(app.clone(), true, || {});
+        window.answer(FIRST);
+        let (image, names) = window.kept(&plan).unwrap();
+        assert_eq!(names, ["orders", "session"], "{case}");
+        match case {
+            // The guard of a tab that is not open refuses, and the engine resets the router.
+            "a guard" => {
+                window.press(AGAIN);
+                window.answer(r#"{"admin":false,"signedIn":true,"title":"second"}"#);
+            }
+            "another window" => {
+                let mut other = SignOut::open(&plan, 2, &image);
+                other.engine.attach_app(app, false, || {});
+                other.answer(FIRST);
+                other.press(OUT);
+                assert!(window.engine.sync_auth_fence());
+            }
+            _ => window.press(OUT),
+        }
+        assert_eq!(window.engine.url(), "/login", "{case}");
+        let (image, names) = window.kept(&plan).expect("a changed image");
+        assert!(names.is_empty(), "{case}: {names:?}");
+
+        // The next launch has no connection.
+        let mut next = SignOut::open(&plan, 3, &image);
+        for ask in next.engine.take_work() {
+            let reply = Reply::Failed {
+                kind: FailureKind::Network,
+                message: "offline".into(),
+            };
+            next.engine.deliver(&ask.capability, reply);
+        }
+        let place = if case == "no guard" {
+            "account"
+        } else {
+            "login"
+        };
+        let texts = next.texts();
+        assert!(texts.iter().any(|t| t == place), "{case}: {texts:?}");
+        assert!(!texts.iter().any(|t| t == "first"), "{case}: {texts:?}");
+    }
+}
+
+#[test]
+fn an_answer_from_before_a_reset_is_not_kept() {
+    for guards in [false, true] {
+        let plan = SignOut::plan(guards);
+        let mut window = SignOut::open(&plan, 1, &[]);
+        window.answer(FIRST);
+        window.press(AGAIN);
+        let late = window.engine.take_work();
+        assert_eq!(late.len(), 2);
+        window.press(OUT);
+        window.kept(&plan);
+        for ask in late {
+            window.engine.deliver(&ask.capability, response(FIRST));
+        }
+        assert_eq!(window.kept(&plan), None, "guards: {guards}");
+
+        // A sign-in asks for the next person's answer in the action that resets.
+        window.press(ENTER);
+        window.answer(r#"{"admin":true,"signedIn":true,"title":"next"}"#);
+        let (_, names) = window.kept(&plan).expect("a changed image");
+        assert_eq!(names, ["orders", "past"], "guards: {guards}");
+    }
+}
+
+#[test]
+fn a_resource_that_opens_after_a_reset_starts_without_a_kept_answer() {
+    for case in ["no reset", "the app", "another window"] {
+        let plan = SignOut::plan(true);
+        let mut first = SignOut::open(&plan, 1, &[]);
+        first.answer(FIRST);
+        first.press(OPEN);
+        first.answer(r#"{"title":"old"}"#);
+        let (image, _) = first.kept(&plan).unwrap();
+
+        let mut window = SignOut::open(&plan, 2, &image);
+        let app = ExactApp::new(&plan);
+        window.engine.attach_app(app.clone(), true, || {});
+        window.answer(FIRST);
+        match case {
+            "the app" => window.press(OUT),
+            "another window" => {
+                let mut other = SignOut::open(&plan, 3, &image);
+                other.engine.attach_app(app, false, || {});
+                other.answer(FIRST);
+                other.press(OUT);
+                assert!(window.engine.sync_auth_fence());
+            }
+            _ => {}
+        }
+        window.press(OPEN);
+        let old = window.texts().iter().any(|t| t == "old");
+        assert_eq!(old, case == "no reset", "{case}");
+    }
+}

@@ -779,8 +779,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.window.seen_auth_epoch = epoch;
         self.discard_window_launches();
+        self.drop_kept();
         if let Some(session) = &mut self.session {
             session.discard_launches();
+            session.end_kept();
         }
         // Drop all pre-fence queued inputs and rotate async reply authority (`P14`).
         // `self.view.generation` stays bound to `self.view.scene`'s immutable consumer generation;
