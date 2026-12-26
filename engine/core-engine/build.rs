@@ -94,6 +94,11 @@ fn main() {
     let product = enabled("CORE_PRODUCT");
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let general = !no_std && !product;
+    println!("cargo:rustc-check-cfg=cfg(exact_live_streams)");
+    let streams = development || env::var_os("CARGO_FEATURE_EVENT_STREAMS").is_some();
+    if (general && streams) || enabled("EVENT_STREAMS") {
+        println!("cargo:rustc-cfg=exact_live_streams");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_names_issuers)");
     if !no_std && (development || enabled("IOS_DEVELOPMENT") || enabled("CORE_DEVELOPMENT")) {
         println!("cargo:rustc-cfg=exact_names_issuers");

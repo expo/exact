@@ -952,3 +952,22 @@ fn seeded_a_menu_bar_needs_the_standard_program_and_keys_that_windows_sends() {
         assert!(message.contains("Write `Mod`"), "{message}");
     }
 }
+
+#[test]
+fn only_an_app_with_a_stream_needs_the_streams_program() {
+    let feed = |header: &str| {
+        plan(&format!(
+            "source edits() -> string:\n  url \"https://example.test/edits\"\n{header}component App:\n  resource event = edits() as shape string else empty()\n  view:\n    text event\n"
+        ))
+    };
+    let (mut app, _) = hello();
+    let header = "  header \"Authorization\" \"Bearer x\"\n";
+    assert_eq!(admit(&feed(""), &app).unwrap(), Runner::Standard);
+    assert!(refused(&feed(header)).contains("Windows cannot send"));
+    app.streams = "event record - - 60000 0".into();
+    let bytes = encode(&app, &feed(header), &Art::default()).unwrap();
+    assert_eq!(decode(&bytes, Runner::Streams).unwrap().0, app);
+    assert!(decode(&bytes, Runner::Web).is_err());
+    let secret = header.replace("Bearer x", "Bearer {secret:token}");
+    assert!(admit(&feed(&secret), &app).is_err());
+}
