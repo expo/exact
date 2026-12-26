@@ -112,26 +112,59 @@ final class Observe: XCTestCase {{
     super::ui::run_xctest(&device, "testPositionArea", &test)
 }
 
+/// A dialog with its own background is laid out in the page's document. Each app starts that
+/// document somewhere else: inside the safe area, below a navigation bar, or at the window's edge.
 #[test]
-#[ignore = "drives two linked release apps on the iOS simulator"]
-fn a_dialog_that_fills_the_page_starts_where_the_page_does() -> Result<()> {
+#[ignore = "drives four linked release apps on the iOS simulator"]
+fn dialogs_keep_their_place_in_every_kind_of_page() -> Result<()> {
+    const PAGE: &str = r##"      text "Head"
+      column padding-top="PAD":
+        for name in ["top", "middle", "bottom", "fill"] key=name:
+          button `Open ${name}` commandfor=name command="show-modal"
+      text "Foot"
+"##;
+    // XCTest cannot tap under the status bar, so the buttons stay clear of the edges.
+    const DIALOGS: &str = r##"      dialog id="top" aria-label="At the top" position="absolute" top=0 left=0 right=0 margin=0 width="100%" max-width="100%" height="fit-content" background-color="#ffeecc":
+        text "Top"
+        button "Close top" commandfor="top" command="close" margin-top=160
+      dialog id="middle" aria-label="In the middle" position="absolute" inset=0 margin="auto" width=280 height="fit-content" background-color="#ffeecc":
+        button "Close middle" commandfor="middle" command="close"
+      dialog id="bottom" aria-label="At the bottom" position="absolute" bottom=0 left=0 right=0 margin=0 width="100%" max-width="100%" height="fit-content" background-color="#ffeecc":
+        button "Close bottom" commandfor="bottom" command="close" margin-bottom=160
+        text "Bottom"
+      dialog id="fill" aria-label="Over the page" position="absolute" inset=0 width="100%" height="100%" max-width="100%" max-height="100%" background-color="#ffeecc":
+        column height="100%" justify-content="space-between":
+          text "First"
+          button "Close fill" commandfor="fill" command="close"
+          text "Last"
+"##;
+    let single = |fit: &str| {
+        format!(
+            "component App:\n  view:\n    main{fit} width=\"100%\" height=\"100%\" display=\"flex\" flex-direction=\"column\" justify-content=\"space-between\":\n{}{DIALOGS}",
+            PAGE.replace("PAD", "0px")
+        )
+    };
+    let routed = |header: &str, pad: &str| {
+        format!(
+            "routes nav:\n  home \"/\" Home\ncomponent App:\n  view:\n    main width=\"100%\" height=\"100%\":\n      outlet\n{DIALOGS}component Home:\n  view:\n    column position=\"absolute\" inset=0 justify-content=\"space-between\"{header}{}",
+            PAGE.replace("PAD", pad)
+        )
+    };
+    let bar = ":\n      header:\n        h2 \"Title\"\n";
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let device = Simulator::named_for_automation(&format!("dialog-fills-{}", std::process::id()))?;
+    let device = Simulator::named_for_automation(&format!("dialog-places-{}", std::process::id()))?;
     let mut apps = Vec::new();
-    for (name, fit) in [
-        ("dialog-auto", ""),
-        ("dialog-cover", r#" viewport-fit="cover""#),
+    for (name, source) in [
+        ("dialog-plain", single("")),
+        ("dialog-cover", single(" viewport-fit=\"cover\"")),
+        ("dialog-bar", routed(bar, "0px")),
+        // This page reads its own insets. Its text stays inside the safe area, and its dialogs are
+        // laid out in the whole window.
+        (
+            "dialog-owner",
+            routed(":\n", "var(--exact-safe-area-inset-top)"),
+        ),
     ] {
-        let source = format!(
-            r##"component App:
-  view:
-    main{fit} width="100%" height="100%":
-      text "Page"
-      button "Open" commandfor="settings" command="show-modal" margin-top=200
-      dialog id="settings" aria-label="Settings" position="absolute" inset=0 width="100%" height="100%" max-width="100%" max-height="100%" background-color="#ffeecc":
-        button "Done" commandfor="settings" command="close"
-"##
-        );
         let path = dir.path().join(format!("{name}.contract"));
         fs::write(&path, source).map_err(|e| e.to_string())?;
         let options = build::Options {
@@ -141,28 +174,53 @@ fn a_dialog_that_fills_the_page_starts_where_the_page_does() -> Result<()> {
         };
         let app = build::build_app_core_from(options, name, &path)?;
         device.install(&app)?;
-        apps.push(format!("{:?}", app.identifier));
+        apps.push(format!("({name:?}, {:?})", app.identifier));
     }
     let test = format!(
         r#"import XCTest
 final class Observe: XCTestCase {{
-  @MainActor func testDialogTop() {{
-    for id in [{}] {{
+  @MainActor func testDialogPlaces() {{
+    for (name, id) in [{}] {{
       let app = XCUIApplication(bundleIdentifier: id)
       app.launch()
-      XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 10))
-      let top = app.staticTexts["Page"].frame.minY
-      app.buttons["Open"].tap()
-      let done = app.buttons["Done"]
-      XCTAssertTrue(done.waitForExistence(timeout: 10))
-      let level = NSPredicate {{ _, _ in abs(done.frame.minY - top) < 1 }}
-      wait(for: [expectation(for: level, evaluatedWith: nil)], timeout: 5)
+      XCTAssertTrue(app.staticTexts["Head"].waitForExistence(timeout: 10), name)
+      let window = app.windows.firstMatch.frame
+      var head = app.staticTexts["Head"].frame.minY
+      var foot = app.staticTexts["Foot"].frame.maxY
+      let bar = app.navigationBars.firstMatch
+      switch name {{
+      case "dialog-plain": XCTAssertTrue(head > 20 && foot < window.maxY - 20, "\(name) \(head) \(foot)")
+      case "dialog-bar": XCTAssertTrue(bar.exists && head >= bar.frame.maxY - 1, "\(name) \(head)")
+      case "dialog-owner": (head, foot) = (window.minY, window.maxY)
+      default: XCTAssertTrue(head < 1 && foot > window.maxY - 1, "\(name) \(head) \(foot)")
+      }}
+      let texts = app.staticTexts
+      let places: [(String, [(XCUIElement, @MainActor (CGRect) -> CGFloat, CGFloat)])] = [
+        ("top", [(texts["Top"], {{ $0.minY }}, head)]),
+        ("middle", [(app.buttons["Close middle"], {{ $0.midY }}, (head + foot) / 2)]),
+        ("bottom", [(texts["Bottom"], {{ $0.maxY }}, foot)]),
+        ("fill", [(texts["First"], {{ $0.minY }}, head), (texts["Last"], {{ $0.maxY }}, foot)]),
+      ]
+      for (dialog, edges) in places {{
+        app.buttons["Open \(dialog)"].tap()
+        let close = app.buttons["Close \(dialog)"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "\(name) \(dialog)")
+        for (element, edge, place) in edges {{
+          let deadline = Date(timeIntervalSinceNow: 5)
+          while abs(edge(element.frame) - place) >= 1 && Date() < deadline {{
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+          }}
+          XCTAssertEqual(edge(element.frame), place, accuracy: 1, "\(name) \(dialog)")
+        }}
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10), "\(name) \(dialog) stays")
+      }}
     }}
   }}
 }}"#,
         apps.join(", ")
     );
-    super::ui::run_xctest(&device, "testDialogTop", &test)
+    super::ui::run_xctest(&device, "testDialogPlaces", &test)
 }
 
 /// Hold the app's request for rows until the UI test names a change.
