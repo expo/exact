@@ -21,15 +21,18 @@ LEFT, WIDTH, HEIGHT = 33, 302, 151
 CONTRACT = f"""
 component App:
   state seen = true
+  state above = 140
 
   action heard(text: string):
-    seen = !seen
+    if text == "KeyM":
+      above = above + 1
+    if text == "KeyO":
+      seen = !seen
 
   view:
-    scroll width="100%" height="100%":
-      column width=400 height=1300 padding={LEFT} padding-top=140:
-        canvas surface=lines() message=heard opacity=(seen ? 1 : 0) width={WIDTH} height={HEIGHT}
-        text (seen ? "Seen" : "Not seen")
+    column width=400 height="100%" padding={LEFT} padding-top=(above):
+      canvas surface=lines() message=heard opacity=(seen ? 1 : 0) width={WIDTH} height={HEIGHT}
+      text (seen ? "Seen" : "Not seen")
 """
 APP = {"app": {"id": "org.exact3.lines", "name": "Lines"}, "host": {"linux": {}},
        "surfaces": {"lines": "lines_view::Lines"}}
@@ -101,7 +104,7 @@ impl Surface for Lines {
                 tell(format!("pressed {} {}\\n", p.at[0], p.at[1]));
             }
             Input::Key(key) if key.down && key.code == "KeyR" => self.runs = !self.runs,
-            Input::Key(key) if key.down && key.code == "KeyO" => cx.send("other").unwrap(),
+            Input::Key(key) if key.down => cx.send(key.code).unwrap(),
             Input::Key(key) if !key.down => tell("released\\n".into()),
             _ => {}
         }
@@ -131,7 +134,7 @@ welcome-dialog-last-shown-version='999'
 enable-hot-corners=false
 """
 MUTTER = "org.gnome.Mutter."
-ESCAPE, TAB, KEY_R, KEY_O, KEY_H, ALT, UP, SUPER = 1, 15, 19, 24, 35, 56, 103, 125
+ESCAPE, TAB, KEY_R, KEY_O, KEY_H, KEY_M, ALT, UP, SUPER = 1, 15, 19, 24, 35, 50, 56, 103, 125
 RED, WHITE, BLACK = b"\xff\0\0", b"\xff\xff\xff", b"\0\0\0"
 
 
@@ -205,9 +208,6 @@ class Shell:
     def press(self):
         for down in (True, False):
             self.input("NotifyPointerButton", "(ib)", 0x110, down)
-
-    def wheel(self, steps):
-        self.input("NotifyPointerAxisDiscrete", "(ui)", 0, steps)
 
     def key(self, *codes):
         for down in (True, False):
@@ -288,10 +288,9 @@ class Shown:
         """Nothing draws, and no message goes to the compositor or comes from it."""
         def quiet():
             since = self.now()
-            time.sleep(4)
+            time.sleep(2)
             return not self.told(since)
 
-        # GTK's scrollbar fades twice in the three seconds after the wheel.
         until(f"quiet window before {what}", quiet)
         since = self.now()
         # The rest is what this measures, so nothing can end the wait sooner.
@@ -302,8 +301,12 @@ class Shown:
 def scales(shown):
     """One new size for each scale, whose pixels are the monitor's, and presses at the right point."""
     shell = shown.shell
-    # This window starts at the left side of the monitor and has a whole number of pixels at each
-    # scale. In another one, Wayland's points can be up to half a pixel away from the pixels.
+    # Nothing but the scale changes in a window that keeps its size.
+    for scale in (2, 1):
+        shell.scale(float(scale))
+        shown.lines((WIDTH * scale, HEIGHT * scale), f"a small window at scale {scale}")
+    # A maximised window starts at the left side of the monitor and has a whole number of pixels at
+    # each scale. In another one, Wayland's points can be up to half a pixel away from the pixels.
     until("maximised window", lambda: shell.key(SUPER, UP) or (
         shown.lines((WIDTH, HEIGHT), "maximised")[0] == LEFT))
     for scale in (1.0, 2.0, 1.5, 1.25):
@@ -322,12 +325,9 @@ def scales(shown):
             pressed = until(f"press at {at}", lambda: shown.told(before, "pressed"))[0]
             off = [float(point) * scale - wanted for point, wanted in zip(pressed.split()[1:], at)]
             assert max(map(abs, off)) < 0.05, (scale, at, pressed)
-        # The wheel moves the page under the canvas to another part of a pixel.
-        shown.point((left + 41.5) / scale, (top + size[1]) / scale + 20)
-        for steps in (1, -1):
-            shell.wheel(steps)
-            until("scroll", lambda: (
-                shown.lines(size, f"scrolled at scale {scale}")[1] == top) == (steps < 0))
+        # A point further down the canvas starts at another part of a pixel.
+        shell.key(KEY_M)
+        until("moved canvas", lambda: shown.lines(size, f"moved at scale {scale}")[1] != top)
         drew = set(shown.told(since, "drew"))
         assert drew <= {f"drew {size[0]} {size[1]} {scale:g}"}, (scale, drew)
         print(f"scale {scale}: {size[0]} by {size[1]} pixels", flush=True)
@@ -340,13 +340,10 @@ def rests(shown, size, x, y):
     """No work when nothing changes and in a window that nobody sees. The canvas has x and y in it."""
     shell = shown.shell
     shown.rests(10, "rest")
-    shown.point(x, y + HEIGHT)
     shell.key(KEY_O)
     until("canvas without opacity", lambda: shell.picture().lines(size) == "no red edge")
-    shell.wheel(1)
-    time.sleep(1)
+    shell.key(KEY_M)
     shown.rests(3, "a canvas without opacity")
-    shell.wheel(-1)
     shown.point(x, y)
     since = shown.now()
     # The key also changes a text. GTK then repeats the last move of the pointer, which is no new one.

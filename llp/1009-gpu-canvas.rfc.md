@@ -21,7 +21,7 @@
 | `1009/cells-keep-their-glyphs` | No cell shows the glyph of another, however many characters pass (D13). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
 | `1009/glyphs-by-name` | A surface draws in the font that it names: the system's monospaced one, whose ASCII characters are all as wide as its metrics say, or one that the Contract declares (D11). | `cargo test --manifest-path game/Cargo.toml -p exact-game-os-text apple_glyphs` | holds |
 | `1009/linux-canvas` | On Linux a surface draws in the size and place of its canvas, hears the wheel, a press, a key and a message, and answers through `message=` and `error=`. In ten seconds at rest it draws nothing and the window gets no picture (D3, D16). | `xvfb-run -a dbus-run-session -- python3 host/linux/trials/gtk/surface_test.py "$EXACT"` | holds |
-| `1009/linux-canvas-wayland` | On Wayland, at scales of 1, 1.25, 1.5 and 2, a surface has the monitor's pixels, each drawn in one pixel of the monitor, and hears a press in the pixel under the pointer. A change of scale or a scroll draws it again in its new size and place. At rest, without opacity and in a minimised window it draws nothing and asks for no frame (D3, D16). | `python3 host/linux/trials/gtk/surface_wayland_test.py "$EXACT"` | holds |
+| `1009/linux-canvas-wayland` | On Wayland, at scales of 1, 1.25, 1.5 and 2, a surface has the monitor's pixels, each drawn in one pixel of the monitor, and hears a press in the pixel under the pointer. After a change of scale or of its place it is right again. At rest, without opacity and in a minimised window it draws nothing and asks for no frame (D3, D16). | `python3 host/linux/trials/gtk/surface_wayland_test.py "$EXACT"` | holds |
 
 ## Summary
 

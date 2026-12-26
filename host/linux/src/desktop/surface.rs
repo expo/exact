@@ -355,8 +355,8 @@ impl WidgetImpl for ViewData {
             let weak = view.downgrade();
             let painted = clock.connect_after_paint(move |clock| {
                 let Some(view) = weak.upgrade() else { return };
-                // It also does when a scroller moves the canvas. One request for each place is
-                // enough: a canvas that nobody sees is not drawn for it.
+                // It also does when the canvas only moves. One request for each place is enough: a
+                // canvas that nobody sees is not drawn for it.
                 let bounds = view.imp().bounds();
                 if view.imp().placed.replace(bounds) != bounds {
                     view.queue_draw();
