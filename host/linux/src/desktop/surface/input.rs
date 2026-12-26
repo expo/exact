@@ -1,6 +1,6 @@
 //! The mouse, the fingers, the wheel and the keys of a canvas that a surface draws.
 use super::{library::Point, thread::Input, Live, View};
-use gtk4::{gdk, glib, graphene, prelude::*};
+use gtk4::{gdk, glib, graphene, prelude::*, subclass::prelude::*};
 use std::rc::Rc;
 
 const DOWN: u8 = 0;
@@ -44,13 +44,15 @@ fn number(button: u32) -> u8 {
     u8::try_from(number).unwrap_or(u8::MAX)
 }
 
+/// The point of the picture under an event.
 fn place(view: &View, event: &gdk::Event) -> Option<[f32; 2]> {
     let (x, y) = event.position()?;
     let native = view.native()?;
     let (left, top) = native.surface_transform();
     let at = graphene::Point::new((x - left) as f32, (y - top) as f32);
     let at = native.compute_point(view, &at)?;
-    Some([at.x(), at.y()])
+    let [x, y, ..] = view.imp().drawn.get();
+    Some([at.x() - x, at.y() - y])
 }
 
 impl Live {

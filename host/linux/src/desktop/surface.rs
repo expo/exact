@@ -8,8 +8,8 @@ use super::{api::surfaces, backend::Backend, worker::Frame, Action, Control};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver};
 use futures_util::StreamExt;
 use gtk4::{
-    accessible::Property, gdk, glib, graphene, prelude::*, subclass::prelude::*, Fixed, Widget,
-    Window,
+    accessible::Property, gdk, glib, graphene, prelude::*, subclass::prelude::*, Fixed, Overflow,
+    Widget, Window,
 };
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -32,12 +32,14 @@ pub(super) struct Packet {
     pans: u32,
     /// Whether the canvas has elements inside it.
     pub(super) holds: bool,
+    /// Whether the app clips those elements.
+    clips: bool,
 }
 impl Packet {
     pub fn read(
         engine: &exact_core_engine::CoreEngine,
         node: exact_scene::Node,
-        holds: bool,
+        [holds, clips]: [bool; 2],
     ) -> Option<Box<Self>> {
         let (node, generation) = (node.node, node.generation);
         Some(Box::new(Self {
@@ -45,6 +47,7 @@ impl Packet {
             args: engine.surface_args(node, generation)?,
             pans: engine.surface_pans(node, generation).unwrap_or(0),
             holds,
+            clips,
         }))
     }
 }
@@ -463,6 +466,12 @@ impl View {
         data.size.set((c.rect.w, c.rect.h));
         if let (Some(live), Some(packet)) = (data.live(), &c.drawn) {
             live.pans.set(packet.pans);
+            // A clip at the edge of a canvas between two pixels cuts through the last one.
+            self.set_overflow(if packet.clips {
+                Overflow::Hidden
+            } else {
+                Overflow::Visible
+            });
         }
         if self.is_mapped() {
             data.resize();

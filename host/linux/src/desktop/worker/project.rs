@@ -456,7 +456,9 @@ pub(super) fn project<const MOTION: bool>(
             }
             #[cfg(feature = "surfaces")]
             Kind::Canvas if photo.is_none() => {
-                drawn = surface::Packet::read(host.engine, item.node, !item.children.is_empty());
+                let holds = !item.children.is_empty();
+                let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
+                drawn = surface::Packet::read(host.engine, item.node, [holds, clips]);
                 if drawn.is_none() {
                     unsupported = Some(kind);
                     return false;
