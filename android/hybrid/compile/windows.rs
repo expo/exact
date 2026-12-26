@@ -91,7 +91,7 @@ impl Features {
         if localized {
             flags.extend(["--cfg=exact_localized", "--cfg=exact_wall_clock"]);
         }
-        flags.extend((!colours && !language).then_some("--cfg=exact_no_scene_colours"));
+        flags.extend((!colours).then_some("--cfg=exact_no_scene_colours"));
         flags.extend(typography.then_some("--cfg=exact_typography"));
         flags.extend(decoration.then_some("--cfg=exact_text_decoration"));
         flags.extend(language.then_some("--cfg=exact_text_language"));

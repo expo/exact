@@ -493,7 +493,7 @@ if [ "$has_routes" = "1" ]; then
 fi
 if [ "$has_colour_roles" = "1" ]; then
     rustflags="--cfg exact_dynamic_colours $rustflags"
-elif [ "$has_text_language" != 1 ]; then
+else
     rustflags="--cfg exact_no_scene_colours $rustflags"
 fi
 for option in \
@@ -661,7 +661,7 @@ fi
 if [ "$has_tier2" = "1" ]; then
     link_cfg="$link_cfg --cfg exact_tier2_text --cfg exact_typography"
 fi
-if [ "$has_colour_roles" != "1" ] && [ "$has_text_language" != 1 ]; then
+if [ "$has_colour_roles" != "1" ]; then
     link_cfg="$link_cfg --cfg exact_no_scene_colours"
 fi
 selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_placement}"

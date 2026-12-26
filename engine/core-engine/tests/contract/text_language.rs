@@ -50,11 +50,17 @@ struct Page {
 
 impl Page {
     fn open(source: &str) -> Self {
+        Self::with_buttons(source, false)
+    }
+
+    /// Open a page whose native buttons are as wide as their captions, or not.
+    fn with_buttons(source: &str, native: bool) -> Self {
         let plan = contract::compile(source).unwrap();
         let asked = Rc::default();
         let mut inputs = host(VIEWPORT);
         inputs.platform = Box::new(Tags(Rc::clone(&asked)));
         let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.set_native_button_sizing(native);
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
         present(&mut engine, &mut scene);
@@ -137,4 +143,47 @@ fn a_new_text_starts_without_the_language_of_the_one_it_replaces() {
         assert_eq!(page.text("shown"), (tag, 10. + tag.len() as f32));
         page.press("swap");
     }
+}
+
+/// A caption with a `lang` of its own makes its button a box around a text.
+#[test]
+fn a_button_is_measured_in_the_language_its_caption_is_drawn_in() {
+    let mut page = Page::with_buttons(
+        r#"component App:
+  state tag = "zh-Hans"
+  action clear:
+    tag = ""
+  view:
+    column lang="ko" align-items="flex-start":
+      button "骨" press=clear lang=tag testId="own"
+      button "骨" press=clear testId="around"
+      button press=clear testId="box":
+        text "骨" lang=tag testId="caption"
+"#,
+        true,
+    );
+    let edges = page.text("around").1 - 12.;
+    for (press, tag) in [(false, "zh-Hans"), (true, "")] {
+        if press {
+            page.press("own");
+        }
+        let width = 10. + tag.len() as f32;
+        assert_eq!(page.text("own").1, edges + width);
+        assert_eq!(page.text("caption"), (tag, width));
+    }
+}
+
+#[test]
+fn an_editable_field_keeps_the_language_of_the_system() {
+    let mut page = Page::open(
+        r#"component App:
+  state draft = "骨"
+  view:
+    column lang="ja" align-items="flex-start":
+      input value=draft aria-label="Draft" testId="field"
+      text "骨" testId="text"
+"#,
+    );
+    assert_eq!(page.text("field").0, "");
+    assert_eq!(page.text("text").0, "ja");
 }

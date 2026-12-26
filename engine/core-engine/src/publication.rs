@@ -1137,11 +1137,14 @@ impl<const SELECT: u32> Sites<SELECT> {
             if let Some([l, d]) = text.color {
                 side(sides, TextColour::new(node, l, d));
             }
-            #[cfg(all(
-                not(any(target_os = "ios", exact_no_scene_colours)),
-                any(not(target_os = "android"), exact_text_language)
+            #[cfg(any(
+                exact_text_language,
+                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
             ))]
-            if let Some(language) = extended.map(|e| e.typography.language) {
+            if let Some(language) = extended
+                .filter(|_| kind != Kind::Field)
+                .map(|e| e.typography.language)
+            {
                 let language = exact_schema::Language::from_bytes(language.bytes());
                 if !language.tag().is_empty() {
                     let row = exact_scene::TextLanguage::new(node);

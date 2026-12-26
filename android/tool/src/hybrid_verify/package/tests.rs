@@ -968,7 +968,8 @@ fn a_language_selects_its_scene_row_and_the_paint_that_reads_it() {
         for (flag, with) in [
             ("--cfg=exact_text_language", selected),
             ("--cfg=exact_typography", selected),
-            ("--cfg=exact_no_scene_colours", !selected),
+            // A language brings no colour roles, which this build could not draw.
+            ("--cfg=exact_no_scene_colours", true),
         ] {
             assert_eq!(features.link_flags.contains(&flag), with, "{body} {flag}");
         }

@@ -162,8 +162,11 @@ fn sides_visit() -> String {
         let cfg = if t["sparse_extension"] == true {
             match t["feature"].as_str() {
                 None => "#[cfg(not(any(target_os = \"ios\", exact_no_scene_colours)))] ".into(),
-                Some(feature @ ("sdui" | "text_language")) => {
-                    format!("#[cfg(all(not(any(target_os = \"ios\", exact_no_scene_colours)), any(not(target_os = \"android\"), exact_{feature})))] ")
+                Some("sdui") => {
+                    "#[cfg(all(not(any(target_os = \"ios\", exact_no_scene_colours)), any(not(target_os = \"android\"), exact_sdui)))] ".into()
+                }
+                Some("text_language") => {
+                    "#[cfg(any(exact_text_language, not(any(target_os = \"android\", target_os = \"ios\", exact_no_scene_colours))))] ".into()
                 }
                 Some(other) => panic!("map the sparse scene feature {other} to its selection"),
             }

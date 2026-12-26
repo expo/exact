@@ -68,14 +68,16 @@ fn seeded_unlinked_colour_roles_plan_fails_closed_without_exact_dynamic_colours_
             Session::boot(&app_plan, 1, vp, SafeAreaInsets::default(), FixedMeasure).unwrap();
         assert!(sess.take_and_acknowledge_delta().is_some(), "{rel} delta");
     }
-    let border_plan = contract::compile(
-        "component App\n  view\n    column color=\"#112233\" border-top-width=1 border-top-style=\"solid\"\n      text \"Hi\"\n",
-    )
-    .unwrap()
-    .encode();
-    let mut border_sess =
-        Session::boot(&border_plan, 1, vp, SafeAreaInsets::default(), FixedMeasure).unwrap();
-    assert!(border_sess.take_and_acknowledge_delta().is_some());
+    for lang in ["", " lang=\"ja\""] {
+        let border_plan = contract::compile(&format!(
+            "component App\n  view\n    column{lang} color=\"#112233\" border-top-width=1 border-top-style=\"solid\"\n      text \"Hi\"\n",
+        ))
+        .unwrap()
+        .encode();
+        let mut border_sess =
+            Session::boot(&border_plan, 1, vp, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        assert!(border_sess.take_and_acknowledge_delta().is_some(), "{lang}");
+    }
 }
 
 #[cfg(all(exact_dynamic_colours, not(all(exact_native, exact_scene_admission))))]

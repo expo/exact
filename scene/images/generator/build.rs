@@ -1107,7 +1107,10 @@ fn generate(table: &Value, suffix: &str) {
     let mut literal = table.clone();
     let tables = literal["tables"].as_array_mut().unwrap();
     let all = tables.len();
-    tables.retain(|r| r["sparse_extension"] != true);
+    // A build that names its features keeps the languages without the colour roles.
+    let language = env::var_os("CARGO_CFG_EXACT_TEXT_LANGUAGE").is_some();
+    tables
+        .retain(|r| r["sparse_extension"] != true || (language && r["feature"] == "text_language"));
     literal["reserved_arrays"] = (all - tables.len()).into();
     generate_catalogue(&literal, suffix, false);
     if scene_colours() {

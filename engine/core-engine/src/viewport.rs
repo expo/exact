@@ -959,7 +959,12 @@ pub(super) fn measure_points<const SELECT: u32>(
             font_variant_numeric: r.face.numeric,
             line_height: r.leading,
             letter_spacing: f32::from_bits(r.typography.spacing),
-            language: Language::from_bytes(r.typography.language.bytes()),
+            // An editor draws what a person types in the system's language.
+            language: if r.field {
+                Language::default()
+            } else {
+                Language::from_bytes(r.typography.language.bytes())
+            },
             ..base
         };
         let direction = match r.direction {
