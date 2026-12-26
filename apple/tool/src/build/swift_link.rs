@@ -498,6 +498,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
     let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
     sources.swift(sidebar, "tabs/SidebarTabs");
+    let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
+    sources.swift(inert, "tabs/InertTabs");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
     sources.swift(hooks.font_lines, "fonts/NormalBox");
     sources.swift(hooks.font_lines, "fonts/NormalLine");

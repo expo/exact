@@ -420,11 +420,9 @@ pub(super) fn button_face_row(
             face.inset_bottom,
             face.inset_left,
         ] = insets;
-        let (axis, prop) = match s.flex_direction {
-            FlexDirection::Column | FlexDirection::ColumnReverse => (0, P::ROW_GAP),
-            _ => (1, P::COLUMN_GAP),
-        };
-        if let Some(val) = spacing(s.gap[axis]).filter(|_| s.written(P::GAP) || s.written(prop)) {
+        let (column, gap) = s.caption_axis();
+        let prop = if column { P::ROW_GAP } else { P::COLUMN_GAP };
+        if let Some(val) = spacing(gap).filter(|_| s.written(P::GAP) || s.written(prop)) {
             face.image_padding = val;
             face.flags |= 1 << 4;
         }

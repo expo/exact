@@ -86,7 +86,7 @@ pub use shadows::{ShadowColour, ShadowLayer, ShadowList};
 #[path = "motion.rs"]
 mod motion;
 #[cfg(not(exact_core_no_std))]
-pub use motion::parse_keyframe_animation;
+pub use motion::{named_animations, parse_keyframe_animation};
 pub use motion::{
     press_opacity_active, press_scale_active, AnimEasing, AnimEntry, AnimList, AnimStop, Timeline,
     TimelineInputs,

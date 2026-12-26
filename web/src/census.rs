@@ -97,8 +97,6 @@ pub(crate) struct Census {
     pub(crate) session_selection: bool,
     pub emitted_live: bool,
     pub local_turn: bool,
-    pub(crate) image_sites: Vec<usize>,
-    pub(crate) decorative_images: BTreeMap<usize, bool>,
     pub(crate) image_requests: BTreeSet<(String, usize)>,
     pub refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     pub native: bool,
@@ -184,7 +182,6 @@ pub(crate) struct WorkerCensusDelta {
     editable_button_layout: bool,
     emitted_handlers: usize,
     route_selectors: BTreeMap<(String, String), usize>,
-    decorative_images: BTreeMap<usize, bool>,
     image_requests: BTreeSet<(String, usize)>,
     refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
     emitted: BTreeMap<String, BTreeSet<&'static str>>,
@@ -327,7 +324,6 @@ impl Census {
             editable_button_layout: self.editable_button_layout,
             emitted_handlers: self.emitted_handlers,
             route_selectors: self.route_selectors,
-            decorative_images: self.decorative_images,
             image_requests: self.image_requests,
             refusals: self.refusals,
             emitted: self.emitted,
@@ -356,9 +352,6 @@ impl Census {
         self.emitted_handlers += other.emitted_handlers;
         self.route_selectors.extend(other.route_selectors);
         self.image_requests.extend(other.image_requests);
-        for (site, hidden) in other.decorative_images {
-            self.record_image(site, hidden);
-        }
         for (k, d) in other.refusals {
             self.refusals.entry(k).or_insert(d);
         }
@@ -384,11 +377,6 @@ impl Census {
             edit_scripts: Some(Default::default()),
             ..Self::default()
         }
-    }
-
-    // Every instance across rows and documents must be a hidden symbol.
-    pub(crate) fn record_image(&mut self, site: usize, decorative: bool) {
-        *self.decorative_images.entry(site).or_insert(true) &= decorative;
     }
 
     pub fn record_refusal(&mut self, site: impl Into<String>, diagnostic: exact_diag::Diagnostic) {
