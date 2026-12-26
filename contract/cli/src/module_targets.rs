@@ -374,7 +374,9 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
-    if let Some(error) = reminder_refusal(plan, target) {
+    if let Some(error) =
+        reminder_refusal(plan, target).or_else(|| crate::shader::target_refusal(plan, target))
+    {
         return Err(vec![error]);
     }
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {

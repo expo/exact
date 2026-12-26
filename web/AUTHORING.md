@@ -142,7 +142,7 @@ Run `exact --static-web build APP --out dist` again after an edit to replace the
 
 ## Package a game and its Contract HUD
 
-Package a game and its Contract HUD from a checkout with the [game toolchain](../game/GUIDE.md) installed. The command builds a release by default; add `--check` to enforce the page's recorded size and tier, `--development` for a debug build, or `--serve --port 8088` to play locally. Choose a new directory or the previous game publication; a failed build leaves the publication in place.
+For one WGSL fragment shader without a game, use the [shader recipe](../contract/reference/docs/recipes/gpu-shader.md). Package a game and its Contract HUD from a checkout with the [game toolchain](../game/GUIDE.md) installed. The command builds a release by default; add `--check` to enforce the page's recorded size and tier, `--development` for a debug build, or `--serve --port 8088` to play locally. Choose a new directory or the previous game publication; a failed build leaves the publication in place.
 
 ```sh
 bun install --frozen-lockfile

@@ -343,7 +343,7 @@ fn secure_platform_reply_cells() {
             let at = host.at;
             let journal = host.journal.clone();
             let product = host
-                .replacement(&host.private_source(), None, None, None)
+                .replacement(&host.private_source(), &vec![], None, None)
                 .unwrap();
             let refusal = host
                 .with_candidate(product, |candidate, _| {

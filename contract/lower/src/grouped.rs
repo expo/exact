@@ -924,8 +924,8 @@ pub(crate) fn row(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
 }
 
 /// A `details` is one row: its summary is the cell, and its content stands under it at the
-/// cell's inset. On iOS a line stands between the two, as between UIKit's cells. The Mac's form
-/// has none.
+/// cell's inset. On iOS a line stands between the two, as between UIKit's cells. The forms of
+/// the Mac and of Linux have none.
 fn disclosed(node: &Node, separated: bool, class: ClassRows<'_>, mut sheet: Vec<Attr>) -> Node {
     let span = node.span();
     sheet.extend(separator(separated, span));
