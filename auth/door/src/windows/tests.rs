@@ -31,6 +31,8 @@ pub(crate) enum Seed {
     SharesNothing,
     /// The persisted state of one login is there for the next.
     KeepsSettings,
+    /// The windows of a locked app have the persisted state of its login.
+    OneStore,
 }
 
 const A: u64 = 3;
@@ -667,19 +669,49 @@ fn a_persisted_state_reaches_every_window_of_the_login() {
 
             // It belongs to the login: the next one starts from the declared value.
             app.press(B, "sign-out");
+            app.pick = "bob";
+            app.press(B, "sign-in");
+            assert_eq!(app.states(), ["signed-in"; 3]);
             for id in [A, B, 5] {
                 let shown = app.engine(id).slot("readings");
-                assert_eq!(
-                    shown,
-                    Some(&Value::Bool(true)),
-                    "the next login finds it hidden"
-                );
+                let kept = "the next login finds it hidden";
+                assert_eq!(shown, Some(&Value::Bool(true)), "{kept}");
             }
         },
         &[
             (Seed::SharesNothing, "window 3 shows readings"),
             (Seed::KeepsSettings, "the next login finds it hidden"),
         ],
+    );
+}
+
+#[test]
+fn a_locked_app_shows_no_persisted_state_of_its_login() {
+    seeded(
+        |seed| {
+            let world = World::with(readings);
+            let mut app = App::signed_in(&world, seed);
+            let shared = &mut app.door.windows.shared;
+            if seed == Seed::OneStore {
+                shared.outside = shared.inside.clone();
+            }
+            app.press(B, "hide");
+            for (locked, state, readings) in [(true, "locked", true), (false, "signed-in", false)] {
+                world.lock(locked);
+                app.door.retry_unlock();
+                app.settle();
+                assert_eq!(app.states(), [state; 2]);
+                for id in [A, B] {
+                    let shown = app.engine(id).slot("readings");
+                    assert_eq!(
+                        shown,
+                        Some(&Value::Bool(readings)),
+                        "readings while {state}"
+                    );
+                }
+            }
+        },
+        &[(Seed::OneStore, "readings while locked")],
     );
 }
 

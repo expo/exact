@@ -182,18 +182,23 @@ struct Shared {
     /// Its open windows are registered with it, so the home can wake the host for each.
     app: Arc<ExactApp>,
     opener: WindowOpener,
-    settings: Arc<Settings>,
+    /// What the windows save while the login's partition is open.
+    inside: Arc<Settings>,
+    /// What they save with no partition open. The login can be locked then, and a locked app
+    /// shows nothing of it.
+    outside: Arc<Settings>,
 }
 
 impl Shared {
     fn engine(
         &self,
+        settings: &Arc<Settings>,
         id: u64,
         selection: SelectedCollection,
         launched: Launched,
     ) -> Result<AccountEngine, String> {
         let mut engine = (self.opener)(id, selection, launched)?;
-        engine.share_settings(self.app.clone(), self.settings.clone());
+        engine.share_settings(self.app.clone(), settings.clone());
         Ok(engine)
     }
 }
@@ -208,12 +213,12 @@ pub struct Many {
 impl Many {
     /// The windows of `app`, with none open yet.
     pub fn new(app: Arc<ExactApp>, opener: WindowOpener) -> Self {
-        let settings = Default::default();
         Self {
             shared: Shared {
                 app,
                 opener,
-                settings,
+                inside: Default::default(),
+                outside: Default::default(),
             },
             open: BTreeMap::new(),
         }
@@ -231,7 +236,8 @@ impl Many {
     ) -> Result<AccountEngine, String> {
         let selection = select()?;
         let launched = unlaunched(&selection);
-        let mut engine = self.shared.engine(id, selection, launched)?;
+        let shared = &self.shared;
+        let mut engine = shared.engine(&shared.outside, id, selection, launched)?;
         engine.open(url).map_err(|why| format!("{why:?}"))?;
         Ok(engine)
     }
@@ -255,7 +261,8 @@ impl Windows for Many {
         move |launched, selection| {
             let mut home = Home::new(shared.app.clone(), selection.plan(), launched.epoch)?;
             let first = first.ok_or("no window is open")?;
-            home.attach(first, Engine(shared.engine(first, selection, launched)?));
+            let engine = shared.engine(&shared.inside, first, selection, launched)?;
+            home.attach(first, Engine(engine));
             Ok(home)
         }
     }
@@ -278,7 +285,8 @@ impl Windows for Many {
                 let app_id = selection.plan().plan().app_id.clone();
                 let epoch = home.epoch();
                 let launched = Launched { app_id, epoch };
-                let engine = self.shared.engine(id, selection, launched)?;
+                let shared = &self.shared;
+                let engine = shared.engine(&shared.inside, id, selection, launched)?;
                 home.attach(id, Engine(engine));
             }
             let waiting = home.engine(id).filter(|engine| !engine.0.is_open());
@@ -300,7 +308,8 @@ impl Windows for Many {
     }
 
     fn renew(&mut self) {
-        self.shared.settings = Default::default();
+        self.shared.inside = Default::default();
+        self.shared.outside = Default::default();
     }
 
     fn share(engines: &mut impl Engines) {

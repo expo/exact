@@ -208,7 +208,7 @@ where
     /// This door's own identity, which every sign-in ticket it issues carries.
     pub(crate) id: u128,
     pub(crate) config: DoorConfig,
-    windows: W,
+    pub(crate) windows: W,
     directories: Directories<D>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// The inner plan: the shapes of the account sources' rows.

@@ -42,9 +42,13 @@ fn windowed(port: u16, held: u16) -> build::Product {
     })
 }
 
-/// The request that the app sent to `server`, kept until the test answers it.
+/// The request that the app sent to `server` before now, kept until the test answers it.
 fn request(server: &TcpListener) -> TcpStream {
-    let (mut stream, _) = server.accept().unwrap();
+    server.set_nonblocking(true).unwrap();
+    let (mut stream, _) = server.accept().expect("the app sent its request");
+    stream.set_nonblocking(false).unwrap();
+    let limit = Some(std::time::Duration::from_secs(10));
+    stream.set_read_timeout(limit).unwrap();
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
         let mut byte = [0];
