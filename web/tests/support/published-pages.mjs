@@ -19,13 +19,13 @@ function late(html, wait) {
 }
 
 // Bun keeps this module between files, so each file registers its own hooks here.
-export function publishedPages() {
+export function publishedPages(engine) {
   let browser, dir;
   // While this is a promise, a page gets its last script only after it resolves.
   let scripts = null;
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'exact-published-pages-'));
-    browser = await suiteBrowser();
+    browser = await suiteBrowser(engine);
   });
   afterAll(async () => {
     await browser?.close();
