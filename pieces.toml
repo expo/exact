@@ -685,6 +685,7 @@ grow = [
   [31, "A swipe can take its knee from the width of its element, which each host has to measure before a contact begins"],
   [21, "`exact check web` plans the development page too, and an image takes a symbol's name from a record or a state."],
   [81, "Let a browser test move the page's clock and read its state, sends and failures"],
+  [7, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
 ]
 
 [[piece]]
@@ -4947,6 +4948,7 @@ grow = [
   [8, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
   [9, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [220, "An Android library can bring asset files and name shared libraries of the device, and every library gets Android's default shrinker rules."],
+  [2, "Pass the arguments of a module stream on the web and Android. A page could ask a stream of its own module for a filtered list, as in `observeDeck(deck=\"birds\", search=query)`, only on iOS, macOS and Windows."],
 ]
 
 [[piece]]
