@@ -199,10 +199,10 @@ pub(super) fn transition<const DATA: bool>(
             let Value::Number(ms) = run(&delay, p, scope).map_err(ActionError::Trap)? else {
                 return Err(ActionError::TaskInterval);
             };
-            // Rounding up keeps a one-shot from firing early. An interval has no time to
-            // reach, so a value out of range is a fault (LLP 1172.013 step 7).
+            // Rounding up keeps a timer from firing early. A one-shot below 1 is a deadline
+            // that has passed. An interval below 1 is a fault (LLP 1172.013 step 7).
             let whole = crate::vocab::float::ceil(ms).max(1.0);
-            if !ms.is_finite() || whole > u32::MAX as f64 || !row.once && whole != ms {
+            if !ms.is_finite() || whole > u32::MAX as f64 || !row.once && ms < 1.0 {
                 return Err(ActionError::TaskInterval);
             }
             computed_ms = whole;

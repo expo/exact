@@ -420,7 +420,7 @@ const poller = task => `component App:
     column:
       text log testId="log"
       text pace.toString() testId="pace"
-      for ms in [5000, 0, 1.5] key=ms:
+      for ms in [4999.5, 0, 0.5, 4294967295.5] key=ms:
         button ms.toString() press=slow(ms) testId=\`slow-\${ms}\`
       button "NaN" press=slow(0 / 0) testId="slow-NaN"
 ${task}`;
@@ -460,15 +460,15 @@ for (const [name, source, later, keyed] of [
       await next(1000);
       await next(2000);
       expect(await read('log')).toBe('1000,1000,');
-      if (keyed) for (const id of ['slow-0', 'slow-1.5', 'slow-NaN']) {
+      if (keyed) for (const id of ['slow-0', 'slow-0.5', 'slow-4294967295.5', 'slow-NaN']) {
         await press(id);
         expect(await read('pace'), id).toBe('1000');
         expect(await pending(), id).toEqual([3000]);
       }
-      await press('slow-5000');
-      expect(await read('pace')).toBe('5000');
+      await press('slow-4999.5');
+      expect(await read('pace')).toBe('4999.5');
       for (const at of later) await next(at);
-      expect(await read('log')).toBe('1000,1000,5000,5000,');
+      expect(await read('log')).toBe('1000,1000,4999.5,4999.5,');
     });
   } finally { rmSync(dir, {recursive: true, force: true}); }
 }, 60000);

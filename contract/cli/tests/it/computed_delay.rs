@@ -286,14 +286,17 @@ fn an_interval_is_read_when_the_task_arms_and_when_its_key_changes() {
 }
 
 #[test]
-fn an_interval_must_be_a_whole_number_of_milliseconds() {
-    for ms in [0.0, 1.5, -1.0, f64::NAN, f64::INFINITY, 4_294_967_296.0] {
+fn an_interval_rounds_up_and_one_out_of_range_keeps_the_timer() {
+    for ms in [0.0, 0.5, -1.0, f64::NAN, f64::INFINITY, 4_294_967_295.5] {
         let mut r = boot(&poll("key=(pace > 0 ? pace : 0)", "every(pace, poll)"));
         r.advance(100.0).unwrap();
         r.act("slow", vec![Value::Number(ms)]).unwrap_err();
         assert_eq!(r.slot("pace"), Some(&Value::Number(1000.0)), "{ms}");
         assert_eq!(r.timer_due_ms(), Some(1000.0), "{ms}");
     }
+    let mut r = boot(&poll("key=pace", "every(pace, poll)"));
+    r.act("slow", vec![Value::Number(1500.5)]).unwrap();
+    assert_eq!(fires(&mut r, 4503.0), [1501.0, 3002.0, 4503.0]);
 }
 
 #[test]

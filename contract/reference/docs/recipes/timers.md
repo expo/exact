@@ -115,7 +115,7 @@ source status() -> Status:
 
 component Polling:
   resource now = status() else empty() keep
-  derive pace = max(1000, ceil(now.waitMs))
+  derive pace = max(1000, now.waitMs)
   action refreshNow:
     refresh now
   task poll key=pace:
@@ -126,4 +126,6 @@ component Polling:
 
 When an answer asks for another pace, the next request leaves one new interval after that answer arrives. Without the key, the task keeps the interval it had at launch.
 
-An interval must be a whole number of milliseconds from 1 to 4,294,967,295. Any other value refuses the turn that would arm the task and keeps the timer that runs. `ceil` and `max` keep a number from a server in range.
+`max` keeps at least a second between requests. `empty()` sets `waitMs` to 0 until the first answer, and a server can send any number.
+
+A computed interval rounds up to a whole millisecond, so 1500.5 runs as 1501. An interval that is below 1, not finite or above 4,294,967,295 refuses the turn that would arm the task and keeps the timer that runs.

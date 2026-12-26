@@ -13,12 +13,11 @@ component App:
     problem = \"heard\"
   mutation decided as shape Ack {mutation}
   view:
-    button \"Save\" press=save
-    text problem
+    column:
+      button \"Save\" press=save
+      text problem
 "
     )
-    .replace("  view:\n", "  view:\n    column:\n  ")
-    .replace("    text problem", "      text problem")
 }
 
 #[test]
