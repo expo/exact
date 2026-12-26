@@ -36,8 +36,7 @@ import UserNotifications
     guard await center.notificationSettings().badgeSetting == .enabled else {
       // Without the permission the icon has no number to clear.
       if count == 0 { return }
-      throw ModuleCallError.custom(
-        code: "PermissionDenied", message: "Badges are off for this app in Settings.")
+      throw ModuleCallError.permissionDenied(detail: "Badges are off for this app in Settings.")
     }
     try await center.setBadgeCount(count)
   }

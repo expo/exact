@@ -67,7 +67,7 @@ struct Probe {
     do {
       try await session.scheduleLocal(context: call, args: note)
       fatalError("a denied reminder was accepted")
-    } catch ModuleCallError.custom(code: "PermissionDenied", message: _) {
+    } catch ModuleCallError.permissionDenied {
       precondition(center.bodies.isEmpty)
     } catch { fatalError("unexpected refusal") }
     center.permitted = true

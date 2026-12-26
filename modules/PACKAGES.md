@@ -1250,8 +1250,8 @@ withdrawn id has no effect. The app can reuse the id to post again.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls
-`scheduleLocal` or `setAppBadge`. Put the preference above the first test to set a default
-for the file. A denial fails the call with `PermissionDenied`. You can
+`scheduleLocal`, `setAppBadge` or `clearAppBadge`. Put the preference above the
+first test to set a default for the file. A denial fails the call with `PermissionDenied`. You can
 also supply a reply with `answer call "scheduleLocal" with null` or
 `fail call "scheduleLocal" as unavailable times 1`. Without a preference
 or a reply, the test fails when the app makes one of these calls.
@@ -1287,7 +1287,8 @@ component App:
 
 `exact check` refuses both calls on Android, where a launcher counts the app's
 notifications itself, and on Linux and Windows. An app that also ships there
-makes the call under `if page.platform == "ios":`.
+makes the calls under
+`if page.platform == "ios" || page.platform == "macos" || page.platform == "web":`.
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
 it and tell the page:

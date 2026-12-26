@@ -13,6 +13,12 @@ async function write(name, ...count) {
 }
 
 export const implementation = () => ({
-  setAppBadge: ({count}) => write("setAppBadge", count),
+  setAppBadge: async ({count}) => {
+    // The browser would round a fraction, and other hosts refuse one.
+    if (!Number.isInteger(count) || count < 0 || count > 0x7fffffff) {
+      throw Object.assign(Error("invalidArgument: count is a whole number from 0 to 2147483647"), {code: "invalidArgument"});
+    }
+    await write("setAppBadge", count);
+  },
   clearAppBadge: () => write("clearAppBadge"),
 });
