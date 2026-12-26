@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -148,6 +148,146 @@ for (const dev of [false, true]) test('a local view starts a worker of modules/w
   }
 }, 60000);
 
+// `caller` and `other` share `common`, so a lazy import needs two files. `format` is CommonJS, and Node's
+// rules give the `.mjs` files that import it all of its exports as `default`, but not `typed.ts`.
+const caller = {
+  ...viewer,
+  'modules/viewer/web/index.mjs': `import { count } from "./count.mjs";
+import { moduleURL } from "exact:modules";
+import { byTypes } from "./typed.ts";
+import { byQuoted } from "./quoted.ts";
+import { byCommon } from "./package/index.cjs";
+const __exactImport = "kept";
+export const roster = {"viewer-view": {view: class {
+  constructor({element}) {
+    const show = (name, load) => {
+      const button = element.appendChild(document.createElement("button"));
+      button.textContent = name;
+      button.onclick = async () => {
+        button.textContent = name + ": " + await load().catch(() => "failed");
+      };
+    };
+    show("Call", async () => {
+      const [format, {call}] = await Promise.all([import("./format.cjs"), import("./caller.mjs")]);
+      return format.upper(call()) + " " + count() + " " + (format.default.upper === format.upper);
+    });
+    show("Other", async () => (await import("./other.mjs")).other());
+    show("Both", async () => (await Promise.all([import("./other.mjs"), import("./caller.mjs")])).length);
+    show("Typed", async () => await byTypes() + " " + __exactImport);
+    show("Quoted", byQuoted);
+    show("Common", byCommon);
+    show("Proxy", async () => (await import("./proxy.cjs")).answer);
+    show("Again", async () => (await import("./again.mjs")).again());
+    show("Address", async () => moduleURL("model.bin").split("/").pop());
+  }
+}}};
+`,
+  'modules/viewer/web/count.mjs': 'let n = 0;\nexport const count = () => ++n;\n',
+  'modules/viewer/web/common.mjs': 'globalThis.commonRuns = (globalThis.commonRuns ?? 0) + 1;\nexport const common = "joined";\n',
+  'modules/viewer/web/caller.mjs': `import { common } from "./common.mjs";
+import { count } from "./count.mjs";
+export const call = () => common + count();
+`,
+  'modules/viewer/web/other.mjs': 'import { common } from "./common.mjs";\nexport const other = () => common;\n',
+  'modules/viewer/web/typed.ts': 'export const byTypes = async () => (await import("./format.cjs")).default;\n',
+  // The bundler writes such a line before the code of each source file.
+  'modules/viewer/web/quoted.ts': `const text = \`
+// modules/viewer/web/index.mjs
+\`;
+export const byQuoted = async () => (await import("./format.cjs")).default + text.length;
+`,
+  'modules/viewer/web/package/package.json': '{"type": "module"}',
+  'modules/viewer/web/package/index.cjs': 'exports.byCommon = async () => (await import("../format.cjs")).default;\n',
+  'modules/viewer/web/proxy.cjs': 'module.exports = new Proxy({}, {ownKeys: () => ["answer"], get: (_, key) => key === "answer" ? 42 : undefined});\n',
+  'modules/viewer/web/again.mjs': 'export const again = async () => Object.keys(await import("./index.mjs")).join();\n',
+  'modules/viewer/web/format.cjs': `/*! A license, which the bundler moves to the end. */
+exports.__esModule = true;
+exports.default = "own default";
+exports.upper = text => text.toUpperCase();
+`,
+};
+
+test('a provider fetches a lazy import at its first use and runs only the published bytes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'exact-lazy-provider-'));
+  const app = writeApp(root, caller), out = join(root, 'site');
+  let browser, server;
+  try {
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
+    const requests = [], altered = new Map();
+    server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: async ({url}) => {
+      const path = new URL(url).pathname.replace(/^\/docs\//, '');
+      const file = Bun.file(join(out, path || 'index.html'));
+      if (path.startsWith('exact-pkg/')) requests.push(path);
+      if (altered.has(path)) return altered.get(path)(await file.text());
+      return await file.exists() ? new Response(file, {headers: {'Cache-Control': 'no-store'}}) : new Response(null, {status: 404});
+    }});
+    browser = await suiteBrowser();
+    const open = async () => {
+      requests.length = 0;
+      const page = await browser.newPage();
+      page.setDefaultTimeout(10000);
+      await page.goto(new URL('/docs/', server.url).href);
+      await page.getByRole('button', {name: 'Call'}).waitFor();
+      return page;
+    };
+    const press = async (page, name, answer) => {
+      await page.getByRole('button', {name}).click();
+      await page.getByRole('button', {name: `${name}: ${answer}`, exact: true}).waitFor();
+    };
+
+    let page = await open();
+    const opening = [...requests];
+    await press(page, 'Address', 'model.bin');
+    expect(requests).toEqual(opening);
+    await press(page, 'Call', 'JOINED1 2 true');
+    const lazy = requests.slice(opening.length);
+    expect(lazy).toHaveLength(3);
+    await press(page, 'Call', 'JOINED3 4 true');
+    await press(page, 'Other', 'joined');
+    expect(requests).toHaveLength(opening.length + 4);
+    expect(new Set(requests).size).toBe(requests.length);
+    expect(await page.evaluate(() => commonRuns)).toBe(1);
+    await press(page, 'Typed', 'own default kept');
+    await press(page, 'Quoted', 'own default33');
+    await press(page, 'Common', 'own default');
+    await press(page, 'Proxy', '42');
+    await press(page, 'Again', '__exact,roster');
+    expect(new Set(requests).size).toBe(requests.length);
+
+    page = await open();
+    await press(page, 'Both', '2');
+    expect(new Set(requests).size).toBe(requests.length);
+
+    const common = lazy.find(path => readFileSync(join(out, path), 'utf8').includes('commonRuns'));
+    altered.set(common, () => new Response(null, {status: 503}));
+    page = await open();
+    await press(page, 'Call', 'failed');
+    altered.clear();
+    await press(page, 'Call', 'JOINED1 2 true');
+
+    // A changed file fails the import too, and none of it runs.
+    for (const path of [...opening, ...lazy]) {
+      altered.set(path, text => new Response('globalThis.replaced = true;\n' + text, {headers: {'Content-Type': 'text/javascript'}}));
+      if (opening.includes(path)) {
+        page = await browser.newPage();
+        page.setDefaultTimeout(10000);
+        await page.goto(new URL('/docs/', server.url).href);
+        await page.getByRole('button', {name: 'View unavailable. Retry'}).waitFor();
+      } else {
+        page = await open();
+        await press(page, 'Call', 'failed');
+      }
+      expect(await page.evaluate(() => globalThis.replaced), path).toBeUndefined();
+      altered.clear();
+    }
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root, {recursive: true, force: true});
+  }
+}, 60000);
+
 const pages = Array.from({length: 8}, (_, index) => `page${index}`);
 const routedViewer = `use viewer-view from "local/viewer"
 routes nav:
@@ -195,7 +335,9 @@ component App:
     writeFileSync(join(app, 'app.json'), JSON.stringify({...JSON.parse(viewer['app.json']), ...manifest}));
     writeFileSync(join(app, 'app.contract'), contract);
     const provider = viewer['modules/viewer/web/index.mjs'];
-    writeFileSync(join(app, 'modules/viewer/web/index.mjs'), provider + 'globalThis.moduleURL = moduleURL;\n');
+    writeFileSync(join(app, 'modules/viewer/web/index.mjs'), provider + 'globalThis.moduleURL = moduleURL;\n'
+      + (kind === 'regions' ? 'globalThis.late = () => import("./late.mjs");\n' : ''));
+    writeFileSync(join(app, 'modules/viewer/web/late.mjs'), 'export const answer = "late";\n');
     const build = to => {
       const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', to, '--json']);
       expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
@@ -218,6 +360,7 @@ component App:
     await loads(page, 'first model');
     expect(response.headers()['content-security-policy']).toContain("; worker-src 'self';");
 
+    if (kind === 'regions') expect(await page.evaluate(async () => (await late()).answer)).toBe('late');
     const results = await page.evaluate(names => names.map(name => {
       try { return globalThis.moduleURL(name); } catch (error) { return error.message; }
     }), ['data/50%.bin', '../../index.html', '..\\index.html', '/index.html', 'https://other.example/worker.mjs']);

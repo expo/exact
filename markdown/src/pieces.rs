@@ -364,7 +364,13 @@ pub fn pieces(source: &str) -> Vec<Piece> {
 /// The pieces with `atoms` recognized: each atom one piece whose text is its
 /// label, its runs of white space one space (LLP 1045.000 D4, D6).
 pub fn pieces_with(source: &str, atoms: &Atoms) -> Vec<Piece> {
-    flatten(source, atoms, &analyze_for_pieces(source, atoms))
+    flatten(source, atoms, &analyze_for_pieces(source, atoms, false))
+}
+
+/// The pieces of a cell of [`Segment::Table`](crate::Segment::Table) drawn
+/// apart from its table, where `\|` is a pipe even in a code span (GFM §4.10).
+pub fn pieces_cell(cell: &str, atoms: &Atoms) -> Vec<Piece> {
+    flatten(cell, atoms, &analyze_for_pieces(cell, atoms, true))
 }
 
 pub(crate) fn flatten(

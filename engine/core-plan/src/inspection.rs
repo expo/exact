@@ -347,7 +347,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 refused_layout += 1;
                 c.refused_layout = true;
             }
-        } else if words && host != UIKit && key == "style.press_haptic" {
+        } else if words && !apple && key == "style.press_haptic" {
             c.check_press_target = code::selected_press_cue::<SELECT>(p, &b, links.property_mask);
         } else if let Some(rule) = rule {
             match scan.literal(&code_at(b.expr)) {

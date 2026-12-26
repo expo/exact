@@ -236,6 +236,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.set_intrinsic_sizes([(id, size)])
     }
 
+    /// Replace the natural size and the first baseline that a native view reported.
+    #[cfg(any(not(exact_core_product), exact_native))]
+    pub fn set_native_measurement(
+        &mut self,
+        id: SlotId,
+        size: Option<(f32, f32)>,
+        baseline: Option<f32>,
+    ) -> Result<(), exact_core::CoreVerdict> {
+        self.core
+            .turn(|turn| turn.set_native_measurement(id, size, baseline))
+    }
+
     /// Apply the host's measurements together so layout sees one complete batch.
     pub fn set_intrinsic_sizes(
         &mut self,

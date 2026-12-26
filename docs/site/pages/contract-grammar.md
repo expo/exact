@@ -1203,6 +1203,10 @@ Read the value directly. To show when a read is idle, test its `when` condition 
 - Use `press` on a control or give the element a widget role, as in `text "Apple" role="option" press=choose`. A computed role can come from state or data. Each literal arm must name a widget, including `row`, or clear the role with `""` or `"none"`. At least one arm must be able to name a widget (`lower-press-not-control`). On the web, a drag that selects text in such an element does not run its `press`.
 - A [hidden mark](accessibility.md#focus) with a literal `aria-hidden=true` can also take `press` if the same action is available another way.
 - Give each control an accessible name with `aria-labelledby` or `aria-label` (`lower-control-unnamed`). A `label` can name a field. Buttons, links, options and some widget roles also take their name from their text or an image’s `alt`. A control showing only an unnamed image or SVG needs a name of its own (`lower-control-image-unnamed`).
+- Describe an `image` with `alt`, as in `image "assets/harbour.png" alt="A harbour"`, or write `alt=""` for decoration (`lower-image-unnamed`). An image with `aria-hidden=true` or inside a box with `aria-hidden=true` [needs neither](accessibility.md#names-images-and-headings). Nor does an image in a named control, unless it sets its own `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`).
+- Name a `dialog` (or an element with a literal `dialog` or `alertdialog` role) with `aria-label` (`lower-dialog-unnamed`). The rule also accepts `aria-labelledby`, which Linux and Windows refuse, and `title`, which Windows refuses. A heading alone does not name a plain `dialog`.
+- A `dialog role="alertdialog"` with at most three buttons, one of them a cancel, can take its name from its first text. The web has [further conditions](accessibility.md#names-images-and-headings).
+- The web refuses an image or a dialog that breaks these rules, and reports it as `web.input-invalid`. On iOS, macOS, Android, Linux and Windows, `exact check` and the build warn.
 
 ### Restrictions on the web
 
@@ -1971,7 +1975,7 @@ component App:
 
 In the forms below, `id` is an element's `id` as a string, and square brackets mark an optional argument. **Hosts** lists the hosts whose `exact check` accepts the command. A command that Contract does not have is refused with `type-unknown-command`.
 
-A host can accept a command and do nothing. For example, [`haptic`](interactions.md#haptics) requests feedback on the web, iOS and Android. [Where built-ins run](../../@main/modules/BUILTINS.md#where-built-ins-run) lists these cases.
+A host can accept a command and do nothing. For example, [`haptic`](interactions.md#haptics) requests feedback on the web, iOS, macOS and Android. [Where built-ins run](../../@main/modules/BUILTINS.md#where-built-ins-run) lists these cases.
 
 ### Focus and selection
 

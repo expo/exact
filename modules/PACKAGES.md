@@ -153,7 +153,15 @@ You can leave out an optional field. An absent field in a reply is
 `undefined`. When a package refuses a call, its promise rejects.
 
 In `exact test`, `answer call "getCurrentPosition" with …` answers the call
-from either language.
+from either language. Clipboard calls work the same way, except a
+`writeText` statement in Contract. For example,
+`answer call "writeHtml" with "clean"` supplies a reply, and
+`fail call "writeText" as error "PERMISSION_DENIED" times 1` refuses a
+`writeText` call in `app.ts`.
+
+A `writeText` statement in Contract needs no answer, and `fail call` cannot
+refuse it. If no `writeText` call in `app.ts` uses the failure, the test
+fails with `matched no release`.
 
 ## Add a package
 

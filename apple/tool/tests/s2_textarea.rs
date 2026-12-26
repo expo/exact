@@ -171,6 +171,13 @@ fn seeded_sources(
         "only a changed smart typing setting must refresh editor 1",
     );
     seed(
+        "secure-quotes",
+        "Links.swift",
+        "r.secure != 0 ? 3 : r.substitutions_off",
+        "r.secure != 0 && !$active ? 3 : r.substitutions_off",
+        "reapplying identical secure input traits must not reload the keyboard",
+    );
+    seed(
         "half-markup",
         "MarkdownMenu.swift",
         "+ edit.text.length <= limit",

@@ -808,18 +808,33 @@ internal object NativeViewHostLifecycleTest {
         )
         apiHost.applyTail(encodeExnvTail(true, upserts = listOf(Triple(2, "test-box", "{}"))), deltaWhole = true)
         apiHost.sync(failClosed = true)
-        val sizes = mutableListOf<Pair<Float, Float>>()
-        apiHost.shared.onIntrinsicSize = { rev, id, gen, w, h ->
+        val sizes = mutableListOf<Triple<Float, Float, Float?>>()
+        apiHost.shared.onIntrinsicSize = { rev, id, gen, w, h, baseline ->
             check(rev == sApi.revision && id == 2 && gen == sApi.nodes[2]?.generation)
-            sizes.add(w to h)
+            sizes.add(Triple(w, h, baseline))
         }
         val sink = requireNotNull(mod.lastEvents)
         sink.intrinsicSize(100f, 50f)
         sink.intrinsicSize(100f, 50f)
+        sink.intrinsicSize(100f, 50f, 25.08f)
+        sink.intrinsicSize(100f, 50f, 25.08f)
+        sink.intrinsicSize(100f, 50f, 30.36f)
+        sink.intrinsicSize(100f, 50f)
+        for (edge in listOf(0f, 50f)) sink.intrinsicSize(100f, 50f, edge)
         requireTrue(runCatching { sink.intrinsicSize(Float.NaN, 50f) }.isFailure) { "invalid size" }
+        for (outside in listOf(Float.NaN, Float.POSITIVE_INFINITY, -1f, 50.5f)) {
+            requireTrue(runCatching { sink.intrinsicSize(100f, 50f, outside) }.isFailure) {
+                "a baseline outside the view: $outside"
+            }
+        }
         apiHost.onDestroy()
         sink.intrinsicSize(20f, 20f)
-        requireEquals(listOf(100f to 50f), sizes, "ignore duplicate sizes and retired mounts")
+        sink.intrinsicSize(100f, 50f, 12f)
+        requireEquals(
+            listOf(null, 25.08f, 30.36f, null, 0f, 50f).map { Triple(100f, 50f, it) },
+            sizes,
+            "report each new size or baseline once, and none from a retired mount",
+        )
     }
 
     private fun testTransparentNativeOverEarlierUnderlaysAndTranslucentSiblingGroups() {

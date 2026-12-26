@@ -24,7 +24,7 @@ nothing.
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
-| `haptic` | Yes | Yes | Yes | Accepted | Accepted | No |
+| `haptic` | Yes | Yes | Yes | Yes | Accepted | No |
 | `wakelock` attribute | No | Yes | Yes | Yes | No | No |
 | `orientationlock` attribute | No | Yes | No | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No | No |
@@ -567,6 +567,9 @@ On the web, the command calls `navigator.vibrate` if the browser has it.
 Selection and impacts request one pulse, success and warning request two,
 and error requests three. The browser and device decide whether to
 vibrate.
+
+On macOS, the command plays one of three trackpad patterns, on a Mac that has
+a haptic trackpad.
 
 On Android, the command plays the closest system effect. It needs no
 permission and follows the phone's touch feedback setting.

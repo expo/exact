@@ -104,7 +104,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if actor {
         force(&mut args, "EXACT_DATA_ACTOR", &plan.data_actor.join("\n"));
     }
-    if plan.uikit.worker_haptics {
+    if plan.worker_haptics {
         features.push("worker-haptics".to_owned());
     }
     if !features.is_empty() {
@@ -340,7 +340,6 @@ pub struct UIKitFeatures {
     pub(super) positions: bool,
     /// A page of the app can have rows far below its port, which follow its first frame.
     pub(super) later_rows: bool,
-    pub(super) worker_haptics: bool,
     pub(super) delivery_check: bool,
     pub(super) field_decorations: bool,
     pub(super) orientationlock: bool,
@@ -440,6 +439,7 @@ pub struct CoreArchivePlan {
     pub wakelock: bool,
     /// The app links `apple/sound` and the archive hands it the voice table's operations.
     pub sounds: bool,
+    pub worker_haptics: bool,
     pub inline_atoms: bool,
     pub atom_press: bool,
     pub playback: crate::admit::Playback,

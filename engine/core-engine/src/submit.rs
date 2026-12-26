@@ -346,7 +346,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             return Verdict::AppRefused;
         };
-        self.apply_native_size(target, size)
+        self.apply_native_size(target, size, None)
     }
 
     #[cfg(exact_native)]
@@ -354,6 +354,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         target: Target,
         size: Option<(f32, f32)>,
+        baseline: Option<f32>,
     ) -> Verdict {
         let refused = &self.receiver.refused;
         let Some(id) = self.displayed(target, |scene, t| {
@@ -370,10 +371,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if size.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite() && w > 0. && h > 0.)) {
             return Verdict::AppRefused;
         }
+        // A baseline belongs to the size it was reported with.
+        if baseline.is_some_and(|b| !size.is_some_and(|(_, h)| (0. ..=h).contains(&b))) {
+            return Verdict::AppRefused;
+        }
         let Some(session) = self.session.as_mut() else {
             return Verdict::Ended;
         };
-        if session.set_intrinsic_size(id, size).is_err() {
+        if session.set_native_measurement(id, size, baseline).is_err() {
             return Verdict::AppRefused;
         }
         self.view.status.changed(false);

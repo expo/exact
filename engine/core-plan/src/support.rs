@@ -234,7 +234,7 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             None
         }
         "style.scroll_snap_stop" if !uikit && !canvas => None,
-        "style.press_haptic" if host != crate::AdmissionHost::UIKit => Some(Metadata),
+        "style.press_haptic" if !apple => Some(Metadata),
         _ => lookup(key),
     }
 }
