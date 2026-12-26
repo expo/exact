@@ -2200,7 +2200,7 @@ grow = [
   [10, "Open an app at its start_url when the iOS development host launches it."],
   [15, "Sliders, steppers, switches and date inputs report what the person chose in iOS apps with an account."],
   [15, "Give the Apple host hooks and the last link step their own files. The files that most changes to the Apple build touch, `swift_hooks.rs` (1,413 lines) and `swift_link.rs` (1,431), were close to the 1,500 lines that a file may have."],
-  [149, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
+  [36, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
 ]
 
 [[piece]]
@@ -3433,7 +3433,7 @@ grow = [
   [10, "A call whose answer does not fit its declared type names the place and the lengths, and no text from the answer."],
   [776, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
   [1, "Keep the box of a refused layout behind one pointer in the session. Every session held 72 bytes for the box that a solver refused last, and every host outside a product 24 more for the id that a reveal did not find."],
-  [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
+  [2, "A symbol in a Mac app, such as the chevron of a disclosure, points along the text in a section that runs right to left."],
 ]
 
 [[piece]]
@@ -5940,6 +5940,7 @@ grow = [
   [187, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
   [32, "Apply maxlength in the fields of the Linux desktop and the terminal. `exact check linux` refused `maxlength`, and a terminal app ignored it, so an app had to check the length of a field itself on both."],
   [183, "An app sends an app file, or a range of it, as a request body on Linux and Windows without holding it in memory: host/linux opens the files that the app can name, those in its folder and those a person picked, and streams them, and host/windows/app names its folder."],
+  [30, "Give the gestures and the menus of the Linux host their own files. `host/linux/src/host.rs` held 1,461 of the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
