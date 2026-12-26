@@ -52,13 +52,14 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 ## Names, images and headings
 
 - Give an image an `alt`. Use `alt=""` for a decorative one. The web refuses an image with neither. The other hosts accept it without a warning, so check the web even if you do not ship it.
-- Use `h1` to `h6`, or `role="heading"` with `aria-level`. macOS reads a heading as plain text, so VoiceOver on a Mac cannot jump between them.
+- Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading.
 - Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
 - On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression: `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. Use each `id` once.
 - The `text` can be in another component, but keep it in the same branch or `for` row as the control. If a component call has a `key`, put both inside that component or both outside it.
 - These hosts ignore an `id` that they cannot match, without a message. A field then has no name unless it also has an `aria-label` or a `label` around it with a title.
-- `aria-description` adds a hint on the web and on iOS. macOS and Android accept it without using it, and Linux and Windows refuse it.
-- `aria-describedby` describes a control with the text of another element on the web, Linux and Windows. For example, `button "Save" press=save aria-describedby="help"` takes its description from `text "Saves a copy" id="help"`. iOS, macOS and Android accept the attribute without using it.
+- `aria-description` adds a hint on the web, iOS and macOS. Android accepts it without using it, and Linux and Windows refuse it.
+- `aria-describedby` describes a control with the text of another element on every host except Android, which accepts it without using it. For example, `button "Save" press=save aria-describedby="help"` takes its description from `text "Saves a copy" id="help"`. Write several `id`s with a space between them to join their texts.
+- On iOS and macOS, the `text` of a description follows the rules for `aria-labelledby` above, and a description that finds a text wins over `aria-description`. On iOS, a description works on buttons, links, switches, text fields and images. On macOS, it takes the place that a `title` has in VoiceOver. The `title` still shows as the tooltip.
 - On Linux, `aria-describedby` works on buttons, links, checkboxes, switches, sliders and text fields, including `textarea`. A `select` and a date, time or file input keep a description of their own, such as the current value.
 - Put help that everyone needs in visible text.
 

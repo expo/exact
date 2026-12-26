@@ -250,7 +250,7 @@ selection_flags! {
         leading_titles: false,
         header_default: true [hint] from selection::header_default(plan),
         shortcut_rows: false,
-        button_hints: false,
+        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint]),
         invokers: true,
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         arrangement: false,

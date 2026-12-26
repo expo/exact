@@ -16,11 +16,26 @@ fn unreadable_caltrain_fixture_is_internal() {
 
 #[test]
 fn canvas_button_hints_follow_the_plan_or_reload_capability() {
-    for (attribute, hints) in [("", false), (r#"aria-description="Sends a copy""#, true)] {
-        let plan = contract::compile(&format!(
-            "component App:\n  view:\n    button \"Share\" {attribute}\n"
-        ))
-        .unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    for (attribute, hints) in [
+        ("", false),
+        (r#"aria-description="Sends a copy""#, true),
+        (r#"aria-describedby="note""#, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      button "Share" {attribute}
+      text "Sends a copy" id="note"
+"#
+        );
+        fs::write(&entry, source).unwrap();
+        let compiled = contract::compile_path_ported_for_target(&entry, "ios").unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+            panic!("expected an ordinary plan");
+        };
         let config = Configuration::for_plan(&plan, false);
         for [ibex_carrier, app_http, app_upload] in [
             [false; 3],
