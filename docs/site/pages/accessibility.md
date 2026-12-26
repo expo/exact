@@ -181,7 +181,7 @@ component App:
 
 ## Focus
 
-`focus("id")` moves keyboard focus. On iOS and Android it reaches only a text field, so it cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
+`focus("id")` moves keyboard focus. On iOS it reaches a text field, a `canvas` drawn by the app's Rust data crate (`data/Cargo.toml`) with `tabindex` and `keydown`, or a box with `tabindex` and `keydown` that has no `press` or `role="separator"`. On Android it reaches only a text field. On both, it cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
 
 The hosts move the screen reader themselves when a screen changes:
 
@@ -190,7 +190,7 @@ The hosts move the screen reader themselves when a screen changes:
 - **Linux:** closing a dialog returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
 
-`tabindex` works on the web and macOS. On iOS it lets a `canvas` or a box with a `keydown` handler take the focus, and it can make a separator with one adjustable. Linux and Windows refuse it.
+`tabindex` works on the web and macOS. On iOS, together with a `keydown` handler, it lets the canvases and boxes described above take the focus, and it can make a separator adjustable. Android accepts it without effect. Linux and Windows refuse it.
 
 `inert` turns off a part of the page:
 

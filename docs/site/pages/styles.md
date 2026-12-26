@@ -221,6 +221,28 @@ iOS draws one of these shadows for each element:
 - To combine a shadow with `blur()`, put the `blur()` on the inner element and the `drop-shadow()` on an element around it. iOS refuses a `blur()` around an element that has a shadow.
 - An element that clips or scrolls cannot cast either shadow. This includes `scroll`, `list` and any `overflow` other than `visible`. Put a `drop-shadow()` on an element around it.
 
+### Blur a picture
+
+Put `filter="blur(16px)"` on an `image` to blur it. This works on the web, iOS and Android. Here a button switches between the blurred picture and the sharp one:
+
+```contract
+component App:
+  state clear = false
+  action toggle:
+    clear = !clear
+  view:
+    column gap=12 padding=16:
+      image "https://example.com/cover.jpg" alt="" width=320 height=180 object-fit="cover" filter=(clear ? "none" : "blur(16px)")
+      button (clear ? "Blur" : "Show") press=toggle
+```
+
+- Write each value out, as above. `exact check` refuses a radius computed from state, such as ``filter=`blur(${size}px)` ``, on the web, iOS and Android.
+- On iOS and Android, use a single `blur()` with a radius from 0px to 64px.
+- On iOS, `blur()` also works on a standalone `text` (without children, handlers, padding, a background or a border) and on a childless box with a literal `filter`, no handlers or border, and only `width`, `height`, `background-color`, `align-self`, `opacity` and one literal `border-radius`. `exact check ios` refuses it on a `button`, a box with children or a box with a conditional `filter`.
+- Android accepts `filter` only on an `image` that is not a `symbol:` icon, and only to blur it.
+- To blur a background on iOS or Android, blur an `image` behind the content.
+- `exact check` refuses `filter` on macOS, Linux and Windows, and a terminal app cannot draw it. On macOS, Linux and Windows, use a picture file that is already blurred.
+
 ### Layer gradients behind a container
 
 `background-image` takes up to four gradients, separated by commas. The first one paints above the others. This card puts a glow over a diagonal gradient:

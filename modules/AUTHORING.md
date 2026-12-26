@@ -1859,10 +1859,11 @@ component App:
 
 ### Share one observation between a list and its count
 
-Resources that read a `latest-value` stream with the same arguments share one
-call of your provider. The list and the count below both ask for every bird, so
-Exact calls `observeDeck` once. A search gives the list a call of its own, and
-the count keeps the first one. The first call ends when neither reads it.
+In a native app, resources that read a `latest-value` stream with the same
+arguments share one call of your provider. The list and the count below both ask
+for every bird, so Exact calls `observeDeck` once. A search gives the list a call
+of its own, and the count keeps the first one. The first call ends when neither
+reads it.
 
 Declare the stream in `modules/cards/module.contract`.
 
@@ -1971,8 +1972,14 @@ component App:
   call for the resource that you name.
 - While a call runs, `refresh` replaces it for every resource that reads it. The
   others keep their value until the new call answers.
-- A `lossless(n)` or `loss-tolerant(n)` stream is never shared. On the web, each
-  resource has its own call.
+- A new value reaches every resource that reads the call in one update, so a
+  condition that compares `page.count` with `all.count` sees the same value in
+  both. If that update is refused, each resource takes the value on its own, and
+  only a resource that cannot take it fails.
+- A `lossless(n)` or `loss-tolerant(n)` stream is never shared.
+- On the web and in `exact test`, each resource has its own call. Two resources
+  take their values one after the other, so a condition that compares them can
+  briefly see different values.
 
 ### Rebuild the Swift adapter with the app
 
