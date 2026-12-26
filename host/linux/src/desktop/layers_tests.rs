@@ -273,5 +273,5 @@ fn seeded_a_context_menu_answers_a_real_pointer_and_keyboard() {
     let mut app = api::describe(root.path(), &plan, false).unwrap();
     app.name = format!("Context-{}", std::process::id());
     glib::MainContext::default().spawn_local(use_context_menus());
-    show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())).unwrap();
+    start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())).unwrap();
 }

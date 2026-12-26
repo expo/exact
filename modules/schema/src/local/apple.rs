@@ -394,9 +394,11 @@ pub fn apple_provider(
         browser_schema,
         contacts_schema,
         device_schema,
+        local_auth_schema,
         location_schema,
         passkeys_schema,
     ): (
+        impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
         impl FnOnce() -> ModuleSchema,
@@ -454,12 +456,14 @@ pub fn apple_provider(
         (schema, folder, sources)
     } else if let package @ (contacts::PACKAGE_ID
     | device::PACKAGE_ID
+    | local_auth::PACKAGE_ID
     | location::PACKAGE_ID
     | passkeys::PACKAGE_ID) = provider_interface(id)
     {
         let schema = match package {
             contacts::PACKAGE_ID => contacts_provider(plan, id, contacts_schema()),
             device::PACKAGE_ID => device_provider(plan, id, device_schema()),
+            local_auth::PACKAGE_ID => local_auth_provider(plan, id, local_auth_schema()),
             location::PACKAGE_ID => location_provider(plan, id, location_schema()),
             _ => passkeys_provider(plan, id, passkeys_schema()),
         }?;
@@ -520,6 +524,11 @@ pub fn apple_provider(
             (
                 webview::provider(plan, target)?,
                 root.join("modules/packages/webview"),
+            )
+        } else if id == SCANNER_PROVIDER {
+            (
+                scanner::provider(plan, target)?,
+                root.join("modules/packages/barcode-scanner"),
             )
         } else if id == MAPS_PROVIDER {
             use sha2::{Digest, Sha256};

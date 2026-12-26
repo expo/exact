@@ -14,11 +14,13 @@ Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rul
 
 A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.
 
-The replacement takes input at once. An inert copy plays the outermost exit at the old position. In a `scroll` or `list` the copy scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
+The replacement takes input at once. An inert copy plays the outermost exit at the old position, inside the same parent. The parent's clip, opacity, filter, mask, material and transform apply to it, and in a `scroll` or `list` it scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
 
 An exit on a `dialog` or a `popover` plays when it closes. The dialog stays modal and takes no input until the exit ends. Then the browser sends `close` and returns focus. A popover closes at once and leaves only its picture.
 
-Keep the box and its parents free of transforms and the box free of video, canvas, embedded frames and custom views. A parent with a clip, mask, filter, opacity or `backgroundMaterial` can change how a copy looks. In these cases the element disappears immediately and `web.motion-ignored` identifies the exit declaration.
+A parent that clips cuts the copy at its new edge. If the parent takes its height from the departing element, it shrinks at once and hides the copy. Give such a parent a size of its own.
+
+Keep the box free of video, canvas, embedded frames and custom views. A copy cannot show them, so the element disappears immediately and `web.motion-ignored` identifies the exit declaration.
 
 `-exact-layout-transition="250ms ease-out"` plays when an update or typing gives the element another place in its parent or another size. The browser lays the page out once. The box moves by a transform, so its text never wraps again on the way. The background, border and shadow change size behind the content, and an element with `overflow="hidden"` clips its content to the visible box. An image or a drawing scales. A change in the middle goes on from the visible place, and a spring keeps its speed. Reduced motion, a resized window and an image that loads place the box immediately. A `dialog`, a popover and a row of a virtualized list also change immediately.
 

@@ -1591,6 +1591,7 @@ dependencies = [
  "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
+ "exact-pkg-local-auth",
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
@@ -1888,6 +1889,7 @@ dependencies = [
  "exact-pkg-contacts",
  "exact-pkg-device",
  "exact-pkg-in-app-browser",
+ "exact-pkg-local-auth",
  "exact-pkg-location",
  "exact-pkg-media",
  "exact-pkg-notifications",
@@ -3597,7 +3599,6 @@ dependencies = [
  "exact-module-door",
  "exact-module-doubles",
  "exact-module-schema",
- "exact-secrets",
  "serde",
  "serde_json",
 ]
