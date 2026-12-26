@@ -205,7 +205,8 @@ pub(super) struct Native {
     mouse_press: bool,
     asks_context: bool,
     pressed_state: bool,
-    expanded_state: bool,
+    /// None until the control first says whether it is expanded.
+    expanded_state: Option<bool>,
     described: bool,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
@@ -474,6 +475,10 @@ impl Native {
             .map(|scroll| &scroll.content)
             .or(self.content.as_ref())
             .unwrap_or_else(|| self.widget.downcast_ref().unwrap())
+    }
+
+    pub fn holds_text(&self) -> bool {
+        self.edit.is_some()
     }
 
     pub fn reusable(&self, c: &Control) -> bool {
@@ -758,7 +763,7 @@ impl Native {
             link: c.link.clone(),
             role: c.role,
             pressed_state: false,
-            expanded_state: false,
+            expanded_state: None,
             described: false,
             applying,
             edit,
@@ -802,7 +807,15 @@ impl Native {
             }
         }
         if let Some(icon) = w.downcast_ref::<gtk4::Image>() {
+            if icon.icon_name().as_deref() != c.symbol {
+                icon.set_icon_name(c.symbol);
+            }
             icon.set_pixel_size(c.rect.w.min(c.rect.h));
+            icon.set_direction(if c.rtl {
+                gtk4::TextDirection::Rtl
+            } else {
+                gtk4::TextDirection::None
+            });
         }
         if self.content.is_some() {
             properties.push_str("padding: 0; border: 0;");
@@ -920,11 +933,13 @@ impl Native {
         let pressed = c.state & state::PRESSED != 0;
         let tri = |yes| if yes { Tri::True } else { Tri::False };
         if c.state & (state::EXPANDED | state::COLLAPSED) != 0 {
-            self.expanded_state = true;
+            if self.expanded_state.replace(true).is_none() && w.is::<Button>() {
+                disclosure::press_once(w);
+            }
             w.update_state(&[State::Expanded(Some(c.state & state::EXPANDED != 0))]);
-        } else if self.expanded_state {
+        } else if self.expanded_state == Some(true) {
             w.reset_state(gtk4::AccessibleState::Expanded);
-            self.expanded_state = false;
+            self.expanded_state = Some(false);
         }
         match c.role {
             Role::Tab | Role::Treeitem | Role::Option => {

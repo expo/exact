@@ -1291,7 +1291,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `fieldset`, `legend` | A group of controls and its caption. Put `legend` directly inside `fieldset`. The group’s `disabled` setting applies to every control except those inside its first legend. | All five |
 | `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
 | `select`, `option` | A choice from a list. | All five |
-| `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | Web, iOS and macOS. On the other hosts, use a `button` that changes a state, and an `if`. |
+| `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | Web, iOS, macOS and Linux. On the other hosts, use a `button` that changes a state, and an `if`. |
 | `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
 
 ### Media and embedded content
@@ -1654,7 +1654,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | `close`, `cancel` | `dialog` | | | All five |
 | `close` | `iframe` | | | macOS and Windows with a local document, `sandbox="allow-scripts"` and a `message` handler. |
 | `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
-| `toggle` | A `details` with `open` | | `ToggleEvent` | Web, iOS, macOS |
+| `toggle` | A `details` with `open` | | `ToggleEvent` | Web, iOS, macOS, Linux |
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
 | `beforeunload` | Any element | | | Web |

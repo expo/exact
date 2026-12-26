@@ -300,6 +300,7 @@ impl PackageRequirements {
 pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
     package.starts_with("local/")
         || group == "views" && local::standard_view(package).is_some_and(|v| v.name == name)
+        || (package, group, name) == (local::shader::PACKAGE_ID, "views", local::shader::SURFACE)
         || group == "streams"
             && matches!(
                 (package, name),
