@@ -219,6 +219,7 @@ impl Recipe {
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),
             (self.live, "exact_root_settings"),
+            (self.live, "exact_sounds"),
             (app.images, "exact_canvas_images"),
             (app.field_events, "exact_canvas_field_events"),
             (app.field_keys, "exact_key_routes"),
@@ -616,7 +617,7 @@ pub(super) fn stamp_with<'a>(
     }
     resident::check_swift(app, &manifest, &plan, &map)?;
     let haptics = haptics::Patterns::for_plan(app, &manifest.json, &plan)?;
-    let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None)?;
+    let (surfaces, vector_data) = resident::admit(&plan, &map, app, data_app, None, interactive)?;
     let output = output()?;
     let drawers = surfaces.drawers;
     let bytes = plan.encode();
@@ -737,6 +738,7 @@ pub(super) fn stamp_with<'a>(
         )?;
     }
     fs::write(bundle.join("vectors.bin"), vector_data)?;
+    sounds::stage(&bundle, &plan, &manifest.json)?;
     if let Some(code) = app_code {
         fs::write(bundle.join("app.ibc"), code)?;
     }

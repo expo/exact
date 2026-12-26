@@ -148,6 +148,23 @@ private func checkLiveRecycleAndRetiredSubtreeLeaves() {
   card.applyClip(nil)
   precondition(label.superview === card && card.childContainer == nil)
 
+  // The app's window is a split view, which engages Auto Layout.
+  let split = NSSplitViewController()
+  let controller = NSViewController()
+  controller.view = NSView()
+  split.addSplitViewItem(NSSplitViewItem(viewController: controller))
+  let pane = NSWindow(contentViewController: split)
+  pane.setContentSize(NSSize(width: 200, height: 100))
+  let page = NSView(frame: controller.view.bounds)
+  controller.view.addSubview(page)
+  let framed = SceneBoxView(nodeId: 34, frame: NSRect(x: 10, y: 10, width: 80, height: 30))
+  framed.paint = uniformRounded
+  framed.applyClip(clip)
+  page.addSubview(framed)
+  pane.layoutIfNeeded()
+  precondition(framed.frame.size == NSSize(width: 80, height: 30), "Auto Layout emptied a card")
+  precondition(framed.childContainer?.frame == framed.bounds)
+
   // A glass group holds the content. Without a border the clip covers the whole box.
   let glass = NSView(frame: card.bounds)
   glass.addSubview(card.makeContent())

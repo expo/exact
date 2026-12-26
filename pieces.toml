@@ -732,6 +732,7 @@ grow = [
   [12, "Tell an app when a person starts and ends a drag of a range."],
   [6, "Find text in a local document and keep its place on macOS."],
   [14, "Turn a pan off with a condition on the web."],
+  [3, "Serve a folder from the record of `exact build web`."],
 ]
 
 [[piece]]
@@ -995,6 +996,9 @@ grow = [
   [1, "Show option groups and second lines in the menus of iOS and macOS."],
   [4, "Give a module in Rust the app's window on Windows."],
   [1, "Find text in a local document and keep its place on macOS."],
+  [9, "Open `exact dev ios` without a web build until the person presses `w`, and watch the files that the iOS app reads."],
+  [9, "Record in `exact build web --json` what a server needs to serve the site."],
+  [1, "Compile `exact build macos` in the app's own folder for every `--out`."],
 ]
 
 [[piece]]
@@ -2360,6 +2364,7 @@ grow = [
   [312, "Draw a keyed loop inside one svg on iOS and macOS."],
   [5, "Find text in a local document and keep its place on macOS."],
   [169, "Keep a pager on its page when its size changes, and flick on every host."],
+  [29, "Play an app's declared sounds in the shared host of `exact dev ios`."],
 ]
 
 [[piece]]
@@ -3861,6 +3866,7 @@ grow = [
   [27, "Save an exact:http reply to an app file on Linux and Windows, and leave net.fetch self out of the grants of a native app.ts."],
   [253, "Tell a web-only app every reason `exact test` cannot run it."],
   [1, "Keep a local reminder at a set time after its session on Apple hosts."],
+  [3, "Replace the staging folder that a stopped Apple build left."],
 ]
 
 [[piece]]
@@ -7109,6 +7115,8 @@ grow = [
   [292, "Find text in a local document and keep its place on macOS."],
   [134, "Keep a pager on its page when its size changes, and flick on every host."],
   [4, "Export several files from one Mac press and open a Settings scene."],
+  [3, "Keep the size of a clipped box with a border in a macOS window that uses Auto Layout."],
+  [8, "Compile `exact build macos` in the app's own folder for every `--out`."],
 ]
 
 [[piece]]
