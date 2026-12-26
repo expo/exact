@@ -59,6 +59,12 @@ import AppKit
     }
   }
 
+  /// A view that is reused or put to rest keeps no clock on the layer that paints it.
+  static func drop(_ view: NSView) {
+    let fill = (view as? SceneBoxView)?.fillLayer
+    for key in [top, height] { fill?.removeAnimation(forKey: key) }
+  }
+
   /// An outer shadow stands beside its box, and a rounded box paints on a layer inside its own.
   func mirror(_ view: NSView, _ host: SessionView) {
     guard let box = view as? SceneBoxView, let layer = box.layer else { return }
@@ -77,9 +83,11 @@ import AppKit
       copy.isAdditive = true
       other.add(copy, forKey: key)
     }
+    // The box draws at its scale, and the frame of its shadow has that size.
+    let pose = layer.affineTransform()
     for shadow in appOuterShadowCarriers(host, box.nodeId).compactMap(\.layer) {
       copy(move, Self.top, to: shadow)
-      copy(grow, Self.height, to: shadow, minus: end)
+      copy(grow, Self.height, to: shadow, minus: end, times: hypot(pose.c, pose.d))
     }
     if let fill = box.fillLayer, !(fill is CAShapeLayer) {
       copy(grow, Self.top, to: fill, minus: end, times: fill.anchorPoint.y)

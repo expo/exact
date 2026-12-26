@@ -21,7 +21,9 @@ extension ExactMacAppDelegate {
     until("the boxes") {
       window.displayIfNeeded()
       return host.testIds.values.contains("below")
-        && ["panel", "drawer"].allSatisfy { (view($0) as? SceneBoxView)?.fillLayer != nil }
+        && ["panel", "drawer", "corner"].allSatisfy {
+          (view($0) as? SceneBoxView)?.fillLayer != nil
+        }
     }
     if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
       view("go").accessibilityPerformPress()
@@ -75,7 +77,7 @@ extension ExactMacAppDelegate {
         scale: hypot(matrix.a, matrix.b),
         centre: CGPoint(x: live.position.x + middle.x, y: live.position.y + middle.y))
     }
-    let names = ["card", "panel", "drawer", "after", "mix", "below"]
+    let names = ["card", "panel", "drawer", "after", "mix", "below", "corner"]
     let rest = Dictionary(uniqueKeysWithValues: names.map { ($0, shown($0)) })
     var wrong: [String] = []
     /// `parts` are the shares of the way that each clock has gone from the first pose.
@@ -88,6 +90,7 @@ extension ExactMacAppDelegate {
         "after": (0, 0, 1, 0, 40 * e),
         "mix": (0, 90 * turn, 1 + 0.5 * scale, 0, below),
         "below": (0, 0, 1, 0, below),
+        "corner": (40 * e, 0, 1.5, 0, 30 * e),
       ]
       for name in names {
         let (first, live, (height, angle, scale, x, y)) = (
@@ -113,13 +116,18 @@ extension ExactMacAppDelegate {
       return [box.fillLayer!].map(span)
         + appOuterShadowCarriers(host, box.nodeId).map { span($0.layer!) }
     }
-    let painted = ["panel", "drawer"].map(paint)
-    precondition(painted.map(\.count) == [2, 1], "the panel has no shadow")
+    let boxes = ["panel", "drawer", "corner"]
+    let painted = boxes.map(paint)
+    precondition(painted.map(\.count) == [2, 1, 2], "a box has no shadow")
     func checkPaint(_ when: String, ease e: CGFloat) {
-      for (name, first) in zip(["panel", "drawer"], painted) {
-        for (part, (before, now)) in zip(first, paint(name)).enumerated() {
-          let top = part == 0 ? 0 : 80 * e
-          if abs(now.0 - before.0 - top) > 0.6 || abs(now.1 - before.1 - 40 * e) > 0.6 {
+      // The panel moves down, and the corner draws at one and a half times its size.
+      let moves = [[(0, 40), (80, 40)], [(0, 40)], [(0, 40), (0, 60)]]
+      for (index, name) in boxes.enumerated() {
+        for (part, now) in paint(name).enumerated() {
+          let (before, (top, height)) = (painted[index][part], moves[index][part])
+          if abs(now.0 - before.0 - CGFloat(top) * e) > 0.6
+            || abs(now.1 - before.1 - CGFloat(height) * e) > 0.6
+          {
             wrong.append("\(when) the paint \(part) of the \(name): \(before) is \(now)")
           }
         }
@@ -166,6 +174,20 @@ extension ExactMacAppDelegate {
     let grown = shown("panel").height - closed[0].height - 30 * share(ease)
     let moved = shown("below").centre.y - closed[1].centre.y - 30 * share(ease)
     if abs(grown) > 0.6 || abs(moved) > 0.6 { wrong.append("the open drawer: \(grown) \(moved)") }
+    /// The clocks of a size on the layers that paint a box.
+    func clocks(_ name: String) -> [String] {
+      let box = view(name) as! SceneBoxView
+      let layers =
+        [box.layer, box.fillLayer] + appOuterShadowCarriers(host, box.nodeId).map(\.layer)
+      return layers.flatMap { $0?.animationKeys() ?? [] }.filter { $0.hasPrefix("exact.layout.") }
+    }
+    // A box that is put to rest on the way leaves no clock on what paints it.
+    press(180)
+    precondition(clocks("corner").count > 3 && clocks("panel").count > 3)
+    _ = view("still").accessibilityPerformPress()
+    until("the corner at rest") { clocks("corner").isEmpty }
+    MacTransitions.reset(view("drawer"))
+    if !clocks("drawer").isEmpty { wrong.append("the drawer keeps \(clocks("drawer"))") }
     if !wrong.isEmpty { fatalError(wrong.joined(separator: "\n")) }
     window.orderOut(nil)
   }

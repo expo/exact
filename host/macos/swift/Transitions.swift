@@ -209,6 +209,7 @@
   static func recentreTurn(_ view: NSView) { MacPose.recentre(view) }
 
   static func reset(_ view: NSView) {
+    MacHeights.drop(view)
     guard let layer = view.layer, let keys = layer.animationKeys() else { return }
     for key in keys where allResetKeys.contains(key) { layer.removeAnimation(forKey: key) }
   }
@@ -366,10 +367,13 @@
             correction: boxClock != nil ? old.correction.y : nil, restart: true)
         }
       }
-      // A pivot moves the centre on the clock of its scale.
-      let pivots = poses && row.transitions & 32 != 0 && old.row.factors != row.factors
+      // A pivot moves the centre on the clock of its scale, or of the size alone.
+      let pivots = poses && row.transitions & 32 != 0
       if row.transitions & 4 != 0 || pivots {
-        let timing = pivots ? row.scale_timing : row.translate_timing
+        let timing =
+          !pivots
+          ? row.translate_timing
+          : old.row.factors == row.factors ? boxClock ?? row.scale_timing : row.scale_timing
         // The box clock already accounts for the new percentage applied
         // to the change in size. Only the percentage itself changes here.
         let reference = movingBox ? old.size : size

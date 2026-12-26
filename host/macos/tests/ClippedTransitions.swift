@@ -29,6 +29,7 @@ final class SessionView: NSView {
   func scale(_ id: UInt32, at: Double = 0, resting: CGFloat) -> CGFloat? { nil }
 }
 struct MacHeights {
+  static func drop(_ view: NSView) {}
   func placing(_ id: UInt32, _ view: NSView, _ row: ExactSceneTransform?) {}
   func follow(
     _ box: NSView, _ timing: ExactSceneTransitionTiming, _ now: CFTimeInterval,
