@@ -930,6 +930,7 @@ grow = [
   [8, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
   [4, "Give the macOS build and the push of a release their own files. `cli/src/ops/release.rs` held 1,404 of the 1,500 lines that a file may have."],
   [46, "A command's target can be several files, in the parser, the help text and the schema"],
+  [12, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
 ]
 
 [[piece]]
@@ -2211,6 +2212,7 @@ grow = [
   [149, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
   [206, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
   [38, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
+  [129, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
 ]
 
 [[piece]]
@@ -5119,6 +5121,7 @@ grow = [
   [49, "Verify the content addressed Linux packages before invoking the presenter check (LLP 1209.002.000 D3)."],
   [100, "Check caller input against the pinned selection before recording a boot attempt (LLP 1172.014 E3)."],
   [120, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
+  [46, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
 ]
 
 [[piece]]
@@ -6673,6 +6676,7 @@ grow = [
   [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
   [1, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
   [6, "Open a dialog from a menu item on every host. An item of an iOS menu can carry `commandfor` and `command=\"show-modal\"`."],
+  [29, "An iOS or macOS app with signed updates draws each svg in the shape of the plan that runs, and it refuses an update whose drawings or font table it cannot take, by name."],
 ]
 
 [[piece]]
