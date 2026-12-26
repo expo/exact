@@ -398,7 +398,7 @@ impl Host {
             player: self.command_drain,
             ..commands
         };
-        let answers = commands.reveal_results;
+        let answers = commands.reveal_results || commands.text_ranges;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);

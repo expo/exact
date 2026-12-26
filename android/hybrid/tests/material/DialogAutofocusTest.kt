@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -125,6 +126,16 @@ class DialogAutofocusTest {
         show(0, open = 1, dark = true)
         assertNotSame(first, dialogs.topFields())
         assertEquals(13, focused())
+    }
+
+    @Test fun accessibilityServicesReachTheFieldOfAnAlertWhileItIsInFront() {
+        show(0, open = 1)
+        val field = dialogs.topFields()!!.bindings.getValue(12).view
+        assertTrue(field.createAccessibilityNodeInfo().isEditable)
+        dialogs.onActivityActiveChanged(false)
+        assertFalse(field.createAccessibilityNodeInfo().isEditable)
+        dialogs.onActivityActiveChanged(true)
+        assertTrue(field.createAccessibilityNodeInfo().isEditable)
     }
 
     @Test fun aFieldThatTakesNoTextIsPassedBy() {

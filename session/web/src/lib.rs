@@ -219,7 +219,7 @@ impl Web {
             design: source_revision,
             host: "web".into(),
             platform: Some("web".into()),
-            refuses: vec!["clock".into()],
+            refuses: Vec::new(),
         };
         let mut host = Self {
             launch_key: build.key.clone(),

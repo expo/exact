@@ -674,15 +674,38 @@ component App:
 #[test]
 fn only_computed_delays_publish_the_interval_check() {
     let source = include_str!("../../semantics/corpus/timers/reconnect.contract");
-    for (app, computed) in [
-        (source.to_owned(), true),
-        (source.replace("delayMs / divisor", "250"), false),
+    let every = source.replace("after(delayMs / divisor", "every(delayMs / divisor");
+    let row = r#"component App:
+  view:
+    column:
+      for row in ["a"] key=row:
+        Poller(pace=1000)
+component Poller(pace: number):
+  state seen = 0
+  action tick:
+    seen = seen + 1
+  task poller key=pace:
+    every(pace, tick)
+  view:
+    text seen.toString()
+"#;
+    let both = row.replace(
+        "  view:\n    text",
+        "  task once key=pace:\n    after(pace, tick)\n  view:\n    text",
+    );
+    for (app, delay, interval) in [
+        (row.to_owned(), false, true),
+        (both, true, true),
+        (source.to_owned(), true, false),
+        (every, false, true),
+        (source.replace("delayMs / divisor", "250"), false, false),
     ] {
         let (_temp, request) = fixture(&app);
         let result = build(&request);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         let page = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-        assert_eq!(page.contains("TaskInterval"), computed);
+        assert_eq!(page.contains("function clockDelay"), delay);
+        assert_eq!(page.contains("function clockInterval"), interval);
     }
 }
 
@@ -1213,12 +1236,13 @@ component App:
 }
 
 #[test]
-fn translate_and_filter_transitions_print_as_css() {
+fn translate_filter_and_transform_transitions_print_as_css() {
     let html = crate::expr_tests::build(
         r#"component App:
   view:
     column translate="10px 0px" transition="translate 200ms ease":
       text "Hi" filter="blur(4px)" transition="filter 200ms ease"
+      box transform="skewX(-3deg) scaleY(1.06)" transition="transform 300ms ease"
 "#,
     )
     .unwrap();
@@ -1227,6 +1251,8 @@ fn translate_and_filter_transitions_print_as_css() {
         "transition:translate 0.2s ease 0s;",
         "filter:blur(4px);",
         "transition:filter 0.2s ease 0s;",
+        "transform:skewX(-3deg) scale(1, 1.06);",
+        "transition:transform 0.3s ease 0s;",
     ] {
         assert!(html.contains(css), "{css} missing from {html}");
     }

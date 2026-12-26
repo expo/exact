@@ -388,6 +388,8 @@ extension SessionView {
   }
 
   private func pointerPress<T>(_ target: T, value: String) -> Bool { false }
+  // A plan with selection actions links the concrete overload.
+  @inline(__always) private func addPressRange<T>(_: T, to value: inout String) {}
 
   func controlPress(_ control: UIControl, value: String) {
     guard let snapshot = snapshot,
@@ -446,8 +448,10 @@ extension SessionView {
     _ node: UInt32?, target: ExactSceneTarget, snapshot: Snapshot? = nil,
     shown: CapturedPress? = nil, value: String
   ) {
+    var value = value
     if let node {
       if followHref(node) { return }
+      addPressRange(node, to: &value)
       #if ALERTS
         if dialogues.activate(node, value: value) { return }
       #endif

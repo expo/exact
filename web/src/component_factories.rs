@@ -170,13 +170,15 @@ fn def_timers(
         };
         let (interval, delay) = match plan.delay_for_timer(exact_plan::TimersId(index)) {
             _ if t.frame => ("Infinity".into(), "null".into()),
-            Some(code) if t.interval_ms == 0 => (
-                "0".into(),
-                format!(
-                    "()=>{}",
-                    census.expression(plan, code, scope, &format!("{site}:delay"))
-                ),
-            ),
+            Some(code) if t.interval_ms == 0 => {
+                let delay = census.expression(plan, code, scope, &format!("{site}:delay"));
+                let delay = if t.once {
+                    delay
+                } else {
+                    format!("clockInterval({delay})")
+                };
+                ("0".into(), format!("()=>{delay}"))
+            }
             _ => (t.interval_ms.to_string(), "null".into()),
         };
         let action = census.action_expression(plan, t.action, &action_scope, &site);
