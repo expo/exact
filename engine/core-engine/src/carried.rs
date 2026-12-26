@@ -1323,7 +1323,7 @@ pub(super) fn display_fields(
             }
         }
     }
-    // The label row of an option carries its value, which an accessible name cannot replace.
+    // The label row of an option carries its value. An accessible name follows it after a NUL.
     // A product without selects has no option to find under a name.
     if kind == Kind::Text
         && (fields.label.is_none() || cfg!(any(not(exact_core_product), exact_select_control)))
@@ -1332,7 +1332,12 @@ pub(super) fn display_fields(
             .string(StringProperty::SemanticTag)
             .is_some_and(|tag| tag == "option")
     {
+        let name = fields.label.take().filter(|name| !name.trim().is_empty());
         fields.label = row.properties.owned(StringProperty::Value)?;
+        if let Some(name) = name {
+            let value = fields.label.take().or_else(|| fields.text.clone());
+            fields.label = Some(value.unwrap_or_default() + "\0" + &name);
+        }
     }
     Ok(fields)
 }
