@@ -1,10 +1,31 @@
 // Loaded into the app. Opens and closes the keyboard and records, in every frame, the distance
-// from the end of the list to the field under it, as the screen shows them.
+// from the end of the list to the field under it, as the screen shows them. `--drag` puts a finger
+// on the list in the middle of an opening, `--back` in the middle of a closing. `--send` adds a
+// message then, and `--short` starts with a list that the open keyboard only partly covers.
 @import ObjectiveC;
 @import QuartzCore;
 @import UIKit;
 
 static NSString *const travel = @"exact-reveal";
+
+@interface UITouch (Finger)
+- (void)setWindow:(UIWindow *)window;
+- (void)setView:(UIView *)view;
+- (void)setPhase:(UITouchPhase)phase;
+- (void)setTimestamp:(NSTimeInterval)time;
+- (void)setTapCount:(NSUInteger)count;
+- (void)_setIsFirstTouchForView:(BOOL)first;
+- (void)_setLocationInWindow:(CGPoint)place resetPrevious:(BOOL)reset;
+@end
+
+@interface UIEvent (Finger)
+- (void)_clearTouches;
+- (void)_addTouch:(UITouch *)touch forDelayedDelivery:(BOOL)delayed;
+@end
+
+@interface UIApplication (Finger)
+- (UIEvent *)_touchesEvent;
+@end
 
 @interface Reveal : NSObject
 @end
@@ -15,8 +36,9 @@ static NSString *const travel = @"exact-reveal";
   UIView *field;
   NSMutableArray *rows;
   CADisplayLink *link;
-  NSInteger step, still;
-  double rest;
+  NSInteger step, still, frames;
+  double rest, finger;
+  UITouch *touch;
 }
 
 static Reveal *probe;
@@ -69,18 +91,61 @@ static void hide(void) {
   for (UIView *child in view.subviews) [self find:child];
 }
 
+- (UIControl *)button:(NSString *)name in:(UIView *)view {
+  if ([view.accessibilityIdentifier isEqual:name]) return (UIControl *)view;
+  for (UIView *child in view.subviews) {
+    UIControl *found = [self button:name in:child];
+    if (found) return found;
+  }
+  return nil;
+}
+
+- (void)press:(NSString *)name {
+  [[self button:name in:window] sendActionsForControlEvents:UIControlEventTouchUpInside];
+}
+
+// Moves the finger down by four points in each frame.
+- (void)drag {
+  UITouchPhase phase = UITouchPhaseMoved;
+  finger += 4;
+  frames++;
+  if (!touch) {
+    phase = UITouchPhaseBegan;
+    finger = 200;
+    touch = [UITouch new];
+    touch.window = window;
+    touch.view = [window hitTest:CGPointMake(200, finger) withEvent:nil];
+    touch.tapCount = 1;
+    [touch _setIsFirstTouchForView:YES];
+  } else if (frames == 40) {
+    phase = UITouchPhaseEnded;
+  }
+  [touch _setLocationInWindow:CGPointMake(200, finger) resetPrevious:phase == UITouchPhaseBegan];
+  touch.phase = phase;
+  touch.timestamp = NSProcessInfo.processInfo.systemUptime;
+  UIEvent *event = [UIApplication.sharedApplication _touchesEvent];
+  [event _clearTouches];
+  [event _addTouch:touch forDelayedDelivery:NO];
+  [UIApplication.sharedApplication sendEvent:event];
+}
+
 - (void)tick {
   if (!field || !port) return [self find:window];
+  NSArray *arguments = NSProcessInfo.processInfo.arguments;
   CALayer *root = window.layer.presentationLayer;
   CALayer *list = port.layer.presentationLayer, *input = field.layer.presentationLayer;
-  if (!root || !list || !input || port.contentOffset.y <= 0) return;
+  if (!root || !list || !input || (step + still == 0 && port.contentOffset.y <= 0)) return;
   double end = [list convertPoint:CGPointMake(0, port.contentSize.height) toLayer:root].y;
   double top = [input convertPoint:input.bounds.origin toLayer:root].y;
   if (step > 0) {
     [rows addObject:@{
       @"step" : @(step), @"gap" : @(top - end), @"top" : @(top),
-      @"masked" : port.layer.mask ? @YES : @NO
+      @"masked" : port.layer.mask ? @YES : @NO, @"shown" : @(list.bounds.origin.y),
+      @"finger" : @(finger), @"dragging" : @(port.isDragging), @"acted" : @(frames > 0)
     }];
+  }
+  for (NSString *act in @[ @"--drag", @"--back", @"--send" ]) {
+    if ([arguments containsObject:act]) return [self interrupt:top];
   }
   BOOL opening = step == 1 || step == 3;
   // Dismiss the third step's keyboard while the page still rises with it.
@@ -95,6 +160,33 @@ static void hide(void) {
     [field becomeFirstResponder];
   } else {
     [window endEditing:YES];
+  }
+}
+
+// Opens the keyboard, for `--back` also closes it, and acts once in the middle of that motion.
+- (void)interrupt:(double)top {
+  NSArray *arguments = NSProcessInfo.processInfo.arguments;
+  if (step == 0) {
+    still++;
+    if (still == 20 && [arguments containsObject:@"--short"]) [self press:@"clear"];
+    if (still < 40) return;
+    rest = top;
+    step = 1;
+    still = 0;
+    [field becomeFirstResponder];
+  } else if (step == 1 && [arguments containsObject:@"--back"]) {
+    if (rest - top < 200 || port.layer.animationKeys.count || ++still < 20) return;
+    step = 2;
+    rest = top;
+    [window endEditing:YES];
+  } else if (frames == 0 && fabs(top - rest) < 100) {
+    return;
+  } else if ([arguments containsObject:@"--send"]) {
+    if (frames == 0) [self press:@"send"];
+    if (++frames == 40) [self finish];
+  } else {
+    [self drag];
+    if (touch.phase == UITouchPhaseEnded) [self finish];
   }
 }
 

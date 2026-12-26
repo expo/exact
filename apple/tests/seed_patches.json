@@ -194,6 +194,7 @@
     "reports-only-at-end",
     "reports-reset-offset",
     "resets-tab-stack",
+    "reveal-ignores-progress",
     "root-paint-clears-nonfill",
     "root-paint-dropped",
     "root-paint-excess-work",
@@ -2347,6 +2348,15 @@
       "infrastructure": false,
       "find": "    if let view, var from = origin {\n",
       "replace": "    if let view, var from = origin, !seeded(\"snap-ignores-flick\") {\n"
+    },
+    {
+      "file": "Reveal.swift",
+      "seeds": [
+        "reveal-ignores-progress"
+      ],
+      "infrastructure": false,
+      "find": "distance * edge / left",
+      "replace": "distance * (seeded(\"reveal-ignores-progress\") ? 1 : edge / left)"
     },
     {
       "file": "Style.swift",
