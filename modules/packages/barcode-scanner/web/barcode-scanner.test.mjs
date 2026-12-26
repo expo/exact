@@ -3,14 +3,14 @@ import {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} fro
 import {tmpdir} from 'node:os';
 import {extname, join, resolve} from 'node:path';
 import {prepareZXingModule, writeBarcode} from 'zxing-wasm/writer';
-import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {staticPublication, webContentType} from '../serve/serve.mjs';
-import {policyOf} from './route-loading/publication-host.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {suiteBrowser} from '../../../../tools/browser/launch.mjs';
+import {staticPublication, webContentType} from '../../../../web/serve/serve.mjs';
+import {policyOf} from '../../../../web/tests/route-loading/publication-host.mjs';
+import {webPublisher} from '../../../../web/tests/support/browser.mjs';
 
 const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
 const engines = ['chromium', ...(process.platform === 'darwin' ? ['webkit', 'firefox'] : [])];
-const zxing = resolve(import.meta.dir, '../../node_modules/zxing-wasm');
+const zxing = resolve(import.meta.dir, '../../../../node_modules/zxing-wasm');
 prepareZXingModule({overrides: {wasmBinary: readFileSync(join(zxing, 'dist/writer/zxing_writer.wasm'))}});
 
 const manifest = {
