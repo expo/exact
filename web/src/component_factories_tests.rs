@@ -482,6 +482,45 @@ component Box:
     assert_eq!(mixed.matches("(p0,e)=>{e?.stopPropagation();").count(), 1);
 }
 
+/// A press goes on to the elements around a shared component from every use of it.
+#[test]
+fn a_component_passes_a_press_on_when_another_caller_acts_on_it() {
+    let page = |event: &str| {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action only(name: string):
+    last = name
+    preventDefault()
+  action note(name: string):
+    last = name
+  view:
+    column:
+      text last
+      Box(act=only)
+      Box(act=note)
+component Box:
+  props:
+    act: action(string)
+  view:
+    column {event}=act("box"):
+      text "box"
+"#
+        );
+        super::tests::component_page(CALLS, &source)
+    };
+    let passes = "(p0,e)=>{/r(down|up)$/.test(e?.type)||e?.stopPropagation();";
+    for (event, expected) in [("pointerdown", 1), ("pointerup", 1), ("contextmenu", 0)] {
+        let html = page(event);
+        assert_eq!(html.matches(passes).count(), expected, "{event}");
+        assert_eq!(
+            html.matches("(p0,e)=>{e?.stopPropagation();").count(),
+            1 - expected,
+            "{event}"
+        );
+    }
+}
+
 /// Neither a shared component nor one written in place takes an event that the commands
 /// cannot act on, also when an input runs as a press. A focus event ignores the command.
 #[test]

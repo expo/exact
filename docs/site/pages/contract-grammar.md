@@ -1954,8 +1954,44 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `blur()`, `blur(id)` | Removes focus. | All five. Windows accepts `blur()` without an argument. |
 | `selectText(id)` | Focuses a field and selects its text. | Web, iOS, macOS, Linux |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Linux. iOS refuses the direction. |
+| `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the selection. | macOS |
+
+#### Learn what a field selected
+
+`selectionchange` runs only when a selection changes. To learn what became of one `setSelectionRange`, also when the field already had that range, name an action with `then=`:
+
+```contract
+component App:
+  state draft = "A猫B"
+  state request = 0
+  state ready = false
+  action selected(ticket: number, outcome: string, start: number, end: number):
+    if ticket == request:
+      ready = outcome == "selected" && start == 1 && end == 2
+  action selectWord:
+    let next = request + 1
+    request = next
+    ready = false
+    focus("draft")
+    setSelectionRange("draft", 1, 2, then=selected(next))
+  view:
+    column:
+      textarea id="draft" bind=draft aria-label="Draft"
+      button "Select word" press=selectWord
+      button "Next" disabled=!ready
+```
+
+The action runs once for each call. Pass values of your own first, as in `then=selected(next)`, and it gets them back as they were at the call. Then come the outcome and the range:
+
+| `outcome` | Meaning | `start`, `end` |
+| --- | --- | --- |
+| `"selected"` | The field has this range selected now. | UTF-16 offsets. They can differ from the ones you asked for, because an offset past the text moves to its end. |
+| `"composing"` | An input method has marked text in the field, and that text stays. Ask again in the field's `compositionend`. | -1 and -1 |
+| `"unavailable"` | The field is missing, hidden, disabled or behind a dialog, or its text or selection changed before the action could run. On iOS the field also needs the focus. | -1 and -1 |
+
+An edit after the answer arrives as `input`, so set `ready` to false there if the text matters. On the web, an action cannot name itself with `then=`. Linux refuses `then=`.
 
 #### Replace a range later
 

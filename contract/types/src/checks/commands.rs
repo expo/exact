@@ -273,6 +273,30 @@ pub(super) fn into_view_args(
     into_view_options(args, scope, shapes, USAGE)
 }
 
+/// `then=action` or `then=action(values)`. Lowering holds the action to its parameters.
+pub(crate) fn then_option(
+    id: &'static str,
+    value: &Expr,
+    at: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<(), TypeError> {
+    match value {
+        Expr::Ident(..) => Ok(()),
+        Expr::Call(_, held, _) => {
+            for arg in held {
+                infer(arg, scope, shapes)?;
+            }
+            Ok(())
+        }
+        _ => err(
+            id,
+            "`then=` names an action, with the values to pass it: `then=finished(ticket)`",
+            at,
+        ),
+    }
+}
+
 /// The web's `ScrollIntoViewOptions` by name, literal values, each once.
 fn into_view_options(
     args: &[Expr],
@@ -309,23 +333,8 @@ fn into_view_options(
                 infer(value, scope, shapes)?;
                 continue;
             }
-            // Lowering holds the action to its parameters once the call names the real one.
             "then" => {
-                match value.as_ref() {
-                    Expr::Ident(..) => {}
-                    Expr::Call(_, held, _) => {
-                        for arg in held {
-                            infer(arg, scope, shapes)?;
-                        }
-                    }
-                    _ => {
-                        return err(
-                            "type-scroll-into-view",
-                            "`then=` names an action, with the values to pass it: `then=finished(ticket)`",
-                            *at,
-                        )
-                    }
-                }
+                then_option("type-scroll-into-view", value, *at, scope, shapes)?;
                 continue;
             }
             _ => {

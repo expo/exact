@@ -199,6 +199,7 @@ fn swift_files_are_formatted() {
         "auth/swift",
         "account-origin/swift",
         "row-raster",
+        "selection",
         "image-pipeline",
         "video",
         "native-views",
