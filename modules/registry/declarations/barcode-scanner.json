@@ -15,6 +15,10 @@
       "upc_a",
       "upc_e"
     ],
+    "FacingMode": [
+      "environment",
+      "user"
+    ],
     "ScannerReason": [
       "denied",
       "missing",
@@ -23,7 +27,24 @@
   },
   "kind": "module-schema",
   "name": "@exact/barcode-scanner",
-  "operations": [],
+  "operations": [
+    {
+      "answers": "enum<aztec|codabar|code_39|code_93|code_128|data_matrix|ean_8|ean_13|itf|pdf417|qr_code|upc_a|upc_e>[]",
+      "grants": [],
+      "name": "getSupportedFormats",
+      "options": {},
+      "readOnly": true,
+      "result": {
+        "item": {
+          "kind": "named",
+          "name": "BarcodeFormat"
+        },
+        "kind": "list",
+        "max_len": null
+      },
+      "slice": "formats"
+    }
+  ],
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
@@ -148,6 +169,7 @@
         "ios": [
           "swift/BarcodeScanner.swift",
           "swift/Camera.swift",
+          "swift/Formats.swift",
           "swift/Sightings.swift"
         ]
       },
@@ -158,6 +180,17 @@
         }
       ],
       "linkUnit": "exact_pkg_barcode_scanner_core"
+    },
+    "formats": {
+      "adapterSources": {
+        "ios": [
+          "swift/Formats.swift",
+          "swift/SupportedFormats.swift",
+          "swift/Viewless.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_barcode_scanner_formats"
     }
   },
   "streams": {},
@@ -201,6 +234,18 @@
           "type": {
             "inner": {
               "kind": "bool"
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "facing",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "named",
+              "name": "FacingMode"
             },
             "kind": "option"
           }

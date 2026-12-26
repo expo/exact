@@ -233,16 +233,18 @@ impl Selected {
         use exact_schema::NodeType::{SvgClipPath, SvgLinearGradient, SvgMask, SvgRadialGradient};
         for node in plan.nodes.iter() {
             match exact_schema::NodeType::from_wire(node.node_type) {
-                Some(SvgClipPath | SvgMask) => self.config.vector_clips = true,
-                Some(SvgLinearGradient | SvgRadialGradient) => self.config.vector_gradients = true,
+                Some(SvgClipPath | SvgMask) => self.config.uikit.vector_clips = true,
+                Some(SvgLinearGradient | SvgRadialGradient) => {
+                    self.config.uikit.vector_gradients = true
+                }
                 _ => {}
             }
         }
-        self.config.timer_delays = plan.has_timer_delays() || self.config.any_expression;
-        self.config.button_hints = selection::control_hints(plan);
+        self.config.timer_delays = crate::selection::timer_delays(plan, self.config.any_expression);
+        self.config.uikit.button_hints = selection::control_hints(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
-        self.config.button_metrics = per_app && super::button_metrics::sized(plan);
-        self.config.remote_tab_icons =
+        self.config.uikit.button_metrics = per_app && super::button_metrics::sized(plan);
+        self.config.uikit.remote_tab_icons =
             per_app && exact_core_link::native_tabs(plan, true).remote_icons;
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
@@ -267,7 +269,7 @@ impl Selected {
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_field_decorations(plan) {
             reject_if!(!per_app => message.into());
-            self.config.field_decorations = true;
+            self.config.uikit.field_decorations = true;
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_atom_faces(plan) {
             reject_if!(!per_app => message.into());
@@ -279,22 +281,22 @@ impl Selected {
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_orientationlock(plan) {
             reject_if!(!per_app => message.into());
-            self.config.orientationlock = true;
+            self.config.uikit.orientationlock = true;
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_geometry(plan) {
             reject_if!(!per_app => message.into());
             self.config.geometry_observers = true;
         }
         let hatches = self.packages.has_hatches() || selection::scroll_edge_bar(plan);
-        self.config.hatches = hatches;
+        self.config.uikit.hatches = hatches;
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
-        let screen = self.config.wakelock || self.config.orientationlock;
-        if !self.config.remote_tab_icons
+        let screen = self.config.wakelock || self.config.uikit.orientationlock;
+        if !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
             && !local
-            && !self.config.field_decorations
+            && !self.config.uikit.field_decorations
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
@@ -303,7 +305,7 @@ impl Selected {
             && !screen
             && !self.config.sounds
             && !(per_app && self.config.timer_delays)
-            && !self.config.button_metrics
+            && !self.config.uikit.button_metrics
         {
             return Ok(());
         }
@@ -338,7 +340,7 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
         self.config.background_layers =
             resident || self.is_dynamic_core() || selection::background_layers(plan);
-        self.config.positions = !has_canvas && !resident && keyed_translation(plan);
+        self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
@@ -524,7 +526,7 @@ impl Selected {
             || self.is_dynamic_core()
             || hooks.resident
             || hooks.delivery != swift_hooks::DeliveryHooks::None;
-        self.config.worker_haptics = hooks.worker_engine && needed;
+        self.config.uikit.worker_haptics = hooks.worker_engine && needed;
         needed
     }
 
@@ -553,9 +555,9 @@ impl Selected {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
-        self.config.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
-        self.config.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
-        self.config.section_rows = exact_core_plan::lists::windows_sections(plan);
+        self.config.uikit.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
+        self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
+        self.config.uikit.section_rows = exact_core_plan::lists::windows_sections(plan);
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return Ok(());
         }
@@ -566,14 +568,14 @@ impl Selected {
             self.config.control_label = crate::selection::control_label(plan);
             self.config.select_control = exact_core_link::plan_uses_select(plan);
             self.config.live_options = exact_core_plan::select_mounts(plan).next().is_some();
-            self.config.key_routes = crate::selection::window_keys(plan);
-            self.config.context_events = crate::selection::context_events(plan);
+            self.config.uikit.key_routes = crate::selection::window_keys(plan);
+            self.config.uikit.context_events = crate::selection::context_events(plan);
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.localized = exact_origin_state::time::reads_region(plan);
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
-            self.config.page = exact_core_plan::host_facts::reads_window_visibility(plan);
+            self.config.uikit.page = exact_core_plan::host_facts::reads_window_visibility(plan);
             self.config.root_settings = plan.root_settings_required();
-            self.config.later_rows = exact_core_plan::lists::opens_long_pages(plan);
+            self.config.uikit.later_rows = exact_core_plan::lists::opens_long_pages(plan);
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
             let links = self.config.emit_links(
@@ -680,7 +682,7 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
             host_requires_std,
             app_modules: self.packages.calls,
             app_module_views: self.packages.local_views(),
-            bundle_version: self.config.bundle_version || self.config.delivery_check,
+            bundle_version: self.config.bundle_version || self.config.uikit.delivery_check,
             ..self.config.clone()
         }
     }
