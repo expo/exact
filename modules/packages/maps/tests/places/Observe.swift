@@ -38,7 +38,8 @@ final class Observe: XCTestCase {
     XCTAssertTrue(app.staticTexts["cafe"].waitForExistence(timeout: 10))
     // The price covers the station until the map is close enough for both.
     let platform = app.descendants(matching: .any)["Central Station"]
-    XCTAssertFalse(platform.exists)
+    platform.tap()
+    XCTAssertTrue(app.staticTexts["flat"].waitForExistence(timeout: 10))
     app.buttons["Closer"].tap()
     XCTAssertTrue(platform.waitForExistence(timeout: 10))
     platform.tap()
