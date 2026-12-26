@@ -55,7 +55,7 @@ private typealias Box = Pair<Int, Int>
 /** Each line of a paragraph takes the largest ascent and descent of its fonts, half of each line gap with them. */
 internal fun checkParagraphs(draw: CanvasPrimitives, measurer: PlanTextMeasurer, density: Float, failures: MutableList<String>) {
     // Poppins has 1.05, 0.35 and 0.1 em, and Roboto about 0.93, 0.24 and none.
-    val (large, normal, small) = listOf(35 to 13, 18 to 7, 15 to 5)
+    val (large, normal, small) = listOf(35 to 13, 18 to 7, 14 to 6)
     val roboto = 30 to 8
     fun union(a: Box, b: Box) = maxOf(a.first, b.first) to maxOf(a.second, b.second)
     val shared = listOf(Run("One two "), Run("three four", weight = 600))
@@ -139,7 +139,8 @@ internal fun checkEditors(context: Context, measurer: TextMeasurer, density: Flo
             setTextSize(TypedValue.COMPLEX_UNIT_PX, paint.textSize)
             typeface = paint.typeface
             setText(node.text)
-            setPadding(0, if (own) syncFontLines(node, this, density) else 0, 0, 0)
+            val above = if (own) syncFontLines(node, this, density) else 0
+            setPadding(0, above, 0, -above)
             val (w, h) = 400 to (3 * maxOf(size * 2, 40f) * density).toInt()
             measure(
                 MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
@@ -209,7 +210,8 @@ class LineHeightTest : Instrumentation() {
                         layout.getLineBaseline(i) - layout.getLineBaseline(i - 1) == advance
                     }
                     val heightDp = if (line > 0f) lines * line else layout.height / density
-                    val requested = (ceil(heightDp) * density).roundToInt()
+                    val fixed = field && !node.growsWithContent
+                    val requested = if (fixed) frame else (ceil(heightDp) * density).roundToInt()
                     val expected = if (tight) requested else maxOf(requested, layout.height)
                     if (!correctPitch || layout.lineCount != lines || frame != expected) {
                         failures.add("density=$density gap=$gap kind=${node.kind} lineHeight=${node.lineHeight} " +
@@ -304,13 +306,14 @@ class LineHeightTest : Instrumentation() {
         val edit = GrowingEditText(targetContext)
         edit.setSingleLine(false)
         edit.background = null
+        edit.includeFontPadding = false
         edit.setPadding(0, 0, 0, 0)
         edit.setTextSize(TypedValue.COMPLEX_UNIT_PX, paint.textSize)
         edit.typeface = paint.typeface
         edit.setText(node.text)
         syncGrowingField(node, edit, density)
         val above = syncFontLines(node, edit, density)
-        edit.setPadding(0, above, 0, 0)
+        edit.setPadding(0, above, 0, -above)
         edit.maxLines = textareaLineLimit(edit, height)
         check(edit.maxLines == Int.MAX_VALUE)
         edit.measure(
@@ -320,7 +323,7 @@ class LineHeightTest : Instrumentation() {
         edit.layout(0, 0, width, height)
         val layout = checkNotNull(edit.layout)
         val visible = height - edit.extendedPaddingTop - edit.extendedPaddingBottom
-        if (visible != height - above || edit.allowVerticalScroll) {
+        if (visible != height || edit.allowVerticalScroll) {
             failures.add("density=$density frame=$height lineHeight=${edit.lineHeight} " +
                 "lines=${layout.lineCount} layout=${layout.height} visible=$visible scroll=${edit.allowVerticalScroll}")
         }

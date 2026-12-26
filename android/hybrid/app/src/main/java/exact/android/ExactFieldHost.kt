@@ -1054,10 +1054,11 @@ internal class ExactFieldHost(
         // Round each pair once so two half-pixel edges cannot take a pixel from the text.
         val right = if (field == null) 0 else ((field.left + field.right) * density).roundToInt() - left
         val bottom = if (field == null) 0 else ((field.top + field.bottom) * density).roundToInt() - top
+        // The room above the first line comes out of the bottom, so that lines that fill the box do not scroll.
         if (edit.paddingLeft != left || edit.paddingTop != top + above ||
-            edit.paddingRight != right || edit.paddingBottom != bottom
+            edit.paddingRight != right || edit.paddingBottom != bottom - above
         ) {
-            edit.setPadding(left, top + above, right, bottom)
+            edit.setPadding(left, top + above, right, bottom - above)
         }
         if (!edit.isLayoutRequested || (SINGLE_LINE_INPUTS && !binding.isMultiline)) return
         // Let EditText use extended padding to hide a partial second line.
