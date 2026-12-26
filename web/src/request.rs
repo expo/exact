@@ -283,7 +283,7 @@ impl Server {
         }
         page.app_head.clone_from(&self.app_head);
         if crate::grouped::selected(&source) {
-            page.grouped_style = crate::grouped::document_sheet(&source, settled, false);
+            page.grouped_style = crate::grouped::document_sheet(&source, settled, false, false);
         }
         let insets = projection::styles::reads_local_inset(&self.pointer.css);
         let sheets = route_documents::sheets(
