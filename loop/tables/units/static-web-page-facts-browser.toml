@@ -9,6 +9,8 @@ builds = "The script publishes its apps through the exact CLI."
 exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
+platform = "linux"
+linux_budget_ms = 38000
 
 package = "exact-static-web"
 
