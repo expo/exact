@@ -1,4 +1,4 @@
-//! Public representations never own a private item or a session.
+//! Public representations never own a private item or a session. A private drag has none.
 mod document;
 mod files;
 
@@ -23,7 +23,15 @@ fn decode(encoded: &str) -> Option<Vec<String>> {
     Some(fields)
 }
 
-pub(super) fn prepare(offer: PublicOffer<'_>, photos: &Photos) -> Option<gdk::ContentProvider> {
+/// A drag of a private item has a provider without formats. GDK finds the drag of this process by
+/// its identity (`gdk_drop_get_drag`), so another application can neither read nor name the item.
+pub(super) fn prepare(
+    offer: Option<PublicOffer<'_>>,
+    photos: &Photos,
+) -> Option<gdk::ContentProvider> {
+    let Some(offer) = offer else {
+        return Some(glib::Object::new::<Deferred>().upcast());
+    };
     let mut providers = Vec::new();
     match offer {
         PublicOffer::Card {
