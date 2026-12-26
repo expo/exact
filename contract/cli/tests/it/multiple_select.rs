@@ -48,6 +48,9 @@ fn a_multiple_select_refuses_what_would_hide_a_choice() {
     );
     assert_ne!(parens, APP);
     contract::compile(&parens).unwrap();
+    let twice = parens.replace("(multiple,", "(multiple, multiple,");
+    let error = format!("{:?}", contract::compile(&twice).err());
+    assert!(error.contains("`multiple` appears twice"), "{error}");
     // The word is HTML's, whatever a state of that name holds.
     contract::compile(&APP.replace("  state deck", "  state multiple = 1\n  state deck")).unwrap();
     for (from, to, fix) in [
@@ -96,4 +99,14 @@ fn a_multiple_select_refuses_what_would_hide_a_choice() {
         "        if deck:\n          option \"Verbs\" value=\"verbs\" selected=true\n        else:\n          option \"Study\" value=\"verbs\"",
     );
     contract::compile(&arms).unwrap();
+    // What is around a condition shows with either arm, wherever it is written.
+    let beside = arms.replacen("value=\"deck\"", "value=\"verbs\"", 1);
+    // Without a `value`, HTML reads runs of spaces in the text as one.
+    let spaces = APP
+        .replace("\"Study\" value=\"deck\"", "\"Old  words\"")
+        .replace("\"Study\" value=\"verbs\"", "\"Old words\"");
+    for source in [beside, spaces] {
+        let error = format!("{:?}", contract::compile(&source).err());
+        assert!(error.contains("have the value"), "{error}");
+    }
 }

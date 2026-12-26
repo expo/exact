@@ -193,6 +193,13 @@ pub(crate) fn several(plan: &exact_plan::Plan, site: usize) -> bool {
         && super::props::direct(plan, site, PropId::Type) == Some("select")
 }
 
+/// Whether the document can show a `select multiple`. Its script starts with the page: at the next
+/// press, a choice made before the script would come too late for that press's action.
+pub(crate) fn shows_several(plan: &crate::plan::Plan) -> bool {
+    let mut nodes = plan.nodes.iter().enumerate();
+    nodes.any(|(site, node)| several(plan, site) && crate::regions::emitted_node(plan, &node))
+}
+
 /// The role that the browser gives a select.
 pub(crate) fn select_role(plan: &crate::plan::Plan, site: usize) -> &'static str {
     crate::control_emission::choose(several(plan, site), "listbox", SELECT_ROLE)

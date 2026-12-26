@@ -56,6 +56,18 @@ pub(super) fn canonical_html_tag(word: String) -> String {
     }
 }
 
+/// Refuses a second attribute of this name on one element.
+fn once(attrs: &[Attr], name: &str, span: Span) -> R<()> {
+    if attrs.iter().any(|a| a.name == name) {
+        return Err(SyntaxError {
+            id: "syntax-duplicate-attr",
+            message: format!("attribute `{name}` appears twice on the same element"),
+            span,
+        });
+    }
+    Ok(())
+}
+
 impl Parser<'_> {
     /// Whether the next token is the slashdash `/-` prefix (`LLP 1223.000` D1/D3).
     pub(super) fn at_slashdash(&self) -> bool {
@@ -748,13 +760,7 @@ impl Parser<'_> {
                 };
             self.record_extent(aspan);
             if !disabled {
-                if attrs.iter().any(|a| a.name == name) {
-                    return Err(SyntaxError {
-                        id: "syntax-duplicate-attr",
-                        message: format!("attribute `{name}` appears twice on the same element"),
-                        span: aspan,
-                    });
-                }
+                once(attrs, &name, aspan)?;
                 attrs.push(Attr {
                     name,
                     value,
@@ -773,6 +779,7 @@ impl Parser<'_> {
         {
             let aspan = self.next().span;
             if !disabled {
+                once(attrs, name, aspan)?;
                 attrs.push(Attr {
                     name: name.into(),
                     value: Expr::Bool(true, aspan),
@@ -794,15 +801,7 @@ impl Parser<'_> {
                 {
                     positional.push(Expr::Ident(name, aspan));
                 } else {
-                    if attrs.iter().any(|a| a.name == name) {
-                        return Err(SyntaxError {
-                            id: "syntax-duplicate-attr",
-                            message: format!(
-                                "attribute `{name}` appears twice on the same element"
-                            ),
-                            span: aspan,
-                        });
-                    }
+                    once(attrs, &name, aspan)?;
                     attrs.push(Attr {
                         name: name.clone(),
                         value: Expr::Ident(name, aspan),

@@ -44,9 +44,9 @@ pub(super) fn check_multiple(attrs: &[Attr]) -> Result<(), LowerError> {
 }
 
 /// The options of a `select`, written out or inside `optgroup`, `for`, `if` and `match`. Each
-/// option of a `select multiple` says whether it is chosen, and two in one list never share a
-/// literal value, which `change` could not tell apart. An option of any other `select` has no
-/// `selected`.
+/// option of a `select multiple` says whether it is chosen, and has no literal value of an option
+/// beside it or around its condition, which `change` could not tell apart. An option of any other
+/// `select` has no `selected`.
 pub(crate) fn check_options(
     tag: &str,
     attrs: &[Attr],
@@ -55,18 +55,22 @@ pub(crate) fn check_options(
     if tag != "select" {
         return Ok(());
     }
-    check_list(select_multiple(tag, attrs), children, &mut HashSet::new())
+    check_list(select_multiple(tag, attrs), children, &HashSet::new())
 }
 
-fn check_list<'a>(
+/// `around` holds the values that show beside this list.
+fn check_list(
     multiple: bool,
-    siblings: &'a [Node],
-    values: &mut HashSet<&'a str>,
+    siblings: &[Node],
+    around: &HashSet<String>,
 ) -> Result<(), LowerError> {
-    for node in siblings {
+    let mut values = around.clone();
+    let mut arms = Vec::new();
+    let mut nodes: Vec<_> = siblings.iter().rev().collect();
+    while let Some(node) = nodes.pop() {
         match node {
             Node::Element { tag, children, .. } if tag == "optgroup" => {
-                check_list(multiple, children, values)?;
+                nodes.extend(children.iter().rev());
             }
             Node::Element {
                 tag,
@@ -74,24 +78,23 @@ fn check_list<'a>(
                 attrs,
                 span,
                 ..
-            } if tag == "option" => check_option(multiple, positional, attrs, *span, values)?,
-            // Two arms of a condition never show together.
-            _ => {
-                for list in node.child_lists() {
-                    check_list(multiple, list, &mut HashSet::new())?;
-                }
-            }
+            } if tag == "option" => check_option(multiple, positional, attrs, *span, &mut values)?,
+            _ => arms.extend(node.child_lists()),
         }
+    }
+    // Two arms may never show together, so each is held only against what is around it.
+    for arm in arms {
+        check_list(multiple, arm, &values)?;
     }
     Ok(())
 }
 
-fn check_option<'a>(
+fn check_option(
     multiple: bool,
-    positional: &'a [Expr],
-    attrs: &'a [Attr],
+    positional: &[Expr],
+    attrs: &[Attr],
     span: Span,
-    values: &mut HashSet<&'a str>,
+    values: &mut HashSet<String>,
 ) -> Result<(), LowerError> {
     let find = |name| attrs.iter().find(|a| a.name == name);
     match (multiple, find("selected")) {
@@ -112,13 +115,22 @@ fn check_option<'a>(
         }
         (true, Some(_)) => {}
     }
-    // Without a `value`, an option's value is its text.
-    match find("value").map(|a| &a.value).or(positional.first()) {
-        Some(Expr::Str(value, at)) if !values.insert(value) => err(
+    // Without a `value`, an option's value is its text, whose runs of spaces HTML reads as one.
+    let (value, at) = match (find("value").map(|a| &a.value), positional.first()) {
+        (Some(Expr::Str(value, at)), _) => (value.clone(), at),
+        (None, Some(Expr::Str(text, at))) => {
+            let words: Vec<_> = text.split_ascii_whitespace().collect();
+            (words.join(" "), at)
+        }
+        _ => return Ok(()),
+    };
+    if values.contains(&value) {
+        return err(
             "lower-attr-value",
             format!("two options of this `select multiple` have the value \"{value}\". Give each its own `value`; their labels can be the same"),
             *at,
-        ),
-        _ => Ok(()),
+        );
     }
+    values.insert(value);
+    Ok(())
 }

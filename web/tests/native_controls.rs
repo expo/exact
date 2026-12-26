@@ -1486,6 +1486,14 @@ fn a_multiple_select_takes_its_choices_from_its_options() {
     assert!(html.contains(" multiple"), "{html}");
     assert!(!html.contains(r#"role="listbox""#));
     assert!(html.contains("attachChoices(n,run)"));
+    // A page of this size keeps its script for the first press, unless it shows such a select.
+    let rows = |i| format!("      text \"Row {i}\" padding={i} color=\"#{i:06}\"\n");
+    let large = FILTERS.to_owned() + &(100..700).map(rows).collect::<String>();
+    publish("several-large", &large, false);
+    let inert = FILTERS
+        .replace("select multiple", "select multiple inert=(!locked)")
+        .replace("if !locked", "if locked");
+    publish("several-inert", &inert, false);
     let one = FILTERS
         .replace(
             "select multiple change=choose",

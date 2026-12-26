@@ -610,7 +610,8 @@ pub(crate) fn selects_source(plan: &Plan) -> bool {
         && plan.nodes.iter().any(|node| source_selection(plan, &node))
 }
 
-/// Whether the plan has a `select multiple`.
+/// Whether the plan has a `select multiple`. One on another route counts: a page can open that
+/// route in place, with the event runtime it has.
 pub(crate) fn chooses_several(plan: &Plan) -> bool {
     use exact_kernel_style::PropId;
     let holds = |node: &NodesRow, id: PropId, word: Option<&str>| {
