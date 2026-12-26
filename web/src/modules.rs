@@ -481,6 +481,10 @@ impl Modules {
             );
         }
         runtime = select_template(&runtime, "files", files);
+        let reads = waits(&loaders, "clipboard")
+            && plan.modules.iter().any(|row| {
+                row_name(plan, row) == "clipboard" && plan.str(row.declared) == "readText"
+            });
         let waits: Vec<_> = WAITS
             .into_iter()
             .filter(|name| waits(&loaders, name))
@@ -488,9 +492,6 @@ impl Modules {
             .collect();
         runtime = select_template(&runtime, "waits", !waits.is_empty())
             .replace("extension === \"location\"", &waits.join(" || "));
-        let reads = plan.modules.iter().any(|row| {
-            plan.str(row.package) == "@exact/clipboard" && plan.str(row.declared) == "readText"
-        });
         runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
