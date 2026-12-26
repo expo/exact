@@ -124,11 +124,11 @@ component Voice(note: Note):
       text level.toString() testId=note.id
 `;
 
-let work, other, servers = [], asked = [], ended = 0;
+let work, other, servers = [], asked = [], ended = 0, held = false;
 /**
  * Serves the files of `folder` and records what for the page asks for a sound. The level's read of
- * `slow.wav` never gets an answer. The player gets four seconds of `stalls.wav` and, for WebKit, its
- * end.
+ * `slow.wav` never gets an answer. The player gets `stalls.wav` at four times its own speed until
+ * `held`, since WebKit starts only a file that seems to arrive in time.
  */
 function serve(folder) {
   servers.push(Bun.serve({
@@ -155,10 +155,18 @@ function serve(folder) {
       if (!range) return new Response(bytes, {headers});
       const from = Number(range[1]), to = Math.min(bytes.length - 1, Number(range[2] || bytes.length - 1));
       headers['content-range'] = `bytes ${from}-${to}/${bytes.length}`;
-      const held = 4 * 2 * 44100;
-      if (kind === 'empty' || !pathname.includes('stalls') || to < held || from > bytes.length - held)
+      const second = 2 * 44100;
+      if (kind === 'empty' || !pathname.includes('stalls') || to < second || from > bytes.length - second)
         return new Response(bytes.subarray(from, to + 1), {status: 206, headers});
-      const part = new ReadableStream({start: body => body.enqueue(bytes.subarray(from, Math.max(from + 1, held)))});
+      const part = new ReadableStream({async pull(body) {
+        for (let at = from; at <= to; at += second / 5) {
+          await Bun.sleep(50);
+          while (held && !request.signal.aborted) await Bun.sleep(50);
+          if (request.signal.aborted) return;
+          body.enqueue(bytes.subarray(at, Math.min(at + second / 5, to + 1)));
+        }
+        body.close();
+      }});
       return new Response(part, {status: 206, headers});
     },
   }));
@@ -353,14 +361,16 @@ for (const engine of engines) {
 for (const engine of engines.filter(name => name !== 'firefox')) {
   test(`${engine}: a sound that waits for its file is silent`, async () => {
     expect(build('stalls', player(['assets/stalls.wav']))).toBe('');
+    held = false;
     const app = await open(engine, 'stalls');
     await app.press('Play');
     await app.level(0.5);
+    held = true;
     await app.level(0);
     expect(await app.page.evaluate(() => {
-      const {paused, ended, currentTime} = document.querySelector('audio');
-      return [paused, ended, currentTime < 4.1];
-    })).toEqual([false, false, true]);
+      const {paused, ended} = document.querySelector('audio');
+      return [paused, ended];
+    })).toEqual([false, false]);
     await app.page.close();
   }, 60000);
 }
@@ -480,8 +490,9 @@ component App:
   expect(files('recorder')).toEqual(['audio.mjs']);
   const runtime = name => readdirSync(join(work, name)).filter(file => file.startsWith('exact-modules.'))
     .map(file => readFileSync(join(work, name, file), 'utf8')).join('');
-  expect(runtime('only')).toContain('signal, options');
-  expect(runtime('recorder')).not.toContain('signal, options');
+  const options = /signal, [^;]*options/;
+  expect(runtime('only')).toMatch(options);
+  expect(runtime('recorder')).not.toMatch(options);
   // A page that takes photos and records gets the combined file without this half.
   const booth = recorder.replace('startAudioRecording from', 'startAudioRecording, takePhoto from')
     .replace('  action', '  mutation still as shape string\n  action')
