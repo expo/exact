@@ -210,9 +210,10 @@ impl Drop for Receipts {
         if let Some(arena) = &self.arena {
             let list = core::mem::take(&mut self.list).into_iter();
             arena.retire_values(list.flat_map(|(_, _, receipt)| {
-                let mut ops = receipt.ops.into_iter();
+                let mut ops = receipt.ops;
                 let parts = ops.len().div_ceil(Self::PART).max(1);
-                (0..parts).map(move |_| ops.by_ref().take(Self::PART).for_each(drop))
+                // Dropped in place: an operation is long to move.
+                (0..parts).map(move |_| ops.truncate(ops.len().saturating_sub(Self::PART)))
             }));
         }
     }

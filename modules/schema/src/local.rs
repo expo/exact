@@ -1,5 +1,6 @@
 //! App-owned, single-slice module interfaces (LLP 1172.008.003 D1–D3).
 use super::*;
+use exact_plan_analysis::device::ICLOUD_GRANTS;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,7 @@ mod apple;
 pub use apple::{
     apple_access, apple_provider, check_ios_background, icloud_container, ios_background_audio,
     ios_calls_requested, ios_entitlements, requests_background_audio, signs_entitlements,
-    AppleAccess, AppleAccessError, AppleProvider, CLOUDKIT, LAUNCH,
+    AppleAccess, AppleAccessError, AppleProvider, LAUNCH,
 };
 mod info_keys;
 pub use info_keys::info_keys;
@@ -202,10 +203,11 @@ pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
         .any(|line| !line.contains('\n') && GrantSet::parse(line).is_ok_and(|g| g.permits(&access)))
 }
 
-/// Whether the app grants this capability. The CloudKit line can name a container.
+/// Whether the app grants this capability. An iCloud line can name a container.
 pub fn approves(manifest: &Value, name: &str) -> bool {
     grant_lines(manifest).any(|line| {
-        line == name || (name == apple::CLOUDKIT && line.split_whitespace().next() == Some(name))
+        line == name
+            || (ICLOUD_GRANTS.contains(&name) && line.split_whitespace().next() == Some(name))
     })
 }
 

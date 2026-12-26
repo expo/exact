@@ -605,6 +605,8 @@ fn window_padding_keeps_only_the_rows_around_each_scroll_position() {
 
 #[path = "contract/eager_keyed.rs"]
 mod eager_keyed;
+#[path = "contract/label_parts.rs"]
+mod label_parts;
 
 #[test]
 fn a_receipt_another_construction_issued_is_refused() {

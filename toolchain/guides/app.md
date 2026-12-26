@@ -204,15 +204,17 @@ parts of the manifest from the files at the top of the built app:
 `vectors.bin` holds the app's drawings. A plan names a drawing by its place
 in the app, so an element added above an `svg` changes the numbers, and each
 plan needs the file from its own build. `linked_capabilities` can hold
-three names:
+these names:
 
 - `host.ios.v1.vectors`, for an app with an `svg` or an icon drawn from a
   template. The installed app then refuses every update without a
   `vectors.bin`.
-- `host.ios.v1.vectors-motion`, for an app with a transition or a changing
-  `stroke-dashoffset` inside an `svg`. Only such an app has the code that
-  moves a drawing. Another installed app refuses the update and keeps its
-  current release.
+- `host.ios.v1.vectors-<part>`, for each part of the drawing code that only
+  some apps have. `clips` is for a clip or a mask, `gradients` for a gradient,
+  `moving` for a transition or for dashes with a computed offset or outline,
+  and `color:<name>` for a system colour. An installed app has only the parts
+  that its own drawings need. It refuses an update with another part, so ship
+  a new binary with the first drawing that uses one.
 - `host.ios.v1.file:font-stacks.json#<sha256>`, for an app with its own
   `font-family` lists. An update cannot bring fonts, so the installed app
   refuses an update with another list and keeps its current release. Ship a

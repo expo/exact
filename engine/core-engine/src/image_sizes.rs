@@ -247,6 +247,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Accept an isolated height observation at the width of this frame (LLP 1253.002 D3).
+    /// The natural width stays that of an `iframe`, 300 px.
     pub fn webview_size(
         &mut self,
         session: u64,
@@ -276,7 +277,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         };
         if session
-            .set_intrinsic_size(slot, Some((width, height)))
+            .set_intrinsic_size(slot, Some((300., height)))
             .is_err()
         {
             return false;

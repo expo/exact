@@ -292,11 +292,12 @@ than the beta still needs that reason answered.
   and [money recipe](../contract/reference/docs/recipes/money.md).
 
 - **Formats in the app's language** (LLP 1060 §2). The owner waiver of 2026-12-23 covers
-  `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime` and `formatNumber` with string
+  `formatDate`, `formatDateRange`, `formatDay`, `formatDuration`, `formatTime`, `formatNumber` and
+  `relativeTime` with string
   tables on every host and in live web pages. A weekly chart names its bars in Japanese with
   them, and a reading streak its first and last day. `formatNumber(bytes, "file")` answers a
   request from an app with offline downloads, and `formatDuration` one from a chart of time spent
-  reading.
+  reading. `relativeTime` answers one from a list of cards due for review.
 
 - **Manual iOS update checks** (LLP 1207 D8, LLP 1172.014 E8), granted 2026-12-18 under the owner's delegation, pending ratification.
   The food log settings screen can call `deliveryCheck()` when the app

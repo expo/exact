@@ -42,6 +42,9 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
             if f == Stdlib::FormatDuration {
                 return locale::format_duration(args, data);
             }
+            if f == Stdlib::RelativeTime {
+                return locale::relative_time(args, data);
+            }
             return locale::formatting(f, args, data, cycle);
         }
     }
@@ -63,6 +66,7 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
         Stdlib::FormatDay => format_day(args),
         Stdlib::FormatNumber => format_number(args),
         Stdlib::FormatDuration => format_duration(args, &units::Words::DURATIONS),
+        Stdlib::RelativeTime => relative_time(args, &units::Words::RELATIVE_TIMES),
         Stdlib::ToFixed => fixed(args),
         Stdlib::FormatDecimal => decimal(args),
         _ => None,
@@ -188,6 +192,12 @@ pub(super) fn format_number(args: &[Value]) -> Option<Value> {
 /// `formatDuration(ms, style, units)` in the language of `words`.
 fn format_duration(args: &[Value], words: &units::Words<'_>) -> Option<Value> {
     let text = units::duration(num(args, 0)?, style(args, 1)?, style(args, 2)?, words)?;
+    Some(Value::str(&text))
+}
+
+/// `relativeTime(ms, unit)` in the language of `words`.
+fn relative_time(args: &[Value], words: &units::Words<'_>) -> Option<Value> {
+    let text = units::relative(num(args, 0)?, style(args, 1)?, words)?;
     Some(Value::str(&text))
 }
 

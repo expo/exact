@@ -197,7 +197,7 @@ fn alert_checkbox_has_a_targeted_plain_dialog_remedy() {
 }
 
 #[test]
-fn frame_sizing_is_specific_to_web_previews() {
+fn frame_sizing_names_the_targets_that_take_it() {
     let source = r#"component App:
   state count = 0
   action pick(e: MouseEvent):
@@ -220,19 +220,25 @@ fn frame_sizing_is_specific_to_web_previews() {
     ];
     let (web, _) = run("exact check web --strict", files);
     assert_eq!(web.exit_code, 0, "{:?}", web.findings);
-    for host in ["macos", "ios", "android", "linux"] {
+    for host in ["macos", "ios", "android", "linux", "windows"] {
         let (out, _) = run(&format!("exact check {host}"), files);
         assert_eq!(out.exit_code, 1, "{host}");
         let mut lines = Vec::new();
         for error in &out.findings {
-            if error.message.contains("Omit `frame-sizing` or target web") {
+            if error.message.contains("`frame-sizing`") {
+                assert!(error
+                    .message
+                    .contains("Omit `frame-sizing` or target web or Android."));
+                let own = error.message.contains("a document of the app");
+                assert_eq!(own, host != "ios", "{host}");
                 assert_eq!(error.actual.as_deref(), Some("[lower-attr-tag]"));
                 let range = error.range.as_ref().unwrap();
                 assert_eq!(&source[range.start..range.end], "frame-sizing");
                 lines.push(range.line);
             }
         }
-        assert_eq!(lines, [7, 8], "{host} {:?}", out.findings);
+        let refused: &[usize] = if host == "android" { &[] } else { &[7, 8] };
+        assert_eq!(lines, refused, "{host} {:?}", out.findings);
         assert!(out
             .findings
             .iter()

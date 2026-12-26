@@ -294,6 +294,10 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         self.view.asks.pop_front()
     }
 
+    fn take_screen(&mut self) -> Option<bool> {
+        self.view.fill.take()
+    }
+
     fn stale(&self) -> bool {
         self.view.dirty
     }

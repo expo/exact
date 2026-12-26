@@ -185,12 +185,8 @@ fn the_shared_host_typechecks() {
     let triple = super::swift_target_triple(crate::DEFAULT_MIN_OS);
     let mut args = super::swift_driver(&triple, &sdk);
     args.extend(super::swift_imports(work));
-    args.extend(super::strings(&[
-        "-typecheck",
-        "-suppress-warnings",
-        "-D",
-        "CAPTURED_SHOWN",
-    ]));
+    args.extend(super::strings(&["-typecheck", "-suppress-warnings"]));
+    args.extend(super::swift_defines(&host));
     args.extend(super::path_args(super::host_sources(&host, work, false)));
     super::run_swift(&args, work).unwrap();
 }

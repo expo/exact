@@ -707,7 +707,8 @@ impl BoxStyle {
         // initial containing block even when no block percentage is present.
         deps.viewport += u32::from(self.writing.mode.is_vertical() && deps.reads_basis(0, false));
         deps.available_block += u32::from(deps.reads_basis(1, false));
-        deps.clearance += u32::from(self.clear != ClearSide::None);
+        let beside_floats = self.float != FloatSide::None || self.clear != ClearSide::None;
+        deps.clearance += u32::from(beside_floats);
         deps
     }
 
