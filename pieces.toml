@@ -952,6 +952,7 @@ grow = [
   [9, "Ask for an Android development host only in an `exact build android` for the author, and name the command for an APK to share (LLP 1172.008.002 D1)."],
   [9, "Open `exact dev ios` without a web build until the person presses `w`, and watch the files that the iOS app reads."],
   [9, "Record in `exact build web --json` what a server needs to serve the site."],
+  [1, "Compile `exact build macos` in the app's own folder for every `--out`."],
 ]
 
 [[piece]]
@@ -6845,6 +6846,7 @@ grow = [
   [73, "Open an app's first app.ts, copied text, sound or fully shaped text in a macOS development host that is already compiled, and say why a host compiles again (LLP 1172.008.002 D1)."],
   [12, "Record which elements VoiceOver reads by their name, so that no attribute query asks a text for its role (LLP 1172.015 E3)."],
   [3, "Keep the size of a clipped box with a border in a macOS window that uses Auto Layout."],
+  [8, "Compile `exact build macos` in the app's own folder for every `--out`."],
 ]
 
 [[piece]]

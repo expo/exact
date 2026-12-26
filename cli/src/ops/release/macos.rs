@@ -163,6 +163,7 @@ pub(super) fn build_macos(
         notary_profile,
         host_pack: host_pack.as_deref(),
         export_host_pack,
+        shares_caches: true,
     };
     let refuse = |id, error: BuildError, fix| {
         Outcome::refused(vec![Diagnostic::new(id, error.to_string()).fix(fix)])
