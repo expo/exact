@@ -143,6 +143,7 @@ fn a_range_returns_to_its_editor_and_the_answer_settles_the_mutation() {
     let ticket = checked.ticket;
     assert_eq!(app.answer(ticket + 1, current), Verdict::Dropped);
     assert_eq!(app.answer(ticket, "current 1"), Verdict::AppRefused);
+    assert_eq!(app.answer(ticket, "unknown"), Verdict::AppRefused);
     assert_eq!(app.answer(ticket, current), Verdict::Accepted);
     assert_eq!(app.answer(ticket, current), Verdict::Dropped);
 

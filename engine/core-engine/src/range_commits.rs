@@ -1,6 +1,15 @@
 //! `commitTextRange` on its way to the field's editor and back (LLP 1258.001 D3.2).
 use super::*;
 
+const STATUSES: [&str; 6] = [
+    "applied",
+    "current",
+    "stale",
+    "composing",
+    "readonly",
+    "invalid",
+];
+
 /// A replacement that the host carries out only while the editor still holds the range's text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RangeCommit {
@@ -56,7 +65,9 @@ fn result(answer: &str) -> Option<Value> {
         Some((status, range)) => (status, Value::some(parse(range)?)),
         None => (answer, Value::NONE),
     };
-    Some(Value::record(vec![Value::str(status), range]))
+    STATUSES
+        .contains(&status)
+        .then(|| Value::record(vec![Value::str(status), range]))
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>

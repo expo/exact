@@ -1846,7 +1846,7 @@ component App:
 
 | `status` | Meaning | `range` |
 | --- | --- | --- |
-| `applied` | The text replaced the range, as one step of the system's Undo. | The inserted text. `none` if the app's own `input` handler changed it again. |
+| `applied` | The text replaced the range, as one step of the system's Undo. | The inserted text. `none` if the app's own `input` handler has already changed it. |
 | `current` | `replacement=none` asked only for a check, and the range is unchanged. | The same range |
 | `stale` | The range has ended. Nothing changed. | `none` |
 | `composing` | An input method has marked text. Nothing changed. | `none` |
