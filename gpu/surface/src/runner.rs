@@ -1,7 +1,7 @@
 use crate::gpu::State;
 use crate::{
-    Args, Bundle, Cx, Format, Frame, Gpu, Handle, Input, Key, Link, Next, Phase, Pinch, Pointer,
-    Refusal, Surface, Texture, View, Waker, Wheel,
+    Args, Bundle, Cx, Format, Frame, Glyphs, Gpu, Handle, Input, Key, Link, Next, Phase, Pinch,
+    Pointer, Refusal, Surface, Texture, View, Waker, Wheel,
 };
 use std::time::Duration;
 
@@ -41,12 +41,18 @@ pub struct Runner<S> {
 }
 
 impl<S: Surface> Runner<S> {
-    /// `signal` tells the host's thread that a frame is wanted. Messages leave by `link`.
-    pub fn new(signal: impl Fn() + Send + Sync + 'static, link: Link) -> Result<Self, Refusal> {
+    /// `signal` tells the host's thread that a frame is wanted. Messages leave by `link`, and
+    /// `glyphs` makes what [`Cx::glyphs`] answers.
+    pub fn new(
+        signal: impl Fn() + Send + Sync + 'static,
+        link: Link,
+        glyphs: impl Fn() -> Box<dyn Glyphs> + Send + 'static,
+    ) -> Result<Self, Refusal> {
         let mut cx = Cx {
             waker: Waker::new(signal),
             record: None,
             link,
+            glyphs: Box::new(glyphs),
         };
         Ok(Self {
             surface: S::new(&mut cx)?,
