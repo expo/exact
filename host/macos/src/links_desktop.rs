@@ -205,7 +205,9 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         swift.push_str("@inline(__always) func drainSounds(_: SessionView) {}\n@inline(__always) func closeSounds(_: SessionView) {}\n");
     }
     if selected.haptic_commands {
-        let prefix = if selected.origin {
+        let prefix = if selected.account.is_some() {
+            "exact_account_view_"
+        } else if selected.origin {
             "exact_origin_view_"
         } else {
             prefix

@@ -34,6 +34,11 @@ component App:
         :active:
           scale=0.9
         text "Kept"
+      button appearance="none" press=press pointerdown=step testId="round" width=100 height=40 border-radius=(steps > 1 ? 8 : 0) background-color="#336699":
+        :active:
+          scale=0.9
+          background-color="#ff0000"
+        text "Round"
       button appearance="none" press=press pointerdown=lock disabled=off testId="lock" width=100 height=40:
         :active:
           scale=0.9

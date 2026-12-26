@@ -4,14 +4,29 @@ import AppKit
 /// control keeps its pointer area, and a change made meanwhile shows on release.
 @MainActor struct MacPress {
   private weak var held: SceneControlView?
+  private var keyLoss: NSObjectProtocol?
 
   mutating func hold(_ control: SceneControlView, _ pressed: Bool, _ host: SessionView) {
-    if pressed {
-      held = control
-    } else if held === control {
-      held = nil
+    release(host)
+    guard pressed else { return }
+    held = control
+    // A dialog or another app can take the window before the button goes up.
+    keyLoss = NotificationCenter.default.addObserver(
+      forName: NSWindow.didResignKeyNotification, object: control.window, queue: nil
+    ) { [weak host] _ in
+      MainActor.assumeIsolated { if let host { host.press.release(host) } }
     }
-    Self.draw(control, pressed, on: host, animated: true)
+    Self.draw(control, true, on: host, animated: true)
+  }
+
+  private mutating func release(_ host: SessionView) {
+    if let control = letGo() { Self.draw(control, false, on: host, animated: true) }
+  }
+
+  private mutating func letGo() -> SceneControlView? {
+    if let keyLoss { NotificationCenter.default.removeObserver(keyLoss) }
+    defer { (held, keyLoss) = (nil, nil) }
+    return held
   }
 
   /// A new revision can change the look, or disable the control.
@@ -21,7 +36,7 @@ import AppKit
 
   /// A reused view starts without the look of the control it showed before.
   mutating func forget(_ control: SceneControlView) {
-    if held === control { held = nil }
+    if held === control { _ = letGo() }
     for layer in [control.layer, control.fillLayer] {
       for key in [scale, opacity, background] { layer?.removeAnimation(forKey: key) }
     }
@@ -60,6 +75,8 @@ import AppKit
     let fill = control.fillLayer ?? layer
     let path = fill is CAShapeLayer ? "fillColor" : "backgroundColor"
     show(ground, path, background, on: fill, animated)
+    // A revision can give the control a fill layer of its own while it is held.
+    if fill !== layer { layer.removeAnimation(forKey: background) }
   }
 
   /// Holds `target` over the layer's own value, or without one lets go of it.

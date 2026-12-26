@@ -42,6 +42,7 @@ extension ExactMacAppDelegate {
       host.testIds.first { $0.value == "count" }.flatMap { host.snapshot?.text($0.key) } ?? ""
     }
     func send(_ kind: NSEvent.EventType, _ target: NSView) {
+      let window = target.window!
       if !window.isKeyWindow { window.becomeKey() }
       let middle = NSPoint(x: target.bounds.midX, y: target.bounds.midY)
       let event = NSEvent.mouseEvent(
@@ -124,6 +125,26 @@ extension ExactMacAppDelegate {
     guard held(kept, "transform") == nil, held(kept, "opacity") == nil
     else { fatalError("the look stays after the release") }
 
+    // A revision during the press gives the box a fill layer of its own.
+    let round = view("round")
+    send(.leftMouseDown, round)
+    guard held(round, "background") != nil else { fatalError("the round button is not held") }
+    until("a fill of its own") {
+      round.displayIfNeeded()
+      return (round as! SceneBoxView).fillLayer != nil
+    }
+    send(.leftMouseUp, round)
+    guard round.layer?.animation(forKey: "exact.press.background") == nil
+    else { fatalError("the box below the fill keeps the look") }
+
+    // Another window takes the keyboard while the button is down.
+    send(.leftMouseDown, card)
+    guard held(card, "transform") != nil else { fatalError("the card is not held again") }
+    window.resignKey()
+    guard held(card, "transform") == nil
+    else { fatalError("the look stays in a window that lost the keyboard") }
+    send(.leftMouseUp, card)
+
     // A control that becomes disabled or goes away lets go of its look.
     let lock = view("lock")
     send(.leftMouseDown, lock)
@@ -153,7 +174,21 @@ extension ExactMacAppDelegate {
     cues("words", [.generic])
     cues("plain", [])
     cues("name", [.alignment])
+    // A press in the window of another session is not one here.
+    let other = NSWindow(
+      contentRect: window.frame, styleMask: .titled, backing: .buffered, defer: false)
+    other.isReleasedWhenClosed = false
+    other.alphaValue = 0
+    let twin = SceneControlView(nodeId: (view("tick") as! SceneBoxView).nodeId)
+    twin.frame = NSRect(x: 0, y: 0, width: 100, height: 30)
+    other.contentView?.addSubview(twin)
+    other.orderFront(nil)
     recorder.patterns = []
+    send(.leftMouseDown, twin)
+    send(.leftMouseUp, twin)
+    guard recorder.patterns.isEmpty else { fatalError("a press in another window plays a cue") }
+    other.close()
+
     send(.leftMouseDown, view("cheer"))
     guard recorder.patterns.isEmpty else { fatalError("the action ran before the release") }
     send(.leftMouseUp, view("cheer"))
