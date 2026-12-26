@@ -242,7 +242,7 @@
     root.addEventListener('load', () => check(false, true), options);
     /*still{*/
     root.addEventListener('exact-still', ({detail}) => {
-      if (detail || changes.takeRecords().length) check(true, true, detail);
+      if (changes.takeRecords().length) check(true, true, detail);
     }, options);
     /*}else{*//*}still*/
     still.addEventListener('change', () => check(false), options);

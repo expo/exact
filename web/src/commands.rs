@@ -841,9 +841,8 @@ pub(crate) fn lower(
             ));
         }
         ("haptic", [kind]) => return Ok(format!("browserCommands.push([hapticCue,{kind}]);")),
-        // The transitions that already run are noted before the patch. The others end before
-        // another command measures the page.
-        ("motion", [_]) => return Ok("browserCommands.unshift([endStill,beginStill()]);".into()),
+        // The transitions that already run are noted once, before the patch. See `focus-turn.js`.
+        ("motion", [_]) => return Ok("browserCommands.still??=beginStill();".into()),
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
         ("focus" | "selectText", _) => {
@@ -1273,11 +1272,10 @@ pub(crate) fn wire(
         // A `behavior` or a `scroll-behavior` names a smooth scroll.
         let glides = selection.scrolls && plan.strings.iter().any(|s| s == "smooth");
         let turn = select_template(&turn, "glides", glides);
-        script.push_str(&select_template(
-            &turn,
-            "commit-blur",
-            plan.facts.route_blur.get(),
-        ));
+        let turn = select_template(&turn, "commit-blur", plan.facts.route_blur.get());
+        // The transitions that an update started end before a command measures the page. What a
+        // blur changed shows in the patch of the outer turn, which ends them.
+        script.push_str(&select_template(&turn, "still", selection.still));
     }
     script.push_str(&runtime);
     // A reply or a landing that arrives while a dialog turn is open waits for it whole, so

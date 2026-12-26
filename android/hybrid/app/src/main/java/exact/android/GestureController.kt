@@ -424,12 +424,16 @@ class GestureController(
             timing?.p2?.toDouble() ?: 0.0, timing?.p3?.toDouble() ?: 0.0, timing?.p4?.toDouble() ?: 0.0, now))
     }
 
-    /** Give an element with a gesture its authored value. A property that a finger holds ignores it. */
+    /**
+     * Give an element with a gesture its authored value, and return whether it now plays. A property that a finger
+     * holds ignores the value.
+     */
     private fun observe(id: Int, prop: Int, x: Float, y: Float, now: Double, still: Boolean): Boolean {
         val changed = Native.gestureObserveStyle(handle, id.toLong(), prop, x.toDouble(), y.toDouble(), now)
         if (MOTION_TRANSACTION && still && changed) {
             check(Native.gestureSetBoxStyle(handle, id.toLong(), prop, x.toDouble(), y.toDouble(), 0.0, 0.0, 0.0, 0.0,
                 LAND, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, now))
+            return false
         }
         return changed
     }

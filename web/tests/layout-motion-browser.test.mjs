@@ -183,6 +183,7 @@ component App:
 const still = `component App:
   state picked = false
   state side = false
+  state shifted = false
   state count = 0
   action pick:
     picked = true
@@ -193,7 +194,10 @@ const still = `component App:
     picked = false
   action slide:
     side = !side
+  action shift:
+    shifted = !shifted
   action nothing:
+    motion(transition="none")
     motion(transition="none")
   action refuse:
     motion(transition="none")
@@ -205,6 +209,7 @@ const still = `component App:
       button "Restore" testId="restore" press=restore
       button "Reset" testId="reset" press=reset
       button "Slide" testId="slide" press=slide
+      button "Shift" testId="shift" press=shift
       button "Nothing" testId="nothing" press=nothing
       button "Refuse" testId="refuse" press=refuse
       text \`\${count}\`
@@ -214,6 +219,27 @@ const still = `component App:
       box testId="panel" width=(picked ? 300 : 100) height=20 background-color="#334455" -exact-layout-transition="1000ms linear"
       box testId="beside" width=20 height=20 translate=(side ? "100px 0px" : "0px 0px") transition="translate 1000ms linear"
       box testId="drawer" width=(side ? 300 : 100) height=20 background-color="#334455" -exact-layout-transition="1000ms linear"
+      box testId="pushed" margin-left=(shifted ? 100 : 0) width=20 height=20 -exact-layout-transition="1000ms linear"
+`;
+// The blur of the field changes the page in the turn of the button, which then scrolls to the box.
+const leaving = `routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state moved = false
+  action settle:
+    motion(transition="none")
+    moved = true
+  action leave:
+    nav = push(nav, "/detail")
+    scrollIntoView("far")
+  view:
+    column width=600:
+      button "Leave" testId="leave" press=leave
+      scroll testId="port" height=100:
+        box id="far" testId="far" width=20 height=20 background-color="#334455" translate=(moved ? "0px 300px" : "0px 0px") transition="translate 1000ms linear"
+      if top(nav).name == "home":
+        input blur=settle aria-label="Name" testId="name"
 `;
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="50" height="60"><rect width="50" height="60"/></svg>';
 
@@ -225,7 +251,7 @@ beforeAll(() => {
   for (const [site, source, ...flags] of [['app', app], ['embed', app, '--embed'], ['list', list], ['extras', extras],
     ['scalar', scalar], ['routed', routed, '--embed', '--history', 'memory'], ['fragment', fragment, '--fragment', 'host'], ['sidebar', sidebar],
     ['light', sidebar, '--embed'], ['shell', shell], ['port', port],
-    ['still', still], ['still-embed', still, '--embed']]) {
+    ['still', still], ['still-embed', still, '--embed'], ['leaving', leaving, '--embed', '--history', 'memory']]) {
     writeFileSync(resolve(dir, 'app.contract'), source);
     const built = Bun.spawnSync([cli, '--static-web', 'build', dir, '--out', resolve(dir, site), ...flags], {cwd: root});
     const output = built.stdout.toString() + built.stderr.toString();
@@ -337,6 +363,25 @@ for (const engine of engines) for (const site of ['still/', 'mount']) {
     expect(await beside()).toEqual([25, 150]);
     await end();
     expect(await beside()).toEqual([100, 300]);
+    // An action that changes nothing leaves a box that moves alone, and does its work once.
+    await press(page, 'shift');
+    await hold(250);
+    expect(await tree.evaluate(tree => {
+      const moving = tree.getAnimations(), heard = [];
+      tree.addEventListener('exact-still', event => heard.push(event.detail), true);
+      tree.querySelector('[data-testid="nothing"]').click();
+      const now = tree.getAnimations();
+      return [moving.length > 0, now.length === moving.length && now.every(animation => moving.includes(animation)), heard];
+    })).toEqual([true, true, [false, true]]);
+    expect((await box(page, 'pushed'))[0] - first[0]).toBe(25);
+    await end();
+    // The patch takes the plate of a box that changes size away, so its motion goes on with another.
+    await press(page, 'slide');
+    await hold(250);
+    await press(page, 'nothing');
+    expect(await beside()).toEqual([75, 250]);
+    await end();
+    expect(await beside()).toEqual([0, 100]);
     // An update that changes nothing, or is refused, leaves nothing for the next one.
     for (const id of ['nothing', 'refuse']) {
       await press(page, id);
@@ -352,6 +397,20 @@ for (const engine of engines) for (const site of ['still/', 'mount']) {
 }
 
 for (const engine of engines) {
+  test(`${engine}: a blur that skips its transitions has landed before a command measures the page`, async () => {
+    const page = await open(await suiteBrowser(engine), 'mount');
+    await page.evaluate(async () => {
+      const {mount} = await import('/leaving/index.js');
+      await mount(document.querySelector('#host'));
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    });
+    await page.getByTestId('name').focus();
+    await press(page, 'leave');
+    expect(await page.getByTestId('name').count()).toBe(0);
+    expect(await page.getByTestId('port').evaluate(port => port.scrollTop)).toBe(220);
+    await page.close();
+  });
+
   test(`${engine}: a panel opens and closes over content that is laid out once`, async () => {
     const page = await open(await suiteBrowser(engine));
     const words = await box(page, 'words'), clip = () => page.getByTestId('panel').evaluate(node => getComputedStyle(node).clipPath);

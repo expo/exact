@@ -88,6 +88,26 @@ object StillUpdateTest {
         same(listOf("$style 1 0 1.0", "$style 3 0 0.5", "$style 2 0 0.0"),
             update(still = false, 1f, 0f, 0.5f, 0f), "the next update plays")
         same(emptyList<String>(), update(still = true, 1f, 0f, 0.5f, 0f), "an update that changes nothing")
+
+        // A value that has landed needs no frame.
+        val frames = Class.forName("android.view.Choreographer")
+        fun waiting() = frames.getMethod("hasPending").invoke(null) as Boolean
+        while (waiting()) frames.getMethod("tick").invoke(null)
+        update(still = true, 1f, 0f, 0.5f, 20f)
+        same(false, waiting(), "a frame after a still update of an element with a gesture")
+        update(still = false, 1f, 0f, 0.5f, 0f)
+        same(true, waiting(), "a frame after the next update")
+
+        // An element that was there without a transition gets one, and new values, in the still update.
+        val late = SceneNode(3).apply { mountedAt = 1 }
+        scene.nodes[3] = late
+        scene.motionIds.add(3)
+        late.motion = CanvasMotion(0, 0, 0, 0f, 0f, 2f, timing, opacityTiming = timing, rotateTiming = timing, rotate = 90f)
+        late.opacity = 0.5f
+        val lateStyle = (1L shl 32) + 3
+        val values = listOf("1" to "2.0", "3" to "0.5", "2" to "90.0")
+        same(listOf("$lateStyle 1 -1 1.0") + listOf(-1, 0).flatMap { curve -> values.map { (p, x) -> "$lateStyle $p $curve $x" } },
+            update(still = true, 1f, 0f, 0.5f, 0f), "an element that gets its first transition")
     }
 
     @JvmStatic

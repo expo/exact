@@ -889,6 +889,19 @@ object PlainStubParityTest {
         );
         assert_eq!(provider.contains("LinkRoleKt.applyLinkRole:"), selected);
         assert!(!provider.contains("LinkRoleStubKt.applyLinkRole:"));
+        let scene = run_checked(
+            jdk.command("javap")
+                .args(["-p", "-c"])
+                .arg(host.join("SceneState.class"))
+                .arg(host.join("ScenePositionsKt.class"))
+                .arg(host.join("GestureController.class")),
+            "javap of the classes that skip transitions",
+        );
+        assert_eq!(
+            scene.matches("MotionTransactionKt.readStill:").count(),
+            if selected { 2 } else { 0 }
+        );
+        assert!(!scene.contains("MotionTransactionStubKt."));
         // Both hosts select the stub. No instruction may read or write its field.
         assert!(!activity.contains("Field controls:"));
         let app = fs::read(host.join("ExactApplication.class")).unwrap();
