@@ -940,6 +940,33 @@ component Setting(name: string, value: string):
       text value
 ```
 
+To say in the source that two texts are a label and its value, write a `dl` with one `dt` and one `dd`. The row gets the same layout. Beside a value with `line-clamp=1`, the title keeps its full width. Put a `link` around the `dl` to open an editor. The link covers the whole row and gets the platform's disclosure chevron, unless you write an accessory of your own.
+
+```contract
+routes nav:
+  settings "/":
+    meaning "/meaning"
+
+component App:
+  state preview = "A small animal with fur"
+  view:
+    list listStyle="inset-grouped":
+      section:
+        dl:
+          dt:
+            text "Language"
+          dd:
+            text "English"
+        link href="/meaning":
+          dl:
+            dt:
+              text "Meaning"
+            dd:
+              text preview line-clamp=1
+```
+
+In an app, a screen reader stops once on the row and reads the title and the current value, such as "Language, English". A link reads both as its name, and the chevron is silent. On the web the list keeps its HTML elements. A symbol can stand before the `dl` in a `link` or a `row`. A `dl` with several terms, or with a `display` of its own, keeps your layout.
+
 For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads near the screen with its header, its rows and any footer. In an app for iOS, macOS, Android, Linux or Windows, a section with more than 16 rows in one keyed `for` loads only the rows near the screen. The web loads every row of the section. `scrollIntoView` takes the key of a section and, in an app, also the key of a row inside one. Estimate the height of a whole section, including the space between cards.
 
 ```contract
