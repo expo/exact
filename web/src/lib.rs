@@ -1143,10 +1143,8 @@ fn prepare_inner(
             (snapshot.is_some(), "The build publishes web.snapshots"),
         ];
         let loading = if client_shell {
-            let regions = census.regions.as_ref();
-            Some(route_loading::shell(
-                &plan, &routes, &files, regions, &app_rules,
-            ))
+            let (regions, wrote) = (census.regions.as_ref(), map.wrote_notfound());
+            route_loading::shell(&plan, &routes, &files, regions, wrote, &app_rules)
         } else {
             let blocked = || route_loading::blocked(&plan, split, &app_rules);
             route_loading::read(&plan, &routes, &files, map.wrote_notfound(), blocked)

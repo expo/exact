@@ -117,13 +117,20 @@ type Feed = { entries: Note[] }
 source feed(room: string) -> Feed:
   url "https://routes.example/feed/{room}"
 component App:
+  state pointed = false
   resource replies = feed(top(nav).name) as shape Feed else empty()`)
     .replace('  view:', `  action copy:
     copyText("copied")
+  action over(on: bool):
+    pointed = on
   action left:
     count = count + 10
   view:`)
     .replace('      text count', `      button "Copy" press=copy testId="copy"
+      button "Watched" press=copy hover=over testId="watched"
+      input type="checkbox" checked=pointed press=copy aria-label="Boxed" testId="boxed"
+      button "Part" press=visit("/solo#part") testId="part"
+      text top(nav).fragment testId="fragment"
       column width=300 height=64 testId="card" gesture="swipe(both, knee=64, commit=110)" swipeleft=left
       for entry in replies.entries key=entry.id:
         text entry.text markup="markdown" testId="reply"
@@ -503,9 +510,9 @@ async function fetchedAgain(browser, module, act, seed) {
   return reading;
 }
 
-// Presses Copy and then Next while the modules are held: what each did once the page activates,
+// Presses a copy control and then Research while the modules are held: what each did once the page activates,
 // with the browser still remembering the press (`recent`) or not, and what a new press does.
-async function heldCopy(browser, recent, seed) {
+async function heldCopy(browser, recent, seed, control = 'copy') {
   let reading;
   await withPublicationHost(sites.press.out, async origin => {
     const {page, errors} = await openPage(browser);
@@ -521,14 +528,14 @@ async function heldCopy(browser, recent, seed) {
     const held = Promise.withResolvers();
     await page.route('**/regions/**', async route => { await held.promise; await route.fallback(); });
     await page.goto(origin, {waitUntil: 'domcontentloaded'});
-    await page.getByTestId('copy').click();
+    await page.getByTestId(control).click();
     await page.getByTestId('research').click();
     held.resolve();
     await texted(page, 'value', 'research');
     const copied = () => page.evaluate(() => window.copied?.length ?? 0);
     reading = {held: await copied(), count: await page.getByTestId('count').textContent(), warnings: warnings.length};
     await page.evaluate(() => { window.recent = true; });
-    await page.getByTestId('copy').click();
+    await page.getByTestId(control).click();
     reading.again = await copied() - reading.held;
     assert.deepEqual(errors, []);
     await page.close();
@@ -555,7 +562,7 @@ async function failedView(browser, name, control, gone, seed) {
     await page.getByTestId('research').click();
     await texted(page, 'value', 'research');
     const count = () => page.getByTestId('count').textContent();
-    const state = async () => [new URL(page.url()).pathname, await page.evaluate(() => navigation.currentEntry.index),
+    const state = async () => [page.url().slice(origin.length - 1), await page.evaluate(() => navigation.currentEntry.index),
       await count(), await page.getByTestId('solo').count(), documents];
     const failed = page.waitForEvent('console', message => message.type() === 'error' && message.args().length);
     // The new document is the first request that finds the file again.
@@ -577,8 +584,8 @@ async function failedView(browser, name, control, gone, seed) {
 }
 const failedAsStated = (reading, control, gone) => {
   // A press on Next adds one to the count when it lands.
-  const landed = control === 'next' ? '2' : '1';
-  const after = gone ? ['/solo', 2, '0', 1, 2] : ['/research', 1, '1', 0, 1];
+  const landed = control === 'next' ? '2' : '1', solo = control === 'part' ? '/solo#part' : '/solo';
+  const after = gone ? [solo, 2, '0', 1, 2] : ['/research', 1, '1', 0, 1];
   assert.deepEqual(reading, {after, again: gone ? after : ['/solo', 2, landed, 1, 1], asked: true, errors: []});
 };
 
@@ -747,8 +754,11 @@ for (const engine of Object.keys(engines)) {
 
   test(`${engine} a client shell runs a held press only while its command can still work`, async () => {
     const browser = await suiteBrowser(engine, engines[engine]);
-    ranHeld(await heldCopy(browser, true));
-    droppedHeld(await heldCopy(browser, false));
+    // The press of a control with a second handler, or of a checkbox, is a listener.
+    await Promise.all(['copy', 'watched', 'boxed'].map(async control => {
+      ranHeld(await heldCopy(browser, true, null, control));
+      droppedHeld(await heldCopy(browser, false, null, control));
+    }));
   }, 60000);
 
   test(`${engine} a client shell runs a gesture and a live reader under its policy`, async () => {
@@ -779,6 +789,8 @@ for (const engine of Object.keys(engines)) {
       const browser = await suiteBrowser(engine, engines[engine]);
       await Promise.all(['next', 'plain'].flatMap(control => [false, true].map(async gone =>
         failedAsStated(await failedView(browser, name, control, gone), control, gone))));
+      // The new document keeps the fragment that the action named.
+      if (name === 'press') failedAsStated(await failedView(browser, name, 'part', true), 'part', true);
     }, 60000);
   }
 

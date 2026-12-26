@@ -67,7 +67,7 @@ pub(crate) struct Modules {
     /// An action can reach `copyText`, and the app has its grant.
     pub(crate) copies: bool,
     needs_activation: bool,
-    /// The app's own module files can need more than the policy of a split page admits.
+    /// A script of the app or of a provider can need more than the policy of a split page admits.
     beyond_policy: bool,
     /// A `local/*` provider can start a worker of `modules/web`.
     pub(crate) local_workers: bool,
@@ -216,6 +216,7 @@ impl Modules {
             }
         }
         let mut own = Vec::new();
+        let mut providers = Vec::new();
         for (ext, pkg) in packages {
             // An installed package can share a standard package's short name.
             let slug = match pkg.split_once('/') {
@@ -285,6 +286,7 @@ impl Modules {
                 })?;
                 let emitted = format!("exact-pkg/{ext}.mjs");
                 assets.insert(emitted.clone(), bytes);
+                providers.push(emitted.clone());
                 loaders.insert(ext.to_owned(), emitted);
             } else {
                 return Err(
@@ -464,12 +466,15 @@ impl Modules {
             .collect::<Vec<_>>()
             .join("\n");
 
-        let app_files = assets
-            .iter()
-            .filter(|(path, _)| path.starts_with(APP_FILES));
-        let beyond_policy = app_files
-            .into_iter()
-            .any(|(path, js)| beyond_policy(path, js));
+        // The packages of the SDK run under the policy. Without an entry of the app's own, its
+        // files are the workers of a provider, which the page's policy does not govern.
+        let workers = modules.local_workers;
+        let beyond_policy = assets.iter().any(|(path, js)| {
+            let page = path.starts_with("exact-pkg/local/")
+                || providers.contains(path)
+                || path.starts_with(APP_FILES) && loaders.contains_key("app");
+            page && beyond_policy(path, js, workers)
+        });
         Ok(Self {
             host,
             beyond_policy,
@@ -896,23 +901,26 @@ pub(crate) fn digest<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -
     format!("{:x}", hash.finalize())[..12].to_owned()
 }
 
-/// Whether a module file names what `script-src 'self'` and `worker-src 'none'` refuse. A name in
-/// a comment counts too, which only keeps the page whole.
-fn beyond_policy(path: &str, js: &[u8]) -> bool {
-    const NAMES: [&str; 7] = [
-        "Worker",
-        "SharedWorker",
-        "serviceWorker",
-        "WebAssembly",
-        "importScripts",
-        "eval",
-        "Function",
-    ];
+/// Whether a module file names what `script-src 'self'` refuses, or a worker where the policy
+/// does not admit the app's `workers`. A name in a comment counts too, which only keeps the page
+/// whole.
+fn beyond_policy(path: &str, js: &[u8], workers: bool) -> bool {
+    const WORKERS: [&str; 3] = ["Worker", "SharedWorker", "serviceWorker"];
+    const NAMES: [&str; 4] = ["WebAssembly", "importScripts", "eval", "Function"];
     let text = String::from_utf8_lossy(js);
     let script = ["\"script\"", "'script'", "`script`"];
+    // `import x from "https://…"` and `import("https://…")`.
+    let remote = |(at, _): (usize, &str)| {
+        let before = text[..at].trim_end_matches(['"', '\'', '`']).trim_end();
+        ["from", "import", "import("]
+            .iter()
+            .any(|import| before.ends_with(import))
+    };
     path.ends_with(".wasm")
         || NAMES.iter().any(|name| word(&text, name))
+        || !workers && WORKERS.iter().any(|name| word(&text, name))
         || script.iter().any(|tag| text.contains(tag))
+        || text.match_indices("http").any(remote)
 }
 
 pub(crate) fn app_sources(manifest: &Value) -> bool {
@@ -1002,13 +1010,16 @@ mod tests {
             ("a.js", "await WebAssembly.instantiate(bytes)", true),
             ("a.js", "new Function('return 1')", true),
             ("a.js", "document.createElement('script')", true),
+            ("a.js", "import x from 'https://cdn.example/x.js'", true),
+            ("a.js", "await import(`https://cdn.example/x.js`)", true),
+            ("a.js", "await fetch('https://api.example/x')", false),
             ("a.wasm", "", true),
         ] {
-            assert_eq!(
-                super::beyond_policy(path, js.as_bytes()),
-                beyond,
-                "{path} {js}"
-            );
+            let named = |workers| super::beyond_policy(path, js.as_bytes(), workers);
+            assert_eq!(named(false), beyond, "{path} {js}");
+            // The policy of an app with workers of its own admits them.
+            let worker = js.contains("Worker(") || js.contains("serviceWorker");
+            assert_eq!(named(true), beyond && !worker, "{path} {js}");
         }
     }
 

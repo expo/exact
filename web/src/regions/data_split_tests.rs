@@ -807,6 +807,7 @@ fn shell_with(app: &tempfile::TempDir, manifest: Value, parts: [&str; 3]) {
 
 const OUT: &str = "type Out = { value: number }\n";
 const TWICE: &str = "  resource out = twice(count) as shape Out else empty()\n";
+const SEND: &str = "  mutation out as shape Out\n  action ask:\n    send out = twice(count)\n";
 const TWICE_TS: &str = "export function twice(n: number): { value: number } { return { value: ";
 
 /// Each of these keeps a page with documents of its own whole.
@@ -862,6 +863,12 @@ fn a_client_shell_splits_with_a_press_command_a_mode_media_motion_or_a_module() 
             [OUT, TWICE, "      text out.value.toString()\n"],
             Some(("app.ts", twice.as_str())),
         ),
+        (
+            "module press",
+            json!({"modules": ["app-sources"]}),
+            [OUT, SEND, "      button \"Twice\" press=ask\n"],
+            Some(("app.ts", twice.as_str())),
+        ),
     ];
     for (name, manifest, parts, file) in cases {
         let app = local_routes(true, 48);
@@ -885,7 +892,7 @@ fn a_client_shell_splits_with_a_press_command_a_mode_media_motion_or_a_module() 
         let runtime = std::fs::read_to_string(site(&temp).join(&runtime[1..])).unwrap();
         assert!(!runtime.contains("Screen "), "{name}");
         // Only an app with such a press checks the presses it replays.
-        let checks = matches!(name, "focus" | "copy");
+        let checks = matches!(name, "focus" | "copy" | "module press");
         assert_eq!(runtime.contains("!late(n)"), checks, "{name}");
         // Only a gesture program needs Wasm.
         let policy = regions["policies"]["index.html"].as_str().unwrap();
@@ -921,6 +928,80 @@ fn a_whole_client_shell_names_its_reasons() {
         let loading = &result.result["route_loading"];
         assert_eq!(loading["blocked_by"], json!([why]));
     }
+}
+
+/// The policy of the split page would refuse the provider's code.
+#[test]
+fn a_client_shell_stays_whole_for_a_provider_that_evaluates_text() {
+    use serde_json::json;
+    let ring = "  action ring:\n    call()\n";
+    let button = "      button \"Ring\" press=ring\n";
+    let write = |app: &tempfile::TempDir, path: &str, text: &str| {
+        let path = app.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let code = "document.title = new Function('return `rung`')();";
+    let local = local_routes(true, 48);
+    let call = "use call from \"local/bell\"\n";
+    shell_with(
+        &local,
+        json!({"packages": ["local/bell"]}),
+        [call, ring, button],
+    );
+    let declaration = "module:\n  present call() -> unit\n";
+    write(&local, "modules/bell/module.contract", declaration);
+    let provider = format!("export async function call() {{ {code} }}\n");
+    write(&local, "modules/bell/web/index.mjs", &provider);
+    let installed = local_routes(true, 48);
+    let call = "use call from \"bell\"\n";
+    shell_with(
+        &installed,
+        json!({"packages": ["bell"]}),
+        [call, ring, button],
+    );
+    let names = json!([{"send": "call", "answers": null}]);
+    let web = json!({"kind": "implementation", "implements": "bell@1.x", "targets": ["web"],
+        "names": names, "sources": {"javascript": ["index.js"]}});
+    for (name, exact) in [
+        (
+            "bell",
+            json!({"kind": "interface", "name": "bell", "names": names}),
+        ),
+        ("bell-web", web),
+    ] {
+        let package = json!({"name": name, "version": "1.0.0", "exports": "./exact.json"});
+        let at = |file: &str| format!("node_modules/{name}/{file}");
+        write(&installed, &at("package.json"), &package.to_string());
+        write(&installed, &at("exact.json"), &exact.to_string());
+    }
+    let needs = json!({"dependencies": {"bell": "1.0.0", "bell-web": "1.0.0"}});
+    write(&installed, "package.json", &needs.to_string());
+    let provider =
+        format!("export const implementation = () => ({{ async call() {{ {code} }} }});\n");
+    write(&installed, "node_modules/bell-web/index.js", &provider);
+    for app in [local, installed] {
+        let dir = app.path().to_str().unwrap();
+        let (result, _temp) = publish(dir, ColdEntries::Automatic, Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert!(result.result["regions"].is_null());
+        let why = json!([crate::route_loading::MODULE_POLICY]);
+        assert_eq!(result.result["route_loading"]["blocked_by"], why);
+    }
+}
+
+#[test]
+fn a_client_shell_with_one_route_has_no_route_loading_result() {
+    let app = tempfile::tempdir().unwrap();
+    let manifest =
+        r#"{"app":{"id":"test.one.route","name":"One"},"web_routes":{"client_shell":true}}"#;
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    let source = "routes nav:\n  home \"/\" render=client\ncomponent App:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    button top(nav).name press=flip\n";
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let dir = app.path().to_str().unwrap();
+    let (result, _temp) = publish(dir, ColdEntries::Automatic, Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    assert!(result.result["route_loading"].is_null());
 }
 
 #[test]

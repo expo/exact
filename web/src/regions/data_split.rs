@@ -62,7 +62,7 @@ fn runtime(
     deferred: bool,
     shell: bool,
     contexts: &BTreeMap<String, &str>,
-    late: &str,
+    late: &[String; 2],
 ) -> String {
     let restore = if groups.is_empty() {
         String::new()
@@ -132,13 +132,15 @@ fn runtime(
             "{unclicked}const first=held[0]?.[1];if(first){{put(first);if(first.end>=0)r._log.length=first.end;}}"
         )
     });
-    // `n` stands in the control whose action it runs. A submit button also runs its form's.
-    let (late, waits) = if late.is_empty() {
+    // `n` stands in the control whose action it runs. A submit button also runs its form's. Some
+    // controls take a press through a listener and have no `onclick`.
+    let (late, waits) = if late.iter().all(String::is_empty) {
         (String::new(), "")
     } else {
+        let [press, submit] = late;
         let why = "exact: a press from before the page was ready did nothing. Its command needs a more recent press.";
         (
-            format!("late=n=>{{const site=e=>e&&/^[nf]?({late})(?!\\d)/.test(e._k??e.dataset.k??e.dataset.x);for(let e=n;e&&e!==r;e=e.parentElement){{const form=e.type==='submit'&&e.form;if(e.onclick||form)return(site(e)||site(form))&&!navigator.userActivation?.isActive&&!console.warn('{why}');}}}},"),
+            format!("late=n=>{{const at=(e,sites)=>e&&sites&&RegExp(`^[nf]?(${{sites}})(?!\\d)`).test(e._k??e.dataset.k??e.dataset.x);for(let e=n;e&&e!==r;e=e.parentElement){{const form=e.type==='submit'&&e.form,late=at(e,'{press}')||at(form,'{submit}');if(late||e.onclick||form)return late&&!navigator.userActivation?.isActive&&!console.warn('{why}');}}}},"),
             "&&!late(n)",
         )
     };
@@ -690,7 +692,7 @@ pub(crate) fn split(
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
     });
-    let late = optional(shell, || crate::control::large_presses::late_presses(plan));
+    let late = shell.then(|| crate::control::large_presses::late_presses(plan));
     let cooperative = census.cooperative_boot;
     let below = Below::new(plan, census);
     let mut contexts = below.contexts();
@@ -707,7 +709,7 @@ pub(crate) fn split(
         deferred,
         shell,
         &contexts,
-        &late,
+        &late.unwrap_or_default(),
     );
     if !shell {
         source.insert_str(0, &format!("const regionPaths={manifest};"));

@@ -60,14 +60,18 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
 }
 
 /// A client shell has one document. Its first load carries every view that is in no route's
-/// module.
+/// module. An app with fewer than two authored routes has no result.
 pub(crate) fn shell(
     plan: &Plan,
     documents: &[(String, String)],
     files: &Files,
     regions: Option<&serde_json::Value>,
+    wrote_notfound: bool,
     app: &[(bool, &'static str)],
-) -> Loading {
+) -> Option<Loading> {
+    if authored(plan, wrote_notfound).len() < 2 {
+        return None;
+    }
     let mut loading = Loading::default();
     let Some(regions) = regions else {
         loading.blocked_by = holding(app.iter().copied());
@@ -77,7 +81,7 @@ pub(crate) fn shell(
         if loading.blocked_by.is_empty() {
             loading.blocked_by.push(OWN_VIEW);
         }
-        return loading;
+        return Some(loading);
     };
     let view = regions::data_split::holds_view;
     loading.separate = plan
@@ -90,7 +94,7 @@ pub(crate) fn shell(
         })
         .map(str::to_owned)
         .collect();
-    loading
+    Some(loading)
 }
 
 /// The sentences of the rules that hold.
@@ -108,7 +112,7 @@ pub(crate) const OWN_VIEW: &str =
     "No conditional on top(nav).name alone holds a view of at least 1,024 bytes of script";
 pub(crate) const DRAWING: &str = "The app has a drawing or a world";
 pub(crate) const MODULE_POLICY: &str =
-    "An app module starts a worker, runs Wasm or loads a script, which the split page's policy refuses";
+    "The code of a module can start a worker, run Wasm or eval, or load a script, which the split page's policy refuses";
 pub(crate) const WINDOW_MODE: &str = "The app changes the window's mode";
 pub(crate) const HEIGHT_DRAG: &str = "A height drag must answer its first pointer move";
 pub(crate) const ROUTE_TESTS: &str =
@@ -314,6 +318,13 @@ fn first_load<'a>(scripts: &Scripts<'a>, file: &'a str) -> BTreeSet<&'a str> {
     seen
 }
 
+/// The routes that the author declared. The compiler can write a `notfound` route of its own.
+fn authored(plan: &Plan, wrote_notfound: bool) -> BTreeSet<usize> {
+    let routes = plan.routes.iter().enumerate();
+    let authored = routes.filter(|(_, r)| !(wrote_notfound && r.notfound));
+    authored.map(|(index, _)| index).collect()
+}
+
 /// Reads the outcome for every authored route from the finished files, or `None` for an app
 /// with fewer than two.
 pub(crate) fn read(
@@ -323,8 +334,8 @@ pub(crate) fn read(
     wrote_notfound: bool,
     blocked: impl FnOnce() -> Vec<&'static str>,
 ) -> Result<Option<Loading>, String> {
-    let authored = |i: usize| !(wrote_notfound && plan.routes[i].notfound);
-    if (0..plan.routes.len()).filter(|&i| authored(i)).count() < 2 {
+    let authored = authored(plan, wrote_notfound);
+    if authored.len() < 2 {
         return Ok(None);
     }
     let drawn = drawn(plan, documents)?;
@@ -350,7 +361,7 @@ pub(crate) fn read(
         .map(|(route, file)| (route, file, first_load(&scripts, file)))
         .collect();
     let mut loading = Loading::default();
-    for &route in drawn.keys().filter(|&&i| authored(i)) {
+    for &route in drawn.keys().filter(|i| authored.contains(i)) {
         let name = plan.str(plan.routes[route].name);
         let (own, unsettled) = owned(&drawn, route);
         match kept(plan, route, &own, &unsettled, &first_loads, &scripts) {

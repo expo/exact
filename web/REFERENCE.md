@@ -444,8 +444,9 @@ identify a route's view without rendering it. A derived condition can
 leave that view in the shared script. An app with fewer than eight routes
 splits only if it sends data or a request reads the route. Shells with extra
 documents, route guards, declared tabs, a drawing, a world, a height drag or
-no qualifying views keep one script, as does an app module that starts a
-worker, runs Wasm or loads a script.
+no qualifying views keep one script. So does an app whose own module or
+installed provider has code that can start a worker, run Wasm or `eval`, or
+load a script.
 
 In the output of `exact --static-web build APP --out dist --json`,
 `result.route_loading.separate` lists the routes whose views load on first

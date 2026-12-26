@@ -498,7 +498,7 @@ pub(super) fn split(
             out.push_str(concat!(
                 "const regionArms=new Map();",
                 "function regionArm(name){let f=regionArms.get(name);if(!f){const m=regionLoaded.get(name);",
-                "if(!m)throw{regionPending:regionModule(name),to:routeTop()[2]};",
+                "if(!m)throw{regionPending:regionModule(name),to:routeTop()[2]+(routeTop()[5]?'#'+routeTop()[5]:'')};",
             ));
             out.push_str(&format!(
                 "regionArms.set(name,f=m.regionArm(regionScope??={{{fields}}}));}}return f}}"
