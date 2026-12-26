@@ -2336,6 +2336,7 @@ grow = [
   [5, "`exact test` warns of an answer that does not fit its declared type and names the place, also after a step that cannot run."],
   [44, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
   [195, "A test signs in a named person on its server, and that person's later requests in the test carry the cookies the server set."],
+  [104, "Compare a box in a test with where another one was. A test can keep a box under a name with `remember layout \"guide\" as safe` and read it later in `expect layout`, on either side:"],
 ]
 
 [[piece]]
