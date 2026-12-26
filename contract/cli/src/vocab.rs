@@ -206,7 +206,7 @@ const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
     ("InputEvent", "select", "`select=act` on a text field calls `action act(event: InputEvent)`"),
     ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
     ("TextRange", "selectionchange", "on iOS and macOS, `selectionchange=act` on a text field or textarea can hand its action a `TextRange` in place of the `InputEvent`"),
-    ("TextRange", "press", "`press=act` on a button with `-exact-menu=\"selection\"` can hand its action the selected `TextRange`, which `commitTextRange(range=, replacement=)` takes back (LLP 1258.001 D3.2)"),
+    ("TextRange", "press", "`press=act` on a button with `-exact-menu=\"selection\"` or `\"selection only\"` can hand its action the selected `TextRange`, which `commitTextRange(range=, replacement=)` takes back (LLP 1258.001 D3.2)"),
     ("MarkdownSelection", "select", "`select=act` on the Markdown editor calls `action act(selection: MarkdownSelection)`; its `atom` is the selected atom's source"),
     ("FrameNavigation", "navigate", "`navigate=act` on an `iframe` calls `action act`, or `action act(event: FrameNavigation)` for its `FrameNavigation` (LLP 1020.002 D2)"),
     ("ImageLoadEvent", "load", "`load=act` on an `image` calls `action act`, or `action act(event: ImageLoadEvent)` for its `ImageLoadEvent`"),

@@ -311,6 +311,8 @@ pub(super) struct SwiftHooks {
     pub textarea: bool,
     pub field_selection: bool,
     pub smart_typing: bool,
+    /// Buttons join the menu of selected text.
+    pub selection_actions: bool,
     pub field_decorations: bool,
     /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
     pub paste: bool,

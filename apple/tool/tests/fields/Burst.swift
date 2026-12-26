@@ -133,6 +133,7 @@ final class Observe: XCTestCase {
     app.launch()
     let field = app.textFields["word"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["ask"].exists && !app.buttons["quote"].exists, app.debugDescription)
     field.tap()
     field.doubleTap()
     // The page has its own button with this label.
