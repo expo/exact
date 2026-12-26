@@ -2341,6 +2341,7 @@ grow = [
   [44, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
   [195, "A test signs in a named person on its server, and that person's later requests in the test carry the cookies the server set."],
   [375, "One test command runs many files and folders, builds or publishes each app once and reports each file by itself"],
+  [1, "Open an app that imports Zod with exact open. `exact open` refused an app whose TypeScript imports a package that writes computed keys, such as Zod 4, although `exact test` ran it."],
 ]
 
 [[piece]]
