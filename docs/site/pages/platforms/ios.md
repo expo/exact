@@ -20,7 +20,7 @@ rustup target add aarch64-apple-ios-sim
 exact dev ios
 ```
 
-The first run can take several minutes to prepare the Simulator host. `exact dev ios` then boots a Simulator, installs the app and opens it, and relaunches it after each saved change. It also serves the web build at a local address, as `exact dev` does.
+The first run can take several minutes to prepare the Simulator host. `exact dev ios` then boots a Simulator, installs the app and opens it, and relaunches it after each saved change.
 
 The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.development.dev-interactive`. The line that starts with `exact dev (iOS): running` shows it. Use that ID, not the one in `app.json`, for commands such as `xcrun simctl terminate` and for tools that drive the Simulator. An app that Exact [links whole](#link-the-whole-app-from-a-checkout) keeps the ID in `app.json`, and replaces an app that `exact build ios` installed with it.
 
@@ -28,7 +28,7 @@ For a plain Swift provider in an [app-owned module](../../../@main/modules/AUTHO
 
 If you built the CLI from an Exact checkout, the first run also builds the module SDK from that checkout, which takes several minutes and needs Git. It compiles the app’s own Swift and `app.ts` first, so a mistake there ends the run before that work. Later runs reuse the module SDK until Exact’s source files, its revision, Xcode, Rust, the CLI or a build environment variable changes. Your app’s files and uncommitted changes in `docs` or `llp` leave it as it is. Exact keeps one module SDK per checkout, in the folder `.cache/exact3/ios-development/modules` of your home folder, until the checkout is gone.
 
-While it runs, press `I` to pick another Simulator, `l` to show the app's logs, `w` to open the web build and `q` to quit. The Simulator you pick is saved in `.exact/simulator` in the app's directory.
+While it runs, press `I` to pick another Simulator, `l` to show the app's logs, `w` to build and open the web app and `q` to quit. The Simulator you pick is saved in `.exact/simulator` in the app's directory.
 
 `exact dev ios` uses the iPhone Simulator that is booted, or starts one if none is. If several are booted, it uses the only one that has the app, or else the saved one. If neither decides, it shows a list to pick from in a terminal; elsewhere it stops before it builds anything and lists the Simulators. Name one with `--sim <udid|name>`, which is also saved.
 
@@ -40,8 +40,9 @@ The prebuilt development host cannot do everything a built app can. For most of 
 
 - An HTTP data source or `app.ts` in an app that draws a canvas. An app linked whole runs the `app.ts`, but no iOS build sends requests from such an app yet.
 - Swift files outside a declared module.
+- [Declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources) in an app with its own Swift or Rust module.
 - `keychainGroups`, `appGroups` or `associatedDomains` under `host.ios` in an app without its own Swift or Rust module. The error names the build to run instead.
-- `wakelock`, `scroll-start="end"` on a virtualized list, [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), collections, declared game worlds or `surfaces`.
+- `wakelock`, `scroll-start="end"` on a virtualized list, collections, declared game worlds or `surfaces`.
 - The [`resize` and `intersect` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses both events in an app that uses a collection, draws a canvas or declares a game world.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text` or a `button`.
 

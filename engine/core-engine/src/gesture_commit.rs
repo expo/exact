@@ -251,6 +251,49 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.deliver_action(id, event, Some(release), writes)
     }
 
+    /// A scroller came to rest on other elements. `value` holds the node and the generation of the
+    /// one on the block axis and then of the one on the inline axis, or `0,0` for none.
+    #[cfg(all(exact_native, exact_snap_changes))]
+    pub(super) fn dispatch_snap_change(
+        &mut self,
+        target: Target,
+        request: u64,
+        value: &str,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let mut parts = value.split(',').map(str::parse::<u32>);
+        let mut axis = || Some((parts.next()?.ok()?, parts.next()?.ok()?));
+        let (Some(block), Some(inline)) = (axis(), axis()) else {
+            return Verdict::AppRefused;
+        };
+        if request != 0 || parts.next().is_some() {
+            return Verdict::AppRefused;
+        }
+        let Some(id) = self.navigable(target, NativeEvent::ScrollSnapChange) else {
+            return Verdict::Dropped;
+        };
+        // An earlier event of this rest can have removed the element.
+        let snapped = [block, inline].map(|(node, generation)| {
+            let (_, slot) = self.shown_node(node, generation)?;
+            self.snap_target(slot)
+        });
+        let event = Value::record(snapped.map(|t| t.map_or(Value::NONE, Value::some)).into());
+        self.deliver_action(id, EventKind::Scrollsnapchange, Some(event), writes)
+    }
+
+    /// The element's authored `id` and the key of the innermost loop row around it.
+    #[cfg(all(exact_native, exact_snap_changes))]
+    fn snap_target(&self, slot: exact_core::SlotId) -> Option<Value> {
+        let core = self.session.as_ref()?.core();
+        let row = core.reader().get(slot)?;
+        let id = row.properties.owned(StringProperty::Id).ok()?;
+        let key = exact_core_plan::paint::loop_key(core, slot);
+        Some(Value::record(vec![
+            Value::str(id.as_deref().unwrap_or("")),
+            key.map_or(Value::NONE, |key| Value::some(Value::str(key))),
+        ]))
+    }
+
     /// A release can follow a movement which covered or disabled its own target
     /// before the canvas received the resulting scene.
     #[cfg(all(exact_native, exact_canvas_pans))]

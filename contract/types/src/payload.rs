@@ -96,6 +96,9 @@ handlers! {
     // DOM's `scrollend`: a scroll finished, its momentum or animation
     // included; no payload.
     "scrollend",
+    // CSS Scroll Snap 2's `scrollsnapchange`: a snapping scroller came to rest on another
+    // element, which its action may take in a `SnapEvent`.
+    "scrollsnapchange",
     // A drag of a scroller began, and let go: the release may hand its action a
     // `ScrollDragEvent`.
     "scrolldragstart",
