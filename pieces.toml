@@ -4387,6 +4387,7 @@ grow = [
   [44, "Split four layout steps that grew with a text or a list. One call of a layout job may take 1,000,000 instructions at every size a product reaches (LLP 1186, bounded runs)."],
   [175, "Rows aligned at a baseline are laid out in one pass, a resize tries a refused box only once, and nine kinds of boxes get the size that browsers give them, two of them after an edit."],
   [119, "A flex line, a dropped grid and a paragraph with many spans or a directional override are laid out in parts, so that no call grows with their size."],
+  [2, "Lay out one text of a long column, not all of them. A text that wraps onto another line in a column had every row of the column asked again: 10,002 questions at 10,000 rows instead of 3."],
 ]
 
 [[piece]]
@@ -4664,6 +4665,7 @@ grow = [
   [50, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
   [64, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
   [64, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
+  [430, "@exact/barcode-scanner: a live camera view for iOS with its schema, provider, sightings rule and declaration, requested in a public issue"],
 ]
 
 [[piece]]
@@ -4930,6 +4932,7 @@ grow = [
   [98, "Run the Android packaging tests in one Python. The packaging scripts for the libraries of an Android app are Python, and the tests start one of them about 140 times."],
   [8, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
   [9, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [220, "An Android library can bring asset files and name shared libraries of the device, and every library gets Android's default shrinker rules."],
 ]
 
 [[piece]]
