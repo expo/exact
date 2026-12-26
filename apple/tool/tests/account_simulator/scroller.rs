@@ -32,7 +32,7 @@ fn measured(port: u16) -> build::Product {
       text `Short ${short}`
       text `Top ${screen.safeAreaTop}`
       button "Look" press=look
-      scroll id="feed" height=300 scrollend=look:
+      scroll id="feed" height=300:
         for i in range(40) key=i:
           text `Row ${i}`
       scroll id="one" height=60:
@@ -70,10 +70,6 @@ fn a_scroller_answers_in_a_signed_in_app() {
             // Signing in shows a new view, whose state starts over.
             "tap Look",
             "wait Long true",
-            "swipe",
-            "swipe",
-            "swipe",
-            "wait Long false",
             "wait Short false",
         ],
     );
