@@ -123,8 +123,9 @@ Run the [check for each installed build](#check-expressions-and-style-values-for
 before you publish an iOS update. It names what the binary lacks. An iOS
 app also refuses an update with a missing kind when it next starts, keeps
 the release that it ran before, and names the kind in its log, for example
-`node.TextInput` for a first `input`. A Mac app shows the same reason in its
-window, and returns to its last good release after two failed launches.
+`node.TextInput` for a first `input`. A Mac app writes the same reason to
+standard error, and returns to its last good release after two failed
+launches.
 Neither notices a changed value that the build writes into the app.
 
 The binary grows by the part of the evaluator that the app does not use
