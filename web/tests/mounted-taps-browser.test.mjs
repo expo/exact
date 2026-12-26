@@ -781,6 +781,7 @@ test('a sheet takes each finger drag after its release writes the style again', 
 for (const engine of ['chromium', 'firefox']) test(engine + ' returns a released pan to the place in its style', async () => {
   await withPhoto(`component App:
   state place = 160
+  state size = 56
   state count = 0
   action move(to: number):
     place = to
@@ -791,7 +792,7 @@ for (const engine of ['chromium', 'firefox']) test(engine + ' returns a released
     kept = kept + e.dx
   view:
     column:
-      box width=56 height=56 gesture="pan(x)" translate=\`\${place}px 0px\`
+      box width=\`\${size}px\` height=56 touch-action="pan-y pinch-zoom" gesture="pan(x)" translate=\`\${place}px 0px\`
       box width=56 height=56 gesture="pan(x)" translate=\`\${kept}px 0px\` panrelease=drop testId="kept"
       button "Near" press=move(40)
       button "Held" press=move(90)
@@ -825,7 +826,7 @@ for (const engine of ['chromium', 'firefox']) test(engine + ' returns a released
     await drag(40, null, 40);
     await drag(40, 'Far', 160);
     await drag(160, 'Near', 40);
-    // The style names the very place where the mouse holds the box.
+    // The page writes the style that the box already has under the mouse.
     await drag(40, 'Held', 90, 0);
     await page.emulateMedia({reducedMotion: 'reduce'});
     await drag(90, null, 90, 0);

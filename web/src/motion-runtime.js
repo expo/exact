@@ -627,15 +627,11 @@ export async function engine({
     restyle(el) {
       const {style, $touchAction: own, $live: live} = el;
       if (own === undefined) return;
-      let written = style.touchAction !== own, held;
-      if (written) style.touchAction = own;
-      // The browser can round a number, so compare each value as the browser spells it.
-      for (const prop in live) {
-        held = true;
-        written ||= style[prop] !== live[prop][1];
-      }
-      // During a drag the page can write the very place where the finger is.
-      if (style.translate === el.$translate && !(written && held)) return;
+      // The browser spells the attribute as `cssText` after each write of one property. The page's text
+      // has no spaces, so it differs even when the page writes the very place where the finger is.
+      const written = el.getAttribute('style') !== style.cssText;
+      if (style.touchAction !== own) style.touchAction = own;
+      if (style.translate === el.$translate && !(written && Object.keys(live ?? {}).length)) return;
       // The page plays its own transitions. The engine only ends a return to the old place.
       observe(viewId(el), transformValues(el), 'environment');
       for (const prop in live) style[prop] = live[prop][1];
