@@ -93,7 +93,7 @@ const BLIND: FetchLink = FetchLink {
 
 /// The regions as linked, for any plan.
 const DELIVERING: crate::RegionLinks = crate::delivering(
-    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>(),
+    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>().with_rows_beside(),
     |program, p, region, scope, kept| {
         crate::delivered_rows(program, p, region, scope, kept, |p, region| {
             let fed = crate::delivered_regions(p);
@@ -804,7 +804,7 @@ fn the_places_are_asked_for_by_the_resource_that_uses_them() {
 
 /// The links that name every keyed region whose subject is a resource read whole.
 const EVERY: crate::RegionLinks = crate::delivering(
-    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>(),
+    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>().with_rows_beside(),
     |program, p, region, scope, kept| crate::delivered_rows(program, p, region, scope, kept, whole),
 );
 fn whole(p: &Plan, region: u32) -> Option<u32> {
@@ -855,22 +855,22 @@ fn the_regions_named_are_those_whose_rows_are_kept() {
         (
             "two outer regions",
             format!(
-                "{PLAIN}\n{}\n{}",
-                at(0, "for n in [1, 2] key=n"),
-                at(1, "text `${n}`")
+                "for n in [1, 2] key=n\n{}\n{}",
+                at(1, "text `${n}`"),
+                at(0, PLAIN)
             ),
-            vec![],
-            0,
+            vec![(1, 0)],
+            1,
         ),
         (
             "a region in a conditional",
             format!(
-                "if list.length > 0\n{}\n{}",
+                "if !failed(list)\n{}\n{}",
                 at(1, inner.trim_end()),
                 at(2, text)
             ),
-            vec![],
-            0,
+            vec![(1, 0)],
+            1,
         ),
         (
             "a node's only content in a kept region",

@@ -360,6 +360,9 @@ pub(super) fn open(
     if let Some(exit) = plan.facts.motion.closing_exit(site.0 as usize, exit) {
         attrs.push_str(&format!(" data-exact-exit=\"{exit}\""));
     }
+    if plan.facts.motion.scopes_drags(plan, site) {
+        attrs.push_str(" data-exact-scope");
+    }
     let transitions = &node.style.rare.layout_transition;
     if let Some(mark) = plan.facts.motion.layout_mark(site.0 as usize, transitions) {
         attrs.push_str(&format!(" {}{mark}\"", crate::motion::LAYOUT_MARK));

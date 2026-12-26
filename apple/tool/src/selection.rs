@@ -695,6 +695,13 @@ fn gesture_carried_style(id: u32) -> bool {
         Some(Translate | TranslatePercent | TranslateZ | Scale | Opacity | TouchAction)
     )
 }
+/// A page of a stack paints its outer element.
+pub fn page_fills(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|n| {
+        has_prop(plan, &n, PropId::NavigationKey)
+            && node_styles(plan, &n).any(|b| b.is_style(StyleId::BackgroundColor))
+    })
+}
 /// A wrapped sheet heading needs the styled presenter to centre each line.
 pub fn text_styles(plan: &Plan) -> bool {
     plan.nodes.iter().any(|n| {
@@ -960,12 +967,19 @@ pub fn accessibility(plan: &Plan) -> bool {
         || exact_core_plan::access_actions(plan)
         || exact_core_plan::access_details(plan)
         || exact_core_plan::speak_as(plan)
+        || exact_core_plan::text_language(plan)
         || separator_keys(plan)
         // Its reader leaves out a button that only a menu shows.
         || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "only")
 }
 
-/// The Swift files for the actions and the details that elements offer and for `speak-as`.
+/// Whether VoiceOver reads parts of a name in a way of their own.
+pub fn spoken_ranges(plan: &Plan) -> bool {
+    exact_core_plan::speak_as(plan) || exact_core_plan::text_language(plan)
+}
+
+/// The Swift files for the actions and the details that elements offer and for the ranges that
+/// VoiceOver reads in their own way.
 pub(crate) fn element_access(plan: &Plan, reloadable: bool) -> Vec<&'static str> {
     let parts: [(fn(&Plan) -> bool, &[&str]); 3] = [
         (
@@ -977,7 +991,7 @@ pub(crate) fn element_access(plan: &Plan, reloadable: bool) -> Vec<&'static str>
             &["accessibility/AccessDetails", "scene/SceneDetails"],
         ),
         (
-            exact_core_plan::speak_as,
+            spoken_ranges,
             &["accessibility/SpokenText", "scene/SceneSpeech"],
         ),
     ];
@@ -1118,7 +1132,11 @@ pub fn markdown_labels(plan: &Plan) -> bool {
 /// Optional typography fields select a separate catalogue; unused styles change no core records.
 pub fn typography(plan: &Plan) -> bool {
     // `-exact-system` counts on the line height that a text style gives a label.
-    if markdown_labels(plan) || exact_core_plan::needs_system_spacing(plan) {
+    // Each paragraph passes its language with the attributes of its text.
+    if markdown_labels(plan)
+        || exact_core_plan::needs_system_spacing(plan)
+        || exact_core_plan::text_language(plan)
+    {
         return true;
     }
     plan.nodes.iter().any(|n| {

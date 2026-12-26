@@ -47,6 +47,8 @@ pub(super) struct Placement {
     /// The row that a smooth reveal is on its way to. It stays mounted, so the host can follow it
     /// when heights measured on the way move it.
     pub(super) goal: Option<Rc<str>>,
+    /// The host has reported a step towards that row.
+    gliding: bool,
     #[cfg(exact_host_appkit)]
     top: Option<f32>,
     /// The offset an acknowledgement observed: its echo starts nothing.
@@ -143,7 +145,7 @@ impl Placement {
         self.inside = false;
         self.revealed = true;
         self.directed = true;
-        self.goal = None;
+        (self.goal, self.gliding) = (None, false);
         self.nearest = cfg!(exact_host_appkit) && nearest;
     }
 }
@@ -515,6 +517,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         placement.nearest &= origin == Origin::Directed;
         if cfg!(exact_host_appkit) && live {
+            placement.goal = None;
+        }
+        // A reveal moves the list outside any gesture. Once the list rests, reached or not, the row
+        // can leave. A fling that the reveal stopped comes to rest before the first step.
+        if live {
+            placement.gliding |= placement.planner.gesture_epoch().is_none();
+        } else if placement.gliding {
             placement.goal = None;
         }
         placement.directed = false;

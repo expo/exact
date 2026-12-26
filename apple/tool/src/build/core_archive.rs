@@ -279,6 +279,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_text_ranges"),
         (true, "exact_range_frames"),
         (true, "exact_scroll_metrics"),
+        (true, "exact_text_language"),
         (true, "exact_key_routes"),
         (true, "exact_context_events"),
         (true, "exact_press_detail"),
@@ -410,6 +411,7 @@ pub struct CoreArchivePlan {
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
     pub reader_links: bool,
+    pub reader_place: bool,
     pub mac_table: bool,
     pub mac_type_select: bool,
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
@@ -496,6 +498,7 @@ pub struct CoreArchivePlan {
     pub text_ranges: bool,
     pub range_frames: bool,
     pub scroll_metrics: bool,
+    pub text_language: bool,
     pub root_settings: bool,
     /// A plan that opens a second window or scene and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
@@ -649,6 +652,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.pane_choice, "exact_pane_choice"),
         (plan.range_frames, "exact_range_frames"),
         (plan.scroll_metrics, "exact_scroll_metrics"),
+        (plan.text_language, "exact_text_language"),
     ])
 }
 
@@ -692,6 +696,7 @@ fn host_cfgs(
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
         (mac && plan.reader_links, "exact_reader_links"),
+        (mac && plan.reader_place, "exact_reader_place"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (
             mac && calls && plan.data_actor.is_empty(),

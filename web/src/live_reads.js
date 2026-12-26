@@ -21,7 +21,7 @@ function feedStart(f){
   // A browser's own limit is far above the wait. A source's `timeout` may not be.
   // After a write the answer is likely new, and a held ask to another origin can cost one
   // more round trip, for its preflight.
-  f.held=!f.plain&&f.tag&&!f.lost&&feedHolds.get(row.origin)!==false&&!(request.timeout<10000)&&feedRoom(f,new URL(request.url,location).origin+'/');
+  f.held=!f.plain&&f.tag&&!f.lost&&feedHolds.get(row.origin)!==false/*limit{*/&&!(request.timeout<10000)/*}else{*//*}limit*/&&feedRoom(f,new URL(request.url,location).origin+'/');
   if(f.held)request={...request,headers:[...request.headers,['If-None-Match',f.tag],['Prefer','wait=7']]};
   f.asked=performance.now();
   f.entry={resource:f.index,request,forced:true};

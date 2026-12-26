@@ -1,7 +1,7 @@
 import AppKit
 import ObjectiveC
 
-/// Holds the names that VoiceOver reads as `speak-as` asks (LLP 1172.015 E3).
+/// Holds the names that VoiceOver reads as `speak-as` and the languages ask (LLP 1172.015 E3).
 @MainActor struct MacSpokenText {
   private static let key = unsafeBitCast(MacSpokenText.self, to: UnsafeRawPointer.self)
   private typealias Attributes = AttributeScopes.AccessibilityAttributes
@@ -15,14 +15,20 @@ import ObjectiveC
   }
 
   /// Runs after each scene that AppKit shows.
-  mutating func applied(_ host: SessionView) {
+  mutating func applied(_ host: SessionView, _ revision: Revision) {
     guard let scene = host.snapshot else { return }
+    let renamed = scene.renamed(by: revision)
     var next: [UInt32: NSView] = [:]
     for id in scene.aroundSpokenText() {
+      if let view = host.views[id], renamed?.contains(id) == false, elements[id] === view {
+        next[id] = view
+        continue
+      }
       guard let view = host.views[id], let name = Self.words(view),
         let text = scene.spoken(
           name, of: id, spell: .init(Attributes.SpellOutAttribute.name),
-          punctuation: .init(Attributes.IncludesPunctuationAttribute.name))
+          punctuation: .init(Attributes.IncludesPunctuationAttribute.name),
+          language: .accessibilityLanguage)
       else { continue }
       next[id] = view
       let spoken = Spoken(text, isName: view.accessibilityRole() != .staticText)
@@ -36,7 +42,7 @@ import ObjectiveC
   }
 
   /// A text is read by its value, any other element by its name.
-  fileprivate static func words(_ view: NSView) -> String? {
+  private static func words(_ view: NSView) -> String? {
     view.accessibilityRole() == .staticText
       ? view.accessibilityValue() as? String : view.accessibilityLabel()
   }

@@ -44,6 +44,7 @@ impl SwiftHooks {
         self.in_app_styled = styled;
         self.route_split = !plan.route_splits.is_empty();
         self.modal_sheets = navigation && reloadable || sheets;
+        self.page_grounds = navigation && (reloadable || selection::page_fills(plan));
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
         self.sheet_options = window_hooks::sheet_options(plan);
@@ -115,6 +116,7 @@ impl SwiftHooks {
         self.atom_press_checks = app == "press-atoms" && config.atom_press;
         self.run_checks = app == "inline-runs" && pads_runs;
         self.fit_checks = app == "fitting-text";
+        self.language_checks = app == "languages" && config.text_language;
         self.selected_run_checks = app == "selected-runs";
         self.measured_checks = app == "measured" && config.range_frames;
         for (linked, file) in [
@@ -123,6 +125,7 @@ impl SwiftHooks {
             (self.atom_press_checks, "AtomPressChecks"),
             (self.run_checks, "RunChecks"),
             (self.fit_checks, "FitChecks"),
+            (self.language_checks, "LanguageChecks"),
             (self.selected_run_checks, "SelectedRunChecks"),
             (self.measured_checks, "MeasuredChecks"),
         ] {

@@ -160,7 +160,13 @@ private func parseFontTagEntries(_ css: String) -> [(String, String)] {
 
 func measurementText(_ run: ExactSceneMeasureRun, _ bytes: UnsafeBufferPointer<UInt8>) -> String {
   String(
-    decoding: bytes[Int(run.text_offset)..<Int(run.text_offset + run.text_count)], as: UTF8.self)
+    decoding: bytes[Int(run.text_offset)..<Int(run.text_offset + wordCount(run, bytes))],
+    as: UTF8.self)
+}
+
+// An app with `lang` links the concrete overload.
+@inline(__always) private func wordCount<T>(_ run: ExactSceneMeasureRun, _: T) -> UInt32 {
+  run.text_count
 }
 
 final class StyledTextMeasurer {
@@ -332,7 +338,7 @@ final class StyledTextMeasurer {
     let alignment = textAlignment(paragraph.alignment)
     guard alignment == .left || alignment == .natural || alignment == .center else { return false }
     let run = runs[0]
-    let text = bytes[Int(run.text_offset)..<Int(run.text_offset + run.text_count)]
+    let text = bytes[Int(run.text_offset)..<Int(run.text_offset + wordCount(run, bytes))]
     return text.first.map { $0 > 32 } == true && text.last.map { $0 > 32 } == true
       && text.allSatisfy { (32...126).contains($0) }
   }
