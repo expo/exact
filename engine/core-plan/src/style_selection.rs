@@ -228,6 +228,7 @@ fn paragraph_handlers(p: &Plan, node: &NodesRow, menus: bool) -> bool {
     node.handlers.iter().all(|h| match p.handler(h).event {
         EventKind::Selectionchange => true,
         EventKind::Contextmenu => menus,
+        EventKind::Atompress => support::ATOM_PRESS,
         _ => false,
     }) && !binds_focus_or_link(p, node)
 }
@@ -579,7 +580,7 @@ pub(super) fn stacking_style(b: &BindingsRow) -> bool {
         || b.is_prop(PropId::ButtonStyle)
         || matches!(
             b.style_id(),
-            Some(ZIndex | Opacity | Translate | Scale | Rotate)
+            Some(ZIndex | Order | Opacity | Translate | Scale | Rotate)
         )
 }
 
@@ -783,6 +784,7 @@ pub fn needs_paint_order(counts: &Counts) -> bool {
         "layout.image-paint-order",
         "node.Canvas",
         "style.z_index",
+        "style.order",
         "style.opacity",
         "style.translate",
         "style.scale",

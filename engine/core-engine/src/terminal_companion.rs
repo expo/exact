@@ -808,6 +808,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     SeekMedia(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_video_picture))]
                     FloatVideo(_) => continue,
+                    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+                    RevealTicket(..) => continue,
                     // The terminal collects its own scroll commands.
                     Share(_) | SetPageZoom(_) | RevealInsets(..) | TextRange(..)
                     | RemoveAllRanges | ScrollBy(..) | Reveal(..) => continue,

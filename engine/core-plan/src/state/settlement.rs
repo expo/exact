@@ -292,6 +292,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 #[cfg(exact_send_keys)]
                     send_key: _,
                 mut commands,
+                #[cfg(any(not(exact_core_product), exact_reveal_results))]
+                around,
                 head,
                 #[cfg(exact_locale_choice)]
                     locale_choice: choice,
@@ -421,6 +423,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let Some((resource, sample)) = sample {
                 match sample {
                     data::Sample::Value(value) => staging.reply(turn, resource, Ok(value))?,
+                    #[cfg(not(exact_core_product))]
+                    data::Sample::Clear => {
+                        if let Some(book) = &state.data {
+                            staging.value(turn, resource, book.stand_in(resource).clone())?;
+                        }
+                    }
                     #[cfg(not(exact_core_product))]
                     data::Sample::End { failure, current } => {
                         staging.end(turn, resource, failure, current)?
@@ -1085,6 +1093,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .then(|| {
                 Box::new(PreparedEffects {
                     commands,
+                    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+                    around,
                     timer_updates,
                     instance_timers,
                     live_times,
