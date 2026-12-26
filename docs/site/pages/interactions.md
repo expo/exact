@@ -470,6 +470,9 @@ component Chapters:
 
 - Every host except Windows sends `scroll` and `scrollend`. Windows refuses both. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. Windows refuses the keyed form. The Android presenter handles both.
+- When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
+- A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
+- If no element on the screen has the `id`, nothing moves. A development build says so on the web in the browser console, on macOS in the terminal and on iOS in the device log.
 - `scrollBy("id", x, y)` works on the web, iOS and macOS. On the web, `scrollBy(x, y)` without an `id` moves the page itself and leaves the scrollers inside it alone. An app that another page embeds names a scroller of its own.
 - On the web, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - There is no `scrollTo`.
@@ -661,7 +664,7 @@ component Setting(name: string, value: string):
       text value
 ```
 
-For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads as a unit, including its header, all its rows and any footer. A single long section still builds every row. Use the section key for `scrollIntoView` and estimate the height of the whole section, including the space between cards.
+For a long grouped list, set `virtualized=true` and repeat one `section` per key. Each section loads near the screen with its header, its rows and any footer. In an app for iOS, macOS, Android, Linux or Windows, a section with more than 16 rows in one keyed `for` loads only the rows near the screen. The web loads every row of the section. `scrollIntoView` takes the key of a section and, in an app, also the key of a row inside one. Estimate the height of a whole section, including the space between cards.
 
 ```contract
 component App:

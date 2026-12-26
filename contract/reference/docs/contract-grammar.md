@@ -570,7 +570,7 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `stored NAME JSON` and `before data`. It runs plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the pointer, key and drag steps that only a browser runs](#steps-that-need-a-host), `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -633,7 +633,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |
 | `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
-| `type "<id>" key "<key>"` | Runs the focused control’s own `keydown` handler once. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
+| `type "<id>" key "<key>"` | Runs the `keycapture` handlers around the focused control, then its `keydown` handler and those around it, each once. A `keydown` handler that takes only the key’s name ends the route, as on iOS and macOS. So does `stopPropagation()`. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Runs the field's `paste` action, if it has one, then adds the text to the end of the value that the action left. The action's `ClipboardEvent` has the text, an empty `files` list and `html` set to `none`. If the action removes, hides or disables the field, or sets `readonly` on it, the text is not added. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
@@ -673,7 +673,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect state PATH == state PATH` | Two such values are equal. Each is a number, a string, `true`, `false` or `none`. | `expect state rows.0.id == state selected` |
 | `expect sent SOURCE times == N` | How often the app has sent a mutation to this source since launch or the last `reload`, including sends still in the queue. For a local module stream, counts subscriptions, as in `expect sent samples times == 2`. A refused action sends nothing. | `expect sent save times == 2` |
 | `expect sent SOURCE.INDEX == VALUE` | An argument of the last such send, counted from 0. A local module stream takes only `times`. You can follow the same path segments as in `expect state`. | `expect sent save.0 == "Tea"` |
-| `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
+| `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. The step is `unknown` when the test ignores a style that can move the box. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
 | `expect drag "<id>" has "<type>" [== "<value>"]`, `expect drag "<id>" has "<type>" [name "<file>"]`, `expect drag "<id>" missing "<type>"`, `expect drag "<id>" none` | What a drag source offers. | `expect drag "card" has "text/plain" == "Soup"` |
 | `expect wakelock held`, `expect wakelock released` | Whether a displayed element asks to keep the screen on. | `expect wakelock held` |
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
@@ -724,30 +724,50 @@ Optional `within N` permits a difference of up to N in each 8-bit channel, from 
 (the default) through 255. It never shifts the images to improve the match.
 The hostless commands report the test as `unknown`.
 
+`exact test web` also runs these steps. It sends them as the browser's own input, so an
+element that is covered, has `pointer-events: none` or lies outside the viewport fails the
+step. The message names the element that takes the pointer instead. Use `scroll` first to
+bring an element into view. `exact test` and `exact verify` report the test as `unknown`.
+
+| Form | Rule | Example |
+| --- | --- | --- |
+| `tap "<id>" at X Y` | Presses at a point from the node's top left. The press goes to the control at that point. | `tap "map" at 20 40` |
+| `tap "<id>" modifiers "<keys>"` | Presses with keys held. Join `Alt`, `Control`, `Meta` and `Shift` with `+`. | `tap "row" modifiers "Shift+Meta"` |
+| `tap "<id>" hover`, `tap "<id>" dblclick` | Moves the pointer over the node, or double-clicks it. The pointer stays there until the next pointer step. | `tap "row" dblclick` |
+| `tap "<id>" wheel DX DY` | Turns the wheel over the node, in points. The view scrolls at once. | `tap "feed" wheel 0 240` |
+| `tap "<id>" into "<key>"` | Brings the row with this key of a virtualized list into view. | `tap "feed" into "row-90"` |
+| `tap "<id>" history N` | Moves through the browser’s history by a nonzero signed 32-bit integer. | `tap "app" history -1` |
+| `tap "<id>" dragenter OFFER…`, `tap "<id>" drop OFFER… [refused]` | Holds an offer over the node, or drops it there. An offer is `text "<text>"`, `url "<url>"`, `file "<path>"` or `item "<type>" "<data>"`. A path starts at the test file's directory and stays inside it. `refused` passes only if the node declines the offer. | `tap "inbox" drop file "note.txt" text "Soup"` |
+| `tap "<id>" drag DX DY [OPTION]… [then DX DY [OPTION]…]…` | A drag of up to eight moves by one finger, or by the left button with `mouse`. | `tap "card" drag 0 120 press 500 over 300 then 40 0 hold 100` |
+| `tap "<id>" drag to "<id>" [at X Y] [OPTION]…` | Drags to the middle of another node, or to a point from its top left. | `tap "card" drag to "bin" at 10 10 mouse` |
+| `type "<id>" key "<key>" down`, `type "<id>" key "<key>" up`, `type "<id>" key "<key>" for MS` | Sends one half of a key press or holds the key. `down` and `for` need the focus in the node. A held key does not repeat. | `type "game" key "ArrowLeft" for 200` |
+| `type "<id>" copy`, `type "<id>" cut` | Selects the node's text, then copies or cuts it. | `type "draft" copy` |
+
+`at`, `modifiers`, `hover`, `dblclick` and `wheel` can end with `expect refusal`.
+
+A drag's options are `mouse`, `from X Y`, `press MS` and `into keyboard`, once each in the
+first move, and `over MS`, `hold MS` and `during "<op>"…` once in each move. `during` comes
+last in its move and takes `tree`, `layout`, `state`, `logs`, `screenshot`, `clock` and up to
+32 of `expect state`, `expect tree` and `expect text`. No command runs `into keyboard` or
+`during` yet.
+
+In a browser the times in a drag or in `for` pass both for the person and on the page's
+clock, up to 20,000 milliseconds each. A finger's drag scrolls the page unless the node sets
+`touch-action`.
+
 The remaining forms parse, but none of the three commands runs them. `exact test` reports a
 test as `unknown` before launch if it has an `on` list, a gesture listed below or a
 held key or key phase. The other forms below fail when the test reaches
 them. Both `exact verify` and `exact test web` report unsupported steps as `unknown`.
 
-Each `tap` below except `drag`, `dragenter`, `drop` and `midi` can end with `expect refusal`.
+`pinch` and `mediasession` can end with `expect refusal`.
 
 | Form | Rule | Example |
 | --- | --- | --- |
 | `seed N` | Sets `exactTime().seed` at launch to a whole number from 0 through 4294967295. | `seed 7` |
 | `fresh ["<path>"]` | Empties the development data service at launch and loads rows from the file if given. | `fresh "seed.json"` |
-| `tap "<id>" at X Y` | Presses at a point from the node's top left. | `tap "map" at 20 40` |
-| `tap "<id>" modifiers "<keys>"` | Presses with keys held. | `tap "row" modifiers "Shift+Meta"` |
-| `tap "<id>" hover`, `tap "<id>" dblclick` | Moves the pointer over the node, or double-clicks it. | `tap "row" dblclick` |
 | `tap "<id>" pinch SCALE [at X Y]` | Pinches about the node's middle or the point. | `tap "photo" pinch 2 at 10 10` |
-| `tap "<id>" wheel DX DY` | Turns the wheel over the node, in points. | `tap "feed" wheel 0 240` |
-| `tap "<id>" into "<key>"` | Brings the row with this key of a virtualized list into view. | `tap "feed" into "row-90"` |
-| `tap "<id>" history N` | Moves through the browser’s history by a nonzero signed 32-bit integer. | `tap "app" history -1` |
 | `tap "<id>" mediasession "<action>" [SECONDS]` | Sends `play`, `pause`, `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack` or `stop`. Only the seeks take seconds, and `seekto` needs them. | `tap "player" mediasession "seekto" 600` |
-| `tap "<id>" dragenter OFFER…`, `tap "<id>" drop OFFER… [refused]` | Holds an offer over the node, or drops it there. An offer is `text "<text>"`, `url "<url>"`, `file "<path>"` or `item "<type>" "<data>"`. | `tap "inbox" drop file "note.txt" text "Soup"` |
-| `tap "<id>" drag DX DY [OPTION]… [then DX DY [OPTION]…]…` | A drag of two to eight moves, or one with `mouse`, `into keyboard` or `during`. | `tap "card" drag 0 120 press 500 over 300 then 40 0 hold 100` |
-| `tap "<id>" drag to "<id>" [at X Y] [OPTION]…` | Drags to the middle of another node, or to a point from its top left. | `tap "card" drag to "bin" at 10 10 mouse` |
-| `type "<id>" key "<key>" down`, `type "<id>" key "<key>" up`, `type "<id>" key "<key>" for MS` | Sends one half of a key press or holds the key. | `type "game" key "ArrowLeft" for 200` |
-| `type "<id>" copy`, `type "<id>" cut` | Copies or cuts at the node. | `type "draft" copy` |
 | `clock MS` | Moves the clock to this reading. | `clock 5000` |
 | `clock held [RESOURCE]… [BOUND]` | Waits in real time for the replies to held requests, 20 s unless a bound in `s` or `ms` follows. | `clock held meals 5s` |
 | `authorize`, `authorize cancel` | Completes or cancels a sign-in that is waiting. | `authorize cancel` |
@@ -760,12 +780,6 @@ Each `tap` below except `drag`, `dragenter`, `drop` and `midi` can end with `exp
 | `expect mediasession FIELD == "<value>"`, `expect mediasession owner == none` | `owner`, `title`, `artist`, `album`, `artwork` or `playbackState`. | `expect mediasession title == "Soup song"` |
 | `expect mediasession has "<action>"`, `expect mediasession missing "<action>"` | Whether the app offers the action. | `expect mediasession has "nexttrack"` |
 | `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | A sound the app played. A clause is `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by` and `end`, `group`, `cut`, `stop`, `cancelled`, `edit` or `clock`. | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
-
-A drag's options are `mouse`, `from X Y`, `press MS` and `into keyboard`, once each in the
-first move, and `over MS`, `hold MS` and `during "<op>"…` once in each move. `during` comes
-last in its move. Before the pointer lifts, you can run `tree`, `layout`, `state`,
-`logs`, `screenshot`, `clock` and up to 32 assertions per move. Use `expect state`,
-`expect tree` or `expect text` for these assertions.
 
 `perf` counts the work of the steps indented under it. The `expect perf` lines after the
 block compare counts with `==` or `<=`. Follow `query` with a resource name. Follow `built`
