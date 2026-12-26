@@ -4660,6 +4660,7 @@ grow = [
   [3, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
   [50, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
   [64, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [64, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
 ]
 
 [[piece]]
@@ -6467,6 +6468,7 @@ grow = [
   [227, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
   [65, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
   [257, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
+  [1, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
 ]
 
 [[piece]]
