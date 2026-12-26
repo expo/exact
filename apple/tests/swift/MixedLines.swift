@@ -30,7 +30,7 @@ func mixedLineFaults() -> [String] {
     ("one size", [("H ", 8, 32), ("H\nH", 8, 32)], 0, 200, [[small], [small]]),
     ("an emoji alone in a line", [("H\n🧩\nH", 8, 32)], 0, 200, [[small], [small, face], [small]]),
     ("a wrapped larger word", [("H H H H ", 8, 32), ("H", 8, 64)], 2, 80, [[small], [small]]),
-    ("no text", [("", 8, 32)], 0, 200, [[small]]),
+    ("runs without text", [("", 8, 32), ("", 8, 32)], 0, 200, [[small]]),
   ]
   var faults: [String] = []
   for (name, runs, clamp, width, fonts) in cases {

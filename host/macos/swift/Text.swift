@@ -872,7 +872,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     let line = CTLineCreateWithAttributedString(
       strutted(
         CFAttributedStringCreate(nil, label.text as CFString, attrs)! as NSAttributedString,
-        label.font as CTFont))
+        label.font as CTFont) as CFAttributedString)
     let (width, height, ascent) = macLineMetrics(line, nil)
     let rect = label.contentRect(bounds)
     let offer = max(1, rect.width)
