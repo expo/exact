@@ -1473,6 +1473,8 @@ component App:
       text(formatTime(at, offset, "short"))
 ```
 
+An app without [strings tables](#translated-text) writes dates, times and numbers as in American English on every device, such as `Sep 26, 2026` and `1:02 PM`. To follow the person’s language and region, add a table for each one that you support, even if no text uses `t`. With `{}` in both `strings/en.json` and `strings/en-GB.json`, a device set to British English shows `26 Sep 2026` and `13:02`.
+
 | Function | Result |
 | --- | --- |
 | `calendarAdd(day, n, unit)` | Shift a `YYYY-MM-DD` key by a signed whole number of `"days"`, `"months"` or `"years"` without a time zone. A missing day becomes the target month's last day. An invalid key, a fractional or non-finite count, or a result outside years 0000–9999 gives `none`. |

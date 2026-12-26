@@ -548,6 +548,8 @@ component App
   follows daylight saving and zone changes.
 - In tests, pin `epoch "2026-03-15T06:30:00Z"` and `time-zone "America/Los_Angeles"`.
   Advance an hour with `clock +3600000`.
+- Without a `strings/<locale>.json` table, dates, times and numbers are as in American English
+  on every device. `{}` in `strings/en.json` and `strings/en-GB.json` gives British devices theirs.
 
 More: docs/recipes/dates-and-days.md, docs/recipes/timers.md
 
