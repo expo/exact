@@ -71,6 +71,40 @@ pub fn bundled_tab_icon(src: &str) -> bool {
         && !src.split('/').any(|part| matches!(part, "" | "." | ".."))
 }
 
+/// HTTPS tab icons must keep their spelling across Foundation URL conversion (LLP 1172.007 E7).
+pub fn remote_tab_icon(src: &str) -> bool {
+    let Some(rest) = src.strip_prefix("https://") else {
+        return false;
+    };
+    let (authority, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let host = match authority.split_once(':') {
+        Some((host, port)) if !port.starts_with('+') && port.parse::<u16>().is_ok() => host,
+        Some(_) => return false,
+        None => authority,
+    };
+    if !host.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }) {
+        return false;
+    }
+    let mut bytes = tail.bytes();
+    while let Some(b) = bytes.next() {
+        let kept = match b {
+            b'%' => (0..2).all(|_| bytes.next().is_some_and(|c| c.is_ascii_hexdigit())),
+            _ => b.is_ascii_alphanumeric() || b"/?-._~!$&'()*+,;=:@".contains(&b),
+        };
+        if !kept {
+            return false;
+        }
+    }
+    true
+}
+
 /// Native fields accept a password or a keyboard from the scene table.
 /// Live type changes use the field hint reader's fallback (LLP 1246.000).
 pub fn unsupported_field_type<'a>(p: &'a Plan, b: &BindingsRow) -> Option<&'a str> {
