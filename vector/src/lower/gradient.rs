@@ -50,7 +50,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
     /// Read a `linearGradient` or `radialGradient` and its stops.
     pub(super) fn gradient(&mut self, site: u32, ty: NodeType, inherited: &Inherited) {
         let (plan, tag) = (self.plan, ty.svg_tag().unwrap_or("gradient"));
-        self.refuse_regions(site);
+        self.refuse_regions(site, inside(site), false);
         let mut b = Bindings::default();
         b.fill(plan, site);
         let radial = ty == NodeType::SvgRadialGradient;
@@ -125,14 +125,15 @@ impl<'a, const META: bool> Lowering<'a, META> {
             let what = style.map_or_else(|| format!("style id {id}"), attribute_name);
             self.refuse_binding(site, BindingKind::Style, id, format!("{what} {v:?} on <{tag}>"), fix);
         }
-        for &(_, _, child) in slice_by_site(self.children, site, |&(p, _, _)| p) {
+        let tree = self.tree;
+        for child in tree.nodes(site) {
             self.stop(child, current, &mut b, &mut source.stops);
         }
         self.define(site, ty, name, Vec::new(), Some(source));
     }
 
     fn stop(&mut self, site: u32, inherited: Paint, b: &mut Bindings<'a>, stops: &mut Vec<Stop>) {
-        self.refuse_regions(site);
+        self.refuse_regions(site, inside(site), false);
         self.transitions(site, NodeType::SvgStop, true);
         b.fill(self.plan, site);
         let unit = |v| match coordinate(v)? {

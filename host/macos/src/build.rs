@@ -312,6 +312,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             "apple/vectors/swift/VectorRecord.swift",
         ),
         (s.vector_dashes, "apple/vectors/swift/VectorDashes.swift"),
+        (s.vector_loops, "apple/vectors/swift/VectorLoops.swift"),
         (s.transport, "apple/transport/Carrier.swift"),
         (
             !s.archive_plan.event_streams.is_empty(),
@@ -565,7 +566,10 @@ impl PresentedApp {
             selected.captured = None;
             selected.archive_plan.piece = if let Some(account) = &self.account {
                 // The account door owns the carrier and supplies exactTime.
-                selected.account = Some(account.clone());
+                let mut account = account.clone();
+                account.windows = selected.multi_window;
+                selected.archive_plan.account_windows = account.windows;
+                selected.account = Some(account);
                 selected.transport = false;
                 selected.archive_plan.wall_clock = false;
                 "account-origin".into()
@@ -1208,6 +1212,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "transport/Carrier.swift",
         "vectors/swift/VectorRecord.swift",
         "vectors/swift/VectorDashes.swift",
+        "vectors/swift/VectorLoops.swift",
         "image-pipeline/ExactAppFiles.swift",
         "native-views/AppWorker.swift",
         "native-views/HttpSender.swift",

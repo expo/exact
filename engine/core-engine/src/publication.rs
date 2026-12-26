@@ -644,14 +644,17 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         // An authored direction sets the inline start of text, progress and a button's caption, and
-        // the side of a thumb or of a select's arrow.
+        // the side at which a slider, a switch and a select begin.
         let directed = matches!(
             kind,
-            Kind::Text | Kind::Field | Kind::Progress | Kind::Button
-        ) || cfg!(exact_android_toggles) && kind == Kind::Switch
-            || cfg!(exact_android_slider) && kind == Kind::Range
-            || cfg!(all(feature = "form-controls", not(exact_native)))
-                && matches!(kind, Kind::Range | Kind::Switch | Kind::Select);
+            Kind::Text
+                | Kind::Field
+                | Kind::Progress
+                | Kind::Button
+                | Kind::Switch
+                | Kind::Range
+                | Kind::Select
+        );
         // A symbol such as a chevron points along the line.
         #[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
         let directed = directed || site.node_type == NodeType::Image as u8;
