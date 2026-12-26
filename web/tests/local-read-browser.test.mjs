@@ -856,3 +856,110 @@ export const roster = {"viewer-view": {view: class {
     rmSync(root, {recursive: true, force: true});
   }
 }, 60000);
+
+// `hold` leaves the next command waiting, so the test can answer it after another turn.
+const ink = {
+  'app.json': '{"app":{"id":"test.ink","name":"Ink"},"packages":["local/ink"]}',
+  'app.contract': `use UndoResult, ink-canvas from "local/ink"
+component App:
+  state shown = true
+  mutation undone as shape UndoResult
+  action undo:
+    send undone = ink-canvas.undo(target="a")
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      if shown:
+        ink-canvas id="a" strokes=2 height=60
+      ink-canvas id="b" strokes=5 height=60
+      button "Undo" press=undo
+      button "Toggle" press=toggle
+      match failure(undone):
+        some(lost):
+          text lost.code testId="failure"
+        none:
+          text "Sent"
+      match undone:
+        some(done):
+          text \`\${done.changed} \${done.remaining}\` testId="answer"
+        none:
+          text "No answer" testId="answer"
+`,
+  'modules/ink/module.contract': `type UndoResult = {
+  changed: boolean,
+  remaining: number,
+}
+module:
+  view ink-canvas:
+    prop strokes: number
+    command undo() -> UndoResult once
+`,
+  'modules/ink/web/index.mjs': `export const roster = {"ink-canvas": {view: class {
+  constructor({props}) { this.strokes = props.strokes; }
+  command(name) {
+    (window.undos ??= []).push(this.strokes);
+    const changed = this.strokes > 0;
+    if (changed) this.strokes--;
+    const answer = {changed, remaining: this.strokes};
+    if (window.wrong) return {changed};
+    return window.hold ? new Promise(done => { window.finish = () => done(answer); }) : answer;
+  }
+}}};
+`,
+};
+
+for (const dev of [false, true]) test('a view command answers the mutation that sent it, dev=' + dev, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'exact-command-answer-'));
+  const app = writeApp(root, ink), out = join(root, 'site');
+  let browser, server;
+  try {
+    const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
+      ...dev ? ['--dev'] : [], '--out', out, '--json']);
+    expect(built.exitCode, built.stdout.toString().slice(0, 1300)).toBe(0);
+    writeFileSync(out + '.json', built.stdout);
+    server = serveSite(out);
+    browser = await suiteBrowser();
+    const page = await browser.newPage(), errors = [];
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', error => errors.push(error.message));
+    const shows = (id, text) => page.getByTestId(id).and(page.getByText(text, {exact: true})).waitFor();
+    const press = name => page.getByRole('button', {name, exact: true}).click();
+
+    await page.goto(server.url.href);
+    await press('Undo');
+    await shows('answer', 'true 1');
+    await press('Undo');
+    await shows('answer', 'true 0');
+    // An empty canvas answers. It does not fail.
+    await press('Undo');
+    await shows('answer', 'false 0');
+    expect(await page.getByTestId('failure').count()).toBe(0);
+    expect(await page.evaluate(() => window.undos)).toEqual([2, 1, 0]);
+
+    await page.evaluate(() => { window.wrong = true; });
+    await press('Undo');
+    await shows('failure', 'refused');
+    await page.evaluate(() => { window.wrong = false; window.hold = true; });
+
+    // The view that answers was replaced by another one with the same id.
+    await press('Undo');
+    await page.waitForFunction(() => window.finish);
+    await press('Toggle');
+    await press('Toggle');
+    await page.evaluate(() => window.finish());
+    await shows('failure', 'targetGone');
+    await shows('answer', 'false 0');
+
+    await press('Toggle');
+    await page.evaluate(() => { window.hold = false; window.undos = []; });
+    await press('Undo');
+    await shows('failure', 'targetGone');
+    expect(await page.evaluate(() => window.undos)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root, {recursive: true, force: true});
+  }
+}, 30000);

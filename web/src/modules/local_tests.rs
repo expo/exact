@@ -365,6 +365,7 @@ module:
     prop card: {ty}
     event picked(key: {ty})
     command select(key: {ty}) once
+    command current() -> option<{ty}> once
 "
         );
         fs::write(dir.join("module.contract"), source).unwrap();

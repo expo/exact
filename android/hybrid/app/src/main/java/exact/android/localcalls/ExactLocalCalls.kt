@@ -67,7 +67,7 @@ internal class LocalCalls(context: Activity) {
     private val deferred = ArrayList<(CommandTargets?) -> Unit>()
 
     private external fun take(handle: Long): ByteArray?
-    private external fun complete(handle: Long, id: Long, reply: ByteArray?, now: Long): Boolean
+    private external fun complete(handle: Long, id: Long, reply: ByteArray?, targetGone: Boolean, now: Long): Boolean
 
     private external fun sample(handle: Long, id: Long, sequence: Long, bytes: ByteArray, now: Long): Int
 
@@ -224,8 +224,8 @@ internal class LocalCalls(context: Activity) {
         after: CommandTargets?,
     ): ExactCommand = { tag, id, op, args ->
         val key = tag to id
-        val (token, command) = checkNotNull(after?.get(key))
-        before[key]?.let { check(it.first === token) }
+        val (token, command) = after?.get(key) ?: throw ExactTargetGone()
+        before[key]?.let { if (it.first !== token) throw ExactTargetGone() }
         suspendCoroutine { continuation ->
             moduleContext.postMain {
                 continuation.resumeWith(runCatching {
@@ -300,7 +300,10 @@ internal class LocalCalls(context: Activity) {
                         if (retire(id, lease) && !worker.isShutdown && handle() == h) {
                             // An answer can already wait here when its screen goes.
                             val gone = lease.orphaned && lease.orphan != null
-                            complete(h, id, if (gone) ByteArray(0) else result.getOrNull(), now())
+                            complete(
+                                h, id, if (gone) ByteArray(0) else result.getOrNull(),
+                                result.exceptionOrNull() is ExactTargetGone, now(),
+                            )
                             drain()
                         }
                     }
