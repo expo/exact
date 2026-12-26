@@ -85,7 +85,7 @@ gtk4 = { version = "0.10", optional = true }
 memmap2 = { version = "0.9", optional = true }
 pangocairo = { version = "0.21", optional = true }
 futures-channel = { version = "0.3", optional = true }
-futures-util = { version = "0.3", default-features = false, optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"], optional = true }
 rustix = { version = "1.1", features = ["event", "fs", "time"] }
 wayland-client = "0.31"
 xcursor = "0.3.12"
@@ -99,6 +99,7 @@ exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
 [dev-dependencies]
 exact-js-value = { path = "../../js/value" }
+exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap"] }
 exact-trust = { path = "../../trust" }

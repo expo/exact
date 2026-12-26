@@ -268,21 +268,25 @@ component Notes:
     .unwrap();
     let (app, plan, _) = super::compile(root, false, None).unwrap();
     let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+    let source = "src/providers/notifications.rs";
+    binds_installed_source(&mut sources, root, local::NOTIFICATIONS, source);
+}
+
+/// The release holds the digest of the source that the app links, so another SDK changes it.
+#[cfg(test)]
+fn binds_installed_source(sources: &mut Sources, root: &Path, id: &str, source: &str) {
     let host = root.join("linux-sdk/host/linux");
-    assert!(sources
-        .bind_standard(&host)
-        .unwrap_err()
-        .contains("notifications.rs"));
-    fs::create_dir_all(host.join("src/providers")).unwrap();
+    let source = host.join(source);
+    let missing = sources.bind_standard(&host).unwrap_err();
+    assert!(missing.contains(source.to_str().unwrap()), "{missing}");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
     for body in ["original", "replacement"] {
-        fs::write(host.join("src/providers/notifications.rs"), body).unwrap();
+        fs::write(&source, body).unwrap();
         sources.bind_standard(&host).unwrap();
         let release: local::Release =
             serde_json::from_slice(&sources.stage.files["src/release.json"]).unwrap();
-        assert_eq!(
-            release.implementations[local::NOTIFICATIONS],
-            exact_module_schema::digest::sha256_hex(body.as_bytes())
-        );
+        let digest = exact_module_schema::digest::sha256_hex(body.as_bytes());
+        assert_eq!(release.implementations[id], digest);
     }
 }
 
@@ -310,6 +314,14 @@ component App:
         sources.main(b"");
         let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
         assert_eq!(main.contains("Package::clipboard_reader"), reads, "{main}");
+        if reads {
+            let source = "src/desktop/clipboard_read.rs";
+            assert!(Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../host/linux")
+                .join(source)
+                .exists());
+            binds_installed_source(&mut sources, root, local::clipboard::PACKAGE_ID, source);
+        }
     }
 }
 

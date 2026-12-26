@@ -1038,6 +1038,8 @@ pub fn clipboard_provider(
         include_bytes!("../../registry/declarations/clipboard.json"),
     )?;
     schema.slices[0].grants = schema.operations[0].grants.clone();
+    // A read changes nothing that another read must wait for.
+    schema.operations[0].resources.clear();
     Ok(schema)
 }
 

@@ -247,15 +247,147 @@ fn a_clipboard_read_needs_a_grant_and_a_foreground_press() {
         (serde_json::json!({ "text": null }), "No text"),
     ] {
         host.press(host.find("paste").unwrap()).unwrap();
-        let Notice::Open(request) = rx.recv_timeout(LIMIT).unwrap() else {
+        let Notice::Read(request) = rx.recv_timeout(LIMIT).unwrap() else {
             panic!()
         };
-        assert_eq!(request.package, exact_pkg_clipboard::PACKAGE_ID);
         request.finish(Ok(answer));
         host.settle().unwrap();
         host.frame().unwrap();
         assert_eq!(host.text("status").as_deref(), Some(shown));
     }
+}
+
+/// An app that reads the clipboard beside a package that presents an editor.
+#[cfg(feature = "clipboard-read")]
+pub(crate) struct Pasting {
+    pub plan: Plan,
+    schemas: [ModuleSchema; 2],
+    capabilities: std::collections::BTreeSet<String>,
+}
+
+#[cfg(feature = "clipboard-read")]
+impl Pasting {
+    pub fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
+        for (file, text) in [
+            ("modules/meter/linux/lib.rs", "// boundary double"),
+            (
+                "modules/meter/module.contract",
+                "module:\n  async read(value: string, count: number) -> string\n",
+            ),
+            (
+                "app.json",
+                r#"{"app":{"id":"test.paste","name":"Paste"},"packages":["@exact/clipboard","local/meter"],"grants":["clipboard.read"]}"#,
+            ),
+            (
+                "app.contract",
+                r#"use readText, ClipboardText from "@exact/clipboard"
+use read from "local/meter"
+component App:
+  mutation pasted as shape ClipboardText
+  mutation edited as shape string
+  action paste:
+    send pasted = readText()
+  action edit:
+    send edited = read(value="sample", count=2)
+  view:
+    column:
+      button "Paste" press=paste
+      button "Edit" press=edit
+"#,
+            ),
+        ] {
+            fs::write(root.join(file), text).unwrap();
+        }
+        let entry = root.join("app.contract");
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, "linux").unwrap()
+        else {
+            panic!()
+        };
+        let (release, reader) = local::linux_providers(root, &plan, b"reader", |id| {
+            (id == exact_pkg_clipboard::PACKAGE_ID).then(exact_pkg_clipboard::schema)
+        })
+        .unwrap();
+        let [reader] = <[_; 1]>::try_from(reader).unwrap();
+        let meter = local::load(root, "local/meter", Target::Linux).unwrap();
+        let capabilities = release.linux_capabilities(&[&reader, &meter]).unwrap();
+        let (plan, meter) = presented((plan, meter));
+        Self {
+            plan,
+            schemas: [reader, meter],
+            capabilities,
+        }
+    }
+
+    pub fn services(&self) -> Services {
+        let packages = self.schemas.iter().map(|schema| {
+            let bytes = serde_json::to_vec(schema).unwrap();
+            Package::linked(&bytes, || panic!("the window answers")).unwrap()
+        });
+        let grants = SessionGrants {
+            capabilities: self.capabilities.clone(),
+            ..Default::default()
+        };
+        Services::start(&self.plan, packages.collect(), grants, None, Target::Linux).unwrap()
+    }
+
+    pub fn press(&self, calls: &mut Services, key: u64, operation: &str, mail: &Arc<Mailbox>) {
+        let mut exports = calls.exports.iter();
+        let (source, _) = exports.find(|(_, e)| e.operation == operation).unwrap();
+        let args = Value::record(vec![Value::Number(2.), Value::str("sample")]);
+        let args = if operation == "read" {
+            vec![args]
+        } else {
+            vec![]
+        };
+        let mut answer = Answer::to(key, mail.clone());
+        answer.activated = true;
+        calls.call(&source.clone(), &args, answer);
+    }
+}
+
+#[cfg(feature = "clipboard-read")]
+#[test]
+fn a_waiting_clipboard_read_refuses_neither_an_editor_nor_another_read() {
+    let app = Pasting::new();
+    let mut calls = app.services();
+    let (tx, rx) = mpsc::channel();
+    calls.connect(Box::new(move |notice| tx.send(notice).is_ok()));
+    calls.foreground.set(true);
+    let mail = Arc::new(Mailbox::default());
+    let reply = || {
+        let [Mail::Called(key, reply)]: [Mail; 1] =
+            mail.take(true).try_into().ok().expect("one reply")
+        else {
+            panic!()
+        };
+        (key, reply.map_err(|e| e.message))
+    };
+    let mut read = |key| {
+        app.press(&mut calls, key, "readText", &mail);
+        match rx.try_recv() {
+            Ok(Notice::Read(request)) => request,
+            _ => panic!("read {key} was refused: {:?}", reply()),
+        }
+    };
+    let (first, second) = (read(1), read(2));
+    app.press(&mut calls, 3, "read", &mail);
+    let Ok(Notice::Open(editor)) = rx.try_recv() else {
+        panic!("the editor was refused: {:?}", reply())
+    };
+    second.finish(Ok(serde_json::json!({"text": "second"})));
+    assert!(matches!(reply(), (2, Ok(_))));
+    // A read that ends does not take the editor with it.
+    calls.cancel(1);
+    assert!(!first.live() && editor.live());
+    assert!(rx.try_recv().is_err());
+    app.press(&mut calls, 4, "read", &mail);
+    assert!(reply().1.unwrap_err().contains("editor busy"));
+    editor.finish(Ok("edited".into()));
+    assert!(matches!(reply(), (3, Ok(_))));
 }
 
 #[test]

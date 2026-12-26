@@ -410,10 +410,12 @@ A timer or a task at launch cannot read the clipboard: the call fails, and
 the system shows the person nothing. On Android and Linux the call also
 fails for more than 1 MiB of text. From Android 12, the system can tell
 the person that the app pasted from the clipboard. On Linux, a read fails
-after five seconds when the app that copied the text does not answer.
+after five seconds when the app that copied the text does not answer, and
+the app can open a dialog, copy or read again meanwhile.
 
 In [`exact test`](../docs/site/pages/testing.md), `readText` returns what the
 app copied with `writeText` or `copyText`, and never the computer's clipboard.
+A test does not check for a press, so a timer's call succeeds there too.
 To stand for text from another app, use
 `answer call "readText" with {"text":"https://example.org"}`.
 
@@ -1036,7 +1038,8 @@ collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.packag
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
 calls such as `startActivity`. Linux reminder windows also exclude command
 controls such as checkboxes and shortcuts, clipboard writes, `exactPage`,
-network requests, remote images and other native modules or views.
+network requests, remote images and other native modules or views. Without
+collections or `app.ts`, they can use [`readText`](#exactclipboard).
 Standalone iOS apps without
 collections, Canvas drawers or `worlds` support both `scheduleLocal` and
 registration with Apple Push Notification service (APNs).

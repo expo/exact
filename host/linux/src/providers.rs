@@ -89,7 +89,7 @@ pub(crate) mod notifications;
 pub(crate) mod portal_tests;
 mod stream;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub(crate) use stream::Line;
 use stream::Output;
 pub use stream::Sender;
@@ -101,6 +101,8 @@ struct Export {
     access: LinuxAccess,
     fields: Vec<String>,
     present: bool,
+    /// The window reads the clipboard. Nothing shows, so it holds no presentation's place.
+    reads_clipboard: bool,
     result: Shape,
     stream: Option<StreamContract>,
 }
@@ -343,7 +345,7 @@ impl Foreground {
         self.0.lock().unwrap().as_ref().map(Arc::downgrade)
     }
 
-    fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         self.0.lock().unwrap().is_some()
     }
 }
@@ -352,11 +354,12 @@ impl Foreground {
 pub enum Notice {
     #[cfg(feature = "clipboard")]
     Write(std::sync::Weak<()>, String),
+    Read(Presentation),
     Open(Presentation),
     Cancel(u64),
 }
 
-/// An operation that a person's press opened in the window.
+/// An operation that a person's press started in the window.
 pub struct Presentation {
     shared: Arc<Mutex<Session>>,
     pub package: String,
@@ -482,8 +485,8 @@ impl Services {
                         operation: op.name.clone(),
                         access,
                         fields,
-                        present: op.affinity == ExecutionAffinity::Main
-                            || *package == clipboard::PACKAGE_ID,
+                        present: op.affinity == ExecutionAffinity::Main,
+                        reads_clipboard: *package == clipboard::PACKAGE_ID,
                         result: Shape::from_plan(plan, result.ty)?,
                         stream: schema
                             .streams
@@ -653,7 +656,7 @@ impl Calls for Services {
                 line,
             },
         );
-        if export.present {
+        if export.present || export.reads_clipboard {
             let request = Presentation {
                 shared: self.shared.clone(),
                 package: export.package.clone(),
@@ -664,11 +667,12 @@ impl Calls for Services {
                 cancelled: job.context.cancelled,
                 retired: self.workers[&export.package].retired.clone(),
             };
-            if !self
-                .present
-                .as_ref()
-                .is_some_and(|send| send(Notice::Open(request)))
-            {
+            let notice = if export.reads_clipboard {
+                Notice::Read(request)
+            } else {
+                Notice::Open(request)
+            };
+            if !self.present.as_ref().is_some_and(|send| send(notice)) {
                 complete(&self.shared, key, Err("editor unavailable".into()));
             }
             return;

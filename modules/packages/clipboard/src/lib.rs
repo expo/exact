@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 mod identity;
-pub use identity::PACKAGE_ID;
+pub use identity::{CORE, MAX_READ_BYTES, PACKAGE_ID};
 use identity::{READ_TEXT, WRITE_TEXT};
 
 /// The reader that the Android host calls. `ExactClipboard.kt` is the session adapter.

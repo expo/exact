@@ -515,7 +515,7 @@ pub(crate) fn check_packages<'a>(
             {
                 let refused_everywhere = match metadata {
                     PackageRequirements::Module(module) => {
-                        module.operation_refused_on_all(&op.name, &targets)
+                        module.operation_refused_on_all(name, &op.name, &targets)
                     }
                     PackageRequirements::Interface(_) => false,
                 };
@@ -665,7 +665,7 @@ impl ModuleRequirements {
         )
     }
 
-    fn operation_refused_on_all(&self, op_name: &str, targets: &[&str]) -> bool {
+    fn operation_refused_on_all(&self, package: &str, op_name: &str, targets: &[&str]) -> bool {
         if targets.is_empty() {
             return false;
         }
@@ -678,6 +678,7 @@ impl ModuleRequirements {
         targets.iter().all(|target| {
             self.target_refusals.contains_key(*target)
                 || slice.target_refusals.contains_key(*target)
+                || crate::module_targets::clipboard_read_refusal(package, op_name, target).is_some()
         })
     }
 
@@ -734,12 +735,12 @@ impl ModuleRequirements {
                 };
                 issues.named("contract-module-target-unsupported", pointer, name, remedy);
             }
-            let read = (name == local::clipboard::PACKAGE_ID)
-                .then(|| package.operations.get(local::clipboard::READ_TEXT))
-                .flatten();
-            if let Some((call, remedy)) =
-                read.zip(crate::module_targets::clipboard_read_refusal(target))
-            {
+            for (operation, call) in &package.operations {
+                let refusal =
+                    crate::module_targets::clipboard_read_refusal(name, operation, target);
+                let Some(remedy) = refusal else {
+                    continue;
+                };
                 issues.diagnostics.push(PreflightDiagnostic {
                     code: "contract-module-target-unsupported".into(),
                     file: issues.path.into(),
