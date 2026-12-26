@@ -42,6 +42,7 @@ mod rows;
 mod screens;
 mod scroll_bound;
 mod shared_then;
+mod signed_out_answer;
 mod sounds;
 mod stale_answer;
 mod states;
@@ -223,6 +224,7 @@ pub(crate) fn with_text_styles(
     // @ref LLP 1240.002 D4 — gating a `keep` resource on `!pending(r)` / `r is Ok` hides commit 0.
     launch::keep_gated_by_pending(root, &mut out);
     stale_answer::check(checked, &mut out);
+    signed_out_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
     unheard_failure::check(checked, &mut out);
     byte_bound::check(checked, &mut out);

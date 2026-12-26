@@ -514,14 +514,13 @@ used	stdlib.join	52
 used	stdlib.length	351
 used	stdlib.max	172
 used	stdlib.min	66
-used	stdlib.open	6
+used	stdlib.open	7
 used	stdlib.parseNumber	43
 used	stdlib.performanceNow	3
 used	stdlib.push	94
 used	stdlib.range	30
 used	stdlib.replace	8
 used	stdlib.replaceAll	2
-used	stdlib.reset	1
 used	stdlib.round	362
 used	stdlib.searchParam	5
 used	stdlib.select	18

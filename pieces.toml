@@ -3710,6 +3710,7 @@ grow = [
   [50, "Find text in a local document and keep its place on macOS."],
   [35, "Turn a pan off with a condition on the web."],
   [6, "Keep a pager on its page when its size changes, and flick on every host."],
+  [39, "after a `reset` the guards ask for their answers again, once no mutation runs, and keep the readings of the host"],
 ]
 
 [[piece]]
