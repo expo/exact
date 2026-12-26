@@ -412,9 +412,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut stacking_inputs = crate::stacking::Retained::new(&self.stacking_written);
         tables.sides.entries.clone_from(&entries.rows);
         #[cfg(exact_native)]
-        let mut navigation = self
-            .navigation
-            .then(|| crate::native::Navigation::new(&self.plan, self.drawn_bars, self.modal_back));
+        let mut navigation =
+            crate::native::with_bar::<SELECT, _>(self.navigation.then(|| {
+                crate::native::Navigation::new(&self.plan, self.drawn_bars, self.modal_back)
+            }));
         #[cfg(exact_native)]
         let mut dialogs = crate::native::Dialogs::default();
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
@@ -444,7 +445,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             let site_pair = self.site(core, host.row.id).ok_or("missing mounted site")?;
             #[cfg(exact_native)]
-            if let Some(tree) = &mut navigation {
+            if let Some(tree) = crate::native::with_bar::<SELECT, _>(navigation.as_mut()) {
                 tree.node(&host, site_pair, &self.plan)?;
             }
             #[cfg(exact_native)]

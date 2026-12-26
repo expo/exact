@@ -456,6 +456,8 @@ fn build_at(
         own.config.date_picker = hooks.date_picker.any();
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
+        own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
+        sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
@@ -581,8 +583,11 @@ fn build_at(
         sources.swift(separator_keys, "swift/Separator");
         let keys = hooks.field_keys || separator_keys;
         let media = hooks.video || own.config.playback.audio;
-        let input_controls =
-            hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
+        let input_controls = hooks.slider
+            || hooks.stepper
+            || hooks.switch_control
+            || hooks.file_picker
+            || hooks.date_picker.any();
         hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.press_detail = hooks.press_detail;
         let direct_input = hooks.press_detail
@@ -592,18 +597,17 @@ fn build_at(
             || hooks.context_events
             || hooks.refresh
             || own.config.list_selection;
-        let native_interactions = direct_input
-            || keys
-            || hooks.gesture_commits
-            || search
-            || own.config.composition
-            || hooks.paste;
-        captured_inputs::add_event_sources(
+        let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
-            native_interactions
+            direct_input
+                || keys
+                || hooks.gesture_commits
+                || search
+                || own.config.composition
+                || hooks.paste
                 || hooks.field_selection
                 || hooks.growing_textarea
                 || canvas_field_events
@@ -915,7 +919,7 @@ fn build_at(
             (false, None, false) => "exact_session_create".to_owned(),
         };
         let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
-        if let Some(prefix) = origin_prefix.filter(|_| native_interactions) {
+        if let Some(prefix) = origin_prefix.filter(|_| native_input) {
             origin::native_entries(prefix, &mut header, &mut registry);
         }
         if let Some(mut dialogs) = dialogs {

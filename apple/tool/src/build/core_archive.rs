@@ -142,6 +142,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.wall_clock, "exact_wall_clock"),
     ]));
     if product {
+        // An update can bring what the app does not have yet.
+        let fixed = !(plan.delivery_check || plan.development || plan.appkit_host);
         flags.extend(["--cfg", SELECTS]);
         flags.extend(cfgs([
             (plan.text_root, "exact_text_root"),
@@ -160,14 +162,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
                 "exact_later_rows",
             ),
             (plan.delivery_check, "exact_delivery_check"),
-            // An update can bring Markdown to an app that has none.
-            (
-                !(plan.markdown_runs
-                    || plan.delivery_check
-                    || plan.development
-                    || plan.appkit_host),
-                "exact_no_markdown",
-            ),
+            (fixed && !plan.markdown_runs, "exact_no_markdown"),
+            (fixed && !plan.section_rows, "exact_no_section_rows"),
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.button_metrics, "exact_button_metrics"),
             (plan.sheet_return, "exact_sheet_return"),
@@ -241,6 +237,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_header_default"),
         (true, "exact_arrangement"),
         (true, "exact_sizing_titles"),
+        (true, "exact_button_subtitles"),
         (true, "exact_date_input"),
         (true, "exact_field_length"),
         (true, "exact_popover_side"),
@@ -426,6 +423,7 @@ pub struct CoreArchivePlan {
     pub vector_clips: bool,
     pub vector_gradients: bool,
     pub sizing_titles: bool,
+    pub button_subtitles: bool,
     pub date_picker: bool,
     pub control_label: bool,
     pub select_control: bool,
@@ -435,6 +433,8 @@ pub struct CoreArchivePlan {
     pub system_spacing: bool,
     pub grouped_rows: bool,
     pub section_reorder: bool,
+    /// Whether a list windows the rows inside its sections.
+    pub section_rows: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,
@@ -613,6 +613,7 @@ fn host_cfgs(
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (plan.sizing_titles, "exact_sizing_titles"),
+        (plan.button_subtitles, "exact_button_subtitles"),
         (mac && plan.selection_events, "exact_mac_selection"),
         (mac && plan.mac_file_drops, "exact_mac_file_drops"),
         (plan.paste, "exact_paste"),
