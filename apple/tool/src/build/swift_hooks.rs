@@ -441,6 +441,7 @@ pub(super) struct SwiftHooks {
     pub alert_default: bool,
     pub captured_shown: bool,
     pub captured_clock: bool,
+    pub frame_timers: bool,
     pub canvas: bool,
     pub worlds: bool,
     pub world_selector: String,

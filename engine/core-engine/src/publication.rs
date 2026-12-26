@@ -107,6 +107,10 @@ pub(super) struct Sites<const SELECT: u32> {
     pointer: bool,
     /// The boxes with a corner that follows the box around, and the code for them.
     pub(super) concentric: core::cell::Cell<Option<Box<Concentric>>>,
+    /// The style whose changes alone publish only a transform: `translate`, where the plan
+    /// computes one. Snap points read the boxes that it moves.
+    #[cfg(exact_native)]
+    pub moves: Option<u16>,
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]

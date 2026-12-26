@@ -404,7 +404,7 @@ selection_flags! {
         vector_loops: true derived(base.vectors && exact_vector::has_loops(plan)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
-        frame_timers: true from plan.timers.iter().any(|t| t.frame),
+        frame_timers: true from selection::frame_timers(plan),
         heading: true => "macosHasHeading" from plan.bindings.iter().any(|b| {
             b.is_prop(PropId::AccessibilityRole)
                 && b.direct_text(plan).is_none_or(|r| r == exact_scene::Role::Heading.name())

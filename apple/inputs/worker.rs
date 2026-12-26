@@ -150,6 +150,7 @@ enum WorkerSignal {
     #[cfg(exact_delivery_check)]
     Delivery(u8, u64, bool),
     Deadline(ArmedDeadline, f64),
+    Frames(f64),
     #[cfg(exact_wall_clock)]
     WallClock,
     #[cfg(any(exact_page, test))]
@@ -370,6 +371,9 @@ impl WorkerCore {
                 }
                 Some(WorkerSignal::Deadline(arm, now_ms)) => {
                     self.loaded.engine.post_deadline(arm, now_ms)
+                }
+                Some(WorkerSignal::Frames(interval_ms)) => {
+                    self.loaded.engine.present_frames(interval_ms)
                 }
                 #[cfg(exact_canvas_images)]
                 Some(WorkerSignal::ImageSizes(sizes)) => self.loaded.engine.image_sizes(&sizes),

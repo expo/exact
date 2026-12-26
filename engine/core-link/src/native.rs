@@ -406,6 +406,8 @@ fn static_bodies(
 ) -> Result<(), String> {
     // Thousands of overlapping patterns exhaust rustc's pattern checker.
     let indexed = bodies.len() > 256;
+    let mut natives = exact_core_eval::native::link::Functions::default();
+    let start = out.len();
     out.push_str("    fn linked(wire: &[u8]) -> Option<&'static [exact_core_eval::Step]> {\n");
     out.push_str(if indexed {
         "        static BODIES: &[(&[u8], &[exact_core_eval::Step])] = &[\n"
@@ -426,7 +428,7 @@ fn static_bodies(
         } else {
             write!(out, "        {bytes:?} => Some(").unwrap();
         }
-        exact_core_eval::write_linked_body(&bytes, Some(plan), shares, out)?;
+        exact_core_eval::write_linked_body(&bytes, Some(plan), shares, &mut natives, out)?;
         out.push_str("),\n");
     }
     out.push_str(if indexed {
@@ -437,6 +439,9 @@ fn static_bodies(
     } else {
         "        _ => None,\n        }\n    }\n"
     });
+    let bodies = out.split_off(start);
+    natives.write(out);
+    out.push_str(&bodies);
     Ok(())
 }
 

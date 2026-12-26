@@ -333,6 +333,7 @@ impl Host {
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
+        hooks.frame_timers = selection::frame_timers(plan);
         let mut bindings = Bindings {
             header: String::new(),
             swift: String::from("import UIKit\n"),

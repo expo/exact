@@ -2,6 +2,12 @@
 use super::*;
 
 impl<const SELECT: u32> Sites<SELECT> {
+    /// Whether the product can compute a style that a transform publishes.
+    #[cfg(exact_native)]
+    pub(crate) const MOVES: bool = exact_core::scene_delta::MOVES
+        && SELECT & exact_core_plan::MOUNTED_STYLE != 0
+        && SELECT & exact_core_plan::BOUND_STYLE != 0;
+
     pub fn new(
         shared: exact_core_plan::PlanRef,
         _uses: &exact_core_plan::Counts,
@@ -57,7 +63,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
             repeated: Default::default(),
             #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
-            repeated: (snap || reorder).then(Box::default),
+            repeated: (!plan.regions.is_empty()).then(Box::default),
             columns: links.columns,
             #[cfg(exact_inline_atoms)]
             atoms: crate::carried::atoms::Reader::new(links.columns),
@@ -126,6 +132,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(all(exact_native, exact_host_appkit))]
             pointer: crate::carried::uses_pointer(_uses),
             concentric: Default::default(),
+            #[cfg(exact_native)]
+            moves: (Self::MOVES && !snap && exact_core_plan::computes_translate(plan))
+                .then_some(exact_schema::StyleId::Translate as u16),
             #[cfg(exact_native)]
             snap,
             #[cfg(exact_native)]

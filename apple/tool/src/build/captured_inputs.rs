@@ -183,6 +183,7 @@ impl CapturedInputs {
             (direct, session, "viewport_cover", "bool", "void *"),
             (direct, session, "viewport_layout_pass", "uint64_t", "void *"),
             (self.clock, session, "live_clock", "bool", "void *, ExactNow"),
+            (self.clock, session, "present_frames", "bool", "void *, double"),
             (self.clock, session, "deadline", "bool", "void *, double, double *, double *, ExactArmedDeadline **"),
             (self.clock, publisher, "wake", "bool", "void *, const ExactArmedDeadline *, double, bool *"),
             (direct && self.shown, session, "alert_target", "bool", "void *, const ExactSceneTarget *"),

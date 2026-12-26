@@ -166,7 +166,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let cache = {
             let enabled = SELECT & exact_core_plan::WINDOWS != 0;
             #[cfg(exact_native)]
-            let enabled = enabled || self.scene_wide();
+            let enabled = enabled || !self.plan.regions.is_empty();
             enabled.then_some(&self.repeated)
         };
         #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
@@ -379,7 +379,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         Some(changed)
     }
 
-    /// Keep ranks when updated inputs agree, no edited parent held a stacking
+    /// Once the updated inputs agree, keep ranks when no edited parent held a stacking
     /// descendant and all new inputs are neutral. Retain new dynamic inputs.
     pub(crate) fn structure_keeps_stacking(
         &self,
@@ -391,7 +391,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         if !(const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking) {
             return Some(Vec::new());
         }
-        self.check_stacking_updates(core, None, last, &change.updated)?;
         // A positioned descendant can isolate a later sibling of its wrapper.
         // Each such source has a paint row even if its wrapper has none. The old
         // subtree includes any removed or moved child. New children are checked below.
