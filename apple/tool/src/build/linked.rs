@@ -225,6 +225,7 @@ fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
     inputs.insert("what the app uses".into(), digest(&features));
     app_files(app_dir, &mut inputs)?;
     named_files(app_dir, &manifest.json, &mut inputs)?;
+    widget_plans(app_dir, manifest, &mut inputs)?;
     inputs.extend(tools(&[app_dir.canonicalize()?], sdk_name)?);
     Ok(inputs)
 }
@@ -317,6 +318,14 @@ fn app_files(app: &Path, inputs: &mut Digests) -> Result<()> {
             }
     };
     tree(app, Path::new(""), &read, inputs)
+}
+
+/// The plan of each declared widget. The link step puts it into the extension.
+fn widget_plans(app: &Path, manifest: &contract::Manifest, inputs: &mut Digests) -> Result<()> {
+    for (kind, entry) in widgets::declared::entries(app, manifest)? {
+        inputs.insert(format!("the widget {kind}"), digest(&entry.plan.encode()));
+    }
+    Ok(())
 }
 
 /// The files that `app.json` names, such as an icon. One can be in a folder that `app_files` skips.
