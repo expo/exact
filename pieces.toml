@@ -3448,6 +3448,7 @@ grow = [
   [4, "Give the row geometry of a list its own file. `engine/core-plan/src/lists.rs` held 1,410 of the 1,500 lines that a file may have."],
   [2, "Name a file by its place in the app behind a symbolic link. A step of `exact test` that names a style names its file from the app's folder, as in `app.contract:9`."],
   [111, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
+  [5, "The Mac shows the root tabs of an app in the sidebar of its window, with keyboard and accessibility selection."],
 ]
 
 [[piece]]
@@ -6074,6 +6075,7 @@ grow = [
   [55, "An app sends requests from app.ts on Linux and Windows: host/linux holds the sender and the worker that can end a request, host/linux/api chooses the Linux program for an app that sends and checks its module, host/windows/app connects both to the window, and cli adds the certificates that such a Linux package needs."],
   [112, "Decoding a JPEG in strips at the size of its box, so a 48 megapixel phone photo opens within the memory limit on Windows and Linux; asked for in an issue."],
   [1, "Apply maxlength in the fields of the Linux desktop and the terminal. `exact check linux` refused `maxlength`, and a terminal app ignored it, so an app had to check the length of a field itself on both."],
+  [3, "Linux admits a tab placement that can only ask for a sidebar or for nothing, and draws the row."],
 ]
 
 [[piece]]
@@ -6664,6 +6666,7 @@ grow = [
   [6, "A Mac app hears the playback events and the failures of its videos, linked only when it handles one."],
   [19, "A smooth reveal follows its row to where the row stands, so the engine keeps the row mounted and each Apple host moves the offset, or the end of its animation, with the rows it measures on the way."],
   [1, "A tab with a picture from the web, such as a person's avatar, shows it in the native iOS tab bar."],
+  [284, "The Mac shows the root tabs of an app in the sidebar of its window, with keyboard and accessibility selection."],
 ]
 
 [[piece]]
