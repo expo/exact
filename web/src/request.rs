@@ -512,7 +512,7 @@ fn settle<R: Read>(
             }
             // The page shows the value that the browser starts with. A guard cannot wait for it.
             if let Some(answers) = answers.as_mut().filter(|_| !held) {
-                if answers.leaves_out(request, &reply) {
+                if answers.leaves_out(engine, request, &reply) {
                     continue;
                 }
             }

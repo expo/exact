@@ -28,6 +28,17 @@ pub(super) struct Shell {
     pub parts: [String; 4],
     classes: Vec<crate::css_sheet::Class>,
     pattern: bool,
+    guarded: bool,
+}
+
+/// Hides a guarded page at any address but the one that the server decided for, until the browser
+/// has asked the guard, as `GUARDED_HEAD` does for the published page.
+fn hides_elsewhere(url: &str) -> String {
+    let (_, hide) = crate::routes::requests::GUARDED_HEAD.split_at("<script>".len());
+    let at = projection::escape(url);
+    format!(
+        r#"<script data-exact-at="{at}">if(location.pathname+location.search!==document.currentScript.dataset.exactAt){hide}"#
+    )
 }
 
 impl Recipe {
@@ -103,6 +114,7 @@ impl Shell {
         if !recipe.reads {
             return Err(whole());
         }
+        let guarded = html.contains(crate::routes::requests::GUARDED_HEAD);
         let html = html.replacen(crate::routes::requests::GUARDED_HEAD, "", 1);
         let (before, rest) = html.split_once("<title>").ok_or_else(whole)?;
         let (title, rest) = rest.split_once("</title>").ok_or_else(whole)?;
@@ -117,6 +129,7 @@ impl Shell {
             classes: census.css_sheet.classes_in(head),
             pattern: shared.shells.contains(file)
                 || !plan.query_params.is_empty() && !url.contains('?'),
+            guarded,
         };
         let view = plan.boot(url).map_err(|d| d.message)?;
         let page = recipe.page(&view, shared.routes, &shell)?;
@@ -149,11 +162,13 @@ impl Shell {
             .page(settled, documents, self)
             .map_err(Answer::refused)?;
         let [title, metadata, markup, scripts] = &self.parts;
-        let html: [&str; 8] = [
+        let hides = self.guarded.then(|| hides_elsewhere(url));
+        let html: [&str; 9] = [
             title,
             &recipe.title(&page),
             metadata,
             &crate::head::tags(&page.head),
+            hides.as_deref().unwrap_or_default(),
             markup,
             &page.html,
             &answers.script(&recipe.digest, url),
@@ -197,9 +212,16 @@ impl Answers {
         }
     }
 
-    /// Whether a reply is too long to send twice. The browser asks for it.
-    pub(super) fn leaves_out(&mut self, request: &Request, reply: &Reply) -> bool {
-        let long = matches!(reply, Reply::Response { body, .. } if body.len() > ANSWER_BYTES);
+    /// Whether an answer is too long to send twice. The browser asks for it. The document holds no
+    /// body of a failure, so one of any length stays.
+    pub(super) fn leaves_out(
+        &mut self,
+        engine: &mut CoreEngine,
+        request: &Request,
+        reply: &Reply,
+    ) -> bool {
+        let long = matches!(reply, Reply::Response { status: 200..=299, body, .. }
+            if body.len() > ANSWER_BYTES && engine.reads_body(&request.capability, body));
         if long {
             self.left_out.insert(request.target.clone());
         }
