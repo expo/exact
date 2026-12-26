@@ -8,6 +8,8 @@ use exact_engine_api::*;
 use exact_plan::Plan;
 use exact_scene::Snapshot;
 
+#[path = "support/android_cases.rs"]
+mod android_cases;
 #[path = "support/borders.rs"]
 mod borders;
 #[path = "support/indexed.rs"]
@@ -1117,6 +1119,28 @@ fn delivered_tab_descriptions_keep_their_indent() {
 mod outline;
 #[path = "support/visibility.rs"]
 mod visibility;
+
+/// The links that a build generates admit the app that they were generated for.
+#[test]
+fn an_android_product_admits_a_property_that_only_android_reads() {
+    for (name, plan) in android_cases::products() {
+        macro_rules! missing {
+            ($($case:literal),*) => {
+                match name {
+                    $($case => {
+                        const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/", $case, ".links.rs"));
+                        LINKS.admit_linked_on::<{ LINKS.data.is_some() }, { LINKS.selection() }>(
+                            exact_core_plan::AdmissionHost::AndroidCanvas, &plan, |_, _| {},
+                        ).unwrap().missing
+                    })*
+                    _ => panic!("no product for {name}"),
+                }
+            }
+        }
+        let missing = missing!("vertical", "vertical-branch");
+        assert!(missing.is_empty(), "{name}: {missing:?}");
+    }
+}
 
 #[test]
 fn each_selected_entry_agrees_and_its_absence_refuses_at_admission() {

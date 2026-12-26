@@ -13,6 +13,7 @@ pub use sources::keyed as keyed_source;
 pub use sources::list as list_source;
 pub use sources::parent as parent_source;
 pub use sources::repeated as repeated_source;
+pub use sources::root as root_source;
 pub use sources::scroll as scroll_source;
 pub use sources::signed_nan as signed_nan_source;
 

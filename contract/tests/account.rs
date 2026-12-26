@@ -1229,3 +1229,80 @@ fn provider_parameters_are_bound_once_without_overriding_pkce() {
         );
     }
 }
+
+/// `auth.kind: "password"` needs no browser settings and refuses each one by its name. Every
+/// target but Linux refuses the kind, unless the web signs in with its own cookie session.
+#[test]
+fn a_password_sign_in_is_admitted_on_linux_and_refused_by_name_elsewhere() {
+    use serde_json::json;
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+    manifest["auth"] =
+        serde_json::from_str(include_str!("fixtures/account/password-auth.json")).unwrap();
+    let app = App::new("password", SOURCE, Some(&manifest.to_string()));
+    let read = Manifest::read(&app.0).unwrap();
+    let auth = read.auth_on("linux").unwrap().unwrap();
+    assert!(auth.password && auth.scopes.is_empty());
+    assert_eq!(
+        (auth.callback, auth.authorization_endpoint),
+        Default::default()
+    );
+    assert_eq!(auth.secret, "auth.access_token");
+
+    let compiled = compile_path_collection_mapped(&app.source()).unwrap();
+    let plan = CollectionPlan::decode_with_account(
+        &compiled.envelope,
+        Admission::Open,
+        CollectionPlan::decode,
+    )
+    .unwrap();
+    let check = |target| {
+        contract::check_plan_target(plan.plan(), target, Some(&compiled.map), &app.source())
+    };
+    check("linux").unwrap();
+    for target in [
+        "ios", "macos", "android", "windows", "tvos", "watchos", "web",
+    ] {
+        let errors = check(target).unwrap_err();
+        assert_eq!(errors[0].id, "target-account-unsupported", "{target}");
+        for part in ["auth.kind `password`", &format!("`{target}`"), "Linux"] {
+            assert!(errors[0].message.contains(part), "{}", errors[0].message);
+        }
+        let native = read.auth_on(target);
+        assert_eq!(native.is_err(), target != "web", "{target}");
+    }
+
+    for (key, value) in [
+        ("callback", json!("com.exact.notebook:/oauth")),
+        (
+            "authorizationEndpoint",
+            json!("http://127.0.0.1:8787/oauth/authorize"),
+        ),
+        ("authorizationParameters", json!({"prompt": "login"})),
+        ("resource", json!("https://api.example/")),
+        ("userInfoEndpoint", json!("https://id.example/me")),
+        ("scopes", json!([])),
+        ("password", json!("secret")),
+        ("tokenEndpoint", json!("http://id.example/token")),
+    ] {
+        let mut json = manifest.clone();
+        json["auth"][key] = value;
+        let refused = Manifest {
+            json,
+            ..Default::default()
+        }
+        .auth()
+        .unwrap_err();
+        assert!(refused.contains(&format!("auth.{key}")), "{refused}");
+    }
+
+    let mut web = manifest.clone();
+    web["auth"]["web"] =
+        json!({"kind": "cookie-session", "session": "/s", "signIn": "/i", "signOut": "/o"});
+    assert_eq!(Manifest::web_account_refusal(&web), None);
+    App::new("password-web", SOURCE, Some(&web.to_string()));
+    assert!(contract::web_auth(&web).unwrap().is_some());
+    web["auth"]["web"] =
+        json!({"kind": "oauth2-pkce", "clientId": "web", "origin": "https://api.example"});
+    let refused = contract::web_auth(&web).unwrap_err();
+    assert!(refused.contains("cookie-session"), "{refused}");
+}

@@ -12,6 +12,10 @@ mod scroll_sources;
 #[path = "links/dashes.rs"]
 mod dashes;
 
+#[cfg(target_os = "macos")]
+#[path = "links/loops.rs"]
+mod loops;
+
 static NAVIGATION: LazyLock<exact_plan::Plan> = LazyLock::new(|| {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-navigation/app.contract");

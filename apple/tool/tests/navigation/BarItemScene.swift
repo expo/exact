@@ -44,6 +44,7 @@ struct ExactSceneEntry {
   var node: UInt32
   var outlet: UInt32
   var column: UInt32
+  var modal_group: UInt32 = 0
 }
 
 struct ExactSceneChrome {

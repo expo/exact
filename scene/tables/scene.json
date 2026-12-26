@@ -6640,6 +6640,10 @@
     [
       "scroll-drag-end",
       65
+    ],
+    [
+      "document-scroll",
+      66
     ]
   ],
   "geometry_events": [

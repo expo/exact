@@ -1121,6 +1121,40 @@ fn linux_locates_independent_refusals_beside_a_video() {
 }
 
 #[test]
+fn only_android_wraps_an_input() {
+    let app = br#"component App:
+  state address = ""
+  state applied = ""
+  action apply:
+    applied = address
+  view:
+    column:
+      input bind=address -exact-text-axis="vertical" field-sizing="content" width="100%" max-height="5rem" enterkeyhint="done" submit=apply aria-label="Address"
+      text applied
+"#;
+    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app),
+                ("app.json", include_bytes!("../../../apps/hello/app.json")),
+            ],
+        );
+        assert_eq!(
+            report.exit_code,
+            i32::from(host != "android"),
+            "{host} {report:?}"
+        );
+        let named = report.findings.iter().any(|d| {
+            let message = d.message.to_lowercase();
+            (message.contains("exact-text-axis") || message.contains("textaxis"))
+                && message.contains("overflow-wrap=\"break-word\"")
+        });
+        assert_eq!(named, host != "android", "{host} {report:?}");
+    }
+}
+
+#[test]
 fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
     let app = |container: &str| {
         format!(

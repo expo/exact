@@ -135,9 +135,9 @@ pub(super) fn collection(
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
-    let auth = contract::Manifest::read(root)?
-        .auth()?
-        .ok_or("A Linux account partition needs an oauth2-pkce auth block in app.json")?;
+    let auth = contract::Manifest::read(root)?.auth()?.ok_or(
+        "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
+    )?;
     let kept = contract::kept_secret_names(root);
     if auth.user_info_endpoint.is_some()
         || root.join("app.ibc").exists()
@@ -146,6 +146,10 @@ pub(super) fn collection(
         return Err("Use only the declared sign-in secret and omit auth.userInfoEndpoint and bundled bytecode in a Linux account collection.".into());
     }
     let config = api::account::AuthConfig {
+        grant: match auth.password {
+            true => api::account::Grant::Password,
+            false => api::account::Grant::Code,
+        },
         issuer: auth.issuer,
         authorization_endpoint: auth.authorization_endpoint,
         token_endpoint: auth.token_endpoint,
@@ -820,8 +824,11 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         result["host"]["delivery"] = json!(identity);
     }
     let notice = if provider.base() == api::Provider::Account {
-        let requires = "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts.";
-        let callback = &api::account::get(&app)?.auth.callback_uri;
+        let auth = &api::account::get(&app)?.auth;
+        let (callback, requires) = match auth.grant {
+            api::account::Grant::Code => (Some(&auth.callback_uri), "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts."),
+            api::account::Grant::Password => (None, "The app asks for the user name and password. Development and portable builds keep separate accounts."),
+        };
         result["account"] = json!({"callback": callback, "requires": requires});
         Some(requires)
     } else if provider.has_activities() {

@@ -100,6 +100,7 @@ pub(super) fn bridges(
         ("PlayerNative", players, &["report"]),
         ("PlayerReportsStubKt", false, &[]),
         ("MediaSeekStubKt", false, &[]),
+        ("MotionTransactionStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
         ("SchemeNative", scheme, &["take"]),
         ("AppSchemeStubKt", false, &[]),

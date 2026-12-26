@@ -6,6 +6,7 @@ typealias SceneScrollBase = SnapScroll
 func gestureScrollAxes(_: UIScrollView) -> Int { 1 }
 func reorderCredit(_: SessionView, _: UInt32) -> UIEdgeInsets { .zero }
 struct ExactSceneScrollExtent { var height: Float }
+struct ExactSceneScrollPlacement {}
 struct ExactSceneSnapPort {
   var axes: UInt32 = 1, mandatory: UInt32 = 1
   var padding_left: Float = 0, padding_top: Float = 0, padding_bottom: Float = 0,
@@ -72,7 +73,7 @@ struct ExactScenePaint {
 }
 enum SceneTable: UInt32 {
   case scrollpolicy, chrome, authored, snaparea, snapport, scrollextent, node
-  case paintorder, cliprect, slop, textcolour, paint
+  case paintorder, cliprect, slop, textcolour, paint, scrollplacement
 }
 enum SceneFlag {
   static let fieldReadonly: UInt32 = 1 << 9
@@ -116,6 +117,7 @@ final class Snapshot {
 }
 final class SessionView: UIView {
   func readerScrolled(_ scroll: UIScrollView, from old: CGPoint, to current: CGPoint) {}
+  func scrollViewDidEndDecelerating(_ scroll: UIScrollView) {}
   var entryByNode: [UInt32: UInt32] = [:]
   var viewportCover = false
   var glass = false

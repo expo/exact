@@ -581,6 +581,40 @@ fn android_links_press_feedback_and_only_the_keyframes_it_plays() {
 }
 
 #[test]
+fn only_an_animation_that_names_a_drag_uses_drag_timelines() {
+    let scroller = r#"scroll scroll-timeline="--feed" height=90"#;
+    for (root, timeline, animation, uses) in [
+        ("column", "", "breathe 1s", false),
+        ("column", r#""auto""#, "breathe 1s", false),
+        ("column", r#""scroll()""#, "breathe 1s", false),
+        (scroller, r#""--feed""#, "breathe 1s", false),
+        ("column", r#""--grade""#, "breathe 1s", true),
+        (scroller, r#""--grade""#, "breathe 1s", true),
+        ("column", r#""--missing""#, "breathe 1s", true),
+        (
+            "column",
+            r#"(count > 1 ? "--grade" : "auto")"#,
+            "breathe 1s",
+            true,
+        ),
+        ("column", r#""--grade""#, "none", false),
+    ] {
+        let timeline = match timeline {
+            "" => String::new(),
+            value => format!(" animation-timeline={value}"),
+        };
+        let plan = feedback_plan(&format!(
+            "{root}:\n        box gesture=\"swipe(right)\" -exact-drag-timeline=\"--grade x\":\n          text \"Good\" animation=\"{animation}\"{timeline} animation-range=\"0px 64px\""
+        ));
+        assert_eq!(
+            crate::plan_uses_drag_timelines(&plan),
+            uses,
+            "{root} {timeline} {animation}"
+        );
+    }
+}
+
+#[test]
 fn android_placement_keeps_the_screen_and_clipboard_providers() {
     let plan = contract::compile(
         r#"component App:

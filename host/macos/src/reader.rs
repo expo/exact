@@ -6,7 +6,8 @@ use exact_plan::{EventKind, Plan};
 use std::{fmt::Write, fs, path::Path};
 
 pub(crate) use exact_core_link::reader::selected;
-use exact_schema::NodeType;
+use exact_core_plan::BindingKey;
+use exact_schema::{NodeType, PropId};
 
 /// One-based declaration numbers, shared by all instances of a frame.
 pub(crate) fn listeners(plan: &Plan, event: EventKind) -> Vec<usize> {
@@ -31,9 +32,19 @@ pub(crate) fn documents(
             EventKind::Message,
             EventKind::Close,
             EventKind::Navigate,
+            EventKind::Scroll,
         ],
         None,
     )
+}
+
+/// Whether an `iframe` says where its document opens.
+pub(crate) fn opens_at_a_place(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::WebView as u8
+            && exact_core_plan::node_bindings(plan, &node)
+                .any(|b| b.is_prop(PropId::ScrollLeft) || b.is_prop(PropId::ScrollTop))
+    })
 }
 
 pub(crate) fn bundle(docs: &[(usize, String)], resources: &Path) -> Result<(), String> {
@@ -50,7 +61,9 @@ pub(crate) fn emit(selected: &crate::build::SelectedPlan, header: &mut String, s
     let scripted = !messages.is_empty();
     let loads = !selected.reader_loads.is_empty();
     let links = selected.archive_plan.reader_links;
+    let place = selected.archive_plan.reader_place;
     swift_sources!(swift; links => [include_str!("../swift/ReaderLinkGate.swift")]);
+    swift_sources!(swift; place => [include_str!("../swift/ReaderPlace.swift")]);
     swift_sources!(swift; selected.prewarm_reader => [
         include_str!("../swift/ReaderPreparation.swift"),
         &format!(r#"
@@ -91,10 +104,14 @@ struct MacFrameCommands {
         true, "uint32_t", "_webview_policy", "void *, uint64_t, const ExactSceneTarget *" => "let macReaderPolicy";
     }
     writeln!(header, "{result} {owner}_webview_sizes(void *, uint64_t, const ExactSceneTarget *, uint32_t, float, float);").unwrap();
+    swift_sources!(swift; selected.reader_find => [
+        include_str!("../swift/ReaderFind.swift"),
+        "typealias AppReader = FindReader\n"
+    ] else "typealias AppReader = ExactWebViewReader\n");
     swift.push_str(r#"
 @MainActor func macReaderView(_ kind: UInt32, _ old: NSView?) -> NSView? {
   guard kind == SceneKind.webview.rawValue else { return nil }
-  return old as? ExactWebViewReader ?? ExactWebViewReader(frame: .zero)
+  return old as? AppReader ?? AppReader(frame: .zero)
 }
 @MainActor func closeMacReaders(_ host: SessionView) {
   host.readerPreparation.close()
@@ -114,7 +131,7 @@ struct MacFrameCommands {
   guard doc != 0 else { reader.detach(); return true }
   let source = snapshot.sideText(id, .webviewsource)
 "#);
-    swift_sources!(swift; loads || scripted || links => [r#"  let send: @MainActor (SceneNativeEvent, [UInt32]?, String, UInt64) -> Bool = { [weak host, weak reader] kind, listeners, value, request in
+    swift_sources!(swift; loads || scripted || links || place => [r#"  let send: @MainActor (SceneNativeEvent, [UInt32]?, String, UInt64) -> Bool = { [weak host, weak reader] kind, listeners, value, request in
     guard let host, let reader, listeners?.contains(doc) != false,
       let current = host.session, !host.retired, host.views[id] === reader,
       let shown = host.snapshot, shown.header.session == sessionID,
@@ -167,15 +184,30 @@ struct MacFrameCommands {
         loads => [&format!("    loaded: {{ send(SceneNativeEvent.load, {:?}, \"\", 0) }},\n", selected.reader_loads)];
         scripted && !loads => ["    loaded: nil,\n"];
         scripted => ["    receive: receive,\n"];
-        links => [&format!(r#"    makeGate: {{ policy, height in
-      guard [UInt32]({:?}).contains(doc) else {{
+        links && !place => ["    makeGate: { policy, height in\n"];
+        place => [&format!(r#"    makeGate: {{ [weak host, weak reader] policy, measured in
+      let place = ReaderPlace(
+        reader,
+        start: {{
+          let row: ExactSceneScrollPosition? = host?.snapshot?.row(id, .scrollposition)
+          return row.map {{ CGPoint(x: CGFloat($0.left), y: CGFloat($0.top)) }} ?? .zero
+        }},
+        report: [UInt32]({:?}).contains(doc)
+          ? {{ send(SceneNativeEvent.documentscroll, nil, $0, 0) }} : nil)
+      let height: (Double) -> Void = {{
+        measured($0)
+        place.begin()
+      }}
+"#, selected.reader_scrolls)];
+        links => [&format!(r#"      guard [UInt32]({:?}).contains(doc) else {{
         return ExactWebViewNavigationGate(localPolicy: policy, height: height)
       }}
       let gate = ReaderLinkGate(localPolicy: policy, height: height)
       gate.report = {{ send(SceneNativeEvent.navigate, nil, $1, $0) }}
       return gate
-    }},
 "#, selected.reader_navigations)];
+        place && !links => ["      return ExactWebViewNavigationGate(localPolicy: policy, height: height)\n"];
+        links || place => ["    },\n"];
         selected.prewarm_reader => ["    prepared: host.readerPreparation.next.take,\n"];
     }
     let csp = ARTIFACT_SANDBOX_CSP.replace("script-src 'unsafe-inline'", "script-src 'none'");

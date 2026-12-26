@@ -33,6 +33,7 @@ pub const SKIPPED: &[&str] = &[
 pub const RUN: &[&str] = &[
     "postMessage",
     "sendGameMessage",
+    "motion",
     "stopSounds",
     "setSounds",
     "preventDefault",

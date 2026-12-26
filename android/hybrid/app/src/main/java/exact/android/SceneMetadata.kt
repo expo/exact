@@ -502,6 +502,9 @@ internal fun SceneState.queueScrollWrites(
     pending: LinkedHashMap<Int, ScrollOwner>?, root: Int, onWrite: (SceneNode) -> Unit = {},
 ): LinkedHashMap<Int, ScrollOwner>? {
     var reports = pending
+    if (SCROLL_SNAP) takeKeptStops(nodes) { canReplayScroll(it, root) }?.let { stops ->
+        reports = (reports ?: LinkedHashMap()).apply { putAll(stops) }
+    }
     for ((id, request) in scrollRequests ?: return reports) {
         if (!request.reportDue) continue
         val node = nodes[id] ?: continue

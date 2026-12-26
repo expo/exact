@@ -154,6 +154,7 @@ pub struct Applied {
     pub audio: Option<Vec<Audio>>,
     /// The players that `fastSeek` moved, with the milliseconds.
     pub seeks: Vec<(u32, u32)>,
+    pub still: bool,
 }
 
 /// The node table built from every delta applied in order.
@@ -297,6 +298,7 @@ impl Mirror {
                 #[cfg(all(exact_native, exact_audio))]
                 audio: None,
                 seeks: Vec::new(),
+                still: false,
             };
         }
         let whole = frame_kind != 0;
@@ -826,6 +828,10 @@ impl Mirror {
             self.dialogs = Some(tail);
             r.at += consumed;
         }
+        let still = bytes[r.at..].starts_with(b"TMXE");
+        if still {
+            r.u32();
+        }
         self.reveals.clear();
         if bytes[r.at..].starts_with(&0x4558_5256_u32.to_le_bytes()) {
             r.u32();
@@ -874,6 +880,7 @@ impl Mirror {
             #[cfg(all(exact_native, exact_audio))]
             audio,
             seeks,
+            still,
         }
     }
 

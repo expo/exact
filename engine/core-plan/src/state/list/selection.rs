@@ -641,7 +641,7 @@ impl data::Staging<'_> {
                 .map(|(l, i)| Standing(l, i, Cell::default()));
             let kept: &dyn exact_core_regions::template::Kept = match &standing {
                 Some(s) => s,
-                None => &exact_core_regions::template::Fresh,
+                None => &exact_core_regions::template::Fresh(0),
             };
             let mut scope = Image::<DATA>::new(self.state, changes);
             scope.questions = Some(&self.questions);
