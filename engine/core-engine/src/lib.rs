@@ -1304,6 +1304,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    #[cfg(any(test, exact_ios_development, exact_android_diagnostics))]
+    fn next_limit(&mut self) -> Option<String> {
+        self.log.refused.iter().find_map(|(_, reason)| {
+            let refusal::Reason::Action(action) = reason else {
+                return None;
+            };
+            let why = action.message(&self.plan);
+            (why.contains("IterationLimit") && self.log.limits.insert(why.clone())).then_some(why)
+        })
+    }
+
     fn retire_step(&mut self) -> bool {
         self.retired = true;
         if self.session.is_some() {
