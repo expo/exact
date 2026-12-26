@@ -579,7 +579,9 @@ fn link_product<const EMIT: bool>(
     };
     let selection = has("style.user_select");
     let paragraphs = selection && exact_core_plan::uses_selectable_paragraph(p, host);
-    let groups = selection && exact_core_plan::uses_selection_group(p);
+    let groups =
+        selection && exact_core_plan::uses_selection_group(p, host == AdmissionHost::UIKit);
+    let native_mask = native_mask | u8::from(groups) * plan::native_tables::PRESENTATION;
     let native = if native_mask == 0 && !paragraphs && !groups && !sheet_headers {
         "None".to_owned()
     } else {

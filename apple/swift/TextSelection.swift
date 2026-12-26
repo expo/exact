@@ -177,7 +177,7 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
     guard super.point(inside: point, with: event) else { return false }
     return visit { label in
       let local = label.convert(point, from: self)
-      return label.bounds.contains(local) && !(label.hitTest(local, with: event) is UIControl)
+      return label.bounds.contains(local) && !holdsControl(label, local, event)
     }
   }
 
@@ -436,6 +436,14 @@ private final class SelectionInput: UIView, UITextInput, UITextInteractionDelega
     return characterRange(byExtending: pos, in: index(pos) == document.length ? .left : .right)
   }
 }
+
+/// The selection of a paragraph whose elements the label draws.
+@MainActor func selectionHit(_ label: UILabel, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
+  SelectionInput.on(label).flatMap { $0.hitTest($0.convert(point, from: label), with: event) }
+}
+
+// A paragraph with controls links the concrete overload.
+@inline(__always) private func holdsControl<T>(_: T, _: CGPoint, _: UIEvent?) -> Bool { false }
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func copiedText<T>(_ text: String, _: NSRange, _: () -> [T]) -> String {

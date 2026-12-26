@@ -16,10 +16,29 @@ import UIKit
     -> NSAttributedString
   {
     #if TYPOGRAPHY
-      return paragraphText(source, white)
+      return paragraphText(level(source), white)
     #else
       return source
     #endif
+  }
+
+  /// A label centres its text in a fixed line height with a raised baseline, which makes the
+  /// wrapped lines of TextKit 2 shorter. Here the whole text moves up instead. A text view ignores
+  /// a negative `textContainerInset`.
+  private func level(_ source: NSAttributedString) -> NSAttributedString {
+    let raised = NSMutableAttributedString(attributedString: source)
+    var lift: CGFloat = 0
+    raised.enumerateAttribute(.baselineOffset, in: NSRange(location: 0, length: raised.length)) {
+      value, range, _ in
+      guard let value = value as? CGFloat else { return }
+      lift = value
+      raised.removeAttribute(.baselineOffset, range: range)
+    }
+    if contentInset.top != -lift {
+      contentInset.top = -lift
+      contentOffset.y = lift
+    }
+    return lift == 0 ? source : raised
   }
 
   override init(frame: CGRect, textContainer: NSTextContainer?) {

@@ -1186,7 +1186,7 @@ pub(crate) fn attach_effect_hosts(
                 "selection/PressParagraph",
             );
         }
-        if reloadable || exact_core_plan::uses_selection_group(plan) {
+        if reloadable || exact_core_plan::uses_selection_group(plan, true) {
             sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
         }
     }

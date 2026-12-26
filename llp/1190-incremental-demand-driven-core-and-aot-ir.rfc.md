@@ -1079,7 +1079,7 @@ An opt-out alone selects no Apple appearance code. Without a selection group it 
 
 When a plan uses a group, each mounted exclusion carries its authored boundary. UIKit alone decides which labels a selection reaches as the scene changes. The boundary needs no view and survives changes to ancestors without another update to the child (LLP 1172.023.000 §9).
 
-UIKit combines inline runs into one label. Admission refuses `user-select="none"` on a run when its paragraph can inherit selection from a group. The check follows each slot through its outlet and stops at explicit exclusions, controls, press handlers and independent scrollers. A property that can change after mounting cannot prove a permanent boundary. Exclude the whole paragraph or an enclosing passive box to keep its contents out of the selection.
+UIKit combines inline runs into one label. Admission refuses `user-select="none"` on a run when its paragraph is selectable or can inherit selection from a group. The check follows each slot through its outlet and stops at explicit exclusions, controls, press handlers and independent scrollers. A property that can change after mounting cannot prove a permanent boundary. Exclude the whole paragraph or an enclosing passive box to keep its contents out of the selection.
 
 UIKit draws no focus outline on single-line or multiline text fields. The `OutlineStyle` row admits literal `none` on `TextInput` without changing the scene. Both `input` and `textarea` use this node. The per-app builder and the stamper use the same rule.
 

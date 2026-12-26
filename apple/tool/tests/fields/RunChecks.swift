@@ -103,7 +103,33 @@ import UIKit
     }
     let copied = copy(view("group"))
     check(copied == "Run npm run check now", "a group copies \(copied ?? "nothing")")
-    press("room") { self.press("wrapped") { self.press("cut") { self.finish() } } }
+    press("room") { self.press("wrapped") { self.press("cut") { self.select() } } }
+  }
+
+  /// A paragraph with elements is selected as one text, and its command still takes its press.
+  private func select() {
+    let text = label("selected")
+    let words = "Run npm run check or npm run check"
+    check(text.accessibilityLabel == words, "it says \(text.accessibilityLabel ?? "nothing")")
+    let copied = copy(text)
+    check(copied == words, "a paragraph copies \(copied ?? "nothing")")
+    let hit = host?.window?.hitTest(text.convert(CGPoint(x: 4, y: 8), to: nil), with: nil)
+    check(hit is UITextInput, "a finger on its words reaches \(String(describing: hit))")
+    // A selectable text has the lines of a label with the same height.
+    let lines = ["lines", "lines-selected"].map { rows(view($0)) }
+    check(
+      lines[0].count > 2 && lines[0].count == lines[1].count
+        && zip(lines[0], lines[1]).allSatisfy(near), "the lines are at \(lines)")
+    press("selected") { self.finish() }
+  }
+
+  /// Where each line of ink begins, in points from the top.
+  private func rows(_ view: UIView) -> [CGFloat] {
+    let (bytes, width, height) = pixels(view)
+    let inked = (0..<height).map { y in
+      (0..<width).contains { bytes[(y * width + $0) * 4 + 3] > 128 }
+    }
+    return inked.indices.filter { inked[$0] && ($0 == 0 || !inked[$0 - 1]) }.map { CGFloat($0) / 4 }
   }
 
   private func copy(_ owner: UIView) -> String? {
