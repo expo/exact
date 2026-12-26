@@ -118,9 +118,9 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
             let owner = NodesId(index as u32);
             let message = if !plays && known.is_some() {
                 continue;
-            } else if exit {
-                "Android does not play `-exact-exit-animation`. The view disappears at once."
-            } else if presentation::may_have_gesture(plan, &node) || photos.contains(&owner) {
+            } else if !exit
+                && (presentation::may_have_gesture(plan, &node) || photos.contains(&owner))
+            {
                 "Android does not play `animation` on a box that a `gesture` or `transformDragFor` moves. Put the animation on a box around it or inside it."
             } else if paints {
                 "Android does not play `background-color` keyframes. The view keeps its resting background."
@@ -606,7 +606,7 @@ fn route_result_refusal(
     sites: Option<&contract_lower::Sites>,
 ) -> Option<CompileError> {
     let row = plan.route_results.first()?;
-    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows")).then(|| contract_lower::LowerError {
+    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows" | "web")).then(|| contract_lower::LowerError {
         id: "route-result-target",
         message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
         span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
@@ -771,7 +771,10 @@ impl SourceMap {
         for only in &crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
-        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+        if let Some(span) = sites
+            .dialog_bind
+            .filter(|_| !crate::module_targets::can_bind_dialog(target))
+        {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
         if let Some(error) = sites
@@ -792,7 +795,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
+        // A browser moves its own keyboard, so a shared editor needs no change there.
+        if let Some(span) = sites
+            .textarea_dismissal
+            .filter(|_| !matches!(target, "ios" | "web"))
+        {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),

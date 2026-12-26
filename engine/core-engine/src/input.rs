@@ -39,6 +39,7 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
+        Files(wire) if wire.is_empty() => EventKind::Error,
         Change(_) | Control(_) | Choose(_) | Files(_) => EventKind::Change,
         Blur => EventKind::Blur,
         Submit => EventKind::Submit,
@@ -1281,6 +1282,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if !self.takes_live_request(target.node, popover) {
                 return Verdict::Dropped;
             }
+        }
+        #[cfg(not(exact_core_no_std))]
+        if event == EventKind::Close && self.retires_close(target.node) {
+            return Verdict::Dropped;
         }
         #[cfg(not(exact_core_no_std))]
         self.collect_before_cancel(event);
