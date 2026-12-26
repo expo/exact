@@ -679,6 +679,7 @@ grow = [
   [101, "A day that a person swipes to shows the answer its neighbour already holds, in the first update after the date changes, in the engine and on the page."],
   [357, "A web box animates to its new place and size after an update or typing, with its content laid out once, and only an app that declares a layout transition has the script."],
   [84, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
+  [9, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
 ]
 
 [[piece]]
@@ -908,6 +909,7 @@ grow = [
   [13, "An app can keep an icon with a menu in the panel of a Linux desktop and go on without its window."],
   [4, "Deny a kept-secret write before reading its value. `exact:secrets` checked the size of a value, and recorded it for the disclosure check, before it knew whether the call may write."],
   [75, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
+  [66, "Name the hosts that refuse sounds in `exact migrate`. `exact migrate` said that no host plays a declared `sound`."],
 ]
 
 [[piece]]
@@ -2150,6 +2152,9 @@ grow = [
   [7, "Move three more groups out of files near the line limit."],
   [2, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
   [5, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
+  [333, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
+  [1, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [1, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
@@ -3339,6 +3344,8 @@ grow = [
   [11, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
   [38, "An app on Windows hears what the web page of an iframe does: its address, title, history, errors and the links that a person follows."],
   [47, "A page can stream the room, market or query that a person has open, and a test of the app shows the same values when that choice changes."],
+  [112, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
+  [7, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
@@ -4518,6 +4525,7 @@ grow = [
   [2, "An app can fill a slider from a neutral value, draw a range as the system's stepper and offer times in steps on iOS and macOS."],
   [2, "An iOS page can keep its navigation bar clear or opaque while it scrolls, and keep it minimized until the scroll reaches the top."],
   [4, "An app can learn how each scrollIntoView ended. No platform event says that for a reveal through several scroll views, so the engine gives each call a ticket and each Apple host measures the reveal until it is over."],
+  [15, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
@@ -4654,6 +4662,9 @@ grow = [
   [9, "A Linux app's query worker is optimized in a release, is built again in dev when a crate outside the app changes, and accepts an SDK behind a link."],
   [3, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
   [50, "The device table feeds the module grants of both Apple hosts, with a Bluetooth row, its background rule and a test for each host."],
+  [64, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [64, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
+  [430, "@exact/barcode-scanner: a live camera view for iOS with its schema, provider, sightings rule and declaration, requested in a public issue"],
 ]
 
 [[piece]]
@@ -4842,6 +4853,8 @@ grow = [
   [4, "Log an event of a module's view that does not match its declaration (LLP 1172.008.003)."],
   [16, "A page grows out of the element that opened it as a part of the preview of Back; apps without navigationSource link none of it."],
   [5, "Scale a box by a factor for each axis on Android."],
+  [38, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
+  [6, "Paint overlapping flex and grid items by CSS order. Where two flex or grid items overlap, the one with the higher `order` is now drawn on top and takes the touch on iOS, macOS, Android, Linux and Windows, as on the web."],
 ]
 
 [[piece]]
@@ -4917,6 +4930,7 @@ grow = [
   [9, "An app on Android can bundle its reminders under a summary that it posts, replaces and removes itself. One press posts such a bundle, so the provider lets the calls wait for one permission request, and the declarations, the compiler rule and the tests that hold them together belong to the same behaviour."],
   [98, "Run the Android packaging tests in one Python. The packaging scripts for the libraries of an Android app are Python, and the tests start one of them about 140 times."],
   [8, "Android serves the passkeys package: the build stages its adapter and checks the grant."],
+  [9, "Ask for biometry or the passcode on phones and Macs. `canAuthenticate()` and `authenticate(reason=…)` from `@exact/local-auth` now run on iOS, macOS and Android."],
 ]
 
 [[piece]]
@@ -6457,6 +6471,9 @@ grow = [
   [1, "Swift refuses to assign a pair of optional members at once."],
   [4, "Decide on each group whether macOS shows a segmented control. One radio group with `appearance=\"none\"`, or one `radio` button of the app's own drawing, turned off `NSSegmentedControl` for every radio group of the app."],
   [227, "A box with a swipe gesture moves under a click-drag on macOS and sends its action, and apps without one link none of it"],
+  [65, "A Mac app can hold a disclosure that speaks whether it is open and takes the focus back when its content closes, and in a grouped list on the web the line below one starts at the row's inset."],
+  [257, "The iOS and macOS presenters, the engine and the compiler gain the press on an inline atom, which only an app with atompress links."],
+  [1, "Bring back an unsaved package after the app stops. A document of a Swift module that was never saved now comes back at the next launch if the app stopped."],
 ]
 
 [[piece]]
