@@ -164,25 +164,44 @@ fn selects_each_device_provider_and_purpose() {
 #[test]
 #[ignore = "hourly: compiles the installed Swift device providers"]
 fn builds_device_providers_for_both_apple_hosts() {
-    installed(|host, pkg| {
-        let (sdk_name, triple) = if host == "ios" {
-            ("iphonesimulator", "arm64-apple-ios16.0-simulator")
-        } else {
-            ("macosx", "arm64-apple-macos14.0")
+    installed(compile);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: compiles the Swift passkey provider"]
+fn builds_the_passkey_provider_for_both_apple_hosts() {
+    let app = root().join("modules/packages/passkeys/tests/account");
+    for (host, resolve) in [("ios", ios as fn(&_, &_) -> _), ("macos", macos)] {
+        let entry = app.join("app.contract");
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, host).unwrap()
+        else {
+            panic!()
         };
-        let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
-        let out = tempfile::tempdir().unwrap();
-        let ctx = Build {
-            out: out.path(),
-            cache: out.path(),
-            resources: out.path(),
-            sdk: sdk.trim(),
-            sdk_name,
-            triple,
-            has_exact_modules: false,
-        };
-        pkg.attach(&ctx, &mut Vec::new()).unwrap();
-    });
+        compile(host, &resolve(&plan, &app).unwrap());
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn compile(host: &str, pkg: &Packages) {
+    let (sdk_name, triple) = if host == "ios" {
+        ("iphonesimulator", "arm64-apple-ios16.0-simulator")
+    } else {
+        ("macosx", "arm64-apple-macos14.0")
+    };
+    let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let ctx = Build {
+        out: out.path(),
+        cache: out.path(),
+        resources: out.path(),
+        sdk: sdk.trim(),
+        sdk_name,
+        triple,
+        has_exact_modules: false,
+    };
+    pkg.attach(&ctx, &mut Vec::new()).unwrap();
 }
 
 #[cfg(target_os = "macos")]
@@ -410,26 +429,90 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn speech_stop_waits_for_the_last_words() {
+    run_installed("speech", include_str!("../../../tests/SpeechTest.swift"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn midi_notes_keep_the_time_of_their_virtual_source() {
     run_installed("midi", include_str!("../../../tests/MidiTest.swift"));
 }
 
 #[cfg(target_os = "macos")]
-fn run_installed(module: &str, fixture: &str) {
-    let source = local::install::files(module)
-        .unwrap()
-        .into_iter()
-        .find(|(name, _)| name == "ios/Provider.swift")
-        .unwrap()
-        .1;
-    let provider = source
-        .replace("import ExactAppModules", "")
-        .replace("import ExactModules", "");
-    run_provider(fixture, &provider);
+#[test]
+fn seeded_a_moved_window_stays_in_reach_and_never_takes_the_focus() {
+    run_installed(
+        "desktop-window",
+        include_str!("../../../tests/DesktopWindowTest.swift"),
+    );
 }
 
 #[cfg(target_os = "macos")]
+#[test]
+fn seeded_faults_of_a_moved_window_are_noticed() {
+    let fixture = include_str!("../../../tests/DesktopWindowTest.swift");
+    let provider = provider_source("desktop-window");
+    let moved = "window.setFrame(frame, display: true)";
+    let raised = format!("{moved}; window.makeKeyAndOrderFront(nil)");
+    let seeds = [
+        ("y: all[0].frame.maxY - rect.maxY", "y: rect.minY"),
+        ("if reachable { return frame }", "return frame"),
+        (moved, &raised),
+        ("window.frame == last, ", ""),
+        (
+            "await Task { await glide(move, window, to: frame) }.value",
+            "await glide(move, window, to: frame)",
+        ),
+        (" || window.inLiveResize", ""),
+        (
+            "let frame = goal ?? window.frame",
+            "let frame = window.frame",
+        ),
+        (
+            "window.contentAspectRatio = CGSize(width: args.ratio, height: 1)",
+            "",
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (from, to) in seeds {
+            assert_eq!(provider.matches(from).count(), 1, "{from}");
+            let provider = provider.replace(from, to);
+            scope.spawn(move || {
+                let (_dir, mut program) = build_provider(fixture, &provider);
+                let result = program.output().unwrap();
+                assert!(!result.status.success(), "{to} went unnoticed");
+            });
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn run_installed(module: &str, fixture: &str) {
+    run_provider(fixture, &provider_source(module));
+}
+
+#[cfg(target_os = "macos")]
+fn provider_source(module: &str) -> String {
+    let source = local::install::files(module)
+        .unwrap()
+        .into_iter()
+        .find(|(name, _)| name.ends_with("/Provider.swift"))
+        .unwrap()
+        .1;
+    source
+        .replace("import ExactAppModules", "")
+        .replace("import ExactModules", "")
+        .replace(".seconds(5)", "context.limit")
+}
+
 fn run_provider(fixture: &str, provider: &str) {
+    let (_dir, mut program) = build_provider(fixture, provider);
+    let result = program.output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+}
+
+fn build_provider(fixture: &str, provider: &str) -> (tempfile::TempDir, std::process::Command) {
     let dir = tempfile::tempdir().unwrap();
     let main = dir.path().join("Provider.swift");
     fs::write(&main, format!("{fixture}\n{provider}")).unwrap();
@@ -437,13 +520,14 @@ fn run_provider(fixture: &str, provider: &str) {
     let mut compile = std::process::Command::new("xcrun");
     compile
         .args(["swiftc", "-swift-version", "6", "-parse-as-library"])
+        // Apple's frameworks call back on queues of their own. Trap as an installed app does.
+        .arg("-enable-actor-data-race-checks")
         .arg(main)
         .arg("-o")
         .arg(&program);
-    for mut command in [compile, std::process::Command::new(&program)] {
-        let result = command.output().unwrap();
-        assert!(result.status.success(), "{result:?}");
-    }
+    let result = compile.output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    (dir, std::process::Command::new(program))
 }
 
 #[cfg(target_os = "macos")]
@@ -501,14 +585,27 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
     assert!(Command::new(program).status().unwrap().success());
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn live_video_reads_fragmented_jpegs() {
-    let frames = root().join("apps/live-video/modules/live-video/macos/Frames.swift");
-    run_provider(
-        include_str!("../../../tests/LiveVideoReader.swift"),
-        &fs::read_to_string(frames).unwrap(),
-    );
+    let viewer = root().join("apps/live-video");
+    let load = |target| local::load(&viewer, "local/live-video", target);
+    for target in Target::ALL.into_iter().filter(|t| *t != Target::Macos) {
+        let reason = load(target).unwrap_err();
+        let path = format!("modules/live-video/{}/", target.as_str());
+        assert!(reason.contains(&path), "{reason}");
+    }
+    let module = load(Target::Macos).unwrap();
+    let sources = module.slices[0].adapter_sources(Target::Macos).unwrap();
+    let frames = "macos/Frames.swift";
+    assert!(sources.iter().any(|s| s == frames), "{sources:?}");
+    let reader = fs::read_to_string(viewer.join("modules/live-video").join(frames)).unwrap();
+    // The reader imports ImageIO and VideoToolbox, so only a Mac can run it.
+    if cfg!(target_os = "macos") {
+        run_provider(
+            include_str!("../../../tests/LiveVideoReader.swift"),
+            &reader,
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -518,11 +615,6 @@ fn live_video_plays_generated_frames() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let viewer = root().join("apps/live-video");
-    for target in Target::ALL.into_iter().filter(|t| *t != Target::Macos) {
-        let reason = local::load(&viewer, "local/live-video", target).unwrap_err();
-        let path = format!("modules/live-video/{}/", target.as_str());
-        assert!(reason.contains(&path), "{reason}");
-    }
     let entry = viewer.join("app.contract");
     let contract::PortCompiled::Ordinary(plan, _) =
         contract::compile_path_ported_for_target(&entry, "macos").unwrap()

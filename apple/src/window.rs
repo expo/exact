@@ -7,7 +7,7 @@
 use crate::{read, Session, SessionState};
 #[cfg(exact_core_product)]
 use crate::{Measure, PlatformMeasure, StyledMeasure};
-use core::{ffi::c_void, ptr, slice};
+use core::{ffi::c_void, ops::RangeInclusive, ptr, slice};
 #[cfg(exact_core_product)]
 use exact_engine_api::Viewport;
 use exact_engine_api::{Engine, WindowIntent};
@@ -367,6 +367,10 @@ pub unsafe fn deliver_host_commands(
         Some(ack) => engine.take_acknowledged_host_commands(ack),
         None => engine.take_host_commands(),
     };
+    #[cfg(all(target_vendor = "apple", exact_core_dynamic))]
+    if let Some(id) = engine.take_missed_reveal() {
+        crate::settings::log(&format!("scrollIntoView({id:?}): no such id on screen."));
+    }
     let count = commands.len() as u32;
     if let Some(cb) = receive {
         for (kind, arg) in commands.into_iter().flat_map(host_command_wire) {
@@ -425,25 +429,54 @@ fn prepare_window(
 #[doc(hidden)]
 pub use exact_core_engine::HostCommand;
 
-/// Shared by the direct, captured and worker presenters (LLP 1258.001 D3).
+/// The bytes of a text, four to a word of the first kind, then their count in the last.
+#[cfg(any(exact_mac_text_export, exact_mac_frames))]
+fn text_words(parts: &mut Vec<(u32, u32)>, kinds: RangeInclusive<u32>, text: &str) {
+    parts.reserve(text.len().div_ceil(4) + 1);
+    for chunk in text.as_bytes().chunks(4) {
+        let mut word = [0; 4];
+        word[..chunk.len()].copy_from_slice(chunk);
+        parts.push((*kinds.start(), u32::from_le_bytes(word)));
+    }
+    parts.push((*kinds.end(), text.len() as u32));
+}
+
+/// The kind at a place in the range that one command takes.
+fn kind_at(kinds: RangeInclusive<u32>, place: u32) -> u32 {
+    let kind = kinds.start() + place;
+    debug_assert!(kinds.contains(&kind));
+    kind
+}
+
+/// Shared by the direct, captured and worker presenters (LLP 1258.001 D3). Both hosts tell words
+/// apart by their kind, so each arm names all of its kinds and `command_tests` reads them here.
 #[doc(hidden)]
 pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32)> {
     let mut rest = [0; 6];
     let mut len = 0;
-    let mut fixed = |kind, first, words: &[u32]| {
+    let mut fixed = |kinds: RangeInclusive<u32>, first, words: &[u32]| {
+        debug_assert_eq!(kinds.clone().count(), 1 + words.len());
         rest[..words.len()].copy_from_slice(words);
         len = words.len();
-        (kind, first)
+        (*kinds.start(), first)
     };
     let mut parts = Vec::new();
     let first = match command {
         HostCommand::Share(None) => (15, 0),
         HostCommand::Share(Some(request)) => share::encode(*request, &mut parts),
-        HostCommand::RevealInsets(node, values) => fixed(48, node, &values.map(|v| v as u32)),
-        HostCommand::ScrollBy(node, deltas) => fixed(54, node, &deltas),
-        HostCommand::SetPageZoom(bits) => fixed(74, bits as u32, &[(bits >> 32) as u32]),
+        HostCommand::RevealInsets(node, values) => fixed(48..=52, node, &values.map(|v| v as u32)),
+        HostCommand::ScrollBy(node, deltas) => fixed(54..=56, node, &deltas),
+        HostCommand::SetPageZoom(bits) => fixed(74..=75, bits as u32, &[(bits >> 32) as u32]),
+        #[cfg(any(not(exact_core_product), exact_reveal_results))]
+        HostCommand::RevealTicket(ticket, target) => (kind_at(100..=102, target as u32), ticket),
         #[cfg(any(not(exact_core_product), exact_audio_reports))]
-        HostCommand::SeekAudio(node, bits) => fixed(80, node, &[bits as u32, (bits >> 32) as u32]),
+        HostCommand::SeekMedia(node, bits) => {
+            fixed(80..=82, node, &[bits as u32, (bits >> 32) as u32])
+        }
+        #[cfg(any(not(exact_core_product), exact_video_picture))]
+        HostCommand::FloatVideo(Some(node)) => (84, node),
+        #[cfg(any(not(exact_core_product), exact_video_picture))]
+        HostCommand::FloatVideo(None) => (85, 0),
         // Start, one word per scalar, then the word that opens it.
         HostCommand::OpenUrl(url) => {
             parts.reserve(url.chars().count() + 1);
@@ -454,22 +487,24 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         #[cfg(exact_mac_text_export)]
         HostCommand::TextExport(token, request) => {
             let (name, text) = *request;
-            parts.reserve(name.len() + text.len().div_ceil(4) + 1);
             parts.extend(name.chars().map(|c| (77, u32::from(c))));
-            for chunk in text.as_bytes().chunks(4) {
-                let mut word = [0; 4];
-                word[..chunk.len()].copy_from_slice(chunk);
-                parts.push((78, u32::from_le_bytes(word)));
-            }
-            parts.push((79, text.len() as u32));
+            text_words(&mut parts, 78..=79, &text);
             (76, token)
         }
+        #[cfg(exact_mac_frames)]
+        HostCommand::Frame(node, command) => match command {
+            exact_core_engine::FrameCommand::Post(text) => {
+                text_words(&mut parts, 87..=88, &text);
+                (86, node)
+            }
+            exact_core_engine::FrameCommand::Reload => (89, node),
+        },
         HostCommand::SetScheme(v) => (1, u32::from(v)),
         HostCommand::Focus(node) => (2, node),
         HostCommand::SelectText(node) => (60, node),
         HostCommand::RemoveAllRanges => (66, 0),
         HostCommand::TextRange(node, range) => fixed(
-            67,
+            67..=73,
             node,
             &[
                 range.generation,
@@ -489,6 +524,12 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
             parts.push((65, edit.selection as u32));
             (61, node)
         }
+        HostCommand::Format(node, words) => {
+            let text = words[0].chars().chain(['\n']).chain(words[1].chars());
+            parts.extend(text.map(|c| (64, u32::from(c))));
+            parts.push((65, 4));
+            (61, node)
+        }
         HostCommand::Blur => (3, 0),
         #[cfg(any(exact_modal_blur, not(exact_core_product)))]
         HostCommand::BlurBeforeModal(node) => (3, node),
@@ -504,7 +545,10 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
                     block,
                     inline,
                     smooth,
-                } => 16 + u32::from(block) + 4 * u32::from(inline) + 16 * u32::from(smooth),
+                } => kind_at(
+                    16..=47,
+                    u32::from(block) + 4 * u32::from(inline) + 16 * u32::from(smooth),
+                ),
                 // Invert the exponent so every finite signed offset clears the small tags.
                 exact_core_engine::RevealPosition::Offset(bits) => bits ^ f32::INFINITY.to_bits(),
             };
@@ -636,8 +680,8 @@ macro_rules! window_entries {
         }
     )+};
     (@reports $prefix:literal, $session:ty, $export:meta;
-        $($name:ident($($arg:ident: $ty:ty),*) => $symbol:literal, $canvas:expr,
-          $target:expr => $method:ident($($value:expr),*);)*
+        $($name:ident($($arg:ident: $ty:ty),*) => $symbol:literal, $canvas:expr
+          => $method:ident($($value:expr),*);)*
     ) => {$(
         /// Record the layout or interaction change for the next publication.
         /// # Safety
@@ -647,7 +691,7 @@ macro_rules! window_entries {
             let s = &mut *raw.cast::<$session>();
             #[cfg(not(exact_apple_canvas))]
             {
-                s.report_layout($target, |engine| engine.$method($($value),*))
+                s.report_layout(|engine| engine.$method($($value),*))
             }
             #[cfg(exact_apple_canvas)]
             {
@@ -690,15 +734,15 @@ macro_rules! window_entries {
         $crate::controller_entry!($prefix, $session, $export);
         $crate::window_entries!(@reports $prefix, $session, $export;
             exact_session_set_split_width(route: u32, width: u32)
-                => "set_split_width", -1, None => set_split_width(route, width);
+                => "set_split_width", -1 => set_split_width(route, width);
             exact_session_set_modal_bounds(modal_group: u32, width: f32, height: f32)
-                => "set_modal_bounds", 0, None => set_modal_container_bounds(modal_group, width, height);
+                => "set_modal_bounds", 0 => set_modal_container_bounds(modal_group, width, height);
             exact_session_set_search_selection(visit: u64, field: $crate::ContentOwnerId, active: bool)
-                => "set_search_selection", -1, None => set_search_selection(visit, field, active);
+                => "set_search_selection", -1 => set_search_selection(visit, field, active);
             exact_session_attach_inspector(visit: u64, owner: $crate::ContentOwnerId, attached: bool)
-                => "attach_inspector", -1, None => attach_inspector(visit, owner, attached);
+                => "attach_inspector", -1 => attach_inspector(visit, owner, attached);
             exact_session_set_sheet_interaction(visit: u64, owner: $crate::ContentOwnerId, live: bool)
-                => "set_sheet_interaction", -1, None => set_sheet_interaction(visit, owner, live);
+                => "set_sheet_interaction", -1 => set_sheet_interaction(visit, owner, live);
         );
 
         /// # Safety

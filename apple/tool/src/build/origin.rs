@@ -183,6 +183,8 @@ pub(super) fn select_collection(
             && plan.1.compiled_app_root().join("app.ts").is_file();
     } else {
         reject_if!(!qualify => origin.account_required(source));
+        reject_if!(crate::selection::paste(&plan.0) =>
+            refusal(source, origin.range, "The iOS origin qualification archive does not support `paste` handlers.".into()));
         reject_if!(unsupported_dialogs(&plan.0, false) =>
             refusal(source, origin.range,
                 "The iOS origin qualification archive does not support alerts, dialogs or Back guards. \
@@ -237,7 +239,10 @@ impl Origin {
                 format!("Apple builds do not yet carry the served collection `{name}`.")
             }
             (ORIGIN, Target::Resident) => {
-                format!("Apple's resident host does not yet carry the collection `{name}`.")
+                let account = compiled.plan.account_partition().is_some();
+                let build = " Run `exact build ios --sdk simulator` and install its bundle with `xcrun simctl install booted <bundle>`.";
+                let build = if account { build } else { "" };
+                format!("Apple's resident host does not yet carry the collection `{name}`.{build}")
             }
             (ORIGIN, Target::Core) => {
                 format!("The Apple incremental-core product does not yet carry the collection `{name}`.")

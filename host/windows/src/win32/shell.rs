@@ -20,16 +20,48 @@ use windows_sys::Win32::{
     },
 };
 
+mod overlay;
+#[cfg(feature = "resident")]
+pub(super) use overlay::cover;
+
+#[derive(Clone, Copy)]
+pub enum WindowKind {
+    /// A frame that the person can move and resize, around content of a first and a
+    /// smallest size in layout units.
+    Framed {
+        size: (f64, f64),
+        minimum: (f64, f64),
+    },
+    /// No frame, above every other window and over all displays. The desktop shows where
+    /// the page paints nothing.
+    Overlay,
+}
+
+type Opened = Box<dyn FnOnce(Window) + Send + UnwindSafe>;
+
 pub struct Shell {
     /// Shown until the page's head names a title.
     pub title: String,
-    /// The content's first size and smallest size in layout units.
-    pub size: (f64, f64),
-    pub minimum: (f64, f64),
-    /// Where the window's last place is kept.
+    pub kind: WindowKind,
+    /// Where the last place of a framed window is kept.
     pub place: Option<std::path::PathBuf>,
+    /// Hide the window where another app's would close.
+    #[cfg(feature = "resident")]
+    pub keep: bool,
+    /// How many milliseconds the pointer and the focus rest on a button before its hint opens.
+    #[cfg(feature = "hints")]
+    pub hints: [Option<u16>; 2],
     /// Runs on the engine thread after the first frame is on the display.
-    pub opened: Option<Box<dyn FnOnce(Window) + Send + UnwindSafe>>,
+    pub opened: Option<Opened>,
+}
+
+#[cfg(feature = "tray")]
+impl<C: crate::Sources> super::App<C> {
+    /// Whether the window has an edge for a menu bar.
+    pub(super) fn framed(&self) -> bool {
+        let kind = self.shell.as_ref().map(|shell| shell.kind);
+        !matches!(kind, Some(WindowKind::Overlay))
+    }
 }
 
 /// Names the window from another thread. A closed window ignores each request.
@@ -41,9 +73,10 @@ impl Window {
         Self(handle)
     }
 
-    /// Ask as the close button does, so the page can decline.
+    /// Ask as the close button does, so the page can decline. This also ends an app
+    /// that keeps running: Windows leaves the first number of `WM_CLOSE` at zero.
     pub fn close(self) {
-        unsafe { PostMessageW(self.0 as HWND, WM_CLOSE, 0, 0) };
+        unsafe { PostMessageW(self.0 as HWND, WM_CLOSE, 1, 0) };
     }
 }
 
@@ -53,33 +86,6 @@ pub fn alert(title: &str, text: &str) {
     let (title, text) = (wide(title), wide(text));
     let owner = std::ptr::null_mut();
     unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), MB_ICONERROR) };
-}
-
-/// Bring the visible window of another process forward. False when it has none.
-pub fn raise(process: u32) -> bool {
-    unsafe extern "system" fn find(hwnd: HWND, found: LPARAM) -> i32 {
-        // SAFETY: `raise` lends this pair until the enumeration returns.
-        let found = &mut *(found as *mut (u32, HWND));
-        let mut owner = 0;
-        GetWindowThreadProcessId(hwnd, &mut owner);
-        if owner != found.0 || IsWindowVisible(hwnd) == 0 {
-            return 1;
-        }
-        found.1 = hwnd;
-        0
-    }
-    let mut found: (u32, HWND) = (process, std::ptr::null_mut());
-    unsafe {
-        EnumWindows(Some(find), &raw mut found as LPARAM);
-        if found.1.is_null() {
-            return false;
-        }
-        if IsIconic(found.1) != 0 {
-            ShowWindow(found.1, SW_RESTORE);
-        }
-        SetForegroundWindow(found.1);
-    }
-    true
 }
 
 /// Open a checked web address with the person's own program for it. That
@@ -117,14 +123,16 @@ pub(super) fn browse(address: String) {
         .spawn(open);
 }
 
-fn outer((w, h): (f64, f64), dpi: u32) -> Option<(i32, i32)> {
+unsafe fn outer(hwnd: HWND, (w, h): (f64, f64)) -> Option<(i32, i32)> {
+    let dpi = GetDpiForWindow(hwnd);
+    let bar = i32::from(!GetMenu(hwnd).is_null());
     let physical = |n: f64| (n * f64::from(dpi) / f64::from(USER_DEFAULT_SCREEN_DPI)).round();
     let mut rect = RECT {
         right: physical(w) as i32,
         bottom: physical(h) as i32,
         ..Default::default()
     };
-    (unsafe { AdjustWindowRectExForDpi(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0, dpi) } != 0)
+    (AdjustWindowRectExForDpi(&mut rect, WS_OVERLAPPEDWINDOW, bar, 0, dpi) != 0)
         .then_some((rect.right - rect.left, rect.bottom - rect.top))
 }
 
@@ -177,6 +185,25 @@ pub(super) unsafe fn leave(hwnd: HWND, file: &std::path::Path) {
 }
 
 impl Shell {
+    /// Prepare the engine's display for its first frame, and leave what the engine needs.
+    pub(super) fn start<C: crate::Sources>(
+        self,
+        display: &mut crate::Display<C>,
+    ) -> (String, Option<Opened>) {
+        if matches!(self.kind, WindowKind::Overlay) {
+            display.host.clear_ground();
+        }
+        #[cfg(feature = "hints")]
+        display.delay_hints(self.hints);
+        (self.title, self.opened)
+    }
+
+    /// Where to write the window's last place. Nobody moves an overlay.
+    pub(super) fn kept(&self) -> Option<std::path::PathBuf> {
+        let framed = matches!(self.kind, WindowKind::Framed { .. });
+        self.place.clone().filter(|_| framed)
+    }
+
     /// Put the window where the person left it, if a monitor still shows that.
     unsafe fn restore(&self, hwnd: HWND) -> Option<()> {
         let text = std::fs::read_to_string(self.place.as_ref()?).ok()?;
@@ -205,11 +232,13 @@ impl Shell {
         if SetWindowTextW(hwnd, title.as_ptr()) == 0 {
             return Err(error("SetWindowTextW"));
         }
+        let WindowKind::Framed { size, .. } = self.kind else {
+            return overlay::open(hwnd);
+        };
         if self.restore(hwnd).is_some() {
             return Ok(());
         }
-        let size =
-            outer(self.size, GetDpiForWindow(hwnd)).ok_or_else(|| error("window frame size"))?;
+        let size = outer(hwnd, size).ok_or_else(|| error("window frame size"))?;
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -277,16 +306,29 @@ unsafe fn within(hwnd: HWND) -> bool {
 }
 
 pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<isize> {
-    let minimum = port.minimum?;
+    let kind = port.kind?;
     let hwnd = port.hwnd;
     let post = |input| {
         // A full queue drops a move or a turn. The next one carries on from there.
         port.tx.try_send(port.targets.capture(input)).is_ok()
     };
     let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
+    #[cfg(feature = "resident")]
+    if let Some(answer) = super::resident::handle(port, message, w) {
+        return Some(answer);
+    }
+    let minimum = match kind {
+        WindowKind::Framed { minimum, .. } => Some(minimum),
+        WindowKind::Overlay => {
+            if let Some(answer) = overlay::handle(hwnd, message, w, l) {
+                return Some(answer);
+            }
+            None
+        }
+    };
     match message {
         WM_GETMINMAXINFO => {
-            let (w, h) = outer(minimum, GetDpiForWindow(hwnd))?;
+            let (w, h) = outer(hwnd, minimum?)?;
             // SAFETY: Windows lends this structure for the duration of the message.
             let info = &mut *(l as *mut MINMAXINFO);
             info.ptMinTrackSize = POINT { x: w, y: h };

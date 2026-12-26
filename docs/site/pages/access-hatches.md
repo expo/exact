@@ -30,7 +30,7 @@ component App:
 
 Declare each word in `app.json` with the hosts that handle it. A `data-*` attribute on the same element is the hatch's input, so declare its word too:
 
-```json
+```json app.json
 {
   "app": { "id": "com.example.mail", "name": "Mail" },
   "data": ["unread"],
@@ -120,7 +120,7 @@ Cast the view with `as?` to the UIKit class, never to a class of Exact's own.
 | `input` | `UITextField`, or `UISearchTextField` for `type="search"` |
 | `textarea` | `UITextView` |
 | `image` | `UIImageView` |
-| `input type="range"` | `UISlider` |
+| `input type="range"` | `UISlider`, or `UIStepper` for `appearance="-exact-stepper"` |
 | `input type="checkbox" switch` | `UISwitch` |
 | `select` | `UIButton` |
 

@@ -11,7 +11,7 @@ use crate::{
     Session, FLAG_AX_CHECKED, FLAG_AX_COLLAPSED, FLAG_AX_EXPANDED, FLAG_AX_HIDDEN, FLAG_AX_INVALID,
     FLAG_AX_LIVE_ASSERTIVE, FLAG_AX_LIVE_OFF, FLAG_AX_LIVE_POLITE, FLAG_AX_PRESSED,
     FLAG_AX_SELECTED, FLAG_AX_VALUED, FLAG_COVERED, FLAG_DIALOG_ROOT, FLAG_FIELD_BARE,
-    NODE_WIRE_FLAGS_MASK,
+    FLAG_TOGGLE_LABEL, NODE_WIRE_FLAGS_MASK,
 };
 use exact_scene::{flag, state, Authored, Kind, Revision, Role};
 
@@ -99,6 +99,31 @@ impl Session {
         if ax & state::EXPANDED == 0 && ax & state::COLLAPSED != 0 {
             wire_flags |= FLAG_AX_COLLAPSED;
         }
+        // A label without its own press passes one on to its checkbox or switch.
+        #[cfg(all(exact_native, exact_android_toggles))]
+        if n.kind == Kind::Box as u32 && self.snapshot.row::<exact_scene::FormControl>(id).is_some()
+        {
+            wire_flags |= FLAG_TOGGLE_LABEL;
+        }
+        #[cfg(any(exact_keyboard_dismissal, not(target_os = "android")))]
+        if n.kind == Kind::Scroll as u32 {
+            let row = self.snapshot.row::<exact_scene::ScrollExtent>(id);
+            // 3 and 4 keep UIKit's accessory bar, which Android does not have.
+            wire_flags |= match row.map_or(0, |(extent, _)| extent.keyboard_dismissal) {
+                1 | 3 => crate::FLAG_KEYBOARD_ON_DRAG,
+                2 | 4 => crate::FLAG_KEYBOARD_FOLLOWS,
+                _ => 0,
+            };
+        }
+        #[cfg(all(exact_native, any(exact_android_selection, not(target_os = "android"))))]
+        if n.kind == Kind::Text as u32
+            && self
+                .snapshot
+                .row::<exact_scene::Text>(id)
+                .is_some_and(|(text, _)| text.selectable != 0)
+        {
+            wire_flags |= crate::FLAG_SELECTABLE;
+        }
         let wire_kind = if n.kind == Kind::Video as u32 {
             super::KIND_VIDEO
         } else {
@@ -108,6 +133,10 @@ impl Session {
                 k if k == Kind::Pressable as u32 => 2,
                 k if k == Kind::Button as u32 => 3,
                 k if crate::fields::picker(k) => 3,
+                k if crate::fields::toggle(k) => {
+                    super::KIND_CHECKBOX + u8::from(k == Kind::Switch as u32)
+                }
+                k if crate::fields::slider(k) => super::KIND_RANGE,
                 k if k == Kind::Field as u32 => 4,
                 k if k == Kind::Scroll as u32 => 5,
                 #[cfg(exact_android_frames)]
@@ -136,7 +165,8 @@ impl Session {
         let geometry = u8::from(covered || authored_inert)
             | (u8::from(windowed) << 7)
             | (u8::from(across) << 1)
-            | (u8::from(n.flags & flag::AUTOFOCUS != 0) << 4);
+            // The bit asks a field for focus and a scroller for `scrollend`.
+            | (u8::from(n.flags & (flag::AUTOFOCUS | flag::SCROLLCOMPLETION) != 0) << 4);
         (
             SentGeom {
                 generation: n.generation,

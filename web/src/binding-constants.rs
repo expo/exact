@@ -1,14 +1,29 @@
-//! Evaluate a binding only after proving that every input is fixed at build time.
+//! Evaluate bindings whose inputs are known at build time.
 use crate::plan::Plan;
 use exact_core_eval::{lower, run, ResourcePart, Scope, Step, Trap};
-use exact_plan::{bytecode::Instruction, ArgsId, ArmsId, Code, Opcode, SlotsId, Stdlib, Value};
+use exact_plan::{ArgsId, ArmsId, Code, Opcode, SlotsId, Stdlib, Value};
 use std::collections::HashSet;
 
 use super::{changing_slots, fixed_slot};
 
 pub(crate) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
+    evaluate_with(plan, code, fixed_slot)
+}
+
+/// The initial markup can read the initializer even when a press later changes the slot.
+pub(crate) fn initial(plan: &Plan, code: Code) -> Option<Value> {
+    evaluate_with(plan, code, |plan, id| {
+        let slot = &plan.slots[id as usize];
+        slot.owner.is_none()
+            && !slot.persist
+            && ![plan.router, plan.locale, plan.format].contains(&Some(SlotsId(id)))
+    })
+}
+
+fn evaluate_with(plan: &Plan, code: Code, readable: fn(&Plan, u32) -> bool) -> Option<Value> {
     Constants {
         plan,
+        readable,
         slots: vec![Value::Unit; plan.slots.len()],
         derives: vec![None; plan.derives.len()],
         evaluating: HashSet::new(),
@@ -17,6 +32,7 @@ pub(crate) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
 }
 
 struct Constants<'a> {
+    readable: fn(&Plan, u32) -> bool,
     plan: &'a Plan<'a>,
     slots: Vec<Value>,
     derives: Vec<Option<Value>>,
@@ -124,7 +140,7 @@ impl Constants<'_> {
             let instruction = instruction.ok()?;
             let id = instruction.args[0] as usize;
             match instruction.op {
-                LoadSlot if fixed_slot(plan, id as u32) => {
+                LoadSlot if (self.readable)(plan, id as u32) => {
                     if matches!(self.slots[id], Value::Unit) {
                         self.slots[id] = self.value(plan.slots[id].init)?;
                     }
@@ -134,7 +150,7 @@ impl Constants<'_> {
                         self.derives[id] = Option::Some(self.value(plan.derives[id].body)?);
                     }
                 }
-                _ if keeps(&instruction) => {}
+                op if keeps(op, instruction.args[0]) => {}
                 _ => return Option::None,
             }
         }
@@ -174,7 +190,8 @@ pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
                     if slot.persist || chosen || written {
                         return false;
                     }
-                    pending.push((slot.init, slot.owner, true));
+                    // A state with an owner begins whenever its owner mounts.
+                    pending.push((slot.init, slot.owner, start || slot.owner.is_none()));
                 }
                 LoadDerive => match plan.component_prop(id as u32) {
                     Some((def, prop)) => {
@@ -187,13 +204,13 @@ pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
                     None => pending.push((plan.derives[id].body, plan.derives[id].owner, start)),
                 },
                 LoadItem | LoadIndex | LoadBound => {
-                    let Some(&(_, region)) = plan.lexical_arms(arm).get(id) else {
+                    let Some((_, region)) = plan.lexical_arm(arm, id) else {
                         return false;
                     };
                     let region = plan.region(region);
                     pending.push((region.subject, region.arm, start));
                 }
-                _ if keeps(&instruction) => {}
+                op if keeps(op, instruction.args[0]) => {}
                 _ => return false,
             }
         }
@@ -201,15 +218,15 @@ pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
     true
 }
 
-/// Whether an instruction gives the same value for the same operands.
-fn keeps(instruction: &Instruction) -> bool {
+/// Whether an instruction with this first operand gives the same value for the same operands.
+pub(crate) fn keeps(op: Opcode, first: u64) -> bool {
     use Opcode::*;
-    match instruction.op {
+    match op {
         Number | Bool | Str | None | Some | Unit | Field | Record | List | Add | Concat | Sub
         | Mul | Div | Rem | Neg | Eq | Ne | Lt | Le | Gt | Ge | Not | Jump | JumpIfFalse
         | JumpIfNone | Unwrap | Pop | BindLocal | DropLocal | LoadLocal | Return | Map | Filter
         | CallFn | CountScalars => true,
-        Call => Stdlib::from_wire(instruction.args[0] as u8).is_some_and(pure),
+        Call => Stdlib::from_wire(first as u8).is_some_and(pure),
         _ => false,
     }
 }

@@ -31,7 +31,7 @@ internal interface RippleHost {
     val left: Int
     val top: Int
     fun layout(l: Int, t: Int, r: Int, b: Int)
-    fun setTransform(pivotX: Float, pivotY: Float, rotation: Float, scale: Float)
+    fun setTransform(pivotX: Float, pivotY: Float, rotation: Float, scale: Float, scaleY: Float)
     /** Draw a frame. [queued] runs once it is queued for the display, unless the frame is lost. */
     fun invalidate(queued: Runnable)
     fun postOnAnimation(action: Runnable)
@@ -43,12 +43,12 @@ internal class ViewRippleHost(private val view: View) : RippleHost {
     override val left: Int get() = view.left
     override val top: Int get() = view.top
     override fun layout(l: Int, t: Int, r: Int, b: Int) = view.layout(l, t, r, b)
-    override fun setTransform(pivotX: Float, pivotY: Float, rotation: Float, scale: Float) {
+    override fun setTransform(pivotX: Float, pivotY: Float, rotation: Float, scale: Float, scaleY: Float) {
         view.pivotX = pivotX
         view.pivotY = pivotY
         view.rotation = rotation
         view.scaleX = scale
-        view.scaleY = scale
+        view.scaleY = scaleY
     }
     override fun invalidate(queued: Runnable) {
         view.invalidate()
@@ -62,6 +62,21 @@ internal class ViewRippleHost(private val view: View) : RippleHost {
     override fun postOnAnimation(action: Runnable) = view.postOnAnimation(action)
     override fun postDelayed(action: Runnable, delayMs: Long) { view.postDelayed(action, delayMs) }
     override fun removeCallbacks(action: Runnable) { view.removeCallbacks(action) }
+}
+
+/** Spaces the frames of a press. A frame drawn on every refresh would queue behind a late one. */
+internal class PressFrames(private val host: RippleHost, private val nowMs: () -> Long) {
+    private var frame = 0
+    private var dueMs = Long.MIN_VALUE
+
+    /** The last frame is not queued for the display yet, so the next one should wait. */
+    fun pending(now: Long) = now < dueMs
+
+    fun draw() {
+        val asked = ++frame
+        dueMs = nowMs() + PressRipple.LOST_MS
+        host.invalidate { if (asked == frame) dueMs = Long.MIN_VALUE }
+    }
 }
 
 internal class PressRipple(
@@ -84,15 +99,19 @@ internal class PressRipple(
     private var touchY = 0f
     private var rotation = 0f
     private var scale = 1f
+    private var scaleY = 1f
     private var colour = 0
     private var startMs = UNSET_MS
     private var releaseMs = UNSET_MS
     private var heldUntilMs = UNSET_MS
     private var painted = false
     private var pressHits: CanvasHitResult? = null
+    /** The pressed node, or 0 when no wave shows or waits. */
+    var targetId = 0
+        private set
+    private var targetGeneration = 0
     private val begin = Runnable { start(recheckScroller = false) }
-    private var frame = 0
-    private var frameDueMs = UNSET_MS
+    private val frames = PressFrames(host, nowMs)
     private val step = Runnable { step() }
     private var waiting = false
 
@@ -119,6 +138,7 @@ internal class PressRipple(
         cancel()
         rotation = transform?.rotateDeg ?: 0f
         scale = transform?.scale ?: 1f
+        scaleY = transform?.scaleY ?: 1f
         touchX = x
         touchY = y
         rect.set(left, top, left + width, top + height)
@@ -152,6 +172,7 @@ internal class PressRipple(
             pressed.radiusBR * density,
             pressed.radiusBL * density,
         )
+        if (TOGGLES && pressed.isToggle) hits.rippleToggle(scene, pressed, density, corners)
         press(
             hits.pressableTouchX * density,
             hits.pressableTouchY * density,
@@ -165,6 +186,8 @@ internal class PressRipple(
             inScroller = hits.canScrollAny(scene),
         )
         pressHits = hits
+        targetId = pressed.id
+        targetGeneration = hits.pressableGen
     }
 
     /** The finger lifted on the node: the wave finishes spreading, then fades. */
@@ -197,11 +220,12 @@ internal class PressRipple(
         host.removeCallbacks(step)
         heldUntilMs = UNSET_MS
         waiting = false
-        if (startMs != UNSET_MS) redraw()
+        if (startMs != UNSET_MS) frames.draw()
         startMs = UNSET_MS
         releaseMs = UNSET_MS
         painted = false
         pressHits = null
+        targetId = 0
     }
 
     fun layout() {
@@ -219,15 +243,9 @@ internal class PressRipple(
         // Keep the fractional centre when the layer rounds out to whole pixels.
         rect.roundOut(bounds)
         layout()
-        host.setTransform(rect.centerX() - bounds.left, rect.centerY() - bounds.top, rotation, scale)
+        host.setTransform(rect.centerX() - bounds.left, rect.centerY() - bounds.top, rotation, scale, scaleY)
         // Invalidate directly so touch-down joins the current frame's traversal instead of waiting an extra vsync.
-        redraw()
-    }
-
-    private fun redraw() {
-        val asked = ++frame
-        frameDueMs = nowMs() + LOST_MS
-        host.invalidate { if (asked == frame) frameDueMs = UNSET_MS }
+        frames.draw()
     }
 
     private fun postStep() {
@@ -242,23 +260,19 @@ internal class PressRipple(
     private fun step() {
         val now = nowMs()
         if (now < heldUntilMs) return
-        if (now < frameDueMs) postStep() else redraw()
+        if (frames.pending(now)) postStep() else frames.draw()
     }
 
-    /** Draw for a scene target, dropping feedback if it became disabled or otherwise not live. */
-    fun drawForTarget(
-        canvas: Canvas,
-        scene: SceneState,
-        nodeId: Int,
-        generation: Int,
-        rootOverride: Int = 0,
-    ): Boolean {
-        if (!ExactCanvasView.isRippleTargetLive(scene, nodeId, generation, rootOverride)) {
-            cancel()
-            return false
-        }
-        return draw(canvas, scene)
+    /** Drop the feedback if the pressed node became disabled or otherwise not live. True without a target. */
+    fun dropDeadTarget(scene: SceneState, rootOverride: Int): Boolean {
+        if (targetId == 0) return true
+        if (ExactCanvasView.isRippleTargetLive(scene, targetId, targetGeneration, rootOverride)) return false
+        cancel()
+        return true
     }
+
+    fun drawForTarget(canvas: Canvas, scene: SceneState, rootOverride: Int = 0): Boolean =
+        !dropDeadTarget(scene, rootOverride) && draw(canvas, scene)
 
     /** Draw the active ripple frame. Returns `true` while the ripple remains active. */
     fun draw(canvas: Canvas, scene: SceneState? = null): Boolean {
@@ -288,6 +302,7 @@ internal class PressRipple(
             releaseMs = UNSET_MS
             painted = false
             pressHits = null
+            targetId = 0
             return false
         }
         val spread = state.spread

@@ -4,15 +4,46 @@ fn selection_commands_on_appkit() {
     for worker in [false, true] {
         super::exercise_list_fixture(
             worker,
+            "MultilineInput",
+            include_str!("multiline-input.contract"),
+            include_str!("MultilineInput.swift"),
+        );
+        super::exercise_list_fixture(
+            worker,
             "Replacement",
             include_str!("replacement.contract"),
             include_str!("ReplacementWindow.swift"),
         );
         super::exercise_list_fixture(
             worker,
+            "Blocks",
+            include_str!("blocks.contract"),
+            include_str!("BlocksWindow.swift"),
+        );
+        super::exercise_list_fixture(
+            worker,
             "Selection",
             include_str!("selection.contract"),
             include_str!("SelectionWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "opens the selection menus of AppKit editors on both session owners"]
+fn app_actions_join_the_appkit_selection_menu() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "SelectionMenu",
+            // Only a plan with a virtual list can run its engine on the worker.
+            concat!(
+                include_str!("../../../../apple/tool/tests/fields/selection-menu.contract"),
+                "      list virtualized=true height=20 estimated-item-height=20:\n",
+                "        for row in [\"row\"] key=row:\n",
+                "          text row\n",
+            ),
+            include_str!("SelectionMenuWindow.swift"),
         );
     }
 }
@@ -115,5 +146,55 @@ fn character_ranges_on_appkit() {
             include_str!("CharacterRangesWindow.swift")
         );
         super::exercise_list_fixture(worker, case, contract, &window);
+    }
+}
+
+#[test]
+#[ignore = "measures, draws and copies inline atoms on both session owners"]
+fn inline_atoms_on_appkit() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Atoms",
+            include_str!("atoms.contract"),
+            include_str!("AtomsWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "presses inline atoms on both session owners"]
+fn atom_presses_on_appkit() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "PressAtoms",
+            include_str!("press-atoms.contract"),
+            include_str!("PressAtomsWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "edits the inline atoms of an AppKit Markdown field"]
+fn field_atoms_on_appkit() {
+    super::exercise_list_fixture(
+        false,
+        "FieldAtoms",
+        include_str!("field-atoms.contract"),
+        include_str!("FieldAtomsWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "reads the pixels of paragraphs in an offscreen window"]
+fn inline_pills_on_appkit() {
+    for worker in [false, true] {
+        super::exercise_list_fixture(
+            worker,
+            "Pills",
+            include_str!("pills.contract"),
+            include_str!("PillsWindow.swift"),
+        );
     }
 }

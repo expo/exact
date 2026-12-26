@@ -14,11 +14,13 @@
 //! before it runs (I8). A failed fetch refuses the presses held for it (I1). The boot fetches
 //! again by itself, and at once when the person uses the page or the browser is back online.
 use super::{below::Below, chunk, cold, data_arms::GROUP, Files};
-use crate::control::ColdControls;
+use crate::control::{ColdControls, Inert};
 use crate::control_emission::{optional, pick};
 use crate::projection::props::artwork::{pressed, Pressed};
+use crate::route_loading::{holding, PANES};
 use crate::{census::Census, plan::Plan, resource};
 use exact_kernel_style::PropId;
+use exact_plan::RoutesRow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -44,9 +46,12 @@ const SCRIPT_END: &str = "})();</script>";
 /// The browser toggles a checkbox before dispatching its click and rolls it back when the boot
 /// cancels the click. Undo the toggle in the saved fields too, so only replay delivers the change.
 /// The media events from before the first held press come first.
+///
+/// A browser forgets a press after a few seconds, and then refuses a popup, the clipboard or
+/// full screen. `late` names the controls whose action can need one, and their held press runs
+/// only while the browser still remembers one.
 fn runtime(
     library: Option<&str>,
-    enabled: &str,
     arrow: &str,
     mouse: Mouse,
     drawings: Pressed,
@@ -57,6 +62,8 @@ fn runtime(
     deferred: bool,
     shell: bool,
     contexts: &BTreeMap<String, &str>,
+    late: &[String; 3],
+    inert: Inert,
 ) -> String {
     let restore = if groups.is_empty() {
         String::new()
@@ -126,11 +133,23 @@ fn runtime(
             "{unclicked}const first=held[0]?.[1];if(first){{put(first);if(first.end>=0)r._log.length=first.end;}}"
         )
     });
+    // `n` stands in the control whose action it runs. A submit button also runs its form's. Some
+    // controls take a press through a listener and have no `onclick`, so `others` names them.
+    let (late, waits) = if late.iter().all(String::is_empty) {
+        (String::new(), "")
+    } else {
+        let [press, submit, others] = late;
+        let why = "exact: a press from before the page was ready did nothing. Its command needs a more recent press.";
+        (
+            format!("late=n=>{{const at=(e,sites)=>e&&sites&&RegExp(`^[nf]?(${{sites}})(?!\\d)`).test(e._k??e.dataset.k??e.dataset.x);for(let e=n;e&&e!==r;e=e.parentElement){{const form=e.type==='submit'&&e.form,late=at(e,'{press}')||at(form,'{submit}');if(late||e.onclick||form||at(e,'{others}'))return late&&!navigator.userActivation?.isActive&&!console.warn('{why}');}}}},"),
+            "&&!late(n)",
+        )
+    };
     // A media event's action can disable or remove a field that the person changed after it.
     // The change still reaches the field's action.
     let (opens, change) = if media {
         let tell = "if(live)n.dispatchEvent(new Event(type,{bubbles:true}));else n['_'+type]?.({type,target:n,stopPropagation(){}});";
-        let open = "n.isConnected&&!n.matches(':disabled,[inert],[inert] *')";
+        let open = format!("n.isConnected&&!{}", inert.closes(true));
         (
             format!("open=n=>{open},change=(n,value,checked)=>{{{write}const live=open(n);for(const type of['input','change']){tell}}},"),
             "change(n,value,checked);".to_owned(),
@@ -144,7 +163,7 @@ fn runtime(
         concat!(
             "{library}const regionLoaded=globalThis.__exactLoaded=new Map(),regionLoads=Object.create(null);",
             "{begin}function regionModule(name){{return regionLoads[name]??=import(regionPaths[name])",
-            ".then(m=>{{regionLoaded.set(name,m);return m}},e=>{{delete regionLoads[name];throw e}})}}",
+            ".then(m=>{{regionLoaded.set(name,m);return m}},e=>{{delete regionLoads[name];throw Object.assign(e,{{path:regionPaths[name]}})}})}}",
             "{export}",
             "const rs=(globalThis.navigation?navigation.currentEntry?.getState():history.state)?.router;",
             "function add(stack){{if(Array.isArray(stack))for(const e of stack)",
@@ -153,16 +172,19 @@ fn runtime(
             "{context}",
             "{restore}return regionOpening??=Promise.all(routes.map(regionModule)).then({wait}([m])=>{{",
             "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling{before}",
-            "now=door.values(),{opens}put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
+            "now=door.values(),{late}{opens}put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
             "if({present}(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{rewind}{after}{redrawn}{early}",
-            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled}){arrow}n.{click};}}",
+            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!{blocked}{waits}){arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         finish = finish,
+        late = late,
+        waits = waits,
         opens = opens,
+        blocked = inert.closest("n", ":disabled:not(fieldset),[inert]"),
         present = pick(!media, "n.isConnected&&"),
         change = change,
         early = pick(
@@ -187,7 +209,6 @@ fn runtime(
             checkbox && media,
             "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
         ),
-        enabled = enabled,
         click = if drawings.any && !mouse.event {
             "click?.()"
         } else {
@@ -278,10 +299,10 @@ fn boot(
 }
 
 /// Tries a boot's failed fetch again through its `go`: after half a second, then after twice as
-/// long each time up to 32 seconds, or when the browser is back online. The boot declares `t`
-/// and `w`, and its `go` starts the wait over when an event calls it.
-pub(crate) const RETRY: &str =
-    "clearTimeout(t);t=setTimeout(go,w);3e4>w&&(w*=2);addEventListener('online',go,{once:1});";
+/// long each time up to 32 seconds. The boot declares `t` and `w`, half of the first wait, and its
+/// `go` starts the wait over when an event calls it. The boot also listens for the browser to be
+/// back online. No `<` stands here, because an inline script escapes it.
+pub(crate) const RETRY: &str = "clearTimeout(t),t=setTimeout(go,w*=3e4>w?2:1),";
 
 /// One attempt runs at a time. Activation removes the boot's script before it changes the page,
 /// so an error after that is the app's and is not tried again.
@@ -309,20 +330,23 @@ fn capture(
         "[]".to_owned()
     } else {
         let selector = resource::comma(fields);
-        format!("Array.from(r.querySelectorAll('{selector}'),n=>[n,n.value,n.checked])")
+        format!("[...r.querySelectorAll('{selector}')].map(n=>[n,n.value,n.checked])")
     };
     format!(
         concat!(
-            "<script>{{{setup}let o,t,w=500;const s=document.currentScript,r=s.parentNode,d=e=>{{",
-            "if(e){{if(e.target.closest('a[href]'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);}}",
-            "o||={open}.catch(e=>{{{refuse};console.error(e);if(s.isConnected){{o=0;{retry}",
-            "for(const n of['pointerdown','keydown','input'])addEventListener(n,go,{{once:1}})}}}})}},",
-            "go=e=>{{if(e)w=500;d()}};",
+            "<script>{{{setup}let s=document.currentScript,r=s.parentNode,w=250,o,t,d=e=>{{",
+            "if(e){{if({closed})return;",
+            "e.preventDefault();e.stopPropagation();{icon}{point}d.held.push([{pressed},d.values(){event}])}}",
+            "o||={open}.catch(e=>{{{refuse};console.error(e);s.isConnected&&(o=0,{retry}",
+            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}})))}})}},",
+            "go=e=>{{w=e?250:w;d()}};",
             "d.values=()=>{snapshot}{values}{end};",
-            "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
+            "{take}{defer}d.held=[];r.addEventListener('click',d,1);d()}}",
             "</script>"
         ),
+        closed = cold
+            .inert
+            .closest("e.target", "a[href],[inert],:disabled:not(fieldset)"),
         refuse = if media {
             "d.held&&=d.held.filter(x=>x[2]?.call)"
         } else {
@@ -356,11 +380,7 @@ pub(crate) fn shell_codec(plan: &Plan, launch: bool, activation: &mut String) ->
         return "document.currentScript.parentElement.exactLaunchScript.exactLaunch".into();
     }
     let encoder = pick(crate::routes::prelude_encodes(plan), ",urlEncode");
-    let decoder = pick(
-        crate::route_window::enabled(plan)
-            && plan.route_params.iter().any(|p| p.is_query && p.identity),
-        ",urlDecode",
-    );
+    let decoder = pick(crate::route_window::decodes(plan), ",urlDecode");
     let names = format!("routeRows,paramNames,routePathname,routeURL{encoder}{decoder}");
     activation.push_str(&format!("const {{{names}}}=r.codec;"));
     let prelude = crate::routes::url_prelude(plan);
@@ -397,25 +417,28 @@ fn shell_boot(
     ));
     let open = concat!(
         "Promise.resolve().then(()=>{let names;try{names=opening()}",
-        "catch(e){r.removeEventListener('click',d,true);r.textContent=JSON.stringify(e);return}",
+        "catch(e){r.removeEventListener('click',d,1);r.textContent=JSON.stringify(e);return}",
         "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n]))])",
         ".then(([m])=>m.default(s,names,d,regionPaths))})"
     );
     capture(&setup, open, mouse, drawings, cold, markup)
 }
 
-/// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
-/// a not-found route, as the router opens it.
+/// `route` and the routes it is declared under, up to its tab, and the first root under a not-found
+/// route. A page beside the tabs opens above the first root too (`opened_stack`).
 pub(crate) fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
+    // A tab starts a stack, also when it is declared under a page.
+    let parent = |row: &RoutesRow| row.parent.filter(|_| !row.tab).map(|p| p.0 as usize);
     let row = &plan.routes[route];
     let mut chain = vec![plan.str(row.name)];
-    let mut parent = match row.notfound {
+    let mut below = match row.notfound {
         true => crate::routes::first_root(plan),
-        false => row.parent.map(|p| p.0 as usize),
+        false => parent(row),
     };
-    while let Some(at) = parent {
-        chain.push(plan.str(plan.routes[at].name));
-        parent = plan.routes[at].parent.map(|p| p.0 as usize);
+    while let Some(at) = below {
+        let row = &plan.routes[at];
+        chain.push(plan.str(row.name));
+        below = parent(row);
     }
     chain
 }
@@ -429,18 +452,37 @@ pub(crate) fn admitted(
     map: &contract::SourceMap,
 ) -> bool {
     if plan.facts.route_options.client_shell {
-        return documents.len() == 1
-            && plan.route_guards.is_empty()
-            && !plan.routes.iter().any(|r| r.tab)
-            && plan.routes.iter().filter(|r| !r.notfound).nth(1).is_some()
-            && crate::routes::activated(plan, false)
-            && super::data_eligible(plan)
-            && !crate::routes::standalone(plan);
+        return shell_blockers(plan, documents).is_empty();
     }
     let written = map.wrote_notfound();
     #[cfg(test)]
     let written = written && !plan.facts.publication_work.count_written_notfound;
     shares(plan, documents, written) && super::data_eligible(plan)
+}
+
+/// Every rule of the plan's own that keeps a client shell's views in its one script.
+pub(crate) fn shell_blockers(plan: &Plan, documents: &[(String, String)]) -> Vec<&'static str> {
+    let stands = !crate::routes::activated(plan, false) || crate::routes::standalone(plan);
+    let mut rules = holding([
+        (
+            documents.len() != 1,
+            "A route has a document of its own for its head or web_entries",
+        ),
+        (!plan.route_guards.is_empty(), "The routes table has guards"),
+        (
+            plan.routes.iter().any(|r| r.tab),
+            "The routes table declares tabs",
+        ),
+        (
+            plan.routes.iter().filter(|r| !r.notfound).nth(1).is_none(),
+            "The app has one route",
+        ),
+        (stands, "No action or link moves between the routes"),
+        (crate::routes::split::selected(plan), PANES),
+    ]);
+    rules.extend(super::data_blockers(plan));
+    rules.extend(crate::drawing::Drawings::data_blockers(plan));
+    rules
 }
 
 /// Whether documents serve more than one authored route, or at least two concrete
@@ -461,6 +503,12 @@ fn shares(plan: &Plan, documents: &[(String, String)], written: bool) -> bool {
         return false;
     };
     routes.any(|r| r != first || crate::static_pages::is_static_pages_route(plan, &plan.routes[r]))
+}
+
+/// Whether a published route module holds a view.
+pub(crate) fn holds_view(module: &[u8]) -> bool {
+    let export = super::data_arms::ARM_EXPORT.as_bytes();
+    module.windows(export.len()).any(|at| at == export)
 }
 
 fn activation_body<'a>(html: &'a [u8], range: Range<usize>, file: &str) -> Result<&'a str, String> {
@@ -649,21 +697,13 @@ pub(crate) fn split(
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
     });
+    let late = shell.then(|| crate::control::large_presses::late_presses(plan));
     let cooperative = census.cooperative_boot;
-    let enabled = if drawings.in_control {
-        "&&!n.closest(':disabled:not(fieldset),[inert]')"
-    } else {
-        pick(mouse.event, "&&!n.closest(':disabled:not(fieldset)')")
-    };
     let below = Below::new(plan, census);
     let mut contexts = below.contexts();
     contexts.retain(|_, name| views.contains_key(*name));
     let mut source = runtime(
         library.as_deref(),
-        &crate::control_emission::disabled_guard(
-            enabled,
-            mouse.event && !plan.disabled_fieldsets().is_empty(),
-        ),
         plan.facts.tab_keys.replay_arrow(),
         mouse,
         drawings,
@@ -674,6 +714,8 @@ pub(crate) fn split(
         deferred,
         shell,
         &contexts,
+        &late.unwrap_or_default(),
+        Inert::for_plan(plan),
     );
     if !shell {
         source.insert_str(0, &format!("const regionPaths={manifest};"));

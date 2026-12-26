@@ -217,14 +217,18 @@ fn svg_references_publish_ids_that_css_escapes() {
   view:
     column:
       svg width=40 height=20:
-        path d="M0 0L20 10" fill="url('#soft shade')" stroke="url('#edge(ink') currentcolor"
+        defs:
+          linearGradient id="edge(ink)":
+            stop offset="0%" stop-color="red"
+            stop offset="100%" stop-color="blue"
+        path d="M0 0L20 10" fill="url('#soft shade')" stroke="url('#edge(ink)') currentcolor"
           marker-end="url('#arrow head')" mask="url('#soft mask')"
 "#,
     )
     .unwrap();
     for css in [
         r"fill:url(#soft\20 shade)",
-        r"stroke:url(#edge\(ink) currentcolor",
+        r"stroke:url(#edge\(ink\)) currentcolor",
         r"marker-end:url(#arrow\20 head)",
         r"mask:url(#soft\20 mask)",
     ] {
@@ -347,7 +351,7 @@ fn refused_commands_point_to_each_authored_call_in_shared_and_inlined_bodies() {
 }
 
 #[test]
-fn copy_text_uses_the_granted_clipboard_writer_only_when_reachable() {
+fn copy_text_needs_a_grant_and_no_script_that_loads_later() {
     use exact_pkg_clipboard::PACKAGE_ID;
 
     let source = r#"app App uses [clipboard]
@@ -374,9 +378,10 @@ component App:
     std::fs::write(&manifest, grant("clipboard.write")).unwrap();
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-    for script in ["exact-pkg/clipboard/*/clipboard.mjs", "exact-modules.*.mjs"] {
-        assert!(crate::tests::addressed(&request.out, script).is_some());
-    }
+    // A page that lost its connection after it opened can still copy.
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains("function copyText(") && !html.contains("import("));
+    assert!(crate::tests::addressed(&request.out, "exact-modules.*.mjs").is_none());
 
     let shared_source = format!(
         "use writeText from \"{PACKAGE_ID}\"\n{}",
@@ -398,15 +403,30 @@ component App:
     assert_eq!(
         html.matches("[moduleCommand,[\"clipboard\",\"writeText\",")
             .count(),
-        2
+        1
     );
 
     let (_quiet, quiet) = fixture(&source.replace("button \"Copy\" press=copy", "text title"));
     std::fs::write(quiet.app.join("app.json"), grant("clipboard.write")).unwrap();
     let result = build(&quiet);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
-    assert!(!quiet.out.join("exact-pkg").exists());
-    assert!(crate::tests::addressed(&quiet.out, "exact-modules.*.mjs").is_none());
+    let html = std::fs::read_to_string(quiet.out.join("index.html")).unwrap();
+    assert!(!html.contains("copyText"));
+}
+
+#[test]
+fn copy_text_says_why_nothing_was_copied() {
+    crate::tests::run_js(&format!(
+        "{}const written=[],said=[];console.error=(...words)=>said.push(words.join(' '));
+const turn=()=>new Promise(done=>setTimeout(done));
+const clipboard=value=>Object.defineProperty(globalThis,'navigator',{{value:{{clipboard:value}},configurable:true}});
+clipboard({{writeText:async text=>{{written.push(text);}}}});copyText('tea');await turn();
+if(written.join()!=='tea'||said.length)throw Error('copied: '+written+said);
+clipboard({{writeText:async()=>{{throw Error('no focus');}}}});copyText('tea');await turn();
+clipboard(undefined);copyText('tea');await turn();
+if(said.length!==2||!said.every(words=>words.includes('copyText copied nothing')))throw Error(said.join());",
+        include_str!("copy-text.js")
+    ));
 }
 
 #[test]
@@ -499,7 +519,7 @@ component App:
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(html.contains(r#"send(0,0,["outbox"])"#));
-    assert!(html.contains(r#""writeText",[{text:"clip"}]"#));
+    assert!(html.contains(r#"[copyText,"clip"]"#));
 }
 
 #[test]
@@ -834,17 +854,17 @@ fn authored_notfound_renders_its_own_state_and_provenance() {
 
 #[test]
 fn authored_notfound_with_unsupported_view_is_refused() {
-    // PressScale is Behaviour: it needs the host's held-press state.
+    // PressOpacity is Behaviour: it needs the host's held-press state.
     let source = NOTFOUND.replace(
         "text \"Authored missing page\"",
-        "text \"Authored missing page\"\n          :active\n            scale=0.9",
+        "text \"Authored missing page\" -exact-press-opacity=0.9",
     );
     let (_temp, mut request) = fixture(&source);
     request.development = false;
-    let d = refused(&request, "press_scale");
+    let d = refused(&request, "press_opacity");
     assert!(d.message.contains("notfound"), "{d:?}");
     let range = d.range.unwrap();
-    assert_eq!(&source[range.start..range.end], "scale");
+    assert_eq!(&source[range.start..range.end], "-exact-press-opacity");
 }
 
 #[test]
@@ -869,39 +889,27 @@ fn location_fields_do_not_capture_query_or_fragment_at_build() {
 }
 
 #[test]
-fn repeated_active_site_is_refused_with_its_range_and_fix() {
-    let temp = tempfile::tempdir().unwrap();
-    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repeated-active");
-    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
-    let request = Build {
-        app,
-        out: temp.path().join("site"),
-        development: false,
-        fragment: None,
-    };
+fn a_snapshot_refuses_a_repeated_active_site_with_its_range_and_fix() {
+    let loops = include_str!("../tests/fixtures/repeated-active/app.contract");
+    let source =
+        format!("routes nav:\n  home \"/\" render=build\n  notfound render=build\n{loops}");
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    let manifest = r#"{"app":{"id":"dev.exact.test","name":"Test"},"web":{"url_states":["/"],"snapshots":{}}}"#;
+    std::fs::write(request.app.join("app.json"), manifest).unwrap();
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Findings, "{:?}", result.findings);
     let d = &result.findings[0];
     assert_eq!(d.id, "web.repeated-active-site");
     assert!(d.message.contains("Node"), "{d:?}");
     let range = d.range.as_ref().unwrap();
-    assert_eq!(range.line, 10);
+    assert_eq!(range.line, 13);
     assert_eq!(
         &source[range.start..range.end],
         "button press=increment testId=\"repeated-press\":\n              text `${count}`"
     );
     assert!(d.fixes[0].title.contains("instance"), "{d:?}");
     assert!(!request.out.exists());
-}
-
-#[test]
-fn repeated_binding_without_a_repeated_handler_is_refused() {
-    let source = "component App\n  state count = 0\n  action increment\n    count = count + 1\n  view\n    column\n      button press=increment\n        text \"Add\"\n      for item in [1, 2] key=item\n        text `${count}`\n";
-    let (_temp, request) = fixture(source);
-    let result = build(&request);
-    assert_eq!(result.verdict, Verdict::Findings);
-    assert_eq!(result.findings[0].id, "web.repeated-active-site");
-    assert_eq!(result.findings[0].range.as_ref().unwrap().line, 10);
 }
 
 #[test]
@@ -1026,19 +1034,49 @@ fn an_interactive_day_label_publishes_in_the_scalar_page() {
 
     add_format_locales(&request);
     request.out = request.out.with_file_name("localized");
-    refused(&request, "Live formatDay needs the default en-US locale");
-}
-
-#[test]
-fn repeated_static_sites_still_ship_no_script() {
-    let (_temp, request) = fixture("component App\n  view\n    column\n      for item in [1, 2] key=item\n        text \"Static\"\n");
-    let mut request = request;
-    request.development = false;
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-    assert_eq!(html.matches(">Static</div>").count(), 2);
-    assert!(!html.contains("<script"));
+    assert!(html.contains("function $localDay("));
+}
+
+/// The exceptions of LLP 1172.011 E1 do not reach a page that no other page opens in place.
+#[test]
+fn a_single_page_and_pages_with_ordinary_links_ship_no_script() {
+    let single = r#"component App:
+  view:
+    column:
+      for item in [1, 2] key=item:
+        text "Static"
+"#;
+    let linked = r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        link "About" href="/about"
+      if top(nav).name == "about":
+        link "Home" href="/"
+"#;
+    for (source, pages) in [
+        (single, &["index.html"][..]),
+        (linked, &["about/index.html", "index.html"]),
+    ] {
+        let (_temp, mut request) = fixture(source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        for page in pages {
+            let html = std::str::from_utf8(&site.files[*page]).unwrap();
+            assert!(html.contains("Static") || html.contains("<a "), "{html}");
+        }
+        for (file, bytes) in &site.files {
+            let module = file.ends_with(".js") || file.ends_with(".mjs");
+            let inline = bytes.windows(7).any(|part| part == b"<script");
+            assert!(!module && !inline, "{file} has a script");
+        }
+    }
 }
 
 fn url_script(request: &Build) {
@@ -1232,4 +1270,20 @@ fn text_shadow_and_font_settings_print_as_css() {
     ] {
         assert!(html.contains(css), "{css}");
     }
+}
+
+#[test]
+fn css_keeps_missing_colour_components() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  view:
+    text "Ink" color="rgb(10 none 30 / none)" background-color="light-dark(red, hsl(none 30% 10%))"
+"#,
+    )
+    .unwrap();
+    assert!(
+        html.contains("color:color(srgb 0.0392156862745098 none 0.11764705882352941 / none)"),
+        "{html}"
+    );
+    assert!(html.contains("hsl(none 30% 10%)"), "{html}");
 }

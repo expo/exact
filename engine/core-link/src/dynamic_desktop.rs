@@ -4,10 +4,15 @@ use exact_core_plan::{native_tables::NativeTables, Links, StyleColumn};
 /// [`dynamic_images`] for a desktop host that also reports each image's failure and
 /// whose scroller reads scroll margins and padding.
 pub const fn dynamic_desktop(column: StyleColumn) -> Links {
-    const NATIVE: &NativeTables = &NativeTables::DYNAMIC
+    const WINDOW: NativeTables = NativeTables::DYNAMIC
         .with_scroll_spacing()
         .with_text_export()
-        .with_web_links();
+        .with_web_links()
+        .with_kept_window();
+    #[cfg(not(feature = "frame-moves"))]
+    const NATIVE: &NativeTables = &WINDOW;
+    #[cfg(feature = "frame-moves")]
+    const NATIVE: &NativeTables = &WINDOW.with_frame_moves();
     let links = dynamic_images(column);
     Links {
         native: Some(NATIVE),

@@ -25,9 +25,14 @@ others are called as functions.
 | --- | --- | --- |
 | `performanceNow()` | Milliseconds on the runner's clock since this launch of the app (it restarts at 0 on every launch; the driver's clock under the agent, from 0), as the web's `performance.now()`, not `Date.now()`: the date is `time.epochAtZero + performanceNow()`, with `resource time = exactTime() as shape T` declared, and that sum is what anything stored or sent takes ([The date](../../../docs/site/pages/contract.md#the-date)). `now()` is refused (`type-now-renamed`) with both repairs. A read does not schedule a render, and a derive that reads it is not read again as time passes (when it is depends on the host's clock), so a value that follows the clock comes from a timer: keep the time in state that a `task … every` action writes | `performanceNow() - startedAt`, in a timer's action, is the milliseconds since `startedAt` |
 | `utcOffsetAt(ms, timeZone)` | `option<number>` in minutes east of UTC at the given Unix milliseconds in an IANA zone. Pass `time.timeZone` from `resource time = exactTime()` for the reader’s zone. Fractional milliseconds truncate toward zero. An unknown zone, non-finite value or UTC year outside 1–9999 gives `none`. | `utcOffsetAt(1772944200000, "America/New_York")` is `some(-300)` |
-| `formatTime(ms, offsetMinutes, "short" or "2-digit")` | String; fixed offset east of UTC, in the [format locale](#formatting-by-locale) (`exactTime().utcOffset` is the zone's offset now, answered again when it changes). `"short"` is `Intl.DateTimeFormat`'s `{ timeStyle: "short" }`; `"2-digit"` is `{ hour: "2-digit", minute: "2-digit" }`, each locale's own pattern for it (`01:02 AM` in en-US, `凌晨01:02` in zh-TW) | `formatTime(1790000000000, 0, "short")` is `"2:13 PM"`; `formatTime(3720000, 0, "2-digit")` is `"01:02 AM"` |
-| `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "iso" or "weekday" or "weekday-narrow")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de). `"weekday"` gives the full weekday name and `"weekday-narrow"` its narrow form (`Thursday` and `T` in en-US, `木曜日` and `木` in ja). A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([The date](../../../docs/site/pages/contract.md#the-date)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"` in en-US |
-| `formatDay(then, now, offsetMinutes, "day" or "day-time" or "list" or "section")` | String; `then`'s day named from `now`'s, both at the one offset (its calendar days, so a DST change between them is not applied), in the [format locale](#formatting-by-locale); in en-US: `"day"` is `Today`, `Yesterday`, `Tomorrow`, else `formatDate`'s `"medium"`; `"day-time"` adds ` at ` and `formatTime`'s time (`Today at 4:42 PM`, `Oct 11, 2026 at 4:42 PM`); `"list"` is Mail's and Notes' list label: the time today, `Yesterday`, the weekday two to six days back, else `10/11/26` (a later day too); `"section"` is a chat's day separator: `Today`, `Yesterday`, `Tomorrow`, the weekday two to six days either side, else `Thu, Oct 15`, with the year when it is not `now`'s (`Sun, May 4, 2025`). Pure: `now` is the app's ticked clock ([The date](../../../docs/site/pages/contract.md#the-date)); `""` when either instant is outside years 1–9999 | `formatDay(1790000000000, 1790000000000 + 86400000, 0, "day")` is `"Yesterday"` |
+| `timestampAt(day, "HH:MM", timeZone)` | `option<number>` holding the Unix milliseconds at which clocks in an IANA zone show that time on that `YYYY-MM-DD` day, the reverse of `utcOffsetAt`. The time is on the 24-hour clock, as `input type="time"` gives it. When the clocks go forward they skip an hour, and when they go back they show one twice. Both give `none`, as Temporal’s [`disambiguation: "reject"`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Temporal/ZonedDateTime/from#disambiguation) refuses them, and so does an invalid day or time, an unknown zone and a UTC year outside 1–9999. | `timestampAt("2026-03-08", "05:00", "America/New_York")` is `some(1772960400000)` |
+| `formatTime(ms, offsetOrZone, "short" or "2-digit")` | String; at a fixed offset in minutes east of UTC, or in an [IANA time zone](https://www.iana.org/time-zones) given by name, in the [format locale](#formatting-by-locale). `exactTime().utcOffset` is the offset now, answered again when it changes; for a stored time pass `time.timeZone`, which takes the zone's offset at `ms`. An unknown zone prints `""`. `"short"` is `Intl.DateTimeFormat`'s `{ timeStyle: "short" }`; `"2-digit"` is `{ hour: "2-digit", minute: "2-digit" }`, each locale's own pattern for it (`01:02 AM` in en-US, `凌晨01:02` in zh-TW) | `formatTime(1790000000000, 0, "short")` is `"2:13 PM"`; `formatTime(3720000, 0, "2-digit")` is `"01:02 AM"` |
+| `formatShortcut(chord)` | String. Pass one `aria-keyshortcuts` chord. An invalid chord or a list gives `""`. The published HTML leaves the label empty until the page reads the keyboard platform. | `formatShortcut("Mod+Shift+O")` gives `"⇧⌘O"` on macOS and `"Ctrl+Shift+O"` on Windows |
+| `formatDate(msOrDayKey, offsetOrZone, "medium" or "month-year" or "month-day" or "iso" or "month" or "month-short" or "weekday" or "weekday-short" or "weekday-narrow" or "full")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de). `"month"` and `"month-short"` give standalone month names (`December`, `Dec` in en-US). `"weekday"`, `"weekday-short"` and `"weekday-narrow"` give standalone weekdays (`Thursday`, `Thu`, `T` in en-US). `"full"` is `{ dateStyle: "full" }`: `Thursday, December 24, 2026` in en-US, `2026年12月24日 木曜日` in ja. The app selects the language. Argument two is the offset in minutes, or an [IANA time zone](https://www.iana.org/time-zones) by name, which takes the zone's offset at that instant. A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset or zone. Every style prints `""` for invalid input, an unknown zone, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([The date](../../../docs/site/pages/contract.md#the-date)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"` in en-US |
+| `formatDateRange(startKey, endKey, "medium" or "month-year" or "month-day")` | String; two `YYYY-MM-DD` keys as `Intl.DateTimeFormat`'s [`formatRange`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat/formatRange) prints them with `formatDate`'s options for that style. A month or year that both dates share is written once where the locale does so: `Sep 3 – Oct 9, 2026` in en-US, `03.–09.09.2026` in de, `2026/09/03～2026/09/09` in ja. Dates in two years show both years, except with `"month-day"` in a few locales such as `fa`, as in `Intl`. Equal dates print one date, and `"month-year"` prints one month for two days of it. An end before the start keeps the order given. An invalid key prints `""` | `formatDateRange("2026-09-03", "2026-09-09", "medium")` is `"Sep 3 – 9, 2026"` in en-US |
+| `formatDay(then, now, offsetOrZone, "day" or "day-time" or "list" or "section")` | String; `then`'s day named from `now`'s, both at the one offset, or each at its own offset in an [IANA time zone](https://www.iana.org/time-zones) given by name. Pass `time.timeZone` so that a day before a clock change keeps its own day. The label is in the [format locale](#formatting-by-locale); in en-US: `"day"` is `Today`, `Yesterday`, `Tomorrow`, else `formatDate`'s `"medium"`; `"day-time"` adds ` at ` and `formatTime`'s time (`Today at 4:42 PM`, `Oct 11, 2026 at 4:42 PM`); `"list"` is Mail's and Notes' list label: the time today, `Yesterday`, the weekday two to six days back, else `10/11/26` (a later day too); `"section"` is a chat's day separator: `Today`, `Yesterday`, `Tomorrow`, the weekday two to six days either side, else `Thu, Oct 15`, with the year when it is not `now`'s (`Sun, May 4, 2025`). Pure: `now` is the app's ticked clock ([The date](../../../docs/site/pages/contract.md#the-date)); `""` for an unknown zone or when either instant is outside years 1–9999 | `formatDay(1790000000000, 1790000000000 + 86400000, 0, "day")` is `"Yesterday"` |
+| `formatDuration(ms, "short" or "long", units)` | String; a length of time in milliseconds as whole units, in the [format locale](#formatting-by-locale). `units` is `"hours-minutes"` (the default), `"hours-minutes-seconds"` or `"minutes"`. Nothing is rounded up, and hours have no upper end (`25 hr`). A part that is zero is left out (`1 hr`). A length shorter than the smallest unit asked for is shown in seconds (`42 sec`), and zero in the smallest unit asked for (`0 min`). A negative length has one sign, in front. `NaN` and the infinities print `""`. There is no clock style such as `1:01:00`; another style or other units are refused (`type-format-style`) | `formatDuration(3660000, "short")` is `"1 hr 1 min"`, and `"1 hour, 1 minute"` with `"long"` |
+| `formatNumber(bytes, "file")` | String; a count of bytes as a file manager shows it, in the [format locale](#formatting-by-locale). Below 1,000 it is whole bytes with the plural of the language (`1 byte`, `42 bytes`). Above, the units are decimal (1 KB is 1,000 bytes): KB without a fraction, MB with at most one digit, GB, TB and PB with at most two. The number is rounded half away from zero before the unit is chosen, so 999,999 is `1 MB`. A negative count keeps its sign; `NaN` and the infinities print `""`. It takes no digit count (`type-format-style`) | `formatNumber(1500000, "file")` is `"1.5 MB"`, `1,5 Mo` in fr |
 | `formatNumber(n, "compact")` | String; admitted deterministic compact format (`1.2K`) | `formatNumber(1249, "compact")` is `"1.2K"` |
 | `formatNumber(n, "decimal")`, `formatNumber(n, "decimal", digits)`, `formatNumber(n, "percent")`, `formatNumber(n, "percent", digits)`, `formatNumber(n, "currency", "USD")` | String; `Intl.NumberFormat`'s deterministic forms in the [format locale](#formatting-by-locale), in en-US: `"decimal"` is grouped with at most three fraction digits (`1,234.567`), and with `digits`, a whole-number literal from 0 to 100, exactly that many (`minimumFractionDigits` and `maximumFractionDigits` both `digits`: `formatNumber(1, "decimal", 1)` is `1.0`, `1,0` in de), `"percent"` moves the point two places before rounding. It uses zero fraction digits by default and the same literal `digits` rule as `"decimal"` (`formatNumber(0.996, "percent", 1)` is `99.6%`), `"currency"` takes an ISO 4217 code literal and prints its symbol and fraction digits (`$1,481.47`, `-$5.00`, `¥1,235`, `CHF 5.00`; the codes are USD, EUR, GBP, JPY, CNY, INR, CAD, AUD, NZD, HKD, SGD, CHF, SEK, NOK, DKK, PLN, MXN, BRL, KRW, ZAR, TWD, ILS, PHP and VND). Each rounds the value's shortest decimal digits half away from zero, as `Intl` does (`1.005` is `$1.01`, where `toFixed` says `1.00`), and signs a negative zero (`-0`); `NaN` and the infinities print `""`. The code is written with `"currency"` only (`type-format-style`) | `formatNumber(1481.47, "currency", "USD")` is `"$1,481.47"` |
 | `n.toFixed(digits)` | String; JavaScript's `Number.prototype.toFixed`: the binary value rounded (`(1.005).toFixed(2)` is `"1.00"`), a tie away from zero, `-0.001` at 2 is `"-0.00"`, `1e21` and up as `toString` prints; one declared difference: `NaN` and the infinities print `""`. `digits` is a whole-number literal 0–100 | `(3.14159).toFixed(2)` is `"3.14"` |
@@ -59,6 +64,7 @@ others are called as functions.
 | `text.endsWith(suffix)` | Boolean, case-sensitive | `"photo.png".endsWith(".png")` is `true` |
 | `text.trim()` | String, JavaScript whitespace/line-terminator trimming | `"  milk ".trim()` is `"milk"` |
 | `text.slice(start, end?)` | String; JavaScript's `slice` over UTF-16 code units: fractions truncate, NaN is 0, a negative index counts from the end, an omitted `end` is the end; a cut surrogate half is U+FFFD | `"Tuesday".slice(0, 3)` is `"Tue"` |
+| `firstGraphemes(text, n)` | String; Exact's own, not the web's: the first `n` characters as people see them (Unicode's extended grapheme clusters), in the text's own spelling. `""` for `n` of 0 or less, the whole text when it has fewer. A computed `n` truncates; a literal one is a whole number | `firstGraphemes("👩‍💻A", 1)` is `"👩‍💻"` |
 | `xs.slice(start, end?)` | `T[]`; the items, the indices clamped as text's are | `[1, 2, 3, 4].slice(1)` is `[2, 3, 4]` |
 | `xs.concat(T[])` | `T[]`; both lists' items in order (`[...xs, x]` is `xs.concat([x])`) | `[1, 2].concat([3])` is `[1, 2, 3]` |
 | `xs.flat()` | `T[]`; a list of lists' items in order, one level, as the web's `flat()`. It takes no depth (`flat(2)` is refused): two levels are `xs.flat().flat()`, and the web's `flatMap` is `xs.map(x => …).flat()` when the callback returns a list (`xs.map(x => …)` when it returns one value) | `[[1], [2, 3]].flat()` is `[1, 2, 3]` |
@@ -91,10 +97,11 @@ others are called as functions.
 | `searchParam(entry, name)` | String | `searchParam(top(push(nav, "/item/7?tab=notes")), "tab")` is `"notes"` |
 | `fragment(entry)` | String: what the entry's location had after `#`, fragment-encoded as the browser's `hash` is, `""` when none. It is no part of the screen: `/item/7#moves` is the visit to `/item/7`, and a `push`, `replace` or `go` that changes only the fragment changes it on that visit. Written as `path("item", id) + "#moves"`, or `href="#moves"` on a `link` to the screen shown. On the web, a session that reads `fragment(entry)` looks for the matching `id` as content arrives. A missing target leaves the reader in place on the same visit. Native hosts fall back to the top of the route. | `fragment(top(push(nav, "/item/7#moves")))` is `"moves"` |
 | `sharedFiles(entry, name)` | `SharedFiles`: `{files: Picked[], dropped, pending}`, the files a received share carried, by the token in the entry's `name` parameter; `pending` counts those still being copied, and a token the host did not set this launch answers no files | `sharedFiles(top(nav), "files").files.length` is the count of shared files that have landed |
-| `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. On macOS and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
+| `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. An entry can give one text for each plural form (`contract vocab plural`). In native apps and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `rangeFrame(id, start, end)` | `Geometry` (actions only). The web host reads `start` and `end` as UTF-16 offsets in a text control such as a `textarea` and returns the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root). The web measures this natural height. The other hosts and `exact test` give the height the element has now, as `frame` does | `measure("note").height`, in an action, is the note's natural height on the web |
+| `scrollMetrics(id)` | `option<ScrollMetrics>`, actions only: `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` of the scroller with this `id`, as its `scroll` event reports them. A virtualized list answers its whole extent and mounts no row to answer. `none` when no shown element with this `id` scrolls | `scrollMetrics("feed")`, in an action, is `some(m)`; there is more below while `m.scrollTop + m.clientHeight < m.scrollHeight` |
 | `elementFromPoint(x, y)` | `option<string>`, actions only; the `id` of the front-most of `frame`'s boxes at the viewport point, or of its nearest ancestor with one (DOM's `elementFromPoint(x, y)?.closest("[id]")?.id`): a box reaches as far as its `-exact-hit-slop`, ancestors' overflow clips apply, `pointer-events: none` and hidden boxes are passed over. The front modal's host-reported backdrop also hits where it accepts input, beneath later top-layer content | `elementFromPoint(x, y)`, in a pointer action, is `some("card-3")` over that card |
 | `elementsFromPoint(x, y)` | `string[]`, actions only; own ids of every hit box, including hit ancestors, front to back; id-less boxes skipped, with `elementFromPoint`'s clips, transforms and skips. The front modal's host-reported backdrop includes its own id once where it accepts input, beneath later top-layer content | `elementsFromPoint(e.clientX, e.clientY)` sees through an Inspect overlay |
 | `querySelectorAll(selector)` | `string[]`, actions only; only `[data-word~="value"]` for a declared `data-*` word; own ids of mounted, displayed, non-inert matches in tree order, excluding covered routes and unselected tabs; any other dynamic selector gives `[]` | `querySelectorAll("[data-paint~=\"accent\"]")` lists the accent nodes |
@@ -147,6 +154,14 @@ as one, `か` followed by U+3099 as two and `が` as one. Both `text.length` and
 `Array.from` only with one string and an immediate `.length`. A local binding
 named `Array` takes precedence.
 
+`firstGraphemes(text, n)` cuts between characters as a reader sees them.
+`firstGraphemes(word, 1)` keeps `か` with a U+3099 after it, a flag, a joined
+emoji and a carriage return with its line feed whole, where `word.slice(0, 1)`
+takes one UTF-16 code unit. The compiler and the native hosts use Unicode 18's
+boundary rules and the web uses the browser's `Intl.Segmenter`. For a character
+or a joined emoji newer than the browser's Unicode version, the page can end
+the prefix at another place.
+
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no
 locale (`"09:30" < "10:00"`, `"Z" < "a"`). `slice` and `replaceAll` work on code
@@ -169,6 +184,8 @@ makes at most n·⌈log₂ n⌉ of them, which is the cost the budget does not c
 So 5,000 rows filtered and then sorted take 10,000 of the 65,536 steps, and
 the sort of 30,000 is about 450,000 comparisons on every evaluation that reads
 it, which a `derive` makes once per change of what it reads.
+A component's `derive` that a callback reads is charged again for each item.
+Pass its value as an argument of a `fn` to charge it once.
 
 To count the selected rows on a page, keep the selected IDs in list state and
 write `derive count = visible.filter(id => selected.includes(id)).length`.
@@ -183,7 +200,7 @@ Compiler intrinsics and special forms additionally include:
 | Form | Meaning | Example |
 | --- | --- | --- |
 | `pending(subject)` | Boolean. A resource or mutation request is in flight. A collection is opening. A named write has an admitted edit awaiting settlement. | `pending(saved)` is `true` from `send saved = …` until its reply |
-| `current(resourceOrCollection)` | Boolean. A resource shows an answer for its current call arguments. A placeholder, an answer for other arguments or a closed `when` gate makes it false. A refresh or a change to `with` keeps a matching answer current even if the request fails. The web refuses `current` on HTTP resources without pagination. A collection has a usable run for its current demand. | `current(cards) && failed(cards)` means the refresh failed and the displayed cards still match the arguments |
+| `current(resourceOrCollection)` | Boolean. A resource shows an answer for its current call arguments. A placeholder, an answer for other arguments or a closed `when` gate makes it false. A refresh or a change to `with` keeps a matching answer current even if the request fails. The web refuses `current` on a resource with `for`. There, compare a field of each answer with what the row asks for. A collection has a usable run for its current demand. | `current(cards) && failed(cards)` means the refresh failed and the displayed cards still match the arguments |
 | `failed(subject)` | Boolean for a resource, mutation, collection or named write. A one-shot resource reports whether its latest request failed, even when it still shows a previous answer. Starting another request clears the flag. | `failed(cards)` covers both a failed first load and a failed refresh |
 | `failure(subject)` | `option<Failure>` for a resource, mutation, collection or named write. It is `none` until a failure, then `some({ code, message, reason })`. A one-shot resource reports a failed refresh alongside the previous answer. A new request clears the failure, even with identical arguments. `code` is the nonempty source `reason` when supplied, otherwise one of the infrastructure codes below, the same on every host. `message` is the detail shown in `state.failed` and can differ by host. `reason` is the source's refusal string (such as `SLOT_FULL` or `E_RULE`), else `""`. | `match failure(cards) { case some(e) => e.code, case none => "" }` |
 | `path("route", args…)` | Checked encoded route location | `path("item", "7")` is `"/item/7"` |
@@ -192,7 +209,7 @@ Compiler intrinsics and special forms additionally include:
 | `some(expr)` | Construct an option | `some(3)` is an `option<number>` holding 3 |
 | `DeclaredShape(field=value, …)` | Construct a record. Omitted fields take their declared defaults, such as `ml: number = 0`. | `Day(key="mon", ml=0)` is a `Day` |
 | `base with { field: value, … }` | Update a record. In one block of an action, including the actions it calls, `d = d with { … }` updates of one state `d` combine if no later one reads the whole record, or reads or changes a field that an earlier one changed. | `d with { ml: d.ml + 250 }` is `d` with `ml` changed |
-| `pendingMore(feed)` | Boolean. A resource with `pages` is loading a page after the first. `pending` covers the first page. | `pendingMore(feed)` is `true` from `more feed` until its reply |
+| `pendingMore(feed)` | Boolean. A resource with `pages` is loading a page after the first. `pending` covers the first page. | `pendingMore(feed)` is `true` from `more feed` until its reply, also while the request waits for a `refresh` |
 | `failedMore(feed)` | Boolean. The request for a page after the first failed. Earlier pages stay. `retry` asks for the page again. | `failedMore(feed)` is `true` once the second page fails |
 | `failureMore(feed)` | `Failure?`. Gives the error for a failed request for a later page. Use `failure(feed)` for the first page. | `match failureMore(feed)` with `case some(f)` reads `f.code` |
 | `hasMore(feed)` | Boolean. The last page supplied a next token and the page count is below `limit`. A failed request for the next page leaves it `true`. | After checking `failedMore(feed)`, use `hasMore(feed)` to offer "Load more" |
@@ -263,10 +280,111 @@ preparing the request. For a mutation named `saved`, writing `saved = none`
 in its handler acknowledges only that failure. It preserves the last answer
 and any newer send.
 
-A child component can own a mutation at a fixed use, under an `if` or in a
-view `match` arm for an enum, a string or the outcome of a resource or
-mutation. Keep the mutation outside `for` rows, option `match` arms (`some`
-and `none`), tab panels, route screens and components with `key=`.
+When rows share a `parallel` mutation, give each send a key to tell them apart:
+
+```contract
+type Reply = { ok: bool }
+
+source archive(id: string) -> Reply:
+  url "https://mail.example/archive"
+  method "POST"
+  body json
+
+component App:
+  state failedId = ""
+  mutation archived as shape Reply parallel
+    on failed(e, id):
+      failedId = id
+  action remove(id: string):
+    failedId = ""
+    send archived = archive(id) key=id
+  view:
+    column:
+      for id in ["a", "b"] key=id:
+        row:
+          button (failedId == id ? "Retry" : "Archive") press=remove(id)
+          if pending(archived, id):
+            text "Saving"
+```
+
+`pending(archived, id)` is true until the last send with that key ends, while
+`pending(archived)` covers every send. The second parameter of `on failed(e, id):`
+is the key of the send that failed, even if its row has left the list. The key is
+a string, number or bool, and every send to the mutation supplies one of the same
+type. It stays in the app: `archive` declares one parameter, and the request
+carries only that. As for any `parallel` mutation, at most 64 sends can be waiting.
+
+The slot of a `parallel` mutation skips a reply when a later send has already
+answered or failed. To handle every reply, name an action in `then` that takes the
+reply and, when the sends have `key=`, the key:
+
+```contract
+type Reply = { revision: number }
+
+source store(id: string, text: string) -> Reply:
+  url "https://notes.example/store"
+  method "POST"
+  body json
+
+component App:
+  state log = ""
+  mutation saved as shape Reply parallel then landed
+  action save(id: string):
+    send saved = store(id, "Hello") key=id
+  action landed(reply, id):
+    log = `${log} ${id} is at ${reply.revision}.`
+  view:
+    column:
+      for id in ["a", "b"] key=id:
+        button `Save ${id}` press=save(id)
+      text log
+```
+
+`landed` runs once for each reply, on a turn of its own, in the order the replies
+arrive. Failures join the same order through `on failed`. An action of the root also
+receives the reply to a row that has left the list. A mutation without `parallel`
+keeps its reply in the slot until `then` runs, so its action takes no parameters and
+reads the slot.
+
+A child component can own a mutation in any of these places:
+
+- at a fixed use, under an `if` or in any view `match` arm, including `some`
+  and `none`;
+- in a keyed `for` row, such as `Editor(id=id)` under
+  `for id in ["one", "two"] key=id:`;
+- on a component with `key=`, such as `Editor(id=selected) key=selected`;
+- on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`;
+- in a tab panel.
+
+Each row, key, option arm, tab panel or route visit has its own pending state,
+reply and failure. A `then` or `on failed(e)` runs in the child that sent, so a
+link component can open the browser itself:
+
+```contract
+use openBrowser, BrowserResult from "@exact/in-app-browser"
+component App:
+  view:
+    column:
+      for page in ["privacy", "terms"] key=page:
+        ExternalLink(page=page)
+component ExternalLink(page: string):
+  mutation opened as shape BrowserResult
+  action open:
+    send opened = openBrowser(url=`https://example.com/${page}`)
+  view:
+    column:
+      button page press=open disabled=pending(opened)
+      if failed(opened):
+        text "This page did not open."
+```
+
+A child that also owns a data resource or a task has fewer places:
+
+- With a data resource, do not use a component `key=` or a `some` or `none`
+  arm. In a row, use one `for` that is not virtualized, and put no `if`,
+  `match` or second `for` around the loop or around the child in its row.
+- With a task, use the child only at a fixed place, under an `if` or in a
+  `match` arm other than `some` and `none`.
 
 If the child unmounts during a send, the session keeps the accepted write
 until it finishes or the session ends. Unmounting clears the mutation's
@@ -316,19 +434,19 @@ The Contract compiler accepts every function in the table above, while individua
 Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
-  `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles`
-  are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
+  `elementFromPoint`, `elementsFromPoint`, `querySelectorAll`, `scrollMetrics` and
+  `sharedFiles` are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
   for the current selection. `frame` and `measure` answer on every host.
-  `formatTime`, `formatDate`, `formatNumber` and `formatDay` use the selected
-  table on macOS. Other native targets accept only the default `en-US` format
-  locale.
+  `formatTime`, `formatDate`, `formatDateRange`, `formatDuration`, `formatNumber` and `formatDay`
+  use the selected table on every host.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `formatDecimal`, `elementFromPoint`,
   `elementsFromPoint` and `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
-  Live `formatNumber` calls support all four styles, including an optional
-  fraction digit count for `"decimal"` and `"percent"`. Like `formatTime`, `formatDate` and
-  `formatDay`, they require the default `en-US` format locale.
+  Live `formatNumber` calls support every style, including an optional
+  fraction digit count for `"decimal"` and `"percent"`. Live formats use the selected
+  table. Times keep the hour cycle of the language, because a browser does not tell a
+  page about the person's 24-hour setting.
 
 `calendarAdd` and `calendarDiff` work on every host and in published pages.
 Both operate on day keys without reading a clock, time zone or locale.
@@ -343,17 +461,19 @@ prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
 match ends the search, even when it is the base table. If no language matches,
 Exact uses the base table. Some apps do not read this list yet: terminal apps,
 iOS apps with a collection, macOS and Linux apps with an account collection, and
-Linux apps with `app.ts`, HTTP data, native modules or signed updates.
+Linux apps with `app.ts`, HTTP data, native modules or signed updates. Their
+texts and formats use the base table.
 
-On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
-available table among `de-AT`, `de` and the base table. On macOS the switch
-takes effect when the action commits and lasts for the session. A web page
-saves the tag when local storage is available and switches when the table is
-ready. Use `setLocale("")` to follow the system or browser language again.
-Other targets reject `setLocale`.
+In native apps and live standalone web pages, `setLocale("de-AT")` chooses the
+first available table among `de-AT`, `de` and the base table. In a native app
+the switch takes effect when the action commits, and the app keeps the tag where it
+keeps persisted root state, so the first frame of the next launch is in that
+language. An app that cannot save persisted state keeps the choice for the session.
+A web page saves the tag when local storage is available
+and switches when the table is ready. Use `setLocale("")` to follow the system or browser language again.
 
-The compiler prepares locale data for `formatTime`, `formatDate`, `formatDay` and
-`formatNumber` (ICU 78.1, CLDR 48). The runtime limits above still apply.
+The compiler prepares locale data for `formatTime`, `formatDate`, `formatDateRange`,
+`formatDuration`, `formatDay` and `formatNumber` (ICU 78.1, CLDR 48). The runtime limits above still apply.
 For example, the formats for a `de` table include
 `26.09.2026`, `September 2026`, `13:02`, `1.234,5`, `26 %`, `1.234,50 €`,
 `1,2 Mio.` and `Heute, 13:02`. An app with no tables, or with only `en` and `en-US`
@@ -376,6 +496,11 @@ plan; a host carries none.
   time (`Heute, 13:02`; en-US `Today at 1:02 PM`). A `"section"` label begins with a
   capital as a line does, the locale's first letter upper-cased (`Mercredi`,
   `Jeu. 15 oct.`, `Dim. 4 mai 2025`); its dates are CLDR's `MMMEd` and `yMMMEd`.
+- **`"file"`'s units** are CLDR's: the long name of a byte (`42 octets` in fr, `42 bajty` in pl)
+  and the short names above it (`1,5 Mo`, `1,5 MB`). English writes `KB` for CLDR's `kB`, as
+  file managers do.
+- **`formatDuration`'s units and joins** are CLDR's: `1 h et 1 min` in fr, `1 godz. i 1 min` in
+  pl, `1 時間 1 分` in ja. Short English has a space between the parts, where CLDR has a comma.
 - **`"iso"`** is `YYYY-MM-DD` in every locale.
 
 ## Origin collection forms
@@ -413,6 +538,8 @@ Positions are whole numbers from 1 to 2,147,483,647. Sizes are whole numbers fro
 
 A role expression can have several results. At least one must allow the attribute. Linux and Windows refuse these attributes by name. iOS, macOS and Android accept them on supported roles and leave them out of the accessibility tree.
 
+`aria-actions` takes the literal ids of one or more buttons, separated by spaces. Each is a `button` with `press` in the same component. Use the attribute on a `text`, a `button`, a `link` or an element with a widget role. iOS and macOS offer each press as an accessibility action on that element, the web writes the attribute, and the other targets refuse it.
+
 ## Authored tests
 
 `app.test.contract` holds the tests and [properties](#properties) of the app beside it.
@@ -443,7 +570,7 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. It accepts only a leading `at`, plain `tap "<id>"`, `type "<id>" "<text>"`, `type "<id>" key "Enter"`, `back`, `expect text`, `expect tree` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the pointer, key and drag steps that only a browser runs](#steps-that-need-a-host), `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -454,7 +581,7 @@ browser has a page to go back to. The two hostless commands report the first tes
 
 Put launch lines before the first interaction or check. A top-level launch line applies
 to every test unless the test overrides it. For example, a shared `size` also reaches
-tests marked `on web`, where the browser runner refuses it.
+tests marked `on web`. The browser applies both supported preferences at launch only.
 
 Give each launch setting once per test. You can set one `stored` value per state and
 one `prefer` value per preference. Give one reply or failure per source or per URL
@@ -463,17 +590,21 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | Form | Rule | Example |
 | --- | --- | --- |
 | `size WIDTHxHEIGHT` | The opening viewport, in positive whole points. | `size 390x844` |
-| `at "<path>"` | The URL the app opens at, starting with `/`, with its query and fragment. | `at "/item/7#moves"` |
-| `before data` | The first step runs before the app's first replies land. | `before data` |
+| `at "<path>"`, `open "<path>"` | The URL the app opens at, starting with `/`, with its query and fragment. | `at "/item/7#moves"` |
+| `before data` | The first step runs before the app's first replies land. `exact test` and `exact test web` hold those from `answer fetch`, `answer source`, `answer call`, `fail call` and the app's own functions. Neither holds a failure that `fail fetch` gives a Contract source. | `before data` |
+| `stored secret "<name>" "<value>"` | Seed an in-memory `auth.secret` or `secret.keep` name before the opening path. | `stored secret "auth.token" "abc"` |
 | `stored NAME JSON` | The stored value of a root state declared with `persist`. | `stored draft "Soup"` |
 | `epoch "<date>"`, `epoch MS`, `epoch now` | Sets the date at clock zero to an ISO date (optionally with a time and offset), whole Unix milliseconds or the current time. Use an instant on or after 1970-01-01 UTC. | `epoch "2026-09-21T12:00:00Z"` |
 | `time-zone "<zone>"` | An IANA time zone. | `time-zone "Asia/Tokyo"` |
+| `locale "<tag>"` | A BCP 47 language tag. The app chooses among the languages it ships as it does on a device. | `locale "fr-FR"` |
 | `prefer NAME VALUE` | `prefers-color-scheme` (`dark`, `light`), `prefers-reduced-motion` (`reduce`, `no-preference`), `visibility-state` (`hidden`, `visible`), `root-font-size`, `safe-area`, `hinge` or `permission.notifications` (`granted`, `denied`). Quote a value that holds a number. | `prefer safe-area "47 0 34 0"` |
 | `answer events "<resource>" with [at MS JSON, …] [close at MS or error at MS]` | Supply an ordered list, optionally empty, for each subscription to a declared HTTP or local module stream. Times are whole milliseconds since subscription. Omit the end to keep the stream open. | `answer events "message" with [at 99 {"text":"Hi"}, at 100 {"text":"!"}] close at 101` |
 | `answer fetch "<prefix>" [method METHOD] with STATUS [header "<name>" "<value>"]… [BODY]` | Answers matching requests. The longest matching prefix wins. At the same prefix, a rule for the method wins over one for all methods. The status is from 200 through 599, without the redirects 301, 302, 303, 307 and 308. The body is quoted text or JSON, up to 64 KiB, and empty for 204, 205 and 304. | `answer fetch "https://api.example.com/meals" method GET with 200 header "ETag" "1" [{"id": 1}]` |
 | `answer call "<name>" with JSON`, `answer source "<name>" with JSON` | Supplies up to 64 KiB of JSON matching the return type of the named source or module operation. | `answer call "loadMeals" with "Soup"` |
 | `fail fetch "<prefix>" [times N]`, `fail fetch "<prefix>" as KIND times N` | Fails the next `N` matching requests, or all of them until `pass fetch`. With `times`, a line that no request matches fails the test. `N` must be positive. The kind is `timeout`, `refused`, `status` or `decode`. Without one, the connection is lost. | `fail fetch "https://api.example.com/" as timeout times 1` |
 | `fail call "<name>" as KIND times N` | Fails the next `N` calls, where `N` is a positive whole number. If the app makes none, the test fails. The kind is `unknown-source`, `bad-arguments` or `unavailable`. | `fail call "loadMeals" as unavailable times 1` |
+| `fail call "<name>" as error "<code>" times N` | Fails the next `N` calls with an application `code` of 1 to 64 printable ASCII characters without spaces, leaving `reason` empty. | `fail call "loadMeals" as error "menu_closed" times 1` |
+| `fail secret "<name>" as unavailable` | Fails the next `exact:secrets` operation on a name that `secret.keep` declares, with `SecretUnavailable`, and keeps the stored value. If the app makes none, the test fails. | `fail secret "totp.entries" as unavailable` |
 
 ### Input, time and device steps
 
@@ -502,14 +633,21 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |
 | `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
-| `type "<id>" key "<key>"` | Runs the focused control’s own `keydown` handler once. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
+| `type "<id>" key "<key>"` | Runs the `keycapture` handlers around the focused control, then its `keydown` handler and those around it, each once. A `keydown` handler that takes only the key’s name ends the route, as on iOS and macOS. So does `stopPropagation()`. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
-| `type "<id>" paste "<text>"` | Pastes the text into the field. | `type "draft" paste "Soup"` |
+| `type "<id>" paste "<text>"` | Runs the field's `paste` action, if it has one, then adds the text to the end of the value that the action left. The action's `ClipboardEvent` has the text, an empty `files` list and `html` set to `none`. If the action removes, hides or disables the field, or sets `readonly` on it, the text is not added. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
 | `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |
 | `defer send SLOT` | Keeps replies to the named mutation pending, in every component that declares one with that name. The source still runs. Other slots can use the same source. Advancing the clock leaves the replies pending until the source's `timeout`, which ends the send. | `defer send saved` |
 | `release send SLOT` | Ends the deferral and delivers live replies in the order they became ready. A reload drops both the deferral and its replies. | `release send saved` |
+| `defer fetch "<prefix>" [method METHOD]` | Keeps replies to matching requests pending, including requests already out that have no reply yet. Each reply is the one its request matched when it was made. The longest matching prefix wins. At the same prefix, a deferral for the method wins over one for all methods. Advancing the clock leaves the replies pending until the source's `timeout`. If it holds no reply, the test fails. A function in `app.ts` waits in `fetch` while its reply is held. Stream events aren't held. | `defer fetch "https://api.example.com/meals" method GET` |
+| `release fetch "<prefix>" [method METHOD] [times N]` | Ends the deferral with the same prefix and method, and delivers live replies in the order they became ready. With `times`, delivers the oldest `N` and keeps the deferral. Fails if there is no such deferral or it holds fewer than `N`. A reload drops both the deferral and its replies. | `release fetch "https://api.example.com/meals" method GET times 1` |
+| `defer call "<name>"` | Keeps replies to calls of the named source or package operation pending, whether the function, `answer call`, `answer source` or `fail call` gives them. The call is still made and counted, and its reply stays as it was when it became ready. Advancing the clock leaves the replies pending. If it holds no reply, the test fails. Package calls from `app.ts` and stream events aren't held. A reply that `defer send` also matches waits for both releases. | `defer call "loadMeals"` |
+| `release call "<name>" [times N]` | Ends the deferral and delivers live replies in the order they became ready. With `times`, delivers the oldest `N` and keeps the deferral. Fails if there is no such deferral or it holds fewer than `N`. A reload drops both the deferral and its replies. | `release call "loadMeals" times 1` |
+| `emit "<id>" EVENT [with JSON] [expect refusal]` | The native view sends an event that its module declares, with the payload as JSON. The test does not start if no such view listens for the event or if the payload has the wrong type. A device drops an event from a view that is gone, disabled or inert. So does this step, and it then fails unless it ends with `expect refusal`, which also accepts a refused action. | `emit "pad" strokes with 2` |
+| `defer emit "<id>" EVENT [with JSON] as NAME` | Keeps an event for the view that is mounted now. | `defer emit "pad" recognized with {"request": 1, "text": "A"} as first` |
+| `release emit NAME [expect refusal]` | That view sends the kept event, once. The event is dropped if the view was removed since, even if another with the same `testId` took its place, and after a `reload`. | `release emit first expect refusal` |
 | `clock data` | Lands the replies that are ready. | `clock data` |
 | `clock settle` | Lands replies and runs the work due within a millisecond, up to 16 rounds. | `clock settle` |
 | `clock +MS` | Moves the clock forward, firing the timers on the way. | `clock +5000` |
@@ -535,12 +673,13 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect state PATH == state PATH` | Two such values are equal. Each is a number, a string, `true`, `false` or `none`. | `expect state rows.0.id == state selected` |
 | `expect sent SOURCE times == N` | How often the app has sent a mutation to this source since launch or the last `reload`, including sends still in the queue. For a local module stream, counts subscriptions, as in `expect sent samples times == 2`. A refused action sends nothing. | `expect sent save times == 2` |
 | `expect sent SOURCE.INDEX == VALUE` | An argument of the last such send, counted from 0. A local module stream takes only `times`. You can follow the same path segments as in `expect state`. | `expect sent save.0 == "Tea"` |
-| `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
+| `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. The step is `unknown` when the test ignores a style that can move the box. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
 | `expect drag "<id>" has "<type>" [== "<value>"]`, `expect drag "<id>" has "<type>" [name "<file>"]`, `expect drag "<id>" missing "<type>"`, `expect drag "<id>" none` | What a drag source offers. | `expect drag "card" has "text/plain" == "Soup"` |
 | `expect wakelock held`, `expect wakelock released` | Whether a displayed element asks to keep the screen on. | `expect wakelock held` |
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
 | `expect no failures` | No unexpected resource or send failures and no refused commits since the last check. | `expect no failures` |
 | `expect request METHOD "<url>" [JSON]` | The app released exactly this request since the last launch, input or check of this kind. | `expect request GET "https://api.example.com/meals"` |
+| `expect stored secret "<name>" none` | Check that the case's secret store lacks this declared name. | `expect stored secret "auth.token" none` |
 | `expect no requests` | The app released none since then. | `expect no requests` |
 | `expect fetch "<prefix>" [method METHOD] times == N` | Counts the app's matching requests. | `expect fetch "https://api.example.com/" method GET times == 1` |
 | `expect fetch "<prefix>" [method METHOD] has header "<name>"` | At least one request matched and the last match carried this header. | `expect fetch "https://api.example.com/" has header "Authorization"` |
@@ -553,8 +692,8 @@ the app released, regardless of reply order, and ignores ASCII case in the name
 ([RFC 9110 §5.1](https://www.rfc-editor.org/rfc/rfc9110#section-5.1)). It sees only that the
 field is present, and cannot compare or print the value.
 
-The address in `answer fetch`, `fail fetch`, `pass fetch`, `expect fetch` and
-`expect request` can start with `{env:NAME}`, as in
+The address in `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`,
+`release fetch`, `expect fetch` and `expect request` can start with `{env:NAME}`, as in
 `expect request GET "{env:API_BASE_URL}/menu"`. List the name in `env` in
 `app.json` without `launch: true`, and set it to an absolute HTTP(S) API base in
 the environment, `.env.local` or `.env`. The rest of the address is joined to that
@@ -585,31 +724,50 @@ Optional `within N` permits a difference of up to N in each 8-bit channel, from 
 (the default) through 255. It never shifts the images to improve the match.
 The hostless commands report the test as `unknown`.
 
+`exact test web` also runs these steps. It sends them as the browser's own input, so an
+element that is covered, has `pointer-events: none` or lies outside the viewport fails the
+step. The message names the element that takes the pointer instead. Use `scroll` first to
+bring an element into view. `exact test` and `exact verify` report the test as `unknown`.
+
+| Form | Rule | Example |
+| --- | --- | --- |
+| `tap "<id>" at X Y` | Presses at a point from the node's top left. The press goes to the control at that point. | `tap "map" at 20 40` |
+| `tap "<id>" modifiers "<keys>"` | Presses with keys held. Join `Alt`, `Control`, `Meta` and `Shift` with `+`. | `tap "row" modifiers "Shift+Meta"` |
+| `tap "<id>" hover`, `tap "<id>" dblclick` | Moves the pointer over the node, or double-clicks it. The pointer stays there until the next pointer step. | `tap "row" dblclick` |
+| `tap "<id>" wheel DX DY` | Turns the wheel over the node, in points. The view scrolls at once. | `tap "feed" wheel 0 240` |
+| `tap "<id>" into "<key>"` | Brings the row with this key of a virtualized list into view. | `tap "feed" into "row-90"` |
+| `tap "<id>" history N` | Moves through the browser’s history by a nonzero signed 32-bit integer. | `tap "app" history -1` |
+| `tap "<id>" dragenter OFFER…`, `tap "<id>" drop OFFER… [refused]` | Holds an offer over the node, or drops it there. An offer is `text "<text>"`, `url "<url>"`, `file "<path>"` or `item "<type>" "<data>"`. A path starts at the test file's directory and stays inside it. `refused` passes only if the node declines the offer. | `tap "inbox" drop file "note.txt" text "Soup"` |
+| `tap "<id>" drag DX DY [OPTION]… [then DX DY [OPTION]…]…` | A drag of up to eight moves by one finger, or by the left button with `mouse`. | `tap "card" drag 0 120 press 500 over 300 then 40 0 hold 100` |
+| `tap "<id>" drag to "<id>" [at X Y] [OPTION]…` | Drags to the middle of another node, or to a point from its top left. | `tap "card" drag to "bin" at 10 10 mouse` |
+| `type "<id>" key "<key>" down`, `type "<id>" key "<key>" up`, `type "<id>" key "<key>" for MS` | Sends one half of a key press or holds the key. `down` and `for` need the focus in the node. A held key does not repeat. | `type "game" key "ArrowLeft" for 200` |
+| `type "<id>" copy`, `type "<id>" cut` | Selects the node's text, then copies or cuts it. | `type "draft" copy` |
+
+`at`, `modifiers`, `hover`, `dblclick` and `wheel` can end with `expect refusal`.
+
+A drag's options are `mouse`, `from X Y`, `press MS` and `into keyboard`, once each in the
+first move, and `over MS`, `hold MS` and `during "<op>"…` once in each move. `during` comes
+last in its move and takes `tree`, `layout`, `state`, `logs`, `screenshot`, `clock` and up to
+32 of `expect state`, `expect tree` and `expect text`. No command runs `into keyboard` or
+`during` yet.
+
+In a browser the times in a drag or in `for` pass both for the person and on the page's
+clock, up to 20,000 milliseconds each. A finger's drag scrolls the page unless the node sets
+`touch-action`.
+
 The remaining forms parse, but none of the three commands runs them. `exact test` reports a
 test as `unknown` before launch if it has an `on` list, a gesture listed below or a
 held key or key phase. The other forms below fail when the test reaches
 them. Both `exact verify` and `exact test web` report unsupported steps as `unknown`.
 
-Each `tap` below except `drag`, `dragenter`, `drop` and `midi` can end with `expect refusal`.
+`pinch` and `mediasession` can end with `expect refusal`.
 
 | Form | Rule | Example |
 | --- | --- | --- |
-| `locale "<tag>"` | Sets the launch locale with a BCP 47 language tag. | `locale "fr-FR"` |
 | `seed N` | Sets `exactTime().seed` at launch to a whole number from 0 through 4294967295. | `seed 7` |
 | `fresh ["<path>"]` | Empties the development data service at launch and loads rows from the file if given. | `fresh "seed.json"` |
-| `tap "<id>" at X Y` | Presses at a point from the node's top left. | `tap "map" at 20 40` |
-| `tap "<id>" modifiers "<keys>"` | Presses with keys held. | `tap "row" modifiers "Shift+Meta"` |
-| `tap "<id>" hover`, `tap "<id>" dblclick` | Moves the pointer over the node, or double-clicks it. | `tap "row" dblclick` |
 | `tap "<id>" pinch SCALE [at X Y]` | Pinches about the node's middle or the point. | `tap "photo" pinch 2 at 10 10` |
-| `tap "<id>" wheel DX DY` | Turns the wheel over the node, in points. | `tap "feed" wheel 0 240` |
-| `tap "<id>" into "<key>"` | Brings the row with this key of a virtualized list into view. | `tap "feed" into "row-90"` |
-| `tap "<id>" history N` | Moves through the browser’s history by a nonzero signed 32-bit integer. | `tap "app" history -1` |
 | `tap "<id>" mediasession "<action>" [SECONDS]` | Sends `play`, `pause`, `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack` or `stop`. Only the seeks take seconds, and `seekto` needs them. | `tap "player" mediasession "seekto" 600` |
-| `tap "<id>" dragenter OFFER…`, `tap "<id>" drop OFFER… [refused]` | Holds an offer over the node, or drops it there. An offer is `text "<text>"`, `url "<url>"`, `file "<path>"` or `item "<type>" "<data>"`. | `tap "inbox" drop file "note.txt" text "Soup"` |
-| `tap "<id>" drag DX DY [OPTION]… [then DX DY [OPTION]…]…` | A drag of two to eight moves, or one with `mouse`, `into keyboard` or `during`. | `tap "card" drag 0 120 press 500 over 300 then 40 0 hold 100` |
-| `tap "<id>" drag to "<id>" [at X Y] [OPTION]…` | Drags to the middle of another node, or to a point from its top left. | `tap "card" drag to "bin" at 10 10 mouse` |
-| `type "<id>" key "<key>" down`, `type "<id>" key "<key>" up`, `type "<id>" key "<key>" for MS` | Sends one half of a key press or holds the key. | `type "game" key "ArrowLeft" for 200` |
-| `type "<id>" copy`, `type "<id>" cut` | Copies or cuts at the node. | `type "draft" copy` |
 | `clock MS` | Moves the clock to this reading. | `clock 5000` |
 | `clock held [RESOURCE]… [BOUND]` | Waits in real time for the replies to held requests, 20 s unless a bound in `s` or `ms` follows. | `clock held meals 5s` |
 | `authorize`, `authorize cancel` | Completes or cancels a sign-in that is waiting. | `authorize cancel` |
@@ -622,12 +780,6 @@ Each `tap` below except `drag`, `dragenter`, `drop` and `midi` can end with `exp
 | `expect mediasession FIELD == "<value>"`, `expect mediasession owner == none` | `owner`, `title`, `artist`, `album`, `artwork` or `playbackState`. | `expect mediasession title == "Soup song"` |
 | `expect mediasession has "<action>"`, `expect mediasession missing "<action>"` | Whether the app offers the action. | `expect mediasession has "nexttrack"` |
 | `expect sound has "<path>" [CLAUSE]…`, `expect sound missing "<path>" [CLAUSE]…` | A sound the app played. A clause is `at MS`, `ends MS`, `gain N`, `playbackRate N`, `pan N` or `by` and `end`, `group`, `cut`, `stop`, `cancelled`, `edit` or `clock`. | `expect sound has "assets/kick.wav" at 0 gain 0.8 by end` |
-
-A drag's options are `mouse`, `from X Y`, `press MS` and `into keyboard`, once each in the
-first move, and `over MS`, `hold MS` and `during "<op>"…` once in each move. `during` comes
-last in its move. Before the pointer lifts, you can run `tree`, `layout`, `state`,
-`logs`, `screenshot`, `clock` and up to 32 assertions per move. Use `expect state`,
-`expect tree` or `expect text` for these assertions.
 
 `perf` counts the work of the steps indented under it. The `expect perf` lines after the
 block compare counts with `==` or `<=`. Follow `query` with a resource name. Follow `built`
@@ -673,8 +825,31 @@ A property states what should hold across runs. Write it at the top level of
 `only writes`, `writes none` or `expect EXPRESSION`. It skips the entire property if
 even one line uses `expect state` or `command`. It also skips `never refuses`.
 
-You can also write a property inside a component. Only `exact verify` considers those
-properties. Neither `exact test` nor `exact test web` checks properties.
+You can also write a property inside a component. Names in its `expect EXPRESSION` lines
+then refer to that component. With these lines, `after "<action>"` follows the
+component's own action, even if another component has an action with the same name:
+
+```contract
+component Counter:
+  state count = 0
+  action add:
+    count = count + 1
+  after "add" "adding counts one more":
+    expect count == old(count) + 1
+  view:
+    button `Add ${count}` press=add
+```
+
+If the app uses the component more than once, or repeats it with `for`, its `always`,
+`after "<action>"` and `after clock` properties can be `unknown`. Use the component once,
+or move the state, actions and property to a component that is used once.
+
+`only writes` and `writes none` check the root component's action, even when you write
+them inside another component. Write these properties in the root component or in
+`app.test.contract`.
+
+Only `exact verify` considers properties inside a component. Neither `exact test` nor
+`exact test web` checks properties.
 
 `exact verify` reports `unknown` when it cannot establish a claim. In either place, a
 comparison with a written enum case, such as `expect mode != Mode.Dark`, can be

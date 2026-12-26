@@ -814,8 +814,8 @@ fn unrelated_enum_errors_survive_an_unknown_type() {
 }
 
 #[test]
-fn provider_error_survives_the_held_action_limit() {
-    for count in [1, crate::MAX_REFUSALS] {
+fn provider_error_leads_the_held_actions() {
+    for count in [1, 20] {
         let bindings: String = (0..count)
             .map(|i| format!("  derive x{i} = bump\n"))
             .collect();
@@ -824,7 +824,7 @@ fn provider_error_survives_the_held_action_limit() {
         let errors = crate::check_all(&file, false, |_| false, None)
             .err()
             .unwrap();
-        assert_eq!(errors.len(), (count + 1).min(crate::MAX_REFUSALS));
+        assert_eq!(errors.len(), count + 1);
         assert_eq!(errors[0].id, "type-action-provide-shape");
         assert!(errors[1..].iter().all(|e| e.id == "type-action-held"));
     }
@@ -875,6 +875,40 @@ fn equality_with_an_unresolved_payload_still_checks_the_action() {
         ""
     )
     .is_empty());
+}
+
+/// The branch of a guarded page repeats the condition of its guard and of the guards around it.
+#[test]
+fn a_guard_with_a_wrong_condition_has_one_error() {
+    for (outer, inner, id, line) in [
+        ("count", "ready", "type-route-guard-bool", 4),
+        ("ready", "count", "type-route-guard-bool", 6),
+        ("ready && count", "ready", "type-operand", 4),
+        ("ready", "ready && count", "type-operand", 6),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  login "/login" Page
+  home "/" Page:
+    when {outer} else redirect login
+    item "/item" Page:
+      when {inner} else redirect login
+component App:
+  state ready = true
+  state count = 1
+  view:
+    outlet
+component Page:
+  view:
+    text "Page"
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let errors = crate::check_all(&file, false, |_| false, None).err();
+        let errors = errors.unwrap_or_default();
+        let found: Vec<_> = errors.iter().map(|e| (e.id, e.span.line)).collect();
+        assert_eq!(found, [(id, line)], "{source}\n{errors:?}");
+    }
 }
 
 const SPLIT_FNS: &str = r#"fn single(r: Router) -> bool = splitCollapsed(r, "home")
@@ -942,4 +976,61 @@ fn split_read_respects_function_shadowing() {
     let shadow = "fn splitCollapsed(r: Router, name: string) -> bool = true";
     let call = r#"splitCollapsed(nav, "home")"#;
     split_scope(shadow, &format!("state initial = {call}"), call, &[]);
+}
+
+#[test]
+fn a_type_probe_keeps_the_error_site_and_leaves_spelling_to_the_report() {
+    use contract_syntax::{BinOp, Expr, Span};
+    let mut scope = Scope::default();
+    scope.push(vec![
+        ("counter".into(), Ref::Slot(0), Ty::Number),
+        ("place".into(), Ref::Slot(1), Ty::Record("Place".into())),
+        ("size".into(), Ref::Slot(2), Ty::Enum(vec!["Small".into()])),
+        (
+            "pick".into(),
+            Ref::Action(0),
+            Ty::Action(Some(vec![Ty::Enum(vec!["night".into()])])),
+        ),
+    ]);
+    let mut shapes = crate::Shapes::default();
+    shapes
+        .map
+        .insert("Place".into(), vec![("city".into(), Ty::String)]);
+    let span = Span::at(5, 6, 11, 1);
+    let name = |id: &str| Expr::Ident(id.into(), span);
+    let probe = scope.clone().for_probe();
+    for expr in [
+        name("countr"),
+        Expr::Member(Box::new(name("place")), "ciy".into(), span),
+        Expr::Binary(
+            BinOp::Eq,
+            Box::new(name("size")),
+            Box::new(Expr::Str("Smll".into(), span)),
+            span,
+        ),
+        Expr::Call("pick".into(), vec![Expr::Str("nigth".into(), span)], span),
+    ] {
+        let missed = crate::infer(&expr, &probe, &shapes).unwrap_err();
+        let report = crate::infer(&expr, &scope, &shapes).unwrap_err();
+        assert!(report.message.contains("did you mean"), "{report:?}");
+        assert!(!missed.message.contains("did you mean"));
+        assert_eq!((missed.id, missed.span), (report.id, span));
+        assert_eq!(scope.probe(&expr, &shapes), Err((report.id, span)));
+        assert_eq!(crate::infer(&expr, &scope, &shapes).unwrap_err(), report);
+    }
+}
+
+#[test]
+fn a_defaulted_input_keeps_its_site_when_styles_share_checks() {
+    use contract_syntax::{Expr, Span};
+    let mut shapes = crate::Shapes::default();
+    let site = Span::at(2, 4, 10, 1);
+    shapes.defaulted_inputs.insert(site, Ty::Number);
+    let value = Expr::Str(String::new(), site);
+    let literal = Expr::Str(String::new(), Span::at(3, 4, 10, 1));
+    let scope = Scope::default();
+    assert_eq!(scope.probe(&value, &shapes), Ok(Ty::Number));
+    assert_eq!(scope.probe(&literal, &shapes), Ok(Ty::String));
+    assert!(!shapes.site_independent(&value));
+    assert!(shapes.site_independent(&literal));
 }

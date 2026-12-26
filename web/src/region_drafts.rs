@@ -73,7 +73,7 @@ pub(super) fn split_drafts(
             // Preserve the delivered request template addresses.
             template_selection(plan, selected.clone())
         };
-        selected_plan.facts.route_arms = Some(template_arms);
+        selected_plan.facts.route_arms = Some(template_arms).into();
         // Continuation templates need a target for every declared route-frame marker.
         if selected_plan.nodes.iter().any(|node| {
             crate::routes::entry_frame(&selected_plan, &node)
@@ -99,7 +99,7 @@ pub(super) fn split_drafts(
         let view = &page.activation[page.activation_view.ok_or("selected route view")?];
         // The continuation's transaction already defines equal. The chunk
         // context binds it only for templates that compare structured values.
-        let mut helpers = page.view_helpers.definitions(false, true)?;
+        let mut helpers = page.view_helpers.definitions(&selected_plan, false, true)?;
         let row_tables = crate::markup::row::tables(&mut local);
         let tables = local.member_tables.as_deref().unwrap_or_default();
         let code = &local.region_view_code;
@@ -110,8 +110,9 @@ pub(super) fn split_drafts(
         }
         let rules = projection::props::install_rules(&selected_plan);
         let login = crate::control::submit::split_guard(&selected_plan);
+        let fns = crate::expr::fns::definitions(&selected_plan, &[&helpers, code, view]);
         let view = format!(
-            "(()=>{{{rules}{login}{tables}{row_tables}{helpers}{code}return ({view});}})()"
+            "(()=>{{{rules}{login}{tables}{row_tables}{helpers}{fns}{code}return ({view});}})()"
         );
         raw_templates.insert(name.clone(), view);
         selections.insert(name, selected);
@@ -189,6 +190,7 @@ pub(super) fn split_drafts(
     let mut exact_rows = Vec::new();
     let prelude = cold::Prelude::default();
     let mut carries_timers = false;
+    let mut published_keys = false;
     let joined = crate::routes::joined(plan);
     for (url, file) in documents {
         let Some(document) = scripts.get(file) else {
@@ -213,7 +215,7 @@ pub(super) fn split_drafts(
         };
         let mut selected_plan = plan.route_selection(false);
         crate::control::admission::hand(plan, &selected_plan);
-        selected_plan.facts.route_arms = Some(selections[&name].clone());
+        selected_plan.facts.route_arms = Some(selections[&name].clone()).into();
         let dynamic_url = document.pattern_shell;
         let selected_timers;
         let timers = match &document.draft {
@@ -302,13 +304,14 @@ pub(super) fn split_drafts(
         }
         let script = match cold {
             Some(js) if js.is_empty() && (stack_views.is_empty() || !press) => None,
-            Some(js) => Some(super::scalar_cold_script(
-                &selected_plan,
-                timers,
-                document,
-                press,
-                &js,
-            )),
+            Some(js) => {
+                let mut script =
+                    super::scalar_cold_script(&selected_plan, timers, document, press, &js);
+                let keys = "regionState.publishedKeys=true;";
+                script.code.push_if(document.stamp_keys, keys);
+                published_keys |= document.stamp_keys;
+                Some(script)
+            }
             None => Some(emit_dynamic(dynamic_url)?),
         };
         if !literal_build
@@ -406,6 +409,7 @@ pub(super) fn split_drafts(
                 covering: crate::output::covering_script_if(plan, covering),
                 keep_covering,
                 route_url: shared_url.unwrap_or_default(),
+                published_keys,
                 paths: &paths,
             },
             plan.fetches.is_empty(),
@@ -532,6 +536,7 @@ pub(super) fn split_drafts(
                 map,
                 url_module.as_deref(),
                 press.map(|(_, module)| module),
+                census.map_in_head,
             );
             outcome.scripted.push(file);
         }

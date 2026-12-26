@@ -1,7 +1,6 @@
 //! Project the scene into GTK widgets. Each activation belongs to one shown target.
 pub(super) mod aim;
 use super::*;
-use accesskit::Role as Ak;
 use exact_scene::{state, Role};
 use gtk4::{
     accessible::State, AccessibleRole as Ar, AccessibleTristate as Tri, InputHints, InputPurpose,
@@ -95,123 +94,6 @@ pub(super) fn wheel_step(
     shift == 0 && events.any(|(unit, stop)| unit == gdk::ScrollUnit::Wheel && !stop)
 }
 
-glib::wrapper! {
-    struct Pressable(ObjectSubclass<PressableData>)
-        @extends Button, Widget,
-        @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget, gtk4::Actionable;
-}
-
-#[derive(Default)]
-struct PressableData {
-    click: std::cell::OnceCell<Box<dyn Fn(&Button)>>,
-    fill: Cell<u32>,
-    caption: RefCell<Option<(String, pango::AttrList, Option<text::Run>)>>,
-}
-
-#[glib::object_subclass]
-impl ObjectSubclass for PressableData {
-    const NAME: &'static str = "ExactDesktopPressable";
-    type Type = Pressable;
-    type ParentType = Button;
-
-    // The app draws the face. Keep native hover rules off this class.
-    fn class_init(class: &mut Self::Class) {
-        class.set_css_name("exact-pressable");
-    }
-}
-
-impl ObjectImpl for PressableData {}
-impl ButtonImpl for PressableData {
-    fn clicked(&self) {
-        self.parent_clicked();
-        if let Some(click) = self.click.get() {
-            click(self.obj().upcast_ref());
-        }
-    }
-}
-impl WidgetImpl for PressableData {
-    #[allow(deprecated)]
-    fn snapshot(&self, snapshot: &gtk4::Snapshot) {
-        let w = self.obj();
-        let rect = crate::Rect::new(0, 0, w.width(), w.height());
-        raster::fill(snapshot, rect, self.fill.get());
-        self.parent_snapshot(snapshot);
-        // Rows can leave the list before GTK draws them. Shape text only here.
-        let caption = self.caption.borrow();
-        let Some((text, attrs, _)) = caption.as_ref() else {
-            return;
-        };
-        let layout = w.create_pango_layout(Some(text));
-        layout.set_attributes(Some(attrs));
-        layout.set_ellipsize(pango::EllipsizeMode::End);
-        text::draw_caption(snapshot, rect, &layout, &w.style_context().color());
-    }
-}
-
-// Keep a label when its words add to the accessible name.
-pub(super) fn plain_caption(c: &Control) -> bool {
-    c.symbol.is_none()
-        && c.graphic.is_none()
-        && c.photo.is_none()
-        && !c.title.is_empty()
-        && !c.title.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
-        && (c.name.is_empty()
-            || c.name == c.title
-            || c.name
-                .split_ascii_whitespace()
-                .eq(c.title.split_ascii_whitespace()))
-}
-
-pub(super) fn solid(c: &Control) -> Option<u32> {
-    c.background
-        .filter(|p| {
-            c.material.is_none()
-                && c.sticky.is_none()
-                && [p.top, p.right, p.bottom, p.left] == [0.; 4]
-                && [
-                    (p.top_left_x, p.top_left_y),
-                    (p.top_right_x, p.top_right_y),
-                    (p.bottom_left_x, p.bottom_left_y),
-                    (p.bottom_right_x, p.bottom_right_y),
-                ] == [(0., 0.); 4]
-        })
-        .map(|p| p.background_light)
-}
-
-impl Pressable {
-    fn update_caption(&self, c: &Control, sources: &mut raster::Sources) -> bool {
-        let caption = &self.imp().caption;
-        if !plain_caption(c) {
-            if caption.take().is_some() {
-                self.queue_draw();
-            }
-            return false;
-        }
-        if self.child().is_some() {
-            self.set_child(None::<&Widget>);
-        }
-        let run = c.runs.first().filter(|_| c.runs.len() == 1).copied();
-        let attrs = LazyCell::new(|| sources.caption(c, run));
-        if !caption.borrow().as_ref().is_some_and(|(title, list, old)| {
-            *title == c.title && (run.is_some() && run == *old || list == &*attrs)
-        }) {
-            caption.replace(Some((c.title.clone(), attrs.clone(), run)));
-            self.queue_draw();
-        }
-        true
-    }
-
-    // A solid face needs only a paint invalidation. Keep shaped faces in CSS.
-    fn update_face(&self, c: &Control) -> bool {
-        let fill = solid(c);
-        let rgba = fill.unwrap_or(0);
-        if self.imp().fill.replace(rgba) != rgba {
-            self.queue_draw();
-        }
-        fill.is_some()
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Background(Option<(gtk4::CssProvider, String)>);
 
@@ -250,6 +132,24 @@ fn push_fill(css: &mut String, kind: Kind, rgba: u32) {
         // The scene owns the fill, including any intermediate colors.
         css.push_str(" transition: none;");
     }
+}
+
+// A percentage of a box that is not square, and a corner that follows the box around it, can have
+// another radius down than across.
+fn push_radii(css: &mut String, p: &exact_scene::Paint) {
+    write!(
+        css,
+        "border-radius: {}px {}px {}px {}px / {}px {}px {}px {}px;",
+        p.top_left_x,
+        p.top_right_x,
+        p.bottom_right_x,
+        p.bottom_left_x,
+        p.top_left_y,
+        p.top_right_y,
+        p.bottom_right_y,
+        p.bottom_left_y
+    )
+    .unwrap();
 }
 
 // Insets keep GTK from adding border widths to the engine's allocation.
@@ -302,8 +202,11 @@ pub(super) struct Native {
     dataset: Option<String>,
     kind: Kind,
     role: Role,
+    mouse_press: bool,
+    asks_context: bool,
     pressed_state: bool,
     expanded_state: bool,
+    described: bool,
     applying: LazyCell<Rc<Cell<bool>>>,
     edit: Option<Rc<FieldEdit>>,
     tint: Option<gtk4::CssProvider>,
@@ -403,100 +306,8 @@ impl WidgetImpl for GroupData {
     }
 }
 
-/// How each presenter names the roles that say how a box's contents belong together.
-pub(super) fn structures(role: Role) -> Option<(Ar, Ak)> {
-    Some(match role {
-        Role::Alert => (Ar::Alert, Ak::Alert),
-        Role::Alertdialog => (Ar::AlertDialog, Ak::AlertDialog),
-        Role::Application => (Ar::Application, Ak::Application),
-        Role::Article => (Ar::Article, Ak::Article),
-        Role::Banner => (Ar::Banner, Ak::Banner),
-        Role::Blockquote => (Ar::BlockQuote, Ak::Blockquote),
-        Role::Caption => (Ar::Caption, Ak::Caption),
-        Role::Cell => (Ar::Cell, Ak::Cell),
-        Role::Columnheader => (Ar::ColumnHeader, Ak::ColumnHeader),
-        Role::Comment => (Ar::Comment, Ak::Comment),
-        Role::Dialog => (Ar::Dialog, Ak::Dialog),
-        Role::Document => (Ar::Document, Ak::Document),
-        Role::Feed => (Ar::Feed, Ak::Feed),
-        Role::Form => (Ar::Form, Ak::Form),
-        Role::Grid => (Ar::Grid, Ak::Grid),
-        Role::Gridcell => (Ar::GridCell, Ak::GridCell),
-        Role::Group => (Ar::Group, Ak::Group),
-        Role::Heading => (Ar::Heading, Ak::Heading),
-        Role::List => (Ar::List, Ak::List),
-        Role::Listbox => (Ar::ListBox, Ak::ListBox),
-        Role::Listitem => (Ar::ListItem, Ak::ListItem),
-        Role::Log => (Ar::Log, Ak::Log),
-        Role::Main => (Ar::Main, Ak::Main),
-        Role::Marquee => (Ar::Marquee, Ak::Marquee),
-        Role::Math => (Ar::Math, Ak::Math),
-        Role::Menu => (Ar::Menu, Ak::Menu),
-        Role::Menubar => (Ar::MenuBar, Ak::MenuBar),
-        Role::Navigation => (Ar::Navigation, Ak::Navigation),
-        Role::Note => (Ar::Note, Ak::Note),
-        Role::Option => (Ar::Option, Ak::ListBoxOption),
-        Role::Paragraph => (Ar::Paragraph, Ak::Paragraph),
-        Role::Radiogroup => (Ar::RadioGroup, Ak::RadioGroup),
-        Role::Row => (Ar::Row, Ak::Row),
-        Role::Rowgroup => (Ar::RowGroup, Ak::RowGroup),
-        Role::Rowheader => (Ar::RowHeader, Ak::RowHeader),
-        Role::Search => (Ar::Search, Ak::Search),
-        Role::Separator => (Ar::Separator, Ak::Splitter),
-        Role::Status => (Ar::Status, Ak::Status),
-        Role::Table => (Ar::Table, Ak::Table),
-        Role::Tablist => (Ar::TabList, Ak::TabList),
-        Role::Tabpanel => (Ar::TabPanel, Ak::TabPanel),
-        Role::Time => (Ar::Time, Ak::Time),
-        Role::Timer => (Ar::Timer, Ak::Timer),
-        Role::Toolbar => (Ar::Toolbar, Ak::Toolbar),
-        Role::Tooltip => (Ar::Tooltip, Ak::Tooltip),
-        Role::Tree => (Ar::Tree, Ak::Tree),
-        Role::Treegrid => (Ar::TreeGrid, Ak::TreeGrid),
-        Role::Treeitem => (Ar::TreeItem, Ak::TreeItem),
-        Role::Complementary => (Ar::Group, Ak::Complementary),
-        Role::Contentinfo => (Ar::Group, Ak::ContentInfo),
-        Role::Region => (Ar::Group, Ak::Region),
-        _ => return None,
-    })
-}
-
-pub(super) fn structure(role: Role) -> Option<Ar> {
-    match role {
-        Role::Code | Role::Searchbox | Role::Meter => Some(Ar::Group),
-        role => structures(role).map(|(role, _)| role),
-    }
-}
-
-fn standalone_image(c: &Control) -> bool {
-    (c.graphic.is_some() || c.photo.is_some()) && !matches!(c.kind, Kind::Pressable | Kind::Button)
-}
-
 fn gesture_data(c: &Control) -> Option<&String> {
     c.meta.dataset.as_ref().filter(|_| c.meta.has_gesture)
-}
-
-fn role(c: &Control) -> Option<Ar> {
-    #[cfg(feature = "canvas-trial")]
-    if c.kind == Kind::Canvas {
-        return Some(Ar::Group);
-    }
-    if standalone_image(c) {
-        return Some(Ar::Img);
-    }
-    Some(match c.role {
-        Role::Tab => Ar::Tab,
-        Role::Menuitem => Ar::MenuItem,
-        Role::Menuitemcheckbox => Ar::MenuItemCheckbox,
-        Role::Menuitemradio => Ar::MenuItemRadio,
-        Role::Radio => Ar::Radio,
-        Role::Link => Ar::Link,
-        Role::Searchbox if c.kind == Kind::Field && !c.multiline => Ar::SearchBox,
-        Role::Meter if c.kind == Kind::Progress && c.state & state::VALUED != 0 => Ar::Meter,
-        Role::Treeitem | Role::Option => return structure(c.role),
-        role if matches!(c.kind, Kind::Box | Kind::Text | Kind::Scroll) => return structure(role),
-        _ => return None,
-    })
 }
 
 fn selection_keys(button: &Button) {
@@ -537,61 +348,6 @@ fn selection_keys(button: &Button) {
     button.add_controller(keys);
 }
 
-fn field_state(field: &impl IsA<gtk4::Accessible>, c: &Control) -> bool {
-    use gtk4::AccessibleInvalidState as Invalid;
-    let prefs = c.meta.preferences.as_deref();
-    let read_only = prefs.is_some_and(|p| p.read_only);
-    let invalid = match prefs.and_then(|p| p.invalid.as_deref()) {
-        None | Some("false" | "") => Invalid::False,
-        Some("grammar") => Invalid::Grammar,
-        Some("spelling") => Invalid::Spelling,
-        Some(_) => Invalid::True,
-    };
-    field.update_state(&[State::Invalid(invalid)]);
-    field.update_property(&[Property::ReadOnly(read_only)]);
-    !read_only
-}
-
-fn field_hints(meta: &exact_core_engine::TerminalNodeMeta) -> (InputPurpose, InputHints) {
-    let p = meta.preferences.as_deref();
-    let mode = p.and_then(|p| p.input_mode.as_deref());
-    let purpose = if meta.secure {
-        InputPurpose::Password
-    } else {
-        match mode {
-            Some("email") => InputPurpose::Email,
-            Some("url") => InputPurpose::Url,
-            Some("numeric") => InputPurpose::Digits,
-            Some("decimal") => InputPurpose::Number,
-            Some("tel") => InputPurpose::Phone,
-            _ => InputPurpose::FreeForm,
-        }
-    };
-    let mut hints = match p.and_then(|p| p.capitalization.as_deref()) {
-        Some("characters") => InputHints::UPPERCASE_CHARS,
-        Some("words") => InputHints::UPPERCASE_WORDS,
-        Some("sentences" | "on") => InputHints::UPPERCASE_SENTENCES,
-        _ => InputHints::empty(),
-    };
-    if meta.secure || p.and_then(|p| p.completion.as_deref()) == Some("off") {
-        hints = InputHints::PRIVATE | InputHints::NO_SPELLCHECK;
-    } else if let Some(p) = p {
-        let correct = p.autocorrect.as_deref();
-        if p.text_replacement != Some(false)
-            && correct != Some("off")
-            && (p.completion.is_some() || correct == Some("on"))
-        {
-            hints |= InputHints::WORD_COMPLETION;
-        }
-        match p.spellcheck {
-            Some(true) => hints |= InputHints::SPELLCHECK,
-            Some(false) => hints |= InputHints::NO_SPELLCHECK,
-            None => {}
-        }
-    }
-    (purpose, hints)
-}
-
 // Input methods can use the surface's unmap notification to dismiss their
 // popups. Keep the editor realized until those handlers have returned.
 pub(super) async fn destroy(window: &Window) {
@@ -613,10 +369,6 @@ pub(super) async fn destroy(window: &Window) {
         surface.disconnect(handler);
     }
     window.destroy();
-}
-
-pub(super) fn editor(w: &Widget) -> Option<TextView> {
-    w.downcast_ref::<ScrolledWindow>()?.child()?.downcast().ok()
 }
 
 pub(super) type Siblings = HashMap<Fixed, (Widget, Vec<Widget>)>;
@@ -697,197 +449,23 @@ pub(super) fn restack<'a>(
 }
 
 pub(super) mod content;
+mod fields;
 mod hints;
+mod pressable;
+mod roles;
 mod rows;
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
+pub(super) use fields::{editor, Editors};
+use fields::{field_hints, field_state, FieldEdit};
+use pressable::Pressable;
+pub(super) use pressable::{plain_caption, solid};
+pub(super) use roles::structure;
+#[cfg(feature = "wayland-desktop")]
+pub(super) use roles::structures;
+use roles::{role, standalone_image};
 pub(super) use rows::{plain as plain_row, Mounts};
-#[cfg(feature = "commands")]
 pub(super) mod history;
-
-struct FieldEdit {
-    target: Target,
-    serial: Rc<Cell<u64>>,
-    input: Sender<Action>,
-    focus_serial: Cell<u64>,
-    advance: Cell<bool>,
-    sent: Cell<u64>,
-    marked: Cell<bool>,
-    settling: Cell<bool>,
-    deferred: Cell<bool>,
-    #[cfg(feature = "commands")]
-    selection: Cell<u64>,
-}
-
-impl FieldEdit {
-    fn new(target: Target, serial: Rc<Cell<u64>>, input: Sender<Action>) -> Rc<Self> {
-        Rc::new(Self {
-            target,
-            serial,
-            input,
-            focus_serial: Cell::default(),
-            advance: Cell::default(),
-            sent: Cell::default(),
-            marked: Cell::default(),
-            settling: Cell::default(),
-            deferred: Cell::default(),
-            #[cfg(feature = "commands")]
-            selection: Cell::default(),
-        })
-    }
-
-    fn observe(
-        self: &Rc<Self>,
-        input: Sender<Action>,
-        field: &Widget,
-        applying: Rc<Cell<bool>>,
-    ) -> impl Fn(&str) + 'static {
-        let area = field.downcast_ref::<TextView>().map(|v| v.downgrade());
-        let preedit = scroll::watch_caret(field, applying);
-        let weak = Rc::downgrade(self);
-        move |text| {
-            let Some(edit) = weak.upgrade() else { return };
-            preedit(!text.is_empty());
-            #[cfg(feature = "commands")]
-            history::invalidate(&edit);
-            let active = !text.is_empty();
-            if edit.marked.replace(active) == active {
-                return;
-            }
-            if active {
-                if let Some(view) = area.as_ref().and_then(|v| v.upgrade()) {
-                    view.queue_draw();
-                }
-                return;
-            }
-            if edit.settling.replace(true) {
-                return;
-            }
-            // GTK can clear the preedit before delivering the committed text.
-            // Let that edit enter the queue first. Never replay a saved string.
-            let area = area.clone();
-            let weak = weak.clone();
-            let input = input.clone();
-            glib::idle_add_local_once(move || {
-                let Some(edit) = weak.upgrade() else { return };
-                edit.settling.set(false);
-                if let Some(view) = area.and_then(|v| v.upgrade()) {
-                    view.queue_draw();
-                }
-                if !edit.marked.get() && edit.deferred.take() {
-                    let _ = input.send(Action::RefreshField(edit.target));
-                }
-            });
-        }
-    }
-
-    fn changed(self: &Rc<Self>, applying: Rc<Cell<bool>>) -> impl Fn(String) + 'static {
-        let weak = Rc::downgrade(self);
-        move |text| {
-            if !applying.get() {
-                if let Some(edit) = weak.upgrade() {
-                    edit.publish(text);
-                }
-            }
-        }
-    }
-
-    fn publish(&self, text: String) {
-        let n = self.serial.get() + 1;
-        self.serial.set(n);
-        self.sent.set(n);
-        self.deferred.set(false);
-        let _ = self.input.send(Action::Edit(self.target, n, text));
-    }
-
-    fn ready(&self, ack: u64, differs: impl FnOnce() -> bool) -> bool {
-        if self.sent.get() > ack {
-            return false;
-        }
-        if self.marked.get() || self.settling.get() {
-            self.deferred.set(differs());
-            return false;
-        }
-        true
-    }
-}
-
-// A compositor can replace its keyboard without changing the focused
-// editor. Only changes to the window's logical focus end an edit.
-#[derive(Default)]
-pub(super) struct Editors {
-    fields: RefCell<HashMap<Widget, std::rc::Weak<FieldEdit>>>,
-    active: Cell<Option<(Target, u64)>>,
-    serial: Cell<u64>,
-}
-
-impl Editors {
-    pub fn register(&self, native: &Native) {
-        if let Some(edit) = &native.edit {
-            #[cfg(feature = "commands")]
-            history::watch(native, edit);
-            self.fields
-                .borrow_mut()
-                .insert(native.widget.clone(), Rc::downgrade(edit));
-        }
-    }
-
-    fn focused(&self, window: &Window) -> Option<Rc<FieldEdit>> {
-        let mut widget = gtk4::prelude::GtkWindowExt::focus(window)?;
-        let fields = self.fields.borrow();
-        loop {
-            if let Some(field) = fields.get(&widget) {
-                return field.upgrade();
-            }
-            widget = widget.parent()?;
-        }
-    }
-
-    pub fn composing(&self, window: &Window) -> bool {
-        self.focused(window)
-            .is_some_and(|edit| edit.marked.get() || edit.settling.get())
-    }
-
-    pub fn watch(window: &Window, input: Sender<Action>) -> Rc<Self> {
-        let editors = Rc::new(Self::default());
-        // The first Tab after a click can move focus on press and show
-        // the keyboard indicator only on release.
-        let weak = Rc::downgrade(&editors);
-        let changed = move |window: &Window| {
-            let Some(editors) = weak.upgrade() else {
-                return;
-            };
-            let focused = editors.focused(window);
-            let next = focused.as_ref().map(|edit| edit.target);
-            if next.is_none() && window.gets_focus_visible() {
-                scroll::reveal_keyboard_focus(window);
-            }
-            if editors.active.get().map(|(t, _)| t) == next {
-                return;
-            }
-            if let Some((target, n)) = editors.active.take() {
-                let _ = input.send(Action::Editor(target, n, false));
-            }
-            if let Some(field) = focused {
-                let target = field.target;
-                let n = editors.serial.get() + 1;
-                field.focus_serial.set(n);
-                editors.serial.set(n);
-                editors.active.set(Some((target, n)));
-                let _ = input.send(Action::Editor(target, n, true));
-            }
-        };
-        window.connect_focus_widget_notify(changed.clone());
-        window.connect_focus_visible_notify(changed);
-        editors
-    }
-
-    pub fn owns(&self, field: crate::host::Editor) -> bool {
-        self.active.get().is_some_and(|(t, n)| {
-            t.node == field.node && t.generation == field.generation && n == field.serial
-        })
-    }
-}
 
 impl Native {
     pub fn container(&self) -> &Fixed {
@@ -914,6 +492,8 @@ impl Native {
         }
         let canvas = cfg!(feature = "canvas-trial") && c.kind == Kind::Canvas;
         self.menu == c.menu
+            && self.mouse_press == c.meta.mouse_press
+            && self.asks_context == layers::asks_context(&c.meta)
             && self.handle.as_ref().map(|m| &m.binding) == c.handle.as_ref().map(|h| &h.binding)
             && self.dataset.as_ref() == gesture_data(c)
             && self.content.is_some() == (c.group && (c.kind == Kind::Pressable || canvas))
@@ -939,6 +519,8 @@ impl Native {
             (c.kind == Kind::Field).then(|| FieldEdit::new(c.target, serial.clone(), tx.clone()));
         let target = c.target;
         let motion = tx.clone();
+        #[cfg(feature = "context-menus")]
+        let context = tx.clone();
         let drag = (tx.clone(), serial);
         let scroll = c
             .port
@@ -1001,6 +583,16 @@ impl Native {
                 let observe = editor.observe(tx.clone(), field.upcast_ref(), applying.clone());
                 let changed = editor.changed(applying.clone());
                 field.connect_preedit_changed(move |_, text| observe(text));
+                let (weak, writes) = (Rc::downgrade(editor), applying.clone());
+                field.buffer().connect_insert_text(move |b, at, text| {
+                    let Some(edit) = weak.upgrade() else { return };
+                    let value = || b.text(&b.start_iter(), &b.end_iter(), true);
+                    let Some(fits) = edit.cut(value, text, &writes) else {
+                        return;
+                    };
+                    b.stop_signal_emission_by_name("insert-text");
+                    b.insert(at, &text[..fits]);
+                });
                 field.buffer().connect_changed(move |b| {
                     let (start, end) = b.bounds();
                     changed(b.text(&start, &end, true).into());
@@ -1024,6 +616,15 @@ impl Native {
                 let editor = edit.as_ref().unwrap();
                 let observe = editor.observe(tx.clone(), text.upcast_ref(), applying.clone());
                 text.connect_preedit_changed(move |_, text| observe(text));
+                let (weak, writes) = (Rc::downgrade(editor), applying.clone());
+                text.connect_insert_text(move |field, text, at| {
+                    let Some(edit) = weak.upgrade() else { return };
+                    let Some(fits) = edit.cut(|| field.text(), text, &writes) else {
+                        return;
+                    };
+                    field.stop_signal_emission_by_name("insert-text");
+                    field.insert_text(&text[..fits], at);
+                });
                 let changed = editor.changed(applying.clone());
                 field.connect_changed(move |v| changed(v.text().into()));
                 let submit = tx.clone();
@@ -1073,17 +674,24 @@ impl Native {
                 if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
                     selection_keys(&button);
                 }
+                let release = c
+                    .meta
+                    .mouse_press
+                    .then(|| aim::button_release(&button))
+                    .transpose()?;
                 let menu = c.menu.clone();
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 let link = c.link.clone();
                 let click = move |_button: &Button| {
+                    let release = release.as_ref().and_then(|read| read());
                     #[cfg(all(feature = "commands", feature = "origin"))]
                     if let Some(link) = &link {
-                        return link.activate(_button, target, &tx);
+                        return link.activate(_button, target, release, &tx);
                     }
-                    let action = match &menu {
-                        Some(cmd) => Action::Menu(target, cmd.clone()),
-                        None => Action::Press(target),
+                    let action = match (&menu, release) {
+                        (Some(cmd), release) => Action::Menu(target, cmd.clone(), release),
+                        (None, Some(release)) => Action::Click(target, release),
+                        (None, None) => Action::Press(target),
                     };
                     let _ = tx.send(action);
                 };
@@ -1109,6 +717,10 @@ impl Native {
                 let _ = motion.send(Action::Hover(target, false));
             });
             widget.add_controller(controller);
+        }
+        #[cfg(feature = "context-menus")]
+        if layers::asks_context(&c.meta) {
+            layers::watch_context(&widget, target, c.kind == Kind::Field, &context);
         }
         if let Some(role) = role(c).filter(|_| fresh) {
             widget.set_accessible_role(role);
@@ -1139,12 +751,15 @@ impl Native {
             pose: None,
             dataset: gesture_data(c).cloned(),
             kind: c.kind,
+            mouse_press: c.meta.mouse_press,
+            asks_context: layers::asks_context(&c.meta),
             menu: c.menu.clone(),
             #[cfg(all(feature = "commands", feature = "origin"))]
             link: c.link.clone(),
             role: c.role,
             pressed_state: false,
             expanded_state: false,
+            described: false,
             applying,
             edit,
             tint: None,
@@ -1245,12 +860,7 @@ impl Native {
                 || p.background_light & 255 != 0
                 || p.top + p.right + p.bottom + p.left > 0.
             {
-                write!(
-                    properties,
-                    "border-radius: {}px {}px {}px {}px;",
-                    p.top_left_x, p.top_right_x, p.bottom_right_x, p.bottom_left_x
-                )
-                .unwrap();
+                push_radii(&mut properties, &p);
             }
             push_insets(&mut properties, &p);
         }
@@ -1276,14 +886,21 @@ impl Native {
         let name = if use_title { &c.title } else { &c.name };
         let accessible = w.upcast_ref::<gtk4::Accessible>();
         content::set_flags(accessible, c.hidden, c.state & state::BUSY != 0);
+        let described = c.meta.described_by.is_some();
+        // A text area is an editor in a scroller. A screen reader reads the editor.
+        let area = editor(w);
+        let spoken = area.as_ref().map_or(w, |field| field.upcast_ref());
+        if std::mem::replace(&mut self.described, described) && !described {
+            spoken.reset_property(gtk4::AccessibleProperty::Description);
+        }
         // GTK 4.14 collapses several distinct roles in the AT-SPI bridge.
         // Changing a region's name must not replace the editors it contains.
         match c.role {
             Role::Region if name.trim().is_empty() => {
-                w.reset_property(gtk4::AccessibleProperty::Description)
+                spoken.reset_property(gtk4::AccessibleProperty::Description)
             }
-            Role::Columnheader => w.update_property(&[Property::Description("column header")]),
-            Role::Contentinfo => w.update_property(&[Property::Description("content info")]),
+            Role::Columnheader => spoken.update_property(&[Property::Description("column header")]),
+            Role::Contentinfo => spoken.update_property(&[Property::Description("content info")]),
             Role::Main
             | Role::Navigation
             | Role::Banner
@@ -1291,9 +908,12 @@ impl Native {
             | Role::Code
             | Role::Region
             | Role::Feed => {
-                w.update_property(&[Property::Description(c.role.name())]);
+                spoken.update_property(&[Property::Description(c.role.name())]);
             }
             _ => {}
+        }
+        if described {
+            spoken.update_property(&[Property::Description(&c.description)]);
         }
         let selected = c.state & state::SELECTED != 0;
         let checked = c.state & state::CHECKED != 0;
@@ -1360,6 +980,7 @@ impl Native {
             field.set_input_purpose(purpose);
             field.set_input_hints(hints);
             let edit = self.edit.as_ref().unwrap();
+            edit.limit.set(c.meta.maxlength());
             edit.advance.set(
                 c.meta
                     .preferences
@@ -1370,7 +991,6 @@ impl Native {
             let differs = || field.text().as_str() != c.title;
             if edit.ready(ack, differs) && differs() {
                 self.applying.set(true);
-                #[cfg(feature = "commands")]
                 history::invalidate(edit);
                 replace_entry(field, &c.title);
                 self.applying.set(false);
@@ -1397,14 +1017,15 @@ impl Native {
                     self.tint = Some(css);
                 }
             }
-        } else if let Some(field) = editor(w) {
-            field.set_editable(field_state(&field, c));
+        } else if let Some(field) = &area {
+            field.set_editable(field_state(field, c));
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);
             field.set_input_hints(hints);
             field.update_property(&[Property::Label(name), Property::MultiLine(true)]);
             let edit = self.edit.as_ref().unwrap();
-            hints::apply(&field, c, edit);
+            edit.limit.set(c.meta.maxlength());
+            hints::apply(field, c, edit);
             let buffer = field.buffer();
             let differs = || {
                 let (a, b) = buffer.bounds();
@@ -1419,10 +1040,10 @@ impl Native {
                 if markdown {
                     #[cfg(feature = "commands")]
                     self.markdown
-                        .get_or_insert_with(|| markdown::Editor::new(&field))
-                        .show(&field, c.meta.markup_markdown, &c.title);
+                        .get_or_insert_with(|| markdown::Editor::new(field))
+                        .show(field, c.meta.markup_markdown, &c.title);
                 } else if differs() {
-                    replace_text(&field, &c.title);
+                    replace_text(field, &c.title);
                 }
                 self.applying.set(false);
             }

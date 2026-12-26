@@ -33,6 +33,7 @@ public class AccessibilityNodeInfo {
         public static final AccessibilityAction ACTION_CLEAR_ACCESSIBILITY_FOCUS = new AccessibilityAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null);
         public static final AccessibilityAction ACTION_SCROLL_FORWARD = new AccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null);
         public static final AccessibilityAction ACTION_SCROLL_BACKWARD = new AccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null);
+        public static final AccessibilityAction ACTION_SET_PROGRESS = new AccessibilityAction(16908349, null);
         public static final AccessibilityAction ACTION_SCROLL_UP = new AccessibilityAction(16908344, null);
         public static final AccessibilityAction ACTION_SCROLL_DOWN = new AccessibilityAction(16908346, null);
         public static final AccessibilityAction ACTION_SCROLL_LEFT = new AccessibilityAction(16908345, null);
@@ -61,6 +62,9 @@ public class AccessibilityNodeInfo {
             this.max = max;
             this.current = current;
         }
+        public float getMin() { return min; }
+        public float getMax() { return max; }
+        public float getCurrent() { return current; }
         public static RangeInfo obtain(int type, float min, float max, float current) {
             return new RangeInfo(type, min, max, current);
         }
@@ -89,6 +93,7 @@ public class AccessibilityNodeInfo {
     private boolean contentInvalid = false;
     private int liveRegion = 0;
     private int expandedState = 0;
+    private CharSequence stateDescription;
     private RangeInfo rangeInfo;
     private final Rect boundsInScreen = new Rect();
     public View traversalAfterView;
@@ -150,6 +155,8 @@ public class AccessibilityNodeInfo {
     public void setContentInvalid(boolean b) { contentInvalid = b; }
     public int getLiveRegion() { return liveRegion; }
     public void setLiveRegion(int m) { liveRegion = m; }
+    public CharSequence getStateDescription() { return stateDescription; }
+    public void setStateDescription(CharSequence words) { stateDescription = words; }
     public int getExpandedState() { return expandedState; }
     public void setExpandedState(int s) { expandedState = s; }
     public RangeInfo getRangeInfo() { return rangeInfo; }

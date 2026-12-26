@@ -2,8 +2,8 @@
 //! (LLP 1172.011.000 §7), and what each selects. The admitted writer, its recorder and the
 //! reference writer read the one rule here.
 use super::{pick, textarea, ColdControls, Hooks, RowHooks};
-use crate::plan::Plan;
-use exact_kernel_style::NodeType;
+use crate::{plan::Plan, projection::props};
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::EventKind::{Change, Input};
 
 /// Whether a node is mounted once and for the page's life: no region arm (`if`, `match`, `for`,
@@ -24,6 +24,76 @@ pub(super) fn listened(lowered: &Plan, node: &exact_plan::NodesRow) -> bool {
     })
 }
 
+/// How a script finds that an `inert` part holds a control. An open modal dialog escapes the
+/// `inert` of its ancestors, but not its own
+/// (https://html.spec.whatwg.org/multipage/interaction.html#modal-dialogs-and-inert-subtrees).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Inert {
+    /// No dialog of the page stands in a part that the app made inert.
+    #[default]
+    Ancestors,
+    /// One can. The selector finds a covered route page, which also blocks the dialogs in it.
+    Modal(Option<&'static str>),
+}
+
+impl Inert {
+    pub(crate) fn for_plan(plan: &Plan) -> Self {
+        let authored = crate::plan::has_prop(plan.bindings.iter(), PropId::Inert);
+        if authored && holds_dialog(plan) {
+            Self::Modal(crate::focus::pages(plan).map(|pages| pages.covered))
+        } else {
+            Self::Ancestors
+        }
+    }
+
+    /// The expression that is true where `inert` blocks `node`.
+    pub(crate) fn blocks(self, node: &str) -> String {
+        let nearest = format!("{node}.closest('[inert],dialog:modal')?.matches('[inert]')");
+        match self {
+            Self::Ancestors => self.closest(node, "[inert]"),
+            Self::Modal(None) => nearest,
+            Self::Modal(Some(covered)) => format!("({nearest}||{node}.closest('{covered}'))"),
+        }
+    }
+
+    /// `node.closest(selector)` as a condition, for a list of selectors that names `[inert]`.
+    pub(crate) fn closest(self, node: &str, selector: &str) -> String {
+        if self == Self::Ancestors {
+            return format!("{node}.closest('{selector}')");
+        }
+        let others = selector.replace("[inert],", "").replace(",[inert]", "");
+        format!("({node}.closest('{others}')||{})", self.blocks(node))
+    }
+
+    /// The expression that is true where control `n` cannot act.
+    pub(crate) fn closes(self, disabled: bool) -> String {
+        match (self, disabled) {
+            (Self::Ancestors, true) => "n.matches(':disabled,[inert],[inert] *')".into(),
+            (Self::Ancestors, false) => "n.matches('[inert],[inert] *')".into(),
+            (_, true) => format!("(n.matches(':disabled')||{})", self.blocks("n")),
+            (_, false) => self.blocks("n"),
+        }
+    }
+}
+
+/// Whether a dialog can stand in a part that the app makes inert.
+fn holds_dialog(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        crate::projection::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog")
+            && (crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
+                .any(|id| props::has_prop(plan, id.0 as usize, PropId::Inert))
+                || moves(plan, node.arm))
+    })
+}
+
+/// Whether a component chooses the place of what `arm` holds: the arm is in the component's shared
+/// body or in the children that a use gives it.
+fn moves(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> bool {
+    plan.arm_path(arm).last().is_some_and(|(root, _)| {
+        plan.fill_call(root).is_some() || plan.component_defs.iter().any(|def| def.arm == root)
+    })
+}
+
 /// `if(a||b)then` over the tests a page's facts keep, or nothing where they keep none.
 pub(super) fn tested(tests: &[(bool, &str)], joiner: &str, then: &str) -> String {
     let kept: Vec<_> = tests.iter().filter(|t| t.0).map(|t| t.1).collect();
@@ -34,14 +104,18 @@ pub(super) fn tested(tests: &[(bool, &str)], joiner: &str, then: &str) -> String
 }
 
 impl ColdControls {
-    /// Keeps what a document outside admission needs. It has no log.
-    pub(crate) fn leave(&mut self) {
+    /// Keeps what a document outside admission needs. Only a large one keeps a log, of its presses.
+    pub(crate) fn leave(&mut self, large: bool) {
         *self = Self {
+            pressed: self.pressed,
+            queued: large && self.pressed,
+            press_point: large && self.press_point,
             routed: self.routed,
             discrete: self.discrete,
             login: self.login,
             mounted_reader: self.mounted_reader,
             mounted: self.mounted,
+            inert: self.inert,
             persisted_text: self.persisted_text,
             ..Default::default()
         };
@@ -96,13 +170,12 @@ impl Hooks {
         self.selected && self.removable
     }
 
-    /// The selector of a control that cannot act, by what the page's structure can do to one:
+    /// The expression that is true where control `n` cannot act, by what the page can do to one:
     /// disable it, make an ancestor inert, both or neither.
-    pub(super) fn closed(&self) -> Option<&'static str> {
+    pub(super) fn closed(&self) -> Option<String> {
         match (self.disabled, self.inert) {
-            (true, true) => Some(":disabled,[inert],[inert] *"),
-            (true, false) => Some(":disabled"),
-            (false, true) => Some("[inert],[inert] *"),
+            (disabled, true) => Some(self.blocking.closes(disabled)),
+            (true, false) => Some("n.matches(':disabled')".into()),
             (false, false) => None,
         }
     }
@@ -110,7 +183,7 @@ impl Hooks {
     /// A closed control's event is dropped and the control repaired, where one can be closed.
     pub(super) fn blocked(&self) -> String {
         self.closed().map_or_else(String::new, |closed| {
-            format!("if(n.matches('{closed}'))return controlRepair(n),'Dropped';")
+            format!("if({closed})return controlRepair(n),'Dropped';")
         })
     }
 
@@ -119,11 +192,11 @@ impl Hooks {
     /// one can close. Any other writer's door also carries every other node's press, and is whole.
     pub(super) fn door(&self, text_only: bool) -> String {
         if !text_only {
-            return "if(n._retired)return 'Dropped';if(!n._control)return run(e);if(!r.isConnected||!r.contains(n))return 'Dropped';if(n.matches(':disabled')||n.closest('[inert]'))return controlEnd(n),'Dropped';".into();
+            return format!("if(n._retired)return 'Dropped';if(!n._control)return run(e);if(!r.isConnected||!r.contains(n))return 'Dropped';if(n.matches(':disabled')||{})return controlEnd(n),'Dropped';", self.blocking.blocks("n"));
         }
         let gone = pick(
             self.removable,
-            "if(n._retired)return 'Dropped';if(!n.isConnected||!r.contains(n))return 'Dropped';",
+            "if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';",
         );
         format!("{gone}{}", self.blocked())
     }

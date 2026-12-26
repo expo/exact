@@ -18,6 +18,7 @@ name = "headless"
 required-features = ["headless"]
 
 [dependencies]
+base64 = { version = "0.23", optional = true }
 contract = { path = "../../contract/cli", optional = true, default-features = false }
 exact-painted = { path = "../../painted", optional = true }
 exact-origin-state = { path = "../../engine/origin-state", optional = true }
@@ -28,7 +29,9 @@ serde_json = { version = "1", optional = true }
 exact-module-door = { path = "../../modules/door", optional = true }
 exact-module-schema = { path = "../../modules/schema", optional = true }
 ureq = { version = "=3.5.2", default-features = false, optional = true }
+exact-fs = { path = "../../fs", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
+exact-js-value = { path = "../../js/value", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 url = { version = "2", optional = true }
 exact-auth-door = { path = "../../auth/door", optional = true }
@@ -95,6 +98,7 @@ exact-gpu-manifest = { path = "../../gpu/manifest", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
 [dev-dependencies]
+exact-js-value = { path = "../../js/value" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap"] }
 exact-trust = { path = "../../trust" }
@@ -109,7 +113,7 @@ exact-data-actor-api = { path = "../../data/actor-api" }
 exact-vector = { path = "../../vector" }
 sha2 = "0.10"
 tempfile = "3"
-exact-linux-api = { path = "api", features = ["account","script","query-clock","transfers"] }
+exact-linux-api = { path = "api", features = ["local-photos","account","script","query-clock","transfers","tray"] }
 contract = { path = "../../contract/cli" }
 png = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"]}
@@ -126,11 +130,17 @@ sized-buttons = []
 dialogs = ["exact-core-engine/dialog-facts"]
 # Fields for a window whose one native editor covers the focused text (LLP 1271.002).
 native-fields = ["dep:exact-text", "dep:exact-core-layout"]
+# The place and document of each `iframe`, for a window that shows them in web views (LLP 1271.009).
+pages = ["native-fields", "exact-core-engine/document-reader", "exact-core-link/frame-moves", "dep:base64"]
 bitmap-wrap = ["dep:exact-text"]
 glass = ["smooth-pictures"]
 smooth-pictures = []
 # Web addresses open in the person's browser, and the app can choose its scheme.
 web-links = ["exact-core-engine/web-links"]
+# `hideWindow()` and a bare `focus()` for an app that runs on without its window.
+kept-window = ["place", "exact-core-engine/kept-window"]
+# Say which hint the pointer or the focus asks for, for a host that draws it (LLP 1271.005).
+hints = ["pointing"]
 # Keep where each element was painted, for assistive technology.
 places = ["pointing", "dialogs"]
 # Symbols, vectors and picture results for a window that paints itself (LLP 1271.003).
@@ -140,12 +150,19 @@ paired-arrows = []
 follow-end = []
 list-seek = ["exact-core-engine/display-list-seek"]
 shortcut-menu = ["exact-core-engine/shortcut-menu"]
+# `contextmenu` and `contextPopover` in a GTK window.
+context-menus = ["desktop", "shortcut-menu"]
+status-item = []
+# A status item in the panel of the desktop (LLP 1231.000 D15).
+tray = ["commands", "status-item", "kept-window", "exact-linux-api/tray"]
 desktop-audio = ["exact-core-engine/desktop-audio"]
 slider = ["exact-core-engine/painted-range"]
 # Checkboxes and switches for a window that paints itself (LLP 1271.002).
 toggles = ["exact-core-engine/painted-range"]
 # The system's colours in place of the app's (LLP 1271.005 D4).
 contrast = []
+# What the page does not paint stays clear, for a window over the desktop (LLP 1271.005 D9).
+clear-ground = []
 reorder-steps = []
 signed-updates = ["desktop", "exact-linux-api/signed-updates", "facts", "dep:exact-delivery", "dep:serde_json", "rustix/process", "dep:sha2"]
 signed-network = ["signed-updates", "http-tls"]
@@ -172,12 +189,12 @@ notifications = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
 providers = ["desktop", "services", "dep:qrcodegen", "exact-linux-api/providers"]
 # Run an app's native modules for a window on any system (LLP 1271.008).
-services = ["dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules"]
+services = ["dep:exact-js-value", "dep:exact-module-door", "dep:exact-module-schema", "dep:serde_json", "exact-core-engine/app-modules"]
 facts = ["exact-linux-api/facts"]
 queries = ["facts", "dep:exact-engine-carrier", "exact-linux-api/queries"]
 wall-clock = ["desktop", "facts", "dep:exact-origin-state", "dep:getrandom", "exact-linux-api/wall-clock"]
 query-clock = ["wall-clock", "queries", "exact-linux-api/query-clock"]
-commands = ["desktop", "exact-linux-api/commands", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/form-controls"]
+commands = ["context-menus", "exact-linux-api/commands", "exact-linux-api/local-photos", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/form-controls"]
 showcase = ["desktop", "dep:exact-core", "dep:exact-sdui-host", "dep:exact-sdui-server", "dep:exact-sdui-wire"]
 region-provider = ["showcase", "dep:sha2", "dep:serde_json"]
 drag-source = ["exact-core-engine/typed-drag"]
@@ -193,7 +210,10 @@ world-provider = ["world-trial"]
 swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
 script-worker = ["dep:exact-js-ibex"]
+# Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
+app-http = ["script-worker", "http-tls", "dep:exact-fs"]
 script = ["commands", "exact-linux-api/script", "script-worker"]
+script-http = ["script", "app-http"]
 documents = ["script", "dep:sha2"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
 origin = ["desktop", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
@@ -211,7 +231,7 @@ place = ["dep:exact-origin-state"]
 loopback-post = ["loopback"]
 post-attention = ["loopback-post"]
 loopback-stream = ["loopback-post", "dep:serde_json"]
-reads = ["desktop", "http-tls"]
+reads = ["desktop", "http-tls", "exact-linux-api/local-photos"]
 sends = ["reads", "dep:exact-store-sqlite", "dep:exact-store-api", "dep:serde_json"]
 local = ["desktop", "dep:exact-store-sqlite", "dep:exact-store-api", "dep:serde_json"]
 gtk4 = ["dep:gtk4", "dep:futures-channel", "dep:futures-util"]
@@ -238,6 +258,18 @@ test = false
 name = "exact-linux-script-motion"
 path = "src/script_motion_main.rs"
 required-features = ["script"]
+test = false
+
+[[bin]]
+name = "exact-linux-script-http"
+path = "src/script_http_main.rs"
+required-features = ["script-http"]
+test = false
+
+[[bin]]
+name = "exact-linux-script-http-motion"
+path = "src/script_http_motion_main.rs"
+required-features = ["script-http"]
 test = false
 
 [[bin]]
@@ -335,6 +367,12 @@ test = false
 name = "exact-linux-timed-facts"
 path = "src/timed_facts_main.rs"
 required-features = ["wall-clock"]
+test = false
+
+[[bin]]
+name = "exact-linux-timed-commands"
+path = "src/timed_commands_main.rs"
+required-features = ["wall-clock", "commands"]
 test = false
 
 [[bin]]

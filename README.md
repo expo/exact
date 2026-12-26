@@ -144,7 +144,7 @@ Exact is developed alongside Expo and is designed to work with Expo's cloud serv
 
 ## Building
 
-The Rust toolchain is pinned in `rust-toolchain.toml`; JavaScript tests run on [Bun](https://bun.sh).
+The Rust toolchain is pinned in `rust-toolchain.toml`; JavaScript tests run on [Bun](https://bun.sh). When an update changes that file, the first `cargo` command downloads what it adds, such as `rust-src`, so run one `cargo` command to its end before you start several at once; otherwise all but one can fail with a download error.
 
 ```sh
 bun install --frozen-lockfile
@@ -189,7 +189,7 @@ Diaries go to Expo's collector. To use another one, such as a local test server,
 
 - **Engine, layout, text, and scene:** `engine/core*` (the single shipping UI engine), `layout/` (CSS block/flex/grid/columns solvers), `text/` (shaping and typesetting), `scene/`, `painted/`, `vector/`, `motion/`.
 - **Authoring and JS runtime:** `contract/` (Contract compiler and CLI), `forma/` (design tokens), `js/` (`ibex3` integration behind `js/api` and static admission in `js/admit`), `sdui/` (opt-in server-driven UI and streamed widgets).
-- **Hosts and packages:** `web/` (`exact-static-web`, zero-script static routes), `apple/` (iOS UIKit applier and tool), `android/` (`android/session`, `android/hybrid`, `android/tool`), `modules/` (15 locked Beta packages and registry), `auth/`, `secrets/`.
+- **Hosts and packages:** `web/` (`exact-static-web`, zero-script static routes), `apple/` (iOS UIKit applier and tool), `android/` (`android/session`, `android/hybrid`, `android/tool`), `modules/` (16 locked Beta packages and registry), `auth/`, `secrets/`.
 - **Data, delivery, and tooling:** `store/` (native Format 2 and web OPFS byte store + collections), `delivery/`, `toolchain/` (signed prebuilt packs and updates), `cli/`, `diag/`, `session/`, `studio/`, `agent/mcp/`, `loop/`.
 - **GPU and games (separate Cargo workspaces):** `gpu/` (`Metal`, `Vulkan`, and WebGPU command ring over `#![forbid(unsafe_code)]` `gpu/device`) and `game/` (deterministic ECS, 2D/3D/post/physics/audio/playtest/bake; see [LLP 1233](llp/1233-text-2d-gpu-and-game-graphics-architecture.research.md)).
 - **Reference copies.** The [beta scope](rules/DEFERRED.md#substrates) identifies the shipping engine and retired implementations. Each remaining [copy record](copied/) names its oracle.

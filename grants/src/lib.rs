@@ -18,6 +18,7 @@
 //! @ref Ibex's design record 0059.000 — the six capabilities and their granularity
 
 use std::collections::BTreeSet;
+mod app_file;
 mod local;
 pub mod policy;
 mod presence;
@@ -25,6 +26,7 @@ pub mod process;
 pub mod sha256;
 pub mod subsumes;
 mod windows_path;
+pub use app_file::{AppFilePart, MAX_APP_FILE_PATH};
 pub use local::{is_cloud_metadata, is_local_network, is_service_type, DEVELOPMENT, LOCAL_NETWORK};
 pub use presence::{
     line_presence, presence_words, Policy, Presence, PLATFORM_WORDS, PRESENCE_PREFIX,
@@ -508,7 +510,7 @@ impl GrantSet {
     }
 
     /// Canonical virtual capability specifiers (`exact:http`, `exact:ws`, `exact:fs`,
-    /// `exact:sqlite`, `exact:kv`, `exact:secret`, `exact:env`, `exact:mod/<name>`)
+    /// `exact:sqlite`, `exact:kv`, `exact:secrets`, `exact:env`, `exact:mod/<name>`)
     /// enabled by this grant set.
     pub fn capability_specifiers(&self) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
@@ -537,7 +539,7 @@ impl GrantSet {
                     out.insert("exact:kv".into());
                 }
                 Grant::SecretKeep(_) => {
-                    out.insert("exact:secret".into());
+                    out.insert("exact:secrets".into());
                 }
                 Grant::EnvRead(_) => {
                     out.insert("exact:env".into());

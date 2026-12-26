@@ -144,6 +144,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     screen.sessions.forEach { $0.syncWindowAuthFence() }
     observeLaunchForeground(screen)
     receiveSharedText(screen, foreground: true)
+    askForMicrophone(screen)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
@@ -226,6 +227,7 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? {
 @MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
+@MainActor private func askForMicrophone(_: some UIViewController) {}
 
 @MainActor private func makeWindowScreen<T: UIScene>(_: T) -> ScreenController {
   ScreenController()
@@ -277,12 +279,7 @@ class ScreenController: WindowScreen {
     // Every later layout carries the platform's size, safe area and text size to the sessions.
     guard sessions.isEmpty else {
       #if VIEWPORT
-        for session in sessions {
-          let size = session.bounds.size
-          fitViewport(session, cover: session.viewportCover)
-          if session.bounds.size != size { flushWindowOwner(session) }
-        }
-        return
+        return sessions.forEach { fitViewport($0, cover: $0.viewportCover) }
       #else
         return resized(
           sessions.enumerated().map { idx, s in s.resize(slot(idx, of: area)) }.contains(true))
@@ -352,28 +349,6 @@ class ScreenController: WindowScreen {
     override func viewLayoutMarginsDidChange() {
       super.viewLayoutMarginsDidChange()
       view.setNeedsLayout()
-    }
-    override func viewWillTransition(
-      to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator
-    ) {
-      super.viewWillTransition(to: size, with: coordinator)
-      guard
-        rotatesViewport(from: view.bounds.size, to: size, transform: coordinator.targetTransform)
-      else {
-        if size != view.bounds.size {
-          coordinator.animate(alongsideTransition: { [weak self] _ in
-            self?.sessions.forEach { $0.flushWindowResize() }
-          })
-        }
-        return
-      }
-      for session in sessions where usesOwnerViewport(session) {
-        let prior = session.bounds.size
-        session.rotatingFrom = prior
-        coordinator.animate(alongsideTransition: nil) { [weak session] _ in
-          if session?.rotatingFrom == prior { session?.rotatingFrom = nil }
-        }
-      }
     }
 
     func fitViewport(_ session: SessionView, cover: Bool) {
@@ -629,15 +604,16 @@ class ScreenController: WindowScreen {
 
       override func layoutSubviews() {
         super.layoutSubviews()
-        if let host { sceneContentDidLayoutHook(host, self, layout: true) }
+        if let host { sceneContentDidLayoutHook(host, self) }
       }
+      // UIKit can move a bar after it has laid out the page.
       override func layoutMarginsDidChange() {
         super.layoutMarginsDidChange()
-        if let host { sceneContentDidLayoutHook(host, self) }
+        setNeedsLayout()
       }
       override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
-        if let host { sceneContentDidLayoutHook(host, self) }
+        setNeedsLayout()
       }
     #endif
     private func exposedElements(_ read: (SessionView) -> [Any]) -> [Any]? {
@@ -678,10 +654,9 @@ private func rowAccessElement<T: UIView, N>(_: T, _: N, _ parent: UIView) -> UIA
   UIAccessibilityElement(accessibilityContainer: parent)
 }
 private func applyWindowAccent(_: some UIView) {}
-private func sceneContentDidLayoutHook(_: some UIView, _: UIView, layout: Bool = false) {}
+private func sceneContentDidLayoutHook(_: some UIView, _: UIView) {}
 private func keepsViewportHeight(_: some UIView) -> Bool { false }
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
-private func flushWindowOwner(_: some UIView) {}
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
 private func prepareKeyboardHost<S: UIViewController>(_: S) {}
 private func recordKeyboardLayout<S: UIViewController>(_: S, _: CGRect, _: CGFloat?) {}

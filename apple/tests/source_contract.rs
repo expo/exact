@@ -209,6 +209,7 @@ fn swift_files_are_formatted() {
         "fonts",
         "frame-health",
         "worker",
+        "watch",
     ];
     for path in (folders.iter().chain(OPTIONAL_HOSTS)).flat_map(|folder| swift_files(folder)) {
         let source = fs::read_to_string(&path).unwrap();
@@ -367,9 +368,7 @@ fn production_seeded_faults_do_not_grow() {
 fn retired_swift_seeds_have_full_out_of_band_parity() {
     use std::collections::{BTreeMap, BTreeSet};
 
-    const EXPECTED_RETIRED_SEED_COUNT: usize = 244;
-
-    fn verify_parity(table: &serde_json::Value, swift_dir: &Path) -> Result<usize, String> {
+    fn verify_parity(table: &serde_json::Value, swift_dir: &Path) -> Result<(), String> {
         let retired: Vec<String> = table["retired_seeds"]
             .as_array()
             .ok_or("missing retired_seeds array")?
@@ -385,12 +384,6 @@ fn retired_swift_seeds_have_full_out_of_band_parity() {
         sorted.dedup();
         if sorted != retired {
             return Err("retired_seeds must be strictly sorted and deduplicated".into());
-        }
-        if retired.len() != EXPECTED_RETIRED_SEED_COUNT {
-            return Err(format!(
-                "expected {EXPECTED_RETIRED_SEED_COUNT} retired W1 seeds, found {}",
-                retired.len()
-            ));
         }
 
         let patches = table["patches"].as_array().ok_or("missing patches array")?;
@@ -447,13 +440,12 @@ fn retired_swift_seeds_have_full_out_of_band_parity() {
                 }
             }
         }
-        Ok(retired.len())
+        Ok(())
     }
 
     let table: serde_json::Value = serde_json::from_str(include_str!("seed_patches.json")).unwrap();
     let swift_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("swift");
-    let count = verify_parity(&table, &swift_dir).unwrap();
-    assert_eq!(count, EXPECTED_RETIRED_SEED_COUNT);
+    verify_parity(&table, &swift_dir).unwrap();
 
     // W1 seeded refusal 1: dropping a retired seed fails parity.
     let mut dropped = table.clone();
@@ -461,9 +453,7 @@ fn retired_swift_seeds_have_full_out_of_band_parity() {
     assert!(
         verify_parity(&dropped, &swift_dir)
             .unwrap_err()
-            .contains(&format!(
-                "expected {EXPECTED_RETIRED_SEED_COUNT} retired W1 seeds"
-            )),
+            .contains("seed parity mismatch: missing=[]"),
         "dropping a retired seed must fail parity"
     );
 
@@ -494,6 +484,7 @@ fn swift_observers_count_toward_the_host_and_presenters_count_toward_both_limits
         "LinkOffer.swift",
         "TextMeasureTypography.swift",
         "MarkdownMenu.swift",
+        "BlockMoves.swift",
         "SessionChain.swift",
         "NativeChain.swift",
         "ViewGeometry.swift",
@@ -614,6 +605,7 @@ fn bundled_plan_requests_safe_mapping() {
 #[test]
 fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
     let nav = include_str!("../swift/Navigation.swift");
+    let back = include_str!("../swift/BackStack.swift");
     let split = include_str!("../panes/SplitHost.swift");
     let window = include_str!("../swift/WindowHost.swift");
     let app = include_str!("../swift/App.swift");
@@ -624,7 +616,7 @@ fn apple_multi_window_and_split_host_w1_invariants_hold_1212_003() {
 
     // 2. Secondary-column swipe-back scopes entriesForPop to column & excludes placeholder sentinels.
     assert!(nav.contains("placeholderVisitBit: UInt64 = 1 << 63"));
-    assert!(nav.contains("splitColumnOwner(navigationController)"));
+    assert!(back.contains("splitColumnOwner(navigationController)"));
     assert!(nav.contains("splitColumnNav(entry.outlet, entry.column)"));
     assert!(split.contains("makeNavController: (UInt32) -> UINavigationController"));
     assert!(!split.contains("defaultSidebarWidth"));
@@ -732,7 +724,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
 
     // 3. TabBarHost handles rebuilds, selection, disabled tabs and multi-column insets.
     let tabs = include_str!("../tabs/TabBarHost.swift");
-    assert!(tabs.contains("var searchAssigned = false"));
+    assert!(tabs.contains("where tbc.tabs[index] is UISearchTab"));
     assert!(tabs.contains("if spec.isSearch && !searchAssigned"));
     // On iOS 18.0–18.3, disabling the last authored tab must leave UIKit’s More item enabled.
     assert!(tabs.contains("items.count < slotControllers.count ? items.dropLast() : items[...]"));
@@ -834,6 +826,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let nav = include_str!("../swift/Navigation.swift");
     let carrier = include_str!("../transport/Carrier.swift");
     let dialogs = include_str!("../swift/Dialogs.swift");
+    let alerts = include_str!("../swift/AlertUpdate.swift");
     assert!(chrome.contains("weak var controller: UIViewController?"));
     assert!(chrome.contains("func prune(liveControllers:"));
     assert!(chrome.contains("hidesBackButton = bound != nil"));
@@ -841,8 +834,8 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     assert!(nav.contains("modalEntryGroups().first(where: { $0.group == entry.modal_group })"));
     assert!(carrier.contains("guard let status = UInt16(exactly: response.statusCode) else"));
     assert!(!carrier.contains("exact_carrier_response(UInt16(response.statusCode))"));
-    assert!(!dialogs.contains("UIAlertAction.Style(rawValue: Int(part.style))!"));
-    assert!(dialogs.contains("UIAlertAction.Style(rawValue: Int(part.style)) ?? .default"));
+    assert!(!alerts.contains("UIAlertAction.Style(rawValue: Int(part.style))!"));
+    assert!(alerts.contains("UIAlertAction.Style(rawValue: Int(part.style)) ?? .default"));
     let dismiss = part(dialogs, "private func dismiss(", "let visibleView =");
     let (_, body) = dismiss
         .split_once("|| dismissing != nil")

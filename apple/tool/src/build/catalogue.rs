@@ -264,8 +264,14 @@ fn publish_with_compiler(
     };
     let _lock =
         publish().map_err(|error| format!("lock {platform} catalogue publication: {error}"))?;
-    return_if!(catalogue.inputs.bypass.is_none() && catalogue.directory.exists() =>
-        catalogue.read(simulator));
+    if catalogue.inputs.bypass.is_none() {
+        return_if!(verify(&catalogue.directory, simulator, &catalogue.key).is_ok() =>
+            catalogue.read(simulator));
+        // No reader accepts it, and it holds the name this publication takes.
+        let stale = &catalogue.directory;
+        store::remove_if_present(stale)
+            .map_err(|error| format!("delete the stale {}: {error}", stale.display()))?;
+    }
     let jobs = jobs.map_or_else(recipe_runner::job_limit, Ok)?;
     let mut private = catalogue.inputs.bypass.is_some();
     let store = if let Some(reason) = catalogue.inputs.bypass {
@@ -1169,9 +1175,34 @@ pub(crate) fn device_cargo(
     snapshots: &Path,
     args: &mut Vec<String>,
 ) -> Result<Command> {
+    if builds_std(args) {
+        let sysroot = run_recipe_command(
+            workspace,
+            tool_command("rustc"),
+            "rustc",
+            &strings(&["--print", "sysroot"]),
+        )?;
+        let library = std_sources(Path::new(&sysroot))?;
+        if args.iter().any(|arg| arg == "--offline") {
+            fetch_std_crates(workspace, &library)?;
+        }
+    }
     let bytes = DeviceWrapper::read(workspace)?;
     let wrapper = DeviceWrapper::publish(workspace, &workspace.join(snapshots), &bytes)?;
     archive_command(args, &wrapper, &wrapper.digest)
+}
+
+/// Downloads the crates that the standard library itself depends on. The toolchain's own lock file
+/// names them, so a fetch of the checkout leaves them out and an offline build finds none. With
+/// all of them in Cargo's home this uses no network.
+fn fetch_std_crates(workspace: &Path, library: &Path) -> Result<()> {
+    let manifest = library.join("Cargo.toml");
+    let manifest = manifest.to_str().ok_or("toolchain path is not UTF-8")?;
+    let mut cargo = tool_command("cargo");
+    // The library's manifests use features that the pinned stable Cargo takes only with this.
+    cargo.env("RUSTC_BOOTSTRAP", "1");
+    let args = strings(&["fetch", "--locked", "--manifest-path", manifest]);
+    run_recipe_command(workspace, cargo, "cargo", &args).map(drop)
 }
 
 /// What `input-check` reads: the acceptance examples and both catalogues, optimized for the
@@ -1297,6 +1328,10 @@ impl DeviceWrapper {
         cargo
             .env("RUSTC_WRAPPER", &self.path)
             .env("RUSTC_WORKSPACE_WRAPPER", "");
+        if builds_std(args) {
+            // The pinned stable Cargo takes `-Z` options only with this.
+            cargo.env("RUSTC_BOOTSTRAP", "1");
+        }
         Ok(())
     }
 }

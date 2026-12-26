@@ -104,6 +104,7 @@ fn seeded_editor_commands_need_a_field_even_when_a_button_sends_them() {
     for (command, key) in [
         (r#"selectText("query")"#, "command.selectText"),
         (r#"setRangeText("query", "New")"#, "command.setRangeText"),
+        (r#"format("query", "bold")"#, "command.format"),
         (
             r#"setSelectionRange("query", 1, 2)"#,
             "command.setSelectionRange",
@@ -167,6 +168,27 @@ fn range_text_selects_the_apple_editor_and_ordered_drain_only_on_apple() {
             &["TextReplacement.swift", "ReplaceText.swift"],
         );
     }
+}
+
+#[test]
+fn formatting_takes_the_replacement_door_of_the_captured_session() {
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "text"
+  action bold:
+    format("note", "bold")
+  view:
+    column:
+      textarea id="note" aria-label="Note" markup="markdown" bind=draft
+      button "Bold" press=bold
+"#,
+    )
+    .unwrap();
+    check_editor(
+        &plan,
+        "command.format",
+        &["TextReplacement.swift", "ReplaceText.swift"],
+    );
 }
 
 fn selection_source(direction: &str) -> String {
@@ -380,4 +402,66 @@ fn modal_blur_across_action_props() {
     assert!(command_sources(&plan)
         .iter()
         .any(|p| p.ends_with("ModalBlur.swift")));
+}
+
+#[test]
+fn only_a_reveal_that_names_an_action_links_the_observer_of_scroll_views() {
+    for (then, observer) in [("", false), (", then=finished", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = "@then/finished"
+  action finished(outcome: string):
+    last = outcome
+  action show:
+    scrollIntoView("end"{then})
+  view:
+    scroll height=100:
+      button "Show" press=show
+      text last id="end"
+"#
+        ))
+        .unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        assert_eq!(commands.reveal_results, observer);
+        // The answer reaches the engine as a native event.
+        assert_eq!(crate::selection::native_hints(&plan), observer);
+        let mut sources = Vec::new();
+        emit(
+            None,
+            Commands {
+                reveal: true,
+                ..commands
+            },
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        let mut expected = vec!["Reveal.swift", "FieldCommands.swift"];
+        if observer {
+            expected.extend(["RevealResults.swift", "RevealFollowing.swift"]);
+        }
+        assert_sources(&sources, &expected);
+        for (canvas, origin) in [(true, false), (false, true)] {
+            assert_eq!(
+                command_refusal(&plan, canvas, origin).map(|(key, _)| key),
+                observer.then_some("command.scrollIntoView.then"),
+            );
+        }
+        for (host, admits) in [
+            (AdmissionHost::AppKit, true),
+            (AdmissionHost::UIKit, true),
+            (AdmissionHost::Portable, false),
+            (AdmissionHost::AndroidCanvas, false),
+        ] {
+            let report = exact_core_link::DYNAMIC
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap();
+            assert_eq!(
+                report.missing.contains_key("command.scrollIntoView.then"),
+                observer && !admits,
+                "{:?}",
+                report.missing
+            );
+        }
+    }
 }

@@ -12,8 +12,21 @@ pub(crate) enum Mail {
     Fetched(Capability, Reply),
     #[cfg(feature = "loopback-stream")]
     Records(crate::ndjson::Batch),
+    /// The stream that this call opened has values.
+    #[cfg(any(test, feature = "services"))]
+    Sent(u64, Arc<crate::providers::Line>),
     /// What was typed for this field, or nothing if the keyboard was put away.
     Typed(u32, Option<String>),
+}
+
+impl Mail {
+    fn streamed(&self) -> bool {
+        #[cfg(any(test, feature = "services"))]
+        if let Self::Sent(..) = self {
+            return true;
+        }
+        false
+    }
 }
 
 /// The mail of one session, and how to wake the loop that delivers it.
@@ -29,15 +42,20 @@ fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Mailbox {
-    pub(crate) fn take(&self) -> Vec<Mail> {
-        std::mem::take(&mut held(&self.mail))
+    /// What arrived, in order. Without `streams` it stops before the first value of a stream:
+    /// a stream's end must stay behind its values, and all that waits has its own wake to come.
+    pub(crate) fn take(&self, streams: bool) -> Vec<Mail> {
+        let mut mail = held(&self.mail);
+        let end = mail.iter().position(|mail| !streams && mail.streamed());
+        let end = end.unwrap_or(mail.len());
+        mail.drain(..end).collect()
     }
 
     pub(crate) fn wake_with(&self, wake: Box<dyn Fn() + Send>) {
         *held(&self.wake) = Some(wake);
     }
 
-    fn put(&self, mail: Mail) {
+    pub(crate) fn put(&self, mail: Mail) {
         held(&self.mail).push(mail);
         if let Some(wake) = held(&self.wake).as_ref() {
             wake();
@@ -106,6 +124,9 @@ pub struct Answer {
     call: u64,
     #[cfg(any(test, feature = "services"))]
     pub(crate) activated: bool,
+    /// The resource or mutation that the engine issued the call for.
+    #[cfg(feature = "script-worker")]
+    pub(crate) target: Option<(String, exact_engine_api::Kind)>,
     mailbox: Arc<Mailbox>,
     given: bool,
 }
@@ -114,6 +135,11 @@ impl Answer {
     /// The key passed to `Calls::cancel` if this call retires before its reply.
     pub fn key(&self) -> u64 {
         self.call
+    }
+
+    #[cfg(any(test, feature = "services"))]
+    pub(crate) fn mailbox(&self) -> Arc<Mailbox> {
+        self.mailbox.clone()
     }
 
     #[cfg(any(test, feature = "services"))]
@@ -126,6 +152,8 @@ impl Answer {
             call,
             #[cfg(any(test, feature = "services"))]
             activated: false,
+            #[cfg(feature = "script-worker")]
+            target: None,
             mailbox,
             given: false,
         }

@@ -669,7 +669,7 @@ component App:
     let html = fs::read_to_string(out.join("index.html")).unwrap();
     assert!(
         html.contains("data-exact-layout=\"r\"")
-            && html.contains(":where([data-exact-layout=r]){width:100%}"),
+            && html.contains("[data-exact-layout=r]{width:100%}"),
         "bare <hr> must emit LayoutDefaults rule r: {html}"
     );
     assert!(
@@ -1160,7 +1160,7 @@ if (b.score !== 1 || b.label !== "Weak") throw Error("unexpected weak: " + JSON.
 fn bare_list_resource_with_mutation_and_split_virtualized_list_paint_on_load() {
     let tmp = tempfile::tempdir().unwrap();
 
-    // 1. Bare T[] resource + mutation refreshes <list_resource> must build (no "mutation routes" refusal).
+    // 1. Bare T[] resource + mutation refreshes <list_resource> must build.
     let list_app = tmp.path().join("list-mut");
     let list_out = tmp.path().join("list-mut-out");
     write(
@@ -1458,3 +1458,5 @@ component App:
 
 #[path = "support/app_imports.rs"]
 mod app_imports;
+#[path = "static_data_pages/atoms.rs"]
+mod atoms;

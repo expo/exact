@@ -2,7 +2,7 @@
 //! Exhaustive matches require a disposition for each new Opcode and Stdlib row.
 //! expr_tests.rs checks these against the runner and web/tests/expr-chrome.json.
 
-use crate::control_emission::choose;
+use crate::control_emission::{choose, pick};
 use crate::diagnostic::reject_if;
 use crate::plan::Plan;
 use crate::projection::props::idref::IdText;
@@ -18,6 +18,8 @@ mod analysis;
 mod calls;
 #[path = "expr_finite.rs"]
 mod finite_eval;
+#[path = "expr_fns.rs"]
+pub(crate) mod fns;
 use finite_eval::StyleType;
 pub(crate) use finite_eval::{StyleFacts, Swatch};
 #[path = "expr_lower.rs"]
@@ -42,8 +44,8 @@ pub(crate) use calls::{
 };
 use printer::{call, literal, merge_entries, optional_result};
 pub(crate) use printer::{
-    can_refuse, check_format, conditional, event_arguments, fold_function, fold_values, page_read,
-    primitive, primitive_arity, print, request_expr,
+    can_refuse, conditional, event_arguments, fold_function, fold_values, page_read, primitive,
+    primitive_arity, print, request_expr,
 };
 pub(crate) use scripts::{finite_helper, script, SCRIPT_START};
 
@@ -73,9 +75,21 @@ type Frame = (Option<String>, Option<String>, bool, Option<u32>);
 // Cloned lexical scopes in a fixed row contribute to one set of lazy reads.
 pub(crate) type RangeReads = std::rc::Rc<std::cell::RefCell<std::collections::BTreeSet<u32>>>;
 
+impl Scope {
+    pub(crate) fn initializer() -> Self {
+        Self {
+            initializing: true,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
     fn_arity: u16,
+    /// The script lands beside the page's functions, so it can call them.
+    pub(crate) shares_fns: bool,
+    initializing: bool,
     pub turns: bool,
     proofs: Option<std::rc::Rc<analysis::ProofCache>>,
     proof_kind: Option<analysis::ProofKind>,
@@ -258,14 +272,34 @@ fn lower_checked(
     plan: &Plan,
     code: Code,
     scope: &Scope,
+    errors: Option<&mut Vec<CollectedError>>,
+    traps: &mut bool,
+    navigation: Option<&mut Navigation<'_>>,
+) -> Checked<Entry> {
+    let ops = crate::plan::decode(plan, code).map_err(|e| format!("{e:?}"))?;
+    let calls = fns::calls(plan, code, scope);
+    let locals = (0..scope.fn_arity)
+        .map(|i| entry(format!("{{{i}}}"), true))
+        .collect();
+    lower_ops(
+        plan, code, &ops, calls, locals, scope, errors, traps, navigation,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_ops(
+    plan: &Plan,
+    code: Code,
+    ops: &[exact_plan::bytecode::Instruction],
+    calls: &[fns::Call],
+    mut locals: Vec<Entry>,
+    scope: &Scope,
     mut errors: Option<&mut Vec<CollectedError>>,
     traps: &mut bool,
     mut navigation: Option<&mut Navigation<'_>>,
 ) -> Checked<Entry> {
     let mut stack = Vec::<Entry>::new();
-    let mut locals: Vec<_> = (0..scope.fn_arity)
-        .map(|i| entry(format!("{{{i}}}"), true))
-        .collect();
+    let mut send_key = None;
     let mut choices: Vec<(Entry, _, _, _, _)> = vec![];
     let mut statements = String::new();
     let mut callback_reads = std::collections::BTreeSet::new();
@@ -287,7 +321,6 @@ fn lower_checked(
     // that calls this pure body.
     let transactional = scope.turns || scope.fn_arity == 0 && transactional(plan);
     let pop = |s: &mut Vec<Entry>| s.pop().ok_or("resource expression stack".to_string());
-    let ops = crate::plan::decode(plan, code).map_err(|e| format!("{e:?}"))?;
     let action = plan.is_action_body(code);
     let format_numbers = !scope.gesture
         && ops
@@ -299,21 +332,13 @@ fn lower_checked(
             && (scope.ordered || action)
             && ops.iter().any(|i| printer::ordered_instruction(plan, i));
     let join_lists = ordered && ops.iter().any(printer::joins_strings);
-    if scope.page {
-        printer::page_budget(&ops, &mut statements);
-    }
-    let defer_writes = action && analysis::defer_writes(plan, code, &ops, ordered, transactional);
-    let straight_stores = defer_writes
-        && !ops.iter().any(|i| {
-            matches!(
-                i.op,
-                Opcode::Jump
-                    | Opcode::JumpIfFalse
-                    | Opcode::JumpIfNone
-                    | Opcode::Map
-                    | Opcode::Filter
-            )
-        });
+    let counted = scope.page || action && ops.iter().any(printer::joins_lists);
+    // One count covers every list step of the turn, so its functions print in place.
+    let calls = if counted { &[] } else { calls };
+    let budget = counted.then_some(scope.page);
+    let mut each = scope.page;
+    let defer_writes = action && analysis::defer_writes(plan, code, ops, ordered, transactional);
+    let straight_stores = defer_writes && !ops.iter().any(|i| fns::target(i.op));
     let mut deferred_stores: Vec<String> = Vec::new();
     let materialize = |name: String, value: &mut Entry, out: &mut String| {
         out.push_str(&format!("var {name}={};", value.js));
@@ -323,7 +348,7 @@ fn lower_checked(
         || ops.iter().any(|i| crate::commands::dialog_command(plan, i));
     // Keep branch, opcode and result temporaries off the stack while
     // recursively lowering the body of an uncached derive.
-    let mut remaining = ops.iter().enumerate();
+    let mut remaining = ops.iter().enumerate().peekable();
     while let Some((at, i)) = remaining.next() {
         scope.spend(stack.last().map_or(0, |e| e.js.len()))?;
         let mut close_branches = || -> Checked<()> {
@@ -443,6 +468,16 @@ fn lower_checked(
             }
         };
         close_branches()?;
+        if let Some(shared) = fns::Call::at(plan, calls, i.pc) {
+            if let Some((mut value, refuses)) = shared.print(plan, &locals, ordered, traps)? {
+                if refuses {
+                    materialize(format!("$v{}", i.pc), &mut value, &mut statements);
+                }
+                stack.push(value);
+                while remaining.next_if(|(_, i)| i.pc < shared.end).is_some() {}
+                continue;
+            }
+        }
         let id = i.args[0] as u32;
         let state = || {
             slots(plan)
@@ -458,7 +493,7 @@ fn lower_checked(
             Ok(match i.op {
                 Opcode::Str => scope
                     .authored_data
-                    .string(plan, id, &ops, at)
+                    .string(plan, id, ops, at)
                     .map(|mut value| {
                         if let Some(test) = scope.credential_alternatives {
                             value.credential.literal = test(plan.str(exact_plan::StrId(id)));
@@ -578,9 +613,8 @@ fn lower_checked(
                         callbacks.last().map(|c| c.0),
                     ) {
                         let selected = printer::load_slot(plan, scope, slot, false)?;
-                        let mut count =
-                            printer::membership_count(&source.js, &selected.js, scope.page);
-                        if scope.page {
+                        let mut count = printer::membership_count(&source.js, &selected.js, budget);
+                        if counted {
                             *traps = true;
                             materialize(format!("$v{}", i.pc), &mut count, &mut statements);
                         }
@@ -595,7 +629,11 @@ fn lower_checked(
                     }
                     let list = source.js;
                     // A materialized range must keep its original evaluation point.
-                    let call = if scope.page {
+                    if plan.facts.development {
+                        Helper::ListSteps.require(plan);
+                    }
+                    let call = if counted || plan.facts.development {
+                        each = true;
                         format!("$each({list},{},", i.op == Opcode::Filter)
                     } else if i.op == Opcode::Filter {
                         format!("{list}.filter(")
@@ -769,6 +807,17 @@ fn lower_checked(
                     Some(list)
                 }
                 Opcode::PendingMutation => Some(entry(format!("mutations[{id}].pending"), true)),
+                Opcode::PendingKey => {
+                    let key = stack.pop().ok_or("pending key")?.js;
+                    Some(entry(
+                        format!("sendKeys(mutations[{id}]).includes({key})"),
+                        true,
+                    ))
+                }
+                Opcode::SendKey => {
+                    send_key = Some(stack.pop().ok_or("send key")?.js);
+                    None
+                }
                 Opcode::FailedMutation => {
                     Some(entry(format!("(mutations[{id}].failure!==null)"), true))
                 }
@@ -776,11 +825,18 @@ fn lower_checked(
                     "mutations[{id}].failure"
                 ))),
                 Opcode::Send => {
+                    let id = if plan.mutation_status(id as usize).is_some() {
+                        format!("mutationInstance({id},k)")
+                    } else {
+                        id.to_string()
+                    };
                     let n = stack
                         .len()
                         .checked_sub(i.args[2] as usize)
                         .ok_or("send arguments")?;
                     let args: Vec<_> = stack.split_off(n).into_iter().map(|a| a.js).collect();
+                    let key: Option<String> = send_key.take();
+                    let keyed = key.as_ref().map_or(String::new(), |key| format!(",{key}"));
                     let name = plan.str(exact_plan::StrId(i.args[1] as u32));
                     if plan.facts.modules.uses_module_request(plan, name) {
                         let call = plan
@@ -788,16 +844,30 @@ fn lower_checked(
                             .modules
                             .call(plan, name, &args)?
                             .ok_or("missing module")?;
-                        statements.push_str(&format!("moduleSend({id},{call});"));
+                        let key = match key {
+                            Some(key) => key + ",",
+                            None => pick(plan.has_send_keys(), "undefined,").into(),
+                        };
+                        statements.push_str(&format!("moduleSend({key}{id},{call});"));
                     } else if plan.facts.app_module.has_source(name) {
                         let args = crate::app_data::esm::source_arguments(plan, name, &args)?;
-                        statements.push_str(&format!("send({id},{},[{args}]);", quote(name)));
+                        statements
+                            .push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
                     } else {
                         let source = crate::resource::sources::fetch_index(plan, name)
                             .ok_or("mutation needs a declared source")?;
-                        statements.push_str(&format!("send({id},{source},[{}]);", args.join(",")));
+                        let args = args.join(",");
+                        statements.push_str(&format!("send({id},{source},[{args}]{keyed});"));
                     }
                     None
+                }
+                // Root state precedes the resource array. The keyboard is already known.
+                Opcode::LoadResource
+                    if scope.initializing
+                        && plan.str(plan.resources[id as usize].name)
+                            == exact_plan::page::KEYBOARD =>
+                {
+                    Some(entry(format!("[{}]", crate::shortcuts::KEYBOARD), false))
                 }
                 Opcode::LoadResource => Some(printer::resource_value(plan, id)),
                 Opcode::PendingResource => Some(entry(format!("resources[{id}].pending"), true)),
@@ -969,6 +1039,7 @@ fn lower_checked(
                         && id == 1
                         && plan.mutations.is_empty()
                         && plan.resource_pages.is_empty()
+                        && !plan.facts.replies.has_streams()
                     {
                         return Err("resource failure message is host-specific".into());
                     }
@@ -1002,6 +1073,15 @@ fn lower_checked(
                         format!("rangeFrame({target},{start},{end},typeof k==='undefined'?null:k)"),
                         false,
                     ))
+                }
+                Opcode::Call if id == Stdlib::ScrollMetrics as u32 => {
+                    let target = pop(&mut stack)?.js;
+                    let js = format!("scrollMetrics({target},typeof k==='undefined'?null:k)");
+                    let option = true;
+                    Some(Entry {
+                        option,
+                        ..entry(js, false)
+                    })
                 }
                 Opcode::Call if id == Stdlib::Frame as u32 || id == Stdlib::Measure as u32 => {
                     let target = pop(&mut stack)?;
@@ -1054,19 +1134,11 @@ fn lower_checked(
                         && stack.last().is_some_and(|a| a.number_text || a.bool_text);
                     let mut printed = Entry {
                         forwards,
-                        ..call(
-                            plan,
-                            &mut stack,
-                            id,
-                            traps,
-                            ordered,
-                            scope.page,
-                            known.as_ref(),
-                        )?
+                        ..call(plan, &mut stack, id, traps, ordered, budget, known.as_ref())?
                     };
                     // An immediate mapping checks the range and produces the
                     // final list at this same point, even for a discarded result.
-                    let mapped = !scope.page
+                    let mapped = !counted
                         && id == Stdlib::Range as u32
                         && ops.get(at + 1).is_some_and(|next| next.op == Opcode::Map);
                     if ordered
@@ -1146,6 +1218,14 @@ fn lower_checked(
                         return Err("resource action has several writes".into());
                     }
                     let store = match transactional {
+                        _ if plan
+                            .conditional_mutations()
+                            .get(&id)
+                            .is_some_and(|&i| plan.mutation_status(i).is_some()) =>
+                        {
+                            let index = plan.conditional_mutations()[&id];
+                            format!("write(~mutationInstance({index},k),{value});")
+                        }
                         _ if (scope.instances || scope.component_def.is_some())
                             && plan.instance_value(id) =>
                         {
@@ -1201,7 +1281,7 @@ fn lower_checked(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    if !exact_plan_analysis::page::skips_share(plan, &ops, at, "web") {
+                    if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
                         statements.push_str(&crate::commands::lower(
                             plan,
                             command,
@@ -1212,7 +1292,7 @@ fn lower_checked(
                     }
                     None
                 }
-                Opcode::NativeProps if scope.authored_data.group(&ops, at) => Some(
+                Opcode::NativeProps if scope.authored_data.group(ops, at) => Some(
                     scope
                         .authored_data
                         .lower_group(plan, &mut stack, id, i.pc)?,
@@ -1269,6 +1349,7 @@ fn lower_checked(
                             | Opcode::MoreResource
                             | Opcode::RetryResource
                             | Opcode::Send
+                            | Opcode::SendKey
                             | Opcode::CallActionProp
                             | Opcode::Command => {
                                 statements.push(';');
@@ -1303,6 +1384,9 @@ fn lower_checked(
     let finish = || {
         if !choices.is_empty() || !joins.is_empty() {
             return Err("unclosed resource branch".into());
+        }
+        if let Some(page) = budget {
+            statements.insert_str(0, &printer::list_budget(ops, page, each));
         }
         if !callback_reads.is_empty() {
             let declarations = callback_reads
@@ -1356,3 +1440,7 @@ fn lower_checked(
 #[cfg(test)]
 #[path = "expr_fn_tests.rs"]
 mod fn_tests;
+
+#[cfg(test)]
+#[path = "expr_shared_fns_tests.rs"]
+pub(crate) mod shared_fn_tests;

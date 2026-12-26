@@ -15,11 +15,6 @@ pub use record::*;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{self, BufRead};
 
-/// Why a test that names a host cannot use `burst`.
-pub fn burst_refusal(host: &str) -> String {
-    format!("{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host, on macOS or Linux, to hold replies between inputs.")
-}
-
 /// A request on one connection. `seq` is one more than the connection's last; any other is
 /// refused unread, so a carrier that reorders or repeats is caught where it happens.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -127,8 +122,20 @@ pub enum Op {
         slot: String,
         defer: bool,
     },
+    /// Keep matching replies pending.
+    TestDefer(ReplySelector),
+    /// Deliver the oldest `times` replies the selector holds, or all and end its deferral.
+    TestRelease {
+        selector: ReplySelector,
+        times: Option<u32>,
+    },
     TestDismissBrowser,
     TestPointerMount(u32),
+    /// The generation of a mounted view that listens for this event.
+    TestViewMount {
+        node: u32,
+        event: String,
+    },
     TestPreference {
         name: String,
         value: String,
@@ -358,6 +365,16 @@ pub struct Effects {
     pub cancelled: Vec<Ticket>,
 }
 
+/// Why an authored test has no measurement.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unmeasured {
+    /// The app gives the box no such measurement now.
+    Absent(String),
+    /// The test ignores a construct that can change it, so only a host can answer.
+    Unknown(String),
+}
+
 /// One answer per op; a sync's refusal and a posted verdict are both `Verdict`.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -376,11 +393,12 @@ pub enum Answer {
     TestFailures(Result<Vec<TestFailure>, String>),
     Screen(Result<Vec<String>, String>),
     ImageNodes(Vec<u32>),
-    Layout(Result<Vec<f64>, String>),
+    Layout(Result<Vec<f64>, Unmeasured>),
     Named(Result<Vec<u32>, String>),
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
     TestPointerMount(Option<u32>),
+    TestViewMount(Result<u32, String>),
     DragOffer(Result<Vec<DragFormat>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),
     Handle(WorkHandle),
@@ -484,6 +502,15 @@ pub struct Ended {
 
 fn is_zero(n: &usize) -> bool {
     *n == 0
+}
+
+/// The replies that a `defer fetch` or `defer call` in an authored test names.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ReplySelector {
+    /// The URL prefix and optional method of an HTTP request.
+    Fetch(String, Option<String>),
+    /// The name of an app source or package operation.
+    Call(String),
 }
 
 #[derive(Debug, Serialize, Deserialize)]

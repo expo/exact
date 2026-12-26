@@ -5,6 +5,7 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Random
@@ -71,6 +72,57 @@ internal object NativeViewOcclusionAndLifecycleTest {
         testCanvasHitTestTinyScaleAndZeroWidthNativeView()
         testHiddenBindingAccessibilityModeStaysHidden()
         testWheelReachesCanvasOnlyWhenViewLeavesIt()
+        testCoveredViewReportsAndTakesNoInput()
+    }
+
+    private fun testCoveredViewReportsAndTakesNoInput() {
+        val ctx = Context().apply { resources.displayMetrics.density = 1f }
+        val root = FrameLayout(ctx)
+        val canvas = ExactCanvasView(ctx).apply { setSizeForTest(200, 200) }
+        root.addView(canvas)
+        val scene = SceneState()
+        val page = addNode(scene, 1, w = 200f, h = 200f, children = intArrayOf(2))
+        val view = addNode(scene, 2, parentId = 1, kind = KIND_NATIVE_VIEW, h = 80f)
+        scene.roots = intArrayOf(1)
+        scene.nativeViewIds = hashSetOf(2)
+        val sent = ArrayList<Int>()
+        lateinit var events: ExactNativeEvents
+        val module = ExactModuleContext(ctx, postDelayedHook = { _, _ -> }, removeCallbacksHook = {}, postMainHook = { it() })
+        val host = ExactNativeViewHost(
+            context = ctx, packageName = "dev.exact.test", rootLayout = root, scene = scene, canvasView = canvas,
+            onNativeEvent = { _, _, _, kind, _ -> sent.add(kind) },
+            moduleFactory = {
+                object : ExactModule(it) {
+                    override val views = mapOf("tile" to ExactNativeFactory { _, _, sender ->
+                        events = sender
+                        object : ExactNativeInstance(sender) {
+                            override val view = View(ctx)
+                            override fun setProps(props: Map<String, String>) {}
+                        }
+                    })
+                }
+            },
+            moduleContext = module,
+        )
+        host.applyTail(NativeViewHardeningTest.encodeExnvTail(true, listOf(Triple(2, "tile", "{}"))), deltaWhole = true)
+        host.sync(failClosed = true)
+        fun sentWith(pageFlags: Int, viewFlags: Int): List<Int> {
+            page.flags = pageFlags
+            view.flags = viewFlags
+            scene.nativeViewLayoutSeq++
+            host.sync()
+            sent.clear()
+            events.press()
+            events.change("x")
+            events.load()
+            events.message("x")
+            return sent.toList()
+        }
+        val reports = listOf(ExactNativeEvents.WIRE_LOAD, ExactNativeEvents.WIRE_MESSAGE)
+        requireEquals(4, sentWith(0, 0).size, "a shown view sends everything")
+        requireEquals(reports, sentWith(FLAG_COVERED, 0), "a covered view sends its reports")
+        requireEquals(emptyList<Int>(), sentWith(FLAG_COVERED, FLAG_DISABLED), "a disabled view sends nothing")
+        host.onDestroy()
     }
 
     private fun testWheelReachesCanvasOnlyWhenViewLeavesIt() {
@@ -308,6 +360,13 @@ internal object NativeViewOcclusionAndLifecycleTest {
         requireTrue(
             !pointHitsNativeContainerBox(75f, 150f, 100f, 100f, 100f, 100f, scale = 1f, rotationDeg = 0f) { _, _ -> false },
         ) { "unscaled box at [100..200] excludes x=75" }
+        for ((y, inside) in listOf(130f to true, 120f to false)) {
+            requireEquals(
+                inside,
+                pointHitsNativeContainerBox(110f, y, 100f, 100f, 100f, 100f, scale = 1f, rotationDeg = 0f, scaleY = 0.5f) { _, _ -> false },
+                "a box at half height covers [125..175], y=$y",
+            )
+        }
         requireTrue(
             !pointHitsNativeContainerBox(150f, 150f, 100f, 100f, 100f, 100f, scale = 1f, rotationDeg = 0f) { lx, _ -> lx >= 40f },
         ) { "clipped-away local region does not swallow world touches" }
@@ -439,7 +498,7 @@ internal object NativeViewOcclusionAndLifecycleTest {
                 when (rng.nextInt(8)) {
                     0 -> transforms[sid] = GestureController.TransformState()
                     1 -> transforms[sid] = GestureController.TransformState().apply { ty = (rng.nextInt(61) - 30).toFloat() }
-                    2 -> transforms[sid] = GestureController.TransformState().apply { scale = 1.15f }
+                    2 -> transforms[sid] = GestureController.TransformState().apply { scale = 1.15f; scaleY = 1.15f }
                 }
                 if (rng.nextInt(3) == 0) {
                     val cid = nextId++
@@ -624,21 +683,21 @@ internal object NativeViewOcclusionAndLifecycleTest {
         // spanning [99, 101) x [99, 101). With a 0.05 clamp it would falsely accept 10x10 px [95, 105).
         val noClip: (Float, Float) -> Boolean = { _, _ -> false }
         requireTrue(
-            pointHitsNativeContainerBox(100f, 100f, 0f, 0f, 200f, 200f, 0.01f, 0f, noClip),
+            pointHitsNativeContainerBox(100f, 100f, 0f, 0f, 200f, 200f, 0.01f, 0f, isOutsideLocalClip = noClip),
         ) { "center of 0.01x scaled container hits" }
         requireTrue(
-            !pointHitsNativeContainerBox(102f, 100f, 0f, 0f, 200f, 200f, 0.01f, 0f, noClip),
+            !pointHitsNativeContainerBox(102f, 100f, 0f, 0f, 200f, 200f, 0.01f, 0f, isOutsideLocalClip = noClip),
         ) { "point 2 px from center lies outside 2x2 displayed box at scale=0.01" }
         requireTrue(
-            !pointHitsNativeContainerBox(100f, 100f, 0f, 0f, 200f, 200f, 0f, 0f, noClip),
+            !pointHitsNativeContainerBox(100f, 100f, 0f, 0f, 200f, 200f, 0f, 0f, isOutsideLocalClip = noClip),
         ) { "zero scale never hits" }
         // With 90 deg rotation + clip excluding local x < 100 (right half only -> after 90 deg CW becomes bottom half y >= 100).
         val leftClipped: (Float, Float) -> Boolean = { lx, _ -> lx < 100f }
         requireTrue(
-            pointHitsNativeContainerBox(100f, 100.5f, 0f, 0f, 200f, 200f, 0.01f, 90f, leftClipped),
+            pointHitsNativeContainerBox(100f, 100.5f, 0f, 0f, 200f, 200f, 0.01f, 90f, isOutsideLocalClip = leftClipped),
         ) { "rotated + clipped 0.01x inside half hits" }
         requireTrue(
-            !pointHitsNativeContainerBox(100f, 99.5f, 0f, 0f, 200f, 200f, 0.01f, 90f, leftClipped),
+            !pointHitsNativeContainerBox(100f, 99.5f, 0f, 0f, 200f, 200f, 0.01f, 90f, isOutsideLocalClip = leftClipped),
         ) { "rotated + clipped 0.01x clipped half misses" }
     }
 
@@ -900,14 +959,14 @@ internal object NativeViewOcclusionAndLifecycleTest {
         addNode(scene, 3, parentId = 1, kind = KIND_NATIVE_VIEW, x = 0f, y = 0f, w = 0f, h = 50f)
         scene.roots = intArrayOf(1)
 
-        val tinyScale = GestureController.TransformState().apply { scale = 0.01f }
+        val tinyScale = GestureController.TransformState().apply { scale = 0.01f; scaleY = 0.01f }
         val hitCenter = hitTestScene(scene, 0, { id -> if (id == 2) tinyScale else null }, 100f, 100f, nativeViewsEnabled = true)
         requireEquals(2, hitCenter.nativeViewId, "center of 0.01x scaled native view hits")
 
         val missOutsideTiny = hitTestScene(scene, 0, { id -> if (id == 2) tinyScale else null }, 102f, 100f, nativeViewsEnabled = true)
         requireEquals(0, missOutsideTiny.nativeViewId, "point 2dp from center misses 0.01x scaled native view (no 0.05 clamp)")
 
-        val zeroScale = GestureController.TransformState().apply { scale = 0f }
+        val zeroScale = GestureController.TransformState().apply { scale = 0f; scaleY = 0f }
         val missZeroScale = hitTestScene(scene, 0, { id -> if (id == 2) zeroScale else null }, 100f, 100f, nativeViewsEnabled = true)
         requireEquals(0, missZeroScale.nativeViewId, "zero-scale native view never hits")
 

@@ -144,6 +144,25 @@ pub fn scroll_offset(props: &exact_core::scene_delta::Properties, prop: PropId) 
     }
 }
 
+/// Whether a plan has an ordinary scroll that opens at its trailing edge.
+pub fn has_scroll_from_end(p: &Plan) -> bool {
+    p.nodes.iter().any(|node| {
+        node.node_type == NodeType::ScrollView as u8
+            && node.bindings.iter().map(|id| p.binding(id)).any(|b| {
+                option(&b, PropId::ScrollStart)
+                    && crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("end"))
+            })
+    })
+}
+
+/// Whether an ordinary horizontal scroll opens at its trailing edge.
+pub fn scroll_opens_at_end(props: &exact_core::scene_delta::Properties) -> bool {
+    use exact_core::scene_delta::columns::Value;
+    props.carried().is_some_and(|props| {
+        matches!(props.get(PropId::ScrollStart as u16), Some(Value::Str(word)) if word.with_str(|s| s == "end"))
+    })
+}
+
 pub fn uses_selection(p: &Plan) -> bool {
     p.nodes.iter().any(|n| selection(p, &n).is_some())
 }
@@ -279,7 +298,7 @@ fn style_bindings(p: &Plan, id: NodesId) -> impl Iterator<Item = (StyleId, Bindi
 
 // Keep the inset test inside the selected list paths in release products.
 #[inline(always)]
-fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
+fn unsupported_window_inset(p: &Plan, b: &BindingsRow, vertical: bool) -> bool {
     use StyleId::{
         ColumnGap, PaddingBottom, PaddingInlineEnd, PaddingInlineStart, PaddingLeft, PaddingRight,
         PaddingTop, RowGap,
@@ -289,6 +308,7 @@ fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
     }
     let horizontal_padding = match StyleId::from_bit(u32::from(b.id)) {
         Some(PaddingLeft | PaddingRight | PaddingInlineStart | PaddingInlineEnd) => true,
+        Some(PaddingTop | PaddingBottom) if vertical => return false,
         Some(PaddingTop | PaddingBottom | RowGap | ColumnGap) => false,
         _ => return false,
     };
@@ -303,13 +323,22 @@ fn unsupported_window_inset(p: &Plan, b: &BindingsRow) -> bool {
     }
 }
 
+/// Whether the host reports the padding above and below its rows to the window.
+fn places_vertical_padding(host: AdmissionHost, links: &crate::Links) -> bool {
+    use AdmissionHost::{AndroidCanvas, AppKit};
+    matches!(host.presenter(), AppKit | AndroidCanvas) || host.uikit_viewport(links.style_column)
+}
+
 /// Whether a virtualized list uses container insets, a non-block axis, or a window policy
 /// outside the windowed fast path (rendered eagerly on contextual hosts).
 pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> bool {
     let hostless = links.regions.is_some_and(|r| r.hostless_lists());
-    let end = hostless || places_end(AdmissionHost::CURRENT);
-    bindings(p, id)
-        .any(|b| window_policy_gap(p, &b, end).is_some() || unsupported_window_inset(p, &b))
+    let host = links.admission_host();
+    let end = hostless || places_end(host);
+    let vertical = places_vertical_padding(host, links);
+    bindings(p, id).any(|b| {
+        window_policy_gap(p, &b, end).is_some() || unsupported_window_inset(p, &b, vertical)
+    })
 }
 
 pub const SECTION_REORDER: bool = cfg!(any(not(exact_core_product), exact_section_reorder));
@@ -326,6 +355,44 @@ pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
         crate::sites::literal_text(plan, node, PropId::ListStyle),
         Some("grouped" | "inset-grouped")
     )
+}
+
+/// Whether the list declares a style, so that its rows can be sections.
+pub(crate) fn has_style(p: &Plan, list: NodesId) -> bool {
+    matches!(
+        crate::sites::literal_text(p, &p.node(list), PropId::ListStyle),
+        Some("plain" | "grouped" | "inset-grouped")
+    )
+}
+
+/// The region of the list and the card around `region`, when it repeats the rows of a section.
+pub(crate) fn section_rows(p: &Plan, region: u32) -> Option<(u32, u32)> {
+    let region = &p.regions[region as usize];
+    let card = region.parent.filter(|_| region.kind == RegionKind::Each)?;
+    let root = p.node(p.node(card).parent?);
+    let arm = root.arm.filter(|_| root.parent.is_none())?;
+    Some((p.arm(arm).region.0, card.0))
+}
+
+/// Whether a list of the plan windows the rows inside its sections.
+pub fn windows_sections(p: &Plan) -> bool {
+    (0..p.regions.len() as u32)
+        .filter_map(|region| p.regions[section_rows(p, region)?.0 as usize].parent)
+        .any(|list| enabled(p, list) && has_style(p, list))
+}
+
+/// Whether a page of the plan has a scroller that builds every row of a loop.
+#[cfg(not(exact_core_no_std))]
+pub fn opens_long_pages(p: &Plan) -> bool {
+    let whole = |id| {
+        let node = p.node(id);
+        node.node_type == NodeType::List as u8 && !enabled(p, id)
+            || node.node_type == NodeType::ScrollView as u8
+            || crate::sites::authored_scroller(p, &node)
+    };
+    let loops = p.regions.iter().filter(|r| r.kind == RegionKind::Each);
+    let mut parents = loops.filter_map(|r| crate::sites::enclosing_site(p, r.parent, r.arm));
+    !p.routes.is_empty() && parents.any(|id| whole(id) || ancestors(p, id).any(whole))
 }
 
 /// Whether this node is a list that declares `virtualized=true`.
@@ -1204,7 +1271,7 @@ pub(super) fn inspect<const SELECT: u32>(
         && (!matches!(
             host,
             AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
-        ) || cfg!(all(exact_core_product, not(exact_list_selection))))
+        ) || cfg!(not(exact_list_selection)))
     {
         count(
             crate::support::LIST_SELECTION.into(),
@@ -1266,18 +1333,9 @@ pub(super) fn inspect<const SELECT: u32>(
         count("list.nested-window".into(), AdmissionSite::Node(id));
     }
     if !crate::theme::contextual(links) {
-        let vpad = matches!(
-            host.presenter(),
-            AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-        ) || host.uikit_viewport(links.style_column);
+        let vertical = places_vertical_padding(host, &links);
         for (site, b) in binding_sites(p, id) {
-            let vertical = vpad
-                && b.kind == BindingKind::Style
-                && matches!(
-                    StyleId::from_bit(u32::from(b.id)),
-                    Some(StyleId::PaddingTop | StyleId::PaddingBottom)
-                );
-            if !vertical && unsupported_window_inset(p, &b) {
+            if unsupported_window_inset(p, &b, vertical) {
                 count("list.window-insets".into(), site);
             }
             if let Some(r) = window_policy_gap(p, &b, places_end(host)) {

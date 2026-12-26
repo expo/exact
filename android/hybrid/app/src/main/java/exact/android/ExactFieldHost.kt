@@ -6,7 +6,6 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -27,6 +26,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import kotlin.math.roundToInt
+
+private val KeyEvent.isEnter get() = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
 
 internal fun interface FieldSettlement {
     operator fun invoke(generation: Int, accepted: Boolean, engineQueued: Boolean)
@@ -58,8 +59,8 @@ internal class ExactFieldHost(
     private val canvasView: ExactCanvasView?,
     @JvmField internal val isSurfaceActive: () -> Boolean = { canvasView?.isAnnouncementSurfaceActive?.invoke() != false },
     private val fonts: ExactFontRegistry? = null,
-    private val onDispatchText: FieldDispatch<String>,
-    private val onDispatchSubmit: FieldDispatch<String?>,
+    @JvmField internal val onDispatchText: FieldDispatch<String>,
+    @JvmField internal val onDispatchEnd: FieldDispatch<FieldEnd>,
     private val onDispatchFocus: (
         nodeId: Int,
         rev: Long,
@@ -100,13 +101,15 @@ internal class ExactFieldHost(
         var portX = 0f
         var portY = 0f
         var portScale = 1f
+        var portScaleY = 1f
         var fieldScale = 1f
+        var fieldScaleY = 1f
 
         fun applyFieldScale() {
             pivotX = 0f
             pivotY = 0f
             scaleX = fieldScale
-            scaleY = fieldScale
+            scaleY = fieldScaleY
         }
         var backPreview = false
         val drawInPort: Boolean get() = port != 0 && !backPreview
@@ -121,13 +124,12 @@ internal class ExactFieldHost(
             getLocationOnScreen(origin)
             val bounds = Rect()
             info.getBoundsInScreen(bounds)
-            if (!bounds.intersect(
-                    origin[0] + (clip.left * scaleX).roundToInt(),
-                    origin[1] + (clip.top * scaleY).roundToInt(),
-                    origin[0] + (clip.right * scaleX).roundToInt(),
-                    origin[1] + (clip.bottom * scaleY).roundToInt(),
-                )
-            ) {
+            // A negative factor swaps the edges.
+            val x1 = origin[0] + (clip.left * scaleX).roundToInt()
+            val x2 = origin[0] + (clip.right * scaleX).roundToInt()
+            val y1 = origin[1] + (clip.top * scaleY).roundToInt()
+            val y2 = origin[1] + (clip.bottom * scaleY).roundToInt()
+            if (!bounds.intersect(minOf(x1, x2), minOf(y1, y2), maxOf(x1, x2), maxOf(y1, y2))) {
                 bounds.setEmpty()
                 info.isVisibleToUser = false
             }
@@ -158,17 +160,30 @@ internal class ExactFieldHost(
         }
 
         private var connection: FieldConnection? = null
-        private var focusedAt = 0L
+        private var enterDown = false
+        private var earlyRelease = -1L
 
         override fun onFocusChanged(focused: Boolean, direction: Int, previous: Rect?) {
-            if (focused) focusedAt = SystemClock.uptimeMillis() else connection?.undoBatch()
+            enterDown = false
+            if (!focused) connection?.undoBatch()
             super.onFocusChanged(focused, direction, previous)
         }
 
-        // Enter's release would move the focus. Submit owns it, and a press in another field is not ours.
+        // A keyboard can hold the press back while it edits, and let the release through.
+        override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+            if (event.isEnter && event.repeatCount == 0) enterDown = true
+            val handled = super.onKeyDown(keyCode, event)
+            if (enterDown && event.downTime == earlyRelease) onKeyUp(keyCode, KeyEvent.changeAction(event, KeyEvent.ACTION_UP))
+            return handled
+        }
+
+        // Enter's release moves the focus. It waits for its press, and submit moves the focus itself.
         override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-            val enter = keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
-            return enter && (binding?.acceptsSubmit == true || event.downTime < focusedAt) || super.onKeyUp(keyCode, event)
+            if (!event.isEnter) return super.onKeyUp(keyCode, event)
+            if (!enterDown) earlyRelease = event.downTime
+            val moves = enterDown && binding?.acceptsSubmit != true
+            enterDown = false
+            return !moves || super.onKeyUp(keyCode, event)
         }
 
         internal val inImeBatchEdit: Boolean get() = (connection?.depth ?: 0) > 0
@@ -313,6 +328,9 @@ internal class ExactFieldHost(
         var isMultiline: Boolean = false
         var controlledInput: Boolean = false
         var changeOnlyMode: Boolean = false
+        var reportsBoth: Boolean = false
+        /** The text before the first edit that `change` has not reported. */
+        var changeStart: String? = null
         var isSecure: Boolean = false
         var suppressWatch: Boolean = false
         var pendingTextPosts: Int = 0
@@ -331,6 +349,7 @@ internal class ExactFieldHost(
             val y = (event.y * view.scaleY + view.y - canvasView.top) / density
             val hit = canvasView.hitTest(x, y, id)
             if (hit.fieldId != id) return false
+            if (TEXT_SELECTION && !scene.leaveSelection(canvasView, x * density, y * density)) return false
             rootLayout.captureDown(view, scene, canvasView, event, hit)
             return true
         }
@@ -375,9 +394,11 @@ internal class ExactFieldHost(
         if (!placement.resolve(scene, node, root, density) { cv?.gestureTransform(it) }) return false
         // A box passing over a field while the keyboard moves must not dismiss the keyboard.
         if (scene.keyboardMotion.isMoving && node.id in bindings) return true
+        val (x, y) = placement.x to placement.y
+        val farX = x + node.width * placement.scale
+        val farY = y + node.height * placement.scaleY
         return cv == null || !scene.coveredByLaterSibling(
-            node.id, placement.x, placement.y,
-            placement.x + node.width * placement.scale, placement.y + node.height * placement.scale,
+            node.id, minOf(x, farX), minOf(y, farY), maxOf(x, farX), maxOf(y, farY),
             cv::gestureTransform, cv.height / density, rootOverride = root,
         )
     }
@@ -441,6 +462,7 @@ internal class ExactFieldHost(
                 binding.expandedState = CanvasAccessibility.expandedStateOf(node)
                 binding.pendingTextPosts = 0
                 binding.engineEditQueued = false
+                binding.changeStart = null
                 recordEngineText(binding, node.text)
                 setEditTextSafely(binding, node.text, preserveCursor = false)
             }
@@ -477,7 +499,7 @@ internal class ExactFieldHost(
         }
     }
 
-    private fun autofocus(id: Int) {
+    internal fun autofocus(id: Int) {
         val command = focusCommand
         val binding = bindings.getValue(id)
         val generation = binding.generation
@@ -717,7 +739,7 @@ internal class ExactFieldHost(
                     if (target != null && target.generation == binding.generation && target.acceptsSubmit &&
                         !target.inert && !target.isDisabled && !target.isReadonlyField
                     ) {
-                        commitAndSubmit(id, binding, target)
+                        commitAndEnd(id, binding, target, submit = true)
                         return@changed
                     }
                 }
@@ -753,6 +775,7 @@ internal class ExactFieldHost(
                     binding.sampleComposition()
                     finishComposition(binding)
                 }
+                if (binding.reportsBoth) finishChange(id, binding)
                 maybeReleaseHeldEngineText(binding)
             } else {
                 if (FIELD_SCHEME) binding.syncSelection(edit, target?.fieldHints, fieldTheme)
@@ -801,18 +824,16 @@ internal class ExactFieldHost(
         edit.setOnEditorActionListener { v, actionId, event ->
             val target = scene.nodes[id] ?: return@setOnEditorActionListener false
             val prompt = if (ExactDialogHost.ENABLED && !binding.acceptsSubmit) onPromptReturn else null
-            if ((prompt == null && !binding.acceptsSubmit) || target.isDisabled || target.isReadonlyField) {
-                return@setOnEditorActionListener false
-            }
+            if (target.isDisabled || target.isReadonlyField) return@setOnEditorActionListener false
+            val submits = prompt != null || binding.acceptsSubmit
+            // Return adds a line here.
+            if (!submits && binding.isMultiline) return@setOnEditorActionListener false
             if (event != null) {
-                val key = event.keyCode
-                if (key != KeyEvent.KEYCODE_ENTER && key != KeyEvent.KEYCODE_NUMPAD_ENTER) {
-                    return@setOnEditorActionListener false
-                }
+                if (!event.isEnter) return@setOnEditorActionListener false
                 // TextView.doKeyDown() returns early without tracking ACTION_UP once
                 // onEditorAction consumes ACTION_DOWN, so submit once on initial ACTION_DOWN.
                 if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) {
-                    return@setOnEditorActionListener true
+                    return@setOnEditorActionListener submits
                 }
             } else {
                 val action = if (actionId == EditorInfo.IME_NULL) {
@@ -835,8 +856,9 @@ internal class ExactFieldHost(
                 // Unconsumed, the soft keyboard's action hides it as in any other field.
                 return@setOnEditorActionListener event != null
             }
-            commitAndSubmit(id, binding, target)
-            true
+            commitAndEnd(id, binding, target, submits)
+            // Without a reader of Return the editor still hides the keyboard or goes to the next field.
+            submits
         }
     }
 
@@ -849,65 +871,10 @@ internal class ExactFieldHost(
         val rev = scene.revision
         val gen = target.generation
         val secureAtCapture = binding.isSecure
+        if (binding.changeStart == null) binding.changeStart = binding.lastDispatchedText
         binding.lastDispatchedText = value
         binding.pendingTextPosts += 1
         onDispatchText(id, rev, gen, value, secureAtCapture, binding)
-    }
-
-    @JvmName("flushChangeDraft")
-    internal fun flushChangeDraft(id: Int, binding: FieldBinding) {
-        val target = scene.nodes[id] ?: return
-        if (FIELD_LENGTH) binding.view.commitComposition()
-        val value = binding.view.text?.toString() ?: ""
-        binding.changeDraftDirty = false
-        if (value == binding.changeDraftOriginal || target.isDisabled || target.isReadonlyField) {
-            return
-        }
-        val rev = scene.revision
-        val gen = target.generation
-        val secureAtCapture = binding.isSecure
-        binding.changeDraftOriginal = value
-        binding.lastDispatchedText = value
-        binding.pendingTextPosts += 1
-        onDispatchText(id, rev, gen, value, secureAtCapture, binding)
-    }
-
-    private fun commitAndSubmit(id: Int, binding: FieldBinding, target: SceneNode) {
-        val edit = binding.view
-        if (FIELD_LENGTH) edit.commitComposition() else edit.clearComposingText()
-        if (FIELD_COMPOSITION && binding.hasMark) {
-            binding.sampleComposition()
-            if (edit.inImeBatchEdit) {
-                binding.submitAfterBatch = true
-                return
-            }
-        }
-        val live = edit.text?.toString() ?: ""
-        val needsFlush = if (binding.changeOnlyMode) {
-            binding.changeDraftDirty && live != binding.changeDraftOriginal
-        } else {
-            live != binding.lastDispatchedText
-        }
-        val flushText = if (needsFlush) live else null
-        val rev = scene.revision
-        val gen = target.generation
-        val secureAtCapture = binding.isSecure
-        if (flushText != null) {
-            binding.lastDispatchedText = flushText
-            binding.changeDraftOriginal = flushText
-            binding.changeDraftDirty = false
-        }
-        if (FIELD_COMPOSITION && binding.hasMark && finishComposition(binding, submit = true, flush = flushText)) return
-        if (flushText != null) binding.pendingTextPosts += 1
-        onDispatchSubmit(id, rev, gen, flushText, secureAtCapture) { settledGen, _, queued ->
-            if (binding.generation == settledGen) {
-                if (flushText != null) {
-                    binding.pendingTextPosts = (binding.pendingTextPosts - 1).coerceAtLeast(0)
-                }
-                binding.engineEditQueued = queued
-                maybeReleaseHeldEngineText(binding)
-            }
-        }
     }
 
     private fun syncGeometry(binding: FieldBinding, node: SceneNode, density: Float) {
@@ -923,10 +890,12 @@ internal class ExactFieldHost(
                 edit.portX = placement.portX * density
                 edit.portY = placement.portY * density
                 edit.portScale = placement.portScale
+                edit.portScaleY = placement.portScaleY
             }
         }
-        if (GESTURE_TRANSFORMS && edit.fieldScale != placement.scale) {
+        if (NODE_TRANSFORMS && (edit.fieldScale != placement.scale || edit.fieldScaleY != placement.scaleY)) {
             edit.fieldScale = placement.scale
+            edit.fieldScaleY = placement.scaleY
             if (!edit.backPreview) edit.applyFieldScale()
         }
         val left = (placement.left * density).roundToInt().coerceIn(0, wPx)
@@ -1104,6 +1073,7 @@ internal class ExactFieldHost(
         val hasChange = (node.flags and FLAG_FIELD_CHANGE) != 0
         binding.controlledInput = hasInput && (node.flags and (FLAG_FIELD_LITERAL or FLAG_FIELD_COMPUTED)) != 0
         binding.changeOnlyMode = policy && !hasInput && hasChange
+        binding.reportsBoth = policy && hasInput && hasChange
         binding.acceptsSubmit = acceptsSubmit
 
         val horizontal = when (node.textAlign) {
@@ -1162,112 +1132,6 @@ internal class ExactFieldHost(
         }
     }
 
-    private fun applyInputType(binding: FieldBinding, hints: Int) {
-        val edit = binding.view
-        val cap = hints and 0x7
-        val keyboard = (hints ushr 3) and 0x7
-        val corrOff = (hints and CORRECTION_OFF_BIT) != 0
-        val spellOff = (hints and SPELLING_OFF_BIT) != 0
-        val secure = (hints and SECURE_BIT) != 0
-
-        edit.showSoftInputOnFocus = !binding.isReadonly && keyboard != 1
-
-        var inputType: Int = if (secure) {
-            if (keyboard == 2) {
-                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            } else {
-                InputType.TYPE_CLASS_TEXT or
-                    InputType.TYPE_TEXT_VARIATION_PASSWORD or
-                    InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            }
-        } else {
-            when (keyboard) {
-                2 -> InputType.TYPE_CLASS_NUMBER
-                3 -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-                4 -> InputType.TYPE_CLASS_PHONE
-                5 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-                6 -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-                else -> InputType.TYPE_CLASS_TEXT
-            }
-        }
-        val isTextClass = (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
-        if (isTextClass && !secure) {
-            if (keyboard != 5 && keyboard != 6) {
-                inputType = inputType or when (cap) {
-                    1 -> InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                    2 -> InputType.TYPE_TEXT_FLAG_CAP_WORDS
-                    3 -> InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-                    else -> 0
-                }
-            }
-            if (corrOff || spellOff) {
-                inputType = inputType or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            }
-            if (binding.isMultiline) {
-                inputType = inputType or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            }
-        }
-
-        if (edit.inputType != inputType) {
-            val savedTypeface = edit.typeface
-            val selStart = edit.selectionStart
-            val selEnd = edit.selectionEnd
-            binding.suppressWatch = true
-            try {
-                edit.inputType = inputType
-                if (savedTypeface != null) edit.typeface = savedTypeface
-                if (selStart >= 0 && selEnd >= 0) edit.restoreSelection(selStart, selEnd)
-            } finally {
-                binding.suppressWatch = false
-            }
-        }
-    }
-
-    private fun applyImeAndAutofill(binding: FieldBinding, hints: Int) {
-        val edit = binding.view
-        val returnKey = (hints ushr 6) and 0x7
-        val content = (hints ushr 9) and 0x3F
-        val corrOff = (hints and CORRECTION_OFF_BIT) != 0
-        val spellOff = (hints and SPELLING_OFF_BIT) != 0
-        val secure = (hints and SECURE_BIT) != 0
-
-        val action = when (returnKey) {
-            1 -> EditorInfo.IME_ACTION_DONE
-            2 -> EditorInfo.IME_ACTION_GO
-            3 -> EditorInfo.IME_ACTION_NEXT
-            4 -> EditorInfo.IME_ACTION_SEARCH
-            5 -> EditorInfo.IME_ACTION_SEND
-            else -> EditorInfo.IME_ACTION_UNSPECIFIED
-        }
-        var ime = action or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-        if (secure) ime = ime or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        if (edit.imeOptions != ime) {
-            edit.imeOptions = ime
-        }
-
-        val autofillHint = when (content) {
-            1 -> View.AUTOFILL_HINT_NAME
-            10 -> View.AUTOFILL_HINT_USERNAME
-            11, 12 -> View.AUTOFILL_HINT_PASSWORD
-            13 -> "smsOTPCode"
-            14 -> View.AUTOFILL_HINT_POSTAL_ADDRESS
-            21 -> View.AUTOFILL_HINT_POSTAL_CODE
-            36 -> View.AUTOFILL_HINT_PHONE
-            37 -> View.AUTOFILL_HINT_EMAIL_ADDRESS
-            else -> null
-        }
-        if (autofillHint != null) {
-            edit.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
-            edit.setAutofillHints(autofillHint)
-        } else if (content == 0 && corrOff && spellOff) {
-            edit.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            edit.setAutofillHints()
-        } else {
-            edit.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_AUTO
-            edit.setAutofillHints()
-        }
-    }
-
     private fun reconcileEngineText(binding: FieldBinding, engineText: String) {
         if (engineText == binding.lastAppliedEngineText) {
             binding.pendingEngineText = null
@@ -1277,7 +1141,7 @@ internal class ExactFieldHost(
         maybeReleaseHeldEngineText(binding)
     }
 
-    private fun maybeReleaseHeldEngineText(binding: FieldBinding) {
+    internal fun maybeReleaseHeldEngineText(binding: FieldBinding) {
         if (binding.pendingTextPosts > 0 || binding.engineEditQueued) return
         if (FIELD_COMPOSITION && binding.hasMark) return
         // An input action can trim an edit back to the bound value without publishing a delta.
@@ -1298,6 +1162,8 @@ internal class ExactFieldHost(
     private fun applyEngineText(binding: FieldBinding, value: String) {
         recordEngineText(binding, value)
         if (!android.text.TextUtils.equals(binding.view.text, value)) {
+            // The app replaced the text, so what was typed before is no longer its change.
+            binding.changeStart = null
             setEditTextSafely(binding, value, preserveCursor = binding.view.hasFocus())
         }
     }
@@ -1419,11 +1285,7 @@ internal class ExactFieldHost(
             edit.binding = null
             edit.onCompositionChanged = null
             if (binding.isSecure) {
-                if (edit.isFocused && binding.changeOnlyMode && binding.changeDraftDirty &&
-                    scene.nodes[id]?.generation == binding.generation
-                ) {
-                    flushChangeDraft(id, binding)
-                }
+                if (edit.isFocused && scene.nodes[id]?.generation == binding.generation) finishChange(id, binding)
                 recordEngineText(binding, "")
                 setEditTextSafely(binding, "", preserveCursor = false)
             }
@@ -1446,9 +1308,6 @@ internal class ExactFieldHost(
     }
 
     companion object {
-        private const val CORRECTION_OFF_BIT = 1 shl 15
-        private const val SPELLING_OFF_BIT = 1 shl 16
-        private const val SECURE_BIT = 1 shl 17
         private const val PLACEHOLDER_COLOURED_BIT = 1 shl 18
 
         // TextView leaves space beyond the caret even when that pushes the line out of view.

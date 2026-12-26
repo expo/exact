@@ -77,12 +77,36 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
 - `"iso"` is the day key, compared as text. A label is `formatDay(then, shown, offset,
   mode)`, never `day == today ? "Today" : …`: `"day"` is `Today`, `Yesterday`, `Tomorrow` or `Mar 14, 2026`;
   `"day-time"` adds ` at 11:30 PM`; `"list"` is Mail's; `"section"` a chat's separator.
+- Without a `strings/<locale>.json` table, dates and times are as in American English on every
+  device. For British dates on British devices, put `{}` in `strings/en.json` and
+  `strings/en-GB.json`.
 - Label an `input type="date"` value with `formatDate(due, 0, "medium")`.
   A `YYYY-MM-DD` key keeps its day at any valid offset; invalid dates print `""`.
+- For a month menu, map one day key per month with
+  `keys.map(key => formatDate(key, 0, "month"))`. For example,
+  `formatDate("2026-12-24", 0, "month")` gives `December` in English,
+  `prosinec` in Czech and `декабрь` in Russian. Use `"month-short"` for
+  `Dec`. The app chooses the language. The second argument is the offset
+  in minutes. Keep the spelling and punctuation of these standalone names.
+- For calendar columns, use `formatDate(key, 0, "weekday-short")`.
+  December 24, 2026 gives `Thu` in English, `Do` in German and `木` in Japanese.
+  Let a screen reader say the whole date with `aria-label=formatDate(key, 0, "full")`,
+  which is `Thursday, December 24, 2026` in English and `2026年12月24日 木曜日` in Japanese.
+- Show a streak with `formatDateRange(first, last, "medium")`. It prints
+  `Sep 3 – 9, 2026`, one date if both keys are the same, and both years for
+  `Dec 29, 2026 – Jan 4, 2027`.
+- In an app with strings tables, dates, times and numbers print in the
+  selected language on every host. `"iso"` is `YYYY-MM-DD` in all of them.
 - For a weekly chart, show `formatDate(key, 0, "weekday-narrow")` and set
   `aria-label=formatDate(key, 0, "weekday")` on the same text. For
   `2026-09-03`, the labels are `T` and `Thursday` in English, `木` and
   `木曜日` in Japanese. Narrow labels can repeat, so keep the date as the key.
+- Show how long something took with `formatDuration(ms, "short")`, and let a
+  screen reader say it in words, as in
+  `text formatDuration(ms, "short") aria-label=formatDuration(ms, "long")`. For
+  3,660,000 milliseconds the row shows `1 hr 1 min` and reads `1 hour, 1 minute`.
+  Use `"hours-minutes-seconds"` as the third argument to add seconds, or
+  `"minutes"` for minutes alone. Without it, seconds show only below a minute.
 - Move a week back with `calendarAdd(start, -7, "days")`. For each column
   `i` from 0 to 6, `calendarAdd(start, i, "days")` gives that day's key
   even if it has no entries. Use `"months"` or `"years"` to keep the day
@@ -92,25 +116,93 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
 - Count calendar days with `calendarDiff(start, end, "days")`. March 7 to March 9
   spans two days even when the clocks move forward. Reversing the keys gives
   `some(-2)`. An invalid key gives `none`.
-- `utcOffset` is the current offset. Subtracting 86400000 milliseconds can miss a local day
+- `utcOffset` is the current offset. Print the time of a stored entry with
+  `formatTime(at, time.timeZone, "short")`, or a time in July reads an hour
+  wrong in December. Subtracting 86400000 milliseconds can miss a local day
   when clocks change. Pin `epoch` and `time-zone` in tests. Without them the date is 1970-01-01 UTC.
+
+## Start the week on the person’s first day
+
+`time.firstDayOfWeek` is 1 for Monday through 7 for Sunday. January 1 of year 1
+was a Monday, so the number of days since then tells how far back the week
+starts. On Sunday, January 3, 2027 a week that starts on Sunday begins on
+January 3, and one that starts on Monday begins on December 28, 2026.
+
+**Targets** Web, iOS, Android, macOS
+
+```contract
+fn weekStart(day: string, first: number) -> string =
+  calendarAdd(day, -(((calendarDiff("0001-01-01", day, "days") ?? 0) + 8 - first) % 7), "days") ?? day
+
+component Week:
+  resource time = exactTime()
+  derive today = formatDate(time.epochAtZero, time.utcOffset, "iso")
+  derive start = weekStart(today, time.firstDayOfWeek)
+  view:
+    row gap=8:
+      for i in range(7) key=i:
+        let key = calendarAdd(start, i, "days") ?? start
+        text formatDate(key, 0, "weekday-short") testId=`day${i}`
+          aria-label=formatDate(key, 0, "full")
+      text weekStart(today, 1) testId="monday"
+```
+
+```contract-test
+test "a week that starts on Sunday, and one that starts on Monday":
+  epoch "2027-01-03T12:00:00Z"
+  time-zone "UTC"
+  expect text "day0" == "Sun"
+  expect text "monday" == "2026-12-28"
+```
+
+## Start a day at another hour
+
+A reading day can run from 5 AM to the next 5 AM. `timestampAt(day, "05:00",
+zone)` gives the instant at which clocks in a named zone show that time, and
+the next start comes from `calendarAdd`. In New York the day that starts on
+March 7, 2026 has 23 hours and the one that starts on October 31 has 25.
+
+A local time can be missing or occur twice on the day the clocks change, and
+then the result is `none`. On March 8 New York has no 02:30, and on November 1
+it has two at 01:30. Choose another time for those after `??`.
+
+**Targets** Web, iOS, Android, macOS
+
+```contract
+component ReadingDay:
+  state day = "2026-03-07"
+  derive zone = "America/New_York"
+  derive start = timestampAt(day, "05:00", zone) ?? 0
+  derive next = timestampAt(calendarAdd(day, 1, "days") ?? day, "05:00", zone) ?? 0
+  action autumn:
+    day = "2026-10-31"
+  view:
+    column:
+      text `${start} to ${next}` testId="range"
+      text `Hours: ${(next - start) / 3600000}` testId="hours"
+      button "Autumn" press=autumn testId="autumn"
+```
+
+```contract-test
+test "a day around a clock change":
+  expect text "range" == "1772877600000 to 1772960400000"
+  expect text "hours" == "Hours: 23"
+  tap "autumn"
+  expect text "range" == "1793437200000 to 1793527200000"
+  expect text "hours" == "Hours: 25"
+```
 
 ## Compare days across a clock change
 
-`formatDay` applies one offset to both instants. In New York, a session at
-11:30 PM on March 7, 2026, used UTC−5. By 3:30 AM the next morning the offset
-was UTC−4. Applying the morning offset to the session moves it past midnight
-and gives “Today at 12:30 AM”.
+Pass `time.timeZone` where the format takes an offset. Each instant then gets the
+offset that the zone had at that instant. In New York, a session at 11:30 PM on
+March 7, 2026, used UTC−5. By 3:30 AM the next morning the offset was UTC−4, and
+the session still reads “Yesterday at 11:30 PM”. One offset for both, such as
+`time.utcOffset`, moves the session past midnight and gives “Today at 12:30 AM”.
 
-For imported UTC timestamps, look up each offset in the reader’s current
-zone with `utcOffsetAt(ms, time.timeZone)`. The result is minutes east of UTC.
-The example uses UTC as a fallback (`?? 0`) if the zone is unknown or the
-instant is invalid. If you have the original offsets and want the days where
-the sessions were recorded, use those offsets instead.
-
-Use the earlier offset for the day key. For the label, shift each instant by
-its own offset and pass zero so `formatDay` applies no further shift. Keep
-the original timestamps for sorting and elapsed time.
+A zone is an [IANA name](https://www.iana.org/time-zones). An unknown name prints
+`""`. If you stored the offset of each session and want the day where it was
+recorded, pass that number for the day key instead.
 
 **Targets** Web, iOS, Android, macOS
 
@@ -119,15 +211,10 @@ component History:
   resource time = exactTime()
   state thenMs = 1772944200000
   state nowMs = 1772955000000
-  derive thenOffset = utcOffsetAt(thenMs, time.timeZone) ?? 0
-  derive nowOffset = utcOffsetAt(nowMs, time.timeZone) ?? 0
-  derive key = formatDate(thenMs, thenOffset, "iso")
-  derive localThen = thenMs + thenOffset * 60000
-  derive localNow = nowMs + nowOffset * 60000
   view:
     column:
-      text key testId="key"
-      text formatDay(localThen, localNow, 0, "day-time") testId="label"
+      text formatDate(thenMs, time.timeZone, "iso") testId="key"
+      text formatDay(thenMs, nowMs, time.timeZone, "day-time") testId="label"
 ```
 
 ```contract-test

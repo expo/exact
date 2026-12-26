@@ -29,8 +29,8 @@ mod shortcuts;
 mod vnext;
 
 pub use shortcuts::{
-    check_shortcut_keys, check_windows_shortcuts, chord_codes, declares_shortcuts,
-    shortcut_modifier, split_chord,
+    check_shortcut_keys, check_web_shortcuts, check_windows_shortcuts, chord_codes,
+    declares_shortcuts, shortcut_modifier, split_chord,
 };
 
 pub use contract_types::{
@@ -259,7 +259,7 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
     for (ci, c) in file.components.iter().enumerate() {
         let ct = &types.components[ci];
         let scoped = if ci == 0 { &expanded.root } else { c };
-        let scope = types.component_scope(scoped, ct);
+        let scope = types.component_scope(scoped, ct).for_probe();
         errors.extend(check_tasks(c));
         // The root's actions with every call expanded: a caller's sends and
         // writes and its callees' are one commit (LLP 1088 D8, LLP 1089 D3,
@@ -301,7 +301,9 @@ fn check_mutation_continuations(c: &Component) -> Vec<AnalyzeError> {
                 });
                 continue;
             };
-            if !failed && !a.params.is_empty() {
+            // The type check has compared a `parallel` one with the reply and the key it receives.
+            let receives = failed || m.mode == contract_syntax::MutationMode::Parallel;
+            if !receives && !a.params.is_empty() {
                 errors.push(AnalyzeError {
                     id: "analyze-handler-arity",
                     message: format!(
@@ -483,7 +485,7 @@ fn check_node(n: &Node, scope: &Scope, view: &View<'_>, errors: &mut Vec<Analyze
                 body,
                 ..
             } => {
-                let t = contract_types::infer(list, scope, view.shapes).ok();
+                let t = scope.probe(list, view.shapes).ok();
                 let item = match t {
                     Some(Ty::List(item) | Ty::BoundedList(item, _)) => *item,
                     _ => Ty::Unknown,
@@ -521,7 +523,7 @@ fn check_node(n: &Node, scope: &Scope, view: &View<'_>, errors: &mut Vec<Analyze
             Node::Let {
                 name, value, body, ..
             } => {
-                let ty = contract_types::infer(value, scope, view.shapes).unwrap_or(Ty::Unknown);
+                let ty = scope.probe(value, view.shapes).unwrap_or(Ty::Unknown);
                 let mut inner = scope.clone();
                 inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
                 errors.extend(check_view(body, &inner, view));
@@ -603,7 +605,7 @@ fn check_handler(
                 .unwrap_or_default();
             let arg_types: Vec<Option<Ty>> = args
                 .iter()
-                .map(|a| contract_types::infer(a, scope, view.shapes).ok())
+                .map(|a| scope.probe(a, view.shapes).ok())
                 .collect();
             return err(
                 "analyze-handler-arity",
@@ -632,7 +634,10 @@ fn check_handler(
                 | "heightrelease"
                 | "transformgeometry"
                 | "transformrelease"
-        ) && params[given..].iter().any(|ty| *ty != Ty::Number)
+        ) && params[given..]
+            .iter()
+            .take(*handler_arity(attr, 0).expect("a numeric event").start())
+            .any(|ty| *ty != Ty::Number)
         {
             return err(
                 "analyze-handler-type",

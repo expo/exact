@@ -132,6 +132,16 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
         // The first move can already be outside the container.
         await drag(400,510);
         await counter(9,'swipe');
+        // A quarter of the layout width is 90 px, then 150.
+        await drag(52,135);
+        const resize = css => page.getByTestId('swipe').evaluate((el, css) => {
+          el.style.width = css;
+          el.parentElement.style.scale = css ? '.9' : '';
+        }, css);
+        await resize('600px');
+        await drag(52,150);
+        await resize('');
+        await counter(9,'swipe');
         const motion = scriptIn(site,'exact-motion.*.mjs').slice(site.length);
         const results = await page.evaluate(async motion => {
           const box = id => document.querySelector('[data-testid="'+id+'"]');
@@ -553,6 +563,75 @@ test('the motion guide zooms at the panned centre and keeps the scale on the nex
   });
 }, 60000);
 
+test('the viewer in the motion guide pages with one pan and closes with the other', async () => {
+  const guide = readFileSync(resolve(root,'docs/site/pages/motion.md'),'utf8');
+  const [source] = guide.match(/component Viewer:\n[^]*?(?=\n```)/);
+  await withPhoto(source.replace('component Viewer:', 'component App:')+'\n', async (page, photo) => {
+    const {x, y} = await photo.boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    const drag = async path => {
+      const touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: at.map(([dx, dy]) => ({x: x + 60 + dx, y: y + 40 + dy})),
+      });
+      await touch('touchStart', [0, 0]);
+      for (const at of path) await touch('touchMove', at);
+      await touch('touchEnd');
+    };
+    // Both paths start down and end at the same point. The first direction to win decides.
+    const end = [[40, 120], [40, 190]];
+    await drag([[0, 10], [-44, 10], ...end]);
+    await page.getByText('Photo 4').waitFor({timeout: 5000});
+    await photo.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    // 12 px across come before 30 px down, so this one pages too.
+    await drag([[0, 10], [13, 20], [-60, 120], [-60, 245]]);
+    await page.getByText('Photo 5').waitFor({timeout: 5000});
+    await photo.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    await drag([[0, 10], [0, 44], ...end]);
+    await page.getByText('Closed').waitFor({timeout: 5000});
+  });
+}, 60000);
+
+const hold = ' gesture="long-press(duration=0.2)" longpress=hold';
+for (const [name, outer, inner] of [['a button with', hold, ''], ['a button around', '', hold]]) {
+  test(name + ' a long press takes no press from a hold', async () => {
+    await withPhoto(`component App:
+  state presses = 0
+  state holds = 0
+  action press:
+    presses = presses + 1
+  action hold:
+    holds = holds + 1
+  view:
+    button press=press${outer} padding=0 width=300 height=120:
+      box width=300 height=60${inner}:
+        text \`\${presses} presses, \${holds} holds\`
+`, async page => {
+      const button = page.getByRole('button');
+      const {x, y} = await button.boundingBox();
+      // The second hold ends in the button beside the box that was held.
+      for (const [end, expected] of [[30, '0 presses, 1 holds'], [90, '0 presses, 2 holds']]) {
+        await page.mouse.move(x + 20, y + 30);
+        await page.mouse.down();
+        await page.getByText(expected).waitFor({timeout: 5000});
+        await page.mouse.move(x + 20, y + end);
+        await page.mouse.up();
+        expect(await button.textContent()).toBe(expected);
+      }
+      // A press from the keyboard passes and leaves the mouse's click taken.
+      await page.mouse.move(x + 20, y + 30);
+      await page.mouse.down();
+      await page.getByText('0 presses, 3 holds').waitFor({timeout: 5000});
+      await button.focus();
+      await page.keyboard.press('Enter');
+      expect(await button.textContent()).toBe('1 presses, 3 holds');
+      await page.mouse.up();
+      expect(await button.textContent()).toBe('1 presses, 3 holds');
+      await page.mouse.click(x + 20, y + 30);
+      expect(await button.textContent()).toBe('2 presses, 3 holds');
+    });
+  }, 60000);
+}
+
 test('a sheet takes each finger drag after its release writes the style again', async () => {
   await withPhoto(`component App:
   state sheet = 0
@@ -579,9 +658,13 @@ test('a sheet takes each finger drag after its release writes the style again', 
   });
 }, 60000);
 
-// The text of the second button listens for a gesture too, and hears of the button's drag first.
-for (const inner of ['', ' gesture="tap(taps=2)" dblclick=tap']) test('a button with a gesture of its own takes no press from a drag' +
-  (inner && ' that starts on a gesture inside it'), async () => {
+const pan = ' gesture="pan" panrelease=pan', tap = ' gesture="tap(taps=2)" dblclick=tap';
+for (const [name, outer, inner] of [
+  ['a button with a gesture of its own', pan, ''],
+  // The gesture inside hears of the button's drag first.
+  ['a button with a gesture of its own and one inside it', pan, tap],
+  ['a button around a gesture', '', pan],
+]) test(name + ' takes no press from a drag', async () => {
   await withPhoto(`component App:
   state presses = 0
   state drags = 0
@@ -589,11 +672,12 @@ for (const inner of ['', ' gesture="tap(taps=2)" dblclick=tap']) test('a button 
     presses = presses + 1
   action pan(vx: number, vy: number):
     drags = drags + 1
-${inner && '  action tap:\n    presses = presses + 10\n'}  view:
-    button press=press gesture="pan" panrelease=pan width=300 height=60:
+${inner === tap ? '  action tap:\n    presses = presses + 10\n' : ''}  view:
+    button press=press${outer} padding=0 width=300 height=60:
       box width=300 height=60${inner}:
         text \`\${presses} presses, \${drags} drags\`
-`, async (page, button) => {
+`, async page => {
+    const button = page.getByRole('button');
     const {x, y} = await button.boundingBox();
     // An unsteady press moves less than 10 px. It is a drag for the gesture and a press as well.
     for (const [distance, expected] of [[80, '0 presses, 1 drags'], [8, '1 presses, 2 drags']]) {
@@ -602,7 +686,7 @@ ${inner && '  action tap:\n    presses = presses + 10\n'}  view:
       await page.mouse.move(x + 20 + distance, y + 30, {steps: 4});
       await page.mouse.up();
       expect(await button.textContent()).toBe(expected);
-      await button.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      await button.evaluate(el => Promise.all(el.getAnimations({subtree:true}).map(a => a.finished)));
     }
     await button.focus();
     await page.keyboard.press('Enter');

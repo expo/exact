@@ -337,6 +337,17 @@ assert Panel():
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("app.contract");
     let report = contract::verify_previews_path_json(&path, None, Some(&preview)).unwrap();
     assert_eq!(report["ok"], true, "{report}");
+    // A scenario runs the component's own state. That of a card starts from the card's inputs.
+    let card = page
+        .replace("Card() key=1", "Card(id=n) key=n")
+        .replace(
+            "component Card\n",
+            "component Card(id: number)\n  state first = id\n",
+        )
+        .replace("Rows()", "text `${first}`\n      Rows()");
+    ids(&card).0.unwrap();
+    let plain = card.replace("    scroll\n", "    column\n");
+    ids(&plain).0.unwrap();
     // `Bad` loses its frame both times. The shared `Label` would hide its fixed font.
     let refused = r#"component App
   view
@@ -356,4 +367,72 @@ component Bad
     let (plan, warnings) = ids(refused);
     assert_eq!(plan.unwrap_err(), "lower-component-key");
     assert!(warnings.is_empty(), "{warnings:?}");
+    // The scenario has no key and compiles once, so the refusal is that of the page.
+    let field = r#"component Panel
+  view
+    column
+      FieldRow(kind="email")
+      FieldRow(kind="password")
+component FieldRow(kind: string)
+  view
+    column
+      Field(kind=kind)
+component Field(kind: string)
+  view
+    column
+      input type=kind aria-label="Email"
+assert Panel():
+  expect 1 == 1
+"#;
+    let (plan, _) = ids(&(refused
+        .replace("      Bad() key=1\n", "      Bad() key=1\n      Panel()\n")
+        + field));
+    assert_eq!(plan.unwrap_err(), "lower-component-key");
+}
+
+/// A component used eight times keeps the arms that a call's argument excludes, also when the taken
+/// arm of another condition replaces it.
+#[test]
+fn a_replaced_condition_leaves_the_others_as_they_are() {
+    let badges = "      Badge()\n".repeat(8);
+    let shape = |badges: &str, arm: &str| {
+        let plan = contract::compile(&format!(
+            "component App\n  view\n    column\n{badges}      Label(shown=true)\n{arm}\
+             component Badge\n  view\n    text \"new\"\n\
+             component Label\n  props\n    shown: bool\n  view\n    column\n      if shown\n        text \"on\"\n      else\n        text \"off\"\n\
+             component Box\n  state wide = 4\n  view\n    column width=wide\n"
+        ))
+        .unwrap();
+        (plan.regions.len(), plan.nodes.len(), plan.slots.len())
+    };
+    let alone = shape(&badges, "      Box()\n");
+    assert_eq!(shape(&badges, "      if true\n        Box()\n"), alone);
+    // Calls that only the arm left out holds count for nothing.
+    let unused = badges.replace("      ", "        ");
+    let unused = format!("      if false\n{unused}        Box()\n");
+    assert_eq!(shape("", &unused), shape("", ""));
+}
+
+/// `exact verify` compares the bytes of a compile without caller locations with the app's plan.
+#[test]
+fn a_replaced_condition_compiles_alike_without_caller_locations() {
+    let path = std::env::temp_dir().join(format!("replaced-condition-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let entry = path.join("app.contract");
+    for condition in ["true", "false"] {
+        let source = format!(
+            "component App\n  view\n    svg viewBox=\"0 0 24 24\"\n      if {condition}\n        Dot()\n      else\n        Dot()\n\
+             component Dot\n  state ink = \"red\"\n  view\n    circle r=8 fill=ink\n"
+        );
+        std::fs::write(&entry, source).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        assert_eq!(
+            (plan.regions.len(), plan.slots.len()),
+            (0, 1),
+            "{condition}"
+        );
+        let (verified, _) = contract::compile_path_for_verification(&entry).unwrap();
+        assert_eq!(verified.encode(), plan.encode(), "{condition}");
+    }
+    std::fs::remove_dir_all(&path).unwrap();
 }

@@ -277,6 +277,12 @@ pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
 }
 
+/// Whether a declared route opens as anything other than a pushed page.
+pub(crate) fn has_presentation(plan: &Plan) -> bool {
+    let push = exact_plan::RoutePresentation::Push;
+    plan.routes.iter().any(|route| route.presentation != push)
+}
+
 pub(crate) fn declared_sheets(plan: &Plan) -> bool {
     !plan.facts.route_options.sheets.is_empty()
 }
@@ -603,6 +609,12 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     );
     let sheet = sheet_selector(plan).filter(|_| !embed);
     let sheet_ex = sheet.map_or_else(String::new, |s| format!(",:has(+[data-route-top=true]{s})"));
+    let sheet_not = sheet.map_or_else(String::new, |s| {
+        format!(":not(:has(+[data-route-top=true]{s}))")
+    });
+    // A covered page takes no room beside the page on top (LLP 1172.007.000 D6).
+    let flow = crate::output::page_in_flow(plan);
+    let cover = |selector: &str| pick(flow, crate::output::out_of_flow(plan, selector, true));
     if !plan.route_splits.is_empty() {
         #[derive(Default)]
         struct Layout {
@@ -616,17 +628,29 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                 layout.widths.push(split.width);
             }
         }
-        let sheet_not = sheet.map_or_else(String::new, |s| {
-            format!(":not(:has(+[data-route-top=true]{s}))")
-        });
         let mut style = format!(
             "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
-[data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}"
+[data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}",
+            cover(&format!("[data-route-top=false]:not([data-route-list]{sheet_ex})"))
         );
+        let resizable = has_resizable(plan);
         for min_w in by_min.keys() {
-            let rule = format!(
-                "@container exact-split (width<{min_w}px){{[data-route-list][data-route-min=\"{min_w}\"][data-route-top=false]{sheet_not}{{{LIST_COVER}}}}}"
+            let list = format!(
+                "[data-route-list][data-route-min=\"{min_w}\"][data-route-top=false]{sheet_not}"
             );
+            let mut rule = format!(
+                "@container exact-split (width<{min_w}px){{{list}{{{LIST_COVER}}}{}}}",
+                cover(&list)
+            );
+            // Keep the detail's box through a patch only while its columns fit.
+            // Widening it mid-patch can clamp the scroll position of a child.
+            if resizable {
+                rule.push_str(&format!(
+                    "@container exact-split (min-width:{min_w}px){{[data-route-split-detail=\"{min_w}\"]{{\
+position:absolute!important;box-sizing:border-box!important;min-inline-size:0!important;max-inline-size:none!important;\
+inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!important;inline-size:auto!important}}}}"
+                ));
+            }
             if embed {
                 style.push_str(&rule);
             } else {
@@ -635,13 +659,16 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                 ));
             }
         }
-        style.push_if(!embed, "@media (horizontal-viewport-segments:2){[data-route-col=\"0\"][data-route-split-fold-hide]{clip-path:polygon(0 0)!important;interactivity:inert!important}}");
+        if !embed {
+            style.push_str(&format!(
+                "@media (horizontal-viewport-segments:2){{[data-route-col=\"0\"][data-route-split-fold-hide]{{{LIST_COVER}}}}}"
+            ));
+        }
         style.push_str(
             "}[data-route-top=false]{visibility:hidden;pointer-events:none}\
 [data-route-split-empty]{display:none}\
 [data-route-split-host],:has(>[data-exact-visit]){container:exact-split/inline-size;min-inline-size:0}",
         );
-        let resizable = has_resizable(plan);
         if resizable {
             style.push_str(
                 "[data-route-split-rail]{position:absolute;inset:0;pointer-events:none;z-index:2}\
@@ -712,13 +739,15 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         return style;
     }
     // An explicitly visible child can paint and take focus inside a hidden ancestor.
-    let covered = "[data-route-list][data-route-top=false]";
+    let covered = format!("[data-route-list][data-route-top=false]{sheet_not}");
     let width_ex = pick(bound(plan), "[data-route-width],");
     let mut style = format!(
         "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
-[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}\
-@media (width<{SPLIT_MINIMUM_PX}px){{{covered}{{{LIST_COVER}}}}}}}\
-[data-route-top=false]{{visibility:hidden}}"
+[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}\
+@media (width<{SPLIT_MINIMUM_PX}px){{{covered}{{{LIST_COVER}}}{}}}}}\
+[data-route-top=false]{{visibility:hidden}}",
+        cover(&format!("[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex})")),
+        cover(&covered),
     );
     let mut widths: Vec<_> = (0..plan.nodes.len())
         .filter_map(|site| width(plan, site))
@@ -917,6 +946,20 @@ pub(crate) fn cold_root(plan: &Plan, runner: &DevStyleSnapshot) -> Option<String
     visit_key(selected_stack(plan, runner)?.first()?)
 }
 
+/// The views that a page shows as it opens, the list beside a split's detail page included.
+pub(crate) fn visible_views(
+    plan: &Plan,
+    page: &DevStyleSnapshot,
+) -> Vec<exact_core_engine::SsrViewId> {
+    let list = selected(plan).then(|| cold_root(plan, page)).flatten();
+    page.visible_views(|id, props| {
+        list.as_deref().is_some_and(|key| {
+            props.str(PropId::NavigationKey) == Some(key)
+                && (page.view_site(id)).is_some_and(|site| width(plan, site.0 as usize).is_some())
+        })
+    })
+}
+
 pub(crate) fn cold_modal(plan: &Plan, node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool {
     let Some(stack) = selected_stack(plan, runner) else {
         return false;
@@ -1015,11 +1058,7 @@ pub(crate) fn runtime_for(
         }
         js.push(';');
     }
-    let has_modal = has_route_modal(plan)
-        || plan
-            .routes
-            .iter()
-            .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
+    let has_modal = has_route_modal(plan) || has_presentation(plan);
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
@@ -1038,6 +1077,10 @@ pub(crate) fn runtime_for(
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-reader", plan.reads_split()),
+        (
+            "split-watch",
+            plan.reads_split() || plan.facts.binding_graph.get(),
+        ),
         ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),
         ("split-decl", decl_split),

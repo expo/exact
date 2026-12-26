@@ -10,7 +10,7 @@
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `1192/apple-session-actor` | One Apple source keeps its realm between navigation resets. Other exports stay isolated. A reset or a containment failure revokes pending work (D1). | `cargo test -p exact-apple-session --features data-actor --lib seeded_data_actor` | holds |
+| `1192/apple-session-actor` | The declared Apple sources share one realm between navigation resets. Other exports stay isolated. A reset or a containment failure revokes pending work (D1). | `cargo test -p exact-apple-session --features data-actor --lib seeded_data_actor` | holds |
 | `1192/stateful-actor-wire-v2` | `data/actor-api/` and generated table `engine/wire/tables/actor_v2.toml` govern stateful data actors with stream sequencing, credit bounds, `DecodeBudget`, ordering keys, durable `op_id`/`Unknown` recovery, cancellation at `Engine::deliver`, and binary transferable framing (D1). | — | unmeasured |
 | `1192/collection-vertical-slice` | Retired (`store/collection-slice/` is retired per LLP 1207 D4): effective-row overlay and durable outbox moved above the collection into `sync/` (LLP 1203 D1; in-engine versions superseded), rekey on confirmation is not needed while keys are drawn on the client (LLP 1203.000), secondary orders and counted prefixes are not owed by `store/collection` (LLP 1203 D1), and the resident bound and `Overflowed` state are deferred with no beta app consumer (D2). | — | unmeasured |
 | `1192/web-storage-bakeoff-gate` | Retired (superseded by LLP 1207 D4): Exact's own byte store ships on every platform behind `store/api` (browser Format 1 on web, native Format 2 on devices), with `store/sqlite` kept only as the native measurement yardstick and power-cut rig arm (D2). | — | unmeasured |
@@ -31,13 +31,16 @@ This RFC establishes four buildable decisions (**D1–D4**), stages the Collecti
 
 ### D1. Version 2 Stateful Data-Actor Contract (`engine/wire/tables/actor_v2.toml` + `data/actor-api/`)
 
-#### One Apple source per session between navigation resets
+#### One Apple actor per session between navigation resets
 
 The beta waiver pending owner ratification covers standalone iOS and macOS
 development apps. In `app.json`, `dataActor` has scope `session-reset` and a
-`sources` array naming exactly one Contract app source exported by `app.ts`.
-The worker selects by source name. Every other export keeps the fresh
-realm per call required by LLP 1208 D3, even in the same bytecode file.
+`sources` array naming one or more Contract app sources exported by `app.ts`.
+The worker selects by source name and runs all of them in one realm, so a
+read sees what a write left in module state. Every other export keeps the
+fresh realm per call required by LLP 1208 D3, even in the same bytecode file.
+A session has one actor. Separate lists would need a rule for the order of
+calls between realms, and no app has asked for one.
 
 The first call creates a realm on the session worker. Its key combines the
 session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
@@ -53,7 +56,9 @@ completion through `Engine::deliver` with the original capability, replacing
 a retired actor's result with a source-named failure. Ordinary replies pass
 through unchanged. The engine decides whether the caller can still receive
 the answer. A provider operation belongs to the actor instance so that losing
-one caller does not strand others waiting on the same promise.
+one caller does not strand others waiting on the same promise. The same
+ownership covers the actor's outstanding HTTP request. A reset cancels
+the task and retires its promise even if the network reply is in transit.
 
 This slice uses request and reply only. The wider wire protocol below
 remains unmeasured. LLP 1209.001 D1 specifies the supported operations and
@@ -120,6 +125,7 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
    - Separate JS/TS bundle analysis from `contract/analyze/` (`.ct` ASTs only). Pre-bundle module-graph provenance tags every module as **app-authored (`app.ts`/project source)** or **third-party (`node_modules`)**.
    - Borrow unchanged token text from the source. A colon in a complete JavaScript module needs no type annotation lookup. Resolve bindings when a rule needs them.
    - A browser name is local only at a declaration or reference resolved to that binding in the complete emitted module. Resolve across origin boundaries and check each unresolved reference in its own scope.
+   - In either origin, a word after `#` names a private class element, even when it spells a global or a keyword, as in `this.#process` or `#with(x)`. Refuse and trap nothing there, and check what follows it.
    - In either origin, recognize static names such as `process` and `with` on methods and accessors of classes and objects in the parsed module, even when a segment ends inside a method. Use the key span so calls, computed names, parameter defaults and method bodies still receive their own checks. Refuse a `with` statement.
    - Resolve `crypto` in the complete emitted module because a dependency can declare the binding and the app can read it. Only declarations, resolved references and export names pass as local data. Apply the grant table to each free reference at its own origin.
    - A private module variable may cache `globalThis.crypto` behind a presence check. Require every use to test availability or make a direct call. Apply the same grant and trap rules at each call as for the global. Probing draws no entropy.
@@ -127,8 +133,9 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
    - Apply app rules to unmapped code. When a refusal falls inside a generated helper in the unmapped bundle prefix, report the helper name and bundle line. If a call supplies an unproved record, include its mapped source location when available.
    - For standalone TypeScript, skip parsed type annotations before checking runtime expressions. An array type such as `unknown[]` performs no lookup. A `number` annotation cannot prove a key is numeric at runtime.
    - Prove numeric indices, string code point results and finite choices of unrestricted names on the complete emitted module (LLP 1192.000). Shared builds, web, standalone entries, actors and build evaluation still require these proofs.
-   - Only for `node_modules` in parsed stateless bundles for iOS, Android and macOS, admit unresolved computed members, object literal data properties and ordinary `.constructor` reads under the bytecode profile of LLP 1192.001 D2. App code, generated helpers, methods, accessors and class elements keep shared admission. Preserve receiver, key and value checks, including direct code generation, module loading and grant checks. Keep constructor assignments, updates, deletion and destructuring refused.
+   - Only for `node_modules` in parsed stateless bundles for iOS, Android and macOS, admit unresolved computed members, object literal data properties, ordinary `.constructor` reads, explicit `constructor: value` data properties, the private compiler probe, the two guest data slots and, with the `crypto.random` grant, direct `Math.random()` calls under the bytecode profile of LLP 1192.001 D2. App code, generated helpers, methods, accessors and class elements keep shared admission. Preserve receiver, key and value checks, including direct code generation, module loading and grant checks. Keep constructor assignments, updates, deletion and destructuring refused.
    - Admit one static property read of a foreign host global as a false platform branch when it directly follows `&&`, or the `?` of a conditional, whose whole left operand or test is `typeof X` of the same name compared with `!==` or `!=` to `"undefined"`, with `===` or `==` to `"object"` or `"function"`, or with `<` to `"u"`, the bundler's short form. No native realm defines a foreign host global, so the comparison is false and the read never runs (`cargo test -p exact-js-ibex --test conformance_1209 seeded_no_native_realm_defines_a_foreign_host_global`). The comparison is the whole operand only at the start of the module or after `(`, `[`, `{`, `}`, `,`, `;`, `:`, `?`, `&&`, `=>`, `return`, an assignment, or the `)` that closes an `if`, `while` or `for` header. After any other token an operator can bind tighter and let the read run, as in `flag || typeof X !== "undefined" ? X.p : 0` and `!typeof X !== "undefined" && X.p`. Those reads, a call, a further member, a write, the members `constructor`, `eval`, `Function` and `require`, and every other read in the branch keep their rows in the table below. The guarded read may be the operand of `typeof`, as in `typeof X !== "undefined" && typeof X.p === "string"`.
+   - For the table below, the body of a method, an accessor, a constructor and an arrow function is inside a function. A computed name, a `static` block and a field's own initializer are not: a class runs them where it stands or when it is built.
    - A spread reads its operand. Refuse a foreign global directly after `...` in both origins, including inside a function.
    - Treat `typeof X` as a probe only when `X` is a bare name. `typeof X.p` evaluates `X` and throws `ReferenceError` where `X` is absent, so for a foreign host global, `setTimeout`, `setInterval`, `setImmediate` and `XMLHttpRequest` it is a read of `X` (`cargo test -p exact-js-ibex --test conformance_1209 seeded_typeof_of_a_member_evaluates_an_absent_global`). In app-authored code that read is build-refused: the author can move the probe behind the guard above. In `node_modules`, `typeof X.p` with one static member and nothing after it is admitted as the lazy runtime trap at the top level as well as inside a function, because a package may hold the probe behind a test this pass does not recognize, such as an `if` block, where it never runs. Every other form (`typeof X.a.b`, `typeof X[k]`, `typeof X()`, `typeof X?.p`) and every read without `typeof` keeps its row in the table below.
    - In native bundles and trusted browser sources, replace each direct read of `import.meta.env.NAME` with the public string declared through `app.json` or `undefined` when unset (LLP 1209.001 D1). Resolve the value once per build and share it with Contract API bases (LLP 1218.000 D4). Reject undeclared names, unused declarations and reads of the settings object. Native admission refuses any remaining `import.meta`. App logic has no module URL.
@@ -149,8 +156,10 @@ LLP 1192.000 D1, check each alternative. For a direct computed call
 in a confined package, require the provider if the key could name a
 formatter. Follow a local key to its initializer and inspect every
 element of a literal list. A reassignment, another use of the list or
-an unknown key leaves the provider required. A symbol returned by
-the global `Symbol.for` cannot name a formatter. Parentheses, optional chaining and
+an unknown key leaves the provider required unless the receiver proves
+a private table of arrows (LLP 1192.001 D3). A symbol returned by
+the unmodified global `Symbol` or `Symbol.for` cannot name a formatter.
+Follow calls through a statically named `call` or `apply`. Parentheses, optional chaining and
 erased TypeScript assertions preserve a direct call such as `n[k]!()`.
 Name the use and point to Contract's `formatNumber` and `formatDate`.
 Apply the same rule to standalone test entries. A local binding

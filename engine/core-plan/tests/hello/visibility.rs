@@ -424,6 +424,23 @@ fn hidden_text_in_a_region_needs_no_controls_or_images() {
 }
 
 #[test]
+fn an_arm_is_named_for_an_unsupported_node_without_host_controls() {
+    use exact_core_plan::{CONTROLS, IMAGES};
+
+    let mut plan = compile(
+        "component App:\n  state shown = true\n  view:\n    column:\n      if shown:\n        text \"A\"\n",
+    );
+    let arm = (0..plan.nodes.len() as u32)
+        .find(|&i| plan.node(NodesId(i)).arm.is_some())
+        .unwrap();
+    plan.nodes.to_mut()[arm as usize].node_type = NodeType::SvgFilter as u8;
+    let mut links = exact_core_link::DYNAMIC;
+    links.property_mask &= !(IMAGES | CONTROLS);
+    let missing = links.admit(&plan).unwrap().missing;
+    assert_eq!(missing.get("regions.arm-shape"), Some(&1), "{missing:?}");
+}
+
+#[test]
 fn host_controls_cannot_supply_a_missing_visibility_projection() {
     let plan = compile("component App:\n  view:\n    text \"Space\" visibility=\"hidden\"\n");
     let mut links = exact_core_link::DYNAMIC;
@@ -440,11 +457,6 @@ fn hidden_text_requires_a_noninteractive_leaf_and_a_literal() {
     let plan = label(r#"text "Hello" visibility="hidden""#);
     assert_eq!(admit(&plan).unwrap().missing, Default::default());
     exact_core_link::admit_ios(&plan, false).unwrap();
-    assert!(
-        exact_core_link::translate(&plan, exact_core::layout_seam::Constraints::new(640, 640))
-            .unwrap_err()
-            .contains("scene projection")
-    );
     for node in [
         r#"column visibility="hidden":
       button "Open""#,

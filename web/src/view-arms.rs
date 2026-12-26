@@ -33,8 +33,14 @@ pub(super) fn initializers(
     {
         for &(i, id) in locals {
             let slot = &plan.slots[id as usize];
-            initializers.push(if let Some(index) = plan.conditional_mutations().get(&id) {
-                format!("routeLocal({i},k).mutation={index}")
+            let mutation = plan.conditional_mutations().get(&id);
+            initializers.push(if let Some(&index) = mutation {
+                if plan.mutation_status(index).is_some() {
+                    let args = environment(plan, scope).join(",");
+                    format!("routeLocal({i},k).args=[{args}]")
+                } else {
+                    format!("routeLocal({i},k).mutation={index}")
+                }
             } else if sources::delayed(plan, slot) {
                 let value = crate::list_maximum::admit(
                     plan,
@@ -122,17 +128,19 @@ pub(super) fn emit(
         }
     };
     let got = match (kind, arms) {
-        (RegionKind::When, [(yes, yes_scope)]) => {
-            let yes = render(yes, yes_scope, &frame("undefined", "undefined"));
-            selects(census, &yes);
-            format!("({subject}?{yes}:[])")
-        }
-        (RegionKind::When, [(yes, yes_scope), (no, no_scope)]) => {
+        (RegionKind::When, arms) => {
             let args = frame("undefined", "undefined");
-            let yes = render(yes, yes_scope, &args);
-            let no = render(no, no_scope, &args);
-            selects(census, &yes);
-            format!("({subject}?{yes}:{no})")
+            let mut side = |index: usize| match arms.get(index) {
+                Some((arm, scope)) => render(arm, scope, &args),
+                None => "[]".into(),
+            };
+            if let Some(&branch) = plan.baked_arms().get(&RegionsId(id as u32)) {
+                side(branch)
+            } else {
+                let (yes, no) = (side(0), side(1));
+                selects(census, &yes);
+                format!("({subject}?{yes}:{no})")
+            }
         }
         (RegionKind::Match, [(some, some_scope), (none, none_scope)]) => {
             let some_args = if joined {
@@ -282,13 +290,13 @@ pub(super) fn emit(
     Ok(format!("...{got}"))
 }
 
-pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
-    // A document that reads the address uses full paths. Its shared rows need
-    // the same keys in every template the session can load.
+pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Census) -> bool {
+    // A path captured before the first link must also identify the row in its route template.
     if plan.facts.variable_address
         || plan.facts.tx_split && crate::url_inputs::needed(plan)
-        || plan.facts.cold_region.is_some() && crate::list_window::needs_cold_keys(plan)
-        || session_selection && !plan.component_uses.is_empty()
+        || plan.facts.cold_region.is_some()
+        || census.region_template && !plan.facts.tx_split
+        || census.session_selection && !plan.component_uses.is_empty()
         || crate::control::submit::repeated(plan)
     {
         return true;
@@ -454,20 +462,20 @@ pub(super) fn regions(
                     .collect::<Vec<_>>();
                 let key = || key(&scope.with(Some(v.clone()), index.clone(), false));
                 Ok(match (region.kind, arms.as_slice()) {
-                    (RegionKind::When, [a]) if indexed => format!(
-                        "...({subject}?((items,indices)=>{a})([undefined,...items],[undefined,...indices]):[])"
-                    ),
-                    (RegionKind::When, [a]) if joined => {
-                        format!("...({subject}?((items)=>{a})([undefined,...items]):[])")
+                    (RegionKind::When, arms) => {
+                        let side = |index: usize| match arms.get(index) {
+                            None => "[]".into(),
+                            Some(a) if indexed => format!(
+                                "((items,indices)=>{a})([undefined,...items],[undefined,...indices])"
+                            ),
+                            Some(a) if joined => format!("((items)=>{a})([undefined,...items])"),
+                            Some(a) => a.clone(),
+                        };
+                        match plan.baked_arms().get(&RegionsId(id as u32)) {
+                            Some(&branch) => format!("...{}", side(branch)),
+                            None => format!("...({subject}?{}:{})", side(0), side(1)),
+                        }
                     }
-                    (RegionKind::When, [a]) => format!("...({subject}?{a}:[])"),
-                    (RegionKind::When, [a, b]) if indexed => format!(
-                        "...({subject}?((items,indices)=>{a})([undefined,...items],[undefined,...indices]):((items,indices)=>{b})([undefined,...items],[undefined,...indices]))"
-                    ),
-                    (RegionKind::When, [a, b]) if joined => format!(
-                        "...({subject}?((items)=>{a})([undefined,...items]):((items)=>{b})([undefined,...items]))"
-                    ),
-                    (RegionKind::When, [a, b]) => format!("...({subject}?{a}:{b})"),
                     (RegionKind::Each, [a]) => {
                         let (names, values) = if indexed {
                             ("items,indices", "[v,...items],[x,...indices]")

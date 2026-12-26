@@ -101,11 +101,16 @@ pub(crate) fn provider<C: Sources>(
     }
     #[cfg(feature = "artwork")]
     if let Some(artwork) = calls.artwork().cloned() {
+        let detail = crate::detail::Detail::default();
         let web = match web_pictures(_plan, calls) {
-            true => Some(crate::web_pictures::open(_wake)?),
+            true => Some(crate::web_pictures::open(
+                artwork.codec.clone(),
+                detail.clone(),
+                _wake.clone(),
+            )?),
             false => None,
         };
-        let (pictures, artist) = crate::artwork::pictures(artwork, web);
+        let (pictures, artist) = crate::artwork::pictures(artwork, web, detail, _wake);
         return Ok(Some(Box::new(move |host| {
             host.still_pictures_with(pictures);
             host.artwork_with(artist)
@@ -113,7 +118,8 @@ pub(crate) fn provider<C: Sources>(
     }
     #[cfg(feature = "web-pictures")]
     if web_pictures(_plan, calls) {
-        let (pictures, _) = crate::web_pictures::open(_wake)?;
+        let (pictures, _) =
+            crate::web_pictures::open(Default::default(), Default::default(), _wake)?;
         return Ok(Some(Box::new(move |host| {
             host.still_pictures_with(pictures);
             Ok(())

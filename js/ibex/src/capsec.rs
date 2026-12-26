@@ -14,6 +14,7 @@ use crate::capsec_carriers::{
     HttpTransport, NativeModuleDispatcher,
 };
 use crate::host::borrow_vm_str;
+use crate::upload::{self, RequestBody};
 use exact_grants::policy::{
     ApprovedDeployRecord, CarrierBudgetSpec, ResolvedPolicy, APP_PRINCIPAL,
 };
@@ -28,6 +29,7 @@ use ibex_vm::Vm;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 macro_rules! budget_families {
     ($($variant:ident => $name:literal),+ $(,)?) => {
@@ -591,6 +593,7 @@ pub struct CapSecResolver {
     env: Option<Arc<ExactEnvCarrier>>,
     fs: Option<Arc<ExactFsCarrier>>,
     http: Option<Arc<ExactHttpCarrier>>,
+    secrets: Option<crate::capsec_secrets::Mint>,
     native_modules: Option<Arc<ExactNativeModuleCarrier>>,
 }
 
@@ -603,6 +606,7 @@ impl CapSecResolver {
             env: None,
             fs: None,
             http: None,
+            secrets: None,
             native_modules: None,
         }
     }
@@ -639,6 +643,12 @@ impl CapSecResolver {
         self.http = Some(Arc::new(
             ExactHttpCarrier::new(self.session.clone(), backend).gated(armed),
         ));
+        self
+    }
+
+    /// Bind `exact:secrets` to what `mint` makes.
+    pub(crate) fn with_secrets(mut self, mint: crate::capsec_secrets::Mint) -> Self {
+        self.secrets = Some(mint);
         self
     }
 
@@ -769,15 +779,13 @@ impl CapSecResolver {
                     };
                     if let Some(options) = args.get(1).copied().filter(|v| v.is_object()) {
                         let url = url.into_owned();
-                        let (method, headers, body) = http_options(vm, options)?;
-                        return match carrier.fetch(
-                            &pkg,
-                            &url,
-                            &method,
-                            headers,
-                            body,
-                            http_headroom(vm),
-                        ) {
+                        let files = carrier.transport.file_bodies();
+                        let (method, headers, body) = http_options(vm, options, files)?;
+                        let limit = http_headroom(vm);
+                        let began = Instant::now();
+                        let answer = carrier.fetch(&pkg, &url, &method, headers, body, limit);
+                        exclude_wait(vm, began);
+                        return match answer {
                             Ok(resp) => http_response_js(vm, resp),
                             Err(err) => Err(err.into_js_error(vm)),
                         };
@@ -793,6 +801,7 @@ impl CapSecResolver {
                         .and_then(|v| js_str(vm, v))
                         .map(Cow::into_owned)
                         .unwrap_or_default();
+                    let began = Instant::now();
                     let fetch_res = carrier.fetch_simple(
                         &pkg,
                         &url,
@@ -802,6 +811,7 @@ impl CapSecResolver {
                     );
                     drop(method);
                     drop(url);
+                    exclude_wait(vm, began);
                     match fetch_res {
                         Ok(resp) => {
                             let text = String::from_utf8_lossy(&resp.body);
@@ -869,6 +879,14 @@ impl CapSecResolver {
     }
 }
 
+/// A script's time limit stops a loop that never ends. Waiting for a server or sending
+/// a file does not count.
+fn exclude_wait(vm: &mut Vm, began: Instant) {
+    if let Some(deadline) = vm.deadline() {
+        vm.set_deadline(deadline.checked_add(began.elapsed()));
+    }
+}
+
 impl CapabilityResolver for CapSecResolver {
     /// Lock-free Gate 1 capability ceiling check (NEVER consults narrowed `session_grant`).
     fn allows(&self, package_id: &str, cap_spec: &str) -> bool {
@@ -917,6 +935,14 @@ impl CapabilityResolver for CapSecResolver {
             "exact:env" => self.mint_env_binding(vm, package_id),
             "exact:fs" => self.mint_fs_binding(vm, package_id),
             "exact:http" => self.mint_http_binding(vm, package_id),
+            "exact:secrets" => match &self.secrets {
+                Some(mint) => mint(vm, package_id),
+                None => Err(vm.make_cap_denied_error(
+                    DenialReason::OutsideGrant.as_str(),
+                    "secret.keep",
+                    "exact:secrets carrier not configured",
+                )),
+            },
             other if other.starts_with("exact:mod/") => {
                 let module_name = &other["exact:mod/".len()..];
                 self.mint_native_module_binding(vm, package_id, module_name)
@@ -934,7 +960,7 @@ pub(crate) fn cap_denied_js(vm: &mut Vm, denial: &DenialRecord) -> JsValue {
     vm.make_cap_denied_error(denial.reason.as_str(), &denial.cap, "capability denied")
 }
 
-fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
+pub(crate) fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
     if !val.is_string() {
         return None;
     }
@@ -942,9 +968,9 @@ fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
     Some(borrow_vm_str(vm, ptr))
 }
 
-type HttpOptions = (String, Vec<(String, String)>, Vec<u8>);
+type HttpOptions = (String, Vec<(String, String)>, RequestBody);
 
-fn http_headroom(vm: &Vm) -> usize {
+pub(crate) fn http_headroom(vm: &Vm) -> usize {
     vm.heap
         .max_heap_bytes
         .saturating_sub(vm.heap.charged_bytes())
@@ -1019,7 +1045,11 @@ fn http_body(vm: &mut Vm, body: JsValue) -> Result<Vec<u8>, JsValue> {
     bytes.ok_or_else(|| vm.make_range_error("request exceeds VM heap headroom"))
 }
 
-fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
+pub(crate) fn http_options(
+    vm: &mut Vm,
+    options: JsValue,
+    files: Result<upload::Read, &str>,
+) -> Result<HttpOptions, JsValue> {
     use ibex_seam::views::ArrayView;
     let mut scope = vm.root_scope();
     let options = scope.root(options);
@@ -1037,8 +1067,20 @@ fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
             None => return Err(vm.make_type_error("fetch: method must be a string")),
         }
     };
+    let file = field(vm, "exactBodyFrom")?;
+    let file = match files {
+        _ if file.is_undefined() => None,
+        Ok(read) => Some(read(vm, file, &method)?),
+        Err(why) => return Err(vm.make_type_error(why)),
+    };
     let body = field(vm, "body")?;
-    let body = http_body(vm, body)?;
+    if file.is_some() && !body.is_undefined() {
+        let why = "fetch: a request has one body: body or exactBodyFrom";
+        return Err(vm.make_type_error(why));
+    }
+    let bytes = http_body(vm, body)?;
+    let held = bytes.len();
+    let body = file.map_or(RequestBody::Bytes(bytes), RequestBody::File);
     let headers = field(vm, "headers")?;
     if headers.is_undefined() {
         return Ok((method, Vec::new(), body));
@@ -1052,7 +1094,7 @@ fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
     };
     // Many fields can reference one string. Bound their combined size before
     // expanding those references into separate native copies.
-    let Some(mut remaining) = http_headroom(vm).checked_sub(body.len()) else {
+    let Some(mut remaining) = http_headroom(vm).checked_sub(held) else {
         return Err(vm.make_range_error("request exceeds VM heap headroom"));
     };
     let mut pairs = Vec::new();
@@ -1084,14 +1126,14 @@ fn an_oversized_body_is_refused_before_reading_headers() {
         let options =
             wrap_frozen_binding(&mut vm, &[("body", body), ("headers", JsValue::FALSE)]).unwrap();
         vm.heap.max_heap_bytes = vm.heap.charged_bytes() + 8192;
-        let exception = http_options(&mut vm, options).unwrap_err();
+        let exception = http_options(&mut vm, options, Err("")).unwrap_err();
         let name = vm.roots.atoms.intern("name");
         let kind = get_prop_result(&mut vm, exception, name, None).unwrap();
         assert_eq!(js_str(&vm, kind).as_deref(), Some("RangeError"));
     }
 }
 
-fn http_response_js(
+pub(crate) fn http_response_js(
     vm: &mut Vm,
     resp: crate::capsec_carriers::HttpResponse,
 ) -> Result<JsValue, JsValue> {
@@ -1130,7 +1172,10 @@ fn http_response_js(
     )
 }
 
-fn wrap_frozen_binding(vm: &mut Vm, entries: &[(&str, JsValue)]) -> Result<JsValue, JsValue> {
+pub(crate) fn wrap_frozen_binding(
+    vm: &mut Vm,
+    entries: &[(&str, JsValue)],
+) -> Result<JsValue, JsValue> {
     let saved = vm.push_root(JsValue::UNDEFINED);
     for (_, val) in entries {
         vm.push_root(*val);

@@ -741,19 +741,6 @@ fn video_controls_link_only_when_reachable() {
 }
 
 #[test]
-fn package_views_select_shown_input_before_a_view_mounts() {
-    use super::super::captured_inputs::CapturedInputs;
-    let plan = contract::compile("component App:\n  view:\n    text \"Ready\"\n").unwrap();
-    let mut hosts = SwiftHooks::default();
-    let inputs = |hosts: &SwiftHooks| {
-        CapturedInputs::for_plan(&plan, false, false, false, hosts.needs_shown_input(false))
-    };
-    assert!(inputs(&hosts).is_none());
-    hosts.native_views = true;
-    assert!(inputs(&hosts).is_some_and(|inputs| inputs.shown));
-}
-
-#[test]
 fn simulator_edits_keep_one_object_per_source_and_reset_on_replacement() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path();
@@ -1111,6 +1098,13 @@ fn symbol_index_ignores_module_prefix_and_catches_real_swift_declarations() {
     assert!(!clean.has_root("revisionWork"));
     assert!(clean.has_root("AppDelegate"));
     assert!(clean.image_roots().is_empty());
+
+    let selection = "T _$s4Demo17syncListSelectionyyF\nT _$s4Demo12SelectionPanCMa\n";
+    let found = parse(selection).matching(&[super::SELECTION_GESTURE]);
+    assert!(
+        found.len() == 1 && found[0].contains("SelectionPan"),
+        "{found:?}"
+    );
 
     let zero_mod = parse("0000000000000120 D _$s04EchoA11SceneSlider11AppDelegateCN\n");
     assert!(!zero_mod.has_root("SceneSlider"));

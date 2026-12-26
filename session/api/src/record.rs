@@ -29,9 +29,9 @@ pub struct Recorded {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrival: Option<exact_engine_api::Arrival>,
     pub handler: Handler,
-    /// The control had an edit action but already showed the requested value.
+    /// A control with an edit action ran none: it already showed the value, or cannot take it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub repeated_control: bool,
+    pub skipped_action: bool,
     pub writes: Vec<Written>,
     pub issued: Vec<Issued>,
     pub cancelled: Vec<u64>,
@@ -123,6 +123,9 @@ pub enum Handler {
     Action {
         name: String,
         at: Option<String>,
+        /// The `change` action that ran after the `input` action `name`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        then: Option<Then>,
     },
     Lands {
         target: String,
@@ -131,6 +134,12 @@ pub enum Handler {
     Router,
     /// The node took this input with no handler of its own.
     Absent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Then {
+    pub name: String,
+    pub at: Option<String>,
 }
 
 /// A state path's value before and after the turn, as the language prints them; `old` is
@@ -238,7 +247,13 @@ impl Display for Input {
 impl Display for Handler {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         match self {
-            Handler::Action { name, at } => write!(f, "{name} at {}", absent(at)),
+            Handler::Action { name, at, then } => {
+                write!(f, "{name} at {}", absent(at))?;
+                match then {
+                    Some(Then { name, at }) => write!(f, " then {name} at {}", absent(at)),
+                    None => Ok(()),
+                }
+            }
             Handler::Lands { target, at } => write!(f, "lands {target} at {}", absent(at)),
             Handler::Router => write!(f, "router"),
             Handler::Absent => write!(f, "absent"),
@@ -300,7 +315,13 @@ impl Display for Recorded {
                 writeln!(f, "  {word} {}", mounts.join("; "))?;
             }
         }
-        writeln!(f, "  {}\n  url {}\n  {revisions}", self.commit, self.url)
+        match &self.commit {
+            Commit::Refused { cause } if self.skipped_action => {
+                writeln!(f, "  edit refused: {cause}; no action ran")?
+            }
+            commit => writeln!(f, "  {commit}")?,
+        }
+        writeln!(f, "  url {}\n  {revisions}", self.url)
     }
 }
 
@@ -441,26 +462,17 @@ impl Display for Why {
         match self {
             Why::Build(b) => Display::fmt(b, f),
             Why::ProvenanceExpired(e) => {
-                let status = if e.uncertain {
-                    "provenance unavailable under the {} byte bounded-retention cap (may have rotated out, or never existed); stale capability refusal remains enforced"
-                } else {
-                    "provenance expired under the {} byte bounded-retention cap (exceeded segment limit); stale capability refusal remains enforced"
-                };
-                match e.generation {
-                    Some(gen) => writeln!(
-                        f,
-                        "request {}@{}: {}",
-                        e.ticket,
-                        gen,
-                        status.replace("{}", &e.cap_bytes.to_string())
-                    ),
-                    None => writeln!(
-                        f,
-                        "request {}: {}",
-                        e.ticket,
-                        status.replace("{}", &e.cap_bytes.to_string())
-                    ),
+                write!(f, "request {}", e.ticket)?;
+                if let Some(generation) = e.generation {
+                    write!(f, "@{generation}")?;
                 }
+                let (status, reason) = if e.uncertain {
+                    ("unavailable", "may have rotated out, or never existed")
+                } else {
+                    ("expired", "exceeded segment limit")
+                };
+                let bytes = e.cap_bytes;
+                writeln!(f, ": provenance {status} under the {bytes} byte bounded-retention cap ({reason}); stale capability refusal remains enforced")
             }
             Why::Request(r) => {
                 writeln!(f, "request {}\n  issued by {}", r.ticket, r.issued)?;

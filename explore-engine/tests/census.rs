@@ -36,6 +36,7 @@ const INPUTS: &[(&str, &[&str])] = &[
             "Text",
             "Touch",
             "Traverse",
+            "View",
         ],
     ),
     (
@@ -235,6 +236,10 @@ const MAPPING: &[(&str, Coverage)] = &[
         "Engine::resize_recorded",
         Awaited("session journal replay tests drive this entry"),
     ),
+    (
+        "Engine::take_measure_error",
+        Awaited("the Apple session tests read the reason for a refused measurement"),
+    ),
     ("Engine::acknowledge", Step(AcknowledgeRevision)),
     (
         "Engine::refuse",
@@ -249,6 +254,7 @@ const MAPPING: &[(&str, Coverage)] = &[
     ("Engine::turns", Step(ReadTurns)),
     ("Engine::next_turn_index", Awaited("record tests")),
     ("Engine::forget_turns", Awaited("record tests")),
+    ("Engine::next_limit", Awaited("development log tests")),
     (
         "Engine::retire_step",
         Awaited("session retirement step driven at engine teardown"),

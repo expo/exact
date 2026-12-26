@@ -10,18 +10,24 @@ name = "exact-apple-tool"
 path = "src/main.rs"
 
 [dependencies]
+exact-pkg-contacts = { path = "../../modules/packages/contacts" }
+exact-pkg-device = { path = "../../modules/packages/device" }
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
+exact-pkg-local-auth = { path = "../../modules/packages/local-auth" }
 exact-pkg-location = { path = "../../modules/packages/location" }
 exact-native-cache = { path = "../../js/native-cache" }
 exact-static-web = { path = "../../web" }
 exact-js-ts-build = { path = "../../js/ts-build" }
+exact-grants = { path = "../../grants" }
 exact-js-ibex = { path = "../../js/ibex" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
+exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
 exact-pkg-media = { path = "../../modules/packages/media" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-pkg-background = { path = "../../modules/packages/background" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-apple-stamp = { path = "../stamp" }
+exact-toolchain-api = { path = "../../toolchain/api" }
 exact-vector = { path = "../../vector" }
 exact-canvas = { path = "../../canvas" }
 exact-schema = { path = "../../kernel/schema" }
@@ -31,8 +37,9 @@ libc = "0.2"
 memchr = "2"
 exact-scene-images = { path = "../../scene/images", default-features = false, features = ["native_headers"] }
 exact-engine-api = { path = "../../engine/api" }
-exact-engine-carrier = { path = "../../engine/carrier" }
+exact-engine-carrier = { path = "../../engine/carrier", features = ["build"] }
 exact-core-plan = { path = "../../engine/core-plan" }
+exact-stdlib = { path = "../../engine/stdlib" }
 exact-core-route = { path = "../../engine/core-route" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-engine-origin = { path = "../../engine/origin" }

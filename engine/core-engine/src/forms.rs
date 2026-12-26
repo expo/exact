@@ -3,8 +3,6 @@ use super::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn control_value(
         &self,
@@ -24,17 +22,11 @@ mod desktop {
     use super::*;
     use exact_scene::Snapshot;
 
+    /// The options for the next file dialog. As in a browser, a change leaves an open one alone.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct FileInput {
         pub accept: String,
         pub multiple: bool,
-    }
-
-    impl FileInput {
-        /// Each file has four fields.
-        pub(crate) fn admits(&self, wire: &str) -> bool {
-            self.multiple || wire.split('\0').nth(4).is_none()
-        }
     }
 
     /// The binding and constraints that must survive while a desktop picker is open.
@@ -45,7 +37,6 @@ mod desktop {
         pub min: Option<String>,
         pub max: Option<String>,
         pub read_only: bool,
-        pub file: Option<FileInput>,
         site: u32,
         row: Option<exact_core::keyed::Scalar>,
     }
@@ -54,10 +45,10 @@ mod desktop {
         pub fn accepts(&self, text: &str) -> bool {
             use crate::input::controls::{accepts_time, time_units};
             accepts_time(self.kind, text, |id| {
-                let limit = if id == PropId::Min {
-                    &self.min
-                } else {
-                    &self.max
+                let limit = match id {
+                    PropId::Min => &self.min,
+                    PropId::Max => &self.max,
+                    _ => return None,
                 };
                 time_units(self.kind, limit.as_deref()?)
             })
@@ -66,8 +57,6 @@ mod desktop {
 
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
-    where
-        Self: DataPath,
     {
         pub fn picker(&self, node: u32) -> Option<Picker> {
             use crate::input::controls::time_units;
@@ -89,19 +78,11 @@ mod desktop {
                 };
                 value.with_str(|s| time_units(kind, s).map(|_| s.to_owned()))
             };
-            let file = (kind == Kind::File).then(|| FileInput {
-                accept: match carried.as_ref().and_then(|v| v.get(PropId::Accept as u16)) {
-                    Some(Value::Str(s)) => s.with_str(str::to_owned),
-                    _ => String::new(),
-                },
-                multiple: properties.flag(PropId::Multiple as u16) == Some(true),
-            });
             let min = bound(PropId::Min);
             let max = bound(PropId::Max)
                 .filter(|hi| kind == Kind::Time || min.as_ref().is_none_or(|lo| hi >= lo));
             Some(Picker {
                 kind,
-                file,
                 value: properties
                     .owned(StringProperty::Value)
                     .ok()?
@@ -115,6 +96,23 @@ mod desktop {
                     .repeated_row(slot)
                     .and_then(|row| row.key(0))
                     .cloned(),
+            })
+        }
+
+        pub fn file_input(&self, node: u32) -> Option<FileInput> {
+            use exact_core::scene_delta::columns::Value;
+            let target = self.form_target(node)?;
+            let session = self.session.as_ref()?;
+            let slot = session.shown_target(&self.view.numbers, node, target.generation)?;
+            let reader = session.reader();
+            let properties = reader.get(slot)?.properties;
+            let carried = properties.carried();
+            Some(FileInput {
+                accept: match carried.as_ref().and_then(|v| v.get(PropId::Accept as u16)) {
+                    Some(Value::Str(s)) => s.with_str(str::to_owned),
+                    _ => String::new(),
+                },
+                multiple: properties.flag(PropId::Multiple as u16) == Some(true),
             })
         }
     }
@@ -139,17 +137,19 @@ mod desktop {
             let mut options = Vec::new();
             for &child in &control.children {
                 let item = scene.item(child)?;
-                let title = text(child).to_owned();
-                let value = scene
-                    .row::<exact_scene::Label>(child)
-                    .map_or_else(|| title.clone(), |(_, label)| label.to_owned());
+                let title = text(child);
+                let label = scene.row::<exact_scene::Label>(child);
+                let label = label.map_or(title, |(_, label)| label);
+                let value = label.split_once('\0').map_or(label, |(value, _)| value);
                 options.push(Choice {
                     node: child,
                     generation: item.node.generation,
-                    title,
-                    value,
-                    enabled: item.node.flags & exact_scene::flag::DISABLED == 0
-                        && !scene.authored_inert(child),
+                    title: title.to_owned(),
+                    value: value.to_owned(),
+                    // The host judges the select, so an option answers only for itself.
+                    enabled: item.node.flags
+                        & (exact_scene::flag::DISABLED | exact_scene::flag::AUTHOREDINERT)
+                        == 0,
                 });
             }
             let selected = options
@@ -162,8 +162,6 @@ mod desktop {
     }
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
-    where
-        Self: DataPath,
     {
         pub(crate) fn choice_target(
             &self,
@@ -192,7 +190,7 @@ mod desktop {
                     .owned(key)
                     .map_err(|e| format!("option value: {e:?}"))
             };
-            let value = prop(StringProperty::Label)?.or(prop(StringProperty::Value)?);
+            let value = prop(StringProperty::Value)?;
             let transform = (self.session.as_ref().unwrap().core())
                 .computed_style(slot)
                 .map_or(0, |style| style.text_transform());
@@ -217,7 +215,7 @@ mod desktop {
             };
             if !self
                 .picker(node)
-                .is_some_and(|p| !p.read_only && p.file.is_some_and(|f| f.admits(value)))
+                .is_some_and(|p| !p.read_only && p.kind == Kind::File)
             {
                 return Ok(false);
             }
@@ -233,8 +231,6 @@ mod desktop {
 
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
-    where
-        Self: DataPath,
     {
         pub fn choose(&mut self, node: u32, choice: &Choice) -> Result<bool, String> {
             let Some(target) = self.choice_target(node, choice)? else {
@@ -311,8 +307,6 @@ pub use exact_engine_api::ControlEdit;
 #[cfg(all(feature = "form-controls", not(exact_core_no_std)))]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn form_target(&self, node: u32) -> Option<Target> {
         let scene = self.view.scene.snapshot();
@@ -378,7 +372,7 @@ impl FormState {
 
                 Some(Self::Toggle { checked, mixed })
             }
-            exact_scene::Kind::Range => {
+            exact_scene::Kind::Range | exact_scene::Kind::Stepper => {
                 let (min, max, step) = crate::carried::range_bounds_from_props(properties);
                 let text = properties.owned(StringProperty::Value).ok().flatten();
                 let shown = crate::carried::shown_range_value(

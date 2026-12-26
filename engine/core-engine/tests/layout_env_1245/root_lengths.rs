@@ -190,7 +190,7 @@ fn intrinsic_bounds_match_chrome_and_follow_state() {
 }
 
 #[test]
-fn intrinsic_maxima_on_automatic_top_layer_boxes() {
+fn intrinsic_maxima_keep_automatic_top_layer_boxes_in_the_viewport() {
     let plan = compile(
         r#"component App:
   view:
@@ -200,6 +200,17 @@ fn intrinsic_maxima_on_automatic_top_layer_boxes() {
         row flex-wrap="wrap" gap=8:
           view width=80 height=37
           view width=120 height=37
+      button "Wide" popovertarget="wide"
+      column id="wide" popover="manual" max-width="max-content" max-height="fit-content" testId="wide":
+        row flex-wrap="wrap":
+          for i in range(5) key=i:
+            view width=120 height=200 flex-shrink=0
+      button "Solid" popovertarget="solid"
+      column id="solid" popover="manual" max-width="min-content" max-height="max-content" testId="solid":
+        view width=500 height=920 flex-shrink=0
+      button "Padded" popovertarget="padded"
+      column id="padded" popover="manual" padding=16 max-width="min-content" max-height="max-content" testId="padded":
+        view width=500 height=920 flex-shrink=0
       button "Open" command="show-modal" commandfor="sheet"
       dialog id="sheet" aria-label="Details" width=200 max-height="min-content" testId="sheet":
         column height=920
@@ -209,9 +220,16 @@ fn intrinsic_maxima_on_automatic_top_layer_boxes() {
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     sync_snapshot(&mut engine, &mut scene);
-    let (_, _, w, h) = node_frame(&mut engine, &scene, "panel");
-    let height = node_frame(&mut engine, &scene, "sheet").3;
-    assert_eq!((w, h, height), (120., 82., 920.));
+    for (id, size) in [
+        ("panel", (120., 82.)),
+        ("wide", (390., 400.)),
+        ("solid", (390., 844.)),
+        ("padded", (390., 844.)),
+        ("sheet", (200., 844.)),
+    ] {
+        let (_, _, width, height) = node_frame(&mut engine, &scene, id);
+        assert_eq!((width, height), size, "{id}");
+    }
 }
 
 #[test]
@@ -331,7 +349,7 @@ fn dialog_sheet_uses_its_own_safe_rectangle_and_preserves_authored_sizes() {
         };
         assert_eq!(
             engine.update_controller(stale, sample, None, [16., 16.]),
-            Verdict::AppRefused
+            Verdict::StaleGeneration
         );
         for (index, (width, height)) in [(420., 360.), (352., 610.), (400., 300.)]
             .into_iter()
@@ -807,5 +825,52 @@ component App
         let mut width = |id| node_frame(&mut engine, &scene, id).2;
         assert_eq!(width("min"), width("full"));
         assert_eq!(width("max"), width("full"));
+    }
+}
+
+#[test]
+fn modal_content_fits_after_padding_and_reservations() {
+    // Chromium, with the same 4px reservation inside a 600px border box.
+    let full = [600.; 3];
+    for (padding, max, edges, heights) in [
+        ("calc(8px + 2vw)", "", [18.390625, 24., 30.], full),
+        ("calc(8px + 2%)", "", [18.390625, 24., 30.], full),
+        ("max(12px, 2%)", "", [16., 16., 22.], full),
+        (
+            "max(12px, 2%)",
+            "max-height=\"calc(100% - 200px)\"",
+            [16., 16., 22.],
+            [432., 432., 444.],
+        ),
+    ] {
+        let plan = compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Open" command="show-modal" commandfor="sheet"
+      dialog id="sheet" aria-label="Details" testId="sheet" box-sizing="content-box" border-width=0 padding="{padding}" {max} -exact-safe-area-padding="4px":
+        scroll flex=1 min-height=0 testId="port":
+          column width=180 height=1200
+"#
+        ));
+        let mut engine = grouped::uikit(&plan, host(sample_at(320., 600.).viewport()));
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for ((width, edge), height) in [320., 600., 900.].into_iter().zip(edges).zip(heights) {
+            engine.resize_with_sample(sample_at(width, 600.));
+            sync_snapshot(&mut engine, &mut scene);
+            let sheet = node_frame(&mut engine, &scene, "sheet");
+            let port = node_frame(&mut engine, &scene, "port");
+            assert_eq!(
+                sheet,
+                (0., 0., 180. + 2. * edge, height),
+                "{padding} {max} at {width}"
+            );
+            assert_eq!(
+                port,
+                (edge, edge, 180., height - 2. * edge),
+                "{padding} at {width}"
+            );
+        }
     }
 }

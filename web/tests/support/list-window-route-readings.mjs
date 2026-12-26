@@ -126,6 +126,14 @@ async function documentPorts(page, side, control) {
   expect(positions[0][0], 'the first changed sample in recorded order selects the document pixel').toBe(pixel);
   expect(positions.map(([, row]) => row)).toEqual(rows.map(row => 'row-' + row));
   expect(positions[chosen === 'first' ? 0 : 1][2]).toBe(12);
+  if (control || side !== 'both') return;
+  // The rows above are 81 pixels high in both lists, and each list estimates 80.
+  await page.getByTestId('first').evaluate(node => {
+    const state = window.scrollReading.state(node);
+    scrollTo(0, scrollY + state.rail.getBoundingClientRect().top + state.offsetAt(4) + 10);
+  });
+  await frames(page);
+  expect((await read())[0].slice(1), 'the first list keeps its row when both measure rows above').toEqual(['row-0', 10]);
 }
 
 async function refusedWrite(page, prepend, control) {
@@ -309,13 +317,16 @@ export function registerRouteReadings({ engine, withPage, changeDocument }) {
         expect(after[2]).toBeLessThanOrEqual(320);
       }
     });
-    query('guard returns to the current visit or replaces it', async page => {
+    query('guard takes the place of a refused visit', async page => {
       const before = await offsets(page, [160, 90, 130, 80]);
-      const login = '/?next=%2Fprivate';
-      expect(await navigate(page, 'guard', login)).toEqual(before);
+      // A replacement cannot change the first page's route, so no guard is asked.
+      await click(page, 'guard');
+      expect(await offsets(page)).toEqual(before);
+      expect(await page.getByTestId('route').textContent()).toBe('/');
       await navigate(page, 'start', results);
-      await offsets(page, before);
-      expect(await navigate(page, 'guard', login)).toEqual(origin);
+      await offsets(page, [120, 60, 100, 40]);
+      expect(await navigate(page, 'guard', '/?next=%2Fprivate')).toEqual(origin);
+      expect(await navigate(page, 'back', '/')).toEqual(before);
     });
     query('refused replacement then push', async page => {
       await navigate(page, 'start', results);

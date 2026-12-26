@@ -42,7 +42,7 @@ pub(crate) fn collect_cached(
     let entries = cache.by_arms.entry(route_arms.clone()).or_insert_with(|| {
         // A sparse selection leaves out the other routes' name guards; the plan reads their arm.
         let mut selected = plan.selection();
-        selected.facts.route_arms = Some(route_arms.clone());
+        selected.facts.route_arms = Some(route_arms.clone()).into();
         let mut found = Vec::new();
         for (idx, region) in plan.regions.iter().enumerate() {
             if region.kind != RegionKind::Each {
@@ -215,7 +215,7 @@ pub(crate) fn literal_range(plan: &Plan, code: Code) -> Option<f64> {
     (n.is_finite() && n.fract() == 0.0 && n <= f64::from(MAX_LIST_STEPS)).then_some(n)
 }
 
-fn literal_list_count(plan: &Plan, code: Code) -> Option<usize> {
+pub(crate) fn literal_list_count(plan: &Plan, code: Code) -> Option<usize> {
     let ops: Vec<_> = crate::plan::decode(plan, code).ok()?;
     if ops.len() < 2 || ops.last()?.op != Opcode::Return {
         return None;

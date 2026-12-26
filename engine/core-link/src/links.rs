@@ -8,7 +8,7 @@ pub(crate) const DYNAMIC_STYLES: StyleUnit = StyleUnit {
     grid: Some(grid::LINK),
     math: Some(style::math::attach),
     font_math: Some(style::math::resolve_font),
-    typography: Some(exact_core_layout::with_typography),
+    typography: Some(exact_core_layout::with_text_fit),
     insets: Some(exact_core::layout_seam::enable_insets),
     named: Some(exact_core::style_ir::named::WITH_LENGTHS),
     metric: Some(style::metric),
@@ -92,9 +92,39 @@ pub const DYNAMIC: Links = Links {
         colour: style::theme_colour_value,
         ..THEME
     })),
+    #[cfg(not(all(exact_core_dynamic, exact_inline_atoms)))]
     columns: Some(&exact_core_plan::TAB_COLUMNS),
+    #[cfg(all(exact_core_dynamic, exact_inline_atoms))]
+    columns: Some(&exact_core_plan::ColumnLink {
+        atoms: crate::atoms::OPENED,
+        ..exact_core_plan::TAB_COLUMNS
+    }),
     native: Some(&NativeTables::DYNAMIC),
 };
+
+#[cfg(not(exact_core_product))]
+const fn test_columns(authored: bool) -> exact_core_plan::ColumnLink {
+    let mut columns = *DYNAMIC.columns.unwrap();
+    columns.lenient = true;
+    columns.authored = authored;
+    columns
+}
+
+/// The links of an authored test with no host. The app can give a style a value that only
+/// a host reads.
+#[cfg(not(exact_core_product))]
+pub fn lenient(mut links: Links) -> Links {
+    links.columns = Some(&const { test_columns(false) });
+    links
+}
+
+/// As [`lenient`], and the test carries `visibility` and ignores what only a host shows or
+/// performs.
+#[cfg(not(exact_core_product))]
+pub fn authored(mut links: Links) -> Links {
+    links.columns = Some(&const { test_columns(true) });
+    links
+}
 
 // A dynamic session can evaluate the full condition. Product admission must
 // also prove that the selected filter reader can evaluate it.
@@ -133,7 +163,7 @@ pub(crate) const DYNAMIC_LITERAL_COLOURS: Links = Links {
 pub(crate) const APPKIT_LITERAL_COLOURS: Links = Links {
     styles: Some(&StyleUnit {
         metric: Some(style::appkit_metric),
-        parse: |p, b, v| style::product_literal(p, b, v, StyleColumn::Mac, true),
+        parse: style::appkit_literal,
         ..DYNAMIC_STYLES
     }),
     ..DYNAMIC_LITERAL_COLOURS

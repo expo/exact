@@ -44,7 +44,9 @@ impl CoreLayoutDriver {
             safe_area_before: _,
             env: _,
             env_before: _,
-            covered: _,
+            covered,
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            spacing,
             asides,
             math,
             math_slot: _,
@@ -56,6 +58,7 @@ impl CoreLayoutDriver {
             terminal_tables: _,
             native_button_sizing: _,
             dirty_buttons: _,
+            title_insets: _,
             unmounting: _, // Complete before any other call.
             tracks: _,
             typography: _,
@@ -123,7 +126,7 @@ impl CoreLayoutDriver {
         rules.sort_by_key(|(key, _)| *key);
         let _ = writeln!(
             out,
-            "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
+            "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?} covered {covered:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
             undo.len(),
             meta_saved.len(),
             text_saved.len(),
@@ -149,6 +152,12 @@ impl CoreLayoutDriver {
                 "lines {:?} runs {:?}",
                 inline.lines, inline.run_children
             );
+        }
+        system_spacing! {
+            // A refused turn can leave the empty table of a column that is gone again.
+            if let Some(spacing) = spacing.as_ref().filter(|s| !s.taken.is_empty()) {
+                let _ = writeln!(out, "spaced {:?}", spacing.taken);
+            }
         }
         for (kind, computed, solved) in styled {
             let _ = writeln!(out, "styled {kind:?} {computed:?}\n  {solved:?}");
@@ -191,21 +200,13 @@ impl Drop for FlushMarks {
     }
 }
 
-pub(crate) struct Receipts(
-    pub(crate) Vec<(NodeKey, bool, LayoutReceipt)>,
-    pub(crate) FragmentArena,
-);
-impl Drop for Receipts {
-    fn drop(&mut self) {
-        self.1.retire_values(core::mem::take(&mut self.0));
-    }
-}
-
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct PublishedDelta {
     pub(crate) rect: Rect,
     pub(crate) baseline: i32,
     pub(crate) first_line: i32,
+    #[cfg(exact_text_fit)]
+    pub(crate) shrunk: i32,
     pub(crate) interior: Option<Rc<LayoutInterior>>,
     pub(crate) participates: bool,
 }
@@ -219,6 +220,8 @@ impl PublishedDelta {
             rect: self.rect,
             baseline: self.baseline,
             first_line: self.first_line,
+            #[cfg(exact_text_fit)]
+            shrunk: self.shrunk,
             participates: self.participates,
             interior: self.interior.as_deref().copied(),
         }

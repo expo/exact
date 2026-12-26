@@ -17,13 +17,19 @@ pub(super) fn write_check_code(
         self.check_code_admitted_in::<{ table_id::ALL_MASK }>(code, c, &mut Default::default())
     }
     fn check_code_admitted_in<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
-        // Only page support affects operands. Specializing on the full table
-        // mask would duplicate this loop in the loader and the engine.
+        // Only page support affects operands. The two calls are not generic, so the
+        // loader, the engine and the product's crate share one copy of this loop.
         if ADMITTED & table_id::PAGINATED_MASK == 0 {
-            self.check_instructions_in::<false>(code, c, scratch)
+            self.check_ordinary_code_in(code, c, scratch)
         } else {
-            self.check_instructions_in::<true>(code, c, scratch)
+            self.check_paged_code_in(code, c, scratch)
         }
+    }
+    fn check_ordinary_code_in(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
+        self.check_instructions_in::<false>(code, c, scratch)
+    }
+    fn check_paged_code_in(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
+        self.check_instructions_in::<true>(code, c, scratch)
     }
     fn check_instructions_in<const PAGES: bool>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
         let bytes = code.get(c).ok_or(CodeError::Truncated { pc: 0 })?;
@@ -92,6 +98,8 @@ pub(super) fn write_check_code(
         }
         let mut r = Reader::new(bytes);
         let mut last = None;
+        #[cfg(exact_send_keys)]
+        let mut keyed = None;
         let JumpChecks { boundaries, jumps, bodies, validated } = scratch;
         jumps.clear();
         bodies.clear();
@@ -103,6 +111,12 @@ pub(super) fn write_check_code(
             #[cfg(exact_count_scalars)]
             if op == Opcode::CountScalars && self.scalar_counts.is_empty() {
                 return Err(CodeError::BadIndex { pc, table: "scalar_counts", index: 0 });
+            }
+            #[cfg(exact_send_keys)]
+            if let Some(index) = keyed {
+                if op != Opcode::Send {
+                    return Err(CodeError::BadIndex { pc, table: "send_keys", index });
+                }
             }
             for operand in op.operands() { match operand {
                 Operand::U8 => { r.u8().map_err(|_| CodeError::Truncated { pc })?; }
@@ -133,12 +147,31 @@ pub(super) fn write_check_code(
                     {
                         return Err(CodeError::BadIndex { pc, table: "component_use_actions", index: v });
                     }
+                    #[cfg(exact_send_keys)]
+                    if matches!(op, Opcode::SendKey | Opcode::PendingKey | Opcode::Send) {
+                        let needed = self.send_key_type(MutationsId(v)).map(|_| v);
+                        if op == Opcode::Send {
+                            if keyed.take() != needed {
+                                return Err(CodeError::BadIndex { pc, table: "send_keys", index: v });
+                            }
+                        } else if needed.is_none() {
+                            return Err(CodeError::BadIndex { pc, table: "send_keys", index: v });
+                        } else if op == Opcode::SendKey {
+                            keyed = needed;
+                        }
+                    }
                     if op.requires_pages() && (!PAGES || self.pagination(ResourcesId(v)).is_none()) {
                         return Err(CodeError::BadIndex { pc, table: "resource_pages", index: v });
                     }
                 }
             } }
             // A forward jump can only target instruction ends from here on.
+            // A branch must not enter the send after skipping its key.
+            #[cfg(exact_send_keys)]
+            if keyed.is_some() {
+                last = Some(op);
+                continue;
+            }
             if !jumps.is_empty() {
                 if boundaries.is_empty() { boundaries.resize(bytes.len() / 64 + 1, 0); }
                 let end = r.position();

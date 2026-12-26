@@ -3,6 +3,7 @@
 pub(crate) mod events;
 mod fields;
 mod operations;
+mod reach;
 use crate::control_emission::choose;
 use crate::diagnostic::reject_if;
 use crate::events::Template;
@@ -20,6 +21,7 @@ pub(crate) use operations::{
     reads_host, reads_host_or_url, reads_mutation, reads_request_state, reads_resource,
     uses_resource,
 };
+pub(crate) use reach::{reached, Reached};
 use std::{
     collections::{btree_map::Entry, BTreeMap, BTreeSet},
     rc::Rc,
@@ -101,8 +103,8 @@ pub(crate) fn numeric(plan: &Plan, ty: TypesId) -> bool {
                 .is_some_and(|elem| plan.type_(elem).kind == TypeKind::Number)
 }
 
-/// A page that would otherwise use direct assignments needs a turn when
-/// a binding has no direct writer or an action exceeds the scalar emitter.
+/// A page that would otherwise use direct assignments needs a turn when a binding has no direct
+/// writer, a loop repeats an active site or an action exceeds the scalar emitter.
 pub(crate) fn needs_turns(plan: &Plan) -> bool {
     *plan.facts.scalar_fallback.get_or_init(|| {
         if plan.handlers.is_empty()
@@ -120,7 +122,11 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
             return crate::bindings::changing_props(plan)
                 .any(|(node, b)| probe.binding(plan, &node, &b).is_err())
                 || crate::regions::emitted_handlers(plan)
-                    .any(|id| probe.handler(plan, id).is_err());
+                    .any(|id| probe.handler(plan, id).is_err())
+                || plan.view_nodes().any(|(_, node)| {
+                    crate::regions::emitted_node(plan, &node)
+                        && crate::admission::repeats_active(plan, &node)
+                });
         }
         // A sibling can have a scalar action but a label only turns can update.
         let mut census = crate::census::Census::default();
@@ -128,9 +134,9 @@ pub(crate) fn needs_turns(plan: &Plan) -> bool {
             .filter(|(_, node)| {
                 node.node_type != NodeType::Head as u8 && crate::regions::emitted_node(plan, node)
             })
-            .any(|(site, _)| {
+            .any(|(site, node)| {
                 probe.node(plan, NodesId(site as u32), "", None, false, &mut census);
-                !census.refusals.is_empty()
+                !census.refusals.is_empty() || crate::admission::repeats_active(plan, &node)
             })
     })
 }
@@ -144,6 +150,19 @@ pub(crate) fn writes_again(plan: &Plan) -> bool {
             .flatten()
             .filter(|op| op.op == Opcode::StoreSlot);
         (writes.skip(1)).any(|op| plan.router.is_none_or(|r| op.args[0] != u64::from(r.0)))
+    })
+}
+
+/// Whether an action refreshes after a write or another refresh. The resource script takes one
+/// of them, so the page needs turns.
+pub(crate) fn refreshes_after(plan: &Plan) -> bool {
+    crate::regions::emitted_handlers(plan).any(|id| {
+        let code = plan.code(plan.action(plan.handler(id).action).body);
+        exact_plan::bytecode::instructions(code)
+            .flatten()
+            .filter(|op| matches!(op.op, Opcode::StoreSlot | Opcode::Refresh))
+            .skip(1)
+            .any(|op| op.op == Opcode::Refresh)
     })
 }
 
@@ -251,6 +270,10 @@ impl Active {
         node: &exact_plan::NodesRow,
         binding: &exact_plan::BindingsRow,
     ) -> Result<Option<(PropId, Expr)>, String> {
+        // Each occurrence already shows the value that it keeps.
+        if crate::bindings::settled(plan, binding.expr, node.arm) {
+            return Ok(None);
+        }
         // The runner can render fixed inputs even when scalar lowering cannot.
         let body = match lower(plan, binding.expr) {
             Ok(body) => body,
@@ -272,6 +295,11 @@ impl Active {
             return Ok(None);
         }
         let prop = prop.ok_or("active binding needs the script with turns")?;
+        reject_if(
+            prop == PropId::ImageSource
+                && crate::projection::props::artwork::drawn(plan, node, &body.value),
+            "a changing symbol needs the script with turns",
+        )?;
         self.keep(plan, &slots)?;
         Ok(Some((prop, body.value)))
     }
@@ -456,7 +484,7 @@ impl Active {
             .filter(|_| cold.press && !cold.reader && !cold.submit && !cold.media)
             .filter(|_| buttons.next().is_none());
         if single.is_none() {
-            js.push_str(&cold.activation());
+            js.push_str(&cold.replay(plan));
         }
         let compact_form = form(plan);
         let control_hooks = (!self.controls.is_empty()).then(|| {
@@ -706,6 +734,7 @@ impl Active {
             for ((_, (node, prop)), value) in updates {
                 value.helpers(&mut helpers);
                 let value = value.js();
+                let attribute = crate::projection::props::written(plan, *node as usize, *prop);
                 if let Some(write) = crate::head::write_text(*prop, &value) {
                     js.push_str(&write);
                 } else if *prop == PropId::Value && settling_text && node == delivery_node {
@@ -715,15 +744,13 @@ impl Active {
                     js.push_str(&format!(
                             "{{const v=String({value});if(n{node}.model!==v)controlPublish(n{node},v,false);}}"
                         ));
-                } else if let Disposition::Attribute(name, Printer::Presence, _) =
-                    disposition(*prop)
-                {
+                } else if let Some((name, Printer::Presence)) = attribute {
                     js.push_str(&format!("n{node}.toggleAttribute('{name}',{value});"));
                 } else if *prop == PropId::ImageSource {
                     js.push_str(&format!(
                             "if(n{node}.getAttribute('src')!=={value})n{node}.setAttribute('src',$image({value}));"
                         ));
-                } else if let Disposition::Attribute(name, _, _) = disposition(*prop) {
+                } else if let Some((name, _)) = attribute {
                     let value = if *prop == PropId::AccessibilityExpanded {
                         format!("String({value})")
                     } else {
@@ -826,7 +853,7 @@ impl Active {
         }
         js.push_str("})();</script>");
         Ok(crate::expr::SCRIPT_START.to_string()
-            + &helpers.definitions(census.development, false)?
+            + &helpers.definitions(plan, census.development, false)?
             + &js)
     }
 }
@@ -938,6 +965,13 @@ fn visit_stack(plan: &Plan, id: RegionsId) -> bool {
             .is_some_and(|(code, _)| router_projection(plan, code, Opcode::Field, 1))
 }
 
+/// The loop whose rows are the visits of the stack, when the view has exactly one.
+pub(crate) fn visit_loop(plan: &Plan) -> Option<RegionsId> {
+    let ids = (0..plan.regions.len()).map(|id| RegionsId(id as u32));
+    let mut loops = ids.filter(|&id| visit_stack(plan, id));
+    loops.next().filter(|_| loops.next().is_none())
+}
+
 // A prop can name a visit from outside a route-name guard. Resolve each
 // item in the arm that declares its expression, including in a derive.
 pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<RegionsId> {
@@ -953,7 +987,7 @@ pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<Regi
                     pending.push((derive.body, derive.owner));
                 }
                 Opcode::LoadItem => {
-                    let &(_, row) = plan.lexical_arms(arm).get(id)?;
+                    let (_, row) = plan.lexical_arm(arm, id)?;
                     if visit_stack(plan, row) {
                         return Some(row);
                     }
@@ -993,200 +1027,6 @@ pub(crate) fn component_args<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> +
     plan.component_uses
         .iter()
         .flat_map(|u| u.args.iter().map(|a| plan.arg(a).expr))
-}
-
-#[derive(Default)]
-pub(crate) struct Reached {
-    pub(crate) slots: Vec<u32>,
-    pub(crate) top: bool,
-    pub(crate) alias_top: bool,
-    pub(crate) stack: bool,
-    pub(crate) depth: bool,
-    pub(crate) moves: bool,
-    pub(crate) can_stack: bool,
-    pub(crate) tab: bool,
-    pub(crate) tabs: bool,
-    pub(crate) record: bool,
-}
-
-pub(crate) fn reached<'a>(plan: &'a Plan) -> &'a Reached {
-    plan.facts.reached.get_or_init(|| reach(plan))
-}
-
-impl Reached {
-    fn router_reads(&mut self, plan: &Plan, router: exact_plan::SlotsId, ops: &[Instruction]) {
-        use Opcode as O;
-        let ty = plan.slot(router).ty;
-        for (at, op) in ops.iter().enumerate() {
-            let id = op.args[0] as usize;
-            let movement = crate::regions::changes_router(plan, op);
-            self.moves |= movement;
-            // Neither a bare store nor a move to the only literal URL adds a visit.
-            self.can_stack |= movement
-                && op.op == O::Call
-                && (plan.routes.len() > 1
-                    || !plan.route_params.is_empty()
-                    || !plan.query_params.is_empty());
-            // An inlined local can print as nav, so both forms need routeTop.
-            // A derive, parameter or saved router reads its own stack.
-            if op.op == O::Call {
-                match Stdlib::from_wire(id as u8) {
-                    Some(Stdlib::Top) => {
-                        self.top = true;
-                        self.alias_top |= !ops[..at].last().is_some_and(|prev| {
-                            prev.op == O::LoadSlot && prev.args[0] == u64::from(router.0)
-                        });
-                    }
-                    Some(Stdlib::Stack | Stdlib::Params) => self.stack = true,
-                    Some(Stdlib::Depth) => self.depth = true,
-                    _ => {}
-                }
-            }
-            // Field positions are local to their record type.
-            let is_router = match op.op {
-                O::LoadSlot => plan.slots[id].ty == ty,
-                O::LoadDerive => plan.derives[id].ty == ty,
-                O::Call => movement,
-                _ => false,
-            };
-            if !is_router {
-                continue;
-            }
-            if let Some(next) = ops.get(at + 1) {
-                self.tabs |= next.op == O::Field && next.args[0] == 1;
-                match next.op {
-                    O::Field if next.args[0] == 0 => self.tab = true,
-                    O::Field | O::BindLocal | O::Jump | O::Some | O::List | O::Record => {
-                        self.record = true
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-}
-
-fn reach(plan: &Plan) -> Reached {
-    let mut result = Reached::default();
-    let mut slots = writable(plan).clone();
-    if plan.facts.test_hooks {
-        slots.extend(
-            plan.slots
-                .iter()
-                .enumerate()
-                .filter_map(|(id, slot)| slot.owner.is_none().then_some(id as u32)),
-        );
-    }
-    slots.extend(plan.mutations.iter().map(|m| m.slot.0));
-    // Route selection itself can depend on reachability. Only inspect literal
-    // guards here, without evaluating expressions or asking for route frames.
-    let visible = |arm| {
-        plan.router.is_none()
-            || plan.arm_path(arm).all(|(id, region)| {
-                let r = plan.region(region);
-                if r.kind == exact_plan::RegionKind::When {
-                    if let Some(exact_plan::Value::Bool(test)) =
-                        crate::plan::scalar_literal(plan, r.subject)
-                    {
-                        return r.arms.iter().nth(usize::from(!test)) == Some(id);
-                    }
-                }
-                true
-            })
-    };
-    let mut codes = Vec::new();
-    for (_, node) in plan.view_nodes().filter(|(_, n)| visible(n.arm)) {
-        codes.extend(
-            crate::plan::bindings(plan, &node)
-                .filter(|b| !crate::projection::props::inert_binding(b))
-                .map(|b| b.expr),
-        );
-        codes.extend(crate::drawing::codes(plan, &node));
-        for id in node.handlers.iter() {
-            let handler = plan.handler(id);
-            if let Some(router) = plan.router {
-                // The argument crosses into another body as a complete Router.
-                result.record |= plan
-                    .action(handler.action)
-                    .params
-                    .iter()
-                    .any(|id| plan.param(id).ty == plan.slot(router).ty);
-            }
-            codes.extend(handler_codes(plan, &handler));
-        }
-    }
-    codes.extend(
-        plan.regions
-            .iter()
-            .filter(|r| visible(r.arm))
-            .flat_map(|r| [r.subject, r.key]),
-    );
-    codes.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
-    codes.extend(component_args(plan));
-    codes.extend(plan.component_use_actions.iter().flat_map(|ua| {
-        std::iter::once(plan.action(ua.target).body)
-            .chain(ua.curried.iter().map(|a| plan.arg(a).expr))
-    }));
-    slots.extend(
-        plan.component_def_frames
-            .iter()
-            .flat_map(|df| df.slots.iter().map(|s| s.0)),
-    );
-    // A tool reads its result and guards even when the view does not.
-    for tool in &plan.tools {
-        codes.extend(
-            [tool.returns, tool.fails, tool.available]
-                .into_iter()
-                .flatten()
-                .map(|id| plan.derive(id).body),
-        );
-    }
-    // The walk follows LoadDerive. On routed pages only validators and
-    // test hooks can evaluate a derive that has no readers.
-    for (id, d) in plan.derives.iter().enumerate() {
-        if d.owner.is_none()
-            && (plan.router.is_none()
-                || plan.facts.test_hooks
-                || crate::derive::validates(plan, id as u32))
-        {
-            codes.push(d.body);
-        }
-    }
-    extend_async_inputs(plan, &mut codes);
-    codes.extend(plan.route_guards.iter().map(|g| g.predicate));
-    // Follow initializers only for reached slots. A slot already seeded by a
-    // write, mutation or component frame still needs its initializer visited.
-    codes.extend(slots.iter().map(|&id| plan.slots[id as usize].init));
-    visit_bodies(plan, codes, |ops, inputs, pending| {
-        // Lowering still needs slot numbers in both arms. The route bindings
-        // follow just the reads and moves the emitted turn can execute.
-        for op in ops {
-            let id = op.args[0] as u32;
-            if matches!(op.op, Opcode::LoadSlot | Opcode::StoreSlot) && slots.insert(id) {
-                pending.push(plan.slots[id as usize].init);
-            }
-        }
-        if let Some(router) = plan.router {
-            let live = live_operations(plan, ops);
-            result.router_reads(plan, router, &live);
-            if live.len() != ops.len() {
-                // Resource inputs are already roots of this walk.
-                pending.extend(
-                    live.iter()
-                        .filter(|i| i.op == Opcode::LoadDerive)
-                        .map(|i| plan.derives[i.args[0] as usize].body),
-                );
-                return;
-            }
-        }
-        pending.extend_from_slice(inputs);
-    });
-    result.stack |= result.alias_top;
-    result.slots = slots
-        .into_iter()
-        .filter(|id| plan.router != Some(exact_plan::SlotsId(*id)))
-        .collect();
-    result
 }
 
 /// Inputs driven by requests, mutation replies and timers outside the view.
@@ -1229,9 +1069,8 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
-        if !plan.mutation_failures.is_empty() {
-            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
-        }
+        bodies.extend(plan.timers.iter().map(|t| plan.action(t.action).body));
+        bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
         stores(plan, bodies, false)
     })
 }
@@ -1268,13 +1107,24 @@ pub(crate) fn depends_on_route(plan: &Plan, code: Code) -> bool {
 }
 
 pub(crate) fn changing_regions(plan: &Plan) -> bool {
+    // A selection of timers can write fewer slots.
+    if !plan.timers.is_whole() {
+        return changes_regions(plan);
+    }
+    let known = &plan.facts.view.changing_regions;
+    *known.get_or_init(|| changes_regions(plan))
+}
+
+fn changes_regions(plan: &Plan) -> bool {
     // The resource runtime already observes its gates and arguments. Only local
     // reads in the region itself or a derive require the transaction runtime.
     let roots = plan
         .regions
         .iter()
         .filter(|r| plan.baked_path(r.arm))
-        .flat_map(|r| [r.subject, r.key])
+        .flat_map(|r| [r.subject, r.key].map(|code| (code, r.arm)))
+        .filter(|&(code, arm)| !crate::bindings::settled(plan, code, arm))
+        .map(|(code, _)| code)
         .collect();
     let mut changes = false;
     visit_bodies(plan, roots, |ops, _, pending| {
@@ -1301,28 +1151,29 @@ pub(crate) fn takes_focus(plan: &Plan) -> bool {
     any_focusable(plan, |_| true)
 }
 
+pub(crate) fn focusable(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    use NodeType::*;
+    matches!(
+        NodeType::from_wire(node.node_type),
+        Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
+    ) || crate::plan::bindings(plan, node).any(|b| {
+        b.kind == BindingKind::Prop
+            && match PropId::from_wire(b.id) {
+                Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor) => true,
+                Some(PropId::Markup) => crate::markup::may_have_links(plan, site),
+                _ => false,
+            }
+    }) || crate::projection::props::dialog(plan, node)
+        || crate::press_keys::can_stop(plan, site)
+}
+
 /// Whether an element that can hold focus also passes `test`.
 fn any_focusable(plan: &Plan, test: impl Fn(&exact_plan::NodesRow) -> bool) -> bool {
-    use NodeType::*;
     plan.nodes
         .iter()
         .enumerate()
         .filter(|(_, n)| crate::regions::emitted_node(plan, n))
-        .any(|(site, node)| {
-            let holds = matches!(
-                NodeType::from_wire(node.node_type),
-                Some(Pressable | TextInput | Control | Video | WebView | NativeView | Canvas)
-            ) || crate::plan::bindings(plan, &node).any(|b| {
-                b.kind == BindingKind::Prop
-                    && match PropId::from_wire(b.id) {
-                        Some(PropId::Href | PropId::TabIndex | PropId::ReorderFor) => true,
-                        Some(PropId::Markup) => crate::markup::may_have_links(plan, site),
-                        _ => false,
-                    }
-            }) || crate::projection::props::dialog(plan, &node)
-                || crate::press_keys::can_stop(plan, site);
-            holds && test(&node)
-        })
+        .any(|(site, node)| focusable(plan, site, &node) && test(&node))
 }
 
 /// Whether an update can move an element that can hold focus. Placement compares siblings from
@@ -1361,11 +1212,15 @@ pub(crate) fn keep_focused_row(
 
 /// A new key can replace a row even when the list itself is constant.
 pub(crate) fn focus_placement(plan: &Plan, embedded: bool) -> bool {
-    if plan.regions.is_empty() || !can_move_focus(plan, embedded) {
-        return false;
-    }
+    !plan.regions.is_empty()
+        && can_move_focus(plan, embedded)
+        && inputs_change(plan, placement(plan).collect())
+}
+
+/// Whether a turn or a reply can change what the inputs read.
+pub(crate) fn inputs_change(plan: &Plan, inputs: Vec<Code>) -> bool {
     let mut changes = false;
-    view_inputs(plan, placement(plan).collect(), false, |op, id| match op {
+    view_inputs(plan, inputs, false, |op, id| match op {
         Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
         op => changes |= reads_request_state(op),
     });

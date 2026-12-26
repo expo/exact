@@ -7,7 +7,10 @@ use super::*;
 use display::host::choosing::Choice;
 use display::{frame::Grid, paint::Control, Rect};
 use exact_scene::{flag, state, Authored, Kind as SceneKind, Role, Snapshot, Text};
-use std::sync::{Mutex, Weak};
+use std::{
+    collections::HashSet,
+    sync::{Mutex, Weak},
+};
 
 /// The same element in every frame until the page removes it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -50,6 +53,8 @@ pub enum Kind {
     Row,
     Dialog,
     Scroller,
+    /// An `iframe`. Its content is that of another window.
+    Page,
     Group,
 }
 
@@ -67,13 +72,18 @@ pub struct Element {
     pub name: String,
     /// A field's text or a select's option. A password has none.
     pub value: Option<String>,
-    /// A slider's value, least, most, small step and large step.
+    /// The text that `aria-describedby` names.
+    pub description: String,
+    /// The keys that press it, as `aria-keyshortcuts` spells them.
+    pub keys: Option<String>,
+    /// Value, minimum, maximum and two steps. Progress has no steps.
     pub range: Option<[f64; 5]>,
     /// The visible part in client pixels. It is empty when scrolled away.
     pub bounds: Rect,
     /// The bits of `exact_scene::state` that the page set.
     pub state: u32,
     pub enabled: bool,
+    pub multiline: bool,
     /// A field that shows its text but takes none.
     pub read_only: bool,
     pub focusable: bool,
@@ -92,8 +102,7 @@ pub struct Tree {
 
 impl Tree {
     pub fn at(&self, id: Id) -> Option<&Element> {
-        let item = &self.items[self.place(id)? as usize];
-        Some(item)
+        self.items.get(self.place(id)? as usize)
     }
 
     pub fn place(&self, id: Id) -> Option<u32> {
@@ -252,7 +261,7 @@ impl Viewport {
 }
 
 /// The text shown inside a node. Runs of one paragraph join, and paragraphs do not.
-fn words(scene: &Snapshot, node: u32, out: &mut String) {
+pub(super) fn words(scene: &Snapshot, node: u32, out: &mut String) {
     let kind = |id: u32| scene.item(id).and_then(|i| SceneKind::of(i.node.kind));
     let text = |id: Option<u32>| id.and_then(kind) == Some(SceneKind::Text);
     if text(Some(node)) && !text(scene.parent(node)) && !out.is_empty() && !out.ends_with(' ') {
@@ -277,6 +286,23 @@ fn build<C: Sources>(
 ) -> Tree {
     let mut tree = Tree::default();
     let scene = host.snapshot();
+    let companion = host.companion();
+    let index = std::cell::OnceCell::new();
+    let explain = |node: u32, ids: &str| {
+        let named = index.get_or_init(|| {
+            let ids = companion.nodes.values();
+            let ids = ids.filter_map(|m| m.described_by.as_deref());
+            let wanted: HashSet<_> = ids.flat_map(str::split_ascii_whitespace).collect();
+            companion.nearest(scene, |id| wanted.contains(id))
+        });
+        let mut all = String::new();
+        for id in ids.split_ascii_whitespace() {
+            if let Some(text) = named.find(scene, node, id) {
+                words(scene, text, &mut all);
+            }
+        }
+        all
+    };
     // A dialog's place in the page is where its author wrote it. What the
     // dialog covers was not painted into `places`.
     let mut stack: Vec<(u32, Option<u32>)> =
@@ -303,27 +329,41 @@ fn build<C: Sources>(
                     .and_then(|c| Some(c.options.get(c.selected?)?.title.clone())),
                 _ => None,
             };
+            let range = match (kind, authored) {
+                #[cfg(feature = "slider")]
+                (Kind::Slider, _) => host
+                    .slider_value(node)
+                    .map(|s| [s.value, s.min, s.max, s.small_change, s.large_change]),
+                // The frame carries the filled fraction in millionths.
+                (Kind::Progress, Some(row)) if states & state::VALUED != 0 => {
+                    Some([f64::from(row.value) / 10_000., 0., 100., 0., 0.])
+                }
+                _ => None,
+            };
             let at = tree.items.len() as u32;
             tree.index.insert(node, at);
             if let Some(parent) = parent {
                 tree.items[parent as usize].children.push(at);
             }
             let flags = item.node.flags;
-            let usable = !scene.authored_inert(node);
+            let usable = !host.companion().authored_inert(scene, node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
+            let facts = host.companion().nodes.get(&node);
             tree.items.push(Element {
                 id,
                 kind,
                 name,
                 value,
-                range: slider(host, node),
+                range,
                 bounds: grid.rect(rect.intersect(*clip)),
                 state: states,
                 enabled: flags & flag::DISABLED == 0 && usable,
-                read_only: host
-                    .companion()
-                    .nodes
-                    .get(&node)
+                description: facts
+                    .and_then(|m| m.described_by.as_ref())
+                    .map_or_else(String::new, |ids| explain(node, ids)),
+                keys: facts.and_then(|m| m.aria_keyshortcuts.clone()),
+                multiline: flags & flag::FIELDMULTILINE != 0,
+                read_only: facts
                     .and_then(|m| m.preferences.as_ref())
                     .is_some_and(|p| p.read_only),
                 focusable: flags & reach != 0 && flags & flag::DISABLED == 0 && usable,
@@ -353,17 +393,6 @@ fn build<C: Sources>(
     tree
 }
 
-#[cfg(feature = "slider")]
-fn slider<C: Sources>(host: &Host<C>, node: u32) -> Option<[f64; 5]> {
-    let s = host.slider_value(node)?;
-    Some([s.value, s.min, s.max, s.small_change, s.large_change])
-}
-
-#[cfg(not(feature = "slider"))]
-fn slider<C: Sources>(_: &Host<C>, _: u32) -> Option<[f64; 5]> {
-    None
-}
-
 /// What an element is, and its name. None passes its children to its parent.
 fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     let scene = host.snapshot();
@@ -390,6 +419,10 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     }
     if SceneKind::of(item.kind) == Some(SceneKind::Select) {
         return Some((Kind::Choice, label()));
+    }
+    #[cfg(feature = "web")]
+    if SceneKind::of(item.kind) == Some(SceneKind::WebView) {
+        return Some((Kind::Page, label()));
     }
     let role = scene.role(node)?;
     let kind = match role {

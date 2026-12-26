@@ -212,6 +212,15 @@ pub struct SolverRegistry {
     configured_active: Option<Box<dyn Fn() -> bool>>,
     leaf: Option<&'static LeafFactory>,
 }
+impl LayoutRefusal {
+    /// The solver's own account of an arrangement it cannot lay out, or nothing.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::UnsupportedFragmentation(why) => why,
+            _ => "",
+        }
+    }
+}
 impl From<UnitDiagnostic> for LayoutRefusal {
     fn from(error: UnitDiagnostic) -> Self {
         Self::InvalidLength(error)
@@ -521,6 +530,7 @@ pub(crate) struct JobState {
     /// For each node above a patched boundary, how many lie below it.
     pub(crate) patched_above: Pages<u32>,
     pub(crate) any_patched_descendant: bool,
+    pub(crate) refused: Option<(NodeKey, LayoutRefusal)>,
     /// Whether a record may hold what a measuring frame asked.
     pub(crate) any_standing: bool,
     pub(crate) declined: crate::pages::Pages<cold::Declined>,
@@ -664,6 +674,7 @@ impl<T: LayoutTree> LayoutJob<T> {
     /// Public for tests and the corpus: no product lays out outside a turn.
     pub fn cancel(&mut self) {
         self.state.deferred.collecting = None;
+        self.state.deferred.resizes = false;
         if let Some(work) = self.state.abandoned() {
             self.state.retire(work);
             self.state.cancellations = self.state.cancellations.saturating_add(1)

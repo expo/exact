@@ -1,6 +1,17 @@
 import AppKit
 import QuartzCore
 
+extension NSControl {
+  /// AppKit leaves each control without text to the system's Keyboard Navigation setting.
+  var isMacTabStop: Bool {
+    macKeyboardNavigation && isEnabled && window != nil && !isHiddenOrHasHiddenAncestor
+  }
+}
+
+final class MacBoxContent: SceneIdentifiedView {
+  weak var owner: SceneBoxView?
+}
+
 /// Layer-backed box view (`wantsUpdateLayer = true` for uniform backgrounds, borders, and continuous
 /// corner radii so AppKit allocates zero backing bitmaps on ordinary boxes; `LLP 1252` D3.4).
 class SceneBoxView: SceneLayerNode {
@@ -39,6 +50,7 @@ class SceneBoxView: SceneLayerNode {
   )
   private var painted: BoxPaint?
   private var clipMaskLayer: CAShapeLayer?
+  var childContainer: MacBoxContent?
   private var paintedBounds = CGRect.null
   var isHoveringNode = false, listensHover = false, listensKey = false, listensContextMenu = false
   var pointerTarget = MacPointerTarget()
@@ -46,7 +58,8 @@ class SceneBoxView: SceneLayerNode {
 
   var enclosingBox: SceneBoxView? {
     let parent = superview as? SceneIdentifiedView
-    return (parent?.pad === self ? parent?.superview : parent) as? SceneBoxView
+    let holder = parent?.pad === self ? parent?.superview : parent
+    return holder as? SceneBoxView ?? (holder as? MacBoxContent)?.owner
   }
 
   override var acceptsFirstResponder: Bool { isFocusableNode && !isDisabled }
@@ -71,27 +84,28 @@ class SceneBoxView: SceneLayerNode {
     {
       return rank >= 0
     }
-    return listensKey || (isPressable ? NSApp.isFullKeyboardAccessEnabled : super.canBecomeKeyView)
+    guard isPressable, !listensKey else { return listensKey || super.canBecomeKeyView }
+    return macKeyboardNavigation || NSApp.isFullKeyboardAccessEnabled
   }
 
   override func keyDown(with event: NSEvent) {
-    guard event.keyCode == 48, acceptsFirstResponder, let window, window.firstResponder === self,
+    // A native control hands on a Tab it does not use.
+    let control = window?.firstResponder as? NSControl
+    let origin = control?.isMacTabStop == true ? control : acceptsFirstResponder ? self : nil
+    guard event.keyCode == 48, let window, let origin, window.firstResponder === origin,
       event.modifierFlags.isDisjoint(with: [.command, .control, .option])
     else {
       super.keyDown(with: event)
       return
     }
-    if event.modifierFlags.contains(.shift) {
-      window.selectKeyView(preceding: self)
-    } else {
-      window.selectKeyView(following: self)
-    }
+    window.moveFocus(
+      from: origin, backward: event.modifierFlags.contains(.shift), enclosingSessionView())
   }
 
   // A click on a control in the title bar must reach it without dragging the window.
   override var mouseDownCanMoveWindow: Bool {
-    !sequence(first: self, next: { $0.superview as? SceneBoxView }).contains {
-      $0.isPressable || (!$0.isDisabled && ($0.isFocusableNode || $0.pointerTarget.listens))
+    !sequence(first: self, next: \.enclosingBox).contains {
+      $0.isPressable || (!$0.isDisabled && ($0.isFocusableNode || $0.pointerTarget.takesDrag))
     }
   }
 
@@ -107,7 +121,7 @@ class SceneBoxView: SceneLayerNode {
     // Only a live row can keep paint. A detached leaf returns to the pool empty.
     let keep =
       superview != nil && canReusePaint && appearance == nil && clipMaskLayer == nil
-      && (type(of: self) == SceneBoxView.self || type(of: self) == SceneControlView.self)
+      && (type(of: self) == SceneBoxView.self || type(of: self) == MacLinkControl.self)
     NativeGradient.clear(self)
     backgroundTransition.reset()
     (nodeId, headerFace) = (newId, MacHeaderFace())
@@ -120,7 +134,8 @@ class SceneBoxView: SceneLayerNode {
     syncAccessibility(role: .group, label: "", identifier: "", enabled: true)
     if appearance != nil { appearance = nil }
     removeAppMaterialFromBox(self)
-    applyClip(nil)
+    // The next row usually clips too, so its children stay in place until `applyClip` decides.
+    clipMaskLayer = Self.paddingMask(childContainer ?? self, nil, nil)
     if let layer {
       if layer.zPosition != 0 { layer.zPosition = 0 }
       if layer.shadowOpacity != 0 { layer.shadowOpacity = 0 }
@@ -203,7 +218,6 @@ class SceneBoxView: SceneLayerNode {
       MacBoxBorder.paintUniform(layer, bg: headerFace.ground(dark))
       fillLayer = nil
       MacBoxBorder.clear(&borderLayers)
-      if clipMaskLayer == nil && layer.mask != nil { layer.mask = nil }
       painted = (dark, scale, clips, 0, nil, headerFace)
       return
     }
@@ -272,6 +286,15 @@ class SceneBoxView: SceneLayerNode {
     }
   }
 
+  func makeContent() -> MacBoxContent {
+    if let childContainer { return childContainer }
+    let content = MacBoxContent(frame: bounds, autoresizes: true)
+    content.owner = self
+    content.autoresizingMask = [.width, .height]
+    childContainer = content
+    return content
+  }
+
   static func clipPath(_ c: ExactSceneClipRect, paint: ExactScenePaint?) -> CGPath {
     let rect = CGRect(
       x: CGFloat(c.x), y: CGFloat(c.y), width: CGFloat(c.width), height: CGFloat(c.height))
@@ -282,25 +305,43 @@ class SceneBoxView: SceneLayerNode {
   }
 
   func applyClip(_ clip: ExactSceneClipRect?) {
-    guard clip != nil || clipMaskLayer != nil, let layer else { return }
-    if let c = clip {
-      if !layer.masksToBounds { layer.masksToBounds = true }
-      let mask = clipMaskLayer ?? MacBoxBorder.suppress(CAShapeLayer())
-      if clipMaskLayer == nil { painted = nil }
-      if mask.frame != bounds { mask.frame = bounds }
-      mask.path = Self.clipPath(c, paint: paint)
-      if let backing = window?.backingScaleFactor {
-        let scale = macRasterScale(self, backing)
-        if mask.contentsScale != scale { mask.contentsScale = scale }
-      }
-      if layer.mask !== mask { layer.mask = mask }
-      clipMaskLayer = mask
-    } else if clipMaskLayer != nil {
-      layer.mask = nil
-      layer.masksToBounds = false
-      clipMaskLayer = nil
+    guard clip != nil || clipMaskLayer != nil || childContainer != nil, let layer else { return }
+    var masked: NSView = self
+    // Only a border needs the mask off the box. A glass group has a container already.
+    if clip != nil, let p = paint, max(p.top, p.right, p.bottom, p.left) > 0 {
+      if childContainer == nil { addSubview(makeContent()) }
+      masked = makeContent()
+    } else if let content = childContainer, content.superview === self {
+      for child in content.subviews { addSubview(child) }
+      content.removeFromSuperview()
+      childContainer = nil
+    }
+    if layer.masksToBounds != (clip != nil) {
+      layer.masksToBounds = clip != nil
       painted = nil
     }
+    let other = masked === self ? childContainer?.layer : layer
+    if other?.mask != nil { other?.mask = nil }
+    clipMaskLayer = Self.paddingMask(masked, clip, paint)
+  }
+
+  static func paddingMask(_ view: NSView, _ clip: ExactSceneClipRect?, _ paint: ExactScenePaint?)
+    -> CAShapeLayer?
+  {
+    guard let layer = view.layer else { return nil }
+    guard let c = clip else {
+      if layer.mask != nil { layer.mask = nil }
+      return nil
+    }
+    let mask = layer.mask as? CAShapeLayer ?? MacBoxBorder.suppress(CAShapeLayer())
+    if mask.frame != view.bounds { mask.frame = view.bounds }
+    mask.path = clipPath(c, paint: paint)
+    if let window = view.window {
+      let scale = macRasterScale(view, window.backingScaleFactor)
+      if mask.contentsScale != scale { mask.contentsScale = scale }
+    }
+    if layer.mask !== mask { layer.mask = mask }
+    return mask
   }
 
   // Serve role, subrole, label and enabled state directly without AppKit attribute storage.
@@ -358,6 +399,12 @@ class SceneBoxView: SceneLayerNode {
 
   override func layout() {
     super.layout()
+    // Autoresizing follows the frame. A scaled box has bounds of another size.
+    if let content = childContainer, content.superview === self,
+      content.frame.size != bounds.size
+    {
+      content.setFrameSize(bounds.size)
+    }
     if let mask = clipMaskLayer, mask.frame != bounds { mask.frame = bounds }
     guard paintedBounds != bounds else { return }
     if !hasLayerExtras, let prev = painted, resizeUniformLayer(prev) { return }
@@ -375,12 +422,16 @@ class SceneBoxView: SceneLayerNode {
     // An inert subtree skips native children too. Zero opacity still permits hits.
     guard !isHidden, !isInert else { return nil }
     let local = convert(point, from: superview)
-    if let mask = clipMaskLayer, let path = mask.path {
-      guard path.contains(layer?.convert(local, to: mask) ?? local) else { return nil }
+    let inside = clipMaskLayer?.path?.contains(local) ?? true
+    if !inside {
+      // With the mask on the content, the visible border around it still takes a hit.
+      guard layer?.mask == nil, let paint,
+        MacBoxBorder(p: paint, dark: false).path(in: bounds).contains(local)
+      else { return nil }
     }
     // A child can opt back in to pointer events. Reverse stable paint order for hits.
-    if layer?.masksToBounds != true || bounds.contains(local) {
-      var kids = (macGlassContent(self) ?? self).subviews
+    if inside && (layer?.masksToBounds != true || bounds.contains(local)) {
+      var kids = childContainer?.subviews ?? subviews
       if kids.count > 1, kids.contains(where: { ($0.layer?.zPosition ?? 0) != 0 }) {
         kids.sort { ($0.layer?.zPosition ?? 0) < ($1.layer?.zPosition ?? 0) }
       }
@@ -460,13 +511,12 @@ final class MacButtonFace: SceneBitmapView {
     guard accent || wasAccented else { return }
     let enabled = !accent || !disabled
     guard accent != wasAccented || cell.isEnabled != enabled else { return }
-    if accent != wasAccented {
-      // Only NSButton exposes bezelColor. Configure the cell off the view tree
-      // so the owning control keeps its action, focus and key equivalents.
-      let button = NSButton()
-      button.cell = cell
-      button.bezelColor = accent ? .controlAccentColor : nil
-    }
+    // Only NSButton exposes bezelColor. Configure the cell off the view tree
+    // so the owning control keeps its action, focus and key equivalents.
+    let button = NSButton()
+    button.cell = cell
+    // AppKit's disabled default button has no tint. On one, the dark caption is unreadable.
+    button.bezelColor = accent && enabled ? .controlAccentColor : nil
     cell.isEnabled = enabled
     invalidateDisplay()
   }
@@ -515,6 +565,7 @@ class SceneControlView: MacInterestControl {
   private var pressed = false
   private var face: MacButtonFace?
   private(set) var choiceSelected = false
+  var symbol: NSImage? { face?.cell.image }
 
   // Native selection also affects the bezel of an ordinary button.
   override func setAccessibilitySelected(_ value: Bool) {

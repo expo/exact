@@ -6,9 +6,16 @@
 
 mod wire;
 
+#[path = "dialogs/source_contracts.rs"]
+mod source_contracts;
+
 #[cfg(all(exact_native, exact_dialogs))]
 #[path = "dialogs/route_sheets.rs"]
 mod route_sheets;
+
+#[cfg(all(exact_native, exact_dialogs))]
+#[path = "dialogs/prompts.rs"]
+mod prompts;
 
 #[cfg(not(exact_dialogs))]
 #[path = "dialogs/unlinked.rs"]
@@ -198,6 +205,32 @@ mod dialog_tests {
         assert_eq!(policy("Alert"), (0, 1));
     }
 
+    #[cfg(exact_android_canvas)]
+    #[test]
+    fn a_popover_opens_with_the_mode_of_an_edit_that_sent_no_revision() {
+        let (mut session, mut scene) = boot_popovers(
+            r#"component App:
+  state light = false
+  action swap:
+    light = !light
+  view:
+    main:
+      button "Swap" press=swap testId="swap"
+      button "Open" popovertarget="p" testId="open"
+      column id="p" popover=(light ? "hint" : "manual") aria-label="Panel"
+"#,
+        );
+        for (now, name) in ["swap", "open"].into_iter().enumerate() {
+            let node = scene.by_test_id(name).unwrap();
+            let generation = scene.nodes[&node].generation;
+            assert!(session.press(scene.revision, node, generation, now as u64));
+            pump_all(&mut session, &mut scene);
+        }
+        let row = &scene.dialogs.as_ref().unwrap().dialogs[0];
+        assert!(row.open);
+        assert_eq!(row.closedby, 2);
+    }
+
     #[cfg(all(exact_android_canvas, exact_hrefs))]
     #[test]
     fn opening_the_same_dialog_as_a_modal_or_a_popover_controls_input_and_back() {
@@ -264,6 +297,120 @@ mod dialog_tests {
             }
             assert!(scene.dialogs.as_ref().unwrap().open_stack.is_empty());
         }
+    }
+
+    #[cfg(all(exact_android_canvas, exact_native, exact_popover_anchor))]
+    #[test]
+    fn a_popover_carries_the_box_it_names_its_button_and_its_area() {
+        let source = r#"component App:
+  state shown = true
+  state mirrored = false
+  action drop:
+    shown = false
+  action turn:
+    mirrored = !mirrored
+  view:
+    column:
+      for id in ["A", "B"] key=id:
+        column:
+          row anchor-name="--field" testId=`field-${id}`:
+            button `Open ${id}` popovertarget=`panel-${id}` testId=`open-${id}`
+          column id=`panel-${id}` popover="auto" position-anchor="--field" aria-label="Panel":
+            button "Turn" press=turn testId=`turn-${id}`
+            button "Hide" popovertarget=`panel-${id}` popovertargetaction="hide" testId=`hide-${id}`
+      column width=40 height=4
+      button "Late" popovertarget="late" testId="open-late"
+      if shown:
+        row anchor-name="--late" testId="late-box":
+          text "Late"
+      column id="late" popover="manual" position-anchor="--late" position-area="top span-left" aria-label="Late":
+        button "Drop" press=drop testId="drop"
+        button "Leave" press=drop popovertarget="late" popovertargetaction="hide" testId="leave"
+      button "Plain" popovertarget="plain" testId="open-plain"
+      column id="plain" popover="auto" position-area="top" aria-label="Plain":
+        button "Hide" popovertarget="plain" popovertargetaction="hide" testId="hide-plain"
+"#;
+        let mut now = 0;
+        let mut press = |(session, scene): &mut (Session, Mirror), name: &str| {
+            now += 1;
+            let node = scene.any_by_test_id(name)[0];
+            assert!(session.press(scene.revision, node, scene.nodes[&node].generation, now));
+            pump_all(session, scene);
+        };
+        // The one open popover, and what a node of the page is called in it.
+        let place = |(_, scene): &(Session, Mirror), names: [&str; 2]| {
+            let tail = scene.dialogs.as_ref().unwrap();
+            let row = |id| tail.dialogs.iter().find(|row| row.node == id).unwrap();
+            let [open] = tail.open_stack[..] else {
+                panic!("{:?}", tail.open_stack)
+            };
+            let [anchor, button] = names.map(|name| scene.any_by_test_id(name).first().copied());
+            let place = row(open).place;
+            assert_eq!(
+                place.map(|p| [p[0], p[1]]),
+                Some([anchor.unwrap_or(0), button.unwrap_or(0)]),
+                "{names:?}"
+            );
+            place.unwrap()[2]
+        };
+        const ABOVE: u32 = 1;
+        const BELOW: u32 = 2;
+        let extends = |toward: u32| toward << 3;
+        // The buttons keep one direction, as their captions need it to be fixed.
+        let turned = source.replace(" testId=", r#" direction="ltr" testId="#);
+        for (dir, line_end) in [
+            ("\"ltr\"", 4),
+            ("\"rtl\"", 3),
+            ("(mirrored ? \"rtl\" : \"ltr\")", 4),
+        ] {
+            let page = format!("    column direction={dir}:");
+            let source = turned.replacen("    column:", &page, 1);
+            let mut app = boot_popovers(&source);
+            for row in ["A", "B"] {
+                let button = format!("open-{row}");
+                press(&mut app, &button);
+                let area = place(&app, [&format!("field-{row}"), &button]);
+                assert_eq!(area, BELOW | extends(line_end), "{dir}");
+                if dir.contains("mirrored") {
+                    for line_end in [3, 4] {
+                        press(&mut app, &format!("turn-{row}"));
+                        let area = place(&app, [&format!("field-{row}"), &button]);
+                        assert_eq!(area, BELOW | extends(line_end), "turned while open");
+                    }
+                }
+                press(&mut app, &format!("hide-{row}"));
+            }
+            press(&mut app, "open-late");
+            let names = ["late-box", "open-late"];
+            // `span-left` stays left in both directions.
+            assert_eq!(place(&app, names), ABOVE | extends(3), "{dir}");
+            press(&mut app, "drop");
+            assert!(app.1.any_by_test_id("late-box").is_empty());
+            place(&app, names);
+            press(&mut app, "leave");
+            press(&mut app, "open-plain");
+            let tail = app.1.dialogs.as_ref().unwrap();
+            assert!(tail.dialogs.iter().all(|row| row.place.is_none()));
+        }
+        // A press that closes the popover and removes its box must not move it on the way out.
+        let (mut session, mut scene) = boot_popovers(source);
+        let mut held = 0;
+        for name in ["open-late", "leave"] {
+            let node = scene.any_by_test_id(name)[0];
+            assert!(session.press(scene.revision, node, scene.nodes[&node].generation, 99));
+            while let Some(delta) = session.take_and_acknowledge_delta() {
+                scene.apply(&delta);
+                let tail = scene.dialogs.as_ref().unwrap();
+                let row = tail.dialogs.iter().find(|row| row.place.is_some());
+                let place = row.filter(|row| tail.open_stack.contains(&row.node));
+                if let Some([anchor, ..]) = place.and_then(|row| row.place) {
+                    assert_ne!(anchor, 0, "{name}");
+                    held += u32::from(anchor == u32::MAX);
+                }
+            }
+        }
+        assert_eq!(held, 1);
+        assert!(scene.dialogs.as_ref().unwrap().open_stack.is_empty());
     }
 
     #[cfg(exact_android_canvas)]
@@ -1002,9 +1149,8 @@ component App
           text "Should stay closed when unmounted"
       button commandfor="sheet-inert" command="show-modal" press=inertSheet testId="open-inert"
         text "Open & Inert"
-      column inert=makeInert
-        dialog id="sheet-inert" closedby="any" testId="dlg-inert"
-          text "Should stay closed when inert"
+      dialog id="sheet-inert" inert=makeInert closedby="any" testId="dlg-inert"
+        text "Should stay closed when inert"
       button commandfor="alert-a" command="show-modal" testId="open-alert"
         text "Open Alert"
       dialog id="alert-a" role="alertdialog" aria-label="Confirm" testId="dlg-alert"
@@ -1290,179 +1436,5 @@ component App
             exact_android::dialogs::decode_dialog_tail_prefix(&corrupt).is_none(),
             "EXDG decoder must fail closed on invalid grabber mode"
         );
-    }
-}
-
-#[test]
-fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let kotlin = root.join("app/src/main/java/exact/android");
-    let read = |name: &str| std::fs::read_to_string(kotlin.join(name)).unwrap();
-    let stub = read("ExactDialogHostStub.kt");
-    let real = read("dialogs/ExactDialogHost.kt");
-    let detent_kt = read("dialogs/SheetDetentState.kt");
-    let pb_kt = read("dialogs/SheetPredictiveBackState.kt");
-    let build_sh = ["build.sh", "plan-features.sh"]
-        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
-        .concat();
-    let canvas_kt = read("ExactCanvasView.kt");
-    let ax_kt = read("CanvasAccessibility.kt");
-    let field_kt = read("ExactFieldHost.kt");
-    let scene_kt = read("Scene.kt");
-    let activity_kt = read("ExactActivity.kt");
-    let native_kt = read("Native.kt");
-    let lib_rs = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
-
-    // P9 zero-cost stub and core Native bridge have no dialog / AlertDialog / detent references.
-    assert!(!stub.contains("AlertDialog"));
-    assert!(!stub.contains("android.app.Dialog"));
-    assert!(!stub.contains("DialogNative"));
-    assert!(!stub.contains("SheetDetent"));
-    assert!(!stub.contains("SheetCardLayout"));
-    assert!(!stub.contains("parseSheetDetents"));
-    assert!(!stub.contains("GRABBER_VISIBLE"));
-    assert!(!native_kt.contains("activateDialogAction"));
-    assert!(!native_kt.contains("dismissDialog"));
-    for needle in [
-        "object DialogNative",
-        "AlertDialog",
-        "DIALOG_TAIL_MAGIC",
-        "renderRootOverride",
-        "KEYCODE_BACK",
-        "OnBackInvokedCallback",
-        "AlertActionAdapter",
-        "onCreateSheetFieldHost",
-        "installOutsideTouchInterceptor",
-        "hasEditableDescendant",
-        "resolveSheetAvailSize",
-        "addOnLayoutChangeListener",
-        "cancelHeightAnimator",
-    ] {
-        assert!(
-            real.contains(needle),
-            "dialogs/ExactDialogHost.kt missing `{needle}`"
-        );
-    }
-    assert!(build_sh.contains("--has-dialogs"));
-    assert!(build_sh.contains("--has-popovers"));
-    assert!(build_sh.contains("--has-route-sheets"));
-    assert!(build_sh.contains("--cfg exact_route_sheets"));
-    assert!(build_sh.contains("--cfg exact_popovers"));
-    assert!(build_sh.contains("--cfg exact_dialogs"));
-    assert!(build_sh.contains("Java_exact_android_DialogNative_*;"));
-    #[cfg(not(unix))]
-    assert!(build_sh.contains("$has_dialogs:dialogs"));
-    #[cfg(unix)]
-    {
-        let start = build_sh.find("jni_map_file=").unwrap();
-        let (select, _) = build_sh[start..].split_once("\nif ! cmp").unwrap();
-        let stage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
-        for (dialogs, name) in [("0", "jni.map"), ("1", "jni-dialogs.map")] {
-            let result = std::process::Command::new("/bin/sh")
-                .args(["-ec", &format!("{select}\necho \"$jni_map_file\"")])
-                .env_clear()
-                .env("storage", "maps")
-                .env("stage", stage)
-                .env("has_dialogs", dialogs)
-                .output()
-                .unwrap();
-            assert!(result.status.success());
-            assert_eq!(
-                String::from_utf8(result.stdout).unwrap(),
-                format!("maps/{name}\n")
-            );
-            let map = std::fs::read_to_string(stage.join("jni.map")).unwrap();
-            assert!(map.contains("Java_exact_android_Native_*;"));
-            assert_eq!(map.contains("DialogNative_*;"), dialogs == "1", "{map}");
-        }
-    }
-    assert!(build_sh.contains("ExactDialogHostStub.kt"));
-    assert!(build_sh.contains("dialogs/ExactDialogHost.kt"));
-    assert!(build_sh.contains("dialogs/SheetDetentState.kt"));
-
-    // AlertDialog fixes:
-    // 1. No auto-dismissing Builder button lambdas; bind click listeners after dialog.show().
-    assert!(real.contains("builder.setNegativeButton(cancelAction.title, null)"));
-    assert!(real.contains("builder.setPositiveButton(act.title, null)"));
-    assert!(real.contains("builder.setNeutralButton(act.title, null)"));
-    assert!(real.contains("btn.setOnClickListener {"));
-    // Android decides whether the alert can use the IME when it installs its content.
-    let body = |name: &str| {
-        let after = real.split_once(name).unwrap().1;
-        after.split_once("\n    }\n").unwrap().0
-    };
-    let alert = body("private fun presentAlert(");
-    let (before_show, after_show) = alert.split_once("dialog.show()").unwrap();
-    assert!(before_show.contains("syncPromptDialogFields("));
-    assert!(before_show
-        .contains("chooseAlertAction(record, record.spec.actions.firstOrNull { it.style == 0 })"));
-    // The buttons do not exist until the content is installed.
-    assert!(!before_show.contains("bindAlertButtons("));
-    assert!(after_show.contains("bindAlertButtons("));
-    // A press blurs the editor before the engine runs the action.
-    let listener = body("btn.setOnClickListener {");
-    assert!(listener.trim_start().starts_with("chooseAlertAction("));
-    let choose = body("private fun chooseAlertAction(");
-    let (before_action, _) = choose.split_once("activateDialogAction(").unwrap();
-    let (before_blur, before_action) = before_action.split_once("clearFocus()").unwrap();
-    assert!(before_action.contains("flushChangeDraft("));
-    assert!(!before_blur.contains("act.enabled") && !before_action.contains("act.enabled"));
-    let submit = field_kt.split_once("setOnEditorActionListener").unwrap().1;
-    assert!(submit.contains("prompt()"));
-    assert!(submit.contains("(prompt == null && !binding.acceptsSubmit)"));
-    // A draft a service set before focus is still a draft after it.
-    assert!(field_kt.contains("if (!binding.changeDraftDirty) binding.changeDraftOriginal ="));
-    assert!(field_kt.contains("fun syncPromptDialogFields("));
-    // 3. Disabled destructive buttons use ColorStateList + alpha dimming.
-    assert!(real.contains("destructiveButtonColorStateList()"));
-    assert!(real.contains("btn.alpha = if (spec.enabled) 1f else 0.38f"));
-    // Sheet callbacks can run before the next sync. Palette changes still rebuild alerts.
-    let (_, theme) = real.split_once("fun onThemeChanged(").unwrap();
-    let (before_redraw, _) = theme.split_once("for (").unwrap();
-    assert!(before_redraw.contains("lastDarkMode = darkMode"));
-    assert!(before_redraw.contains("pendingThemeRebuild = true"));
-    assert!(before_redraw.contains("if (syncingDialogs) return"));
-    // 4. presentSheet constructs PresentedDialog before attaching OnApplyWindowInsetsListener (no lateinit race).
-    let sheet_fn = &real[real.find("private fun presentSheet(").unwrap()..];
-    assert!(
-        !sheet_fn.contains("lateinit var record: PresentedDialog"),
-        "presentSheet must initialize record before installing window insets listener"
-    );
-    let rec_pos = sheet_fn.find("val record = PresentedDialog(").unwrap();
-    let insets_pos = sheet_fn
-        .find("record.sheetBackdrop?.setOnApplyWindowInsetsListener")
-        .unwrap();
-    assert!(
-        rec_pos < insets_pos,
-        "presentSheet must initialize record before setOnApplyWindowInsetsListener"
-    );
-    let (_, modal) = sheet_fn.split_once("return@let").unwrap();
-    assert!(modal.contains("configureSheet(Build.VERSION.SDK_INT)"));
-    assert!(modal.contains("applyEdgeToEdge(Color.TRANSPARENT)"));
-    assert!(scene_kt.contains("FLAG_DIALOG_ROOT"));
-    assert!(scene_kt.contains("gesturesVersion"));
-    assert!(canvas_kt.contains("renderRootOverride"));
-    assert!(ax_kt.contains("renderRootOverride"));
-    assert!(field_kt.contains("renderRootOverride"));
-
-    // Sheet setup runs before the row command. Finishing the canvas there would
-    // report an intermediate scrollTop and could unmount the requested row.
-    let update_sheet = real.split_once("private fun updateSheet(").unwrap().1;
-    let update_sheet = update_sheet.split_once("private fun ").unwrap().0;
-    assert!(!update_sheet.contains(".onSceneUpdated()"));
-    let after_reveal = activity_kt.split_once("canvas?.revealRows(").unwrap().1;
-    assert!(after_reveal.contains("dialogHost.onSceneUpdated()"));
-
-    // 1,500-line source cap invariant across touched files.
-    for (name, src) in [
-        ("src/lib.rs", &lib_rs),
-        ("ExactActivity.kt", &activity_kt),
-        ("ExactCanvasView.kt", &canvas_kt),
-        ("dialogs/ExactDialogHost.kt", &real),
-        ("dialogs/SheetDetentState.kt", &detent_kt),
-        ("dialogs/SheetPredictiveBackState.kt", &pb_kt),
-    ] {
-        let lines = src.lines().count();
-        assert!(lines <= 1500, "{name} has {lines} lines (cap 1500)");
     }
 }

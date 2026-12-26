@@ -263,9 +263,9 @@
       "x-ios-impact": "native-binary"
     },
     "permissions": {
-      "description": "Shared permission names and their usage descriptions.",
+      "description": "Android permission names and their usage descriptions. iOS and macOS read apple.permissions.",
       "$ref": "#/$defs/packageUsageDescriptions",
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "metadata-only"
     },
     "config": {
       "description": "Named configuration strings by first-party package id.",
@@ -290,6 +290,18 @@
             "pattern": "^[a-zA-Z_][a-zA-Z_0-9.]+$"
           },
           "description": "Android permissions the app approves for selected module manifests (LLP 1172.008.003 D3)."
+        },
+        "contributions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^jni/arm64-v8a/lib[A-Za-z0-9_.+-]+[.]so$"
+            }
+          },
+          "description": "Native libraries the app approves in selected Android archives. Each key is a Maven coordinate with its version, or the path of an AAR in its module, such as android/meter.aar. Each value lists entries of that archive (LLP 1172.008.003 D3)."
         }
       },
       "x-ios-impact": "metadata-only"
@@ -393,6 +405,21 @@
       "description": "Resolve dynamic ID references against unique targets in the mounted web app.",
       "x-ios-impact": "metadata-only"
     },
+    "web_image_templates": {
+      "type": "object",
+      "description": "Map image names to local, sized SVG or PNG files for full color and template tint.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*(?![\\s\\S])",
+        "not": {"const": "__proto__"},
+        "x-hint": "Choose an image name such as badge or icons/badge."
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^assets/([A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\\.(svg|png)(?![\\s\\S])",
+        "x-hint": "Image templates need a local SVG or PNG under assets/."
+      },
+      "x-ios-impact": "metadata-only"
+    },
     "web_tooltips": {
       "type": "object",
       "description": "Presentation of delayed manual tooltips in the web document.",
@@ -409,6 +436,12 @@
         "dismiss_on_background_move": {"type":"boolean"},
         "follow_on_resize": {"type":"boolean"}
       },
+      "x-ios-impact": "metadata-only"
+    },
+    "web_viewport_fit": {
+      "type": "string",
+      "enum": ["auto", "contain", "cover"],
+      "description": "Set a fixed viewport-fit on standalone documents when a shared root chooses its fit at runtime on other hosts.",
       "x-ios-impact": "metadata-only"
     },
     "web_previews": {
@@ -471,7 +504,8 @@
           "on_event": {"type":"string","minLength":1},
           "on_open": {"type":"string","minLength":1},
           "on_end": {"type":"string","minLength":1},
-          "idle_ms": {"type":"integer","minimum":100,"maximum":3600000}
+          "idle_ms": {"type":"integer","minimum":100,"maximum":3600000},
+          "reconnect": {"type":"boolean"}
         }
       },
       "x-ios-impact": "metadata-only"
@@ -748,9 +782,9 @@
       "x-ios-impact": "metadata-only"
     },
     "start_url": {
-      "description": "The initial path of an installed web app or a fresh routed iOS window. A nonroot path on iOS requires a linked host.",
+      "description": "The initial path of an installed web app or a fresh routed iOS window.",
       "type": "string",
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "stamp-plist"
     },
     "display": {
       "description": "How an installed web app is framed: `standalone` (its own window, no browser chrome) is the usual choice.",
@@ -897,6 +931,12 @@
       "description": "Capabilities a native production build links ahead of use (LLP 1047 D8; LLP 1047.001). Otherwise the composition contains what the plan and grants use: auth.session selects auth_session, sqlite.open selects sqlite, and secret.keep with a presence policy selects presence. Adding a grant changes compatibility and requires a new binary even if its capability was linked ahead. Development links every capability except media_picker, auth_session, numerals and tips, which follow use. Use a runner capability name or a local/<slug> from packages. An app-owned entry includes its whole public surface and requires its declared grants (LLP 1172.008.003 D2).",
       "x-ios-impact": "native-binary"
     },
+    "assets": {
+      "description": "Files and folders under assets/ that a module of the app reads and Contract does not name. Each build packages them.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^assets(/[^./\\\\][^/\\\\]*)*$" },
+      "x-ios-impact": "stamp-payload"
+    },
     "icons": {
       "description": "The app's icons, as the web manifest spells them: PNG, SVG or ICO files under assets/. Each host picks the file a slot takes by purpose, then shape and size (LLP 1163 D5): iOS and macOS a square maskable, else any, of at least 1024 px, unless host.ios.icon or host.macos.icon selects an Icon Composer project; iOS's tinted icon a square monochrome PNG; the web's favicons the smallest square raster of at least 32 px and an SVG, and its Apple touch icon the smallest opaque square PNG of at least 180 px, else the largest. An iOS distribution build requires the iOS icon.",
       "type": "array",
@@ -1031,7 +1071,7 @@
               "description": "Root `persist` states of both entries. The phone writes them and the watch reads them."
             }
           },
-          "description": "What the phone sends to the watch. Only the watchOS simulator trial carries it."
+          "description": "What the iPhone app sends to the watch app."
         }
       },
       "description": "The app's watch entry: its own live plan (state, resources, timers, handlers), the app's screen on Apple Watch. Not a widget: no families, preview props or refresh.",
@@ -1198,7 +1238,7 @@
       "x-ios-impact": "native-binary"
     },
     "dataActor": {
-      "description": "Keep one app.ts source in a private realm until navigation resets or the session ends.",
+      "description": "Keep the named app.ts sources together in one private realm until navigation resets or the session ends.",
       "type": "object",
       "additionalProperties": false,
       "required": ["scope", "sources"],
@@ -1207,7 +1247,7 @@
         "sources": {
           "type": "array",
           "minItems": 1,
-          "maxItems": 1,
+          "uniqueItems": true,
           "items": { "type": "string", "minLength": 1 }
         }
       },
@@ -1345,7 +1385,7 @@
     },
     "shortcuts": {
       "type": "array",
-      "description": "The Web App Manifest's shortcuts: the app icon's menu, fixed per binary (LLP 1133.023 D3). Each opens its url at the navigation root, which the app must have. iOS shows them as Home Screen quick actions, Android as static app shortcuts, Windows as jump list tasks, Linux as the desktop entry's actions, the Mac in the Dock menu, and a browser where it supports them. The app's own list, set by setAppShortcuts, follows these.",
+      "description": "The Web App Manifest's shortcuts: the app icon's menu, fixed per binary (LLP 1133.023 D3). Each opens its url at the navigation root, which the app must have. A browser shows them where it supports them. No native build uses them yet.",
       "items": {
         "type": "object",
         "required": [
@@ -1424,7 +1464,7 @@
           }
         }
       },
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "metadata-only"
     },
     "intents": {
       "type": "object",
@@ -1533,7 +1573,7 @@
     },
     "file_handlers": {
       "type": "array",
-      "description": "The W3C Web App Manifest's file handling declaration: what this app opens. The Apple bake derives `CFBundleDocumentTypes` from it (LLP 1033 D1), and a browser reads the same key.",
+      "description": "The W3C Web App Manifest's file handling declaration: what this app opens. A browser reads it. No native build uses it yet.",
       "items": {
         "type": "object",
         "required": [
@@ -1559,7 +1599,7 @@
         },
         "additionalProperties": false
       },
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "metadata-only"
     },
     "share_target": {
       "type": "object",
@@ -1787,33 +1827,23 @@
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
             "head": {
-              "description": "Tags the web build writes into the <head> of every document: the shell, each pre-rendered page and the 404 page. Each entry is one tag, {\"script\": {...}}, {\"link\": {...}} or {\"meta\": {...}}, whose value is its attributes (a string, or true for a bare one such as async); a script's `text` is its content. For what a site says once to the browser (an analytics script, a preconnect, site-wide JSON-LD); a page's own title and metas are the Contract `head` element's. The same on every page and web only.",
+              "description": "Extra script, style, link and meta tags in every web document, in order after Exact's tags. Use text for script and style content.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/webHeadEntry"
               }
             },
             "csp": {
-              "description": "The app's part of the Content-Security-Policy the render server sends with each page; a static host and `exact serve` send none. Exact's policy already admits each inline script in `head` by its hash and each script `src` by its origin. Each key is a directive in lower case. A list adds its sources after Exact's for that directive (for a directive Exact does not write, after what CSP falls back to: `'self'` from `default-src`). A string replaces Exact's value, and in it the word `exact` stands for Exact's sources. false sends no policy. Beside Exact's hashes the browser ignores `'unsafe-inline'`, and `'strict-dynamic'` makes it ignore `'self'`, so Exact's app.js stops loading: either keyword goes in a string without `exact`. For example {\"script-src\": [\"https://www.googletagmanager.com\"], \"connect-src\": [\"https://*.google-analytics.com\"]}.",
-              "anyOf": [
-                {
-                  "const": false
-                },
-                {
-                  "$ref": "#/$defs/webCsp"
-                }
-              ]
+              "description": "Add exact origins to the web publication's Content-Security-Policy. Each directive takes a list.",
+              "$ref": "#/$defs/webCsp"
+            },
+            "offline": {
+              "description": "Store the whole site on the first visit, so that every page opens without a connection.",
+              "type": "boolean"
             },
             "cspReportOnly": {
-              "description": "A policy sent as Content-Security-Policy-Report-Only by the render server, to try one before it is enforced: the same shape as `csp`, over a copy of Exact's policy. Absent or false, none is sent.",
-              "anyOf": [
-                {
-                  "const": false
-                },
-                {
-                  "$ref": "#/$defs/webCsp"
-                }
-              ]
+              "not": {},
+              "x-hint": "Use host.web.csp, where the web build takes a list of origins per directive."
             }
           },
           "x-ios-impact": "metadata-only"
@@ -2007,8 +2037,8 @@
             },
             "infoPlist": {
               "type": "object",
-              "description": "Raw Info.plist dictionaries are refused (use typed manifest fields).",
-              "x-ios-impact": "native-binary"
+              "description": "Literal Info.plist keys, such as the ones a native SDK asks for. A key that a setting or a grant decides is refused with its name.",
+              "x-ios-impact": "stamp-plist"
             },
             "entitlements": {
               "type": "object",
@@ -2023,6 +2053,19 @@
           "description": "The macos host's settings.",
           "properties": {
             "keychainGroups": { "$ref": "#/$defs/keychainGroupsOutsideIos" },
+            "infoPlist": {
+              "type": "object",
+              "description": "Literal Info.plist keys, such as the ones a native SDK asks for. A key that a setting or a grant decides is refused with its name."
+            },
+            "appTransportSecurity": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "allowsArbitraryLoads": { "type": "boolean" },
+                "allowsLocalNetworking": { "type": "boolean" }
+              },
+              "description": "Typed NSAppTransportSecurity settings."
+            },
             "resources": {
               "description": "Copy app-relative files or directories under Resources/. A signed direct release can also place one self-contained arm64 macOS executable at Helpers/<name>.",
               "type": "array",
@@ -2043,6 +2086,17 @@
                 "pattern": "^[A-Za-z][A-Za-z0-9+.-]*$"
               },
               "description": "Custom callback schemes reserved for selected macOS modules using auth.redirect."
+            },
+            "document": {
+              "type": "object",
+              "required": ["name", "type", "extension"],
+              "additionalProperties": false,
+              "properties": {
+                "name": { "type": "string", "pattern": "\\S", "description": "The document kind that Finder shows." },
+                "type": { "type": "string", "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$", "description": "A reverse-DNS type name that the app owns." },
+                "extension": { "type": "string", "pattern": "^[A-Za-z0-9-]+$", "description": "The file extension without a dot." }
+              },
+              "description": "The package type that a Swift module saves with openDocument."
             }
           },
           "x-ios-impact": "metadata-only"
@@ -2068,6 +2122,26 @@
               "minimum": 29,
               "maximum": 36,
               "description": "Write the minimum Android API as an integer without a decimal point. The default is 29. Choose a level supported by the installed NDK. Embedded worlds require exactly 33."
+            },
+            "notificationChannels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "name"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "pattern": "\\S", "description": "The id that channelId passes." },
+                  "name": { "type": "string", "pattern": "\\S", "description": "The name that Settings shows." },
+                  "importance": { "enum": ["min", "low", "default", "high"], "description": "How much a reminder interrupts. Defaults to default." },
+                  "sound": {
+                    "type": "string",
+                    "pattern": "^assets/.+\\.(wav|ogg|mp3)$",
+                    "x-hint": "Name a .wav, .ogg or .mp3 file under assets/.",
+                    "description": "The sound of a reminder on this channel."
+                  }
+                }
+              },
+              "description": "The channels on which scheduleLocal can post."
             },
             "id": {
               "deprecated": true,
@@ -2530,7 +2604,7 @@
         "playback-mix"
       ],
       "description": "The audio session the app's sounds, media and canvas audio share (LLP 1096 D8). On iOS and tvOS: ambient (default) mixes with other apps' audio and obeys the ring/silent switch; playback ignores the switch and interrupts other audio; playback-mix ignores the switch and mixes without ducking, for sound played over another app's audio, and is never Now Playing. On the web page initialization sets the Audio Session API's type where the browser has it: playback-mix as ambient, the other values as written, without requiring sound output. An omitted setting keeps the browser's auto. The Mac has no session.",
-      "x-ios-impact": "native-binary"
+      "x-ios-impact": "metadata-only"
     },
     "dev": {
       "type": "object",
@@ -2635,21 +2709,19 @@
     },
     "sameOriginPath": { "type": "string", "pattern": "^(?!//)(?!(?:[^?]*/)?\\.{1,2}(?:[/?]|(?![\\s\\S])))/[^#%\\\\\\s\\x00-\\x1f\\x7f-\\x9f]*(?![\\s\\S])", "x-hint": "use a path on the account origin, such as /auth/session, without a scheme, host, percent escape, dot segment or fragment" },
     "webCsp": {
-      "description": "Directives by name in lower case, each a list of sources to add to Exact's, or a string that replaces Exact's value (the word `exact` standing for Exact's sources).",
+      "x-hint": "In host.web.csp, the web build takes a list of origins per directive.",
       "type": "object",
-      "additionalProperties": {
-        "anyOf": [
-          {
-            "type": "string"
-          },
-          {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        ]
+      "additionalProperties": false,
+      "properties": {
+        "script-src": { "$ref": "#/$defs/webOrigins" },
+        "connect-src": { "$ref": "#/$defs/webOrigins" },
+        "img-src": { "$ref": "#/$defs/webOrigins" }
       }
+    },
+    "webOrigins": {
+      "x-hint": "In host.web.csp, the web build takes a list of origins per directive.",
+      "type": "array",
+      "items": { "type": "string" }
     },
     "icon": {
       "type": "object",
@@ -2695,12 +2767,24 @@
                     "object",
                     "array"
                   ],
-                  "description": "The script's content; an object or list is written as JSON (application/ld+json, importmap, speculationrules). In JSON, `<!--`, and `</script` before whitespace, `/` or `>`, are written as `\\u003C…`, which JSON reads alike. A string is written as it is, and one holding either is refused: write `\\x3C!--` or '<' + '!--' inside a string, or a space after `<` in code."
+                  "description": "Inline script text or JSON. Exact escapes < in JSON objects and arrays. Strings must omit <!-- and </script."
                 }
               },
               "additionalProperties": {
                 "$ref": "#/$defs/webHeadAttribute"
               }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["style"],
+          "additionalProperties": false,
+          "properties": {
+            "style": {
+              "type": "object",
+              "properties": { "text": { "type": "string" } },
+              "additionalProperties": { "$ref": "#/$defs/webHeadAttribute" }
             }
           }
         },

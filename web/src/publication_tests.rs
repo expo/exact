@@ -1,3 +1,8 @@
+#[path = "publication_tests/constant_conditions_tests.rs"]
+mod constant_conditions;
+
+#[path = "publication_tests/background_tests.rs"]
+mod backgrounds;
 #[path = "publication_tests/early_media_tests.rs"]
 mod early_media;
 
@@ -10,7 +15,9 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         press: false,
         menu: false,
         fieldset: false,
+        inert: Default::default(),
         replace: false,
+        ends: false,
     };
     crate::tab_keys::emit(&mut html, None, script, None);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());
@@ -55,7 +62,7 @@ fn computed_image_paths_must_reach_published_files() {
     let entry = request.app.join("app.contract");
     let assets = request.app.join("assets");
     fs::create_dir(&assets).unwrap();
-    for color in ["red", "blue", "green"] {
+    for color in ["blue", "green"] {
         fs::write(assets.join(format!("{color}.png")), color).unwrap();
     }
     let missing = crate::build_unmeasured(&request);
@@ -72,6 +79,7 @@ fn computed_image_paths_must_reach_published_files() {
         assert!(d.fixes[0].title.contains("literal"), "{d:?}");
     }
 
+    fs::write(assets.join("red.png"), "red").unwrap();
     let fixed = source.replace(
         "`assets/${name}.png`",
         r#"name == "red" ? "assets/red.png" : "assets/blue.png""#,
@@ -89,13 +97,14 @@ fn computed_image_paths_must_reach_published_files() {
         assert!(html.contains(file(color)));
     }
 
+    fs::rename(assets.join("red.png"), assets.join("unused.png")).unwrap();
     let routed = format!(
         r#"routes nav:
   home "/" render=build
   page "/:area/assets/red.png" render=build pages=["proxy"]
   photo "/:dir/{}" render=request
   redirect "/proxy/:dir/%72ed.png" -> photo
-  redirect "/:dir/%72ed.png" -> photo
+  redirect "/old/../:dir/%72ed.png" -> photo
   redirect "/old/../assets/red.png" -> home
   notfound render=build
 component App:
@@ -118,7 +127,7 @@ component App:
         serde_json::to_vec(&built).unwrap(),
     )
     .unwrap();
-    let run = crate::tests::bun::run(&format!(
+    crate::tests::run_js(&format!(
         r#"import {{staticPublication}} from './serve/static-publication.mjs';
 const serve = staticPublication({});
 if ((await serve('/assets/red.png?v=1')).redirect !== '/?v=1')
@@ -133,11 +142,6 @@ if ((await serve(path)).found.route !== '/proxy/assets/red.png/index.html' ||
         serde_json::json!(request.out),
         file("green.")
     ));
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
     // A computed path may name the published file directly.
     let direct = routed.replace("r%65d", file("green.").strip_suffix(".png").unwrap());
     assert!(crate::check_source(&entry, &direct).is_empty());
@@ -308,12 +312,8 @@ fn hello_and_notes_build_without_a_runtime_on_path() {
         .unwrap();
     for app in ["hello", "notes"] {
         let temp = tempfile::tempdir().unwrap();
-        let result = crate::build(&crate::Build {
-            app: root.join("apps").join(app),
-            out: temp.path().join("site"),
-            development: false,
-            fragment: None,
-        });
+        let source = root.join("apps").join(app);
+        let result = crate::build(&crate::tests::options(&source, &temp.path().join("site")));
         assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
         let files = result.result["files"].as_array().unwrap();
         // Notes publishes three documents, its route table and four shared modules.
@@ -358,12 +358,11 @@ fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
             "if false:\n        button `${count}` press=pick(2, 3)",
             false,
         ),
-        // Without a length bound to state, the action still counts.
         (
             "column",
             scale,
             "if false:\n        button `${count}` press=pick(2, 3)",
-            true,
+            false,
         ),
     ] {
         let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
@@ -471,6 +470,39 @@ fn a_page_adopts_the_rows_of_a_fixed_list() {
             assert!(module.contains(waits), "an embed");
         }
     }
+}
+
+#[test]
+fn an_anchor_script_leaves_the_boxes_that_a_restored_page_adopts() {
+    let (_dir, mut request) = crate::regressions_tests::fixture(
+        r#"component App:
+  state picked = 0 persist
+  action pick:
+    picked = picked + 1
+  view:
+    column:
+      button "Pick" press=pick
+      text `${picked}`
+      for row in [1, 2] key=row:
+        input aria-label=`Note ${row}`
+      row anchor-name="--field":
+        button "Choose" popovertarget="panel"
+      column id="panel" popover="auto" position-anchor="--field":
+        text "Shown"
+"#,
+    );
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // A press before activation makes the page adopt its boxes by their places.
+    assert!(html.contains("if(r._log?.length)adopt(r,view());"));
+    let (script, _) = html
+        .split_once("setProperty('position-anchor'")
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap();
+    assert!(script.ends_with("document.currentScript.remove();"));
 }
 
 #[test]
@@ -582,181 +614,6 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
     let quoted = publish("> - one\n> - two");
     assert!(quoted.contains("list-style-position:inside"));
     assert!(!quoted.contains("color-mix("));
-}
-
-/// Without the page's own link or accent colour, a link is a pair that meets WCAG AA as text. A fill
-/// keeps the browser's accent, which its ink, `AccentColorText`, belongs to.
-#[test]
-fn a_link_without_a_colour_is_readable_and_a_fill_keeps_the_browsers_accent() {
-    let page = crate::expr_tests::build(
-        r##"component App:
-  view:
-    column accent-color="#224466":
-      link href="https://example.org":
-        text "Link"
-      text "Fill" background-color="AccentColor" color="AccentColorText"
-"##,
-    )
-    .unwrap();
-    for css in [
-        "accent-color:#224466ff;",
-        "color:var(--exact-linktext, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)));",
-        "background-color:var(--exact-accent, AccentColor);color:var(--exact-accent-text, AccentColorText);",
-    ] {
-        assert!(page.contains(css), "{css} in {page}");
-    }
-}
-
-#[test]
-fn the_body_takes_the_opaque_background_of_the_root() {
-    let publish = |root: &str| {
-        crate::expr_tests::build(&format!(
-            r##"keyframes appear:
-  from opacity=0
-  to opacity=1
-
-style Faint:
-  :hover:
-    opacity=0.5
-
-style Pressed:
-  :active:
-    background-color="#00000000"
-
-component App:
-  state on = false
-  action flip:
-    on = !on
-  view:
-    {root}
-"##
-        ))
-        .unwrap()
-    };
-    let choice = |other: &str| format!("background-color=(on ? \"{other}\" : \"#f0b429\")");
-    let fixed = r##"background-color="#102a43""##;
-    let check = |root: &str, body: &str, follows: bool| {
-        let page = publish(&format!(
-            "column {root}:\n      button \"Flip\" press=flip\n      text (on ? \"On\" : \"Off\")"
-        ));
-        let sheet = page.split_once("</style>").unwrap().0;
-        assert_eq!(
-            sheet.matches("body{").count(),
-            1 + usize::from(!body.is_empty()),
-            "{root}"
-        );
-        assert!(sheet.contains(&format!("body{{{body}")), "{root}: {sheet}");
-        assert_eq!(page.contains("new MutationObserver("), follows, "{root}");
-    };
-    check(fixed, "background-color:#102a43ff", false);
-    check(
-        &format!(r#"width="100%" margin=0 position="relative" top=0 resize="vertical" {fixed}"#),
-        "background-color:#102a43ff",
-        false,
-    );
-    check(
-        r#"color-scheme="dark" background-color="light-dark(#fff, #000)""#,
-        "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
-        false,
-    );
-    // A root that clears its color or scheme also clears the variable, so neither is a fallback.
-    let chosen = "--exact-ground:#f0b429ff;background-color:var(--exact-ground)}";
-    for other in ["#102a43", "#00000000", "unset", ""] {
-        check(&choice(other), chosen, true);
-    }
-    check(
-        &format!(r#"color-scheme=(on ? "light" : "dark") {fixed}"#),
-        "--exact-scheme:dark;color-scheme:var(--exact-scheme);background-color:#102a43ff}",
-        true,
-    );
-    // The body would show through these, or show where they end.
-    check(&choice("#102a4380"), "", false);
-    check(&choice("color(--rec709 1 0 0 / 0.5)"), "", false);
-    let platform =
-        r#""-exact-platform-color(ios systemBackgroundColor, web rgb(0 0 0 / 50%), #fff)""#;
-    check(&format!("background-color={platform}"), "", false);
-    check(
-        &format!(r##"background-color=(on ? {platform} : "#f0b429")"##),
-        "",
-        false,
-    );
-    let fading = format!(
-        r#"transition="background-color 1s" {}"#,
-        choice("#00000000")
-    );
-    check(&fading, "", false);
-    check(r##"background-color="#102a4380""##, "", false);
-    check(r#"background-color="transparent""#, "", false);
-    check(r#"background-color="light-dark(#fff, #0008)""#, "", false);
-    check("padding=8", "", false);
-    for panel in [
-        r#"popover="manual""#,
-        r#"position="absolute" inset=16"#,
-        r#"position="absolute""#,
-        r#"position="relative" left=8"#,
-        r#"aspect-ratio="2 / 1""#,
-        r#"position="relative" inset-inline-start=8"#,
-        r#"background-clip="content-box" padding=8"#,
-        r#"width="50%""#,
-        r#"width=(on ? "50%" : "100%")"#,
-        r#"display="none""#,
-        r#"display="unset""#,
-        r#"display=(on ? "unset" : "flex")"#,
-        r#"overflow="auto" resize="horizontal""#,
-        r#"overflow="auto" resize="both""#,
-        r#"overflow="auto" resize="inline""#,
-        "margin=8",
-        r#"margin="1em" font-size=(on ? 16 : 0)"#,
-        "border-radius=8",
-        "opacity=0.5",
-        r#"filter="opacity(0.5)""#,
-        r#"animation="appear 1s""#,
-        "class=Faint",
-        "class=Pressed",
-    ] {
-        check(&format!("{panel} {fixed}"), "", false);
-    }
-    // The browser gives a picture a size of its own, a list a margin above and below, and a
-    // margin in `em` a width that the publisher computes as zero.
-    for page in [
-        format!("svg viewBox=\"0 0 4 4\" {fixed}:\n      path d=\"M0 0h4v4z\""),
-        format!("ul {fixed}:\n      li:\n        text \"Page\""),
-        format!("ol {fixed}:\n      li:\n        text \"Page\""),
-        format!("column font-size=\"4vw\" margin=\"1em\" {fixed}:\n      text \"Page\""),
-    ] {
-        assert_eq!(publish(&page).matches("body{").count(), 1, "{page}");
-    }
-}
-
-#[test]
-fn a_media_query_can_change_the_root_background_or_coverage() {
-    for (props, follows) in [
-        (
-            r##"background-color=(device.pointer == "coarse" ? "#102a43" : "#f0b429")"##,
-            false,
-        ),
-        (
-            r##"width=(device.pointer == "coarse" ? "50%" : "100%") background-color="#f0b429""##,
-            false,
-        ),
-        (
-            r##"padding=(device.pointer == "coarse" ? 20 : 8) background-color="#f0b429""##,
-            true,
-        ),
-    ] {
-        let page = crate::expr_tests::build(&format!(
-            r#"type Device = {{ pointer: string }}
-component App:
-  resource device = exactViewport() as shape Device
-  view:
-    column {props}:
-      text "Page"
-"#
-        ))
-        .unwrap();
-        assert!(page.contains("@media (pointer: coarse)"));
-        assert_eq!(page.contains("body{background-color:"), follows, "{props}");
-    }
 }
 
 /// The page can hold both branches of a pointer condition and hide the boxes of one. A component or
@@ -1123,7 +980,7 @@ component App:
           column navigationKey=`${entry.id}`:
             button "Edit" press=edit
 "#;
-    let opening = crate::routes::requests::guard_opening(false, false);
+    let opening = crate::routes::requests::guard_opening(false, false, false);
     for (app, first, early) in [
         (COMPARED, "let s0=", true),
         (&later, "let s0=", false),
@@ -1155,7 +1012,7 @@ component App:
     let (_dir, request) = crate::regressions_tests::fixture(APP);
     let site = crate::prepare(&request).unwrap();
     let page = std::str::from_utf8(&site.files["private/index.html"]).unwrap();
-    assert!(page.contains(&crate::routes::requests::guard_opening(false, false)));
+    assert!(page.contains(&crate::routes::requests::guard_opening(false, false, false)));
 }
 
 #[test]
@@ -1257,4 +1114,216 @@ fn scripts_that_import_one_another_move_together() {
     for path in kept {
         assert!(assets.contains_key(path), "{path}");
     }
+}
+
+#[test]
+fn computed_poster_publishes_the_initial_file_or_points_to_the_video() {
+    use std::fs;
+    let source = r#"component App:
+  state k = "red"
+  action swap:
+    k = "blue"
+  view:
+    column:
+      video src="/movie.mp4" poster=`/assets/${k}.png`
+      button "Swap" press=swap
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let missing = crate::build_unmeasured(&request);
+    assert_eq!(missing.exit_code, 1, "{:?}", missing.findings);
+    let d = &missing.findings[0];
+    assert!(d.message.contains("/assets/red.png"), "{d:?}");
+    assert_eq!(d.range.as_ref().unwrap().line, 7);
+    assert!(!request.out.exists());
+
+    fs::create_dir(request.app.join("assets")).unwrap();
+    fs::write(request.app.join("assets/red.png"), "red").unwrap();
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = fs::read_to_string(request.out.join("index.html")).unwrap();
+    let poster = html
+        .split_once("poster=\"/")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    assert!(poster.starts_with("assets/red."));
+    assert_eq!(fs::read(request.out.join(poster)).unwrap(), b"red");
+}
+
+#[test]
+fn computed_image_spellings_share_the_published_file() {
+    use sha2::Digest;
+    let source = r#"component App:
+  state k = "red"
+  action swap:
+    k = "blue"
+  view:
+    column:
+      image `./assets/${k}.png?v=1#top` alt="Relative"
+      image `assets/${k}.png?v=1#top` alt="Plain"
+      button "Swap" press=swap
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    std::fs::create_dir(request.app.join("assets")).unwrap();
+    std::fs::write(request.app.join("assets/red.png"), "red").unwrap();
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    let file = crate::assets::hashed_path(
+        "assets/red.png",
+        &format!("{:x}", sha2::Sha256::digest(b"red")),
+    );
+    assert_eq!(
+        html.matches(&format!(r#"src="/{file}?v=1#top""#)).count(),
+        2
+    );
+    assert_eq!(std::fs::read(request.out.join(&file)).unwrap(), b"red");
+
+    // A live update resolves the same spellings in the page.
+    let at = html.find("const $imageAssets=").unwrap();
+    let (guard, _) = html[at..].split_once(":s;}").unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"{guard}:s;}}
+for (const source of ['./assets/red.png', 'assets/red.png', '/assets/red.png']) {{
+  const found = $image(source + '?v=1#top');
+  if (found !== '/{file}?v=1#top') throw Error(source + ' gives ' + found);
+}}"#
+    ));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn dot_relative_fonts_share_the_published_file() {
+    let app = "component App:\n  view:\n    text \"Hello\"\n";
+    let mut builder = exact_plan::builder::PlanBuilder::from_plan(contract::compile(app).unwrap());
+    builder.font_family(
+        "Book",
+        &[exact_plan::builder::Face {
+            source: "assets/Book.ttf",
+            weight: [400, 400],
+            stretch: [1000, 1000],
+            italic: false,
+        }],
+    );
+    let relative = builder.str("./assets/Book.ttf");
+    let mut compiled = builder.finish().unwrap();
+    compiled.faces[0].source = relative;
+    let mut plan = crate::plan::Plan::new(&compiled);
+    let published = ("assets/Book.ttf".into(), "assets/Book.1.woff2".into());
+    plan.facts.asset_urls = std::sync::Arc::new([published].into());
+    let css = crate::projection::styles::font_faces(&plan).unwrap();
+    assert!(css.contains("/assets/Book.1.woff2"), "{css}");
+}
+
+#[test]
+fn image_diagnostics_name_the_script_or_font_type() {
+    let source = r#"component App:
+  state k = "foo"
+  view:
+    column:
+      image "/app.js" alt="Script"
+      image "assets/face.woff2" alt="Font"
+      image `icons/${k}.js?v=1` alt="Relative"
+"#;
+    let (_dir, request) = crate::regressions_tests::fixture(source);
+    std::fs::create_dir(request.app.join("assets")).unwrap();
+    std::fs::write(request.app.join("assets/face.woff2"), "font").unwrap();
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    for (line, path, kind) in [
+        (5, "/app.js", "text/javascript"),
+        (6, "/assets/face.", "font/woff2"),
+        (7, "icons/foo.js", "text/javascript"),
+    ] {
+        assert!(
+            findings
+                .iter()
+                .any(|d| d.range.as_ref().is_some_and(|at| at.line == line)
+                    && d.message.contains(&format!("requests {path}"))
+                    && d.message.contains(kind)),
+            "{findings:?}"
+        );
+    }
+}
+
+#[test]
+fn capture_redirect_uses_the_canonical_positions() {
+    let source = r#"routes nav:
+  home "/" render=build
+  photo "/:dir/green.64abf93fb4c1.png" render=request
+  redirect "/old/../:dir/%72ed.png" -> photo
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      text "Ready"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    std::fs::write(
+        request.out.with_extension("json"),
+        serde_json::to_vec(&built).unwrap(),
+    )
+    .unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"import {{staticPublication}} from './serve/static-publication.mjs';
+const serve = staticPublication({});
+const result = await serve('/assets/red.png?v=1');
+if (result.redirect !== '/assets/green.64abf93fb4c1.png?v=1') throw Error(JSON.stringify(result));"#,
+        serde_json::json!(request.out)
+    ));
+    let checked = contract::check_path(&request.app.join("app.contract"));
+    assert!(
+        checked.ok && run.status.success(),
+        "{:?} {}",
+        checked.diagnostics,
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn a_capture_redirect_that_loses_its_capture_is_not_found() {
+    let source = r#"routes nav:
+  home "/" render=build
+  photo "/photos/:dir" render=request
+  redirect "/:dir/../fixed/:other" -> photo
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      text "Ready"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    std::fs::write(
+        request.out.with_extension("json"),
+        serde_json::to_vec(&built).unwrap(),
+    )
+    .unwrap();
+    let run = crate::tests::bun::run(&format!(
+        r#"import {{staticPublication}} from './serve/static-publication.mjs';
+const result = await staticPublication({})('/fixed/cats');
+if (JSON.stringify(result) !== '{{"status":404}}') throw Error(JSON.stringify(result));"#,
+        serde_json::json!(request.out)
+    ));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

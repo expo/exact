@@ -151,6 +151,8 @@ fn menu_names_and_sections_keep_the_existing_placement_rules() {
         "separator dock",
         "file separator separator",
         "dock dock menu(Message)",
+        "dock search",
+        "search file",
     ] {
         let bad = source.replace("separator menu(Message)", invalid);
         assert!(contract::compile(&bad).is_err(), "admitted {invalid}");
@@ -623,31 +625,43 @@ fn interestfor_window() {
     );
 }
 
+/// Measures an app's popovers in a visible window, then in an offscreen one.
+fn measure_popovers(name: &str, id: &str, contract: &str, swift: &str) {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.contract"), contract).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        format!(r#"{{"app":{{"name":"{name}","id":"org.example.{id}"}}}}"#),
+    )
+    .unwrap();
+    let target = workspace_root().join(format!("target/macos-{id}"));
+    let home = exercise_window(app.path(), &target, name, swift, true);
+    let frames = home.path().join("frames.txt");
+    eprintln!("{}", std::fs::read_to_string(&frames).unwrap());
+    super::run_window(&home, name, ["--exact-background"]);
+    eprintln!("{}", std::fs::read_to_string(frames).unwrap());
+}
+
 #[test]
 #[ignore = "measures native popover frames in a visible AppKit window"]
 fn popover_position_area() {
-    let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.contract"),
-        include_str!("sides.contract"),
-    )
-    .unwrap();
-    std::fs::write(
-        app.path().join("app.json"),
-        r#"{"app":{"name":"Definitions","id":"org.example.definitions"}}"#,
-    )
-    .unwrap();
-    let home = exercise_window(
-        app.path(),
-        &workspace_root().join("target/macos-definition"),
+    measure_popovers(
         "Definitions",
+        "definition",
+        include_str!("sides.contract"),
         include_str!("SidesWindow.swift"),
-        true,
     );
-    let frames = home.path().join("frames.txt");
-    eprintln!("{}", std::fs::read_to_string(&frames).unwrap());
-    super::run_window(&home, "Definitions", ["--exact-background"]);
-    eprintln!("{}", std::fs::read_to_string(frames).unwrap());
+}
+
+#[test]
+#[ignore = "measures native popover frames in a visible AppKit window"]
+fn a_popover_stands_at_its_named_box() {
+    measure_popovers(
+        "Anchors",
+        "anchors",
+        include_str!("anchors.contract"),
+        include_str!("AnchorsWindow.swift"),
+    );
 }
 
 #[test]
@@ -664,11 +678,23 @@ fn deferred_context_menus() {
 }
 
 #[test]
-#[ignore = "builds a macOS menu presenter and checks selection in an offscreen window"]
-fn loaded_module_can_present_menus() {
+#[ignore = "clicks a toolbar button in offscreen AppKit windows"]
+fn a_toolbar_button_acts_on_a_click_and_opens_its_menu_on_a_right_click() {
+    for worker in [false, true] {
+        super::mail::exercise_list_fixture(
+            worker,
+            "ToolbarMenu",
+            include_str!("toolbar.contract"),
+            include_str!("ToolbarWindow.swift"),
+        );
+    }
+}
+
+/// An app whose module draws an empty view.
+fn exercise_module(contract: &str, target: &str, swift: &str, visible: bool) {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
-    std::fs::write(dir.join("app.contract"), include_str!("presenter.contract")).unwrap();
+    std::fs::write(dir.join("app.contract"), contract).unwrap();
     std::fs::write(
         dir.join("app.json"),
         r#"{"app":{"name":"Presenter","id":"org.example.presenter"},"modules":["sample-menu"]}"#,
@@ -680,11 +706,28 @@ fn loaded_module_can_present_menus() {
         include_str!("Presenter.swift"),
     )
     .unwrap();
-    exercise_window(
-        dir,
-        &workspace_root().join("target/macos-presenter"),
-        "Presenter",
+    let out = workspace_root().join("target").join(target);
+    exercise_window(dir, &out, "Presenter", swift, visible);
+}
+
+#[test]
+#[ignore = "builds a macOS menu presenter and checks selection in an offscreen window"]
+fn loaded_module_can_present_menus() {
+    exercise_module(
+        include_str!("presenter.contract"),
+        "macos-presenter",
         include_str!("PresenterWindow.swift"),
         false,
+    );
+}
+
+#[test]
+#[ignore = "opens a window, two dialogs and a popover and tabs out of the fields of a module"]
+fn tab_leaves_a_module_for_the_control_beside_it() {
+    exercise_module(
+        include_str!("module-tab.contract"),
+        "macos-module-tab",
+        include_str!("ModuleTabWindow.swift"),
+        true,
     );
 }

@@ -8,9 +8,9 @@
 //! reader). No answer here comes from that read. [`parse`] refuses a value a column
 //! decides; [`metric`], and the parser of a session's links, first write it as a named
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
-use super::{Declaration, Direction, StyleValue};
+use super::{paint::PaintField, Declaration, Direction, StyleValue};
 use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, BindingKey};
-use exact_kernel_style::style::{calc, metrics::Column, roles, theme::typeface};
+use exact_kernel_style::style::{calc, cells, metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
 use exact_plan::{BindingsRow, Plan, Value};
 
@@ -88,16 +88,22 @@ pub(super) fn product_literal(
     parse_with_roles(plan, b, value, allow_roles)
 }
 
-// A bound disabled state can select a grouped colour metric as well as a role.
 pub(super) fn ios_literal(plan: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
-    product_literal(plan, b, value, Column::Ios, true).or_else(|| {
-        match StyleId::from_bit(b.id.into())? {
-            StyleId::TextColor | StyleId::TintColor if !b.written => {
-                metric_literal_colours(plan, b, value, Column::Ios)
-            }
-            _ => None,
-        }
-    })
+    let ink = || metric_literal_colours(plan, b, value, Column::Ios);
+    product_literal(plan, b, value, Column::Ios, true)
+        .or_else(|| grouped_ink(b).then(ink).flatten())
+}
+
+// The Mac host opens a session in the web column.
+pub(super) fn appkit_literal(plan: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
+    let ink = || appkit_metric(plan, b, value, Column::Web);
+    product_literal(plan, b, value, Column::Mac, true)
+        .or_else(|| grouped_ink(b).then(ink).flatten())
+}
+
+// A bound disabled state can select a grouped colour metric as well as a role.
+fn grouped_ink(b: &BindingsRow) -> bool {
+    !b.written && (b.is_style(StyleId::TextColor) || b.is_style(StyleId::TintColor))
 }
 
 pub(crate) fn parse_with_roles_and_themes(
@@ -215,7 +221,7 @@ pub fn app_accent(plan: &Plan) -> Option<[u32; 2]> {
     fixed_role_pair(plan, "AccentColor")
 }
 
-fn fixed_role_pair(plan: &Plan, role: &str) -> Option<[u32; 2]> {
+pub(crate) fn fixed_role_pair(plan: &Plan, role: &str) -> Option<[u32; 2]> {
     plan.theme
         .iter()
         .find(|r| r.slices.len == 0 && plan.str(r.role).eq_ignore_ascii_case(role))
@@ -223,7 +229,7 @@ fn fixed_role_pair(plan: &Plan, role: &str) -> Option<[u32; 2]> {
 }
 
 fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
-    let lit = (super::THEME.colour)(plan, name)?;
+    let lit = theme_colour_value(plan, name)?;
     let mut patch = StyleProps::default();
     let b = BindingsRow {
         kind: exact_plan::BindingKind::Style,
@@ -232,7 +238,19 @@ fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
         written: true,
     };
     set_binding_style(&mut patch, &b, &Value::str(lit), plan).ok()?;
-    literal_pair(patch.text_color)
+    match patch.text_color {
+        ColorValue::Role(role) => resolve_role_pair(plan, role),
+        colour => literal_pair(colour),
+    }
+}
+
+/// Each fixed colour of the theme, by its name.
+pub(super) fn theme_pairs(plan: &Plan) -> impl Iterator<Item = (&str, [u32; 2])> {
+    plan.theme
+        .iter()
+        .filter(|r| r.kind == 0 && r.slices.len == 0)
+        .map(|r| plan.str(r.name))
+        .filter_map(|name| Some((name, literal_role(plan, name)?)))
 }
 
 pub(super) fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
@@ -246,6 +264,7 @@ pub(super) fn theme_colour_value<'p>(plan: &'p Plan, name: &str) -> Option<&'p s
                 ColorValue::parse_light_dark(css),
                 Some(ColorValue::LightDark(..) | ColorValue::Wide(_))
             )
+            || roles::role(css).is_some_and(|role| !roles::tint(role))
     })
 }
 
@@ -387,9 +406,13 @@ fn set(
         ColorValue::Platform(id) if !allow_roles => Some(roles::platform(id)?.fallback),
         c => Some(c),
     };
-    if matches!(id, K::BackgroundImage | K::BoxShadow) {
+    if matches!(
+        id,
+        K::BackgroundImage | K::BoxShadow | K::TextShadow | K::Filter
+    ) {
         use super::paint::{ShadowColour, ShadowLayer, ShadowList};
-        if matches!(value, Value::Option(None)) {
+        use exact_kernel_style::svg::filter::FilterFn;
+        if matches!(value, Value::Option(None)) || id == K::Filter && unsets(binding.id, value) {
             return Some(Declaration::Clear);
         }
         let mut patch = StyleProps::default();
@@ -400,6 +423,44 @@ fn set(
         if !patch.mask.has(id) {
             return None;
         }
+        let colour = |colour| match colour {
+            None => Some(ShadowColour::Current),
+            Some(ColorValue::Role(id)) if !allow_roles => {
+                Some(ShadowColour::Pair(resolve_role_pair(plan, id)?))
+            }
+            Some(c) => fixed_or_pair(
+                platform_fallback(c)?,
+                ShadowColour::Fixed,
+                ShadowColour::Pair,
+            ),
+        };
+        let alpha = |x, y, blur, ink| {
+            Some(ShadowLayer {
+                colour: colour(ink)?,
+                geometry: [x, y, blur, 0.].map(f32::to_bits),
+                inset: false,
+                drop: true,
+            })
+        };
+        if id == K::Filter {
+            if let Some(radius) = paint_values::foreground_blur_radius(&patch.filter) {
+                return Some(Declaration::Paint(super::paint::PaintOp::foreground_blur(
+                    radius.to_bits(),
+                )));
+            }
+            let [FilterFn::DropShadow(x, y, blur, ink)] = patch.filter.0.as_slice() else {
+                return None;
+            };
+            let layer = alpha(*x, *y, *blur, *ink)?;
+            return Some(Declaration::Shadows(ShadowList::new(Box::new([layer]))));
+        }
+        if id == K::TextShadow {
+            let Some(s) = patch.text_shadow.shadow() else {
+                return Some(Declaration::EmptyShadow);
+            };
+            let layer = alpha(s.offset.x, s.offset.y, s.blur * 0.5, s.color)?;
+            return Some(Declaration::Shadows(ShadowList::text(Box::new([layer]))));
+        }
         let layers = patch.box_shadow.shadows();
         if layers.is_empty() {
             return Some(Declaration::EmptyShadow);
@@ -408,18 +469,10 @@ fn set(
             .iter()
             .map(|s| {
                 Some(ShadowLayer {
-                    colour: match s.color {
-                        ColorValue::Role(id) if !allow_roles => {
-                            ShadowColour::Pair(resolve_role_pair(plan, id)?)
-                        }
-                        c => fixed_or_pair(
-                            platform_fallback(c)?,
-                            ShadowColour::Fixed,
-                            ShadowColour::Pair,
-                        )?,
-                    },
+                    colour: colour(Some(s.color))?,
                     geometry: [s.offset.x, s.offset.y, s.blur, s.spread].map(f32::to_bits),
                     inset: s.inset,
+                    drop: false,
                 })
             })
             .collect::<Option<Box<[_]>>>()?;
@@ -431,6 +484,9 @@ fn set(
     if let Some(field) = super::paint::field(id.name()) {
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
             return Some(Declaration::Clear);
+        }
+        if field == PaintField::ColorScheme {
+            return super::parse_scalar_open(plan, binding, value);
         }
         if field.is_timeline() {
             return paint_values::timeline(plan, binding, value).map(Declaration::Timeline);
@@ -471,12 +527,14 @@ fn set(
         | K::PlaceholderColor
         | K::PointerEvents
         | K::ScrollbarWidth
+        | K::OverscrollBehaviorY
         | K::ScrollSnapType
         | K::ScrollSnapStop
         | K::ScrollSnapAlign
         | K::AspectRatio
         | K::LetterSpacing
-        | K::LineClamp => None,
+        | K::LineClamp
+        | K::Fit => None,
         _ if box_property.is_some() => None,
         _ => return None,
     };
@@ -508,7 +566,9 @@ fn set(
         if lower.contains("color(--")
             || text.contains("-exact-platform-color(")
             || (box_property.is_some_and(|p| {
-                p.border_width_side().is_none() || lower.trim() != "-exact-hairline"
+                let whole = lower.trim();
+                (p.border_width_side().is_none() || whole != "-exact-hairline")
+                    && !exact_kernel_style::style::relative::is_system(whole)
             }) && lower.contains("-exact-")
                 && !lower.contains("env(-exact-")
                 && !lower.contains("var(--exact-safe-area-inset-")
@@ -577,7 +637,11 @@ fn set(
             }
             _ => return None,
         },
-        K::ScrollbarWidth | K::ScrollSnapType | K::ScrollSnapStop | K::ScrollSnapAlign => {
+        K::ScrollbarWidth
+        | K::OverscrollBehaviorY
+        | K::ScrollSnapType
+        | K::ScrollSnapStop
+        | K::ScrollSnapAlign => {
             let RowValue::Enum(word) = patch.get(id) else {
                 return None;
             };
@@ -608,6 +672,7 @@ fn set(
             None => StyleValue::Factor(patch.letter_spacing.to_bits()),
         },
         K::LineClamp => StyleValue::Integer(patch.line_clamp),
+        K::Fit => StyleValue::Factor(patch.fit.to_bits()),
         // A relative row holds a provisional length until the host supplies its body size.
         K::LineHeight | K::FontSize => match patch.relative.get(id) {
             Some((Unit::FontMath(expr), _)) => {
@@ -617,7 +682,12 @@ fn set(
                 exact_kernel_style::Dimension::Viewport(axis, amount),
             )),
             Some((Unit::Rem, n)) if n >= 0. && n.is_finite() => StyleValue::Rem(n.to_bits()),
-            Some((Unit::Em, n)) if n >= 0. && n.is_finite() => StyleValue::Factor(n.to_bits()),
+            // A child inherits the length that `em` makes here, and the multiple of a bare number.
+            Some((Unit::Em, n)) if n >= 0. && n.is_finite() => match id {
+                K::LineHeight => StyleValue::Em(n.to_bits()),
+                _ => StyleValue::Factor(n.to_bits()),
+            },
+            Some((Unit::LineGap, px)) => exact_core::style_ir::literal::line_gap(px)?,
             _ if id == K::LineHeight => match patch.line_height {
                 exact_kernel_style::LineHeight::Normal => StyleValue::Auto,
                 exact_kernel_style::LineHeight::Number(n) if n.is_finite() && n >= 0. => {
@@ -711,9 +781,27 @@ pub(super) fn parse_in_column(
         return safe_area(value, column);
     }
     let allow_roles = supports_colour_roles(Some(column));
-    match in_column(plan, b, value, column) {
+    let declared = match in_column(plan, b, value, column) {
         Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
         None => parse_with_roles(plan, b, value, allow_roles),
+    };
+    terminal_rows(b, value, column, declared?)
+}
+
+/// Every line of a terminal is one row, whatever the element's font.
+fn terminal_rows(
+    b: &BindingsRow,
+    value: &Value,
+    column: Column,
+    declared: Declaration,
+) -> Option<Declaration> {
+    match (column, declared) {
+        (Column::Terminal, Declaration::Set(StyleValue::Math(id))) if math::in_lines(id) => {
+            let style = StyleId::from_bit(u32::from(b.id))?;
+            let length = cells::terminal_length(style, math::dimension(id)?)?;
+            box_values::dimension(super::style_operand(style)?, length, value).map(Declaration::Set)
+        }
+        (_, declared) => Some(declared),
     }
 }
 
@@ -798,12 +886,18 @@ pub(super) fn metric_with_roles(
             .as_str()
             .and_then(exact_kernel_style::style::metrics::sheet)
             .is_some();
-    match parse_metric(plan, b, value, &written, column, allow_roles)? {
+    let declared = parse_metric(plan, b, value, &written, column, allow_roles)?;
+    match terminal_rows(b, value, column, declared)? {
         d @ Declaration::Clear => Some(d),
         d @ Declaration::Paint(_) if is_paint => Some(d),
         d @ Declaration::Set(StyleValue::Em(_)) if row_length => Some(d),
         d @ Declaration::Set(StyleValue::Rem(_)) if id == StyleId::FontSize => Some(d),
-        d @ Declaration::Set(StyleValue::Math(_)) if id == StyleId::LineHeight => Some(d),
+        d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Em(_))
+            if id == StyleId::LineHeight =>
+        {
+            Some(d)
+        }
+        d @ Declaration::Set(StyleValue::Math(sum)) if math::in_lines(sum) => Some(d),
         Declaration::Set(
             v @ (StyleValue::Length(_)
             | StyleValue::ControllerMargin(_)
@@ -1040,9 +1134,8 @@ pub(super) fn guards(
         }
         s => {
             let raw = s.as_str()?;
-            // Display consumes the keyword itself. A token's colour is never a display value.
-            let resolved =
-                exact_core_plan::theme_fixed_value(p, id, raw).filter(|_| id != StyleId::Display);
+            let resolved = exact_core_plan::theme_fixed_value(p, id, raw)
+                .filter(|_| !matches!(id, StyleId::Display | StyleId::ColorScheme));
             // Both layout and paint pass the base name to the column reader.
             // Share its arm with direct uses instead of emitting one per alias.
             let mut word = raw;
@@ -1067,6 +1160,7 @@ pub(super) fn guards(
 
 #[path = "lengths.rs"]
 mod lengths;
+pub use lengths::loaded_input;
 use lengths::{open_results, Source};
 
 #[derive(Default)]

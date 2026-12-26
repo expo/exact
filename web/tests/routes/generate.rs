@@ -110,14 +110,14 @@ pub fn shapes(label: &str, subject: &str) -> Vec<Case> {
 }
 // Read string tokens, not lines: a row may span lines or share a line with another.
 // Raw Contract programs are inventoried separately, never treated as URL literals.
-pub fn literals(source: &str) -> Vec<(usize, String)> {
-    fn tokens(stream: proc_macro2::TokenStream, out: &mut Vec<(usize, String)>) {
+pub fn literals(source: &str) -> Vec<String> {
+    fn tokens(stream: proc_macro2::TokenStream, out: &mut Vec<String>) {
         for t in stream {
             match t {
                 proc_macro2::TokenTree::Group(g) => tokens(g.stream(), out),
                 proc_macro2::TokenTree::Literal(l) => {
                     if let Ok(s) = syn::parse_str::<syn::LitStr>(&l.to_string()) {
-                        out.push((l.span().start().line, s.value()));
+                        out.push(s.value());
                     }
                 }
                 _ => {}
@@ -136,9 +136,6 @@ fn domain(marker: &str) -> Vec<String> {
         .expect("engine URL domain moved: update reader")
         .1;
     literals(&format!("[{}]", tail.split_once(']').unwrap().0))
-        .into_iter()
-        .map(|(_, v)| v)
-        .collect()
 }
 fn prefixes() -> Vec<String> {
     let mut out = BTreeSet::new();
@@ -211,7 +208,7 @@ pub fn url_rows() -> Vec<Value> {
     ];
     let mut out = vec![];
     for file in sources {
-        for (line, text) in literals(&std::fs::read_to_string(root().join(file)).unwrap()) {
+        for text in literals(&std::fs::read_to_string(root().join(file)).unwrap()) {
             let urls: Vec<String> = if text.contains('{') {
                 template_urls(&text)
             } else if text.starts_with('/') && !text.contains(['{', '\n']) {
@@ -241,9 +238,7 @@ pub fn url_rows() -> Vec<Value> {
             } else {
                 ""
             };
-            out.push(
-                json!({"source":file,"line":line,"token":text,"urls":urls,"inapplicable":reason}),
-            );
+            out.push(json!({"source":file,"token":text,"urls":urls,"inapplicable":reason}));
         }
     }
     out
@@ -353,7 +348,13 @@ pub fn witnesses() -> Vec<Case> {
         root("replace-tail", tail, &["visits", "url"]),
         item("counter-back", json!([up, about, back]), &["count"]),
         case("plus", FIXTURE, "/?q=a+b", json!([]), &["url"]),
-        case("reserved", FIXTURE, "/?_campaign=1", json!([]), &["entry"]),
+        case(
+            "reserved",
+            FIXTURE,
+            "/?_outlet.side=%2F",
+            json!([]),
+            &["entry"],
+        ),
         item("return-A-old-first", return_a(1, 3), &["deliveries"]),
         item("refused-live", refused, &["url", "count", "deliveries"]),
         case(
@@ -513,10 +514,14 @@ pub fn notes_cases() -> Vec<Case> {
     let pinned = json!({"op":"reply","ticket":2,"body":{"id":2,"title":"Two","pinned":true}});
     let saved = json!([reply(1),second,pinned,{"op":"edit","value":"Saved draft"},
         {"op":"save"},back,reply(3),reply(4),{"op":"press","id":"row-1"}]);
+    // The answer of a save comes while another note is open and loaded.
+    let saved_late = json!([reply(1),second,pinned,{"op":"edit","value":"Saved draft"},
+        {"op":"save"},back,{"op":"press","id":"row-1"},reply(4),reply(3),reply(5)]);
     vec![
         notes("notes-eleven", json!(eleven)),
         notes("notes-slice", json!(drive(rows, 0..18))),
         notes("notes-save-left", saved),
+        notes("notes-save-other", saved_late),
         notes(
             "notes-back-request",
             json!([reply(1), second, back, reply(2)]),

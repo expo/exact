@@ -36,6 +36,8 @@ pub enum AttrTarget {
     MediaMetadata,
     /// A draggable link's public and local representations (LLP 1263.003 D1).
     DataTransfer,
+    /// `requires=` on a grouped row: the compiler checks it and no host reads it.
+    RequiredLayout,
 }
 /// A tag's node type, its fixed rows, and how positional arguments land.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,13 +84,7 @@ pub fn tag(name: &str) -> Option<Tag> {
             ],
             &[(PropId::SemanticTag, "widget-surface")],
         ),
-        "column" => view(
-            &[
-                (StyleId::Display, "flex"),
-                (StyleId::FlexDirection, "column"),
-            ],
-            &[],
-        ),
+        "column" => view(COLUMN, &[]),
         "row" => view(
             &[(StyleId::Display, "flex"), (StyleId::FlexDirection, "row")],
             &[],
@@ -107,6 +103,13 @@ pub fn tag(name: &str) -> Option<Tag> {
         "section" => view(&[], &[(PropId::SemanticTag, "section")]),
         "fieldset" => view(&[], &[(PropId::SemanticTag, "fieldset")]),
         "legend" => view(&[], &[(PropId::SemanticTag, "legend")]),
+        "details" => view(&[], &[(PropId::SemanticTag, "details")]),
+        "summary" => Tag {
+            node_type: NodeType::Pressable,
+            fixed_styles: &[],
+            fixed_props: &[(PropId::SemanticTag, "summary")],
+            positional: None,
+        },
         "footer" => view(&[], &[(PropId::SemanticTag, "footer")]),
         "article" => view(&[], &[(PropId::SemanticTag, "article")]),
         "aside" => view(&[], &[(PropId::SemanticTag, "aside")]),
@@ -453,6 +456,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // the six actions by `setActionHandler`'s names, and the seconds a
         // seek moves when the platform gives none.
         "metadata" => MediaMetadata,
+        "requires" => AttrTarget::RequiredLayout,
         "dataTransfer" => DataTransfer,
         "decorations" => Prop(Decorations),
         // LLP 1045.000 D3: a Markdown node's atom kinds and faces (the
@@ -487,6 +491,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "min" => Prop(Min),
         "max" => Prop(Max),
         "step" => Prop(Step),
+        "-exact-neutral-value" => Prop(NeutralValue),
         "rows" => Prop(Rows),
         "maxlength" => Prop(Maxlength),
         "cancel" => Handler("cancel"),
@@ -669,12 +674,15 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "aria-busy" => Prop(AccessibilityBusy),
         "aria-atomic" => Prop(AccessibilityAtomic),
         "autofocus" => Prop(Autofocus),
+        "-exact-accessibility-default-focus" => Prop(AccessibilityDefaultFocus),
         "action" => Prop(Action),
         "aria-label" => Prop(AccessibilityLabel),
+        "aria-actions" => Prop(AccessibilityActions),
         "-exact-menu" => Prop(MenuPlacement),
         "-exact-menu-remove" => Prop(MenuRemove),
         "-exact-menu-keys" => Prop(MenuKeys),
         "-exact-return-presses" => Prop(ReturnPresses),
+        "-exact-button-role" => Prop(ButtonRole),
         "aria-keyshortcuts" => Prop(AccessibilityKeyShortcuts),
         "aria-description" => Prop(AccessibilityHint),
         "aria-level" => Prop(AccessibilityHeadingLevel),
@@ -772,6 +780,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // platform's checkmark (D3).
         "id" => Prop(Id),
         "popover" => Prop(Popover),
+        "anchor-name" => Prop(AnchorName),
+        "position-anchor" => Prop(PositionAnchor),
         "interestfor" => Prop(Interestfor),
         "popovertarget" => Prop(Popovertarget),
         "popovertargetaction" => Prop(Popovertargetaction),
@@ -968,11 +978,11 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "ellipsizeMode" => "text-overflow",
         "textTransform" => "text-transform",
         "fontVariant" => "font-variant-numeric",
-        // UIKit's shrink-to-fit (LLP 1116.001 D1.4).
-        "adjustsFontSizeToFitWidth"
+        "-exact-fit"
+        | "adjustsFontSizeToFitWidth"
         | "adjustsFontSizeToFit"
         | "minimumScaleFactor"
-        | "minimumFontScale" => "-exact-fit",
+        | "minimumFontScale" => "text-fit",
         "justify" | "justifyContent" => "justify-content",
         "overflowX" => "overflow-x",
         "overflowY" => "overflow-y",
@@ -982,6 +992,9 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "tabIndex" => "tabindex",
         "hint" | "accessibilityHint" => "aria-description",
         "headingLevel" => "aria-level",
+        "accessibilityActions" | "accessibilityCustomActions" => "aria-actions",
+        "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
+        "neutralValue" => "-exact-neutral-value",
         "inputMode" | "keyboardType" => "inputmode",
         "enterKeyHint" | "returnKeyType" => "enterkeyhint",
         "autoComplete" | "textContentType" | "autoCompleteType" => "autocomplete",
@@ -1047,6 +1060,42 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+/// Where a `scroll` opens: at the end of the one axis it scrolls along, `x`.
+fn validate_scroll_start(
+    expanded: &[contract_syntax::Attr],
+    start: &contract_syntax::Attr,
+) -> Result<(), super::LowerError> {
+    use contract_syntax::Expr;
+    if !matches!(&start.value, Expr::Str(s, _) if matches!(s.as_str(), "start" | "end")) {
+        return super::err(
+            "lower-attr-value",
+            "`scroll-start` is `start` (the default) or `end` (the scroll opens at its trailing edge)",
+            start.span,
+        );
+    }
+    if !super::overflow::Overflow::of(expanded, "scroll").clipped_horizontal() {
+        return super::err(
+            "lower-scroll-start",
+            "`scroll-start` on a `scroll` needs one that scrolls sideways only: write `overflow-x=\"scroll\" overflow-y=\"hidden\"`. A vertical transcript is a `list virtualized=true` (`contract vocab chat-thread`)",
+            start.span,
+        );
+    }
+    if let Some(offset) = expanded
+        .iter()
+        .find(|a| matches!(a.name.as_str(), "scrollLeft" | "scrollTop"))
+    {
+        return super::err(
+            "lower-scroll-start",
+            format!(
+                "`{}` and `scroll-start` both say where this scroll opens; keep one",
+                offset.name
+            ),
+            offset.span,
+        );
+    }
+    Ok(())
+}
+
 // A list's row-size estimate is the virtualized list's host policy (LLP 1010
 // §6.5); the fixed-height windowed list it once also named is deleted (LLP
 // 1070 stage 1), so a hint without `virtualized=true` says how to migrate.
@@ -1064,6 +1113,10 @@ pub(crate) fn validate_list(
     // checked with the list's, `collection.rs`).
     for name in ["initial-item-count", "scroll-start"] {
         if let Some(a) = expanded.iter().find(|a| a.name == name && !virtualized) {
+            if name == "scroll-start" && tag == "scroll" {
+                validate_scroll_start(expanded, a)?;
+                continue;
+            }
             let why =
                 format!("`{name}` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)");
             return super::err("lower-list-virtualized", why, a.span);
@@ -1158,9 +1211,6 @@ pub(crate) fn html_tag(name: &str) -> Option<&'static str> {
             "there is no `form`: a field's Enter is its `submit` (`input … submit=save`), and a `button`'s `press` acts"
         }
         "grid" => "a grid is `view display=\"grid\"` with `grid-template-columns`, or a `column` of `row`s",
-        "details" | "summary" => {
-            "there is no `details`: keep `open` in state, show the body `if open`, and toggle it from a `button`"
-        }
         "hstack" | "vstack" | "stack" | "flex" => "a horizontal stack is `row`, a vertical one `column`",
         "container" | "card" => "a box is `view` (or `column`, `row`), styled by a `style` declared in this file",
         "spacer" => "a spacer is `view flex=1` in a `row` or `column`",
@@ -1237,8 +1287,15 @@ pub(crate) fn multicol_on_flex(
     tag: &str,
     a: &contract_syntax::Attr,
 ) -> Result<(), crate::LowerError> {
-    let multicol = matches!(
-        a.name.as_str(),
+    if multicol(&a.name) {
+        return crate::err("lower-attr-tag", format!("`{}` makes a block a multi-column container, and `{tag}` makes a flex or grid container, where CSS ignores it; write `view` (a block) for columns", a.name), a.span);
+    }
+    Ok(())
+}
+
+pub(crate) fn multicol(name: &str) -> bool {
+    matches!(
+        name,
         "columns"
             | "column-count"
             | "column-width"
@@ -1247,11 +1304,7 @@ pub(crate) fn multicol_on_flex(
             | "column-rule-width"
             | "column-rule-style"
             | "column-rule-color"
-    );
-    if multicol {
-        return crate::err("lower-attr-tag", format!("`{}` makes a block a multi-column container, and `{tag}` makes a flex or grid container, where CSS ignores it; write `view` (a block) for columns", a.name), a.span);
-    }
-    Ok(())
+    )
 }
 
 impl crate::Lowerer<'_> {
@@ -1279,6 +1332,7 @@ impl crate::Lowerer<'_> {
         parent_tag: Option<&str>,
         attrs: &[contract_syntax::Attr],
         children: &[contract_syntax::Node],
+        at: contract_syntax::Span,
         scope: &crate::Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -1287,6 +1341,12 @@ impl crate::Lowerer<'_> {
         let Some(chosen) = self.link_colour(tag, parent_tag, attrs, children) else {
             return;
         };
+        // An author's colour wins over this one. A class that is only sometimes on, and sets one,
+        // is a choice between the two.
+        let ink = attrs.iter().rfind(|a| a.name == "color");
+        if ink.is_none_or(|a| crate::control_roles::may_be(&a.value, "LinkText")) {
+            self.cx.accent_link.get_or_insert(at);
+        }
         let link = match &chosen {
             Expr::Str(word, _) if word == "LinkText" => self.fixed(true, "LinkText"),
             // A value the attribute's own lowering refuses is said there.
@@ -1358,3 +1418,9 @@ impl crate::Lowerer<'_> {
         })
     }
 }
+
+/// The layout of a `column`.
+pub(crate) const COLUMN: &[(StyleId, &str)] = &[
+    (StyleId::Display, "flex"),
+    (StyleId::FlexDirection, "column"),
+];

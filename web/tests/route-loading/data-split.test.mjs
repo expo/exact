@@ -8,6 +8,9 @@
 // A failed fetch refuses held presses and the next press fetches again and lands once
 // (LLP 1177.022 I1, I2). The page also fetches again by itself, when the person types and when
 // the browser is back online, and keeps the typed text.
+// A navigation whose view cannot be fetched leaves the page and its address, and opens a new
+// document if the server no longer has the file. A client shell drops a held press that comes too
+// late for its command, and runs a gesture and a live reader under the policy it records.
 // A navigation waiting for its route's module is dropped when Back or a new visit supersedes it.
 // A cold entry reads its query as the monolithic publication does, and an app that only reads
 // data splits and navigates the same way, drawing both branches of its item route and a home
@@ -17,11 +20,17 @@
 // the manifest are refused.
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
-import {createHash} from 'node:crypto';
 import {mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, relative, resolve} from 'node:path';
+import {
+  sites, json, serveNotes, serveItems, openPage, titled, texted, sorted, noViolations, seedRuntime,
+  seedDocument, replaceOnce, typedEarly, savedBetween, clickCounts, clearedEarly,
+  replacedWhileOpening, backWhileOpening, heldPress, fetchedAgain, heldCopy, ranHeld, droppedHeld,
+  heldInside, ranInside, actedMeanwhile, keptAct, failedView, failedAsStated, adoptedAgain,
+  typedKept, savedInOrder, stayedCleared, stayedReplaced, stayedBack, landedOnce,
+} from './data-split-acts.mjs';
 import {listedRouteTests} from './listed-route.mjs';
-import {policyOf, refusesToListen, withPublicationHost} from './publication-host.mjs';
+import {refusesToListen, withPublicationHost} from './publication-host.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
@@ -30,9 +39,7 @@ const engines = {
   firefox: process.env.FIREFOX_BIN ? {executablePath: process.env.FIREFOX_BIN} : {},
   webkit: process.env.WEBKIT_BIN ? {executablePath: process.env.WEBKIT_BIN} : {},
 };
-const initial = [{id: 1, title: 'Groceries'}, {id: 2, title: 'Ideas'}];
 let work, publisher;
-const sites = {};
 
 // Publishes `app` into the work directory: split (`deferred` null) or whole (false).
 function publish(name, app, deferred = null) {
@@ -84,12 +91,15 @@ component App:
     nav = push(nav, url)
   action edit:
     nav = replace(nav, "/?q=edit")
+  action add:
+    count = count + 100
   view:
     column:
       text count.toString() testId="count"
       text searchParam(top(nav), "q") testId="query"
       button "Edit" press=edit testId="edit"
       button "Next" press=visit("/solo") testId="next"
+      button "Add" press=add testId="add"
       link href="/solo" testId="plain":
         text "Plain"
       link href="/solo" press=visit("/solo") testId="link":
@@ -107,6 +117,36 @@ ${Array.from({length: 330}, (_, i) => '        text "Valuation workspace entry n
     writeFileSync(join(app, 'app.contract'), tools.replace('      text count', field + '      text count'));
     sites[name] = publish(name, relative(root, app));
   }
+  writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'test.route.press', name: 'Press'},
+    grants: ['clipboard.write'], web_live_markdown: true, web_routes: {client_shell: true}}));
+  const press = tools.replaceAll('render=build', 'render=client').replace('component App:', `type Note = { id: string, text: string }
+type Feed = { entries: Note[] }
+source feed(room: string) -> Feed:
+  url "https://routes.example/feed/{room}"
+component App:
+  state pointed = false
+  resource replies = feed(top(nav).name) as shape Feed else empty()`)
+    .replace('  view:', `  action copy:
+    copyText("copied")
+  action over(on: bool):
+    pointed = on
+  action left:
+    count = count + 10
+  view:`)
+    .replace('      text count', `      button "Copy" press=copy testId="copy"
+      button "Watched" press=copy hover=over testId="watched"
+      input type="checkbox" checked=pointed press=copy aria-label="Boxed" testId="boxed"
+      row role="button" aria-label="Row" press=copy testId="row":
+        button "Over" press=add hover=over testId="over"
+        input type="checkbox" checked=pointed press=add aria-label="Inner" testId="inner"
+      button "Part" press=visit("/solo#part") testId="part"
+      text top(nav).fragment testId="fragment"
+      column width=300 height=64 testId="card" gesture="swipe(both, knee=64, commit=110)" swipeleft=left
+      for entry in replies.entries key=entry.id:
+        text entry.text markup="markdown" testId="reply"
+      text count`);
+  writeFileSync(join(app, 'app.contract'), press);
+  sites.press = publish('press', relative(root, app));
   const read = readFileSync(join(root, 'web/tests/route-loading/read-routes/app.contract'), 'utf8');
   const rows = Array.from({length: 32}, (_, i) => '        text "Home row ' + i + '"').join('\n');
   const shell = read.replace('      if entry.name == "about":', rows + '\n      if entry.name == "about":');
@@ -136,362 +176,9 @@ afterAll(() => { if (work) rmSync(work, {force: true, recursive: true}); });
 
 listedRouteTests(engines, () => work, (name, app) => publish(name, relative(root, app)));
 
-const json = body => ({json: body, headers: {'access-control-allow-origin': '*'}});
-
-// Serves the notes origin; `saves` collects each PATCH body and `reads` each path read.
-async function serveNotes(page, saves = [], reads = []) {
-  const notes = structuredClone(initial);
-  await page.route('https://notes.example/**', async route => {
-    const {pathname} = new URL(route.request().url()), id = Number(pathname.split('/')[2]);
-    if (route.request().method() === 'GET') reads.push(pathname);
-    if (route.request().method() === 'PATCH') {
-      const body = JSON.parse(route.request().postData());
-      saves.push(body);
-      const note = notes.find(n => n.id === id);
-      note.title = body.title;
-      return route.fulfill(json(note));
-    }
-    return route.fulfill(json(Number.isNaN(id) ? notes : notes.find(n => n.id === id)));
-  });
-}
-
-// Serves the routed fixtures' origin: each item is titled by its id.
-const serveItems = (page, reads) => page.route('https://routes.example/**', route => {
-  const id = new URL(route.request().url()).pathname.split('/')[2];
-  reads?.push(id);
-  return route.fulfill(json({id, title: 'Item ' + id}));
-});
-
-async function openPage(browser) {
-  const page = await browser.newPage();
-  await page.addInitScript(() => {
-    window.violations = [];
-    document.addEventListener('securitypolicyviolation', e => window.violations.push(e.violatedDirective + ' ' + e.blockedURI));
-  });
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  const modules = [];
-  page.on('request', request => {
-    const path = new URL(request.url()).pathname;
-    if (path.startsWith('/regions/')) modules.push(path);
-  });
-  return {page, errors, modules};
-}
-
-const titled = (page, title) =>
-  page.waitForFunction(title => document.querySelector('[data-testid=title]')?.value === title, title);
-const texted = (page, id, text) =>
-  page.waitForFunction(([id, text]) => document.querySelector(`[data-testid=${id}]`)?.textContent === text, [id, text]);
-const sorted = paths => [...paths].sort();
-const noViolations = async (page, when) => assert.deepEqual(await page.evaluate(() => window.violations), [], when);
-
-// Serves the runtime as `edit` rewrites it, under an import map that authenticates the edit and
-// a policy that names the edited map.
-async function seedRuntime(page, {out, regions}, edit) {
-  const original = readFileSync(join(out, regions.continuation.slice(1)), 'utf8');
-  const seeded = edit(original);
-  assert.notEqual(seeded, original, 'the seed changes the runtime');
-  const integrity = text => 'sha256-' + createHash('sha256').update(text).digest('base64url');
-  await page.route('**/*', async route => {
-    const request = route.request();
-    if (new URL(request.url()).pathname === regions.continuation)
-      return route.fulfill({body: seeded, contentType: 'text/javascript'});
-    if (request.resourceType() !== 'document') return route.fallback();
-    const response = await route.fetch();
-    const html = (await response.text()).replace(integrity(original), integrity(seeded));
-    return route.fulfill({response, body: html, headers: {...response.headers(), 'content-security-policy': policyOf(html)}});
-  });
-}
-
-// Serves each document as `edit` rewrites it, under a policy that names its edited scripts.
-async function seedDocument(page, edit) {
-  await page.route('**/*', async route => {
-    if (route.request().resourceType() !== 'document') return route.fallback();
-    const response = await route.fetch();
-    const original = await response.text(), html = edit(original);
-    assert.notEqual(html, original, 'the seed changes the document');
-    return route.fulfill({response, body: html, headers: {...response.headers(), 'content-security-policy': policyOf(html)}});
-  });
-}
-const replaceOnce = (text, anchor, by) => {
-  assert.equal(text.split(anchor).length, 2, 'the seed has exactly one anchor: ' + anchor);
-  return text.replace(anchor, by);
-};
-
-// Types into the detail's title while every module is held, then saves: what the field holds
-// after activation and the titles saved. `seed` edits the page first.
-async function typedEarly(browser, seed) {
-  let reading;
-  await withPublicationHost(sites.notes.out, async origin => {
-    const {page, errors} = await openPage(browser);
-    const saves = [], reads = [];
-    await serveNotes(page, saves, reads);
-    await seed?.(page);
-    let release;
-    const held = new Promise(resolve => { release = resolve; });
-    // The held fetch falls back to the seed's handler, which serves the seeded runtime.
-    await page.route('**/regions/**', async route => { await held; await route.fallback(); });
-    // A held module fetch holds the load event in some engines.
-    await page.goto(`${origin}notes/1`, {waitUntil: 'domcontentloaded'});
-    await page.getByTestId('title').click();
-    await page.keyboard.type('Typed early');
-    release();
-    // The activated page reads the note it shows.
-    for (let wait = 0; wait < 200 && !reads.includes('/notes/1'); wait++) await page.waitForTimeout(50);
-    assert.ok(reads.includes('/notes/1'), 'the page activated');
-    await page.waitForTimeout(300);
-    const value = await page.getByTestId('title').inputValue();
-    await page.getByTestId('save').click();
-    for (let wait = 0; wait < 40 && !saves.length; wait++) await page.waitForTimeout(50);
-    await page.waitForTimeout(200);
-    reading = {value, saved: saves.map(s => s.title), errors, seeded: await page.evaluate(() => self.regionSeeded === 1)};
-    await page.close();
-  });
-  return reading;
-}
-
-// On a held detail, types `A`, presses Save, then changes the title to `B`, and releases the
-// modules: the titles saved and what the field holds.
-async function savedBetween(browser, seed) {
-  let reading;
-  await withPublicationHost(sites.notes.out, async origin => {
-    const {page, errors} = await openPage(browser);
-    const saves = [], reads = [];
-    await serveNotes(page, saves, reads);
-    await seed?.(page);
-    let release;
-    const held = new Promise(resolve => { release = resolve; });
-    await page.route('**/regions/**', async route => { await held; await route.fallback(); });
-    await page.goto(`${origin}notes/1`, {waitUntil: 'domcontentloaded'});
-    await page.getByTestId('title').click();
-    await page.keyboard.type('A');
-    await page.getByTestId('save').click();
-    await page.getByTestId('title').fill('B');
-    release();
-    for (let wait = 0; wait < 200 && !saves.length; wait++) await page.waitForTimeout(50);
-    await page.waitForTimeout(500);
-    reading = {saved: saves.map(s => s.title), value: await page.getByTestId('title').inputValue(), errors};
-    await page.close();
-  });
-  return reading;
-}
-
-async function clickCounts(browser, seed) {
-  await withPublicationHost(sites.read.out, async origin => {
-    const {page, errors} = await openPage(browser);
-    await seed?.(page);
-    let release;
-    const held = new Promise(resolve => { release = resolve; });
-    await page.route('**/regions/**', async route => { await held; await route.fallback(); });
-    await page.goto(origin, {waitUntil: 'domcontentloaded'});
-    const button = page.getByTestId('clear');
-    const box = page.getByTestId('keep');
-    const changes = page.getByTestId('changes');
-    await box.click();
-    await button.dblclick();
-    await box.press('Space');
-    await box.click();
-    await button.press('Space');
-    assert.equal(await changes.textContent(), '', 'the checkbox changes are still pending');
-    release();
-    await page.waitForFunction(() => document.querySelector('[data-testid=changes]').textContent.length === 3);
-    assert.deepEqual([await changes.textContent(), await box.isChecked()], ['101', true]);
-    await button.click();
-    await button.press('Space');
-    assert.deepEqual(errors, []);
-    const counts = await page.getByTestId('clicks').textContent();
-    assert.equal(counts, seed ? '00010' : '12010');
-    await page.close();
-  });
-}
-
-// On a held home, types `A` into the draft, presses Clear, then, when `next`, presses the
-// destination field with no edit between, and releases the modules: what the draft holds after
-// activation.
-async function clearedEarly(browser, seed, next = false) {
-  let reading;
-  await withPublicationHost(sites.read.out, async origin => {
-    const {page, errors} = await openPage(browser);
-    await serveItems(page);
-    await seed?.(page);
-    let release;
-    const held = new Promise(resolve => { release = resolve; });
-    await page.route('**/regions/**', async route => { await held; await route.fallback(); });
-    await page.goto(origin, {waitUntil: 'domcontentloaded'});
-    await page.getByTestId('draft').click();
-    await page.keyboard.type('A');
-    await page.getByTestId('clear').click();
-    if (next) await page.getByTestId('destination').click();
-    await page.getByTestId('clear').evaluate(button =>
-      button.addEventListener('click', () => { window.clearReplayed = true; }, {once: true}));
-    release();
-    await page.waitForFunction(() => window.clearReplayed);
-    reading = {value: await page.getByTestId('draft').inputValue(), errors};
-    await page.close();
-  });
-  return reading;
-}
-
-// From `/about`, pushes `/items/a` while the item module is held, replaces the URL with
-// `/people/b` and then `/about`, and releases the module: where the page is, what it draws,
-// and where Back goes. A retried push reads the destination when it runs, so the field holds
-// `/items/a` again by then, without a press.
-async function replacedWhileOpening(browser, seed) {
-  let reading;
-  const item = sites.read.regions.templates.item;
-  await withPublicationHost(sites.read.out, async origin => {
-    const {page, errors} = await openPage(browser);
-    await serveItems(page);
-    await seed?.(page);
-    let release, asked;
-    const held = new Promise(resolve => { release = resolve; });
-    const fetching = new Promise(resolve => { asked = resolve; });
-    await page.route(`**${item}`, async route => { asked(); await held; await route.fallback(); });
-    await page.goto(origin);
-    const to = async (url, button) => {
-      await page.getByTestId('destination').fill(url);
-      await page.getByTestId(button).click();
-    };
-    await to('/about', 'push');
-    await page.waitForURL(`${origin}about`);
-    await to('/items/a', 'push');
-    await fetching;
-    await to('/people/b', 'replaceTo');
-    await page.waitForURL(`${origin}people/b`);
-    await to('/about', 'replaceTo');
-    await page.waitForURL(`${origin}about`);
-    await page.getByTestId('destination').fill('/items/a');
-    const loaded = page.waitForEvent('requestfinished', request => request.url().endsWith(item));
-    release();
-    await loaded;
-    await page.waitForTimeout(500);
-    const at = () => page.url().slice(origin.length);
-    const url = at(), heading = await page.getByTestId('heading').textContent();
-    await page.goBack();
-    await page.waitForTimeout(300);
-    reading = {url, heading, back: at(), errors};
-    await page.close();
-  });
-  return reading;
-}
-
-// From `/about`, pushes `/items/a` while the item module is held, goes Back to `/`, and
-// releases the module: where the page is, what it draws, and where Forward goes.
-async function backWhileOpening(browser, seed) {
-  let reading;
-  const item = sites.read.regions.templates.item;
-  await withPublicationHost(sites.read.out, async origin => {
-    const {page, errors} = await openPage(browser);
-    await serveItems(page);
-    await seed?.(page);
-    let release, asked;
-    const held = new Promise(resolve => { release = resolve; });
-    const fetching = new Promise(resolve => { asked = resolve; });
-    await page.route(`**${item}`, async route => { asked(); await held; await route.fallback(); });
-    await page.goto(origin);
-    await page.getByTestId('destination').fill('/about');
-    await page.getByTestId('push').click();
-    await page.waitForURL(`${origin}about`);
-    await page.getByTestId('destination').fill('/items/a');
-    await page.getByTestId('push').click();
-    await fetching;
-    await page.goBack();
-    await page.waitForURL(origin);
-    const loaded = page.waitForEvent('requestfinished', request => request.url().endsWith(item));
-    release();
-    await loaded;
-    await page.waitForTimeout(500);
-    const at = () => page.url().slice(origin.length);
-    const url = at(), heading = await page.getByTestId('heading').textContent();
-    await page.goForward();
-    await page.waitForTimeout(300);
-    reading = {url, heading, forward: at(), errors};
-    await page.close();
-  });
-  return reading;
-}
-
-// Opens the read-only item, presses Increment while the first fetch of `module` is held and
-// then refused, and presses again: the count each press leaves and the fetches of `module`.
-async function heldPress(browser, module, seed) {
-  let reading;
-  await withPublicationHost(sites.read.out, async origin => {
-    const {page, modules, errors} = await openPage(browser);
-    await serveItems(page);
-    await seed?.(page);
-    let pressed;
-    const press = new Promise(resolve => { pressed = resolve; });
-    let fetches = 0;
-    await page.route(`**${module}`, async route => {
-      if (fetches++ > 0) return route.continue();
-      await press;
-      return route.abort();
-    });
-    const failed = page.waitForEvent('requestfailed', request => request.url().endsWith(module));
-    await page.goto(`${origin}items/a`, {waitUntil: 'domcontentloaded'});
-    await page.getByTestId('increment').click();
-    pressed();
-    await failed;
-    await page.waitForTimeout(200);
-    const refused = await page.getByTestId('count').textContent();
-    await page.getByTestId('increment').click();
-    await page.waitForFunction(() => document.querySelector('[data-testid=count]')?.textContent !== '0');
-    await page.waitForTimeout(300);
-    reading = {refused, landed: await page.getByTestId('count').textContent(),
-      fetches: modules.filter(path => path === module).length, errors};
-    await page.close();
-  });
-  return reading;
-}
-
-// Refuses the first fetch of `module`, then lets time pass, types or comes back online: what the
-// typed field holds and the titles saved once the page activates. Only `act` moves the clock.
-async function fetchedAgain(browser, module, act, seed) {
-  let reading;
-  await withPublicationHost(sites.notes.out, async origin => {
-    const {page, modules, errors} = await openPage(browser);
-    const saves = [], title = page.getByTestId('title');
-    await serveNotes(page, saves);
-    await seed?.(page);
-    await page.clock.install({time: 0});
-    await page.clock.pauseAt(1000);
-    await page.route('**' + module, route => route.abort(), {times: 1});
-    const refused = page.waitForEvent('console', m => m.type() === 'error' && m.args().length > 0);
-    await page.goto(`${origin}notes/1`, {waitUntil: 'domcontentloaded'});
-    await refused;
-    if (act === 'type') await title.fill('Typed early');
-    else await title.evaluate(n => { n.value = 'Typed early'; });
-    if (act === 'wait') await page.clock.runFor(500);
-    if (act === 'online') await page.evaluate(() => { dispatchEvent(new Event('online')); });
-    // Activation removes the import map. The data is requested before it, so a read shows nothing.
-    const mapped = () => page.locator('script[type=importmap]').count();
-    for (let wait = 0; wait < 60 && await mapped(); wait++) await page.waitForTimeout(50);
-    const activated = !await mapped();
-    await page.clock.resume();
-    await page.waitForTimeout(300);
-    const value = await title.inputValue();
-    await page.getByTestId('save').click();
-    for (let wait = 0; wait < 40 && !saves.length; wait++) await page.waitForTimeout(50);
-    reading = {activated, value, saved: saves.map(s => s.title),
-      fetches: modules.filter(path => path === module).length, errors};
-    await page.close();
-  });
-  return reading;
-}
-
-const adoptedAgain = reading => assert.deepEqual(reading,
-  {activated: true, value: 'Typed early', saved: ['Typed early'], fetches: 2, errors: []});
-const typedKept = ({value, saved, errors}) => assert.deepEqual({value, saved, errors}, {value: 'Typed early', saved: ['Typed early'], errors: []});
-const savedInOrder = reading => assert.deepEqual(reading, {saved: ['A'], value: 'B', errors: []});
-const stayedCleared = reading => assert.deepEqual(reading, {value: '', errors: []});
-const stayedReplaced = reading => assert.deepEqual(reading, {url: 'about', heading: 'About', back: '', errors: []});
-const stayedBack = reading => assert.deepEqual(reading, {url: '', heading: 'Home', forward: 'about', errors: []});
-const landedOnce = reading => assert.deepEqual(reading, {refused: '0', landed: '1', fetches: 2, errors: []});
-
 test('a shared client shell must name every served route and its opening module', async () => {
-  const {out} = sites.shellRecord;
-  const record = out + '.json', original = readFileSync(record, 'utf8');
-  const refuse = async (seed, reason) => {
+  const refuse = async (seed, reason, {out} = sites.shellRecord) => {
+    const record = out + '.json', original = readFileSync(record, 'utf8');
     const changed = JSON.parse(original);
     seed(changed.result.regions);
     writeFileSync(record, JSON.stringify(changed));
@@ -504,6 +191,11 @@ test('a shared client shell must name every served route and its opening module'
   await refuse(r => { r.patterns.item = '/wrong'; }, /different client shell pattern/);
   await refuse(r => { r.continuation = r.templates.about; }, /Invalid shared client shell/);
   await refuse(r => { r.templates.item = r.templates.about; }, /opens item with another template/);
+  // A split shell with a reader has one policy, under both names.
+  const press = JSON.parse(readFileSync(sites.press.out + '.json', 'utf8'));
+  assert.deepEqual(press.result.reader_policies, press.result.regions.policies);
+  await refuse(r => { r.policies['index.html'] = r.policies['index.html'].replace("script-src 'self'", ''); },
+    /Live Markdown requires a standalone publication/, sites.press);
 });
 
 for (const engine of Object.keys(engines)) {
@@ -637,6 +329,51 @@ for (const engine of Object.keys(engines)) {
       await page.close();
     });
   }, 30000);
+
+  test(`${engine} a client shell runs a held press only while its command can still work`, async () => {
+    const browser = await suiteBrowser(engine, engines[engine]);
+    // The press of a control with a second handler, or of a checkbox, is a listener.
+    await Promise.all(['copy', 'watched', 'boxed'].map(async control => {
+      ranHeld(await heldCopy(browser, true, null, control));
+      droppedHeld(await heldCopy(browser, false, null, control));
+    }));
+    for (const control of ['over', 'inner']) ranInside(await heldInside(browser, control));
+  }, 60000);
+
+  test(`${engine} a client shell runs a gesture and a live reader under its policy`, async () => {
+    await withPublicationHost(sites.press.out, async origin => {
+      const {page, errors, modules} = await openPage(await suiteBrowser(engine, engines[engine]));
+      await page.route('https://routes.example/feed/**', route => route.fulfill(json({entries: [{id: 'a', text: '**bold**'}]})));
+      await page.goto(origin);
+      await page.waitForFunction(() => document.querySelector('[data-testid=reply] span[style*="700"]')?.textContent === 'bold');
+      const {x, y} = await page.getByTestId('card').boundingBox();
+      await page.mouse.move(x + 280, y + 20);
+      await page.mouse.down();
+      for (let i = 1; i < 20; i++) await page.mouse.move(x + 280 - i * 13, y + 20);
+      await page.mouse.up();
+      await texted(page, 'count', '10');
+      assert.ok(!modules.includes(sites.press.regions.templates.solo));
+      await page.getByTestId('next').click();
+      await page.getByTestId('solo').waitFor();
+      await texted(page, 'count', '11');
+      await noViolations(page, 'after a gesture and a navigation');
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
+  }, 30000);
+
+  // `press` is a client shell, and `form` has documents and a field whose blur can edit the visit.
+  for (const name of ['press', 'form']) {
+    test(`${engine} a view that cannot be fetched leaves the page, and a missing file opens a document (${name})`, async () => {
+      const browser = await suiteBrowser(engine, engines[engine]);
+      await Promise.all(['next', 'plain'].flatMap(control => [false, true].map(async gone =>
+        failedAsStated(await failedView(browser, name, control, gone), control, gone))));
+      // The new document keeps the fragment that the action named.
+      if (name === 'press') failedAsStated(await failedView(browser, name, 'part', true), 'part', true);
+      failedAsStated(await failedView(browser, name, 'next', 'page'), 'next', 'page');
+      for (const control of ['next', 'plain']) keptAct(await actedMeanwhile(browser, name, control));
+    }, 60000);
+  }
 
   for (const action of ['next', 'link', 'plain', 'form']) {
     test(`${engine} deferred route turn from ${action}`, async () => {
@@ -1211,4 +948,33 @@ test('the retry check refuses a boot that waits for a press', async () => {
     page => seedDocument(page, html => replaceOnce(html, 'addEventListener(n,go,{once:1})', '0')));
   assert.equal(reading.activated, false);
   assert.throws(() => adoptedAgain(reading));
+}, 120000);
+test('the late-press check refuses a runtime that replays every held press', async () => {
+  const reading = await heldCopy(await suiteBrowser('chromium', engines.chromium), false, page => seedRuntime(page, sites.press, text =>
+    replaceOnce(text, '&&!late(n)', '')));
+  assert.throws(() => droppedHeld(reading));
+}, 120000);
+test('the failed-view check refuses a runtime that only reports the failure', async () => {
+  const browser = await suiteBrowser('chromium', engines.chromium);
+  for (const gone of [false, true]) {
+    const reading = await failedView(browser, 'press', 'plain', gone, page => seedRuntime(page, sites.press, text =>
+      replaceOnce(text, "fetch('/'+error.path", "return;fetch('/'+error.path")));
+    assert.throws(() => failedAsStated(reading, 'plain', gone));
+  }
+}, 120000);
+test('the inner-press check refuses a runtime that asks only for onclick', async () => {
+  const browser = await suiteBrowser('chromium', engines.chromium);
+  for (const control of ['over', 'inner']) {
+    const reading = await heldInside(browser, control, page => seedRuntime(page, sites.press, text =>
+      text.replace(/\|\|form\|\|at\(e,'[\d|]+'\)/, '||form')));
+    assert.throws(() => ranInside(reading), control);
+  }
+}, 120000);
+test('the failed-view check refuses a runtime that forgets what the person did meanwhile', async () => {
+  const browser = await suiteBrowser('chromium', engines.chromium);
+  for (const name of ['press', 'form']) {
+    const reading = await actedMeanwhile(browser, name, 'next', page => seedRuntime(page, sites[name], text =>
+      replaceOnce(text, 'if(turns!==regionTurns)gone=false;', '')));
+    assert.throws(() => keptAct(reading), name);
+  }
 }, 120000);

@@ -335,47 +335,31 @@ fn ios_repair(out: &exact_op::Envelope, parts: &[&str]) {
 }
 
 #[test]
-fn ios_paste_refusal_distinguishes_text_from_image_attachments() {
+fn ios_checks_a_paste_handler_against_its_field() {
     let source = r#"component App:
-  state draft = ""
   state count = 0
-  action edit(value: string):
-    draft = value
-  action pasted:
-    count = count + 1
-  action picked(files: Picked[]):
-    count = files.length
+  action pasted(e: ClipboardEvent):
+    count = count + e.files.length
   view:
     column:
-      textarea value=draft input=edit paste=pasted placeholder="Note" aria-label="Note"
+      FIELD placeholder="Note" aria-label="Note" paste=pasted
 "#;
-    let check = |source: &str| {
-        super::run(
-            "exact check ios --json",
-            &[("app.contract", source.as_bytes())],
-        )
-        .0
+    let check = |field: &str| {
+        let source = source.replace("FIELD", field);
+        let files = [("app.contract", source.as_bytes())];
+        super::run("exact check ios --json", &files).0
     };
-    let out = check(source);
+    let out = check("textarea");
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let field = r#"input type="password""#;
+    let out = check(field);
     assert_eq!(out.exit_code, 1);
     assert_eq!(
         out.findings[0].actual.as_deref(),
         Some("handlers.event.paste")
     );
     let range = out.findings[0].range.as_ref().unwrap();
-    assert_eq!(&source[range.start..range.end], "paste");
-    let picker = r#"input type="file" accept="image/*" change=picked"#;
-    ios_repair(
-        &out,
-        &["`input`", "`change`", "pasted text", "image picker", picker],
-    );
-    for handler in ["input=edit", "change=edit"] {
-        let text = source.replace("input=edit paste=pasted", handler);
-        let out = check(&format!(
-            r#"{text}      {picker} aria-label="Attach image""#
-        ));
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-    }
+    assert!(source.replace("FIELD", field)[range.start..].starts_with("input"));
 }
 
 #[test]
@@ -486,6 +470,18 @@ fn apple_collection_preflight_selects_the_standalone_product() {
     assert_eq!(supported.verdict, Verdict::Pass, "{supported:?}");
     let (_, _, envelope) = exact_macos::build::compile_app_or_origin(&scratch.0).unwrap();
     assert!(envelope.is_some());
+
+    // Selectable text takes the header out of the page, so its button needs the title bar.
+    let header = notes.replace(
+        "    column gap=8:\n",
+        "    column gap=8 navigationKey=`${top(nav).id}`:\n      header:\n        h1 \"Notes\"\n        button \"Sign out\" press=signOut\n      text \"Yours alone\" user-select=\"text\"\n",
+    );
+    assert_ne!(header, notes);
+    let (titled, _) = super::run(
+        "exact check macos",
+        &[("app.contract", header.as_bytes()), account[1]],
+    );
+    assert_eq!(titled.verdict, Verdict::Pass, "{titled:?}");
 
     // The parser rejects a served account before either host selects an archive.
     let served = br#"type Note = { id: string }

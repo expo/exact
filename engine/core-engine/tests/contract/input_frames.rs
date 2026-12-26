@@ -96,9 +96,12 @@ fn seeded_mouse_press_replays_only_the_shown_target_and_retains_the_release() {
     let generation = scene.item(node).unwrap().node.generation;
     let mouse = |x, y, modifiers| Event::MousePress {
         node,
-        x,
-        y,
-        modifiers,
+        release: exact_engine_api::MouseRelease {
+            client: [x, y],
+            border: None,
+            modifiers,
+            detail: 1,
+        },
     };
     let shown = |generation, event| Event::Shown {
         revision: scene.header.revision,
@@ -109,26 +112,48 @@ fn seeded_mouse_press_replays_only_the_shown_target_and_retains_the_release() {
         mouse(f32::NAN, 0., 0),
         mouse(1., f32::INFINITY, 0),
         mouse(0., 1., 16),
+        exact_engine_api::MouseRelease {
+            client: [1., 2.],
+            border: Some([f32::NAN, 1.]),
+            modifiers: 0,
+            detail: 1,
+        }
+        .press(node),
+        Event::MousePress {
+            node,
+            release: exact_engine_api::MouseRelease {
+                client: [0., 0.],
+                border: None,
+                modifiers: 0,
+                detail: 0,
+            },
+        },
     ] {
         assert_eq!(engine.post(shown(generation, bad)), Verdict::AppRefused);
     }
     #[cfg(all(exact_native, exact_press_detail, not(exact_core_no_std)))]
     {
-        // Account views post the displayed revision and generation around the native action.
+        use exact_engine_api::ShownInputs;
+        // An account's view posts native actions with the identity of the session that it shows.
         let (mut account, _) = boot();
+        let identity = account.shown_identity();
+        let revision = scene.header.revision;
         let tap = Event::Native {
-            target: Target::new(scene.header.revision, node, generation),
+            target: Target::new(revision, node, generation),
             kind: NativeEvent::Activate,
             request: 0,
-            value: "0,0,0,1".into(),
+            value: "12.5,18,1,1,6,9".into(),
         };
-        assert_eq!(
-            account.post(shown(generation + 1, tap.clone())),
-            Verdict::Queued
-        );
-        assert_eq!(account.run(), Verdict::Dropped);
-        assert_eq!(account.post(shown(generation, tap)), Verdict::Queued);
-        assert_eq!(account.run(), Verdict::Accepted);
+        for (generation, verdict) in [
+            (generation + 1, Verdict::Dropped),
+            (generation, Verdict::Accepted),
+        ] {
+            assert_eq!(
+                account.post_shown(identity, revision, generation, tap.clone()),
+                Verdict::Queued
+            );
+            assert_eq!(account.run(), verdict);
+        }
         assert!(!account.turns(1)[0].writes.is_empty());
     }
     let event = mouse(12.5, 18., 1);
@@ -151,6 +176,93 @@ fn seeded_mouse_press_replays_only_the_shown_target_and_retains_the_release() {
     assert_eq!(replay.post(recorded), Verdict::Queued);
     assert_eq!(replay.run(), Verdict::Accepted);
     assert_eq!(replay.turns(1)[0].writes, turn.writes);
+}
+
+#[cfg(all(exact_native, not(exact_core_no_std)))]
+#[test]
+fn seeded_mouse_press_undoes_scroll_and_transforms_before_subtracting_the_border() {
+    let source = r#"component App:
+  state point = ""
+  action mark(e: MouseEvent):
+    point = `${round(e.offsetX)},${round(e.offsetY)} @ ${e.clientX},${e.clientY}`
+  view:
+    column:
+      scroll width=100 height=80 scale=0.5 translate="10% 25%" testId="port":
+        button "Chart" appearance="none" width=40 height=20 box-sizing="border-box" border-width=2 border-color="red" border-style="solid" rotate="90deg" testId="chart" press=mark
+        column height=240
+      text point testId="point"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut inputs = host(VIEWPORT);
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let port = find(&mut engine, "port").unwrap();
+    engine.post(Event::Scroll {
+        node: port,
+        motion: exact_engine_api::ScrollMotion::Offset(8.),
+        position: None,
+    });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    // (24, 6) rotates to (24, 14), scrolls to (24, 6), then scales about (50, 40).
+    let node = find(&mut engine, "chart").unwrap();
+    engine.post(Event::MousePress {
+        node,
+        release: exact_engine_api::MouseRelease {
+            client: [47., 43.],
+            border: None,
+            modifiers: 0,
+            detail: 1,
+        },
+    });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    let point = find(&mut engine, "point").unwrap();
+    assert_eq!(scene.row::<Text>(point).unwrap().1, "22,4 @ 47,43");
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    assert_eq!(scene.row::<Text>(point).unwrap().1, "0,0 @ 0,0");
+}
+
+#[cfg(all(exact_native, not(exact_core_no_std)))]
+#[test]
+fn a_mouse_press_undoes_each_axis_of_a_scale() {
+    let source = r#"component App:
+  state point = ""
+  action mark(e: MouseEvent):
+    point = `${round(e.offsetX)},${round(e.offsetY)}`
+  view:
+    column:
+      button "Chart" appearance="none" width=100 height=60 scale="1 0.5" testId="chart" press=mark
+      text point testId="point"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut inputs = host(VIEWPORT);
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let node = find(&mut engine, "chart").unwrap();
+    let point = find(&mut engine, "point").unwrap();
+    // The box is drawn 30 points high about (50, 30).
+    for (y, offset) in [(30., "20,30"), (16., "20,2"), (44., "20,58")] {
+        engine.post(Event::MousePress {
+            node,
+            release: exact_engine_api::MouseRelease {
+                client: [20., y],
+                border: None,
+                modifiers: 0,
+                detail: 1,
+            },
+        });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+        assert_eq!(scene.row::<Text>(point).unwrap().1, offset);
+    }
 }
 
 #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]

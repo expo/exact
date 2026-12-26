@@ -220,13 +220,9 @@ pub enum Event {
         node: Node,
         text: String,
     },
-    /// Primary release in layout pixels. Modifier bits 0 through 3 are Shift, Control,
-    /// Alt and Meta. Keyboard and assistive activation use Press.
     MousePress {
         node: Node,
-        x: f32,
-        y: f32,
-        modifiers: u8,
+        release: MouseRelease,
     },
     /// A complete key press addressed to the focused control in an authored test.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
@@ -241,6 +237,9 @@ pub enum Event {
     },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
+    /// An event that an authored test sends as a native view.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    View(ViewEvent),
     /// A platform Back selection on the stack shown at this revision.
     #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
     Traverse {
@@ -262,6 +261,17 @@ pub struct Touch {
     pub client: [f64; 2],
 }
 
+/// A declared event from the mount that sends it, which may be gone when it arrives.
+#[cfg(not(any(exact_core_no_std, exact_core_product)))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ViewEvent {
+    pub node: Node,
+    pub generation: u32,
+    pub event: String,
+    /// The payload as JSON text.
+    pub payload: Option<String>,
+}
+
 #[cfg(not(any(exact_core_no_std, exact_core_product)))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TouchPhase {
@@ -278,30 +288,52 @@ pub enum FieldAction {
     Submit,
     Control(ControlEdit),
     Choose(Box<FieldChoice>),
-    Files(Box<FileSelection>),
+    /// The session's Picked metadata. Only the presenting window can resolve its handles.
+    Files(String),
     Dialog(Box<DialogInput>),
     /// A pointer crossing on a shown control, including a non-pressable group.
     Hover(bool),
 }
 
+/// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MouseRelease {
+    pub client: [f32; 2],
+    /// Present when the host places the control itself, relative to its border box.
+    pub border: Option<[f32; 2]>,
+    /// Bits 0 through 3 are Shift, Control, Alt and Meta.
+    pub modifiers: u8,
+    pub detail: u32,
+}
+
+impl MouseRelease {
+    pub fn press(self, node: Node) -> Event {
+        Event::MousePress {
+            node,
+            release: self,
+        }
+    }
+
+    pub fn valid(self) -> bool {
+        self.detail > 0
+            && self.modifiers <= 15
+            && self.client.into_iter().all(f32::is_finite)
+            && self
+                .border
+                .is_none_or(|p| p.into_iter().all(f32::is_finite))
+    }
+}
+
 /// A displayed command button, or a dismissal request addressed to the
 /// dialog itself when there is no button. The worker retains the visit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DialogInput {
+    pub release: Option<MouseRelease>,
     pub command: Option<String>,
     pub name: String,
     pub dialog: Node,
     pub generation: u32,
     pub top: Option<String>,
-}
-
-/// A shown file field's constraints and the session's Picked metadata.
-/// Only the presenting window can resolve the handles in this record.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileSelection {
-    pub accept: String,
-    pub multiple: bool,
-    pub wire: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -793,6 +825,11 @@ pub trait Engine {
             (self.resize(viewport), None)
         }
     }
+    /// Take what refused the last measurement, which a development build records.
+    #[doc(hidden)]
+    fn take_measure_error(&mut self) -> Option<String> {
+        None
+    }
     /// The host presented this revision (R13): the next change is against it. Until then
     /// `take_revision` returns nothing and changes coalesce. A revision that was not taken, or
     /// another session or generation: `OutOfOrder`, `WrongSession`, `StaleGeneration`.
@@ -817,6 +854,11 @@ pub trait Engine {
     /// even if `before` is past it. A reader requesting a forgotten index starts
     /// at the oldest record still kept.
     fn forget_turns(&mut self, _before: u64) {}
+    /// The next refusal by the step limit that the host has not logged, each value's only once.
+    /// A reply causes most of them, and a refused reply shows nothing but `failed` on the screen.
+    fn next_limit(&mut self) -> Option<String> {
+        None
+    }
     /// Poll one bounded step of closing and releasing retained layout storage.
     /// Returns `true` when nothing remains to release, leaving the engine ready
     /// to drop in bounded work.

@@ -39,6 +39,46 @@ fn only_a_press_with_an_event_selects_the_click_count_reader() {
 }
 
 #[test]
+fn a_calendar_selects_its_session_reader() {
+    for (style, selected) in [("medium", false), ("month", true)] {
+        let dates = contract::compile(&format!(
+            "component App:\n  view:\n    text formatDate(0, 0, \"{style}\")\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            SessionArchive::for_plan(&dates, false, None).is_some(),
+            selected
+        );
+    }
+}
+
+#[test]
+fn a_returned_selection_selects_its_session_reader() {
+    let source = include_str!("../../tests/navigation/visit_picker.contract");
+    let plain = source
+        .replace(", result=choose", "")
+        .replace(", result=\"Travel\"", "");
+    for (source, selected) in [(source, true), (&plain, false)] {
+        let plan = contract::compile(source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(archive.route_results, selected);
+    }
+}
+
+#[test]
+fn a_keyed_send_selects_its_session_reader() {
+    let source = "component App:\n  mutation saved as shape number parallel\n  action save:\n    send saved = save() key=\"a\"\n  view:\n    button \"Save\" press=save\n";
+    for (source, selected) in [
+        (source.to_owned(), true),
+        (source.replace(" key=\"a\"", ""), false),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(archive.send_keys, selected);
+    }
+}
+
+#[test]
 fn a_select_alone_needs_intrinsic_sizing_without_a_javascript_carrier() {
     let text = contract::compile("component App:\n  view:\n    text \"Dark\"\n").unwrap();
     assert!(SessionArchive::for_plan(&text, false, None).is_none());
@@ -90,22 +130,36 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
     for simulator in [false, true] {
         for args in crate::build::archive_recipes(simulator) {
             assert!(!args.iter().any(|arg| arg.contains("exact_key_routes")));
+            assert!(!args.iter().any(|arg| arg.contains("exact_context_events")));
             assert!(!args.iter().any(|arg| arg.contains("exact_advisory")));
             assert!(!args.iter().any(|arg| arg.contains("exact_select_control")));
             assert!(!args.iter().any(|arg| arg.contains("exact_switch_control")));
             assert!(!args.iter().any(|arg| arg.contains("exact_wall_clock")));
+            assert!(args
+                .iter()
+                .any(|arg| arg.contains("exact_no_system_spacing")));
+            assert!(args
+                .iter()
+                .any(|arg| arg.contains("exact_no_route_results")));
+            assert!(args.iter().any(|arg| arg.contains("exact_no_send_keys")));
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    for mask in 1..131072 {
+    for mask in 1..524288 {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             scalars: mask & 65536 != 0,
             field_defaults: mask & 2048 != 0,
             live_reads: mask & 8192 != 0,
+            system_spacing: mask & 128 != 0,
             rereads: mask & 32768 != 0,
             timeouts: mask & 16384 != 0,
+            date_styles: mask & 131072 != 0,
+            route_results: mask & 65536 != 0,
+            shared_answers: mask & 1024 != 0,
+            send_keys: mask & 262144 != 0,
             app_http: mask & 1024 != 0,
+            app_upload: mask & 32 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
             markdown_runs: mask & 512 != 0,
@@ -116,10 +170,13 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,
             key_routes: mask & 16 != 0,
+            context_events: mask & 4096 != 0,
             shortcuts: false,
             button_hints: false,
             press_detail: mask & 2048 != 0,
             popover_side: false,
+            popover_anchor: false,
+            background_layers: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
         };
@@ -148,6 +205,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .find(|arg| arg.starts_with("build.rustflags="))
             .unwrap();
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
+        assert_eq!(flags.contains("exact_app_upload"), selected.app_upload);
         assert!(flags.contains("exact_literal_timers"), "{flags}");
         assert_eq!(flags.contains("exact_no_functions"), !selected.functions);
         assert_eq!(flags.contains("exact_no_count_scalars"), !selected.scalars);
@@ -155,9 +213,26 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             flags.contains("exact_no_field_defaults"),
             !selected.field_defaults
         );
+        assert_eq!(
+            flags.contains("exact_no_system_spacing"),
+            !(selected.system_spacing || selected.development)
+        );
         assert_eq!(flags.contains("exact_no_live_reads"), !selected.live_reads);
         assert_eq!(flags.contains("exact_no_rereads"), !selected.rereads);
+        assert_eq!(
+            flags.contains("exact_no_shared_answers"),
+            !selected.shared_answers
+        );
         assert_eq!(flags.contains("exact_no_timeouts"), !selected.timeouts);
+        assert_eq!(
+            flags.contains("exact_no_date_styles"),
+            !selected.date_styles
+        );
+        assert_eq!(
+            flags.contains("exact_no_route_results"),
+            !selected.route_results
+        );
+        assert_eq!(flags.contains("exact_no_send_keys"), !selected.send_keys);
         for flag in [
             "exact_vectors",
             "exact_typography",
@@ -181,6 +256,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             selected.markdown_runs
         );
         assert_eq!(flags.contains("exact_key_routes"), selected.key_routes);
+        assert_eq!(
+            flags.contains("exact_context_events"),
+            selected.context_events
+        );
         assert_eq!(flags.contains("exact_press_detail"), selected.press_detail);
         assert_eq!(flags.contains("exact_localized"), selected.localized);
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
@@ -268,6 +347,7 @@ fn resident_rust_flags_match_the_uikit_host() {
             let flags = recipe.rust_flags(development, None);
             assert!(flags.contains("exact_apple_markdown"));
             assert!(flags.contains("exact_popover_side"));
+            assert!(flags.contains("exact_popover_anchor"));
             assert!(flags.contains("exact_advisory"));
             assert_eq!(flags.contains("exact_ios_development"), development);
             assert_eq!(flags.contains("'exact_app_calls'"), kind.calls());
@@ -391,30 +471,48 @@ component App:
 
 #[test]
 fn ink_overflow_is_linked_only_when_lines_can_be_tight() {
-    for (style, expected) in [
-        ("letter-spacing=1", false),
-        (r#"line-height="normal""#, false),
-        ("line-height=1.2", false),
-        ("line-height=1.5", false),
-        (r#"line-height="1.5em""#, false),
-        ("line-height=1", true),
-        (r#"font-size=16 line-height="24px""#, false),
-        (r#"font-size=24 line-height="24px""#, true),
-        (r#"line-height="24px""#, true),
-        (r#"line-height=(tight ? 1.2 : 1.5)"#, false),
-        (r#"line-height=(tight ? 1 : 1.5)"#, true),
+    let text = |style: &str| format!("  view:\n    text \"gypsy\" {style}\n");
+    // A child inherits a length, whatever the child's own font size is.
+    let inside = |tag: &str, style: &str, child: &str| {
+        format!("  view:\n    {tag} {style}:\n      text \"gypsy\" {child}\n")
+    };
+    let view = |style: &str| inside("view", style, "font-size=40");
+    let run = |style: &str| inside("text", style, "font-size=40");
+    for (body, expected) in [
+        (text("letter-spacing=1"), false),
+        (text(r#"line-height="normal""#), false),
+        (text("line-height=1.2"), false),
+        (text("line-height=1.5"), false),
+        (text(r#"line-height="1.5em""#), false),
+        (text(r#"line-height="150%""#), false),
+        (text(r#"line-height="1em""#), true),
+        (text(r#"line-height="100%""#), true),
+        (text("line-height=1"), true),
+        (text(r#"font-size=16 line-height="24px""#), false),
+        (text(r#"font-size=24 line-height="24px""#), true),
+        (text(r#"line-height="24px""#), true),
+        (text("line-height=(tight ? 1.2 : 1.5)"), false),
+        (text("line-height=(tight ? 1 : 1.5)"), true),
+        (view("line-height=1.5"), false),
+        (view(r#"line-height="1.5em""#), true),
+        (run("line-height=1.5"), false),
+        (run(r#"line-height="1.5em""#), true),
+        (run(r#"line-height="150%""#), true),
+        (run(r#"font-size=16 line-height="24px""#), true),
+        (
+            inside("text", r#"line-height="1.5em""#, "font-weight=600"),
+            false,
+        ),
     ] {
-        let plan = contract::compile(&format!(
-            "component App:\n  state tight = true\n  view:\n    text \"gypsy\" {style}\n"
-        ))
-        .unwrap();
+        let plan =
+            contract::compile(&format!("component App:\n  state tight = true\n{body}")).unwrap();
         for reloadable in [false, true] {
             let mut sources = Vec::new();
             crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
             assert_eq!(
                 sources.iter().any(|p| p.ends_with("LineHeight.swift")),
                 expected || reloadable,
-                "{style}, reloadable={reloadable}"
+                "{body}, reloadable={reloadable}"
             );
         }
     }
@@ -460,7 +558,12 @@ fn markdown_labels_select_native_run_records_and_the_reader() {
 
 #[test]
 fn popover_side_selects_the_session_publisher() {
-    for (area, selected) in [("", false), (r#"position-area="right""#, true)] {
+    let named = r#"position-anchor="--word""#;
+    for (area, selected) in [
+        ("", false),
+        (r#"position-area="right""#, true),
+        (named, true),
+    ] {
         let plan = crate::build::scene_headers::panel(area);
         let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
         let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
@@ -470,8 +573,15 @@ fn popover_side_selects_the_session_publisher() {
         );
         assert_eq!(
             args.iter().any(|arg| arg.ends_with("-popover-side")),
-            selected
+            selected && area != named
         );
+        for part in ["exact_popover_anchor", "-popover-side-popover-anchor"] {
+            assert_eq!(
+                args.iter().any(|arg| arg.contains(part)),
+                area == named,
+                "{part}"
+            );
+        }
     }
 }
 
@@ -484,13 +594,14 @@ fn popover_side_skips_uikit_menus() {
     saved = true
   view:
     column:
-      button "Actions" popovertarget="actions"
-      column id="actions" popover="auto" role="menu" position-area="right span-bottom":
+      button "Actions" anchor-name="--actions" popovertarget="actions"
+      column id="actions" popover="auto" role="menu" position-anchor="--actions" position-area="right span-bottom":
         button "Save" press=save popovertarget="actions" popovertargetaction="hide"
 "#,
     )
     .unwrap();
     assert!(!crate::selection::popover_side(&menu));
+    assert!(!crate::selection::popover_anchor(&menu));
     let links = exact_core_link::emit_uikit(&menu, false, false, true, false).unwrap();
     assert!(!links.contains("PaintOp::popover_side"));
 }
@@ -510,5 +621,58 @@ fn share_handler_has_its_own_archive_and_device_size_flags() {
             .windows(2)
             .any(|w| w == ["--features", "share-handler"]));
         assert_eq!(args.iter().any(|arg| arg.contains("mergefunc")), shipping);
+    }
+}
+
+#[test]
+fn a_context_click_links_only_what_the_app_reads() {
+    use crate::build::{swift_hooks::SwiftHooks, swift_link::context_sources};
+    let link = "link \"Item\" href=\"/\" contextmenu=run contextPopover=\"menu\"\n      column id=\"menu\" popover=\"auto\" role=\"menu\":\n        button \"Save\" press=save";
+    for (event, view, expected) in [
+        (
+            "",
+            "text \"Some text\" contextmenu=run",
+            &["ContextClick"][..],
+        ),
+        ("", link, &[]),
+        ("", "text \"Some text\"", &[]),
+        (
+            "e: PointerEvent",
+            "text \"Some text\" contextmenu=run",
+            &["ContextClick", "CharacterRange", "TextSelectionLayout"],
+        ),
+        (
+            "e: PointerEvent",
+            link,
+            &["ContextClick", "CharacterRange", "TextSelectionLayout"],
+        ),
+    ] {
+        let read = if event.is_empty() {
+            "1"
+        } else {
+            "e.characterRange?.start ?? -1"
+        };
+        let plan = contract::compile(&format!(
+            "routes nav:\n  home \"/\"\n\ncomponent App:\n  state start = 0\n  action run({event}):\n    start = {read}\n  action save:\n    start = 2\n  view:\n    column:\n      text `${{start}}`\n      {view}\n"
+        ))
+        .unwrap();
+        let events = crate::selection::context_events(&plan);
+        let archive = SessionArchive::for_plan(&plan, false, None);
+        assert_eq!(
+            archive.is_some_and(|archive| archive.context_events),
+            events
+        );
+        let hooks = SwiftHooks {
+            context_events: events,
+            ..Default::default()
+        };
+        let mut sources = Vec::new();
+        assert_eq!(hooks.needs_native_hints(&plan), events);
+        context_sources(&mut sources, &hooks, plan.names_character(), false);
+        let names: Vec<_> = sources
+            .iter()
+            .map(|path| path.file_stem().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(names, expected, "{view}");
     }
 }

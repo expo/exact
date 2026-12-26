@@ -17,6 +17,8 @@ use crate::gesture::types::{
 use crate::property::{Property, Value};
 use std::collections::BTreeMap;
 
+mod measure;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HapticSide {
     Below,
@@ -166,6 +168,7 @@ enum RegisteredProgram {
         id: ProgramId,
         gesture_id: GestureId,
         node: u64,
+        clause: u32,
         active: Option<HoldStart>,
         release_only: bool,
     },
@@ -255,10 +258,20 @@ impl GestureRuntime {
     /// Returns the registered [`ProgramId`]s in declaration order. Fails closed without
     /// mutating the runtime if parsing or validation fails.
     pub fn register_dsl(&mut self, node: u64, dsl: &str) -> Result<Vec<ProgramId>, GestureError> {
+        self.register_dsl_with_clauses(node, dsl)
+            .map(|(ids, _)| ids)
+    }
+
+    /// Hosts that need the kinds of the installed gestures can reuse the parsed declaration.
+    pub(super) fn register_dsl_with_clauses(
+        &mut self,
+        node: u64,
+        dsl: &str,
+    ) -> Result<(Vec<ProgramId>, GestureDsl), GestureError> {
         let parsed = parse_clauses(dsl)?;
         let program = self.next_program_id;
         let gesture = self.arena.next_gesture_id;
-        self.register_clauses(node, &parsed).inspect_err(|_| {
+        let ids = self.register_clauses(node, &parsed).inspect_err(|_| {
             // New IDs have no contacts or holds until registration returns.
             while self.next_program_id > program {
                 self.programs.remove(&ProgramId(self.next_program_id));
@@ -270,7 +283,8 @@ impl GestureRuntime {
                 self.arena.unregister(id, self.arena.now());
                 self.arena.next_gesture_id -= 1;
             }
-        })
+        })?;
+        Ok((ids, parsed))
     }
 
     pub(super) fn register_clauses(
@@ -287,15 +301,7 @@ impl GestureRuntime {
                 GestureClause::Program(prog) => self.register(prog.with_node(node))?,
                 GestureClause::Recognizer { mut spec, scroll } => {
                     if let Some(feel) = self.feel {
-                        match &mut spec {
-                            GestureSpec::Pan { min_distance, .. } => {
-                                *min_distance = min_distance.max(feel.slop);
-                            }
-                            GestureSpec::Tap { max_slop, .. } => {
-                                *max_slop = max_slop.max(feel.slop);
-                            }
-                            _ => {}
-                        }
+                        spec.raise_to_slop(feel.slop);
                     }
                     let next = self
                         .next_program_id
@@ -315,6 +321,7 @@ impl GestureRuntime {
                             id: pid,
                             gesture_id: gid,
                             node,
+                            clause: i as u32,
                             active: None,
                             release_only,
                         },
@@ -700,8 +707,10 @@ impl GestureRuntime {
                 release_only: true, ..
             } if ev.kind != GestureEventKind::Ended => Ok(()),
             RegisteredProgram::Recognizer {
-                id, node, active, ..
-            } => super::commit::apply_recognizer_event(*id, *node, active, ev, now_s, engine, out),
+                id, clause, active, ..
+            } => {
+                super::commit::apply_recognizer_event(*id, *clause, active, ev, now_s, engine, out)
+            }
         }
     }
 }

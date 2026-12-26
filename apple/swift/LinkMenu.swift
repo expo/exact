@@ -1,5 +1,11 @@
 import UIKit
 
+/// `ContextClick` replaces this for an app whose action takes the event, or that has an action on
+/// another element.
+@MainActor private func linkContext(_: SessionView, _: some UIInteraction, _: CGPoint)
+  -> (UInt32, String)?
+{ nil }
+
 @MainActor
 final class LinkMenu: UIContextMenuInteraction {
   // Two different links can produce identical visible actions. The menu
@@ -31,7 +37,7 @@ final class LinkMenu: UIContextMenuInteraction {
     func copy(with zone: NSZone? = nil) -> Any { self }
   }
 
-  func opening(_ host: SessionView) -> (id: PreviewID, provider: Provider)? {
+  func opening(_ host: SessionView, _ point: CGPoint) -> (id: PreviewID, provider: Provider)? {
     guard let scene = host.snapshot, let menu = source(host) else { return nil }
     let before = scene.header
     let destination = scene.hrefValue(id)
@@ -47,8 +53,9 @@ final class LinkMenu: UIContextMenuInteraction {
     }
     let provider: Provider = { [weak host, weak self] complete in
       guard let host, let self, let current = host.snapshot, host.acknowledgement == nil,
-        valid(current), let target = current.nativeTarget(self.id),
-        host.postNativeInput(target, .contextmenu)
+        valid(current), case (let aim, let value) = linkContext(host, self, point) ?? (self.id, ""),
+        let target = current.nativeTarget(aim),
+        host.postNativeInput(target, .contextmenu, value: value)
       else { return complete([]) }
       // A repeated aim may succeed without changing any row.
       host.runPosted(shown: true, immediately: host.canResolveMenuNow) { [weak host] delivered in
@@ -64,13 +71,37 @@ final class LinkMenu: UIContextMenuInteraction {
 
   // A deferred placeholder changes the size of the menu during the lift.
   // Only use one while a previous input is still in flight.
-  static func menu(_ host: SessionView, _ provider: @escaping Provider) -> UIMenu? {
+  static func menu(_ host: SessionView, _ link: LinkMenu, _ provider: @escaping Provider)
+    -> UIMenu?
+  {
     guard host.canResolveMenuNow else {
-      return UIMenu(children: [UIDeferredMenuElement(provider)])
+      let opened = link.title(host)
+      return UIMenu(
+        title: opened,
+        children: [
+          UIDeferredMenuElement { [weak host, weak link] complete in
+            provider { items in
+              complete(items)
+              // The input in flight can change the title, and UIKit asks only for the rows.
+              // An update in the turn that gives it the rows has no effect.
+              DispatchQueue.main.async {
+                guard let host, let link, !items.isEmpty else { return }
+                let title = link.title(host)
+                if title == opened { return }
+                link.updateVisibleMenu { _ in UIMenu(title: title, children: items) }
+              }
+            }
+          }
+        ])
     }
     var items: [UIMenuElement] = []
     provider { items = $0 }
-    return items.isEmpty ? nil : UIMenu(children: items)
+    return items.isEmpty ? nil : UIMenu(title: link.title(host), children: items)
+  }
+
+  private func title(_ host: SessionView) -> String {
+    guard let scene = host.snapshot, let menu = source(host) else { return "" }
+    return menuTitle(scene, menu.node)
   }
 
   private func source(_ host: SessionView) -> ExactSceneNode? {
@@ -94,7 +125,9 @@ final class LinkMenu: UIContextMenuInteraction {
 func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {
   guard view is UIControl else { return }
   let current = view.interactions.first { $0 is LinkMenu } as? LinkMenu
-  let binding: ExactSceneContextMenu? = node.flatMap { host.snapshot?.row($0.node, .contextmenu) }
+  let binding: ExactSceneContextMenu? = node.flatMap { node in
+    host.snapshot.flatMap { holdMenu($0, node.node) == nil ? $0.row(node.node, .contextmenu) : nil }
+  }
   let sameLink = current?.id == node?.node && current?.generation == node?.generation
   if binding != nil && sameLink && current?.delegate === host { return }
   if let current { view.removeInteraction(current) }
@@ -131,11 +164,16 @@ extension SessionView: UIContextMenuInteractionDelegate {
   func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
   ) -> UIContextMenuConfiguration? {
-    guard let opening = (interaction as? LinkMenu)?.opening(self) else { return nil }
-    return UIContextMenuConfiguration(identifier: opening.id, previewProvider: nil) {
-      [weak self] _ in
-      guard let self else { return nil }
-      return LinkMenu.menu(self, opening.provider)
+    guard let link = interaction as? LinkMenu, let opening = link.opening(self, location) else {
+      return nil
     }
+    let configuration = UIContextMenuConfiguration(identifier: opening.id, previewProvider: nil) {
+      [weak self, weak link] _ in
+      guard let self, let link else { return nil }
+      return LinkMenu.menu(self, link, opening.provider)
+    }
+    let binding: ExactSceneContextMenu? = snapshot?.row(link.id, .contextmenu)
+    configuration.preferredMenuElementOrder = menuElementOrder(binding?.menu_order)
+    return configuration
   }
 }

@@ -11,21 +11,30 @@ pub(super) struct SessionArchive {
     pub field_defaults: bool,
     pub functions: bool,
     pub live_reads: bool,
+    pub system_spacing: bool,
     pub rereads: bool,
+    pub shared_answers: bool,
     pub timeouts: bool,
     pub scalars: bool,
+    pub date_styles: bool,
+    pub route_results: bool,
+    pub send_keys: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
+    pub app_upload: bool,
     pub select_control: bool,
     pub live_options: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
     pub key_routes: bool,
+    pub context_events: bool,
     pub shortcuts: bool,
     pub button_hints: bool,
     pub press_detail: bool,
     pub popover_side: bool,
+    pub popover_anchor: bool,
+    pub background_layers: bool,
     pub localized: bool,
     pub wall_clock: bool,
     pub markdown_runs: bool,
@@ -64,25 +73,35 @@ impl SessionArchive {
             field_defaults: !plan.declared_defaults().is_empty(),
             functions: !plan.functions.is_empty(),
             live_reads: plan.has_live_sources(),
+            system_spacing: exact_core_plan::needs_system_spacing(plan),
             rereads: plan.has_http_context(),
+            shared_answers: plan.shares_answers(),
             timeouts: plan.has_timeouts(),
             scalars: !plan.scalar_counts.is_empty(),
+            date_styles: !plan.date_styles.is_empty(),
+            route_results: plan.has_route_results(),
+            send_keys: plan.has_send_keys(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
+            app_upload: false,
             select_control: crate::selection::select_control(plan, false, false),
             live_options: exact_core_plan::select_mounts(plan).next().is_some(),
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
             key_routes: crate::selection::window_keys(plan),
+            context_events: crate::selection::context_events(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
             press_detail: plan.reads_mouse_record(),
             popover_side: crate::selection::popover_side(plan),
+            popover_anchor: crate::selection::popover_anchor(plan),
+            background_layers: crate::selection::background_layers(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
-            localized: plan.locale.is_some(),
-            wall_clock: exact_origin_state::time::reads_wall_clock(plan),
+            localized: exact_origin_state::time::reads_region(plan),
+            // A `live` read that waits after a failure asks when the app returns.
+            wall_clock: exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources(),
         };
         (archive != Self::default()).then_some(archive)
     }
@@ -118,10 +137,24 @@ impl SessionArchive {
             self.field_defaults,
             self.functions,
             self.live_reads,
+            self.system_spacing || self.development,
             self.rereads,
             self.timeouts,
             self.scalars,
+            self.date_styles,
+            self.route_results,
+            self.shared_answers,
+            self.send_keys,
         ]);
+        if self.date_styles {
+            dir.push_str("-dates");
+        }
+        if self.route_results {
+            dir.push_str("-results");
+        }
+        if self.send_keys {
+            dir.push_str("-send-keys");
+        }
         if self.functions {
             dir.push_str("-functions");
         }
@@ -137,8 +170,14 @@ impl SessionArchive {
         if self.rereads {
             dir.push_str("-rereads");
         }
+        if self.shared_answers {
+            dir.push_str("-answers");
+        }
         if self.live_reads {
             dir.push_str("-live");
+        }
+        if self.system_spacing {
+            dir.push_str("-spacing");
         }
         if self.timeouts {
             dir.push_str("-timeouts");
@@ -150,11 +189,23 @@ impl SessionArchive {
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.press_detail, "-press-detail", "exact_press_detail"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
+            (
+                self.popover_anchor,
+                "-popover-anchor",
+                "exact_popover_anchor",
+            ),
+            (
+                self.background_layers,
+                "-background-layers",
+                "exact_background_layers",
+            ),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.app_http, "-http", "exact_app_http"),
+            (self.app_upload, "-upload", "exact_app_upload"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
             (self.development, "-development", super::IOS_DEVELOPMENT),
             (self.key_routes, "-keys", "exact_key_routes"),
+            (self.context_events, "-context", "exact_context_events"),
             (self.select_control, "-select", "exact_select_control"),
             (self.live_options, "-live-options", "exact_live_options"),
             (self.switch_control, "-switch", "exact_switch_control"),
@@ -178,6 +229,7 @@ impl SessionArchive {
             args.extend(["--features".into(), features.join(",")]);
         }
         push_rustflags(&mut args, &flags);
+        super::push_own_std(&mut args, target, self.development);
         args.push("--message-format=json-render-diagnostics".into());
         (package, format!("exact_apple_{piece}"), args)
     }

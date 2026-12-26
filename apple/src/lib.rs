@@ -53,6 +53,9 @@ mod revision;
     not(exact_core_no_std)
 ))]
 mod settings;
+#[cfg(all(target_vendor = "apple", not(exact_core_product)))]
+#[doc(hidden)]
+pub use settings::store as root_settings;
 mod snapshot;
 #[cfg(all(
     target_vendor = "apple",
@@ -132,6 +135,8 @@ pub struct SessionState<E: Engine> {
     #[cfg(not(exact_core_no_std))]
     clock_origin: Option<std::time::Instant>,
     uptime_at_zero: Option<f64>,
+    #[cfg(any(exact_sounds, not(exact_core_product)))]
+    sounds: sounds::Voices,
     output: String,
     settle: fn(&mut SessionLoader<E>),
     turns: TurnRetention,
@@ -196,6 +201,8 @@ impl<E: Engine> SessionState<E> {
             #[cfg(not(exact_core_no_std))]
             clock_origin,
             uptime_at_zero: None,
+            #[cfg(any(exact_sounds, not(exact_core_product)))]
+            sounds: Default::default(),
             output: String::new(),
             settle: |_| {},
             turns: TurnRetention::Forgetting,
@@ -309,6 +316,16 @@ impl<E: Engine> SessionState<E> {
 
     /// Borrow the session engine exclusively for one platform turn.
     pub fn engine(&mut self) -> Result<&mut SessionLoader<E>, String> {
+        // The host's next call after a refused reply comes here. `exact dev ios` shows this log.
+        #[cfg(exact_ios_development)]
+        while let Some(why) = self.engine.as_mut().and_then(|e| e.engine.next_limit()) {
+            unsafe extern "C" {
+                fn syslog(priority: i32, format: *const std::ffi::c_char, ...);
+            }
+            let line = std::ffi::CString::new(format!("Exact refused: {why}")).unwrap();
+            // SAFETY: Both strings end in a zero byte and outlive the call.
+            unsafe { syslog(4, c"%s".as_ptr(), line.as_ptr()) };
+        }
         self.engine.as_mut().ok_or_else(|| {
             if self.error.is_empty() {
                 "session did not boot; recreate it with a valid plan".into()
@@ -793,6 +810,12 @@ pub unsafe extern "C" fn exact_session_orientationlock(
     true
 }
 
+#[cfg(any(exact_sounds, not(exact_core_product)))]
+#[path = "sounds.rs"]
+pub mod sounds;
+#[cfg(all(any(exact_sounds, not(exact_core_product)), not(exact_apple_canvas)))]
+pub use sounds::exact_session_take_sounds;
+
 /// A synchronous receiver for indices into `exact_plan::HAPTIC_KINDS`.
 pub type HapticEmit = Option<extern "C" fn(*mut c_void, u8)>;
 
@@ -1002,8 +1025,13 @@ pub use viewport::*;
 pub mod button_metrics;
 #[path = "core_product.rs"]
 mod core_product;
+#[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+#[doc(hidden)]
+pub mod display;
 #[cfg(not(exact_apple_canvas))]
 use core_product as exact_engine_selected;
+#[cfg(all(target_vendor = "apple", exact_bundle_version))]
+pub use core_product::bundle_delivery;
 #[cfg(all(target_os = "macos", not(exact_core_product)))]
 pub use core_product::clock_place::{collection_place, device as device_place};
 #[cfg(exact_apple_canvas)]
@@ -1070,12 +1098,16 @@ pub unsafe extern "C" fn exact_mac_text_scale(raw: *mut c_void, scale: f32) -> i
 pub unsafe extern "C" fn exact_mac_window_page(
     raw: *mut c_void,
     focused: bool,
+    hidden: bool,
     kept: bool,
     restores: u16,
 ) -> i32 {
     let session = &mut *raw.cast::<SessionState<CoreEngine>>();
     let result = session.engine().and_then(|loaded| {
-        match loaded.engine.set_window_page(focused, kept, restores) {
+        match loaded
+            .engine
+            .set_window_page(focused, hidden, kept, restores)
+        {
             Verdict::Accepted => Ok(()),
             v => Err(format!("window page refused ({v:?})")),
         }

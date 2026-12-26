@@ -3,8 +3,6 @@ use super::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(crate) fn take_revision_observing_edits(
         &mut self,
@@ -49,6 +47,9 @@ where
                 let wake = self.wake_change();
                 self.refresh_wake(wake);
             }
+            #[cfg(exact_later_rows)]
+            return self.later_rows();
+            #[cfg(not(exact_later_rows))]
             return Ok(None);
         }
         if ROUTES {
@@ -66,6 +67,8 @@ where
         let wake = self.wake_change();
         #[cfg(exact_native)]
         let next = self.walk_native(!moved)?;
+        #[cfg(exact_later_rows)]
+        let next = next.map(|revision| self.without_later_rows(revision));
         #[cfg(not(exact_native))]
         let next = {
             let next = self.delta(true)?;
@@ -80,23 +83,14 @@ where
         }
         Ok(next)
     }
-}
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
-    for CoreEngine<true, EDITS, ROUTES, SELECT>
-{
-    fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
-        self.map_calls(|_, call, _| call)
-    }
-}
-
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<true, EDITS, ROUTES, SELECT>
-{
     pub(crate) fn map_calls<T>(
         &mut self,
         project: impl Fn(&Self, Call<Capability>, bool) -> T,
     ) -> Vec<T> {
+        if !DATA {
+            return Vec::new();
+        }
         let calls = self
             .session
             .as_mut()
@@ -119,10 +113,16 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 }
 
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
+    for CoreEngine<true, EDITS, ROUTES, SELECT>
+{
+    fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
+        self.map_calls(|_, call, _| call)
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Deadlines
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn live_clock(&mut self, clock: Box<dyn FnMut() -> f64>) -> Verdict {
         if self.retired {

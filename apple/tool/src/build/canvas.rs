@@ -15,11 +15,15 @@ pub(super) struct Configuration {
     pub(super) images: bool,
     pub(super) clock: bool,
     pub(super) localized: bool,
+    pub(super) system_spacing: bool,
     pub(super) markdown: bool,
     pub(super) app_http: bool,
+    pub(super) app_upload: bool,
     pub(super) button_hints: bool,
     pub(super) press_detail: bool,
     pub(super) popover_side: bool,
+    pub(super) popover_anchor: bool,
+    pub(super) background_layers: bool,
     pub(super) field_events: bool,
     pub(super) secure_field: bool,
     pub(super) field_change: bool,
@@ -91,6 +95,8 @@ impl Configuration {
             images: crate::selection::native(plan, "Image"),
             press_detail,
             popover_side: resident || crate::selection::popover_side(plan),
+            popover_anchor: resident || crate::selection::popover_anchor(plan),
+            background_layers: resident || crate::selection::background_layers(plan),
             field_events,
             secure_field: crate::selection::secure_field_text(plan),
             field_change,
@@ -102,18 +108,28 @@ impl Configuration {
             authored_inert: prebuilt::authored_inert(plan),
             prompt_fields: crate::selection::prompt_fields(plan),
             clock: crate::selection::clock(plan),
-            localized: plan.locale.is_some(),
+            localized: exact_origin_state::time::reads_region(plan),
+            system_spacing: exact_core_plan::needs_system_spacing(plan),
             markdown: crate::selection::markdown_labels(plan),
             app_http: false,
+            app_upload: false,
             button_hints: crate::selection::control_hints(plan),
         }
     }
 
     fn rust_flags(mut self, host: Host, development: bool) -> String {
-        self.app_http = matches!(host, Host::Standalone { app_http: true, .. });
+        if let Host::Standalone {
+            app_http,
+            app_upload,
+            ..
+        } = host
+        {
+            (self.app_http, self.app_upload) = (app_http, app_upload);
+        }
         if matches!(host, Host::Resident(_)) {
             self.markdown = true;
             self.button_hints = true;
+            self.system_spacing = true;
         }
         prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))
     }
@@ -121,7 +137,11 @@ impl Configuration {
 
 #[derive(Clone, Copy)]
 pub(super) enum Host {
-    Standalone { ibex_carrier: bool, app_http: bool },
+    Standalone {
+        ibex_carrier: bool,
+        app_http: bool,
+        app_upload: bool,
+    },
     Resident(ResidentKind),
 }
 
@@ -178,6 +198,7 @@ pub(super) fn prepare(
         &manifest,
         &flags,
     )?;
+    push_own_std(&mut args, target, development);
     let workspace = root();
     let cargo = catalogue::device_cargo(&workspace, &target_dir, &mut args)?;
     let output = catalogue::run_recipe_command(&workspace, cargo, "cargo", &args)?;

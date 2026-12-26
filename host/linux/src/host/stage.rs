@@ -23,15 +23,59 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
-    pub(super) fn take_mail(&self) -> Vec<Mail> {
+    pub(super) fn take_mail(&self, streams: bool) -> Vec<Mail> {
         #[cfg(feature = "paired-arrows")]
         if self.defer_replies {
             return Vec::new();
         }
-        self.mailbox.take()
+        self.mailbox.take(streams)
+    }
+
+    /// Show the values that a stream sent, each in a turn of its own. The page ends a stream
+    /// whose value it cannot take.
+    #[cfg(feature = "services")]
+    pub(super) fn publish(&mut self, call: u64, line: &crate::providers::Line) {
+        let Some(capability) = self.asked.get(&call).cloned() else {
+            return;
+        };
+        let (first, values) = line.take();
+        for (sequence, value) in (first..).zip(values) {
+            let shown = value.and_then(|value| {
+                match self
+                    .engine
+                    .publish_module_value(&capability, sequence, value)
+                {
+                    Verdict::Accepted => Ok(()),
+                    verdict => Err(format!("the page refused a value: {verdict:?}")),
+                }
+            });
+            if let Err(message) = shown {
+                self.calls.cancel(call);
+                self.asked.remove(&call);
+                let failure =
+                    exact_engine_api::CallFailure::new(CallFailureKind::Unavailable, message);
+                self.engine
+                    .deliver(&capability, Reply::Called(Err(failure)));
+                return;
+            }
+            self.drain_input();
+            // A task that follows the value is due now. Run it before the next value.
+            let due = self.engine.armed_deadline();
+            if let Some(arm) = due.filter(|arm| arm.time.at_ms <= arm.time.now_ms) {
+                self.engine.post_deadline(arm, arm.time.now_ms);
+            }
+            self.obey();
+        }
+    }
+
+    /// Do what the actions of the last turn ask of the host. The next revision that is applied
+    /// would discard it.
+    pub(super) fn obey(&mut self) {
+        self.drain_input();
+        for (name, arguments) in self.engine.drain_terminal_commands() {
+            self.command(&name, &arguments);
+        }
     }
 
     #[cfg(debug_assertions)]
@@ -51,6 +95,12 @@ where
 
     pub fn take_close(&mut self) -> bool {
         std::mem::take(&mut self.closed)
+    }
+
+    /// `true` when the app wants its window in front, `false` when it wants it hidden.
+    #[cfg(feature = "kept-window")]
+    pub fn take_window(&mut self) -> Option<bool> {
+        self.asked_window.take()
     }
 
     /// Refill a locally drawn list before resolving the press. Only the
@@ -92,8 +142,11 @@ where
             dark: self.dark,
             #[cfg(feature = "web-links")]
             dark: self.scheme.unwrap_or(self.dark),
+            window: self.windowed,
             #[cfg(feature = "contrast")]
             contrast: self.contrast,
+            #[cfg(feature = "clear-ground")]
+            clear: self.clear,
             ..Default::default()
         }
     }
@@ -114,6 +167,13 @@ where
             self.contrast = contrast;
             self.recolour();
         }
+    }
+
+    /// Leave the frame clear where the page paints nothing.
+    #[cfg(feature = "clear-ground")]
+    pub fn clear_ground(&mut self) {
+        self.clear = true;
+        self.recolour();
     }
 
     fn recolour(&mut self) {
@@ -154,7 +214,7 @@ where
         let open = self.engine.open_modals();
         if self.companion.open_modals != open {
             self.companion.open_modals = open;
-            self.project_panes();
+            self.refresh_navigation();
             self.stale = true;
         }
     }
@@ -163,7 +223,7 @@ where
         if let Some(panes) = self.engine.inactive_panes() {
             self.snapshot.restore_panes();
             let dialogs = crate::paint::open_dialogs(&self.companion);
-            let menus = self.menus.stack.iter().map(|m| m.root.node);
+            let menus = self.menus.layers().map(|m| m.root.node);
             self.snapshot.cover_panes(panes, dialogs.chain(menus));
             self.navigation
                 .hidden
@@ -179,6 +239,7 @@ where
             != (self.navigation.visit, &self.navigation.panels)
         {
             self.menus.dismiss(0);
+            self.menus.hint = None;
             self.editor = None;
         } else {
             self.menus.refresh(&self.snapshot, &self.companion, |n| {
@@ -193,6 +254,8 @@ where
             !self.inert(e.field.node)
                 && item.is_some_and(|i| i.node.generation == e.field.generation)
         });
+        #[cfg(feature = "status-item")]
+        self.place_buttons();
     }
 
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {
@@ -236,6 +299,10 @@ where
                 self.note_closed(dialog);
                 self.engine.close_terminal_modal_silently(dialog);
             }
+            #[cfg(feature = "kept-window")]
+            ("hideWindow", _) => self.asked_window = Some(false),
+            #[cfg(feature = "kept-window")]
+            ("focus", None) => self.asked_window = Some(true),
             #[cfg(feature = "web-links")]
             ("setScheme", Some(scheme)) => {
                 self.scheme = match scheme {
@@ -245,6 +312,38 @@ where
                 };
                 self.recolour();
             }
+            #[cfg(feature = "pages")]
+            ("postMessage", Some(text)) => {
+                if let [_, id, _] = arguments {
+                    let id = id.as_str().unwrap_or_default();
+                    self.asks.push((id.into(), pages::Ask::Post(text.into())));
+                }
+            }
+            #[cfg(feature = "pages")]
+            ("reload", Some(id)) => {
+                let whole = arguments.get(1) == Some(&Value::Bool(true));
+                self.asks.push((id.into(), pages::Ask::Reload { whole }));
+            }
+            #[cfg(feature = "pages")]
+            ("navigate", Some(id)) => {
+                let address = arguments.get(1).and_then(Value::as_str).unwrap_or_default();
+                match exact_core_link::reader::page_address(address) {
+                    Some(address) => self.asks.push((id.into(), pages::Ask::Navigate(address))),
+                    None => {
+                        eprintln!("navigate takes an http or https address or about:blank, not {address:?}");
+                        self.asks.push((id.into(), pages::Ask::Refused));
+                    }
+                }
+            }
+            #[cfg(feature = "pages")]
+            ("traverseHistory", Some(id)) => {
+                if let Some(Value::Number(delta)) = arguments.get(1) {
+                    self.asks
+                        .push((id.into(), pages::Ask::Traverse(*delta as i32)));
+                }
+            }
+            #[cfg(feature = "pages")]
+            ("stopLoading", Some(id)) => self.asks.push((id.into(), pages::Ask::Stop)),
             ("blur", _) => {
                 self.blur = self.editor.as_ref().map(|e| e.field);
                 self.stale |= self.blur.is_some();
@@ -431,6 +530,7 @@ where
         engine.deliver_list_seeks();
         engine.attach_app(app.clone(), id == 1, wake);
         let mut host = Self::opened(engine, url, backends, size)?;
+        host.windowed = true;
         #[cfg(feature = "place")]
         {
             host.place = place;
@@ -494,6 +594,9 @@ where
     pub(super) fn painted_focus(&self) -> (Option<u32>, Option<u32>) {
         let field = self.focus.filter(|&focus| self.editable(focus));
         let ring = self.focus.filter(|_| self.ring).or(field);
+        // The document in an `iframe` shows where the keyboard is.
+        #[cfg(feature = "pages")]
+        let ring = ring.filter(|&node| self.kind(node) != Some(Kind::WebView));
         (ring, field.filter(|_| self.keys == Keys::Keyboard))
     }
 
@@ -690,6 +793,7 @@ where
         self.follow.clear();
         self.typed.clear();
         self.menus.dismiss(0);
+        self.menus.hint = None;
         self.focus = None;
         // An applied revision may still be waiting for its first staging.
         // Refuse that revision too. Its controls refer to the previous visit.
@@ -751,7 +855,7 @@ where
             self.engine.acknowledge(self.acknowledgement(revision));
         }
         if held || revision.is_some() {
-            self.settle()?;
+            self.settle_shown()?;
         }
         Ok(previous.map(|old| old.frame.pixels).unwrap_or_default())
     }

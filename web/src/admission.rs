@@ -12,21 +12,39 @@ use crate::{
     provenance,
 };
 
-/// Check a saved or unsaved Contract entry with the release web publisher.
+/// Check a saved or unsaved Contract entry with the web publisher.
 pub fn check_source(entry: &Path, source: &str) -> Vec<Diagnostic> {
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(entry, source);
     check_session(entry, &mut session)
 }
 
-/// Run web admission against the editor's entry and imported buffers.
+/// Run web admission against the editor's entry and imported buffers. The development page keeps
+/// parts that a release leaves out, so it can refuse an app that a release accepts.
 pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Vec<Diagnostic> {
+    let refused = |finding: &Diagnostic| finding.severity == exact_diag::Severity::Error;
+    let mut findings = check_build(entry, session, false);
+    if !findings.iter().any(refused) {
+        findings.extend(
+            check_build(entry, session, true)
+                .into_iter()
+                .filter(refused),
+        );
+    }
+    findings
+}
+
+fn check_build(
+    entry: &Path,
+    session: &mut contract::CompileSession,
+    development: bool,
+) -> Vec<Diagnostic> {
     let app = entry.parent().unwrap_or(Path::new("."));
     // The publisher uses a canonical root. The overlay itself may not exist on disk.
     let root = app.canonicalize().unwrap_or_else(|_| app.to_owned());
     let path = entry.file_name().map(|name| root.join(name));
     let entry = path.as_deref().unwrap_or(entry);
-    let compiled = match session.compile_path_mapped_with_omissions(entry, false) {
+    let compiled = match session.compile_path_mapped_with_omissions(entry, development) {
         Ok(compiled) => compiled,
         Err(errors) => {
             return errors
@@ -38,7 +56,7 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
     let options = crate::Build {
         app: root.clone(),
         out: Default::default(),
-        development: false,
+        development,
         fragment: None,
     };
     let mut census = crate::census::Census::default();
@@ -53,6 +71,7 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
                     || w.id == crate::diagnostic::SHARE_TARGET.name
                     || w.id == crate::diagnostic::MOTION_IGNORED.name
                     || w.id == crate::diagnostic::REPEATED_SHEET.name
+                    || w.id == crate::diagnostic::KEPT_OFF.name
             })
             .collect(),
     };
@@ -117,7 +136,7 @@ pub(crate) fn snapshot_data(
     use crate::projection::props;
 
     let mut selected = Plan::new(plan);
-    selected.facts.route_arms = Some(crate::regions::selection(plan, runner));
+    selected.facts.route_arms = Some(crate::regions::selection(plan, runner)).into();
     for (site, node) in plan.nodes.iter().enumerate() {
         if !crate::regions::included(&selected, node.parent, node.arm) {
             continue;
@@ -263,6 +282,25 @@ pub(crate) fn images(
     }
 }
 
+fn can_paint_progressive_blur(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_kernel_style::PropId;
+    let Some(material) = crate::plan::first_prop(plan, node, PropId::BackgroundMaterial) else {
+        return false;
+    };
+    if let Some(value) = crate::bindings::fixed_value(plan, material.expr) {
+        return value.as_str() == Some("progressive-blur");
+    }
+    let mut scope = crate::expr::Scope::at_arm(plan, node.arm);
+    scope.validate_only = true;
+    let mut blur = false;
+    // Leave an unbounded material to the material writer's own diagnostic.
+    let values = crate::expr::finite(plan, material.expr, &scope, &mut |value| {
+        blur |= value.as_str() == Some("progressive-blur");
+        Ok(String::new())
+    });
+    values.is_err() || blur
+}
+
 fn authored_nodes(
     plan: &Plan,
     manifest: &serde_json::Value,
@@ -278,6 +316,19 @@ fn authored_nodes(
         if node.node_type == exact_kernel_style::NodeType::Image as u8 {
             census.image_sites.push(site);
         }
+        if node.node_type == NodeType::TextInput as u8 {
+            if let Err(why) = props::password_type(plan, site) {
+                let mut diagnostic = refusal(
+                    crate::diagnostic::INPUT,
+                    why,
+                    r#"Use a constant type or choose between "text" and "password""#,
+                );
+                diagnostic.range = first_prop(plan, &node, PropId::Type)
+                    .and_then(|b| provenance::binding(map, site, &b, app).map(|(_, range)| range))
+                    .or_else(|| provenance::range(map, site, app).ok());
+                census.record_refusal(format!("node:{site}"), diagnostic);
+            }
+        }
         if node.node_type == NodeType::List as u8
             && first_prop(plan, &node, PropId::Virtualized)
                 .and_then(|b| scalar_literal(plan, b.expr))
@@ -288,6 +339,15 @@ fn authored_nodes(
                 crate::diagnostic::INPUT,
                 "A virtualized row moves with its window. Put the fixed box outside the `list`.",
                 "Move the box beside the virtualized list",
+            );
+            diagnostic.range = provenance::range(map, site, app).ok();
+            census.record_refusal(format!("node:{site}"), diagnostic);
+        }
+        if let Some(why) = crate::list_window::end_refusal(plan, exact_plan::NodesId(site as u32)) {
+            let mut diagnostic = refusal(
+                crate::diagnostic::INPUT,
+                why,
+                "Use a `list virtualized=true` with a height, or with `flex=1 min-height=0`, and one keyed row",
             );
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);
@@ -307,7 +367,38 @@ fn authored_nodes(
                 ),
             );
         }
-        for binding in crate::plan::bindings(plan, &node).filter(props::hatch) {
+        for index in node.bindings.iter() {
+            let binding = plan.binding(index);
+            if crate::grouped::is_prop(&binding, PropId::Id)
+                && props::idref::reserved_alert_id(plan, site, binding.expr)
+            {
+                census.record_refusal(
+                    format!("binding:{}", index.0),
+                    refusal(
+                        STATIC,
+                        format!(
+                            "An id beginning with `{}` is reserved for alert titles and messages",
+                            props::idref::ALERT_PREFIX
+                        ),
+                        "Choose a different prefix for the id and its references",
+                    ),
+                );
+            }
+            if crate::grouped::is_prop(&binding, PropId::ProgressiveBlurRadius)
+                && !can_paint_progressive_blur(plan, &node)
+            {
+                census.record_refusal(
+                    format!("binding:{}", index.0),
+                    refusal(
+                        STATIC,
+                        r#"progressiveBlurRadius needs backgroundMaterial="progressive-blur" on the same box"#,
+                        "Set the material or remove progressiveBlurRadius",
+                    ),
+                );
+            }
+            if !props::hatch(&binding) {
+                continue;
+            }
             let word = crate::plan::literal_string(plan, binding.expr);
             let (message, fix) = match word {
                 Some(word) if plan.handles_hatch(word, "web") => {
@@ -349,6 +440,7 @@ pub(crate) fn admit(
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
     authored_nodes(plan, manifest, map, app, census);
+    crate::head::admit(plan, map, app, census);
     crate::projection::styles::control_paint(plan, census)
         .map_err(|(site, why)| reject(&why, Some(Source::Node(site)), map, app))?;
     if let Err((name, why)) =
@@ -530,6 +622,20 @@ pub(crate) fn account_refusal(name: &str, range: Option<exact_diag::Range>) -> D
     diagnostic
 }
 
+/// Whether a loop repeats a site that answers events or changes with the state. On a route with its
+/// own local actions, only what those write changes.
+pub(crate) fn repeats_active(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    let active = || {
+        !node.handlers.is_empty()
+            || crate::plan::bindings(plan, node).any(|b| {
+                !crate::projection::props::fixed_markup(plan, node, &b)
+                    && crate::active::reads_changing_state(plan, b.expr)
+                    && (!plan.facts.local_actions || crate::active::depends_on_route(plan, b.expr))
+            })
+    };
+    plan.repeated(node.arm) && active() && !crate::bindings::dead_length_site(plan, node)
+}
+
 pub(crate) fn admit_static(
     plan: &Plan,
     map: &contract::SourceMap,
@@ -544,12 +650,7 @@ pub(crate) fn admit_static(
         if let Some(probe) = &routed {
             crate::bindings::styles::static_route_lengths(probe, &node, census);
         }
-        let active = !node.handlers.is_empty()
-            || crate::plan::bindings(plan, &node).any(|b| {
-                !crate::projection::props::fixed_markup(plan, &node, &b)
-                    && crate::active::reads_state(plan, b.expr)
-            });
-        if active && plan.repeated(node.arm) && !crate::bindings::dead_length_site(plan, &node) {
+        if repeats_active(plan, &node) {
             let d = refusal(
                 crate::diagnostic::REPEATED,
                 format!("Node {site} is an active site inside a repeated region"),

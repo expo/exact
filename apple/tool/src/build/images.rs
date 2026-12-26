@@ -24,13 +24,18 @@ pub fn image_loader_swift(data: bool, cache_only: bool) -> String {
 
 fn image_data_swift(enabled: bool) -> String {
     if !enabled {
-        return "import ImageIO\n@inline(__always) func imageDataURL(_: String, limit: Int) throws -> CGImageSource? { nil }\n".into();
+        return "import Foundation\nimport ImageIO\n@inline(__always) func imageDataURL(_: String, limit: Int, capture: (Data) -> Void = { _ in }) throws -> CGImageSource? { nil }\n".into();
     }
     format!(
         "extension ImagePixels {{\n  static let dataHeaders = {RASTER_DATA_IMAGE_PREFIXES:?}\n  static let headerLimit = {}\n}}\n{}",
         RASTER_DATA_IMAGE_PREFIXES.iter().map(|h| h.len()).max().unwrap(),
         include_str!("../../../image-pipeline/ImageData.swift")
     )
+}
+
+/// An atom's icon can be a picture that only a running app names.
+pub fn uses_images(plan: &exact_plan::Plan) -> bool {
+    selection::native(plan, "Image") || exact_core_plan::atom_faces(plan)
 }
 
 pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
@@ -73,8 +78,7 @@ impl core_product::Selected {
         canvas: Option<canvas::Configuration>,
     ) -> (bool, bool, ImageEvents) {
         let shared = resident || self.is_dynamic_core();
-        let images =
-            canvas.map_or_else(|| shared || selection::native(plan, "Image"), |c| c.images);
+        let images = canvas.map_or_else(|| shared || uses_images(plan), |c| c.images);
         let control_hit = images && (shared || selection::image_control_hit(plan));
         let events = ImageEvents::select(plan, images, shared && canvas.is_none());
         (images, control_hit, events)
@@ -233,234 +237,5 @@ pub(super) fn copy_assets(from: &Path, to: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn seeded_image_api_hooks_refuse_missing_and_duplicate_declarations() {
-        let source = SESSION_HEADER;
-        image_api_from(source, true).unwrap();
-        let anchor = "void *exact_snapshot_create(void);";
-        assert_eq!(source.matches(anchor).count(), 1);
-        for seed in [
-            source.replace(anchor, ""),
-            source.replace(anchor, &anchor.repeat(2)),
-        ] {
-            assert!(image_api_from(&seed, true)
-                .unwrap_err()
-                .to_string()
-                .contains("restore exactly one"));
-        }
-    }
-
-    #[test]
-    fn image_snapshot_exports_follow_scene_admission() {
-        for admission in [false, true] {
-            let (header, swift) = image_api(admission).unwrap();
-            for suffix in ["visit_titles", "title", "apply_measured"] {
-                let name = format!("exact_images_snapshot_{suffix}");
-                assert_eq!(header.contains(&name), admission);
-                assert_eq!(swift.contains(&name), admission);
-            }
-            assert!(header.contains(
-                "void exact_images_snapshot_visit_reorders(const void *, void *, ExactReorderRowEmit);"
-            ));
-            assert!(swift.contains("exact_images_snapshot_visit_reorders"));
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn image_snapshot_visitors_are_c_callbacks() {
-        let dir = tempfile::tempdir().unwrap();
-        let (scene, _) = scene_headers::scene_headers(true, false, true, true, true, false);
-        let (header, swift) = image_api(true).unwrap();
-        fs::write(dir.path().join("Scene.h"), scene).unwrap();
-        fs::write(
-            dir.path().join("Bridge.h"),
-            format!("{SESSION_HEADER}\n{header}{GESTURE_BRIDGE_C_HEADER}"),
-        )
-        .unwrap();
-        let callbacks = "
-let reorder: ExactReorderVisit = exact_snapshot_visit_reorders
-let titles: @convention(c) (
-  UnsafeRawPointer?, UnsafeMutableRawPointer?, ExactVisitTitleEmit?
-) -> Void = exact_snapshot_visit_titles
-";
-        fs::write(dir.path().join("Links.swift"), swift + callbacks).unwrap();
-        let args = strings(&[
-            "swiftc",
-            "-typecheck",
-            "-parse-as-library",
-            "-Xcc",
-            "-DSCENE_ADMISSION",
-            "-import-objc-header",
-            "Bridge.h",
-            "Links.swift",
-        ]);
-        crate::run_in(dir.path(), "xcrun", &args).unwrap();
-    }
-
-    #[test]
-    fn stamp_templates_link_empty_vectors_image_events_and_taps_inside_buttons() {
-        use core_product::{Own, Selected};
-        let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
-        for (action, resident, shared) in [
-            (BuildAction::LinkOwn(Own::DynamicCore), false, true),
-            (BuildAction::Compile, true, true),
-            (BuildAction::LinkOwn(Own::Core), false, false),
-            (BuildAction::ModuleHost(Path::new("kit")), false, true),
-        ] {
-            let host = Selected::of(&action);
-            let (images, hit, events) = host.image_readers(&plan, resident, None);
-            assert_eq!(
-                host.vector_data(&plan, resident, false).unwrap(),
-                shared.then(|| vec![0; 4])
-            );
-            assert_eq!([images, hit, events.load, events.error], [shared; 4]);
-        }
-    }
-
-    #[test]
-    fn image_results_link_only_the_selected_callbacks() {
-        for (binding, load, error) in [
-            ("", false, false),
-            ("load=done", true, false),
-            ("error=failed", false, true),
-            ("load=done error=failed", true, true),
-        ] {
-            let source = format!(
-                r#"component App:
-  state status = ""
-  action done:
-    status = "loaded"
-  action failed(message: string):
-    status = message
-  view:
-    column:
-      image "symbol:star" {binding}
-      text status
-"#
-            );
-            let plan = contract::compile(&source).unwrap();
-            let hooks = ImageEvents::select(&plan, true, false);
-            let mut out = String::new();
-            hooks.emit(&mut out);
-            assert_eq!(out.contains("func notifyImageLoadedHook("), load);
-            assert_eq!(out.contains("func notifyImageFailedHook("), error);
-            assert_eq!(out.contains("ImageLoadHost"), load || error);
-            assert!(!ImageEvents::select(&plan, false, true).any());
-            assert!(ImageEvents::select(&plan, true, true).error);
-            if error {
-                assert!(
-                    CapturedInputs::for_plan(&plan, false, false, false, false)
-                        .unwrap()
-                        .shown
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn cache_reader_follows_the_loading_choice() {
-        let plan = contract::compile(include_str!("../../tests/images/offline.contract")).unwrap();
-        let mut hooks = swift_hooks::SwiftHooks::default();
-        hooks.select_image_readers(&plan, false);
-        assert!(!hooks.image_cache_only);
-        hooks.images = true;
-        hooks.select_image_readers(&plan, false);
-        assert!(hooks.image_cache_only);
-        hooks.row_raster = true;
-        let mut links = String::new();
-        hooks.emit(&mut links);
-        assert!(links.contains("func rowRasterNeedsImageView("));
-    }
-
-    #[test]
-    fn image_data_decoder_follows_the_image_source() {
-        use crate::build::swift_hooks::SwiftHooks;
-        for (expression, selected) in [
-            (r#""assets/card.png""#, false),
-            (r#""https://cdn.example/photo""#, false),
-            (r#""symbol:star""#, false),
-            (r#""data:image/png,raw""#, false),
-            (r#""data:image/svg+xml;base64,AA==""#, false),
-            (r#""data:image/png;base64,AA==""#, true),
-            (r#"" DATA:IMAGE/GIF;BASE64,AA== ""#, true),
-            (r#"`https://cdn.example/${body}`"#, false),
-            (r#"`data:image/webp;base64,${body}`"#, true),
-            (
-                r#"body == "" ? "assets/photo.jpg" : "data:image/jpeg;base64,AA==""#,
-                true,
-            ),
-        ] {
-            let source = format!(
-                r#"component App:
-  state body = ""
-  view:
-    column:
-      text body
-      image ({expression})
-"#
-            );
-            let plan = contract::compile(&source).unwrap();
-            let mut links = String::new();
-            let mut hooks = SwiftHooks {
-                images: true,
-                ..Default::default()
-            };
-            hooks.select_image_readers(&plan, false);
-            assert!(!hooks.image_cache_only);
-            hooks.emit(&mut links);
-            assert_eq!(
-                links.contains("Data(base64Encoded:"),
-                selected,
-                "{expression}"
-            );
-        }
-    }
-
-    #[test]
-    fn remote_tab_icons_follow_the_plan_and_reloadable_hosts() {
-        use crate::build::swift_link::select_opt_in_hosts;
-        let local = include_str!("../../tests/test_identifiers/app.contract");
-        let remote = local.replace("symbol:layers", "https://example.org/profile.png");
-        let root = root().join("apps/hello");
-        let select = |source, canvas, resident, origin| {
-            let plan = contract::compile(source).unwrap();
-            let mut own = core_product::Selected::of(&BuildAction::Link);
-            own.configure_plan_providers(&plan, &serde_json::json!({}), (canvas, resident, origin))
-                .unwrap();
-            let mut files = Vec::new();
-            let hosts =
-                select_opt_in_hosts(&plan, &root, canvas, resident, false, &mut files, &own)
-                    .unwrap();
-            if !resident {
-                let archive = core_product::CoreArchivePlan {
-                    target: "aarch64-apple-ios".into(),
-                    catalogue: "rust-native-images".into(),
-                    piece: "session".into(),
-                    images: true,
-                    ..own.config.clone()
-                };
-                let args =
-                    core_product::core_archive_recipe(".", &archive, Some("links.rs")).unwrap();
-                assert_eq!(
-                    args.iter().any(|arg| arg.contains("exact_tab_images")),
-                    hosts.remote_tab_icons
-                );
-                if hosts.remote_tab_icons {
-                    assert!(own.is_core());
-                }
-            }
-            (hosts.native_tab_bar, hosts.remote_tab_icons)
-        };
-        assert_eq!(select(local, false, false, false), (true, false));
-        let mixed = local.replace("tablist", "Tablist");
-        assert_eq!(select(&mixed, false, false, false), (false, false));
-        assert_eq!(select(&remote, false, false, false), (true, true));
-        assert_eq!(select(local, false, true, false), (true, true));
-        assert_eq!(select(&remote, true, false, false), (false, false));
-        assert_eq!(select(&remote, false, false, true), (false, false));
-        assert_eq!(select(local, false, false, true), (true, false));
-    }
-}
+#[path = "images_tests.rs"]
+mod tests;

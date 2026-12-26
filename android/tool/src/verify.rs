@@ -193,11 +193,7 @@ impl<'a> Entry<'a> {
 // at most six entries: manifest, resources, dex, library, plan and a delivery bootstrap; the
 // game package six: manifest, resources, dex, library and two shader bundles.
 pub(crate) fn directory(bytes: &[u8]) -> Option<Directory> {
-    directory_in_range(bytes, 3, 6)
-}
-
-pub(crate) fn directory_in_range(bytes: &[u8], min: usize, max: usize) -> Option<Directory> {
-    zip_directory(Cursor::new(bytes)).filter(|dir| (min..=max).contains(&dir.count))
+    zip_directory(Cursor::new(bytes)).filter(|dir| (3..=6).contains(&dir.count))
 }
 
 pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<Directory> {
@@ -334,18 +330,6 @@ pub(crate) fn library_entries(bytes: &[u8]) -> Result<std::collections::HashMap<
         bail!("expected unique Android library entries. Supply a valid JAR or AAR.");
     }
     Ok(entries)
-}
-
-pub(crate) fn aar_manifest(bytes: &[u8]) -> Result<Vec<u8>> {
-    let entries = library_entries(bytes)?;
-    let entry = entries
-        .get("AndroidManifest.xml")
-        .ok_or("expected unique Android library entries and manifest. Supply a valid AAR with AndroidManifest.xml.")?;
-    let mut data = Vec::new();
-    entry
-        .extract(&mut data)
-        .map_err(|e| format!("{e} Supply a valid AAR."))?;
-    Ok(data)
 }
 
 /// Return the checked program header table for callers that also need ELF notes.

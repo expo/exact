@@ -69,7 +69,7 @@ fn seeded_desktop_roles_keep_unpainted_parents_and_hidden_ancestors() {
     assert_eq!(find("Stop").state & mask, 0);
 }
 
-fn mount(c: &Control) -> Native {
+pub(super) fn mount(c: &Control) -> Native {
     mount_with(&Default::default(), c)
 }
 
@@ -683,7 +683,8 @@ fn seeded_list_item_joins_with_its_pressable() {
         site: 1,
         target: None,
         hide: false,
-        right: false,
+        area: Default::default(),
+        anchor: None,
     }));
     ordinary(child, &old);
     child.meta.popover = None;
@@ -1076,6 +1077,8 @@ fn button_window(input: Sender<Action>) -> WindowState {
         commands: None,
         #[cfg(feature = "commands")]
         workspace: None,
+        #[cfg(feature = "tray")]
+        tray: None,
         gesture: None,
         reorder: None,
         receipt: Rc::default(),
@@ -1085,7 +1088,7 @@ fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "world-trial")]
         game_output: None,
         fixed,
-        layers: layers::Display::new(&root, &window, input.clone()),
+        layers: layers::Display::new(&root, &window, input.clone(), Default::default()),
         editors: Rc::default(),
         body: gtk4::ScrolledWindow::new(),
         card: Rc::new(native::DialogSlot::new(&root)),

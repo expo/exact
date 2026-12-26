@@ -97,9 +97,17 @@ pub(in crate::desktop) struct Jump {
 
 impl Action {
     pub(super) fn activates(&self) -> bool {
+        #[cfg(feature = "context-menus")]
+        if matches!(self, Action::Context(..)) {
+            return true;
+        }
         matches!(
             self,
-            Action::Press(_) | Action::Menu(..) | Action::Back(_) | Action::Jump(_)
+            Action::Press(_)
+                | Action::Click(..)
+                | Action::Menu(..)
+                | Action::Back(_)
+                | Action::Jump(_)
         )
     }
 }
@@ -130,7 +138,7 @@ pub(in crate::desktop) enum Action {
     Reminder(String),
     Presented(u64),
     Appearance(appearance::System),
-    Image(String, u64, Option<api::Raster>),
+    Image(String, u64, raster::Loaded),
     Wake,
     #[cfg(feature = "origin")]
     Retry(u64),
@@ -143,11 +151,21 @@ pub(in crate::desktop) enum Action {
     Scroll(Target, exact_engine_api::ScrollPosition),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
+    Click(Target, exact_engine_api::MouseRelease),
     RowPress(Target, Snapshot),
     #[cfg(all(feature = "commands", feature = "origin"))]
     Link(Target, origin::links::Request),
-    Menu(Target, Box<layers::Command>),
+    Menu(
+        Target,
+        Box<layers::Command>,
+        Option<exact_engine_api::MouseRelease>,
+    ),
     Dismiss(u64, u64, usize),
+    /// Ask for the context menu of a control, from this place in the window.
+    #[cfg(feature = "context-menus")]
+    Context(Target, [i32; 4]),
+    /// Show the hint of a button, or none.
+    Hint(Option<Target>),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),
     #[cfg(feature = "commands")]
@@ -158,6 +176,12 @@ pub(in crate::desktop) enum Action {
     Control(Target, exact_core_engine::forms::ControlEdit),
     #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
+    /// Press a status item or a row of its menu: its node and generation.
+    #[cfg(feature = "tray")]
+    Status(u32, u32),
+    /// The window hid behind its status item, or came back for this many times.
+    #[cfg(feature = "tray")]
+    Kept(bool, u16),
     Submit(Target, u64),
     Hover(Target, bool),
     Height(Target, Box<height::Event>),

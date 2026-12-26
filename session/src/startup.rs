@@ -55,7 +55,14 @@ pub fn start_app_verifying(
     })
 }
 
-/// Web and verification supply their own engines. Start the portable preview
+/// The host that runs the app in its own engine. The preview refuses styles that only such a
+/// host draws, so its session starts without the preview.
+pub(super) fn own_engine(host: Option<&str>) -> Option<&str> {
+    let host = host.filter(|host| crate::is_web(host) || crate::is_ios(host))?;
+    host.split('#').next()
+}
+
+/// Web, iOS and verification supply their own engines. Start the portable preview
 /// only when an operation needs it, using the sources at that point.
 pub fn start_deferred(
     dir: &Path,
@@ -72,6 +79,12 @@ pub fn start_deferred(
         let _ = ready.send(Ok(()));
         serve(begun, None, Some(&move |s| demand(s, builder)));
     })
+}
+
+/// Refuses an app that does not compile, as [`start_app`] does before it starts a session.
+pub fn compiles(app: &Path) -> Result<(), String> {
+    let compiled = suite_source(app, CompileMode::Development);
+    compiled.map(drop).map_err(|error| error.to_string())
 }
 
 fn demand(begun: &Begun, builder: cli::AppBuilder) -> Result<Live, String> {
@@ -168,25 +181,31 @@ pub(super) fn start_chosen(
         Ok(move |mut begun: Begun, ready| {
             begun.test_faults = case.as_ref().map(|test| test.faults.clone());
             begun.compile_mode = mode;
-            let clock = case
+            let launch = case
                 .as_ref()
-                .and_then(|test| test.clock.clone())
-                .filter(|_| matches!(plan, AppPlan::Collection(_)));
+                .filter(|_| matches!(plan, AppPlan::Collection(_)))
+                .and_then(|test| {
+                    use exact_origin_state::time::{Launch, Place};
+                    let mut place = Place::default();
+                    if let Some(locale) = &test.locale {
+                        place.locale.clone_from(locale);
+                    }
+                    let time = test.clock.as_ref().map(|(time, zone)| {
+                        place.time_zone.clone_from(zone);
+                        *time
+                    });
+                    (time.is_some() || test.locale.is_some()).then_some(Launch {
+                        time,
+                        place: Some(place),
+                        ..Launch::NONE
+                    })
+                });
             let run = || {
                 let live = process(&begun, case, carriers, plan, build, calls);
                 begun.started(ready, live);
             };
-            if let Some((time, time_zone)) = clock {
-                use exact_origin_state::time::{launching_with, Launch, Place};
-                let launch = Launch {
-                    time: Some(time),
-                    place: Some(Place {
-                        time_zone,
-                        ..Place::default()
-                    }),
-                    ..Launch::NONE
-                };
-                launching_with(launch, run)
+            if let Some(launch) = launch {
+                exact_origin_state::time::launching_with(launch, run)
             } else {
                 run()
             }
@@ -222,6 +241,12 @@ fn process(
     if build.offline_images {
         engine.test_offline_images();
     }
+    if let Some(locale) = case.as_ref().and_then(|test| test.locale.as_ref()) {
+        engine.update_host_facts(|facts| {
+            facts.locale.clone_from(locale);
+            facts.resolved_locale.clone_from(locale);
+        });
+    }
     if let Some((time, zone)) = case.as_ref().and_then(|test| test.clock.as_ref()) {
         engine.update_host_facts(|facts| {
             facts.epoch_at_zero = time.epoch_at_zero;
@@ -241,17 +266,9 @@ fn process(
         Some(carrier)
     } else {
         let tell = begun.tell.clone();
-        let worker = build.worker(
-            &app,
-            compiled.plan(),
-            &map,
-            begun.test_faults.as_ref(),
-            mode,
-        )?;
-        Some(match worker {
-            Some(worker) => carried::inline_carrier(worker, tell),
-            None => carry((carriers.process)(&app), tell),
-        })
+        let faults = begun.test_faults.as_ref();
+        let inline = build.carrier(&app, compiled.plan(), &map, faults, mode, tell.clone())?;
+        Some(inline.unwrap_or_else(|| carry((carriers.process)(&app), tell)))
     };
     Ok(begun.live(engine, Box::new(move || mode.engine(&app)), carried))
 }
@@ -302,11 +319,7 @@ impl<'a> SuitePlan<'a> {
         for (name, spec) in streams {
             spec.resolve(plan, name)?;
         }
-        Ok(!streams.is_empty()
-            || plan
-                .resources
-                .iter()
-                .any(|r| crate::test_faults::local_stream(plan, plan.str(r.source))))
+        Ok(!streams.is_empty() || crate::state::streams::local_streams(plan).next().is_some())
     }
 
     pub fn module_worker(&self, app: &Path) -> Result<Option<carried::ModuleWorker>, String> {
@@ -355,3 +368,15 @@ type Chosen<'a> = (
     Option<PathBuf>,
     CompileMode,
 );
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_host_with_its_own_engine_starts_without_the_preview() {
+        let engine = |host| super::own_engine(Some(host));
+        assert_eq!(engine("ios"), Some("ios"));
+        assert_eq!(engine("web#detail"), Some("web"));
+        assert_eq!(engine("android"), None);
+        assert_eq!(super::own_engine(None), None);
+    }
+}

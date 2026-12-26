@@ -10,11 +10,14 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 status-bar = []
+border-patterns = []
 box-shadows = []
 hit-slop = []
+press = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
 inline-text = []
 select = ["exact-core-engine/form-controls"]
+toggles = ["exact-core-engine/form-controls"]
 app-modules = ["exact-core-engine/app-modules"]
 back-to-first-tab = []
 material-tabs = []
@@ -94,15 +97,22 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_wakelock)',
   'cfg(exact_android_open_url)',
   'cfg(exact_android_haptics)',
+  'cfg(exact_sounds)',
   'cfg(exact_android_share)',
   'cfg(exact_video)',
   'cfg(exact_now_playing)',
   'cfg(exact_audio)',
+  'cfg(exact_audio_reports)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
+  'cfg(exact_popover_anchor)',
   'cfg(exact_route_sheets)',
   'cfg(exact_date_input)',
   'cfg(exact_select_control)',
+  'cfg(exact_android_toggles)',
+  'cfg(exact_keyboard_dismissal)',
+  'cfg(exact_android_selection)',
+  'cfg(exact_android_slider)',
   'cfg(exact_vectors)',
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
@@ -125,6 +135,8 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_back_fence)',
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
+  'cfg(exact_no_module_calls)',
+  'cfg(exact_app_http)',
   'cfg(exact_single_line_inputs)',
   'cfg(exact_rust_sources)',
   'cfg(exact_field_length)',
@@ -135,5 +147,6 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_page)',
   'cfg(exact_app_scheme)',
   'cfg(exact_reduced_motion)',
+  'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }

@@ -39,7 +39,7 @@ open class ExactActivity : AudioActivity() {
         if (!activityDestroyed) results.beforeDraw()
     }
 
-    private fun checkInputFrame() {
+    internal fun checkInputFrame() {
         if (framePending || activityDestroyed || !::canvasView.isInitialized) return
         framePending = true
         canvasView.postOnAnimation(presentInput)
@@ -49,37 +49,37 @@ open class ExactActivity : AudioActivity() {
         results.post(action)
     }
 
-    private val owner = OwnerGate("ExactOwner")
+    internal val owner = OwnerGate("ExactOwner")
     private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
     private val fieldResults = FieldResults { activityDestroyed }
     private var ownerSettleWaiters: ArrayList<OwnerSettleWaiter>? = null
     private var lastIssuedFlightSeq: Long = 0L
     private var consecutiveDecodeFailures: Int = 0
-    @Volatile private var activityDestroyed: Boolean = false
+    @Volatile internal var activityDestroyed: Boolean = false
     private lateinit var httpTransport: HttpTransport
     private lateinit var httpCoordinator: OwnerHttpCoordinator
     private lateinit var keptStore: ExactKeptStore
     private lateinit var preloadCache: ExactPreloadCache
-    private val quietScratch = FloatArray(2)
+    internal val quietScratch = FloatArray(2)
     private val readyImageUrls = ArrayList<String>(32)
 
     private lateinit var rootLayout: FrameLayout
-    private lateinit var canvasView: ExactCanvasView
+    internal lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
     private val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
     private var nativeViewHost: NativeViewHostSlot? = null
-    private lateinit var dialogHost: ExactDialogHost
+    internal lateinit var dialogHost: ExactDialogHost
     private lateinit var measurer: TextMeasurer
     private lateinit var fonts: ExactFontRegistry
     private lateinit var images: ImageStore
-    private val scene = SceneState()
-    private val externalLink = ExactExternalLink()
+    internal val scene = SceneState()
+    internal val externalLink = ExactExternalLink()
 
-    @Volatile private var sessionHandle: Long = 0L
-    @Volatile private var appHandle: Long = 0L
-    @Volatile private var scrollWakeCount: Int = 0
+    @Volatile internal var sessionHandle: Long = 0L
+    @Volatile internal var appHandle: Long = 0L
+    @Volatile internal var scrollWakeCount: Int = 0
     private var windowSessionId: Long = 0L
     private var isPrimaryWindow: Boolean = true
     private var isRootedWindow: Boolean = false
@@ -93,7 +93,7 @@ open class ExactActivity : AudioActivity() {
     private var bootStartMs: Long = 0L
     private var reportedFullyDrawn: Boolean = false
     private lateinit var windowInsets: ExactWindowInsets
-    private var darkMode = false
+    internal var darkMode = false
     private var activityResumed = false
     private var touching = false
     private val clipboard = if (ExactClipboardWriter.selected) {
@@ -202,7 +202,7 @@ open class ExactActivity : AudioActivity() {
                 owner.execute {
                     val h = sessionHandle
                     if (h != 0L) {
-                        val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                        val changed = wakeSession(h)
                         if (changed || APP_SCHEME) drainOwner()
                     }
                 }
@@ -275,6 +275,7 @@ open class ExactActivity : AudioActivity() {
                     }
                 }
                 sessionHandle = h
+                if (APP_HTTP) installAppHttp(h, waker)
                 run { reserved.join() }
                 drainOwner()
                 preloadCache.finishLaunch()
@@ -307,7 +308,7 @@ open class ExactActivity : AudioActivity() {
             scene = scene,
             measurer = measurer,
             images = images, vectors = vectors, themeState = themeState,
-            onPress = ::dispatchPressOnOwner,
+            onPress = this::dispatchPressOnOwner,
             onScrollReport = { nodeId, offset -> dispatchScrollReportOnOwner(canvasView, nodeId, offset) },
             onGestureCommit = { rev, node, gen, wireKind, payload ->
                 dispatchGestureCommitOnOwner(canvasView, rev, node, gen, wireKind, payload)
@@ -336,7 +337,10 @@ open class ExactActivity : AudioActivity() {
         }
         scene.layoutMotion.onFrame {
             canvasView.layoutFrame()
-            if (::dialogHost.isInitialized) dialogHost.layoutFrame()
+            if (::dialogHost.isInitialized) {
+                dialogHost.layoutFrame()
+                if (POPOVER_ANCHORS) dialogHost.placePopovers(windowInsets)
+            }
         }
         scene.keyboardMotion.attach(rootLayout) {
             if (activityDestroyed) return@attach
@@ -389,7 +393,10 @@ open class ExactActivity : AudioActivity() {
             ),
         )
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, preloadCache::rewriteOrigin)
-        if (EXACT_AUDIO) bindAudio(videoHost.stories, preloadCache::rewriteOrigin)
+        val stories = if (PLAYER_REPORTS) {
+            playerReports(videoHost.stories, scene, owner, { sessionHandle }, ::nowMs) { drainOwner() }
+        } else videoHost.stories
+        if (EXACT_AUDIO) bindAudio(stories, preloadCache::rewriteOrigin)
         scene.videoTailHook = { buf ->
             videoHost.applyTail(buf)
             if (EXACT_AUDIO) applyAudio(buf)
@@ -410,6 +417,7 @@ open class ExactActivity : AudioActivity() {
                     dispatchGestureCommitOnOwner(canvasView, rev, node, gen, wireKind, payload)
                 },
                 onHardResetSheets = { if (::dialogHost.isInitialized) dialogHost.resetNativeViews() },
+                session = if (EXACT_LOCAL_CALLS) localCalls?.moduleContext else null,
             )
             nativeViewHost?.observeNativeUpdates(
                 retry = { targets -> owner.post { localCalls?.refreshTargets(targets) } },
@@ -427,9 +435,9 @@ open class ExactActivity : AudioActivity() {
             handleProvider = { sessionHandle },
             nowMsProvider = ::nowMs,
             onDrainOwner = { drainOwner() },
-            onPress = ::dispatchPressOnOwner,
-            onScrollReport = ::dispatchScrollReportOnOwner,
-            onGestureCommit = ::dispatchGestureCommitOnOwner,
+            onPress = this::dispatchPressOnOwner,
+            onScrollReport = this::dispatchScrollReportOnOwner,
+            onGestureCommit = this::dispatchGestureCommitOnOwner,
             onCreateSheetFieldHost = ::createFieldHost,
             onCreateSheetNativeViewHost = if (EXACT_NATIVE_VIEWS_ENABLED) {
                 nativeViewHost?.let { host ->
@@ -438,7 +446,10 @@ open class ExactActivity : AudioActivity() {
             } else {
                 null
             },
-            onSheetLocalScroll = { syncSceneImages() },
+            onSheetLocalScroll = {
+                syncSceneImages()
+                if (POPOVER_ANCHORS) dialogHost.placePopovers(windowInsets)
+            },
             onCaptureHostFieldFocus = { if (::fieldHost.isInitialized) fieldHost.focusedField() else null },
             hostCanvas = { canvasView },
             onRestoreHostFocus = { savedField, savedAx ->
@@ -472,8 +483,8 @@ open class ExactActivity : AudioActivity() {
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }
         }
-        if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, src ->
-            dispatchGestureCommitOnOwner(canvasView, rev, id, gen, 21, src)
+        if (WEB_FRAMES) scene.videoTailHook = ExactFrameHost(rootLayout, scene, canvasView) { rev, id, gen, kind, value ->
+            dispatchGestureCommitOnOwner(canvasView, rev, id, gen, kind, value)
         }
         if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
@@ -494,7 +505,7 @@ open class ExactActivity : AudioActivity() {
                 view.isClickable = false
             }
         }
-        if (NATIVE_CONTROLS) scene.controls = mountControls(rootLayout, scene, canvasView, ::dispatchPressOnOwner)
+        if (NATIVE_CONTROLS) scene.controls = mountControls(rootLayout, scene, canvasView, this::dispatchPressOnOwner)
         setContentView(if (NATIVE_CONTROLS) scene.controls ?: rootLayout else rootLayout)
         canvasView.requestFocus()
         if (HAPTIC_COMMANDS) bindHaptics(owner)
@@ -545,17 +556,18 @@ open class ExactActivity : AudioActivity() {
                     settleField(h, rev, nodeId, gen, accepted, onSettled)
                 }
             },
-            onDispatchSubmit = { nodeId, rev, gen, flushText, secure, onSettled ->
+            onDispatchEnd = { nodeId, rev, gen, end, secure, onSettled ->
                 checkInputFrame()
                 owner.post {
                     val h = sessionHandle
                     val ready = h != 0L &&
-                        (flushText == null || Native.text(h, rev, nodeId, gen, flushText, secure, nowMs()))
-                    val accepted = ready && try {
+                        (!end.edit || Native.text(h, rev, nodeId, gen, end.value, secure, nowMs())) &&
+                        (!end.change || Native.nativeEvent(h, rev, nodeId, gen, changeEvent(secure), end.value, nowMs()))
+                    val accepted = ready && (!end.submit || try {
                         Native.submit(h, rev, nodeId, gen, nowMs())
                     } catch (_: UnsatisfiedLinkError) {
                         false
-                    }
+                    })
                     settleField(h, rev, nodeId, gen, accepted, onSettled)
                 }
             },
@@ -579,83 +591,6 @@ open class ExactActivity : AudioActivity() {
             owner.post(task)
         }, { sessionHandle }, ::nowMs, ::settleField)
         return host
-    }
-
-    private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
-        checkInputFrame()
-        if (DATE_PICKERS || SELECT_MENUS) {
-            val commit = { value: String ->
-                checkInputFrame()
-                owner.execute {
-                    val h = sessionHandle
-                    if (h == 0L) return@execute
-                    Native.text(h, rev, node, gen, value, false, nowMs())
-                    drainOwner()
-                }
-            }
-            if (DATE_PICKERS && scene.showPicker(this, node, gen, darkMode, commit)) return
-            if (SELECT_MENUS) {
-                val canvas = scene.nodes[node]?.let(dialogHost::sheetCanvasFor) ?: canvasView
-                if (scene.showMenu(this, node, gen, darkMode, canvas, commit)) return
-            }
-        }
-        owner.execute {
-            val h = sessionHandle; if (h == 0L) return@execute
-            externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs())
-            drainOwner()
-        }
-    }
-
-    private fun dispatchScrollReportOnOwner(targetCanvas: ExactCanvasView, nodeId: Int, offset: Float) {
-        owner.post {
-            val h = sessionHandle
-            if (h == 0L) return@post
-            scrollWakeCount += 1
-            Native.scroll(h, nodeId, offset, nowMs())
-            val outcome = drainOwner()
-            val hadDelta = outcome != DrainOutcome.IDLE
-            val lo: Float
-            val hi: Float
-            if (!hadDelta && Native.quietInterval(h, nodeId, quietScratch)) {
-                lo = quietScratch[0]
-                hi = quietScratch[1]
-            } else {
-                lo = Float.POSITIVE_INFINITY
-                hi = Float.NEGATIVE_INFINITY
-            }
-            postOwnerResult {
-                if (!activityDestroyed) targetCanvas.onScrollReportComplete(nodeId, hadDelta, lo, hi)
-            }
-        }
-    }
-
-    private fun dispatchGestureCommitOnOwner(
-        targetCanvas: ExactCanvasView,
-        rev: Long,
-        node: Int,
-        gen: Int,
-        wireKind: Int,
-        payload: String,
-    ) {
-        val settled = targetCanvas.releaseSettlement(node, wireKind)
-        checkInputFrame()
-        owner.execute {
-            val h = sessionHandle
-            if (h != 0L) {
-                if (PRESS_DETAIL && pointerPress(wireKind, payload)) {
-                    externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)
-                    drainOwner()
-                    return@execute
-                }
-                val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
-                if (wireKind == 17 && !ok) postOwnerResult { targetCanvas.rejectReorderHold() }
-                if (settled != null && (ok || wireKind == HEIGHT_HANDLE)) {
-                    drainOwnerAndNotifyUi(settled)
-                } else {
-                    drainOwner()
-                }
-            }
-        }
     }
 
     override fun onStart() {
@@ -824,12 +759,18 @@ open class ExactActivity : AudioActivity() {
         }
     }
 
+    /** Take the answers of workers and the sign-in state of other windows. */
+    private fun wakeSession(h: Long): Boolean {
+        val answered = APP_HTTP && wakeAppHttp(h, nowMs())
+        return (if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)) || answered
+    }
+
     private fun syncAuthFenceAsync() {
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
                 try {
-                    val changed = if (RUST_SOURCES) wake(h, nowMs()) else Native.syncAuthFence(h)
+                    val changed = wakeSession(h)
                     if (changed) drainOwner()
                 } catch (_: UnsatisfiedLinkError) {
                 }
@@ -977,6 +918,7 @@ open class ExactActivity : AudioActivity() {
         // Pre-API 33 devices rely on onBackPressed(); only intercept when the active stack can
         // actually pop or dismiss a modal, otherwise delegate to super so users exit cleanly.
         if (::dialogHost.isInitialized && dialogHost.hasOpenDialog()) return
+        if (TEXT_SELECTION && scene.endSelection(canvasView)) return
         if (!shouldInterceptBack(scene.predictiveBackEnabled())) {
             super.onBackPressed()
             return
@@ -1018,6 +960,7 @@ open class ExactActivity : AudioActivity() {
     }
 
     private fun resizeWindow(sample: WindowSample) {
+        if (POPOVER_ANCHORS && ::dialogHost.isInitialized) dialogHost.placePopovers(windowInsets)
         owner.execute {
             sized = sample
             val h = sessionHandle
@@ -1056,7 +999,7 @@ open class ExactActivity : AudioActivity() {
         }
     }
 
-    private fun drainOwnerAndNotifyUi(onUiSettled: () -> Unit) {
+    internal fun drainOwnerAndNotifyUi(onUiSettled: () -> Unit) {
         val h = sessionHandle
         val outcome = if (h != 0L) drainOwner() else DrainOutcome.IDLE
         val curInFlight = if (h != 0L) Native.inFlightSeq(h) else 0L
@@ -1071,7 +1014,7 @@ open class ExactActivity : AudioActivity() {
         }
     }
 
-    private fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
+    internal fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
         val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
@@ -1225,16 +1168,17 @@ open class ExactActivity : AudioActivity() {
                         },
                         applyCommands = {
                             if ((LIST_REVEALS || FIELD_COMMANDS) && commands != null) {
-                                // A sheet without a canvas yet drops its reveals rather than move the covered page.
                                 val sheet = ::dialogHost.isInitialized && dialogHost.hasOpenDialog()
-                                val canvas = if (sheet) dialogHost.topCanvas() else canvasView
+                                val sheetCanvas = if (sheet) dialogHost.topCanvas() else null
                                 if (FIELD_COMMANDS) {
-                                    commands.applyFieldCommands({ run, last -> canvas?.revealRows(run, last) }) { id, blur ->
+                                    commands.applyFieldCommands({ run, last ->
+                                        run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last) }
+                                    }) { id, blur ->
                                         val fields = if (sheet) dialogHost.topFields() else fieldHost
                                         fields?.applyFieldCommand(id, blur)
                                     }
                                 } else {
-                                    canvas?.revealRows(commands, true)
+                                    commands.revealOn(canvasView, sheetCanvas) { it.revealRows(commands, true) }
                                 }
                             }
                         },
@@ -1248,7 +1192,10 @@ open class ExactActivity : AudioActivity() {
                         },
                         updateCanvas = {
                             canvasView.onSceneUpdated()
-                            if (::dialogHost.isInitialized) dialogHost.onSceneUpdated()
+                            if (::dialogHost.isInitialized) {
+                                dialogHost.onSceneUpdated()
+                                if (POPOVER_ANCHORS) dialogHost.placePopovers(windowInsets)
+                            }
                         },
                         finishAndAcknowledge = {
                             if (!isPosOnly && ExactPredictiveBack.ENABLED) {
@@ -1382,6 +1329,7 @@ open class ExactActivity : AudioActivity() {
         syncSceneImages()
         syncMedia()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
+        if (POPOVER_ANCHORS && ::dialogHost.isInitialized) dialogHost.placePopovers(windowInsets)
     }
 
     private fun syncMedia() {
@@ -1396,7 +1344,7 @@ open class ExactActivity : AudioActivity() {
         }
     }
 
-    private fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
+    internal fun nowMs(): Long = (SystemClock.uptimeMillis() - bootStartMs).coerceAtLeast(0L)
 
     override fun onDestroy() {
         splashExit.finish()
@@ -1411,8 +1359,9 @@ open class ExactActivity : AudioActivity() {
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()
         if (::dialogHost.isInitialized) dialogHost.onDestroy()
-        if (EXACT_LOCAL_CALLS) localCalls?.closeCalls()
+        // A view can still use a shared service as it goes. closeCalls closes the services.
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()
+        if (EXACT_LOCAL_CALLS) localCalls?.closeCalls()
         if (::videoHost.isInitialized) {
             if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener(null)
             if (WEB_FRAMES) scene.frames?.clear(true)
@@ -1462,6 +1411,7 @@ open class ExactActivity : AudioActivity() {
         const val EXTRA_INTERNAL_TOKEN = "exact_launch_token"
         const val NATIVE_EVENT_FOCUS = 4
         const val NATIVE_EVENT_BLUR = 5
+        const val NATIVE_EVENT_CHANGE = 20
         fun shouldInterceptBack(predictiveBackEnabled: Boolean): Boolean = predictiveBackEnabled
 
         fun shouldSyncFieldText(

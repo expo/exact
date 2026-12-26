@@ -1,25 +1,150 @@
-//! A case owns its publication and browser. No socket or engine is attached.
+//! One development publication per file. Each case opens in an isolated browser context.
 use super::*;
-use crate::{hosts::Running, test_driver::TestResult, Hosts};
+use crate::hosts::journal::TestJournal;
+use crate::state::CALL;
+use crate::test_driver::{
+    clock::{unsettled, SETTLE_ROUNDS},
+    fetch::{mismatch, selector},
+    interval, launch as launching,
+    unarranged::Unarranged,
+    undeclared_call, Request as Issued, TestResult,
+};
+use crate::test_faults::{
+    browser_calls, sends, DeferredReplies, DeferredSends, Faults, Hit, Release,
+};
 use contract_syntax::{Span, Step, TapForm, TestDecl};
+use exact_engine_api::{CallFailure, CapabilityInfo, Reply, Ticket, Work};
+use exact_js_value::Shape;
+pub use exact_plan::Plan;
+use exact_session_host::Host;
 use std::collections::BTreeMap;
+
+mod checks;
+mod gestures;
+
+/// Enough for a page that asks again after each reply, which would never come to rest.
+const REQUESTS_PER_STEP: usize = 1000;
 
 enum Action<'a> {
     Open(&'a str),
+    /// Sets the replies to later requests.
+    Reply(&'a Step),
+    /// Holds the replies to later requests, or delivers those it held.
+    Defer(&'a Step),
+    Requests(&'a Step),
+    Clock(&'a str),
+    Reload(&'a str),
+    Resize(f64, f64),
+    Check(&'a Step),
     Input(Record, String),
+    /// Input that the page's helper sends to the browser in several events.
+    Gesture(gestures::Gesture),
+    /// Whether the inputs that follow share one wait for replies, or have sent it all.
+    Burst(bool),
     Text(&'a str, &'a str),
     Tree(&'a str, bool),
     Screenshot(&'a str, [u32; 4], &'a str, Option<u8>),
 }
 
-pub(super) fn run(
-    hosts: &Hosts,
-    app: &Path,
+pub trait Browser: Host {
+    fn plan(&self) -> Result<&Plan, String>;
+    /// The storage key of a persisted state, whether it belongs to the window, and its text.
+    fn stored(&self, name: &str, value: &str) -> Result<(String, bool, String), Problem>;
+    fn configure(&mut self, launch: &Value) -> Result<(), Unset>;
+    /// Put a record to the page's own helper: a check, a move of the clock, a resize or a reload.
+    fn ask(&mut self, record: &Value) -> Result<Value, String>;
+    /// The oldest request the case has not read. With `rest`, wait for the page to settle first.
+    fn next_request(&mut self, rest: bool) -> Result<Option<PageRequest>, String>;
+    /// Give the page a reply and wait until the app has it. `false` if the app no longer waits.
+    fn answer(&mut self, ticket: Ticket, reply: &Reply) -> Result<bool, String>;
+    fn call(&mut self, ticket: Ticket, step: CallStep) -> Result<(), String>;
+    /// The requests that the app still waits for.
+    fn live(&mut self) -> Result<Vec<Ticket>, String>;
+}
+
+/// What the page does with a call that waits.
+pub enum CallStep<'a> {
+    /// Run its own function and keep the result.
+    Run,
+    /// Give the app that result.
+    Own,
+    Value(Value),
+    Failure(&'a CallFailure),
+}
+
+/// A request that the app made and the browser has not sent, or a call whose function has not run.
+/// A call has the method `call`, and its URL is the name of the source.
+pub struct PageRequest {
+    pub work: Work<CapabilityInfo>,
+    /// The app still waits for the reply.
+    pub live: bool,
+    /// Asks for a stream of events, which `answer fetch` cannot give.
+    pub stream: bool,
+    /// A package call that `app.ts` makes, which no deferral holds.
+    pub imported: bool,
+}
+
+/// Why a case has no page. `setting` is the `Step::kind` of the launch line that the browser refused.
+pub struct Unset {
+    pub setting: Option<String>,
+    pub why: String,
+}
+impl From<String> for Unset {
+    fn from(why: String) -> Self {
+        Self { setting: None, why }
+    }
+}
+
+pub type Publish<'a> = dyn Fn(&Path, &Path) -> Result<Box<dyn Browser>, String> + 'a;
+
+#[derive(Default)]
+struct Row {
+    inputs: Vec<String>,
+    result: TestResult,
+}
+
+type Error = (Span, String);
+
+/// The action of a step that sends input. `None` for any other step.
+fn input<'a>(step: &Step, root: &Path) -> Option<Result<Action<'a>, String>> {
+    let (record, name) = match step {
+        Step::Tap {
+            target,
+            form: TapForm::Press,
+            modifiers,
+            ..
+        } if modifiers.is_empty() => (Record::Press(target.clone()), format!("press {target}")),
+        Step::Type {
+            target,
+            text,
+            append: false,
+            ..
+        } => {
+            let edit = Record::Type {
+                test_id: target.clone(),
+                text: text.clone(),
+            };
+            // The browser may have selected a secure field.
+            (edit, format!("type {target}"))
+        }
+        Step::Back { .. } => (Record::Back, "back".into()),
+        Step::Key {
+            target,
+            key,
+            phase: None,
+            duration: None,
+            ..
+        } if key == "Enter" => (Record::Enter(target.clone()), format!("enter {target}")),
+        _ => return Some(gestures::read(step, root)?.map(Action::Gesture)),
+    };
+    Some(Ok(Action::Input(record, name)))
+}
+
+fn preflight<'a>(
     source: &str,
-    test: &TestDecl,
-    inputs: &mut Vec<String>,
-    result: &mut TestResult,
-) -> Result<(), (Span, String)> {
+    test: &'a TestDecl,
+    root: &Path,
+) -> Result<Vec<(Span, Action<'a>)>, Error> {
     let setup = |why| (test.span, why);
     if !test.hosts.is_empty() && !test.hosts.iter().any(|h| h == "web") {
         return Err(setup(format!(
@@ -27,44 +152,63 @@ pub(super) fn run(
             test.hosts.join(", ")
         )));
     }
+    let (launch, _) = Step::split_launch(&test.steps);
+    let mut open = (test.span, Action::Open("/"));
+    let mut opening = 0;
     let mut steps = Vec::new();
-    if !matches!(test.steps.first(), Some(Step::At { .. })) {
-        steps.push((test.span, Action::Open("/")));
-    }
-    for step in &test.steps {
+    for (index, step) in test.steps.iter().enumerate() {
         let action = match step {
-            Step::At { location, .. } => Action::Open(location),
-            Step::Tap {
-                target,
-                form: TapForm::Press,
-                modifiers,
-                ..
-            } if modifiers.is_empty() => {
-                Action::Input(Record::Press(target.clone()), format!("press {target}"))
+            Step::At { location, span } => {
+                open = (*span, Action::Open(location));
+                continue;
             }
-            Step::Type {
-                target,
-                text,
-                append: false,
-                ..
-            } => {
-                let edit = Record::Type {
-                    test_id: target.clone(),
-                    text: text.clone(),
-                };
-                // The browser may have selected a secure field.
-                Action::Input(edit, format!("type {target}"))
+            Step::AnswerFetch { .. }
+            | Step::FailFetch { .. }
+            | Step::PassFetch { .. }
+            | Step::AnswerCall { .. }
+            | Step::FailCall { .. } => Action::Reply(step),
+            Step::DeferSend { .. }
+            | Step::ReleaseSend { .. }
+            | Step::DeferFetch { .. }
+            | Step::ReleaseFetch { .. }
+            | Step::DeferCall { .. }
+            | Step::ReleaseCall { .. } => Action::Defer(step),
+            Step::Clock { arg, .. } if clock(arg).is_some() => Action::Clock(arg),
+            Step::Reload { .. } => Action::Reload("/"),
+            Step::Resize { width, height, .. } => Action::Resize(*width, *height),
+            Step::ExpectState { .. }
+            | Step::ExpectSent { .. }
+            | Step::ExpectLayout { .. }
+            | Step::ExpectName { .. }
+            | Step::ExpectFocused { .. }
+            | Step::ExpectDisabled { .. }
+            | Step::ExpectRefusal { .. }
+            | Step::ExpectNoFailures { .. } => Action::Check(step),
+            Step::ExpectFetch { .. }
+            | Step::ExpectRequest { .. }
+            | Step::ExpectNoRequests { .. } => Action::Requests(step),
+            Step::Size { .. }
+            | Step::BeforeData { .. }
+            | Step::Epoch { .. }
+            | Step::TimeZone { .. }
+            | Step::Locale { .. }
+            | Step::Stored { .. } => continue,
+            Step::Prefer { name, .. }
+                if index < launch.len()
+                    && matches!(
+                        name.as_str(),
+                        "prefers-color-scheme" | "prefers-reduced-motion"
+                    ) =>
+            {
+                continue
             }
-            Step::Burst { span, .. } => return Err((*span, crate::api::burst_refusal("web"))),
-            Step::Back { .. } => Action::Input(Record::Back, "back".into()),
-            Step::Key {
-                target,
-                key,
-                phase: None,
-                duration: None,
-                ..
-            } if key == "Enter" => {
-                Action::Input(Record::Enter(target.clone()), format!("enter {target}"))
+            Step::Burst { steps: inputs, .. } => {
+                steps.push((step.span(), Action::Burst(true)));
+                for step in inputs {
+                    let action = input(step, root).expect("a burst takes only input");
+                    steps.push((step.span(), action.map_err(|why| (step.span(), why))?));
+                }
+                Action::Burst(false)
             }
             Step::ExpectText { target, value, .. } => Action::Text(target, value),
             Step::ExpectTree {
@@ -79,82 +223,635 @@ pub(super) fn run(
             } => Action::Screenshot(target, *rect, name, *within),
             _ => {
                 let span = step.span();
+                if let Some(action) = input(step, root) {
+                    steps.push((span, action.map_err(|why| (span, why))?));
+                    continue;
+                }
+                if let Some(why) = step.host_refusal("web") {
+                    return Err((span, why));
+                }
                 let line = source
                     .lines()
                     .nth(span.line as usize - 1)
                     .unwrap_or(step.kind());
                 let mut why = format!("web tests do not support `{}`", line.trim());
-                if matches!(step, Step::DeferSend { .. } | Step::ReleaseSend { .. }) {
+                if matches!(step, Step::Emit { .. } | Step::ReleaseEmit { .. }) {
                     why.push_str(". Run this case with `exact test` without a host.");
                 }
                 return Err((span, why));
             }
         };
         steps.push((step.span(), action));
-    }
-    let dir = tempfile::tempdir().map_err(|e| setup(e.to_string()))?;
-    let component = dir.path().join("component");
-    let app = if app.is_file() {
-        standalone(app, source, &component).map_err(setup)?;
-        &component
-    } else {
-        app
-    };
-    let mut browser = Running::new(hosts.clone(), dir.path(), Some(app), None);
-    let mut incomplete = browser.get("web").err().map(|e| setup(e.message));
-    if incomplete.is_none() {
-        let mut screenshots = BTreeMap::new();
-        for (span, step) in steps {
-            match step.execute(&mut browser, inputs, &mut screenshots) {
-                Ok(()) => continue,
-                Err(Problem::Failed(why)) => result.failures.push((span, format!("{span}: {why}"))),
-                Err(Problem::Incomplete(why)) => incomplete = Some((span, why)),
-            }
-            break;
+        if index < launch.len() {
+            opening = steps.len();
         }
     }
-    let checkpoint = browser.checkpoint("web");
-    let mut cleanup = Vec::new();
-    match browser.end_host("web").map(|answer| answer.result) {
-        Some(Ok(Hosted::Closed)) => {}
-        Some(Err(e)) => cleanup.push(format!("Browser cleanup: {}", e.message)),
-        None if incomplete.is_some() => {}
-        _ => cleanup.push("Missing browser close receipt".into()),
+    if let (_, Action::Open(url)) = open {
+        for (_, action) in &mut steps {
+            if let Action::Reload(at) = action {
+                *at = url;
+            }
+        }
     }
-    if let Err(e) = dir.close() {
-        cleanup.push(format!("Remove test directory: {e}"));
-    }
-    if let Some((span, why)) = incomplete {
-        cleanup.insert(0, why);
-        return Err((span, cleanup.join(". ")));
-    }
-    if cleanup.is_empty() || !result.failures.is_empty() {
-        result.checkpoint = Some(checkpoint);
-    }
-    if !cleanup.is_empty() {
-        return Err(setup(cleanup.join(". ")));
-    }
-    Ok(())
+    steps.insert(opening, open);
+    Ok(steps)
 }
 
-enum Problem {
+/// A move of the test clock.
+enum Move {
+    Data,
+    Settle,
+    By(f64),
+}
+
+/// `None` for the moves that need real time.
+fn clock(arg: &str) -> Option<Move> {
+    match arg {
+        "data" => Some(Move::Data),
+        "settle" => Some(Move::Settle),
+        _ => match interval(arg)? {
+            (ms, false) => Some(Move::By(ms)),
+            _ => None,
+        },
+    }
+}
+
+/// A request of the page and its reply. A call without one has the result of its own function.
+type Answered = (Work<CapabilityInfo>, Option<Reply>);
+
+/// The replies that one case sets, and the requests its page made since the last input.
+struct Requests {
+    faults: Faults,
+    batch: Vec<Issued>,
+    /// What waits for the end of `before data`.
+    held: Vec<Answered>,
+    replies: DeferredReplies<Answered>,
+    sends: DeferredSends<Answered>,
+    watch: Unarranged,
+    /// A `burst` sends its inputs before any reply lands.
+    burst: bool,
+}
+
+impl Requests {
+    fn new(test: &TestDecl) -> Self {
+        let faults = Faults::watching(test);
+        faults.lock().before_data =
+            (test.steps.iter()).any(|s| matches!(s, Step::BeforeData { .. }));
+        Self {
+            faults,
+            batch: Vec::new(),
+            held: Vec::new(),
+            replies: Default::default(),
+            sends: Default::default(),
+            watch: Default::default(),
+            burst: false,
+        }
+    }
+
+    /// Reply to each request in order, including those that a reply leads to.
+    fn serve(
+        &mut self,
+        browser: &mut dyn Browser,
+        journal: &mut TestJournal,
+        mut rest: bool,
+    ) -> Result<(), Problem> {
+        if self.burst {
+            return Ok(());
+        }
+        for _ in 0..REQUESTS_PER_STEP {
+            let found = browser.next_request(rest);
+            let Some(request) = found.map_err(|e| Problem::browser("requests", e))? else {
+                return Ok(());
+            };
+            rest = true;
+            let work = request.work;
+            let call = work.method == CALL;
+            if !call {
+                self.batch
+                    .push((work.method.clone(), work.url.clone(), work.body.clone()));
+            }
+            let mut table = self.faults.lock();
+            if request.stream || !request.live {
+                table.observe_fetch(&work);
+                continue;
+            }
+            let release = match call {
+                true => Release::Call(&work.url),
+                false => Release::Fetch(&work),
+            };
+            let mut given = None;
+            let found = table.deliver(release, |reply, _| {
+                given = Some(reply);
+                Ok(None)
+            });
+            drop(table);
+            if call && !found {
+                call_step(browser, &work, CallStep::Run)?;
+            } else if given.is_none() {
+                continue;
+            }
+            match request.imported {
+                true => self.land(browser, journal, (work, given))?,
+                false => self.pass(browser, journal, (work, given))?,
+            }
+        }
+        Err(Problem::Incomplete(format!(
+            "The app made {REQUESTS_PER_STEP} requests in one step and still asks for more"
+        )))
+    }
+
+    /// Give the page a reply, unless `before data` or a deferral holds it.
+    fn pass(
+        &mut self,
+        browser: &mut dyn Browser,
+        journal: &mut TestJournal,
+        (work, reply): Answered,
+    ) -> Result<(), Problem> {
+        // The page asks for its session even if the app reads no account.
+        let data = match &reply {
+            None => work.url != "exactAccount",
+            Some(reply) => !matches!(reply, Reply::Failed { .. }),
+        };
+        if data && self.faults.lock().before_data {
+            self.held.push((work, reply));
+            return Ok(());
+        }
+        if let Some(held) = self.replies.matching(&work) {
+            held.push((work, reply));
+            let met = self.replies.take_met();
+            self.faults.lock().held_replies(met);
+            return Ok(());
+        }
+        self.land(browser, journal, (work, reply))
+    }
+
+    fn land(
+        &mut self,
+        browser: &mut dyn Browser,
+        journal: &mut TestJournal,
+        (work, reply): Answered,
+    ) -> Result<(), Problem> {
+        if let Some(held) = self.sends.replies(&work.target) {
+            held.push((work, reply));
+            return Ok(());
+        }
+        if let Some(reply) = give(browser, &work, reply)? {
+            journal.answered(work.capability.ticket, reply.clone());
+            self.faults.lock().hits.push(Hit { work, reply });
+        }
+        Ok(())
+    }
+
+    /// The first input or clock step ends `before data`. The app then gets the held replies.
+    fn release(
+        &mut self,
+        browser: &mut dyn Browser,
+        journal: &mut TestJournal,
+    ) -> Result<(), Problem> {
+        if self.burst || !std::mem::take(&mut self.faults.lock().before_data) {
+            return Ok(());
+        }
+        let live = live(browser)?;
+        for held in std::mem::take(&mut self.held).into_iter().filter(live) {
+            self.pass(browser, journal, held)?;
+        }
+        self.serve(browser, journal, true)
+    }
+
+    fn defer(
+        &mut self,
+        browser: &mut dyn Browser,
+        journal: &mut TestJournal,
+        step: &Step,
+    ) -> Result<(), Problem> {
+        use Problem::Failed;
+        let live = live(browser)?;
+        let held = match step {
+            Step::DeferSend { slot, .. } | Step::ReleaseSend { slot, .. } => {
+                let plan = browser.plan().map_err(Problem::Incomplete)?;
+                sends(plan, slot).map_err(Failed)?;
+                if matches!(step, Step::DeferSend { .. }) {
+                    return self.sends.defer(slot.clone()).map_err(Failed);
+                }
+                self.sends.release(slot)
+            }
+            _ => {
+                let (selector, times) = selector(step);
+                let Some(times) = times else {
+                    self.replies.defer(selector.clone()).map_err(Failed)?;
+                    self.faults.lock().defers(selector, step.span());
+                    return Ok(());
+                };
+                self.replies.retain(&live);
+                self.replies.release(&selector, times)
+            }
+        };
+        for held in held.map_err(Failed)?.into_iter().filter(live) {
+            self.land(browser, journal, held)?;
+        }
+        self.serve(browser, journal, true)
+    }
+
+    /// Run a clock step, and land the replies on the way.
+    fn clock(
+        &mut self,
+        browser: &mut dyn Browser,
+        journal: &mut TestJournal,
+        by: Move,
+    ) -> Result<(), Problem> {
+        if let Move::By(ms) = by {
+            let Clock { now, .. } = ask_clock(browser, json!("read"))?;
+            return self.advance(browser, journal, now, now + ms);
+        }
+        self.serve(browser, journal, true)?;
+        self.release(browser, journal)?;
+        if let Move::Data = by {
+            return Ok(());
+        }
+        for round in 0.. {
+            let Clock { now, next, .. } = ask_clock(browser, json!("read"))?;
+            let Some(next) = next.filter(|at| *at <= now + 1.) else {
+                return Ok(());
+            };
+            if round == SETTLE_ROUNDS {
+                break;
+            }
+            self.advance(browser, journal, now, next)?;
+        }
+        Err(Problem::Failed(unsettled()))
+    }
+
+    /// Go from deadline to deadline, so that a reply lands before time passes it.
+    fn advance(
+        &mut self,
+        browser: &mut dyn Browser,
+        journal: &mut TestJournal,
+        mut now: f64,
+        until: f64,
+    ) -> Result<(), Problem> {
+        let mut fired = 0;
+        loop {
+            let clock = ask_clock(browser, json!({"until":until,"fired":fired}))?;
+            journal.clocked(clock.now - now);
+            (now, fired) = (clock.now, clock.fired);
+            if let Some(why) = clock.refused {
+                return Err(Problem::Failed(why));
+            }
+            self.serve(browser, journal, true)?;
+            self.release(browser, journal)?;
+            if clock.done {
+                return Ok(());
+            }
+        }
+    }
+
+    /// A reload drops the page's requests, the deferrals and `before data`. The rules and the
+    /// counts belong to the whole test.
+    fn reload(&mut self) {
+        let mut table = self.faults.lock();
+        table.failed_call = None;
+        table.before_data = false;
+        self.watch.reload(table.hits.len());
+        self.held.clear();
+        self.replies = Default::default();
+        self.sends = Default::default();
+    }
+
+    fn check(&mut self, step: &Step) -> Result<(), Problem> {
+        let why = if let Step::ExpectFetch { assertion, .. } = step {
+            self.faults.lock().check_fetch(assertion)
+        } else {
+            let issued = std::mem::take(&mut self.batch);
+            let labels = vec![String::new(); issued.len()];
+            mismatch(step, &self.faults, &issued, &labels).map_err(Problem::Failed)?
+        };
+        why.map_or(Ok(()), |why| Err(Problem::Failed(why)))
+    }
+
+    /// Put what the replies themselves found before the step that failed.
+    fn report(&self, finished: bool, result: &mut TestResult) {
+        let mut table = self.faults.lock();
+        let mut found = if finished { table.unmet() } else { Vec::new() };
+        found.append(&mut table.errors);
+        found.append(&mut result.failures);
+        result.failures = found;
+        result.hits = std::mem::take(&mut table.hits);
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct Clock {
+    now: f64,
+    /// The next deadline.
+    next: Option<f64>,
+    fired: usize,
+    done: bool,
+    /// Why the app refused the turn of a timer, or why the step ran too many.
+    refused: Option<String>,
+}
+
+fn ask_clock(browser: &mut dyn Browser, request: Value) -> Result<Clock, Problem> {
+    let found = browser.ask(&json!({ "clock": request }));
+    found
+        .and_then(|found| serde_json::from_value(found).map_err(|why| why.to_string()))
+        .map_err(|why| Problem::browser("clock", why))
+}
+
+/// Whether the app still waits for a reply.
+fn live(browser: &mut dyn Browser) -> Result<impl Fn(&Answered) -> bool, Problem> {
+    let live = (browser.live()).map_err(|e| Problem::browser("requests", e))?;
+    Ok(move |(work, _): &Answered| live.contains(&work.capability.ticket))
+}
+
+/// The reply that the app took, if it still waited for one.
+fn give(
+    browser: &mut dyn Browser,
+    work: &Work<CapabilityInfo>,
+    reply: Option<Reply>,
+) -> Result<Option<Reply>, Problem> {
+    let ticket = work.capability.ticket;
+    let (method, url) = (&work.method, &work.url);
+    if method == CALL {
+        let step = match &reply {
+            None => CallStep::Own,
+            Some(Reply::Called(Ok(bytes))) => {
+                let value = browser.plan().and_then(|plan| returned(plan, url, bytes));
+                CallStep::Value(value.map_err(|e| Problem::browser(url, e))?)
+            }
+            Some(Reply::Called(Err(failure))) => CallStep::Failure(failure),
+            Some(_) => unreachable!("a call takes the result of a call"),
+        };
+        call_step(browser, work, step)?;
+        return Ok(reply);
+    }
+    let reply = reply.expect("a request takes a reply");
+    let taken = browser.answer(ticket, &reply);
+    let taken = taken.map_err(|e| Problem::browser(&format!("reply to {method} {url}"), e))?;
+    Ok(taken.then_some(reply))
+}
+
+fn call_step(
+    browser: &mut dyn Browser,
+    work: &Work<CapabilityInfo>,
+    step: CallStep,
+) -> Result<(), Problem> {
+    let done = browser.call(work.capability.ticket, step);
+    done.map_err(|e| Problem::browser(&format!("call of {}", work.url), e))
+}
+
+/// The value that the source itself would return in JavaScript.
+fn returned(plan: &Plan, source: &str, bytes: &[u8]) -> Result<Value, String> {
+    let row = plan.sources.iter().find(|s| plan.str(s.name) == source);
+    let shape = Shape::from_plan(plan, row.ok_or("no such source")?.ty)?;
+    let value = exact_plan::Value::from_bytes(bytes).map_err(|e| e.to_string())?;
+    exact_js_value::to_json(&value, &shape)
+}
+
+/// Which calls wait for the runner: each one, or those of the sources that the case answers or
+/// defers.
+fn held_calls(test: &TestDecl) -> Value {
+    let holds = |s: &Step| {
+        matches!(
+            s,
+            Step::BeforeData { .. } | Step::DeferSend { .. } | Step::Burst { .. }
+        )
+    };
+    if test.steps.iter().any(holds) {
+        return json!(true);
+    }
+    let names = test.steps.iter().filter_map(|step| match step {
+        Step::AnswerCall { source, .. }
+        | Step::FailCall { source, .. }
+        | Step::DeferCall { source, .. } => Some(source),
+        _ => None,
+    });
+    json!(names.collect::<Vec<_>>())
+}
+
+fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Problem)> {
+    let mut config = json!({});
+    let mut media = Vec::new();
+    let mut stored = Vec::new();
+    let failed = |(span, why)| (span, Problem::Failed(why));
+    if let Some((time, zone)) = launching::time(launch).map_err(failed)? {
+        config["epoch"] = json!(time.epoch_at_zero);
+        config["zone"] = json!(zone);
+    }
+    if let Some(locale) = launching::locale(launch).map_err(failed)? {
+        config["locale"] = json!(locale);
+    }
+    for step in launch {
+        match step {
+            Step::Size { width, height, .. } => {
+                config["size"] = json!({"width":width,"height":height})
+            }
+            Step::Prefer { name, value, span } => {
+                if !matches!(
+                    (name.as_str(), value.as_str()),
+                    ("prefers-color-scheme", "dark" | "light")
+                        | ("prefers-reduced-motion", "reduce" | "no-preference")
+                ) {
+                    return Err((
+                        *span,
+                        Problem::Failed(format!(
+                            "unsupported test preference `prefer {name} {value}`"
+                        )),
+                    ));
+                }
+                media.push(json!({"name":name,"value":value}));
+            }
+            Step::Stored { name, value, span } => {
+                let item = browser.stored(name, value).map_err(|why| (*span, why))?;
+                stored.push(item);
+            }
+            _ => {}
+        }
+    }
+    config["stored"] = json!(stored);
+    config["media"] = json!(media);
+    Ok(config)
+}
+
+pub(super) fn run(
+    publish: &Publish,
+    app: &Path,
+    root: &Path,
+    source: &str,
+    tests: &[TestDecl],
+) -> impl Iterator<Item = (TestResult, Vec<String>)> {
+    let mut rows: Vec<_> = tests.iter().map(|_| Row::default()).collect();
+    let mut published = None;
+    let mut last = 0;
+    for (index, (test, row)) in tests.iter().zip(&mut rows).enumerate() {
+        let result = &mut row.result;
+        let steps = match preflight(source, test, root) {
+            Ok(steps) => steps,
+            Err(error) => {
+                result.unknown = Some(error);
+                continue;
+            }
+        };
+        let session = published.get_or_insert_with(|| {
+            let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+            let component = dir.path().join("component");
+            let root = if app.is_file() {
+                standalone(app, source, &component)?;
+                &component
+            } else {
+                app
+            };
+            let browser = publish(root, &dir.path().join("web"))?;
+            Ok::<_, String>((browser, dir))
+        });
+        let (browser, _) = match session {
+            Ok(session) => session,
+            Err(why) => {
+                result.unknown = Some((test.span, format!("Browser launch: {why}")));
+                continue;
+            }
+        };
+        let (launch, _) = Step::split_launch(&test.steps);
+        let config = match settings(&**browser, launch) {
+            Ok(mut settings) => {
+                let calls = held_calls(test);
+                if calls != json!([]) {
+                    settings["calls"] = calls;
+                }
+                settings
+            }
+            Err((span, problem)) => {
+                problem.record(span, result);
+                continue;
+            }
+        };
+        last = index;
+        if let Err(Unset { setting, why }) = browser.configure(&config) {
+            let line = launch
+                .iter()
+                .find(|step| setting.as_deref() == Some(step.kind()));
+            let span = line.map_or(test.span, Step::span);
+            result.unknown = Some((span, format!("Browser setup: {why}")));
+            continue;
+        }
+        let mut screenshots = BTreeMap::new();
+        let mut journal = TestJournal::new(&config);
+        let mut requests = Requests::new(test);
+        let mut finished = true;
+        let failed = |(span, why)| (span, Problem::Failed(why));
+        let prepared = browser
+            .plan()
+            .map_err(|why| (test.span, Problem::Incomplete(why)));
+        if let Err((span, problem)) = prepared.and_then(|plan| {
+            undeclared_call(&test.steps, plan, browser_calls(plan))
+                .map_or(Ok(()), |found| Err(failed(found)))?;
+            let mut table = requests.faults.lock();
+            (table.prepare_browser(plan)).map_err(|why| failed((test.span, why)))
+        }) {
+            problem.record(span, result);
+            continue;
+        }
+        for (span, step) in steps {
+            requests.faults.lock().active_step = span;
+            let browser = &mut **browser;
+            let input = matches!(
+                step,
+                Action::Input(..) | Action::Gesture(_) | Action::Burst(false)
+            );
+            let burst = std::mem::take(&mut requests.burst);
+            requests.burst = burst && !matches!(step, Action::Burst(false));
+            let turn = input || matches!(step, Action::Open(_) | Action::Reload(_));
+            let done = requests
+                .serve(browser, &mut journal, false)
+                .and_then(|()| {
+                    if turn && !burst || matches!(step, Action::Burst(true)) {
+                        requests.batch.clear();
+                    }
+                    step.execute(
+                        browser,
+                        &mut journal,
+                        &mut requests,
+                        &mut row.inputs,
+                        &mut screenshots,
+                    )
+                })
+                .and_then(|()| match turn {
+                    true => requests.serve(browser, &mut journal, true),
+                    false => Ok(()),
+                })
+                .and_then(|()| match input {
+                    true => requests.release(browser, &mut journal),
+                    false => Ok(()),
+                });
+            if let Err(problem) = done {
+                problem.record(span, result);
+                finished = false;
+                break;
+            }
+        }
+        requests.report(finished, result);
+        if result.unknown.is_none() {
+            result.checkpoint = Some(journal.checkpoint());
+        }
+    }
+    if let Some(Ok((mut browser, dir))) = published {
+        let mut errors = Vec::new();
+        match browser.send(Record::Close).result {
+            Ok(Hosted::Closed) => {}
+            Err(e) => errors.push(format!("Browser cleanup: {}", e.message)),
+            _ => errors.push("Missing browser close receipt".into()),
+        }
+        drop(browser);
+        if let Err(e) = dir.close() {
+            errors.push(format!("Remove test directory: {e}"));
+        }
+        if !errors.is_empty() {
+            let i = last;
+            let result = &mut rows[i].result;
+            let (_, why) = result.unknown.get_or_insert((tests[i].span, String::new()));
+            if !why.is_empty() {
+                why.push_str(". ");
+            }
+            why.push_str(&errors.join(". "));
+            if result.failures.is_empty() {
+                result.checkpoint = None;
+            }
+        }
+    }
+    rows.into_iter().map(|r| (r.result, r.inputs))
+}
+
+pub enum Problem {
     Failed(String),
+    /// The browser cannot answer, so the case is `unknown`.
     Incomplete(String),
+}
+
+impl Problem {
+    fn browser(stage: &str, why: String) -> Self {
+        Self::Incomplete(format!("Browser {stage}: {why}"))
+    }
+
+    fn record(self, span: Span, result: &mut TestResult) {
+        match self {
+            Self::Failed(why) => result.failures.push((span, format!("{span}: {why}"))),
+            Self::Incomplete(why) => result.unknown = Some((span, why)),
+        }
+    }
 }
 
 impl<'a> Action<'a> {
     fn execute(
         self,
-        browser: &mut Running,
+        browser: &mut dyn Browser,
+        journal: &mut TestJournal,
+        requests: &mut Requests,
         inputs: &mut Vec<String>,
         screenshots: &mut BTreeMap<&'a str, Vec<u8>>,
     ) -> Result<(), Problem> {
         use Problem::{Failed, Incomplete};
         let mut send = |record, stage: &str| {
-            let unavailable = |why: String| Incomplete(format!("Browser {stage}: {why}"));
-            let answer = browser
-                .drive("web", record)
-                .map_err(|e| unavailable(e.message))?;
+            let unavailable = |why| Problem::browser(stage, why);
+            let answer = journal.send(browser, record);
             let result = answer.result.map_err(|e| {
                 if e.id == ids::SESSION_NO_TARGET.name || e.id == ids::SESSION_REFUSED.name {
                     Failed(e.message)
@@ -168,15 +865,42 @@ impl<'a> Action<'a> {
             Ok(result)
         };
         match self {
+            Self::Reply(step) => {
+                requests.faults.lock().arm(step);
+            }
+            Self::Defer(step) => requests.defer(browser, journal, step)?,
+            Self::Requests(step) => requests.check(step)?,
             Self::Open(url) => match send(Record::Open(url.into()), "open")? {
-                Hosted::Opened(Ok(actual)) if same_location(url, &actual) => {
-                    inputs.push(format!("open {url}"))
-                }
+                Hosted::Opened(Ok(_)) => inputs.push(format!("open {url}")),
                 Hosted::Opened(Err(e)) => {
                     return Err(Failed(format!("open {url}: {}. {}", e.detail, e.fix)))
                 }
                 _ => return Err(Incomplete(format!("the browser did not open {url}"))),
             },
+            Self::Clock(arg) => {
+                inputs.push(format!("clock {arg}"));
+                let by = clock(arg).expect("preflight admits only these moves");
+                requests.clock(browser, journal, by)?;
+            }
+            Self::Check(step) => checks::check(browser, requests, step)?,
+            Self::Resize(width, height) => {
+                browser
+                    .ask(&json!({"resize":{"width":width,"height":height}}))
+                    .map_err(|why| Problem::browser("resize", why))?;
+                inputs.push(format!("resize {width}x{height}"));
+                requests.serve(browser, journal, true)?;
+            }
+            Self::Reload(url) => {
+                if requests.faults.lock().watch_failures {
+                    checks::observe(browser, requests)?;
+                }
+                browser
+                    .ask(&json!({"reload":true}))
+                    .map_err(|why| Problem::browser("reload", why))?;
+                requests.reload();
+                inputs.push("reload".into());
+                Self::Open(url).execute(browser, journal, requests, inputs, screenshots)?;
+            }
             Self::Input(record, name) => match send(record, &name)? {
                 Hosted::Input {
                     verdict: Verdict::Accepted,
@@ -191,6 +915,8 @@ impl<'a> Action<'a> {
                 }
                 _ => return Err(Incomplete(format!("missing browser receipt for {name}"))),
             },
+            Self::Gesture(gesture) => gesture.execute(browser, journal, requests, inputs)?,
+            Self::Burst(open) => requests.burst = open,
             Self::Tree(id, expected) => {
                 let Hosted::Has(present) = send(Record::Has(id.into()), "expect tree")? else {
                     return Err(Incomplete(format!(
@@ -262,14 +988,6 @@ fn rgba(encoded: &str, width: u32, height: u32) -> Result<Vec<u8>, Box<dyn std::
     reader.next_frame(&mut pixels)?;
     reader.finish()?;
     Ok(pixels)
-}
-
-fn same_location(requested: &str, actual: &str) -> bool {
-    fn key(url: &str) -> Option<(std::borrow::Cow<'_, str>, &str)> {
-        let (path, suffix) = url.split_at(url.find(['?', '#']).unwrap_or(url.len()));
-        Some((exact_location::url::web_path_key(path, false)?, suffix))
-    }
-    requested == actual || key(requested).is_some_and(|k| Some(k) == key(actual))
 }
 
 // A development publication reads app.contract. Keep the selected component

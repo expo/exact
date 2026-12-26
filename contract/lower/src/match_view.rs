@@ -7,7 +7,7 @@ use contract_syntax::ast::vnext::{MatchPattern, OutcomeSubject};
 use contract_syntax::{Attr, Expr, Node, Span, ViewMatchArm};
 use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
-use exact_plan::{ArmsId, Code, DerivesId, NodesId, Opcode, RegionKind, Value};
+use exact_plan::{ArmsId, Code, DerivesId, NodesId, Opcode, RegionKind, Stdlib, TypeKind, Value};
 
 /// Inherited/contextual properties applied to immediate child containers by `with style(...)`.
 const CONTAINER_INHERITED: &[&str] = &["color-scheme", "direction"];
@@ -226,16 +226,16 @@ pub(crate) fn emit_pattern_cond(
                 let slot_id = l.mutation_slots[*index];
                 match variant.as_str() {
                     "Pending" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                     }
                     "Failed" => {
-                        asm.failed_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                     }
                     "Ok" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                         asm.simple(Opcode::Not);
                         emit_and_then(asm, |asm| {
-                            asm.failed_mutation(mut_id);
+                            l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                             asm.simple(Opcode::Not);
                             emit_and_then(asm, |asm| {
                                 emit_slot_is_some(asm, slot_id);
@@ -244,10 +244,10 @@ pub(crate) fn emit_pattern_cond(
                         })?;
                     }
                     "Idle" => {
-                        asm.pending_mutation(mut_id);
+                        l.mutation_read(asm, mut_id, Opcode::PendingMutation);
                         asm.simple(Opcode::Not);
                         emit_and_then(asm, |asm| {
-                            asm.failed_mutation(mut_id);
+                            l.mutation_read(asm, mut_id, Opcode::FailedMutation);
                             asm.simple(Opcode::Not);
                             emit_and_then(asm, |asm| {
                                 emit_slot_is_some(asm, slot_id);
@@ -445,7 +445,7 @@ pub(crate) fn emit_arm_binding_value(
             emit_guarded_unwrap(l, asm, ty)?;
         }
         ArmBindingSource::MutationFailure(idx) => {
-            asm.failure_mutation(l.mutations[*idx]);
+            l.mutation_read(asm, l.mutations[*idx], Opcode::FailureMutation);
             emit_guarded_unwrap(l, asm, ty)?;
         }
         ArmBindingSource::EnumField(field_idx) => {
@@ -466,9 +466,20 @@ impl Lowerer<'_> {
         owner: Option<ArmsId>,
         span: Span,
     ) -> Result<(u32, DerivesId), LowerError> {
+        let (index, row) = self.push_view_derive(name, ty, body, span)?;
+        self.b.set_derive_unsettled(row, owner);
+        Ok((index, row))
+    }
+
+    pub(crate) fn push_view_derive(
+        &mut self,
+        name: String,
+        ty: &Ty,
+        body: Code,
+        span: Span,
+    ) -> Result<(u32, DerivesId), LowerError> {
         let type_id = self.ty_id(ty)?;
         let row = self.b.derive(&name, type_id, body);
-        self.b.set_derive_unsettled(row, owner);
         let idx = self.derives.len() as u32;
         self.derives.push(row);
         if let Some(sites) = &mut self.sites {
@@ -847,4 +858,36 @@ fn count_ident_reads_in_expr(e: &Expr, name: &str) -> usize {
         }
     }
     count
+}
+
+impl Lowerer<'_> {
+    pub(crate) fn mutation_read<'a>(
+        &mut self,
+        asm: &'a mut Asm,
+        id: exact_plan::MutationsId,
+        op: Opcode,
+    ) -> &'a mut Asm {
+        match (op, self.b.plan().mutation_status(id.0 as usize)) {
+            (Opcode::PendingMutation, Some([slot, _])) => {
+                asm.load_slot(slot);
+                let slot = self.b.plan().slot(slot);
+                if self.b.plan().type_(slot.ty).kind == TypeKind::List {
+                    asm.call(Stdlib::Length).number(0.).simple(Opcode::Ne);
+                }
+                asm
+            }
+            (Opcode::FailureMutation, Some([_, slot])) => {
+                self.b.read_failure_payload(id, slot);
+                asm.load_slot(slot)
+            }
+            (Opcode::FailedMutation, Some([_, slot])) => {
+                emit_slot_is_some(asm, slot);
+                asm
+            }
+            (Opcode::PendingMutation, None) => asm.pending_mutation(id),
+            (Opcode::FailureMutation, None) => asm.failure_mutation(id),
+            (Opcode::FailedMutation, None) => asm.failed_mutation(id),
+            _ => unreachable!(),
+        }
+    }
 }

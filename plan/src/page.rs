@@ -85,6 +85,14 @@ impl Plan {
         Ok(())
     }
 
+    /// Drop the binding after the last resource with a `platform` field has gone.
+    #[cfg(not(exact_no_page))]
+    pub fn unbind_unread_page_target(&mut self) {
+        if self.page_platform_types().next().is_none() {
+            self.page_targets.clear();
+        }
+    }
+
     pub(super) fn validate_page_target(&self) -> Result<(), PlanError> {
         #[cfg(not(exact_no_page))]
         if let Some(target) = self.page_platform() {
@@ -122,6 +130,8 @@ impl Plan {
 
 /// Reserved resource source, answered before the app data seam.
 pub const SOURCE: &str = "exactPage";
+/// Compiler-only page projection for shortcut labels.
+pub const KEYBOARD: &str = "#keyboard";
 /// Fields an app may declare, filled by name.
 pub const FIELDS: &[&str] = &[
     "platform",
@@ -311,6 +321,7 @@ impl Page {
         match name {
             // Browser and static page answers are independent of the build machine.
             "platform" => Some(Value::str("web")),
+            KEYBOARD => Some(Value::str("")),
             "visibilityState" => Some(Value::str(self.visibility_state())),
             "frozen" => Some(Value::Bool(self.frozen)),
             "onLine" => Some(Value::Bool(self.on_line)),
@@ -318,7 +329,7 @@ impl Page {
             "canShareFiles" => Some(Value::Bool(self.can_share_files)),
             "canSharePictures" => Some(Value::Bool(self.can_share_pictures)),
             "canOpenFiles" => Some(Value::Bool(self.can_open_files)),
-            // A live browser samples its document. No native host offers the app command.
+            // A live browser samples its document. A native host answers for itself.
             "pictureInPictureEnabled" => Some(Value::Bool(false)),
             "hasFocus" => Some(Value::Bool(self.has_focus)),
             "navigationType" => Some(Value::str(self.navigation_type())),

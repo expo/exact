@@ -5,7 +5,7 @@ import {
   doubled, heading, press, publishedPages, requested, rows, sections, tabbed, text,
 } from './support/published-pages.mjs';
 
-const {publish, published} = publishedPages();
+const {publish, published, newPage} = publishedPages();
 
 const counter = `component Counter:
   state count = 0
@@ -125,6 +125,57 @@ published('a text in a grouped list with a changing role follows its state',
     await press(page, 'Turn');
     await press(page, 'Next');
     expect(await text(page, 'grouped')).toBe('abb');
+  });
+
+const hints = page => page.locator('input,textarea').evaluateAll(nodes =>
+  nodes.map(node => getComputedStyle(node, '::placeholder').color));
+const hintField = (name, color) => `      input placeholder="Example" aria-label=${name}:
+        ::placeholder:
+          color=${color}
+`;
+published('the colour of a hint follows the state from the first paint', 'hint-colour', `theme:
+  danger="light-dark(#BC002D, #FF8097)"
+  quiet="light-dark(#385169, #9CB4CC)"
+
+component App:
+  state invalid = false
+  state tone = "#385169"
+  state blue = "2D"
+  action check:
+    tone = invalid ? "#385169" : "#BC00" + blue
+    invalid = !invalid
+  view:
+    column:
+${hintField('"Literals"', '(invalid ? "#BC002D" : "#385169")')
++ hintField('"Tokens"', '(invalid ? "danger" : "quiet")')
++ hintField('"None"', '(invalid ? "#BC002D" : none)')
++ hintField('"Any text"', 'tone')}      for n in [1, 2] key=n:
+        textarea placeholder="Example" aria-label=\`Row \${n}\`:
+          ::placeholder:
+            color=(invalid && n == 2 ? "#BC002D" : "#385169")
+      input placeholder="Example" aria-label="Plain"
+      button "Check" press=check
+`, '/',
+  async page => {
+    const red = 'rgb(188, 0, 45)', grey = 'rgb(56, 81, 105)';
+    const [plain] = (await hints(page)).slice(-1);
+    const calm = [grey, grey, plain, grey, grey, grey, plain];
+    const still = await newPage({javaScriptEnabled: false});
+    try {
+      await still.goto(page.url());
+      expect(await hints(still)).toEqual(calm);
+    } finally {
+      await still.context().close();
+    }
+    expect(await hints(page)).toEqual(calm);
+    await press(page, 'Check');
+    expect(await hints(page)).toEqual([red, red, red, red, grey, red, plain]);
+    await page.emulateMedia({colorScheme: 'dark'});
+    expect((await hints(page))[1]).toBe('rgb(255, 128, 151)');
+    await press(page, 'Check');
+    expect((await hints(page))[1]).toBe('rgb(156, 180, 204)');
+    await page.emulateMedia({colorScheme: 'light'});
+    expect(await hints(page)).toEqual(calm);
   });
 
 // The height cap lets a row paint beyond its box. The list styles every row in place.
@@ -367,6 +418,115 @@ ${data ? '      for item in items key=item:\n        text item' : ''}
 const opened = (page, id) => page.getByTestId(id)
   .evaluate(node => node.matches(':popover-open'));
 
+const singleItem = item => `component App:
+  view:
+    column:
+      button "Open" popovertarget="menu"
+      column id="menu" testId="menu" popover="auto" role="menu":
+        ${item}
+      button "After"
+`;
+
+async function leaveMenu(page, selector) {
+  await press(page, 'Open');
+  await page.getByTestId('menu').locator(selector).focus();
+  expect(await opened(page, 'menu')).toBe(true);
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('After');
+  expect(await opened(page, 'menu')).toBe(false);
+}
+
+published('Tab leaves a menu with only a tabindex', 'tab-index',
+  singleItem('view tabindex=0'), '/', page => leaveMenu(page, '[tabindex]'));
+published('Tab leaves a menu with only a Markdown link', 'tab-markdown',
+  singleItem('text "[Guide](https://example.com/)" markup="markdown"'), '/', page => leaveMenu(page, 'a'));
+published('Tab leaves a menu already open when a nested fragment starts', 'tab-fragment',
+  singleItem('button "Item"'), null, async (page, mode, html) => {
+    await page.setContent('<main data-exact-tabs><div id="mount"></div></main>');
+    const mount = page.locator('#mount');
+    // A host can insert the fragment and use its HTML before running its scripts.
+    await mount.evaluate((node, source) => { node.innerHTML = source; }, html);
+    await press(page, 'Open');
+    await mount.evaluate(node => {
+      for (const script of node.querySelectorAll('script'))
+        script.replaceWith(Object.assign(document.createElement('script'), {text:script.text}));
+    });
+    await page.getByRole('button', {name:'Item'}).focus();
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('After');
+    expect(await opened(page, 'menu')).toBe(false);
+  }, ['--fragment', 'mount']);
+
+published('Tab keeps only the menu that opened a manual popover', 'tab-manual', `component App:
+  view:
+    column:
+      button "Open" popovertarget="menu"
+      column id="menu" testId="menu" popover="auto" role="menu":
+        button "Item" popovertarget="panel"
+      column id="panel" popover="manual" testId="panel":
+        button "Write"
+      button "After"
+`, '/', async page => {
+  for (const related of [true, false]) {
+    await press(page, 'Open');
+    const item = page.getByRole('button', {name:'Item'});
+    if (related) await item.click();
+    else await page.getByTestId('panel').evaluate(node => node.showPopover());
+    await item.focus();
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('Write');
+    expect(await opened(page, 'panel')).toBe(true);
+    expect(await opened(page, 'menu')).toBe(related);
+    await page.keyboard.press('Tab');
+    expect(await page.locator(':focus').textContent()).toBe('After');
+    expect(await opened(page, 'menu')).toBe(false);
+    await page.getByTestId('panel').evaluate(node => node.hidePopover());
+  }
+});
+
+published('a static entry keeps the other route’s menu keys', 'entry-keys', `routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state seen = ""
+  action remember(key: string):
+    seen = key
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        link "Other" href="/other"
+        button "Menu" popovertarget="menu"
+        column id="menu" role="menu" popover="auto" testId="menu" keydown=remember:
+          button "Cut"
+          button "Copy"
+        button "After"
+        text seen testId="seen"
+      else:
+        link "Home" href="/"
+        row role="radiogroup" aria-label="Size":
+          button "Small" role="radio" aria-checked=true
+          button "Large" role="radio" aria-checked=false
+`, '/other', async (page, mode) => {
+  await page.evaluate(() => { window.entry = true; });
+  await page.getByRole('link', {name:'Home'}).click();
+  await page.getByRole('link', {name:'Other'}).click();
+  await page.getByRole('link', {name:'Home'}).waitFor();
+  await page.goBack();
+  if (mode === 'development') expect(await page.evaluate(() => window.entry)).toBe(true);
+  await press(page, 'Menu');
+  await page.getByRole('button', {name:'Cut'}).focus();
+  await page.keyboard.press('ArrowDown');
+  expect(await text(page, 'seen')).toBe('ArrowDown');
+  expect(await page.locator(':focus').textContent()).toBe('Cut');
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('Copy');
+  await page.keyboard.press('Tab');
+  expect(await page.locator(':focus').textContent()).toBe('After');
+  expect(await opened(page, 'menu')).toBe(false);
+});
+
 for (const [kind, opener, action] of [
   ['popovertarget', 'popovertarget="more"', ''],
   ['showPopover', 'id="opener" press=reveal', '  action reveal:\n    showPopover("more", source="opener")'],
@@ -487,16 +647,40 @@ component App:
   await page.getByText('Count 1', {exact: true}).waitFor();
 });
 
-published('a page beside static documents shows its fragment', 'fragment-documents', `routes nav:
-  home "/" render=request
+for (const [what, name, state, shown, query = ''] of [
+  ['text', 'text', '', 'text fragment(top(nav)) testId="part"'],
+  ['a derive', 'derive', '  derive part = fragment(top(nav))\n', 'text part testId="part"'],
+  ['the address of a link beside a button', 'link', '  state count = 0\n  action add:\n    count = count + 1\n',
+    'button `Add ${count}` press=add\n        link "Same part" href=`/articles/intro#${fragment(top(nav))}` testId="part"'],
+  ['text of a page with a query parameter', 'query', '', 'text fragment(top(nav)) testId="part"', ' ?q: string = ""'],
+]) published(`a page beside static documents follows its fragment in ${what}`, 'fragment-documents-' + name, `routes nav:
+  home "/"${query} render=request
   article "/articles/:slug" render=build pages=["intro"]
 component App:
-  view:
+${state}  view:
     column:
-      link "Home" href="/"
+      link "Second part" href="/#second"
+      link "Intro" href="/articles/intro"
       if top(nav).name == "home":
-        text fragment(top(nav)) testId="part"
-`, '/#first', page => page.getByText('first', {exact: true}).waitFor());
+        ${shown}
+`, '/#first', async page => {
+  const shows = part => page.waitForFunction(part => {
+    const node = document.querySelector('[data-testid="part"]');
+    return (node?.getAttribute('href')?.split('#')[1] ?? node?.textContent) === part;
+  }, part);
+  await shows('first');
+  await page.getByRole('link', {name: 'Second part'}).click();
+  await shows('second');
+  await page.goBack();
+  await shows('first');
+  await page.goForward();
+  await shows('second');
+  // The page after the link has the script with the router.
+  await page.getByRole('link', {name: 'Intro'}).click();
+  await page.getByTestId('part').waitFor({state: 'detached'});
+  await page.goBack();
+  await shows('second');
+});
 
 for (const [what, name, routes] of [
   ['', 'markdown-link', ''],
@@ -557,3 +741,181 @@ ${routes}component App:
     }
   });
 }
+
+// The link opens the help page in the document of the first page.
+const home = 'home "/" render', help = 'help "/help" render';
+for (const [what, name, routes, parts, path = '/'] of [
+  ['request-rendered', 'reload-request', `${home}=request\n  ${help}=request`, ['state', 'follow']],
+  ['build-rendered', 'reload-build', `${home}=build\n  ${help}=build`, ['state', 'follow']],
+  ['nested, in an app without an action for links', 'reload-nested',
+    `${home}=request:\n    ${help}=request`, ['state']],
+  ['beside a page that only a query gives a script', 'reload-query',
+    `${home}=request\n  ${help}=request`, ['follow', 'query'], '/?q=x'],
+]) {
+  const has = (part, source) => parts.includes(part) ? source : '';
+  published(`Back after a reload leaves a page without a script: ${what}`, name, `routes nav:
+  ${routes}
+component App:
+${has('state', `  state count = 0
+  action add:
+    count = count + 1
+`)}${has('follow', `  action follow(url: string):
+    nav = go(nav, url)
+`)}  view:
+    column navigationKey=\`\${top(nav).id}\`${has('follow', ' navigate=follow')}:
+      h1 top(nav).name
+      if top(nav).name == "home":
+${has('state', `        button "Add" press=add
+        text \`Count \${count}\`
+`)}${has('query', `        text searchParam(top(nav), "q")
+`)}        link "Help" href="/help"
+      if top(nav).name == "help":
+        text "No script"
+`, path, async page => {
+    await page.evaluate(() => { window.same = true; });
+    await page.getByRole('link', {name: 'Help'}).click();
+    await heading(page, 'help');
+    expect(await page.evaluate(() => window.same)).toBe(true);
+    await page.reload();
+    // A part of the page that is open is no other page.
+    await page.evaluate(() => {
+      window.same = true;
+      location.hash = 'part';
+    });
+    await page.goBack();
+    expect(new URL(page.url()).pathname + new URL(page.url()).hash).toBe('/help');
+    await page.goForward();
+    await page.goBack();
+    expect(await page.evaluate(() => window.same)).toBe(true);
+    await page.goBack();
+    await heading(page, 'home');
+  });
+}
+
+for (const [what, name, indented, before, after] of [
+  ['a page', 'changing-symbol', view => view, '', ''],
+  ['a route', 'changing-symbol-route', view => view.replaceAll('\n', '\n  '), `routes nav:
+  home "/" render=build
+  other "/other" render=build
+  notfound render=build
+`, `
+      else:
+        text "Other"`],
+]) published(`a press changes a symbol and its name on ${what}`, name, `${before}component App:
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    column:${after && '\n      if top(nav).name == "home":'}${indented(`
+      button "Toggle" press=toggle
+      image (on ? "symbol:more" : "symbol:add") alt=(on ? "More" : "Add") testId="symbol"`)}${after}
+`, '/',
+  async page => {
+    const drawn = () => page.getByTestId('symbol').innerHTML();
+    const first = await drawn();
+    await press(page, 'Toggle');
+    await page.getByRole('img', {name: 'More', exact: true}).waitFor();
+    expect(await drawn()).not.toBe(first);
+    await press(page, 'Toggle');
+    await page.getByRole('img', {name: 'Add', exact: true}).waitFor();
+    expect(await drawn()).toBe(first);
+  });
+
+published('an image takes its symbol or picture from a record and from a state', 'symbol-from-data', `type Item = { id: string, icon: string }
+fn items() -> Item[] = [
+  Item(id="a", icon="symbol:chart"), Item(id="b", icon="data:image/gif;base64,R0lGODlhAQABAAAAACw="),
+  Item(id="c", icon="symbol:sf/unknown")]
+component App:
+  state on = false
+  state chosen = ""
+  action toggle:
+    on = !on
+  action choose(icon: string):
+    chosen = icon
+  view:
+    column:
+      button "Toggle" press=toggle
+      if on:
+        for t in items() key=t.id:
+          image t.icon alt="" width=22 height=22 testId="icon"
+          button t.id press=choose(t.icon)
+      image chosen alt="Chosen" width=22 height=22 testId="chosen"
+`, '/',
+  async page => {
+    await press(page, 'Toggle');
+    const drawn = node => `${node.localName}:${node.querySelectorAll('path').length > 0}`;
+    const icons = page.getByTestId('icon');
+    await icons.first().waitFor();
+    // A name without a drawing leaves its square empty.
+    expect(await icons.evaluateAll((nodes, drawn) => nodes.map(eval(drawn)), `(${drawn})`))
+      .toEqual(['svg:true', 'img:false', 'svg:false']);
+    const chosen = () => page.getByTestId('chosen').evaluate((node, drawn) => eval(drawn)(node), `(${drawn})`);
+    expect(await chosen()).toBe('img:false');
+    await press(page, 'a');
+    expect(await chosen()).toBe('svg:true');
+    await press(page, 'b');
+    expect(await chosen()).toBe('img:false');
+  });
+
+published('a loop over fixed values takes a press in each row', 'fixed-loop', `component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      for name in ["First", "Second"] key=name:
+        row:
+          button name press=add
+          text \`\${count}\` testId="row"
+`, '/',
+  async page => {
+    await press(page, 'Second');
+    expect(await rows(page)).toEqual(['1', '1']);
+    await press(page, 'First');
+    expect(await rows(page)).toEqual(['2', '2']);
+  });
+
+const iconList = (indent, extra) => `
+list virtualized=true height=360 estimated-item-height=36 testId="list":
+  for i in range(200) key=i:
+    row height=36:
+      text \`\${i}\` testId="number"${extra}
+      image "symbol:add" alt="" testId="icon"`.replaceAll('\n', `\n${' '.repeat(indent)}`);
+// Row 105 appears in an element that showed another row.
+const scrolled = async page => {
+  // A route shows its heading before its list has rows.
+  await page.getByTestId('number').first().waitFor();
+  await page.getByTestId('list').evaluate(node => { node.scrollTop = 3600; });
+  await page.getByTestId('number').filter({hasText: /^105$/}).waitFor();
+  const empty = nodes => nodes.filter(node => !node.childElementCount).length;
+  expect(await page.getByTestId('icon').count()).toBeGreaterThan(5);
+  expect(await page.getByTestId('icon').evaluateAll(empty)).toBe(0);
+};
+published('a virtualized list shows a text that its rows share, and keeps their icons',
+  'shared-row-text', `component App:
+  state word = "a"
+  action next:
+    word = word + "b"
+  view:
+    column:${iconList(6, '\n      text word testId="word"')}
+      button "Next" press=next
+`, '/',
+  async page => {
+    const words = async () => [...new Set(await page.getByTestId('word').allTextContents())];
+    expect(await words()).toEqual(['a']);
+    await press(page, 'Next');
+    expect(await words()).toEqual(['ab']);
+    await scrolled(page);
+    expect(await words()).toEqual(['ab']);
+    await press(page, 'Next');
+    expect(await words()).toEqual(['abb']);
+  });
+
+// The first page has a list too, but only the second page has symbols.
+published('a list keeps its icons on a route that a link opens', 'later-icons', `${requested.replace(' render=request', '')}${sections('', iconList(8, ''))
+    .replace('        h1 "Home"', `        h1 "Home"${iconList(8, '').replace(/\n[^\n]*image[^\n]*/, '').replaceAll(/testId="\w+"/g, '')}`)}`, '/',
+  async page => {
+    await page.getByRole('link', {name: 'Second'}).click();
+    await heading(page, 'Second');
+    await scrolled(page);
+  });

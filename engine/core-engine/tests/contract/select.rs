@@ -157,6 +157,21 @@ fn conditional_option_between_fixed_choices() {
 }
 
 #[test]
+fn an_accessible_name_leaves_the_value_of_an_option() {
+    let (_, scene, select) = open(
+        r#"component App:
+  view:
+    column:
+      select value="ca" aria-label="State":
+        option "CA" value="ca" aria-label="California"
+        option "NY" aria-label="New York"
+"#,
+    );
+    let expected = [("CA", "ca\0California"), ("NY", "NY\0New York")];
+    assert_eq!(options(&scene, select), expected);
+}
+
+#[test]
 fn matched_options_in_a_component_slot() {
     let (mut engine, mut scene, select) = open(
         r#"component App:

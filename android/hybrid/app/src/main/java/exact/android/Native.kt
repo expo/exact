@@ -98,6 +98,7 @@ object Native {
     @JvmStatic external fun gestureCreate(scaledTouchSlopDp: Double): Long
     @JvmStatic external fun gestureDestroy(handle: Long)
     @JvmStatic external fun gestureRegisterDsl(handle: Long, nodeId: Long, dsl: String, heightHandle: Boolean): Int
+    @JvmStatic external fun gestureMeasure(handle: Long, nodeId: Long, width: Double)
     @JvmStatic external fun gestureSetBoxStyle(
         handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, z: Double, w: Double,
         width: Double, height: Double, curve: Int, duration: Double,
@@ -119,7 +120,7 @@ object Native {
     @JvmStatic external fun gestureAdvance(handle: Long, nowS: Double, still: Boolean): Int
     @JvmStatic external fun gestureNextDeadline(handle: Long): Double
     @JvmStatic external fun gestureDetachNode(handle: Long, nodeId: Long)
-    @JvmStatic external fun gestureSampleTransform(handle: Long, nodeId: Long, nowS: Double, out8: DoubleArray): Boolean
+    @JvmStatic external fun gestureSampleTransform(handle: Long, nodeId: Long, nowS: Double, out9: DoubleArray): Boolean
     @JvmStatic external fun gestureHandoffBounds(handle: Long, nodeId: Long, out2: DoubleArray): Boolean
     @JvmStatic external fun gestureTakeHaptics(handle: Long): IntArray?
     @JvmStatic external fun gestureTakeCommits(handle: Long): Array<String>?
@@ -388,14 +389,14 @@ open class TextMeasurer(
     internal fun layout(
         text: CharSequence, paint: TextPaint, widthPx: Int, lineHeight: Float, maxLines: Int,
         align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 1,
-        linePaint: TextPaint = paint,
+        linePaint: TextPaint = paint, cut: TextUtils.TruncateAt = TextUtils.TruncateAt.END,
     ): StaticLayout {
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx.coerceAtLeast(1))
             .setAlignment(align)
             .setIncludePad(false)
         if (maxLines > 0) {
             builder.setMaxLines(maxLines)
-            if (ellipsize) builder.setEllipsize(TextUtils.TruncateAt.END)
+            if (ellipsize) builder.setEllipsize(cut)
         }
         if (lineHeight.isFinite() && lineHeight > 0f) {
             val pitch = (lineHeight * density).roundToInt()

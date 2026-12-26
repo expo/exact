@@ -13,24 +13,24 @@ package](PACKAGES.md) or [build an app-owned module](AUTHORING.md).
 support. "Accepted" means that `exact check` passes, but the target does
 nothing.
 
-| Built-in | Web | iOS | Android | macOS | Linux |
-|---|---|---|---|---|---|
-| `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes |
-| `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes |
-| `openURL` | Yes | Yes | Standalone only | Yes | No |
-| `share` | Yes | Yes | Standalone only | Yes | No |
-| `copyText` | Yes | Yes | Yes | Yes | Yes |
-| `openWindow` | Yes | Yes | Yes | Yes | Yes |
-| `saveFile` | With an app module | No | No | Text only | No |
-| `setScheme` | Yes | Yes | Yes | Yes | Yes |
-| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | No | No | Yes | No |
-| `haptic` | Yes | Yes | Yes | Accepted | Accepted |
-| `wakelock` attribute | No | Yes | Yes | Yes | No |
-| `orientationlock` attribute | No | Yes | No | No | No |
-| `video` element | Yes | Yes | Yes | Yes | No |
-| `audio` element | Yes | Standalone only | Yes | No | No |
-| Live activities | No | Accepted | Accepted | Accepted | Yes |
-| Account sign-in | Yes | Yes | Yes | One window (unverified) | Yes |
+| Built-in | Web | iOS | Android | macOS | Linux | Windows |
+|---|---|---|---|---|---|---|
+| `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
+| `openURL` | Yes | Yes | Standalone only | Yes | No | Yes |
+| `share` | Yes | Yes | Standalone only | Yes | No | No |
+| `copyText` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `openWindow` | Yes | Yes | Yes | Yes | Yes | No |
+| `saveFile` | With an app module | No | No | Text only | No | Text only |
+| `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
+| [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
+| `haptic` | Yes | Yes | Yes | Accepted | Accepted | No |
+| `wakelock` attribute | No | Yes | Yes | Yes | No | No |
+| `orientationlock` attribute | No | Yes | No | No | No | No |
+| `video` element | Yes | Yes | Yes | Yes | No | No |
+| `audio` element | Yes | Standalone only | Yes | No | No | No |
+| Live activities | No | Accepted | Accepted | Accepted | Yes | Accepted, but `exactActivities` is refused |
+| Account sign-in | Yes | Yes | Yes | One window (unverified) | Yes | No |
 
 ## Read the time, the screen and the page
 
@@ -62,16 +62,23 @@ component App:
   and display preferences.
 - `exactPage()` gives the platform and whether the page is visible or has
   focus. On the web, it also tells you whether the browser is online.
+  In a view, `if page.platform == "web":` keeps its content out of the
+  other hosts' builds. In an attribute or a derive, a build has only its
+  host's value of `page.platform == "web" ? a : b`.
 
-`exact check` accepts every field below on iOS, Android, macOS and Linux,
-but a host returns a fixed value for a field it does not measure. The
-tables name the hosts that measure each field. The web refuses a field it
-does not provide. For browser behavior, see [Read the browser clock and
+  Write only that comparison, with `==` or `!=`. A longer condition such as
+  `page.platform == "web" && wide` keeps the content in every build. Put
+  `if wide:` inside the platform `if` instead.
+
+`exact check` accepts every field below on iOS, Android, macOS, Linux and
+Windows, but a host returns a fixed value for a field it does not measure.
+The tables name the hosts that measure each field. The web refuses a field
+it does not provide. For browser behavior, see [Read the browser clock and
 color scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
 
 ### Clock fields
 
-Every host accepts all seven fields of `exactTime()`.
+Every host accepts all eight fields of `exactTime()`.
 
 | Field | Type | Value |
 |---|---|---|
@@ -81,7 +88,13 @@ Every host accepts all seven fields of `exactTime()`.
 | `formatLocale` | `string` | Locale for dates and numbers |
 | `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `timeZone` | `string` | Time zone, such as `"Europe/Paris"` |
-| `seed` | `number` | Random whole number for each launch on the web and Linux. Always 0 on iOS, Android and macOS |
+| `firstDayOfWeek` | `number` | First day of the week, from 1 for Monday to 7 for Sunday |
+| `seed` | `number` | Random whole number below 2^32, new at each launch |
+
+On iOS, macOS and Windows, `firstDayOfWeek` follows the region and the
+person's own choice in system settings. Android, Linux and the web follow
+`formatLocale`, which includes that choice on Android 14 and later. A
+browser that does not report week data gives 7.
 
 ### Viewport fields
 
@@ -99,9 +112,9 @@ Every host accepts all seven fields of `exactTime()`.
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS, Android | `"continuous"` |
 | `horizontalViewportSegments`, `verticalViewportSegments` | `number` | Web, iOS, Android | 1 |
-| `segments` | list of `x`, `y`, `width` and `height` | iOS, Android | Empty. The web refuses it |
+| `segments` | list of `x`, `y`, `width` and `height` | Web, iOS, Android | Empty |
 | `devicePixelRatio` | `number?` | Web | `none` |
-| `displayMode` | `string` | Web | `"standalone"` on iOS, `"browser"` on Android, macOS and Linux |
+| `displayMode` | `string` | Web | `"standalone"` on iOS, `"browser"` on Android, macOS, Linux and Windows |
 | `pointer` | `string` | Web | `"fine"` |
 | `hover` | `string` | None | `"hover"`. The web refuses it |
 | `update` | `string` | None | `"fast"`. The web refuses it |
@@ -114,20 +127,60 @@ Every host accepts all seven fields of `exactTime()`.
 | Field | Type | Measured on | Value elsewhere |
 |---|---|---|---|
 | `platform` | `string` | All | |
-| `visibilityState` | `string` | Web, Android, macOS | `"visible"` |
-| `hasFocus` | `bool` | Web, Android, macOS, Linux | `true` |
+| `visibilityState` | `string` | Web, Android, macOS, Windows | `"visible"` |
+| `hasFocus` | `bool` | Web, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
+| `canShareFiles` | `bool` | Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
-| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `false` |
+| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS or macOS app that can float a video, `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
-| `name` | `string` | macOS (the window's name) | `""`. The web refuses it |
-| `persisted` | `bool` | macOS | `false`. The web refuses it |
-| `restores` | `number` | macOS | 0. The web refuses it |
-| `frozen`, `canShareFiles`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
+| `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""` |
+| `persisted` | `bool` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | `false`. The web refuses it |
+| `restores` | `number` | macOS, Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | 0. The web refuses it |
+| `frozen`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
-instead of reading it.
+instead of reading it. Standalone iOS, macOS and Android apps without
+collections can also follow the network with `networkChanges()` from
+[`@exact/device`](PACKAGES.md#exactdevice) and [ask the server again after a
+reconnect](PACKAGES.md#send-again-after-a-reconnect). On iOS, the app must
+also omit Canvas drawers and `worlds`.
+
+On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
+cases:
+
+- The app is hidden. This applies to all its windows.
+- The window is minimized.
+- The window has appeared on screen and is now completely covered.
+- The main window is closed, or hidden with `hideWindow()`, and the app keeps
+  running.
+
+A window that only loses focus stays `"visible"`. In a Mac app that declares
+an origin collection, `visibilityState` stays `"visible"` and `hasFocus`
+stays `true`.
+
+On Windows, `visibilityState` is `"hidden"` and `hasFocus` is `false` while the
+window is minimized, or while the app [keeps running without
+it](../docs/site/pages/platforms/windows.md#keep-running-without-a-window). A
+window that other windows cover stays `"visible"`.
+
+To pause work while nobody can see the window, read `visibilityState` in a
+task's `when`:
+
+```contract
+type Page = { visibilityState: string }
+
+component App:
+  state seconds = 0
+  resource page = exactPage() as shape Page
+  action advance:
+    seconds = seconds + 1
+  task tick when page.visibilityState == "visible":
+    every(1000, advance)
+  view:
+    text `Seconds in view: ${seconds}`
+```
 
 ## Read the app's release
 
@@ -277,9 +330,12 @@ component App:
       button "Share" press=send
 ```
 
-The web and Android accept `files=` only in a branch that cannot run there:
+The web and Android accept a picture only in a branch that cannot run there:
 `if page.canSharePictures`, or a comparison of `page.platform` with a literal
 name.
+
+On the web, you can also [share a file that the app
+holds](../web/DATA.md#share-a-file).
 
 To keep the links and emphasis of a text, pass an HTML version of it beside
 `text=`, as in `share(text="Read this", html="Read <b>this</b>")`. On iOS and
@@ -292,10 +348,15 @@ On Android, the message and the link go to the other app as one text,
 with a space between them. Write a whole URL, such as
 `https://example.com`. Android refuses a `file` URL.
 
-On iOS and macOS, `exactPage().canShareFiles` is false even with an
-`fs.read` grant. The host check rejects a literal `app:/` path in
-`files=`. If a computed value produces a path at run time, the host
-refuses the whole request, including any text or pictures.
+On iOS, macOS and Android, `exactPage().canShareFiles` is false even with an
+`fs.read` grant. The host check rejects a literal `app:/` path in `files=`
+outside `if page.canShareFiles`. If a computed value produces a path at run
+time, iOS and macOS refuse the whole request, including any text or pictures.
+
+A browser can lack a share sheet. Show the button where the `canShare` field
+of `exactPage()` is true, and a `copyText` button elsewhere. When a host
+refuses a share, nothing opens and its log says why. Closing the sheet is
+not an error.
 
 This example runs on the web, iOS, Android and macOS.
 
@@ -335,7 +396,7 @@ component App:
 
 ## Read the HTML of a paste
 
-On macOS, a `paste=` handler can read the HTML that the reader copied beside
+On iOS, macOS and the web, a `paste=` handler can read the HTML that the reader copied beside
 its text, such as the address of a link. `e.html` is `none` for a copy
 without HTML, for one over 1 MiB, and for Paste and Match Style. The field
 still inserts plain text.
@@ -387,8 +448,9 @@ component App:
 `saveFile` has two forms.
 
 - **Text.** `saveFile("export", text=draft, suggestedName="Note.md")` shows
-  a save sheet in a standalone macOS app with the `"fs.write doc:/"` grant.
-  See [Export a text file](../docs/site/pages/platforms/macos.md#export-a-text-file).
+  a save sheet in a standalone macOS app, or a save dialog on Windows. Both
+  need the `"fs.write doc:/"` grant. See [Export a text
+  file](../docs/site/pages/platforms/macos.md#export-a-text-file).
 - **An existing file.** On the web, enable [trusted browser
   sources](../web/DATA.md#trusted-browser-sources). For a file input or
   drop target, provide `pickFiles` and `saveFile` in the app module.
@@ -526,11 +588,34 @@ component App:
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
+On the web, in a standalone iOS app and on Android, a `video` reports
+`play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. They
+also fire when the viewer uses the playback controls:
+
+```contract
+component App:
+  state paused = true
+  state seconds = 0
+  action ran:
+    paused = false
+  action halted:
+    paused = true
+  action tick(t: number):
+    seconds = floor(t)
+  view:
+    column:
+      video src="https://example.com/movie.mp4" controls=true paused=paused play=ran pause=halted ended=halted timeupdate=tick
+      text `${seconds} s`
+```
+
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
 `playbackVisibilityThreshold` on `video`. `exact check` refuses them for
-iOS, macOS and Android, except that iOS and macOS accept the literal
-`disablepictureinpicture=true`.
+iOS, macOS and Android, except that iOS and macOS accept
+`disablepictureinpicture`.
+
+A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
+other apps on the web, iOS and macOS.
 
 The `audio` element plays sound on the web, in standalone iOS apps and on
 Android. On iOS, bind `src`, `paused`, `autoplay`, `loop`, `muted`,
@@ -563,9 +648,10 @@ Playback resumes on return.
 
 To follow the sound, take the position from `timeupdate`. It fires about
 four times a second while the sound plays, and once after a move and at a
-pause. `durationchange` gives the length. Both are in seconds. On iOS and
-the web, `fastSeek` moves an `audio` each time it runs and leaves a paused
-one paused. On the web it also moves a `video`:
+pause. `durationchange` gives the length. Both are in seconds. On the
+web and in a standalone iOS app, `fastSeek` moves an `audio` or a `video`
+each time it runs and leaves a paused one paused. A standalone Mac app
+moves a `video` with it:
 
 ```contract
 component App:
@@ -595,10 +681,10 @@ changes and when a new `src` is ready. Keep it apart from the state that
 player.
 
 On Android, bind `src`, `paused`, `autoplay`, `loop`, `muted`, `volume`,
-`playbackRate` and `metadata`. `exact check` refuses `currentTime` and event
-handlers there. Playback pauses while another page covers the element. A
-modal sheet leaves it playing, and an `audio` in a `dialog` plays only while
-the dialog is open.
+`playbackRate` and `metadata`, and handle the same events. `exact check`
+refuses `currentTime` there. Playback pauses while another page covers the
+element, and `pause` does not fire. A modal sheet leaves it playing, and an
+`audio` in a `dialog` plays only while the dialog is open.
 A bundled file must be `.mp3`, `.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`.
 
 ### Keep listening in the background
@@ -627,7 +713,7 @@ component App:
     column gap=12:
       video "assets/clip.mp4" controls=true paused=false
         audiovisualBackgroundPlaybackPolicy=(background ? "continuesIfPossible" : "pauses")
-        metadata=MediaMetadata(title="Chapter one", artist="Story reader", album="Stories", artwork="")
+        metadata=MediaMetadata(title="Chapter one", artist="Story reader", album="Stories", artwork="assets/cover.png")
       button (background ? "Pause on Home" : "Keep playing on Home") press=toggleBackground
 ```
 
@@ -636,8 +722,14 @@ zero-volume players pause. Both `automatic` and `pauses` keep the default.
 With `playback`, the last audible background player to start takes
 Now Playing and the system Play and Pause buttons. This works with or
 without video controls. On iOS, setting `paused=true` on that audio or
-video keeps system Play available. Set `metadata` for the title, artist
-and album. The title defaults to the app name. Artwork is ignored.
+video keeps system Play available.
+
+Set `metadata` for what the system's controls show. Without a title, they
+show the app name, or the page title on the web. `artwork` is one picture:
+an `https` address or a PNG, JPEG or WebP file of the app, such as
+`assets/cover.png`. A square picture of about 1,000 pixels fits every
+device. It loads when its player takes the controls, and until then they
+show the words alone.
 
 Android adds a media playback service only when an `audio` or a `video` can
 continue. There, only the player with the system buttons goes on after Home.
@@ -646,10 +738,18 @@ player uses them, so a short sound leaves them to the music. The other
 sounds pause and come back with the app. The system Pause button silences
 every sound. Playback starts in the foreground. Pause keeps the
 notification controls for five minutes. When a call or another app takes
-the audio focus, playback stops until you play it again.
+the audio focus, `pause` fires and playback stops until you play it again.
 For an iOS-only app, choose `playback-mix` to mix with other apps
-and leave them the system buttons. Omit the policy on desktop hosts.
-For static web, omit both the policy and `metadata`.
+and leave them the system buttons. Omit the policy and `metadata` on
+desktop hosts.
+
+On the web, a hidden page, such as one behind another tab, pauses its
+players. With `audio_session` set to `playback` or `playback-mix`, every
+audible `audio` plays on there. An audible `video` plays on with
+`continuesIfPossible`, whatever the session. Muted and zero-volume players
+always pause, and the browser can stop any player. `metadata` becomes the
+[`metadata` of the Media Session API](https://www.w3.org/TR/mediasession/),
+which names the last audible player to start.
 
 ## Show a live activity
 

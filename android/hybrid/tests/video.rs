@@ -18,7 +18,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
     };
     let script = format!(
         "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_background_playback=$5\n\
-         has_image_data=$6 has_image_events=0 has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
+         has_image_data=$6 has_media_artwork=$6 has_image_events=0 has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
          set --\n{}{}{}{}printf '%s\\n' \"$@\"",
         block(r#""$has_video" = "1""#),
         block(r#""$has_audio" = "1""#),
@@ -63,12 +63,27 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
                 "ExactAudioHost.kt",
                 "MediaSource.kt",
                 "PlaybackService.kt",
+                "MediaArtwork.kt",
                 "AppFiles.kt",
                 "AppImages.kt",
                 "ImageData.kt",
                 "ImageDiskCache.kt",
                 "ImageResultsStub.kt",
                 "ImageStore.kt",
+            ],
+        ),
+        (
+            "0",
+            "1",
+            "0",
+            "1",
+            "0",
+            &[
+                "ExactAudioHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "PlaybackService.kt",
+                "MediaArtworkStub.kt",
             ],
         ),
         (
@@ -113,13 +128,13 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
     }
 }
 
-/// Runs the asset staging of `build.sh` on every kind of sound beside a clip.
+/// Runs the asset staging of `build.sh` on every kind of sound beside a video.
 #[cfg(unix)]
 #[test]
 fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
     let recipe = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/build.sh")).unwrap();
     let (_, rest) = recipe
-        .split_once("\"$has_images\" \"$has_video\" \"$has_fonts\" \"$has_audio\" <<'PYEOF'\n")
+        .split_once("\"$has_pictures\" \"$has_video\" \"$has_fonts\" \"$has_audio\" \"$has_sounds\" <<'PYEOF'\n")
         .unwrap();
     let (script, _) = rest.split_once("\nPYEOF\n").unwrap();
     let stage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -139,12 +154,12 @@ fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
             std::fs::write(folder.join(name), b"x").unwrap();
         }
     }
-    let run = |from: &std::path::Path, to: &str, audio: &str| {
+    let run = |from: &std::path::Path, to: &str, audio: &str, short: &str| {
         let to = stage.join(to);
         let run = std::process::Command::new("python3")
             .args(["-c", script])
             .args([from, &to])
-            .args(["0", "0", "0", audio])
+            .args(["0", "0", "0", audio, short])
             .output()
             .unwrap();
         let mut names: Vec<_> = std::fs::read_dir(to)
@@ -162,9 +177,15 @@ fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
     }
     assert!(include_str!("../plan-features.sh").contains("\n    --has-audio \\\n"));
     assert!(recipe.contains("\"$has_audio:--cfg exact_audio\""));
-    assert_eq!(run(&assets, "with", "1"), (true, sounds.into()));
-    assert_eq!(run(&assets, "without", "0"), (true, String::new()));
-    assert_eq!(run(&upper, "refused", "1"), (false, String::new()));
+    assert_eq!(run(&assets, "with", "1", "0"), (true, sounds.into()));
+    assert_eq!(run(&assets, "without", "0", "0"), (true, String::new()));
+    // A short sound is a WAV file.
+    assert_eq!(run(&assets, "short", "0", "1"), (true, "d.wav".into()));
+    assert_eq!(
+        run(&upper, "short-refused", "0", "1"),
+        (false, String::new())
+    );
+    assert_eq!(run(&upper, "refused", "1", "0"), (false, String::new()));
     std::fs::remove_dir_all(stage).unwrap();
 }
 
@@ -427,7 +448,7 @@ component App
 component App:
   view:
     video "assets/clip.mp4" paused=false audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
-      metadata=MediaMetadata(title="Chapter one", artist="Reader", album="Stories", artwork="")
+      metadata=MediaMetadata(title="Chapter one", artist="Reader", album="Stories", artwork="assets/one.png")
 "#,
         );
         let mut session = Session::boot(
@@ -442,7 +463,10 @@ component App:
         let video = crate::wire::Mirror::default().apply(&frame).video.unwrap();
         let item = &video.upserts[0];
         assert_eq!(item.flags, 16 | 64 | 128);
-        assert_eq!(item.src, "assets/clip.mp4\0Chapter one\0Reader\0Stories");
+        assert_eq!(
+            item.src,
+            "assets/clip.mp4\0Chapter one\0Reader\0Stories\0assets/one.png"
+        );
     }
 
     #[cfg(exact_android_canvas)]
@@ -559,7 +583,7 @@ component App
 }
 
 #[test]
-fn video_controls_admission_matches_host_and_keeps_audio_and_events_refused() {
+fn video_controls_admission_matches_host_and_keeps_audio_controls_refused() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
     let links = exact_core_link::dynamic(StyleColumn::Web);
 
@@ -617,36 +641,37 @@ fn video_controls_admission_matches_host_and_keeps_audio_and_events_refused() {
         audio_admit.missing
     );
 
-    // 3. Video playback events (`play`, `pause`, `ended`, `timeupdate`) stay refused on AndroidCanvas.
+    // 3. An Android app takes each event of a player, and of nothing else.
+    assert!(!exact_core_plan::native_tables::uses_player_events(
+        &audio_plan
+    ));
     let events_plan = contract::compile(
         r#"component App
   state count = 0
   state pos = 0
   action onEvent
     count = count + 1
+  action onError(message: string)
+    count = 0
   action onTime(t: number)
     pos = t
   view
     column width="100%" height="100%"
-      video "assets/videos/demo.mp4" controls=true play=onEvent pause=onEvent ended=onEvent timeupdate=onTime width=320 height=180
+      video "assets/videos/demo.mp4" controls=true play=onEvent pause=onEvent ended=onEvent error=onError timeupdate=onTime durationchange=onTime width=320 height=180
 "#,
     )
     .unwrap();
+    assert!(exact_core_plan::native_tables::uses_player_events(
+        &events_plan
+    ));
     let events_admit = links
         .admit_on(AdmissionHost::AndroidCanvas, &events_plan, |_, _| {})
         .unwrap();
-    for key in [
-        "handlers.event.play",
-        "handlers.event.pause",
-        "handlers.event.ended",
-        "handlers.event.timeupdate",
-    ] {
-        assert!(
-            events_admit.missing.contains_key(key),
-            "AndroidCanvas must keep `{key}` refused: {:?}",
-            events_admit.missing
-        );
-    }
+    assert!(
+        events_admit.missing.is_empty(),
+        "{:?}",
+        events_admit.missing
+    );
 }
 
 #[test]

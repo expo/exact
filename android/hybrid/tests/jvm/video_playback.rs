@@ -36,6 +36,8 @@ pub fn check(
             .arg(app.join("video/ExactVideoHost.kt"))
             .arg(app.join("video/VideoGeometry.kt"))
             .arg(app.join("media/PlaybackService.kt"))
+            .arg(app.join("media/PlayerReports.kt"))
+            .arg(app.join("media/MediaArtwork.kt"))
             .arg(app.join("audio/ExactAudioHost.kt"))
             .arg(root.join("tests/jvm/playback"))
             .arg(root.join("tests/jvm/AudioPlaybackTest.kt"))

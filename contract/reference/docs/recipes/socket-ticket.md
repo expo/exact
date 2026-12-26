@@ -1,41 +1,153 @@
 <!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
 
-# Recipe: a WebSocket with a single-use ticket
+# Recipe: subscribe to a WebSocket on the web
 
-Choose a live-data transport for Exact 3, and open a WebSocket with a single-use ticket from a trusted browser source.
+Open a declared WebSocket on a web page, subscribe to a feed, and show the latest price it sends.
 
-Exact 3 has no built-in ticket-to-WebSocket flow. The Exact 2
-`fetch(url, { exactStream })` example and its reconnect fixture do not
-ship with Exact 3. A `net.websocket` grant describes allowed destinations.
-It cannot add a socket client to an app source.
+**Targets** Web
 
-## Choose a transport
+Use a declared WebSocket when a feed waits for a subscription before it sends
+the first price. In `app.contract`, point the subscription at the **source** `book`.
+The resource `last` starts empty. Each text message must contain one
+JSON value of type `Book`, for example `{"price":42}`.
 
-- **Web, server to app.** For a one-way feed, use a declared HTTP GET
-  with [`event_streams`](../../../../web/DATA.md#follow-a-declared-stream).
-  It reads server-sent events. Refresh explicitly
-  to reconnect. A WebSocket endpoint needs a different client.
-- **Web, two-way.** The default `app.ts` build refuses `fetch` and
-  `WebSocket`. A [trusted browser source](../../../../web/DATA.md#trusted-browser-sources)
-  can use the browser's APIs with the page's full privileges. Opt in with
-  `"modules": ["app-sources"]` in `app.json`. Return a `ReadableStream`
-  from an ordinary read and close the socket when the reader cancels.
-- **iOS, Android, macOS and Linux.** Named TypeScript sources have no
-  built-in WebSocket client. These hosts also refuse `event_streams`.
-  Use declared HTTP requests if the service supports them.
+```contract
+type Book = { price: number }
+source book() -> Book:
+  url "wss://stream.example.com/ws"
+source subscribe(method: string, params: string[]) -> bool:
+  socket book
+  body json
 
-## Use a ticket in a trusted browser source
+component App:
+  resource last = book() as shape Book?
+  mutation joined as shape bool queue
+  state status = "Connecting"
+  action opened:
+    status = "Waiting for a price"
+    send joined = subscribe("SUBSCRIBE", ["depth.200ms.SOL_USDC", "trade.SOL_USDC"])
+  action record:
+    status = "Live"
+  action closed:
+    status = failed(last) ? "Feed failed" : "Closed"
+  action reconnect:
+    refresh last
+  view:
+    column:
+      text (failed(joined) ? "Subscription failed" : status)
+      text (match last { case some(book) => book.price.toString(), case none => "No price" })
+      button "Reconnect" press=reconnect
+```
 
-Request a short-lived ticket from your authenticated HTTPS endpoint.
-Keep the ticket inside the source. Use it once to open the WSS connection
-and request a fresh one for every reconnect. If the read has been
-cancelled while the request was pending, discard the reply.
+In `app.json`, grant the origin and name the resource that receives messages.
 
-Bind the ticket to the authenticated user and the intended socket.
-Have the server consume it atomically before upgrading. If the service
-takes a `?ticket=` query, redact it from logs. Keep access tokens out of
-URLs, protocol names and Contract answers. A server echoes the chosen
-protocol name.
+```json app.json
+{
+  "app": {"id": "dev.example.feed", "name": "Feed"},
+  "grants": ["net.websocket wss://stream.example.com"],
+  "event_streams": {
+    "last": {"on_open": "opened", "on_event": "record", "on_end": "closed", "idle_ms": 60000}
+  }
+}
+```
 
-Test the browser integration against your service. Check that a second
-upgrade with the same ticket fails and a reconnect gets a fresh ticket.
+`send` writes one JSON object with the parameter names as keys. The mutation
+returns `true` when the browser accepts the message. An acknowledgement from
+the service arrives separately on the stream. Use `queue` for several sends
+in order. Each send belongs to the connection open during its action.
+If there is no open connection, or it closes before the send leaves the
+queue, the send fails with `InvalidStateError`. This includes a send in the
+same action as `refresh last` or closing the resource gate. To send on the
+new connection, use `on_open`.
+More than 1 MiB waiting in the browser fails the send with `QuotaExceededError`.
+
+Each message renews the idle deadline. Silence for 60 seconds, a binary
+message, invalid data or a message over 64 KiB ends this stream with a
+failure. `refresh last` opens a new connection. Each new connection runs
+`opened` again. Closing the resource gate or leaving the page also closes
+the connection.
+
+## Reconnect after a drop
+
+Add `"reconnect": true` to the stream in `app.json`.
+
+```json app.json
+{
+  "app": {"id": "dev.example.feed", "name": "Feed"},
+  "grants": ["net.websocket wss://stream.example.com"],
+  "event_streams": {
+    "last": {"on_open": "opened", "on_event": "record", "on_end": "closed", "idle_ms": 60000, "reconnect": true}
+  }
+}
+```
+
+When the connection fails, goes silent or is closed by the server, Exact opens
+another one after 1, 2, 4, 8, 16 and then 30 seconds. A message, or a
+connection that lasted 30 seconds, starts the delay at 1 second again.
+`opened` runs on each connection, so the subscription is sent again.
+
+`last` keeps its price and `pending(last)` is true until the next message. To
+tell a first connection from a later one, match on `last`:
+
+```text
+text (!pending(last) ? "Live" : match last { case some(book) => "Reconnecting", case none => "Connecting" })
+```
+
+`closed` runs only if the stream ends for good, after a message that the app
+cannot read or an update that it refuses. A send while no connection is open
+still fails with `InvalidStateError`.
+
+## Follow one market at a time
+
+The URL can take arguments. When `market` changes, Exact closes the first
+connection with code 1000, `last` returns to `none`, and an `on_open` action
+runs on the new connection. No later price of the first market arrives.
+
+```contract
+type Book = { price: number }
+source book(market: string) -> Book:
+  url "wss://stream.example.com/ws/{market}"
+
+component App:
+  state market = "SOL_USDC"
+  state prices = 0
+  resource last = book(market) as shape Book?
+  action record:
+    prices = prices + 1
+  action choose(next: string):
+    market = next
+  view:
+    column:
+      text (match last { case some(book) => book.price.toString(), case none => "No price" })
+      button "BTC" press=choose("BTC_USDC")
+```
+
+```json app.json
+{
+  "app": {"id": "dev.example.feed", "name": "Feed"},
+  "grants": ["net.websocket wss://stream.example.com"],
+  "event_streams": {"last": {"on_event": "record"}}
+}
+```
+
+If the service has one URL for all markets, pass the market in an argument that
+the URL does not use. Name an action in `on_open` that subscribes to it on each
+new connection.
+
+## Authenticate the connection
+
+If the service selects a subprotocol, add
+`header "Sec-WebSocket-Protocol" "graphql-transport-ws"` to `book`.
+The browser cannot attach an Authorization header. For a service you control,
+you can authenticate in the first JSON message.
+
+If the service requires a single-use ticket in the upgrade URL, use a
+[trusted browser source](../../../../web/DATA.md#trusted-browser-sources).
+A refresh of a declared stream sends the same URL again, which would reuse the
+ticket. Request a fresh ticket over authenticated HTTPS for each connection, consume it once
+on the server and redact it from logs.
+
+`exact check web` and release builds require `wss:`. To test a loopback
+server over `ws:`, use `exact --static-web build . --dev --out dist` with
+a matching grant. A page with these declarations
+cannot be a fragment or use snapshots, and its app cannot use client navigation.

@@ -31,10 +31,35 @@ pub(super) fn roster_accepts(f: exact_plan::Stdlib, spec: &str, t: &Ty) -> bool 
     }
 }
 
-/// A roster parameter as a refusal spells it.
-pub(super) fn roster_spelling(f: exact_plan::Stdlib, spec: &str) -> &str {
+/// The parameter of `f` that takes minutes east of UTC, or the name of an IANA zone.
+pub fn offset_param(f: exact_plan::Stdlib) -> Option<usize> {
+    use exact_plan::Stdlib;
+    match f {
+        Stdlib::FormatTime | Stdlib::FormatDate => Some(1),
+        Stdlib::FormatDay => Some(2),
+        _ => None,
+    }
+}
+
+/// Whether text is a language tag such as `en-US`, `ja` or `zh-Hans`, the web's
+/// first argument for a format. Zone names match in any case, and no zone but
+/// `gb`, `nz` and their longer forms starts as a tag does. Three letters alone
+/// may be a zone, such as `utc`.
+pub(super) fn names_a_language(arg: &Expr) -> bool {
+    let Expr::Str(text, _) = arg else {
+        return false;
+    };
+    let language = text.split('-').next().unwrap_or_default();
+    language.bytes().all(|b| b.is_ascii_lowercase())
+        && (language.len() == 2 || language.len() == 3 && language.len() < text.len())
+        && !["gb", "nz"].contains(&language)
+}
+
+/// Parameter `i` of `f`, which the roster spells `spec`, as a refusal spells it.
+pub(super) fn roster_spelling(f: exact_plan::Stdlib, i: usize, spec: &str) -> &str {
     use exact_plan::Stdlib;
     match (f, spec) {
+        _ if offset_param(f) == Some(i) => "number | string",
         (Stdlib::Length | Stdlib::IsEmpty, "any") => "string | list",
         (Stdlib::ToString, "any") => "number | string | bool",
         (Stdlib::First | Stdlib::At, "any") => "list",
@@ -207,7 +232,16 @@ impl Shapes {
         TypeError::new("type-unknown", message, span)
     }
 
-    pub(super) fn unknown_field(&self, shape: &str, field: &str, span: Span) -> TypeError {
+    pub(super) fn unknown_field(
+        &self,
+        shape: &str,
+        field: &str,
+        span: Span,
+        scope: &Scope,
+    ) -> TypeError {
+        if scope.probing {
+            return TypeError::new("type-unknown-field", String::new(), span);
+        }
         let fields = self.map.get(shape).map(Vec::as_slice).unwrap_or_default();
         let names = fields
             .iter()
@@ -383,6 +417,7 @@ pub(super) fn infer_owned_state_initializers(
     // settles: copying the names for each state is quadratic in a large root.
     let mut base = Scope {
         paginated: crate::pages::indices(c),
+        send_keys: ct.send_keys.clone(),
         ..Scope::default()
     };
     base.push(settled);
@@ -516,7 +551,7 @@ fn collect_owner_scopes(
             Node::Let {
                 name, value, body, ..
             } => {
-                let ty = infer(value, scope, shapes).unwrap_or(Ty::Unknown);
+                let ty = scope.probe(value, shapes).unwrap_or(Ty::Unknown);
                 let mut inner = scope.clone();
                 inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
                 complete &= collect_owner_scopes(body, &inner, shapes, scopes);
@@ -643,10 +678,14 @@ pub(super) fn check_command(
         return into_view_args(args, scope, shapes, span);
     }
     // `Element.scrollBy(x, y)` by the element's `id`: pixels, as the web's
-    // (in a terminal a row is 16, a column 8).
+    // (in a terminal a row is 16, a column 8). Without an `id` it is `window.scrollBy(x, y)`.
     if name == "scrollBy" {
-        const USAGE: &str = "`scrollBy(\"element-id\", x, y)`, pixels to move by";
+        const USAGE: &str =
+            "`scrollBy(\"element-id\", x, y)`, or `scrollBy(x, y)` for the page, pixels to move by";
         let ok = match args {
+            [x, y] => {
+                infer(x, scope, shapes)? == Ty::Number && infer(y, scope, shapes)? == Ty::Number
+            }
             [id, x, y] => {
                 infer(id, scope, shapes)?.is_string()
                     && infer(x, scope, shapes)? == Ty::Number
@@ -657,7 +696,7 @@ pub(super) fn check_command(
         if !ok {
             return err(
                 "type-scroll-by",
-                format!("{USAGE}: an `id` string, then two numbers"),
+                format!("{USAGE}: an `id` string if a box scrolls, and two numbers"),
                 span,
             );
         }
@@ -824,10 +863,18 @@ pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &
                 attrs,
                 children,
                 instance,
+                span,
                 ..
             } => {
                 check_view_element(tag, positional, attrs, *instance, scope, shapes, sink);
-                check_view(children, scope, shapes, sink);
+                match tag.as_str() {
+                    "select" => crate::ids::check_select(attrs, children, scope, shapes, sink),
+                    "option" => {
+                        sink.keep_unit(crate::ids::check_option(attrs, *span, scope, shapes));
+                        check_view(children, scope, shapes, sink);
+                    }
+                    _ => check_view(children, scope, shapes, sink),
+                }
             }
             Node::Use { args, children, .. } => {
                 check_view(children, scope, shapes, sink);

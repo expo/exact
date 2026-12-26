@@ -18,6 +18,7 @@ import { routeReadings, routeReadingSource, registerRouteReadings } from './supp
 import { registerMountedControls } from './support/list-window-controls.mjs';
 import { registerRoots, rootSelections, rootSource } from './support/list-window-roots.mjs';
 import { registerListImages } from './support/list-window-images.mjs';
+import { registerGlides } from './support/list-window-glides.mjs';
 import { registerSplitLists } from './support/list-window-split.mjs';
 import { brotliCompressSync, constants } from 'node:zlib';
 const root = resolve(import.meta.dir, '../..');
@@ -365,6 +366,7 @@ registerFirstMeasuredPaint(withPage, seed, engine);
 registerMeasuredCases({ withPage, seed, frames, changeDocument, engine, replyUrl });
 registerMountedControls({ cli, engine });
 registerListImages({ cli, engine });
+registerGlides({ cli, engine });
 registerSplitLists({ cli, root, frames, browser: () => browser });
 async function layoutsDuringCrossing(page, port) {
   const cdp = await page.context().newCDPSession(page);
@@ -1410,9 +1412,11 @@ test('omits the fragment door without item-dependent ids',()=>{
     const source = key => inlineDevelopment(join(work, key), published(key)[0]);
     const html = source('element-'+mode+'-no-ids');
     expect(html).not.toContain('function windowQueueFragment');
-    expect(html).not.toContain('scrollIntoView');
+    const reveal = "target.scrollIntoView({block:'start'})";
+    expect(html).not.toContain(mode==='release'?'scrollIntoView':reveal);
     expect(html).toContain('function windowBand');
     const noRoutes = source('element-'+mode+'-fragment-cold-baked');
+    expect(noRoutes).toContain(reveal);
     expect(noRoutes).not.toContain('function windowAnchor');
     expect(noRoutes).not.toContain('function windowOffset');
   }

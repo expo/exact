@@ -25,10 +25,16 @@ paths = [
   "contract/tests/fixtures/tap-positions.contract",
   "delivery/tests/common",
   "host/macos/tests/mail/clip.mp4",
+  "host/macos/tests/paste/paste.contract",
+  "host/macos/tests/paste/reader.rs",
   "kernel/tables/schema.json",
   "loader/tests/refused_history.rs",
   "modules/apple-runtime/ExactAppModules.swift",
+  "modules/packages/barcode-scanner/tests/ticket/Observe.swift",
+  "modules/packages/contacts/tests/Choose.swift",
+  "modules/packages/local-auth/tests/unlock",
   "modules/packages/maps/tests/places/Observe.swift",
+  "modules/rust-runtime",
   "scene/tables/scene.json",
   "session/ios/src",
   "session/ios/tests/nested_paging/placements.contract",
@@ -37,6 +43,7 @@ paths = [
   "tools/browser/cargo.rs",
   "vector/tests/arguments",
   "vector/tests/clips",
+  "vector/tests/gradients",
 ]
 
 reason = "The acceptance laws of Notebook signed in on the Simulator refuse a seed of each: an offline relaunch whose first frame drops the kept note, acct-b seeing acct-a's note or acct-a's return seeing acct-b's, an expired token not refreshed once or its request not sent again, an account directory made while signed out, and a sign-in that keeps nothing in the Keychain; the XCTest driver's checkpoints are read from its output and a stopped step is refused; and the build selects Notebook signed in as an account product with its sign-in record, Hello, Notes and Notebook as none, and refuses the app without its sign-in or with a field's submit handler. The Simulator run is hourly."

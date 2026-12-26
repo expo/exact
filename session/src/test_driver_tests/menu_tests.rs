@@ -15,10 +15,7 @@ const PICKER: &str = r#"component App:
 "#;
 
 fn check(app: &str, test: &str) {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(dir.0.join("app.contract"), app).unwrap();
-    std::fs::write(dir.0.join("app.test.contract"), test).unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
+    let outcome = run_fixture(app, test);
     assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
 }
 
@@ -390,6 +387,95 @@ fn a_context_menu_replays_its_target_and_dismisses_on_choice() {
 }
 
 #[test]
+fn rows_and_a_button_share_a_menu_in_their_page_or_around_all_pages() {
+    let menu = r#"column id="rows" popover="auto" role="menu":
+  button "Inbox" press=move popovertarget="rows" popovertargetaction="hide" testId="inbox"
+"#;
+    let at = |pad: &str| -> String { menu.lines().map(|s| format!("{pad}{s}\n")).collect() };
+    // A button with a background is no native button.
+    let faced = |s: String| {
+        s.replace(
+            "testId=\"inbox\"",
+            "testId=\"inbox\" background-color=\"red\"",
+        )
+    };
+    let face = " background-color=\"red\"";
+    for (page, around, face) in [
+        (at("          "), String::new(), ""),
+        (String::new(), at("      "), ""),
+        (faced(at("          ")), String::new(), face),
+    ] {
+        let app = format!(
+            r#"routes nav:
+  home "/"
+  detail "/detail"
+component App:
+  state aimed = "all"
+  state last = ""
+  action aim(id: string):
+    aimed = id
+  action move:
+    last = `${{aimed}} moved`
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          for id in ["A", "B"] key=id:
+            link href="/detail" contextmenu=aim(id) contextPopover="rows" testId=id:
+              text id
+          button "Move" popovertarget="rows" testId="open"{face}
+{page}{around}"#
+        );
+        check(
+            &app,
+            r#"test "share a menu":
+  tap "open"
+  tap "inbox"
+  expect state last == "all moved"
+  tap "B" contextmenu
+  tap "inbox"
+  expect state last == "B moved"
+  tap "inbox" expect refusal
+"#,
+        );
+    }
+}
+
+#[test]
+fn a_menu_on_the_openers_page_goes_first_and_one_behind_its_dialog_stays_out() {
+    let app = r#"component App:
+  state last = ""
+  action pick(name: string):
+    last = name
+  view:
+    main navigationKey="top":
+      column navigationKey="home":
+        button "Open" popovertarget="rows" testId="open"
+        column id="rows" popover="auto" role="menu":
+          button "Near" press=pick("near") popovertarget="rows" popovertargetaction="hide" testId="near"
+      button "Ask" commandfor="ask" command="show-modal" testId="ask"
+      dialog id="ask" aria-label="Ask":
+        button "Open" popovertarget="rows" testId="inside"
+      column id="rows" popover="auto" role="menu":
+        button "Far" press=pick("far") popovertarget="rows" popovertargetaction="hide" testId="far"
+"#;
+    for test in [
+        r#"test "the page has its own menu":
+  tap "open"
+  tap "far" expect refusal
+  tap "near"
+  expect state last == "near"
+"#,
+        r#"test "the menu is behind the dialog":
+  tap "ask"
+  tap "inside" expect refusal
+"#,
+    ] {
+        check(app, test);
+    }
+}
+
+#[test]
 fn a_context_gesture_needs_a_reachable_invoker_and_an_unambiguous_menu() {
     let dir = Dir::fresh().unwrap();
     for (modifier, want) in [
@@ -414,4 +500,18 @@ fn a_context_gesture_needs_a_reachable_invoker_and_an_unambiguous_menu() {
         assert_eq!(engine.post(Event::ContextMenu { node }), Verdict::Queued);
         assert_eq!(engine.run(), want, "{modifier}");
     }
+}
+
+#[test]
+fn shortcut_labels_use_the_test_hosts_keyboard() {
+    let label = match exact_plan::page::HOST_PLATFORM {
+        "macos" => "⌘O",
+        "windows" => "Windows logo key+O",
+        "linux" => "Super+O",
+        _ => return,
+    };
+    check(
+        "component App:\n  view:\n    text formatShortcut(\"Meta+O\") testId=\"key\"\n",
+        &format!("test \"menu\":\n  expect text \"key\" == \"{label}\"\n"),
+    );
 }

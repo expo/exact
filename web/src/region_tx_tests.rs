@@ -7,12 +7,7 @@ fn build_app(source: &str) -> (tempfile::TempDir, std::path::PathBuf, exact_op::
     .unwrap();
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
     let out = dir.path().join("out");
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &out));
     (dir, out, built)
 }
 
@@ -99,9 +94,10 @@ fn seeded_tx_single_session_splitting_derive_pruning_tab_keys_and_guards() {
     let (_dir, out, built) = build_app(&src);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
 
-    // 1. Static /about route still ships 0 B JS!
+    // 1. The static /about route ships only the listener for Back after a reload.
     let about_html = std::fs::read_to_string(out.join("about/index.html")).unwrap();
-    assert!(!about_html.contains("<script"), "/about must ship 0 B JS");
+    let about_html = about_html.replace(crate::native_route::RELOAD, "");
+    assert!(!about_html.contains("<script"), "/about has a script");
 
     // 2. Cold / ships single-session split: ZERO ORDER_ONLY_MARKER, ZERO 24-item catalog,
     // ZERO inline tab-keys, retains unread validation derive `1 / zero` (D_valid_all),
@@ -212,7 +208,7 @@ fn seeded_tx_single_session_splitting_derive_pruning_tab_keys_and_guards() {
         let compiled_ml = contract::compile(mut_life_src).unwrap();
         let mut plan_ml = crate::plan::Plan::new(&compiled_ml);
         let runner_ml = plan_ml.boot("/").unwrap();
-        plan_ml.facts.route_arms = Some(crate::regions::selection(&plan_ml, &runner_ml));
+        plan_ml.facts.route_arms = Some(crate::regions::selection(&plan_ml, &runner_ml)).into();
         plan_ml.facts.tx_split = true;
         let check_id = plan_ml
             .derives
@@ -436,12 +432,7 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
         )
         .unwrap();
     std::fs::write(dir.path().join("app.contract"), &src).unwrap();
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &out));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     assert!(
         built.result.get("regions").is_some(),
@@ -494,12 +485,7 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
     )
     .unwrap();
     let marker = dir.path().join("marker");
-    let built = crate::build(&crate::Build {
-        app: dir.path().into(),
-        out: marker.clone(),
-        development: false,
-        fragment: None,
-    });
+    let built = crate::build(&crate::tests::options(dir.path(), &marker));
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let marked = std::fs::read_to_string(marker.join("index.html")).unwrap();
     let paths = |html: &str| -> serde_json::Value {
@@ -511,12 +497,7 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
     // Seeded refusal 1: snapshot (`web.url_states`) plans remain excluded from `tx_split`.
     let compiled = contract::compile(&src).unwrap();
     let plan = crate::plan::Plan::new(&compiled);
-    let opts = crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("out2"),
-        development: false,
-        fragment: None,
-    };
+    let opts = crate::tests::options(dir.path(), &dir.path().join("out2"));
     let census = crate::census::Census::default();
     assert!(
         !super::check_eligible(&plan, &opts, &census, true, false, false),
@@ -597,6 +578,28 @@ fn the_opening_document_guards_gestures_in_later_fieldsets() {
     assert!(home.contains(":is([disabled],:disabled):not(fieldset)"));
 }
 
+/// A press that reaches a route change through a component's own action fetches no module, so
+/// the page must hold every route.
+#[test]
+fn a_component_that_calls_a_route_change_keeps_the_routes_together() {
+    for (action, split) in [("nav = go(nav, \"/second\")", false), ("taps = 1", true)] {
+        let state = format!("  state taps = 0\n  action show:\n    {action}\n");
+        let mut source = two_pages("", "", &state, "        text `${taps}`\n");
+        // A component with one use is drawn in place, without a call.
+        source.push_str(concat!(
+            "      Opener(go=show)\n",
+            "      Opener(go=show)\n",
+            "component Opener(go: action()):\n",
+            "  action open:\n    go()\n",
+            "  view:\n    button \"Open\" press=open\n",
+        ));
+        let (_dir, _out, built) = build_app(&source);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let second = &built.result["regions"]["templates"]["second"];
+        assert_eq!(second.is_string(), split, "{action}");
+    }
+}
+
 /// The names that a script reads and that neither it nor the browser defines. A read behind
 /// `typeof` is safe.
 fn undefined_names(script: &str) -> Vec<String> {
@@ -674,9 +677,7 @@ fn each_split_route_publishes_what_its_view_uses() {
     assert!(denied.findings[0].message.contains("clipboard.write"));
     assert!(denied.findings[0].range.is_some());
     let copy = template(&copy);
-    let clipboard = exact_pkg_clipboard::PACKAGE_ID;
-    let command = format!(r#"moduleCommand,["{clipboard}","writeText","#);
-    assert!(copy.contains(&command), "{copy}");
+    assert!(copy.contains("[copyText,\"ABC\"]"), "{copy}");
     let video = template(&two_pages(
         "",
         "",
@@ -899,11 +900,16 @@ source fetchItem(id: string) -> Item:
     let page = std::fs::read_to_string(dir.path().join("out/second/index.html")).unwrap();
     assert!(page.contains("Loading") && !page.contains("Not asked yet"));
 
-    // With no sample for one route, the build cannot rule out the missing sites.
+    // A route with no sample cannot show the view of a route with another name.
     let incomplete = source.replace(
         "component App:",
         "  empty \"/empty/:slug\" render=build pages=[]\ncomponent App:",
     );
+    let (_, built) = crate::tests::build_app(manifest, &incomplete, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+
+    // It might pass another condition, so the build cannot rule out the missing sites.
+    let incomplete = incomplete.replace("if page == \"second\"", "if page != \"home\"");
     let (_, refused) = crate::tests::build_app(manifest, &incomplete, false);
     assert_ne!(refused.exit_code, 0);
     let reason = &refused.findings[0].message;
@@ -1007,19 +1013,19 @@ component Batch:
 }
 
 #[test]
-fn split_routes_keep_the_decoders_their_mutations_call() {
+fn split_routes_keep_the_helpers_their_mutations_call() {
     let source = two_pages(
         "",
-        r#"source save() -> number[2]:
-  url "https://shop.example/array(1)"
+        r#"source save(id: string) -> number[2]:
+  url "https://shop.example/array(1)/{id}"
   method "POST"
 "#,
         r#"  mutation first as shape number[2]
   mutation second as shape number[2]
   action sendFirst:
-    send first = save()
+    send first = save("a/b")
   action sendSecond:
-    send second = save()
+    send second = save("a/b")
 "#,
         r#"        button "Save first" press=sendFirst
         button "Save second" press=sendSecond
@@ -1042,10 +1048,13 @@ fn split_routes_keep_the_decoders_their_mutations_call() {
         let home = boot("index.html");
         let second = boot("second/index.html");
         let template = read(regions["templates"]["second"].as_str().unwrap());
-        assert!(!home.contains("function array(") && !home.contains("function scalar("));
+        for unused in ["function array(", "function scalar(", "urlEncode"] {
+            assert!(!home.contains(unused), "{unused}");
+        }
         assert!(second.contains("function scalar("));
         assert!(template.contains("regionRegisterMutations("));
         for script in [&second, &template] {
+            assert_eq!(script.matches("const urlEncode=").count(), 1);
             assert_eq!(
                 script.contains("function array("),
                 list,
@@ -1053,8 +1062,60 @@ fn split_routes_keep_the_decoders_their_mutations_call() {
             );
         }
         let missing =
-            crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "$max"])
+            crate::chunk_api::missing_session_helpers(&template, &["array", "scalar", "urlEncode"])
                 .unwrap();
-        assert!(missing.is_empty(), "unbound decoders {missing:?}");
+        assert!(missing.is_empty(), "unbound helpers {missing:?}");
+    }
+}
+
+#[test]
+fn standalone_date_helpers_carry_only_the_names_they_read() {
+    let state = r#"  state day = "2026-12-24"
+  action next:
+    day = "2027-01-01"
+"#;
+    let body = r#"        text "weekday"
+        text formatDate(day, 0, "month")
+        button "Next" press=next
+"#;
+    let plain = format!(
+        "component App:\n{state}  view:\n    column:\n{}",
+        body.replace("        ", "      ")
+    );
+    let split = two_pages("", "", state, body);
+    for (source, tags) in [
+        (&plain, &["de"][..]),
+        (&plain, &["en", "de"]),
+        (&split, &["en", "de"]),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let strings = request.app.join("strings");
+        std::fs::create_dir(&strings).unwrap();
+        for tag in tags {
+            std::fs::write(strings.join(format!("{tag}.json")), "{}").unwrap();
+        }
+        std::fs::write(
+            request.app.join("app.json"),
+            format!(
+                r#"{{"app":{{"id":"test.date","name":"Date"}},"strings":{{"base":"{}"}}}}"#,
+                tags[0]
+            ),
+        )
+        .unwrap();
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let file = if source == &split {
+            result.result["regions"]["templates"]["second"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches('/')
+        } else {
+            "index.html"
+        };
+        let script = std::fs::read_to_string(request.out.join(file)).unwrap();
+        assert!(script.contains("function $dateName("));
+        assert!(script.contains("const $names=") && script.contains("Januar"));
+        assert!(!script.contains("Sonntag"));
     }
 }

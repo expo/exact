@@ -42,6 +42,9 @@ const APP: &str = r#"component App:
       button("Post", press=start("post"), testId="post")
       button("Caught", press=start("caught"), testId="caught")
       button("Two", press=start("two"), testId="two")
+      button("Later", press=start("later"), testId="later")
+      button("Rethrown", press=start("rethrown"), testId="rethrown")
+      button("Wrapped", press=start("wrapped"), testId="wrapped")
       button("Outside", press=start("outside"), testId="outside")
       button("Panel", press=toggle, testId="panel")
       if open:
@@ -65,6 +68,13 @@ async function load(kind) {
   if (kind === "text") return await fetch(url);
   if (kind === "caught") { try { return fetch(url); } catch { return "caught"; } }
   if (kind === "two") return fetch(url + "/1") + fetch(url + "/2");
+  if (kind === "later") {
+    try { fetch(url + "/1"); } catch {}
+    fetch(url + "/2");
+    throw new Error("a later bug");
+  }
+  if (kind === "rethrown") { try { fetch(url + "/1"); } catch (e) { fetch(url + "/2"); throw e; } }
+  if (kind === "wrapped") { try { fetch(url + "/1"); } catch { throw new Error("offline"); } }
   if (kind === "outside") return fetch("https://other.example.test/item");
   const body = JSON.stringify({ title: "Tea" });
   const reply = fetch(url, { method: "POST", headers: { "X-Trace": "abc" }, body });
@@ -93,9 +103,12 @@ fn reported(
     }
     let outcome = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), HTTP);
     let rows = failures(&outcome);
-    assert!(!rows.is_empty(), "{:?}", outcome.findings);
+    let reports = outcome.result["tests"].as_array().unwrap();
+    // A test that did not run has no failures either.
+    let ran = reports.iter().all(|row| row.get("unknown").is_none());
+    assert!(ran && !rows.is_empty(), "{:?}", outcome.findings);
     rows.into_iter()
-        .zip(outcome.result["tests"].as_array().unwrap())
+        .zip(reports)
         .map(|((name, failed), row)| (name, row["injected"].as_array().unwrap().len(), failed))
         .collect()
 }
@@ -134,8 +147,82 @@ test "a lost connection on the second request":
   expect fetch "https://api.example.test/item" times == 2
   expect no failures
 "#);
+    assert_eq!(rows.len(), 4, "{rows:?}");
     for (row, replies) in rows.iter().zip([1, 1, 1, 2]) {
         assert!(row.2.is_empty() && row.1 == replies, "{row:?}");
+    }
+}
+
+#[test]
+fn a_caught_request_does_not_excuse_a_later_failure() {
+    let rows = run(r#"test "later":
+  fail fetch "https://api.example.test/item/1" times 1
+  answer fetch "https://api.example.test/item/2" with 200 "ok"
+  tap "later"
+  expect no failures
+test "after an error status":
+  answer fetch "https://api.example.test/item/1" with 500 "no"
+  answer fetch "https://api.example.test/item/2" with 200 "ok"
+  tap "later"
+  expect no failures
+test "rethrown after another request":
+  fail fetch "https://api.example.test/item/1" times 1
+  answer fetch "https://api.example.test/item/2" with 200 "ok"
+  tap "rethrown"
+  expect tree has "failed"
+  expect no failures
+test "wrapped":
+  fail fetch "https://api.example.test/item/1" times 1
+  tap "wrapped"
+  expect tree has "failed"
+  expect no failures
+"#);
+    for row in &rows[..2] {
+        let [failure] = row.2.as_slice() else {
+            panic!("{row:?}");
+        };
+        assert!(
+            failure.contains("send reply failed") && failure.contains("a later bug"),
+            "{failure}"
+        );
+        assert_eq!(row.1, 2);
+    }
+    for row in &rows[2..] {
+        assert!(row.2.is_empty(), "{row:?}");
+    }
+}
+
+#[test]
+fn a_missing_request_names_only_a_failure_that_still_stands() {
+    let rows = run(r#"test "stands":
+  tap "outside"
+  expect fetch "https://api.example.test/" times == 1
+test "before a reload":
+  tap "outside"
+  reload
+  expect fetch "https://api.example.test/" times == 1
+test "made good":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  tap "outside"
+  tap "text"
+  expect fetch "https://api.example.test/" times == 2
+test "another send succeeds":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  tap "outside"
+  tap "panel"
+  tap "save"
+  expect fetch "https://api.example.test/" times == 2
+"#);
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    for (row, named) in rows.iter().zip([true, false, false, true]) {
+        let [failure] = row.2.as_slice() else {
+            panic!("{row:?}");
+        };
+        assert_eq!(
+            failure.contains("The last failed app call"),
+            named,
+            "{row:?}"
+        );
     }
 }
 
@@ -187,6 +274,175 @@ test "reload":
     for row in &rows {
         assert!(row.2.is_empty(), "{row:?}");
     }
+}
+
+/// The panel's send and the app's send call one function. Native hosts run one at a time.
+#[test]
+fn a_deferral_holds_the_reply_to_a_request_from_a_script() {
+    let rows = run(r#"test "the reply its request matched":
+  answer fetch "https://api.example.test/" with 200 "first"
+  defer fetch "https://api.example.test/item" method GET
+  tap "text"
+  answer fetch "https://api.example.test/" with 200 "later"
+  clock data
+  clock +60000
+  expect state reply == none
+  expect request GET "https://api.example.test/item"
+  release fetch "https://api.example.test/item" method GET
+  expect state reply == "first"
+  expect state landed == 1
+  expect no requests
+  expect fetch "https://api.example.test/" times == 1
+  expect no failures
+test "each request of one function":
+  answer fetch "https://api.example.test/item/1" with 200 "a"
+  answer fetch "https://api.example.test/item/2" with 200 "b"
+  defer fetch "https://api.example.test/item"
+  tap "two"
+  expect fetch "https://api.example.test/item" times == 1
+  release fetch "https://api.example.test/item" times 1
+  expect fetch "https://api.example.test/item" times == 2
+  expect state reply == none
+  release fetch "https://api.example.test/item"
+  expect state reply == "ab"
+test "a call waits for the function before it":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  answer fetch "https://api.example.test/" with 200 "two"
+  tap "panel"
+  tap "save"
+  expect fetch "https://api.example.test/" times == 1
+  release fetch "https://api.example.test/" times 1
+  expect state reply == "one"
+  expect state landed == 1
+  expect fetch "https://api.example.test/" times == 2
+  release fetch "https://api.example.test/"
+  expect state landed == 2
+test "a newer send cancels the request":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  answer fetch "https://api.example.test/" with 200 "two"
+  tap "text"
+  expect fetch "https://api.example.test/" times == 2
+  release fetch "https://api.example.test/" times 1
+  expect state reply == "two"
+  expect state landed == 1
+test "a held failure":
+  fail fetch "https://api.example.test/" times 1
+  defer fetch "https://api.example.test/"
+  tap "text"
+  expect tree missing "failed"
+  release fetch "https://api.example.test/"
+  expect tree has "failed"
+  expect no failures
+test "both deferrals":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer send reply
+  defer fetch "https://api.example.test/"
+  tap "text"
+  release fetch "https://api.example.test/"
+  expect state reply == none
+  release send reply
+  expect state reply == "one"
+test "a reload":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  reload
+  tap "text"
+  expect state reply == "one"
+test "held at the end":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+test "held nothing":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/" method POST
+  tap "text"
+test "held only a cancelled request":
+  answer fetch "https://api.example.test/item" with 200 "one"
+  defer fetch "https://api.example.test/item/1"
+  burst:
+    tap "two"
+    tap "text"
+  expect state reply == "one"
+test "too few":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  tap "text"
+  release fetch "https://api.example.test/" times 2
+"#);
+    assert_eq!(rows.len(), 11, "{rows:?}");
+    let refusals = [
+        ("held nothing", "held no reply"),
+        ("held only a cancelled request", "held no reply"),
+        ("too few", "found 1 pending"),
+    ];
+    for (name, _, failed) in &rows {
+        match refusals.iter().find(|(refused, _)| refused == name) {
+            None => assert!(failed.is_empty(), "{name}: {failed:?}"),
+            Some((_, why)) => {
+                assert!(
+                    failed.len() == 1 && failed[0].contains(why),
+                    "{name}: {failed:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_deferral_takes_a_reply_that_before_data_held() {
+    let rows = run(r#"test "a response":
+  before data
+  answer fetch "https://api.example.test/item/1" with 200 "a"
+  answer fetch "https://api.example.test/item/2" with 200 "b"
+  expect state reply == none
+  defer fetch "https://api.example.test/item/1"
+  tap "two"
+  expect fetch "https://api.example.test/" times == 1
+  expect state reply == none
+  release fetch "https://api.example.test/item/1"
+  expect state reply == "ab"
+test "a failure":
+  before data
+  fail fetch "https://api.example.test/item/1" times 1
+  expect tree missing "failed"
+  defer fetch "https://api.example.test/item/1"
+  tap "two"
+  expect tree missing "failed"
+  release fetch "https://api.example.test/item/1"
+  expect tree has "failed"
+  expect no failures
+"#);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in &rows {
+        assert!(row.2.is_empty(), "{row:?}");
+    }
+}
+
+/// `before data` holds the first reply until the last step waits. The second send leaves
+/// during that wait.
+#[test]
+fn a_deferral_counts_the_reply_that_the_last_step_holds() {
+    let app = APP
+        .replacen(
+            "  action land:",
+            "  mutation next as shape string\n  action land:",
+            1,
+        )
+        .replacen("landed + 1", "landed + 1\n    send next = load(\"two\")", 1);
+    let tests = r#"test "last":
+  before data
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/item/1"
+  tap "text"
+"#;
+    let rows = reported(&app, SCRIPT, "net.fetch https://api.example.test", tests);
+    assert!(rows.len() == 1 && rows[0].2.is_empty(), "{rows:?}");
 }
 
 #[test]
@@ -245,6 +501,24 @@ fn no_request_reaches_a_granted_listener() {
     }
     let reached = listener.accept().map(drop).map_err(|e| e.kind());
     assert_eq!(reached, Err(std::io::ErrorKind::WouldBlock));
+}
+
+#[test]
+fn a_file_upload_says_where_it_can_be_tested() {
+    let upload =
+        r#"return "" + fetch(url, { method: "PUT", exactBodyFrom: "app:/tmp/a" }).status;"#;
+    let script = SCRIPT.replace("return await fetch(url);", upload);
+    let grants = "net.fetch https://api.example.test\nfs.read app:/tmp";
+    let test = r#"test "upload":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  tap "text"
+  expect no requests
+  expect no failures
+"#;
+    let rows = reported(APP, &script, grants, test);
+    let failed = rows[0].2.join("\n");
+    assert!(failed.contains("no app files to send"), "{failed}");
+    assert!(!failed.contains("expect no requests"), "{failed}");
 }
 
 #[test]

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once, rejectionMessage } from './differential.mjs';
 
+const backReload = readFileSync(new URL('../../src/back-reload.js', import.meta.url), 'utf8');
 const names = (first, count, start = 0) => JSON.stringify(Array.from({ length: count }, (_, i) => `${first}${start + i}`));
 // A request route splits the release scripts. Navigation hands the lists to the shared script.
 const routes = `routes nav:
@@ -76,6 +77,27 @@ const focus = once(list(filtered, editor + ' focus=record'), '  view:', `  state
   view:`) + `        button "Destination" focus=record press=record
         text count testId="count"
 `;
+// The button gives the page a first script that changes only its text.
+const counted = source => once(source, '  view:', `  state count = 0
+  action add:
+    count = count + 1
+  view:`) + `      button "Add" press=add
+      text count testId="count"
+`;
+const paged = once(list(names('r', 40)), 'height=200', 'max-height="none"');
+const plain = counted(once(
+  list('(top(nav).name == "item" ? ["new", "r3", "r2"] : ["r0", "r1", "r2", "r3"])', editor),
+  'list virtualized=true height=200', 'list'));
+// Apps of 48 views or more can get a row writer without `adopt`. The next script must have it.
+const large = plain + Array.from({ length: 48 }, (_, i) => `      text "Line ${i}"\n`).join('');
+const called = counted(once(list('[]'), /      list [^]*?(?=      if )/, `      for name in (top(nav).name == "item" ? ["new"] : []) key=name:
+        text name testId="long-row"
+      Field(label="r3")
+      Field(label="r2")
+`)) + `component Field(label: string):
+  view:
+    ${editor.replace(/^ {6}/gm, '').replaceAll('name', 'label')}
+`;
 const events = `${routes}
 component App:
   state starts = 0
@@ -116,7 +138,19 @@ export function registerSplitLists({ cli, root, frames, browser }) {
         if (pathname.startsWith('/regions/')) return route.fulfill({ contentType: 'text/javascript', body: files(pathname.slice(1)) });
         return route.fulfill({ contentType: 'text/html', body: html(pathname === '/' ? 'index.html' : 'routes/1.html') });
       });
+      // A link opens a new document until the page's scripts listen for navigation.
+      const listens = html(path === '/' ? 'index.html' : 'routes/1.html').includes('navigation');
+      if (listens) await page.addInitScript(() => {
+        const add = navigation.addEventListener;
+        globalThis.listening = new Promise(resolve => {
+          navigation.addEventListener = function (type, ...rest) {
+            add.call(this, type, ...rest);
+            if (type === 'navigate') resolve();
+          };
+        });
+      });
       await page.goto('https://window.example' + path);
+      if (listens) await page.evaluate(() => listening);
       const rows = async list => {
         await frames(page);
         return page.getByTestId(list + '-row').allTextContents();
@@ -247,17 +281,88 @@ export function registerSplitLists({ cli, root, frames, browser }) {
       expect(await report()).toBe('2/1/0/1');
     })), 60000);
 
-  test('a split site leaves a complete fixed list script-free', async () => {
+  test('a split site leaves a complete fixed list with only the listener for Back after a reload', async () => {
     for (const count of [0, 6]) {
       const short = list(`range(${count})`, 'text `r${name}` height=40 testId="long-row"');
-      await publish(short, 'release', read => {
+      await publish(short, 'release', async read => {
         const html = read('index.html');
         expect(html.match(/data-testid="long-row"/g) ?? []).toHaveLength(count);
         expect(html.match(/role="listitem"/g) ?? []).toHaveLength(count);
-        expect(html.includes('<script')).toBe(false);
+        expect(html.match(/<script[^]*?<\/script>/g)).toEqual([`<script>${backReload}</script>`]);
+        await visit(read, '/', async ({ page }) => expect(await page.getByRole('listitem').count()).toBe(count));
       });
     }
   }, 60000);
+
+  for (const [kind, contract] of [['without a button', paged], ['with a button', counted(paged)]])
+    test(`a split site completes a fixed list that the page scrolls (${kind})`, () =>
+      publish(contract, 'release', read => visit(read, '/', async ({ rows, navigate }) => {
+        expect(await rows('long')).toEqual(JSON.parse(names('r', 40)));
+        await navigate();
+        expect(await rows('long')).toEqual(JSON.parse(names('r', 40)));
+      })), 60000);
+
+  // Without a request route, each page is a document of its own.
+  const baked = source => once(source, 'item "/item/:id" render=request', 'item "/item/other" render=build')
+    .replace('text top(nav).params.id', 'text "other"');
+  const short = once(list(names('r', 12)), 'height=200', 'max-height=600');
+  for (const [kind, contract, count, place] of [
+    ['that the page scrolls', baked(paged), 40, 600],
+    ['that the page scrolls, beside a button', baked(counted(paged)), 40, 600],
+    ['that is short', baked(short), 12, 0],
+  ]) test(`a site of build routes draws a fixed list ${kind}`, () =>
+    publish(contract, 'build routes', read => visit(read, '/', async ({ page, rows }) => {
+      const all = JSON.parse(names('r', count));
+      expect(await rows('long')).toEqual(all);
+      const add = page.getByText('Add');
+      if (await add.count()) {
+        await add.click();
+        expect(await page.getByTestId('count').textContent()).toBe('1');
+      }
+      await page.evaluate(() => scrollTo(0, 600));
+      // A press by pointer would first scroll the link into view.
+      await page.getByTestId('other').evaluate(link => link.click());
+      await page.getByTestId('id').waitFor();
+      await page.goBack();
+      await page.getByTestId('id').waitFor({ state: 'detached' });
+      expect(await rows('long'), 'Back draws the list again').toEqual(all);
+      expect(await page.evaluate(() => scrollY), 'Back keeps the place').toBe(place);
+    }, file => read(file === 'index.html' ? file : 'item/other/index.html'))), 60000);
+
+  const empty = once(counted(list('range(0)', 'text `r${name}`')), 'height=200', 'max-height="none" padding=20');
+  test('a split site publishes an empty list whole beside a button', () =>
+    publish(empty, 'release', async read => {
+      expect(read('index.html'), 'the first script only changes text').not.toContain('function patch(');
+      await visit(read, '/', async ({ page, navigate }) => {
+        const port = await page.getByRole('list').elementHandle();
+        const padding = () => port.evaluate(node => node.isConnected && getComputedStyle(node).padding);
+        expect(await padding()).toBe('20px');
+        await navigate();
+        expect(await padding()).toBe('20px');
+      });
+    }), 60000);
+
+  for (const [kind, contract] of [
+    ['a plain list', plain],
+    ['a plain list of a larger app', large],
+    ['a component called twice', called],
+  ]) test(`a split site keeps a draft in ${kind} when navigation adds a row`, () =>
+    publish(contract, 'release', async read => {
+      const draft = async ({ page, rows, navigate }) => {
+        await page.getByText('Add').click();
+        const field = page.getByLabel('r2');
+        await field.fill('typed');
+        const input = await field.elementHandle();
+        await navigate();
+        expect(await rows('long')).toEqual(['new', 'r3', 'r2']);
+        expect(await page.getByTestId('count').textContent()).toBe('1');
+        expect(await field.inputValue(), 'an adopted row keeps its text').toBe('typed');
+        expect(await field.evaluate((node, old) => node === old, input)).toBe(true);
+      };
+      await visit(read, '/', draft);
+      const unadopted = file => once(read(file), 'regionState.publishedKeys=true;', '');
+      expect(await rejectionMessage(visit(read, '/', draft, unadopted))).toMatch('an adopted row keeps its text');
+    }), 60000);
 
   test('a split site completes a list taller than the published snapshot', () =>
     publish(once(list(names('r', 40)), 'height=200', 'height=1600'), 'release', read =>

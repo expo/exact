@@ -30,6 +30,23 @@ extension ExactMacAppDelegate {
       check(fields.count <= 1)
       return fields.first
     }
+    func typing(_ field: NSTextField?) -> [Bool] {
+      guard let editor = field?.currentEditor() as? NSTextView else { return [] }
+      return [
+        editor.isAutomaticQuoteSubstitutionEnabled, editor.isAutomaticDashSubstitutionEnabled,
+        editor.isContinuousSpellCheckingEnabled,
+      ]
+    }
+    func recents() -> [String] {
+      search()?.searchField.searchMenuTemplate?.items.map(\.title) ?? []
+    }
+    func choose(_ title: String) {
+      let rows = search()?.searchField.searchMenuTemplate?.items ?? []
+      guard let item = rows.first(where: { $0.title == title }), let action = item.action,
+        (item.target as? NSMenuItemValidation)?.validateMenuItem(item) == true
+      else { fatalError("no live \(title) in \(recents())") }
+      check(NSApp.sendAction(action, to: item.target, from: item))
+    }
     window.setContentSize(NSSize(width: 390, height: 688))
     until("search toolbar") { search()?.searchField.window === window && find("search") != nil }
     // On the direct owner, a blur can replace the next editor inside the focus request.
@@ -64,6 +81,13 @@ extension ExactMacAppDelegate {
     check(host.focusMacNodeById(id, notifyEngine: true))
     until("native focus") { text("events") == "FBF" && field.currentEditor() != nil }
     guard let editor = field.currentEditor() as? NSTextView else { fatalError("missing editor") }
+    check(typing(field) == [true, false, false])
+    press("relax")
+    until("typing follows the app") { typing(field) == [true, true, true] }
+    // A person's own choice in the Edit menu survives an update that changes something else.
+    editor.isAutomaticQuoteSubstitutionEnabled = false
+    press("relax")
+    until("strict typing") { typing(field) == [false, false, false] }
     func scope() -> NSButton? {
       window.toolbar?.items.first { $0.label == "All decks" }?.view as? NSButton
     }
@@ -80,8 +104,35 @@ extension ExactMacAppDelegate {
     check(text("searches") == "" && text("events") == "FBF")
     editor.insertText("仮名", replacementRange: candidate)
     until("apply converted query once") { text("searches") == "all仮名" }
+    // Edits in one turn of the run loop, or directly after each other, are one undo step.
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    editor.breakUndoCoalescing()
     editor.insertText("fuji", replacementRange: NSRange(location: 0, length: 2))
     until("results") { text("echo") == "Query: fuji" }
+    editor.undoManager!.undo()
+    until("undo in the toolbar") { text("echo") == "Query: 仮名" && field.stringValue == "仮名" }
+    editor.undoManager!.redo()
+    until("redo in the toolbar") { text("echo") == "Query: fuji" }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    editor.breakUndoCoalescing()
+    editor.insertText("mount fuji", replacementRange: NSRange(location: 0, length: 4))
+    until("limit in the toolbar") { text("echo") == "Query: mount fu" }
+    check(field.stringValue == "mount fu")
+    editor.undoManager!.undo()
+    until("undo at the limit") { text("echo") == "Query: fuji" && field.stringValue == "fuji" }
+    // The field hears the plain paste shortcut, and the app's own item keeps it.
+    let own = NSMenuItem(
+      title: "Own", action: #selector(NSText.selectAll(_:)), keyEquivalent: "V")
+    own.target = editor
+    NSApp.mainMenu!.items[0].submenu!.addItem(own)
+    editor.setSelectedRange(NSRange(location: 4, length: 0))
+    let chord = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.command, .shift], timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, characters: "V",
+      charactersIgnoringModifiers: "V", isARepeat: false, keyCode: 9)!
+    check(field.performKeyEquivalent(with: chord))
+    check(editor.selectedRange() == NSRange(location: 0, length: 4) && field.stringValue == "fuji")
+    own.menu!.removeItem(own)
     let original = host.additionalSafeAreaInsets
     func checkSplit(_ width: Int, _ left: Int, _ right: Int) {
       guard let page = find("page"), let pane = host.views[page],
@@ -158,6 +209,16 @@ extension ExactMacAppDelegate {
     until("submit") { text("events") == "FBFS" }
     // The scope switch above confirmed one conversion of its own.
     check(text("completions") == "仮名|仮名fuji|uj" && editor.string == "fuji")
+    // Only the submitted query is recent. Neither 仮名 nor the marked text was submitted.
+    until("one recent search") { recents() == ["fuji", "", "Clear Recent Searches"] }
+    editor.insertText("ume", replacementRange: NSRange(location: 0, length: 4))
+    until("another query") { text("echo") == "Query: ume" }
+    let before = text("searches") ?? ""
+    choose("fuji")
+    until("search again once") {
+      text("searches") == before + "againfuji" && editor.string == "fuji"
+    }
+    check(field.currentEditor() === editor && field.recentsAutosaveName == nil)
     editor.selectAll(nil)
     editor.setMarkedText(
       "fuji", selectedRange: NSRange(location: 4, length: 0),
@@ -222,6 +283,8 @@ extension ExactMacAppDelegate {
       fatalError("scope label \(control?.label ?? "-") tooltip \(control?.toolTip ?? "-")")
     }
     until("mounted page search") { search()?.searchField.window === window }
+    // The other page's recent searches belong to its own field.
+    check(recents().isEmpty)
     guard let local = find("local"), let page = search()?.searchField else {
       fatalError("page search")
     }
@@ -270,5 +333,23 @@ extension ExactMacAppDelegate {
       window.setContentSize(NSSize(width: width, height: 688))
       checkSplit(width, left, right)
     }
+    // The window has one shared editor. Each field sets it up before the first keystroke.
+    press("block")
+    until("unblocked search") { search()?.searchField.isEnabled == true }
+    guard let prior = find("prior") else { fatalError("missing prose field") }
+    check(host.focusMacNodeById(id, notifyEngine: true))
+    until("strict toolbar search") { typing(search()?.searchField) == [true, false, false] }
+    let query = search()?.searchField.stringValue
+    choose("Clear Recent Searches")
+    until("no recent searches") { recents().isEmpty }
+    check(search()?.searchField.stringValue == query && text("echo") == "Query: fuji")
+    check(host.focusMacNodeById(prior, notifyEngine: true))
+    until("ordinary prose") { typing(host.views[prior] as? NSTextField) == [true, true, true] }
+    check(window.makeFirstResponder(host))
+    until("search in the page") {
+      search() == nil && host.views[id]?.isHiddenOrHasHiddenAncestor == false
+    }
+    check(host.focusMacNodeById(id, notifyEngine: true))
+    until("strict page search") { typing(host.views[id] as? NSTextField) == [true, false, false] }
   }
 }

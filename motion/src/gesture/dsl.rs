@@ -67,6 +67,26 @@ pub struct GestureDsl {
 }
 
 impl GestureDsl {
+    /// A photo transform measures all its contacts in the same coordinate system.
+    pub fn has_photo_transform(&self) -> bool {
+        self.clauses
+            .iter()
+            .any(|c| matches!(c, GestureClause::Program(GestureProgram::TransformPair(_))))
+    }
+
+    /// Only taps and holds can leave motion entirely to a containing photo.
+    pub fn press_only(&self) -> bool {
+        self.clauses.iter().all(|c| {
+            matches!(
+                c,
+                GestureClause::Recognizer {
+                    spec: GestureSpec::Tap { .. } | GestureSpec::LongPress { .. },
+                    ..
+                }
+            )
+        })
+    }
+
     pub(super) fn shares_transform(&self, i: usize) -> bool {
         self.relations.iter().any(|rel| {
             let other = match *rel {
@@ -92,7 +112,7 @@ impl GestureDsl {
 /// - `photo-transform([min-scale=1] [, max-scale=4] [, cx=0] [, cy=0] [, scroll=...])`
 /// - `tap([taps=1] [, slop=4] [, max-duration=0.35] [, scroll=...])`
 /// - `long-press([duration=0.4] [, slop=10] [, scroll=...])`
-/// - `pan([x|y|any] [, slop=4] [, pointers=1..2] [, scroll=...])`
+/// - `pan([x|y|any] [, slop=4] [, cross-slop=12] [, pointers=1..2] [, scroll=...])`
 /// - `pinch([min-delta=0.05] [, scroll=...])`
 /// - `rotate([min-deg=5] [, scroll=...])`
 /// - Combinators: `simultaneous(i, j)`, `exclusive(i, j)`, `sequence(i, j [, gap=0.25])`,
@@ -319,6 +339,7 @@ fn with_scroll(mut prog: GestureProgram, scroll: ScrollPolicy) -> GestureProgram
 fn parse_swipe(args: &[&str]) -> Result<GestureProgram, GestureError> {
     let mut dir = CommitDirection::Positive;
     let mut knee = SWIPE_KNEE;
+    let mut percent = None;
     let mut resistance = SWIPE_RESISTANCE;
     let mut committed_target = None;
     let mut scroll = ScrollPolicy::DirectionalLock;
@@ -326,7 +347,7 @@ fn parse_swipe(args: &[&str]) -> Result<GestureProgram, GestureError> {
     for (idx, &arg) in args.iter().enumerate() {
         if let Some((k, v)) = arg.split_once('=') {
             match k.trim() {
-                "knee" => knee = parse_f64(v.trim())?,
+                "knee" => (knee, percent) = parse_knee(v.trim())?,
                 "resistance" => resistance = parse_f64(v.trim())?,
                 "commit" => committed_target = Some(parse_f64(v.trim())?),
                 "scroll" => scroll = parse_scroll(v.trim())?,
@@ -349,10 +370,26 @@ fn parse_swipe(args: &[&str]) -> Result<GestureProgram, GestureError> {
             ));
         }
     }
-    Ok(with_scroll(
-        GestureProgram::swipe(0, dir, knee, resistance, committed_target),
-        scroll,
-    ))
+    let mut program = GestureProgram::swipe(0, dir, knee, resistance, committed_target);
+    if let GestureProgram::Single(swipe) = &mut program {
+        swipe.knee_percent = percent;
+    }
+    Ok(with_scroll(program, scroll))
+}
+
+/// A distance, or the default one and the percentage of the element's width that replaces it.
+fn parse_knee(text: &str) -> Result<(f64, Option<f64>), GestureError> {
+    #[cfg(feature = "percent-knee")]
+    if let Some(percent) = text.strip_suffix('%') {
+        let percent = parse_f64(percent)?;
+        if !(percent > 0.0 && percent <= 100.0) {
+            return Err(GestureError::InvalidSpec(
+                "a knee in percent must be over 0% and at most 100%",
+            ));
+        }
+        return Ok((SWIPE_KNEE, Some(percent)));
+    }
+    Ok((parse_f64(text)?, None))
 }
 
 fn parse_detents(args: &[&str]) -> Result<GestureProgram, GestureError> {
@@ -495,6 +532,7 @@ fn parse_long_press(args: &[&str]) -> Result<GestureClause, GestureError> {
 fn parse_pan(args: &[&str]) -> Result<GestureClause, GestureError> {
     let mut axes = PanAxes::Any;
     let mut min_distance = SLOP;
+    let mut cross_slop = None;
     let mut min_pointers = 1u8;
     let mut max_pointers = 1u8;
     let mut scroll = ScrollPolicy::DirectionalLock;
@@ -502,6 +540,7 @@ fn parse_pan(args: &[&str]) -> Result<GestureClause, GestureError> {
         if let Some((k, v)) = arg.split_once('=') {
             match k.trim() {
                 "slop" => min_distance = parse_f64(v.trim())?,
+                "cross-slop" => cross_slop = Some(parse_f64(v.trim())?),
                 "pointers" => {
                     if let Some((a, b)) = v.trim().split_once("..") {
                         min_pointers = a
@@ -547,6 +586,7 @@ fn parse_pan(args: &[&str]) -> Result<GestureClause, GestureError> {
             min_pointers,
             max_pointers,
             lock_angle_rad: FRAC_PI_4,
+            cross_slop,
             edge_yield,
         },
         scroll,

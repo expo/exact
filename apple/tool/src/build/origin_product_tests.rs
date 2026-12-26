@@ -2,15 +2,47 @@ use super::*;
 use crate::selection::OriginCollection;
 
 #[test]
-fn appkit_origin_uses_the_installed_keyboard_hints_layout() {
-    for mac_type_select in [false, true] {
+fn only_a_collection_on_the_device_gets_the_preference_store() {
+    for (root_settings, piece, kept) in [
+        (true, "origin", true),
+        (false, "origin", false),
+        (true, "account-origin", false),
+    ] {
         let flags = origin_product::target_flags(&CoreArchivePlan {
-            appkit_host: true,
+            root_settings,
+            piece: piece.into(),
             catalogue: "rust-native".into(),
-            mac_type_select,
             ..Default::default()
         });
-        assert_eq!(flags.contains(&"exact_mac_type_select"), mac_type_select);
+        assert_eq!(flags.contains(&"exact_root_settings"), kept, "{piece}");
+    }
+}
+
+#[test]
+fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
+    let parts: [(fn(&mut CoreArchivePlan), &str); 9] = [
+        (|p| p.mac_table = true, "exact_mac_table"),
+        (|p| p.mac_type_select = true, "exact_mac_type_select"),
+        (|p| p.font_smoothing = true, "exact_font_smoothing"),
+        (|p| p.mac_swipes = true, "exact_mac_swipes"),
+        (|p| p.mac_focus = true, "exact_mac_focus"),
+        (|p| p.mac_characters = true, "exact_mac_characters"),
+        (|p| p.select_control = true, "exact_select_control"),
+        (|p| p.list_selection = true, "exact_list_selection"),
+        (|p| p.bundle_version = true, "exact_bundle_version"),
+    ];
+    for (select, flag) in parts {
+        let mut plan = CoreArchivePlan {
+            appkit_host: true,
+            catalogue: "rust-native".into(),
+            ..Default::default()
+        };
+        assert!(!origin_product::target_flags(&plan).contains(&flag));
+        select(&mut plan);
+        assert!(
+            origin_product::target_flags(&plan).contains(&flag),
+            "{flag}"
+        );
     }
 }
 
@@ -35,11 +67,21 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 
 #[cfg(unix)]
 #[test]
-fn origin_archive_matches_the_swift_press_reader() {
+fn origin_archive_matches_the_swift_readers() {
     let out = tempfile::tempdir().unwrap();
-    for press_detail in [false, true] {
+    for (press_detail, context_events, background_layers, popover) in [
+        (false, false, false, false),
+        (true, false, false, false),
+        (false, true, false, false),
+        (false, false, true, false),
+        (true, false, false, true),
+    ] {
         let mut hooks = swift_hooks::SwiftHooks {
             press_detail,
+            context_events,
+            background_layers,
+            popover_side: popover,
+            popover_anchor: popover,
             ..Default::default()
         };
         let mut swift = String::new();
@@ -49,14 +91,17 @@ fn origin_archive_matches_the_swift_press_reader() {
             list_selection: false,
             code: Default::default(),
             localized: false,
+            bundle_version: false,
+            system_spacing: false,
         };
-        let catalogue = if press_detail { "rust-native" } else { "rust" };
+        let native = press_detail || context_events;
+        let catalogue = if native { "rust-native" } else { "rust" };
         let mut command = |list_selection, images| {
             selected.list_selection = list_selection;
             hooks.images = images;
             let (_, args) = origin_product::command(
                 out.path(),
-                catalogue::target(true),
+                (catalogue::target(true), false),
                 (catalogue, "shown"),
                 (false, selected, &hooks),
             )
@@ -65,7 +110,7 @@ fn origin_archive_matches_the_swift_press_reader() {
         };
         let args = command(false, false);
         assert_eq!(args, command(false, true));
-        if press_detail {
+        if native {
             let mut directory = |images| {
                 let args = command(true, images);
                 assert_eq!(
@@ -76,15 +121,26 @@ fn origin_archive_matches_the_swift_press_reader() {
             };
             assert_ne!(directory(false), directory(true));
         }
-        let reads = swift.contains("tapCount");
-        assert_eq!(reads, press_detail);
-        for flag in [
-            "exact_press_detail",
-            "exact_native",
-            "exact_typography",
-            "-press-detail",
+        assert_eq!(swift.contains("tapCount"), press_detail);
+        for (flag, selected) in [
+            ("exact_press_detail", press_detail),
+            ("-press-detail", press_detail),
+            ("exact_context_events", context_events),
+            ("-context", context_events),
+            ("exact_background_layers", background_layers),
+            ("-background-layers", background_layers),
+            ("exact_popover_side", popover),
+            ("-popover-side", popover),
+            ("exact_popover_anchor", popover),
+            ("-popover-anchor", popover),
+            ("exact_native", native),
+            ("exact_typography", native),
         ] {
-            assert_eq!(args.iter().any(|arg| arg.contains(flag)), reads, "{args:?}");
+            assert_eq!(
+                args.iter().any(|arg| arg.contains(flag)),
+                selected,
+                "{args:?}"
+            );
         }
     }
 }
@@ -763,7 +819,7 @@ fn origin_product_links_once_and_ordinary_products_keep_their_bytes() -> Result<
     let selected = crate::selection::OriginArchive::for_envelope(&envelope)?;
     let archive = origin_product::archive(
         out,
-        catalogue::target(RELEASE.simulator),
+        (catalogue::target(RELEASE.simulator), RELEASE.development),
         "rust",
         "shown",
         (false, selected, &Default::default()),
@@ -1078,6 +1134,8 @@ fn list_selection_follows_the_binding_on_both_apple_hosts() {
                 ..Default::default()
             });
             assert_eq!(flags.contains(&"exact_list_selection"), list_selection);
+            // Without this choice the engine keeps every resolver, also that of `aria-actions`.
+            assert!(!flags.contains(&"exact_core_product"));
         }
     }
 }

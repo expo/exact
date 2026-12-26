@@ -162,6 +162,7 @@ pub struct LinkInput<'a> {
     pub request: &'a StampRequest<'a>,
     pub host: &'a HostPackManifest,
     pub plan: &'a exact_plan::Plan,
+    pub map: &'a contract::SourceMap,
     pub manifest: &'a contract::Manifest,
     pub bundle: &'a Path,
     pub plist: &'a mut crate::plist::PlistOptions,
@@ -279,6 +280,9 @@ pub fn assemble(
     let bundle_path = output.path().join(&bundle_name);
     let mut plist_opts = compiled.plist;
     plist_opts.app_accent = exact_core_link::app_accent(&compiled.plan);
+    // A prebuilt host opens the location it reads, and an app without routes has only the root.
+    let routed = compiled.plan.router.is_some();
+    plist_opts.start_location = plist_opts.start_location.filter(|_| routed);
     if let Some(linker) = link {
         fs::create_dir(&bundle_path).map_err(|e| StampError::new("stamp.io", e.to_string()))?;
         plist_opts.executable_name = stem.clone();
@@ -288,6 +292,7 @@ pub fn assemble(
             request: req,
             host: &verified.manifest,
             plan: &compiled.plan,
+            map: &compiled.map,
             manifest: &compiled.manifest,
             bundle: &bundle_path,
             plist: &mut plist_opts,

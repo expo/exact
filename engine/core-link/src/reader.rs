@@ -1,5 +1,6 @@
 //! Local documents (LLP 1253.002 D1 and D4 and LLP 1231.000 D20).
 use exact_core_plan::vocab::{NodeType, PropId};
+use exact_core_plan::FRAME_EVENTS;
 use exact_plan::EventKind::{Close, Load, Message, Navigate};
 use exact_plan::{BindingKind, EventKind, Opcode, Plan, StrId};
 use std::{fs, path::Path};
@@ -10,14 +11,43 @@ pub fn selected(plan: &Plan) -> bool {
         .any(|n| n.node_type == NodeType::WebView as u8)
 }
 
+/// Whether an `iframe` of the app shows web pages.
+pub fn web_pages(plan: &Plan) -> bool {
+    let mut nodes = plan.nodes.iter();
+    nodes.any(|n| n.node_type == NodeType::WebView as u8 && web_page(plan, &n))
+}
+
+/// Whether an `iframe` can only ever show HTTPS addresses that the app names.
+pub fn web_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_core_plan::{binding_closed_values, node_bindings, BindingKey};
+    let secure = |value: exact_plan::Value| {
+        let url = exact_core_fetch::normalized_request_url(value.as_str()?)?;
+        url.starts_with("https://").then_some(())
+    };
+    let mut sources = node_bindings(plan, node).filter(|b| b.is_prop(PropId::Src));
+    sources.any(|b| binding_closed_values(plan, &b, secure).is_some())
+}
+
+/// An address that `navigate` can go to, as a browser writes it.
+pub fn page_address(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.eq_ignore_ascii_case("about:blank") {
+        return Some("about:blank".into());
+    }
+    exact_core_fetch::normalized_request_url(text)
+}
+
 /// Keys are one-based declaration numbers. Computed sources may
 /// supply HTML data at runtime but never add files to this catalogue.
+/// A host that delivers `message` also runs the scripts of a document.
+/// With `web`, it shows web pages too, which are not in the catalogue.
 pub fn documents(
     plan: &Plan,
     app: &Path,
     origin: bool,
     host: &str,
-    interactive: bool,
+    events: &[EventKind],
+    web: bool,
 ) -> Result<Vec<(usize, String)>, String> {
     let mut docs = Vec::new();
     if !selected(plan) {
@@ -33,25 +63,49 @@ pub fn documents(
     if root.join("delivery.json").is_file() {
         return Err(format!("{host} iframe documents must ship with their plan. Remove delivery.json and distribute a new app bundle when the document changes."));
     }
-    let handlers: &[_] = if interactive {
-        &[Load, Message, Close, Navigate]
-    } else {
-        &[Load]
-    };
+    // A page of the web refuses the last two with a reason of its own.
+    let of_pages = [&FRAME_EVENTS[..], &[Message, Close]].concat();
     for (index, node) in plan.nodes.iter().enumerate() {
         if node.node_type != NodeType::WebView as u8 {
             continue;
         }
+        let page = web && web_page(plan, &node);
+        let mut heard = node.handlers.iter().map(|id| plan.handler(id).event);
+        if let Some(event) = heard.find(|e| web && !page && FRAME_EVENTS[1..].contains(e)) {
+            return Err(refuse(&format!(
+                "reports `{}=` only of a web page. Give the iframe an https:// address, or remove the handler",
+                event.name()
+            )));
+        }
         let Frame {
             messages,
             closes,
+            navigates,
             sandbox,
             src,
-        } = frame(plan, node, handlers, &refuse)?;
+        } = frame(plan, node, if page { &of_pages } else { events }, &refuse)?;
+        if page {
+            if navigates && vetoes(plan, node) {
+                return Err(refuse(FOLLOWS));
+            }
+            if messages || closes || !matches!(sandbox, Some("" | "allow-scripts")) {
+                return Err(refuse(
+                    r#"with a web page needs sandbox="" or sandbox="allow-scripts", and no `message=` or `close=`. Only a document of the app exchanges messages"#,
+                ));
+            }
+            continue;
+        }
+        if navigates && (sandbox != Some("") || messages || closes) {
+            return Err(refuse(
+                r#"supports `navigate=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `navigate=` and use sandbox="allow-scripts" with `message=`"#,
+            ));
+        }
         match sandbox {
             Some("") if !messages && !closes => {}
             Some("allow-scripts") if messages => {}
-            _ if !interactive => return Err(refuse("requires an explicit empty sandbox")),
+            _ if !events.contains(&Message) => {
+                return Err(refuse("requires an explicit empty sandbox"))
+            }
             _ => {
                 return Err(format!(
                     r#"{host} iframe needs sandbox="" for a passive document, or sandbox="allow-scripts" with a message handler for a local interactive document."#
@@ -77,9 +131,10 @@ pub fn documents(
                 Some("html" | "htm")
             )
         {
-            return Err(refuse(
-                "requires a local HTML file inside the app directory or a data:text/html source",
-            ));
+            return Err(refuse(match web {
+                true => "requires an HTTPS address, a local HTML file inside the app directory or a data:text/html source",
+                false => "requires a local HTML file inside the app directory or a data:text/html source",
+            }));
         }
         let file = root
             .join(path)
@@ -98,6 +153,7 @@ pub fn documents(
 struct Frame<'a> {
     messages: bool,
     closes: bool,
+    navigates: bool,
     sandbox: Option<&'a str>,
     src: Option<&'a str>,
 }
@@ -114,7 +170,7 @@ fn frame<'a>(
     };
     let mut messages = false;
     let mut closes = false;
-    let mut navigate = false;
+    let mut navigates = false;
     for id in node.handlers.iter() {
         let event = plan.handler(id).event;
         if !handlers.contains(&event) {
@@ -123,7 +179,7 @@ fn frame<'a>(
                 event.name()
             )));
         }
-        navigate |= event == Navigate;
+        navigates |= event == Navigate;
         messages |= event == Message;
         closes |= event == Close;
     }
@@ -156,14 +212,10 @@ fn frame<'a>(
             _ => {}
         }
     }
-    if navigate && (sandbox != Some("") || messages || closes) {
-        return Err(refuse(
-            r#"supports `navigate=` only on passive documents. Use sandbox="" without `message=` or `close=`. For scripts, remove `navigate=` and use sandbox="allow-scripts" with `message=`"#,
-        ));
-    }
     Ok(Frame {
         messages,
         closes,
+        navigates,
         sandbox,
         src: src.ok_or_else(|| refuse("requires a source"))?,
     })
@@ -217,7 +269,9 @@ fn html_data(src: &str) -> bool {
 pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), String> {
     use exact_core_plan::{binding_closed_values, node_bindings, BindingKey};
     let refuse = |reason: &str| format!("Android iframe {reason}.");
-    frame(plan, node, &[Load], refuse)?;
+    if frame(plan, node, &FRAME_EVENTS, refuse)?.navigates && vetoes(plan, node) {
+        return Err(refuse(FOLLOWS));
+    }
     for b in node_bindings(plan, &node) {
         if b.is_prop(PropId::Sandbox) && !matches!(b.direct_text(plan), Some("" | "allow-scripts"))
         {
@@ -239,6 +293,23 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
         }
     }
     Ok(())
+}
+
+const FOLLOWS: &str =
+    "follows a link after `navigate=` runs. Remove `preventDefault()` from its action";
+
+fn vetoes(plan: &Plan, node: exact_plan::NodesRow) -> bool {
+    node.handlers
+        .iter()
+        .map(|id| plan.handler(id))
+        .filter(|h| h.event == Navigate)
+        .flat_map(|h| {
+            exact_plan::bytecode::instructions_of(plan.code_at(plan.action(h.action).body))
+        })
+        .flatten()
+        .any(|op| {
+            op.op == Opcode::Command && plan.str(StrId(op.args[0] as u32)) == "preventDefault"
+        })
 }
 
 // Lowering appends a third argument to iframe posts and emits None for

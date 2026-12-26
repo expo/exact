@@ -12,6 +12,28 @@ use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
 
 pub use crate::paint_field::PaintField;
 
+/// Codes 1 through 4 are the physical sides on a Dialog row. Keep the
+/// inline sides distinct until the containing block has a direction.
+pub fn popover_side(word: &str) -> Option<u32> {
+    Some(match word {
+        "top" | "block-start" => 1,
+        "bottom" | "block-end" => 2,
+        "left" => 3,
+        "right" => 4,
+        "inline-start" => 5,
+        "inline-end" => 6,
+        "center" | "none" => 0,
+        _ => return None,
+    })
+}
+
+pub fn physical_side(side: u32, rtl: bool) -> u32 {
+    match side {
+        5 | 6 => 3 + u32::from((side == 6) != rtl),
+        _ => side,
+    }
+}
+
 pub fn field(name: &str) -> Option<PaintField> {
     crate::paint_field::field::<{ cfg!(any(not(exact_core_product), exact_vectors)) }>(name)
 }
@@ -33,6 +55,8 @@ pub enum PaintValue {
     Em(u32),
     Rem(u32),
     Percent(u32),
+    /// The least radius of a corner that follows the box around.
+    Concentric(u32),
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -97,6 +121,9 @@ pub struct ColourScope {
     pub dark: Option<bool>,
     pub accent: ScopeColor,
     pub caret: ScopeColor,
+    /// AppKit reads one plus the kernel's `FontSmoothing`. Zero inherits.
+    #[cfg(any(not(exact_core_product), exact_font_smoothing, exact_core_dynamic))]
+    pub smoothing: u32,
 }
 
 impl PaintInputs<'_> {
@@ -110,10 +137,14 @@ impl PaintInputs<'_> {
         let caret = self.caret_color.unwrap_or(ScopeColor::Inherit);
         let scoped =
             dark.is_some() || accent != ScopeColor::Inherit || caret != ScopeColor::Inherit;
+        #[cfg(any(not(exact_core_product), exact_font_smoothing, exact_core_dynamic))]
+        let scoped = scoped || self.font_smoothing != 0;
         scoped.then_some(ColourScope {
             dark,
             accent,
             caret,
+            #[cfg(any(not(exact_core_product), exact_font_smoothing, exact_core_dynamic))]
+            smoothing: self.font_smoothing,
         })
     }
 }
@@ -122,20 +153,19 @@ impl PaintInputs<'_> {
 /// The linked declaration owns the storage, shared by repeated mounts.
 pub type Palette = alloc::sync::Arc<[[u32; 3]]>;
 
-/// Baked direction components as binary32 and the two resolved stop lists.
-/// A repeated mount shares both lists with its declaration.
-#[derive(Debug, PartialEq, Eq)]
-pub struct LinearFill {
-    pub axis: [u32; 2],
-    pub corner: bool,
-    pub ramps: [alloc::boxed::Box<[[u32; 2]]>; 2],
-}
-
-pub type Gradient = alloc::sync::Arc<LinearFill>;
+#[path = "paint/concentric.rs"]
+mod concentric;
+pub use concentric::{Concentric, Corners, Declared, Following};
+#[path = "gradients.rs"]
+mod gradients;
+pub use exact_schema::gradient as shape;
+pub use gradients::{paints_layers, Gradient, LinearFill, Ramps, LAYERS};
 
 #[derive(Default)]
 pub struct PaintInputs<'a> {
     pub shadows: &'a [ShadowLayer],
+    pub drop_shadows: &'a [ShadowLayer],
+    pub text_shadow: Option<&'a ShadowLayer>,
     pub background: [u32; 2],
     pub gradient: Option<Gradient>,
     /// One plus the schema colour role of the background and each physical side.
@@ -153,7 +183,8 @@ pub struct PaintInputs<'a> {
     pub symbol_rendering: u32,
     pub symbol_palette: Option<Palette>,
     pub tint: Option<Tint>,
-    pub corners: [[f32; 2]; 4],
+    pub corners: Corners,
+    pub concentric: Concentric,
     pub corners_written: bool,
     pub placeholder: Option<[u32; 2]>,
     pub z_index: Option<i32>,
@@ -166,7 +197,7 @@ pub struct PaintInputs<'a> {
     pub translate: Option<[f32; 2]>,
     pub translate_percent: Option<[f32; 2]>,
     pub translate_z: Option<f32>,
-    pub scale: Option<f32>,
+    pub scale: Option<[f32; 2]>,
     pub rotation: Option<Rotation>,
     /// An authored none cancels playback without discarding the latest pose.
     pub skip_transition: [bool; 2],
@@ -179,6 +210,8 @@ pub struct PaintInputs<'a> {
     pub color_scheme: Option<u8>,
     pub accent_color: Option<ScopeColor>,
     pub caret_color: Option<ScopeColor>,
+    #[cfg(any(not(exact_core_product), exact_font_smoothing, exact_core_dynamic))]
+    pub font_smoothing: u32,
     pub glass_tint: Option<[u32; 2]>,
     pub press_opacity: Option<f32>,
     pub press_opacity_to: Option<f32>,
@@ -189,6 +222,7 @@ pub struct PaintInputs<'a> {
     pub timeline: TimelineInputs<'a>,
     pub scroll_edge_effect: u16,
     pub scroll_edge_hidden: u8,
+    pub cursor: exact_schema::Cursor,
 }
 
 impl PaintInputs<'_> {
@@ -305,7 +339,6 @@ impl PaintOp {
     scalar!(opacity, Opacity, Opacity, optional_float);
     scalar!(translate_z, TranslateZ, Points, optional_float);
     scalar!(foreground_blur, ForegroundBlur, Points, optional_float);
-    scalar!(scale, Scale, Points, optional_float);
     scalar!(press_opacity, PressOpacity, Opacity, optional_float);
     scalar!(press_opacity_to, PressOpacityTo, Opacity, optional_float);
     scalar!(press_scale, PressScale, Points, optional_float);
@@ -317,7 +350,13 @@ impl PaintOp {
     scalar!(popover_side, PositionArea, Fit, identity);
     scalar!(scroll_edge_effect, ScrollEdgeEffect, Fit, |n| n as u16);
     scalar!(scroll_edge_hidden, ScrollEdgeHidden, Fit, |n| n as u8);
+    scalar!(cursor, Cursor, Fit, |n| exact_schema::Cursor::from_wire(
+        n as u8
+    )
+    .unwrap_or_default());
     scalar!(color_scheme, ColorScheme, Fit, |n| Some(n as u8));
+    #[cfg(any(not(exact_core_product), exact_font_smoothing, exact_core_dynamic))]
+    scalar!(font_smoothing, FontSmoothing, Fit, identity);
 
     pub fn z_index(value: Option<i32>) -> Self {
         Self::new(
@@ -341,6 +380,7 @@ impl PaintOp {
     pair!(press_background_color, PressBackgroundColor, Some);
     pair!(translate, Translate, optional_pair);
     pair!(translate_percent, TranslatePercent, optional_pair);
+    pair!(scale, Scale, optional_pair);
     paint_color!(fill, Fill, VectorColor, None);
     paint_color!(stroke, Stroke, VectorColor, None);
     paint_color!(tint, Tint, Tint);
@@ -398,6 +438,11 @@ impl PaintOp {
     corner!(points, Points, |out, [n, _], [i, _], _| {
         out.corners[i as usize] = [f32::from_bits(n); 2];
         out.corners_written = true;
+    });
+    corner!(concentric, Concentric, |out, [n, _], [i, _], _| {
+        out.corners[i as usize] = [f32::from_bits(n); 2];
+        out.corners_written = true;
+        out.concentric.follow(i as u8);
     });
     corner!(em, Em, |out, [n, _], [i, _], basis| {
         let font = basis.row.layout.map_or(16., |l| l.text.size(l.font_size));
@@ -516,6 +561,8 @@ enum Op {
     ClearAnims(bool),
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
+    #[cfg(not(exact_core_product))]
+    InvalidFilter,
     Empty,
 }
 #[derive(Clone, Copy)]
@@ -530,13 +577,16 @@ enum Source {
     Fixed(u32),
     Choice(u16, u32),
     Dynamic(u16),
-    Translate(u16, PaintField),
+    Inline(u16, PaintField),
 }
 
-// Only preview can mount an open filter. A design edit rebuilds the paint
-// table, so its indices cannot identify a radius across two frames.
-fn preview_filter(ordinal: u16) -> bool {
-    cfg!(not(exact_core_product)) && ordinal == crate::vocab::StyleId::Filter as u16
+// A design edit preserves mounted filter choices, including choices in rows
+// that can no longer replay their item or caller scope.
+#[cfg(not(exact_core_product))]
+#[derive(Default)]
+struct PreviewFilters {
+    choices: RefCell<BTreeMap<Box<str>, u32>>,
+    ops: OpSlab,
 }
 
 pub(super) fn translate_kind(ordinal: u16) -> Option<PaintField> {
@@ -546,6 +596,16 @@ pub(super) fn translate_kind(ordinal: u16) -> Option<PaintField> {
         x if x == StyleId::TranslatePercent as u16 => Some(PaintField::TranslatePercent),
         x if x == StyleId::TranslateZ as u16 => Some(PaintField::TranslateZ),
         _ => None,
+    }
+}
+
+/// A computed value that a node keeps in its own properties. The others share
+/// one interned operation per value.
+pub(super) fn inline_kind(ordinal: u16) -> Option<PaintField> {
+    if ordinal == crate::vocab::StyleId::Scale as u16 {
+        Some(PaintField::Scale)
+    } else {
+        translate_kind(ordinal)
     }
 }
 
@@ -589,7 +649,8 @@ impl Op {
                     | V::Em(n)
                     | V::Rem(n)
                     | V::Points(n)
-                    | V::Percent(n) => [n, 0],
+                    | V::Percent(n)
+                    | V::Concentric(n) => [n, 0],
                 };
                 let scalar = Scalar {
                     apply: op.apply,
@@ -720,6 +781,8 @@ pub struct PaintRows {
     dynamic: bool,
     ops: OpSlab,
     dynamic_ops: OpSlab,
+    #[cfg(not(exact_core_product))]
+    filters: OnceCell<Box<PreviewFilters>>,
     cache: RefCell<PaintCache>,
     prepare_node: fn(&PaintRows, &Plan, &mut PaintCache, u32) -> u64,
     reads_body_cold: fn(&PaintRows, &Plan, u32, &mut BodyReads) -> bool,
@@ -922,12 +985,17 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
                     .map(|bits| Rotation::Axis(IDENTITY_ROTATION.0, f32::from_bits(bits)));
                 continue;
             }
-            Source::Dynamic(o) if BOUND && preview_filter(o) => {
-                out.foreground_blur = props
-                    .style_choice(o)
-                    .filter(|&bits| bits != u32::MAX)
-                    .map(f32::from_bits);
-                continue;
+            #[cfg(not(exact_core_product))]
+            Source::Dynamic(o) if BOUND && o == crate::vocab::StyleId::Filter as u16 => {
+                let Some(index) = props.style_choice(o) else {
+                    continue;
+                };
+                out.foreground_blur = None;
+                out.drop_shadows = &[];
+                let Some(op) = rows.filters.get().and_then(|f| f.ops.get(index)) else {
+                    continue;
+                };
+                op
             }
             Source::Dynamic(o) if BOUND => {
                 let Some(op) = props.style_choice(o).and_then(|i| rows.dynamic_ops.get(i)) else {
@@ -935,18 +1003,18 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
                 };
                 op
             }
-            Source::Translate(o, PaintField::TranslateZ) if BOUND => {
+            Source::Inline(o, PaintField::TranslateZ) if BOUND => {
                 if let Some(bits) = props.style_choice(o) {
                     out.translate_z = Some(f32::from_bits(bits));
                 }
                 continue;
             }
-            Source::Translate(o, kind) if BOUND => {
+            Source::Inline(o, kind) if BOUND => {
                 if let Some(v) = props.style_choice_pair(o).map(|p| p.map(f32::from_bits)) {
-                    if kind == PaintField::Translate {
-                        out.translate = Some(v);
-                    } else {
-                        out.translate_percent = Some(v);
+                    match kind {
+                        PaintField::Translate => out.translate = Some(v),
+                        PaintField::Scale => out.scale = Some(v),
+                        _ => out.translate_percent = Some(v),
                     }
                 }
                 continue;
@@ -963,6 +1031,8 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             Op::Timeline(t) => t.apply(&mut out.timeline),
             Op::Anims(a) => out.animations[usize::from(a.is_exit())] = a.entries(),
             Op::ClearAnims(exit) => out.animations[usize::from(*exit)] = &[],
+            #[cfg(not(exact_core_product))]
+            Op::InvalidFilter => return None,
             Op::Empty => {}
         }
     }
@@ -998,10 +1068,15 @@ fn bind<const ROWS: u32, const DYNAMIC: bool, const OPEN_FILTERS: bool>(
 
 fn dynamic_paint<const ROWS: u32>(p: &Plan, b: &BindingsRow) -> bool {
     use crate::support::Lower::{Paint, PlaceholderColour};
-    matches!(
-        crate::support::binding(b.kind, b.id),
-        Some(Paint(_) | PlaceholderColour)
-    ) && crate::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_none()
+    use crate::{vocab::StyleId, BindingKey};
+    // A build tool admits AppKit plans from a table that calls these metadata.
+    (b.is_style(StyleId::Cursor)
+        || b.is_style(StyleId::FontSmoothing)
+        || matches!(
+            crate::support::binding(b.kind, b.id),
+            Some(Paint(_) | PlaceholderColour)
+        ))
+        && crate::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_none()
 }
 
 fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
@@ -1046,13 +1121,13 @@ fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
                 cache.choices.push(choices);
                 return Some(Source::Choice(b.id, at));
             }
-            (DYNAMIC && dynamic_paint::<ROWS>(p, &b)).then(|| match translate_kind(b.id) {
-                Some(kind) => Source::Translate(b.id, kind),
+            (DYNAMIC && dynamic_paint::<ROWS>(p, &b)).then(|| match inline_kind(b.id) {
+                Some(kind) => Source::Inline(b.id, kind),
                 None => Source::Dynamic(b.id),
             })
         });
         if let Some(source) = *source {
-            if matches!(source, Source::Dynamic(_) | Source::Translate(..)) {
+            if matches!(source, Source::Dynamic(_) | Source::Inline(..)) {
                 cache.dynamic_bindings.insert((i, b.id), b);
             }
             match winners.binary_search_by_key(&b.id, |e| e.0) {
@@ -1104,6 +1179,8 @@ fn prepare<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(
         dynamic: DYNAMIC,
         ops: OpSlab::default(),
         dynamic_ops: OpSlab::default(),
+        #[cfg(not(exact_core_product))]
+        filters: OnceCell::new(),
         cache: Default::default(),
         prepare_node: prepare_node::<BOUND, DYNAMIC, ROWS>,
         reads_body_cold: reads_body_cold::<BOUND, DYNAMIC, ROWS>,
@@ -1136,6 +1213,10 @@ impl<'a> Reader<'a> {
     /// The list's outstanding placement request (LLP 1172.002.001).
     pub fn list_request(&self, id: SlotId) -> Option<crate::PlacementRequest> {
         self.windows?.request(id)
+    }
+    /// Whether the host takes that request's total as it is.
+    pub fn list_counts(&self, id: SlotId) -> bool {
+        self.windows.is_some_and(|lists| lists.counts(id))
     }
     pub fn section_reorder(&self, declaration: u32) -> bool {
         let id = NodesId(declaration);

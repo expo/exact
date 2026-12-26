@@ -188,7 +188,8 @@ impl ColdObs {
 impl ColdContext<'_> {
     /// The serial of `node`'s run, 0 when nothing is recorded, and whether it is the run
     /// that made `prev`. That run's observations stand for each child reused in its slot.
-    /// `children` counts the boxes the run lays out.
+    /// `children` counts the boxes the run lays out. As many can be others only where a
+    /// positioned box left: `prev_serial` knows. Any other box shown again has its parent run.
     #[inline(always)]
     pub fn start_run(
         &mut self,
@@ -353,12 +354,18 @@ impl ColdContext<'_> {
         if self.recording_obs() || self.answers_generally() {
             self.keep_layout(child.0, child.1.style.display.child_solver(), first);
         }
+        // The layout in `slot` can be an earlier turn's.
+        if let Ok((id, in_slot)) = self.reuse_child(ctx, slot, child, &space) {
+            self.answers_taken += u32::from(!in_slot || self.prev_holds_taken);
+            return Some((id, 0, in_slot));
+        }
         let outer = (self.prev_holds_taken, self.prev_of_this_run);
         self.prev_holds_taken = taken;
         self.prev_of_this_run = true;
-        let answer = self.layout_child(ctx, child, space, slot, Some(first), budget);
+        let solved = self.ask_child(ctx, child, space, Some(first), 0, budget);
+        let answer = self.or_general(child, &space, solved, 0, budget);
         (self.prev_holds_taken, self.prev_of_this_run) = outer;
-        answer
+        answer.map(|(id, run)| (id, run, false))
     }
 }
 
@@ -396,32 +403,5 @@ pub fn leaf_baseline(
         height
     } else {
         line
-    }
-}
-
-/// The intrinsic widths of a child in a cold run, from the general solver where the child's
-/// own declines. The question is not recorded: the container that sizes an item by them
-/// records that it reads more of the item than its layout.
-pub fn cold_child_intrinsic(
-    ctx: &StepContext<'_>,
-    node: NodeKey,
-    display: Display,
-    input: IntrinsicInput,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-) -> Option<MinMaxSizes> {
-    let solver = display.child_solver();
-    if !cold.has_builtin(solver) {
-        return None;
-    }
-    let q = QuestionKind::Intrinsic(input);
-    let child = ctx.cold_child(node);
-    match cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, 0, budget)) {
-        Some(Ok(FrameAnswer::Intrinsic(sizes))) => Some(sizes),
-        Some(_) => None,
-        // Widths that read a height are asked for again when a row or a line gives one. Only the
-        // general solver of the box around does that.
-        None if ctx.tree.hints(node).intrinsic_depends_on_block != 0 => None,
-        None => cold.general_widths(node, solver, input, budget),
     }
 }

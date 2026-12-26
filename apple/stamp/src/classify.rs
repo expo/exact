@@ -26,6 +26,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+mod links;
+mod nodes;
+pub use links::*;
+pub use nodes::*;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NativeReason {
     pub kind: String,
@@ -285,14 +290,7 @@ pub(crate) fn classify_and_compile(
                 "Use a host with the built-in copyText writer or a per-app link.",
             );
         }
-        classify_manifest(
-            &manifest,
-            template,
-            unused,
-            plan.router.is_some(),
-            stock_copy,
-            &mut reasons,
-        );
+        classify_manifest(&manifest, template, unused, stock_copy, &mut reasons);
         if req.app_dir.join("delivery.json").is_file() {
             push(
                 &mut reasons,
@@ -302,7 +300,7 @@ pub(crate) fn classify_and_compile(
                 None,
             );
         }
-        scan_dir(req.app_dir, req.app_dir, template, unused, &mut reasons)?;
+        scan_dir(req.app_dir, template, unused, &mut reasons)?;
         if !is_collection {
             let prior = reasons.len();
             if let Some((full, sites)) = map.unpruned() {
@@ -380,6 +378,14 @@ pub(crate) fn classify_and_compile(
             }
         }
     }
+    if packages
+        .values()
+        .any(|id| local::provider_interface(id) == local::passkeys::PACKAGE_ID)
+    {
+        let domain = local::passkeys::rp_id(&manifest.json)
+            .map_err(|e| StampError::new("stamp.compile-failed", e))?;
+        entitlements.enable_passkeys(domain);
+    }
     let mut needs_entitlements = false;
     if development && req.sdk == SdkTarget::Simulator {
         for (field, kind) in simulator_link_fields(&manifest) {
@@ -398,6 +404,9 @@ pub(crate) fn classify_and_compile(
             .map_err(|e| StampError::new("stamp.manifest-invalid", e))?;
     let links_writer = writer == Ok(true) && !(stock_copy && reasons.is_empty());
     let needs_link = local || links_writer || needs_entitlements || custom_scheme;
+    let app_code = ["app.ts", "app.ibc"]
+        .iter()
+        .any(|name| req.app_dir.join(name).is_file());
     if let Some(host) = template {
         let full = map.unpruned().map_or(&plan, |(full, _)| full);
         let part = if needs_link { "module SDK" } else { "template" };
@@ -405,18 +414,13 @@ pub(crate) fn classify_and_compile(
         let linked = |package, symbol| {
             !needs_link && (host.engine != "core" || host.supports_surface(package, symbol))
         };
+        let mut standalone = |kind: &str, feature: &str| {
+            let detail =
+                format!("The {part} lacks native {feature}. Build a standalone app from source.");
+            contract_reason(&mut reasons, kind, detail);
+        };
         if exact_core_link::plan_uses_video(full) && !linked("exact/video", "video") {
-            contract_reason(
-                &mut reasons,
-                "video_unsupported",
-                format!(
-                    "The {part} lacks native video playback. Build a standalone app from source."
-                ),
-            );
-        }
-        if exact_core_link::plan_uses_native_tab_bar(full) && !linked("exact/tab-bar", "tab-bar") {
-            contract_reason(&mut reasons, "tab_bar_unsupported",
-                format!("The {part} lacks native UITabBarController support. Build a standalone app from source."));
+            standalone("video_unsupported", "video playback");
         }
         let mut unsupported = |kind: &str, feature: &str| {
             let detail = format!(
@@ -424,6 +428,7 @@ pub(crate) fn classify_and_compile(
             );
             contract_reason(&mut reasons, kind, detail);
         };
+        use exact_plan::EventKind::Scrollend;
         use exact_schema::{safe_area, PropId};
         if lacks(host.scroll_policy) && uses_any_prop(full, &safe_area::SCROLL_PROPERTIES) {
             unsupported("scroll_policy_unlinked", "UIKit scroll policy");
@@ -434,15 +439,33 @@ pub(crate) fn classify_and_compile(
         {
             unsupported("view_margins_unlinked", "UIKit margins");
         }
-        if needs_link && !host.module_readers {
+        let older = needs_link || host.engine != "interim";
+        if older && !host.native_tabs && exact_core_link::plan_uses_native_tab_bar(full) {
+            unsupported("tab_bar_unsupported", "UITabBarController");
+        }
+        if !host.system_bars && system_bars(full) {
+            unsupported("system_bars_unlinked", "UIKit system bar");
+        }
+        if !needs_link && !host.has_vector_reader() && crate::vectors::needed(full) {
+            unsupported("svg_vectors_unsupported", "SVG vector");
+        }
+        // The interim template has always linked these readers.
+        if lacks(host.plan_readers || host.engine == "interim") {
+            if exact_core_link::plan_uses_dialogs(full) {
+                unsupported("dialogs_unsupported", "menu and dialog");
+            }
+            if exact_core_plan::back_guards_required(full) {
+                unsupported("back_guards_unsupported", "navigationBack");
+            }
             if uses_any_prop(full, &[PropId::Href]) {
                 unsupported("href_unsupported", "link href");
             }
-            if full
-                .handlers
-                .iter()
-                .any(|h| h.event == exact_plan::EventKind::Scrollend)
-            {
+        }
+        if needs_link && app_code && !host.module_app_code {
+            unsupported("app_code_unsupported", "`app.ts`");
+        }
+        if needs_link && !host.module_readers {
+            if full.handlers.iter().any(|h| h.event == Scrollend) {
                 unsupported("scrollend_unsupported", "scrollend");
             }
             if let Some(fetch) = full.fetches.iter().next() {
@@ -479,6 +502,7 @@ pub(crate) fn classify_and_compile(
                 &reasons,
                 needs_link,
                 local,
+                app_code,
                 &packages,
                 &manifest.json,
             ),
@@ -567,7 +591,8 @@ pub fn unused_local_packages(
             return false;
         };
         let name = entry.file_name();
-        (kind.is_dir() && name.to_str().is_some_and(|s| declared.contains(s)))
+        // The interface above has checked where a link leads.
+        (entry.path().is_dir() && name.to_str().is_some_and(|s| declared.contains(s)))
             || (kind.is_file() && name == "Package.resolved")
     })
 }
@@ -590,7 +615,6 @@ fn classify_manifest(
     manifest: &contract::Manifest,
     template: &HostTemplate,
     unused_local_packages: bool,
-    routed: bool,
     stock_copy: bool,
     reasons: &mut Vec<NativeReason>,
 ) {
@@ -633,8 +657,6 @@ fn classify_manifest(
                 }
                 _ => {}
             },
-            Some(NativeBinary)
-                if key == "start_url" && (!routed || matches!(value.as_str(), Some("" | "/"))) => {}
             Some(NativeBinary) if key == "packages" && unused_local_packages => {}
             Some(NativeBinary)
                 if stock_copy
@@ -668,9 +690,9 @@ fn classify_ios_key(key: &str, value: &serde_json::Value, reasons: &mut Vec<Nati
     let (kind, detail) = match key {
         "backgroundModes" if value.as_array().is_some_and(Vec::is_empty) => return,
         "webBrowser" if value == false => return,
-        "infoPlist" | "entitlements" => (
-            "raw_plist_or_entitlements_refused",
-            format!("raw `host.ios.{key}` dictionaries are refused"),
+        "entitlements" => (
+            "raw_entitlements_refused",
+            "raw `host.ios.entitlements` dictionaries are refused".into(),
         ),
         _ => (
             "manifest_native_binary",
@@ -697,8 +719,8 @@ fn classify_native_key(
             "world_unlinked",
             "build a standalone app on macOS to link the Rust game crates in `worlds`".into(),
         ),
-        "link" | "modules" | "launch" | "widgets" | "live_activities" | "shortcuts"
-        | "file_handlers" | "protocol_handlers" | "data" | "background_tasks"
+        "link" | "modules" | "launch" | "widgets" | "live_activities" | "protocol_handlers"
+        | "data" | "background_tasks"
             if list.is_some_and(Vec::is_empty) =>
         {
             return
@@ -720,17 +742,18 @@ fn classify_native_key(
     push(reasons, kind, detail, Some("app.json"), Some(pointer));
 }
 
+/// Native code in the app's directory. Of its folders, only `modules` and `worlds` hold any
+/// that a build links, so Swift in a folder of scripts is no concern of the host.
 fn scan_dir(
     root: &Path,
-    dir: &Path,
     template: &HostTemplate,
     unused_local_packages: bool,
     reasons: &mut Vec<NativeReason>,
 ) -> Result<(), StampError> {
-    for entry in sorted_entries(dir)? {
+    for entry in sorted_entries(root)? {
         let name = entry.file_name();
         let Some(s) = name.to_str() else { continue };
-        if s.starts_with('.') || matches!(s, "target" | "node_modules") {
+        if s.starts_with('.') {
             continue;
         }
         let path = entry.path();
@@ -748,16 +771,11 @@ fn scan_dir(
             push(reasons, kind, detail, Some(&rel), None);
         };
         if meta.is_dir() {
-            if dir == root && s == "modules" && unused_local_packages {
-                continue;
-            }
-            if dir == root && matches!(s, "modules" | "worlds") {
+            if s == "worlds" || s == "modules" && !unused_local_packages {
                 refuse("native_module_dir", format!("native directory `{rel}/`"));
-            } else {
-                scan_dir(root, &path, template, unused_local_packages, reasons)?;
             }
         } else if meta.is_file() {
-            if dir == root && s == "app.ts" && !template.has_ibex_runtime() {
+            if s == "app.ts" && !template.has_ibex_runtime() {
                 refuse(
                     "ibex_runtime_unlinked",
                     "app.ts requires runtime/ibex3 in host surface_set".into(),
@@ -786,6 +804,7 @@ fn module_link(
     reasons: &[NativeReason],
     needs_link: bool,
     local: bool,
+    app_code: bool,
     packages: &BTreeMap<&str, &str>,
     manifest: &serde_json::Value,
 ) -> bool {
@@ -798,111 +817,34 @@ fn module_link(
     {
         return false;
     }
-    reasons.iter().all(|r| match r.kind.as_str() {
-        "native_module_dir" => local && r.path.as_deref() == Some("modules"),
-        "manifest_native_binary" => match r.key.as_deref() {
-            Some("/grants" | "/protocol_handlers") => true,
-            Some("/apple" | "/packages") => local,
-            Some("/host/ios/backgroundModes") => {
-                local::ios_background_audio(manifest, packages.values().copied(), false) == Ok(true)
-            }
+    let background = Some("/host/ios/backgroundModes");
+    reasons.iter().all(|r| {
+        module_supplies(r, local, app_code)
+            && (r.key.as_deref() != background
+                || local::ios_background_audio(manifest, packages.values().copied(), false)
+                    == Ok(true))
+    })
+}
+
+/// Whether a link with the module SDK can add what the template lacks. An SDK that cannot run
+/// `app.ts` adds a reason of its own.
+pub fn module_supplies(reason: &NativeReason, local: bool, app_code: bool) -> bool {
+    match reason.kind.as_str() {
+        "native_module_dir" => local && reason.path.as_deref() == Some("modules"),
+        "manifest_native_binary" => match reason.key.as_deref() {
+            Some("/grants" | "/protocol_handlers" | "/host/ios/backgroundModes") => true,
+            Some("/apple" | "/config" | "/packages") => local,
             _ => false,
         },
         "native_views_unsupported" => local,
+        "ibex_runtime_unlinked" | "app_data_source" => app_code,
         "surface_not_linked"
-        | "svg_vectors_unsupported"
         | "associated_domains_unlinked"
         | "keychain_groups_unlinked"
         | "clipboard_writer_unlinked"
         | "core_engine_unsupported" => true,
         _ => false,
-    })
-}
-
-pub fn unlinked_delivery(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    let key = exact_core_plan::delivery_check_key(plan)?;
-    Some((key, "To use deliveryCheck() or checkStatus on iOS, add a signed delivery.json beside app.contract and build a standalone app."))
-}
-
-/// An initial end position requires a host that answers placement requests
-/// (LLP 1172.002.001). Following later appends is independent.
-pub fn unlinked_list_placement(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::lists::starts_at_end(plan).then_some((
-        "list.window-policy",
-        r#"Opening a list with scroll-start="end" requires a per-app UIKit link with list placement. Use scroll-start="start" on this host."#,
-    ))
-}
-
-pub fn unlinked_list_selection(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::lists::uses_selection(plan).then_some((
-        "list.bind",
-        "List `bind` requires a standalone UIKit app. On this host remove `bind` and use row buttons to toggle selected IDs.",
-    ))
-}
-
-pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    plan.reads_split().then_some((
-        "splitCollapsed",
-        "To use splitCollapsed, build a standalone UIKit app with the split presenter.",
-    ))
-}
-
-pub fn unlinked_intersect(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    plan.handlers.iter().any(|h| h.event == exact_plan::EventKind::Intersect).then_some((
-        "handlers.event.intersect",
-        "Build a standalone UIKit app for `intersect`. For paging alone use `reachend=` on a virtualized list.",
-    ))
-}
-
-pub fn unlinked_video_policy(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    plan.bindings
-        .iter()
-        .any(|b| b.is_prop(exact_schema::PropId::AudiovisualBackgroundPlaybackPolicy))
-        .then_some((
-            "prop.audiovisualBackgroundPlaybackPolicy",
-            "Remove audiovisualBackgroundPlaybackPolicy or build a standalone iOS app.",
-        ))
-}
-
-pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::native_tables::uses_audio(plan)
-        .then_some(("node.Audio", "Omit audio or build a standalone UIKit app."))
-}
-
-/// A shared host has no session wake reader (LLP 1172.008.001 D2).
-pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::wakelock_required(plan).then_some((
-        "prop.wakelock",
-        "Omit `wakelock` or build a standalone UIKit app with a wake reader.",
-    ))
-}
-
-pub fn unlinked_field_decorations(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::field_decorations(plan).then_some((
-        "prop.decorations",
-        "Omit `decorations` or build a standalone UIKit app with field decorations linked.",
-    ))
-}
-
-/// The shared shell has no per-window orientation reader (LLP 1172.008.001 D3).
-pub fn unlinked_orientationlock(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::orientationlock_required(plan).then_some((
-        "prop.orientationlock",
-        "Omit `orientationlock` or build a standalone UIKit app with an orientation reader.",
-    ))
-}
-
-/// Whether the plan binds any of these native properties.
-pub fn uses_any_prop(plan: &Plan, props: &[exact_schema::PropId]) -> bool {
-    plan.bindings
-        .iter()
-        .any(|b| b.kind == BindingKind::Prop && props.iter().any(|&prop| prop as u16 == b.id))
-}
-
-/// A style or visibility binding selects controller preferences (LLP 1105).
-pub fn system_bars(plan: &Plan) -> bool {
-    use exact_schema::PropId;
-    uses_any_prop(plan, &[PropId::StatusBarStyle, PropId::SystemBarsHidden])
+    }
 }
 
 fn contract_reason(out: &mut Vec<NativeReason>, kind: &str, detail: impl Into<String>) {
@@ -962,26 +904,24 @@ fn classify_plan(
     }
     for (kind, check) in [
         ("delivery_check_unlinked", unlinked_delivery(plan)),
-        ("intersect_unlinked", unlinked_intersect(plan)),
+        ("geometry_unlinked", unlinked_geometry(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
         ("video_policy_unlinked", unlinked_video_policy(plan)),
+        ("video_seek_unlinked", unlinked_video_seek(plan)),
+        ("video_events_unlinked", unlinked_video_events(plan)),
+        ("video_picture_unlinked", unlinked_video_picture(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("list_selection_unlinked", unlinked_list_selection(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
+        ("atom_faces_unlinked", unlinked_atom_faces(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
+        ("sounds_unlinked", unlinked_sounds(plan)),
     ] {
         if let Some((_, message)) = check {
             contract_reason(reasons, kind, message);
         }
-    }
-    if !template.system_bars && system_bars(plan) {
-        contract_reason(
-            reasons,
-            "system_bars_unlinked",
-            "This host lacks UIKit system bar preferences. Update the host pack or build from source.",
-        );
     }
     let app_sources: Vec<&str> = plan
         .sources
@@ -1019,15 +959,8 @@ fn classify_plan(
     }
     let core = template.engine == "core";
     let linked = |package, symbol| !core || template.supports_surface(package, symbol);
-    let link_error = |feature: &str| format!("host `{}` does not yet link {feature}", template.id);
-    if crate::vectors::needed(plan) {
-        if !template.has_vector_reader() {
-            contract_reason(
-                reasons,
-                "svg_vectors_unsupported",
-                link_error("SVG vectors"),
-            );
-        } else if let Err(err) = crate::vectors::bake(plan) {
+    if template.has_vector_reader() && crate::vectors::needed(plan) {
+        if let Err(err) = crate::vectors::bake(plan) {
             contract_reason(
                 reasons,
                 "svg_bake_refused",
@@ -1091,7 +1024,7 @@ fn classify_plan(
     let mut style_sites = BTreeSet::new();
     let admission = links
         .admit_on(AdmissionHost::UIKit, plan, |site, key| {
-            if let Some(repair) = exact_core_plan::native_tables::video_repair(key, "ios") {
+            if let Some(repair) = exact_core_plan::native_tables::video_repair(key) {
                 let (path, detail) = match site {
                     exact_core_plan::AdmissionSite::NodeBinding(node, id) => {
                         binding_detail(node.0, id, repair)
@@ -1171,227 +1104,5 @@ fn check_surfaces(plan: &Plan, template: &HostTemplate, reasons: &mut Vec<Native
         for v in violations {
             contract_reason(reasons, "surface_not_linked", v.reason);
         }
-    }
-}
-
-pub use exact_core_plan::ancestor_nodes;
-
-/// All plan node indices that are SVG roots lowered by `exact_vector` or descendants of one,
-/// crossing conditional arms, `component_uses`, and `component_slots`.
-pub fn vector_sites(plan: &Plan) -> BTreeSet<u32> {
-    let (records, _) = exact_vector::lower::lower_plan(plan, None);
-    vector_descendants(plan, records.into_iter().map(|r| r.site).collect())
-}
-
-/// At admission every SVG subtree answers to the vector compiler, including a refused drawing.
-pub fn authored_vector_sites(plan: &Plan) -> BTreeSet<u32> {
-    let roots = plan.nodes.iter().enumerate().filter_map(|(i, node)| {
-        (node.node_type == exact_schema::NodeType::Svg as u8).then_some(i as u32)
-    });
-    vector_descendants(plan, roots.collect())
-}
-
-fn vector_descendants(plan: &Plan, mut sites: BTreeSet<u32>) -> BTreeSet<u32> {
-    if sites.is_empty() {
-        return sites;
-    }
-    // Propagate in plan order. An arm can only enter a marked subtree
-    // through a region, a component use or a slot rooted in that subtree.
-    let mut ordered = true;
-    for (i, node) in plan.nodes.iter().enumerate() {
-        if let Some(parent) = node.parent {
-            if parent.0 as usize >= i {
-                ordered = false;
-                break;
-            }
-            if sites.contains(&parent.0) {
-                sites.insert(i as u32);
-            }
-        }
-    }
-    if ordered && !exact_core_plan::mount_parents(plan).any(|p| sites.contains(&p.0)) {
-        return sites;
-    }
-    let mut index = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut index);
-    (0..plan.nodes.len() as u32)
-        .filter(|id| {
-            sites.contains(id)
-                || mounts
-                    .ancestors(&plan.node(NodesId(*id)))
-                    .into_iter()
-                    .any(|nid| sites.contains(&nid.0))
-        })
-        .collect()
-}
-
-pub fn node_props<'p>(plan: &'p Plan, node: &NodesRow) -> impl Iterator<Item = BindingsRow> + 'p {
-    node_bindings(plan, node).filter(|b| b.kind == BindingKind::Prop)
-}
-
-pub fn node_styles<'p>(plan: &'p Plan, node: &NodesRow) -> impl Iterator<Item = BindingsRow> + 'p {
-    node_bindings(plan, node).filter(|b| b.kind == BindingKind::Style)
-}
-
-pub fn has_heading(plan: &Plan, node: &NodesRow) -> bool {
-    node_props(plan, node).any(|b| u32::from(b.id) == exact_scene::UIKIT_HEADING_PROPERTY)
-}
-
-pub fn container_nodes(plan: &Plan) -> impl Iterator<Item = NodesId> + '_ {
-    plan.nodes
-        .iter()
-        .filter_map(|node| node.parent)
-        .chain(exact_core_plan::mount_parents(plan))
-}
-
-pub fn leaf_test(plan: &Plan) -> impl Fn(NodesId) -> bool + '_ {
-    let parents = std::cell::LazyCell::new(|| container_nodes(plan).collect::<BTreeSet<_>>());
-    move |id| !parents.contains(&id)
-}
-
-// UIKit takes each run’s paragraph settings from the enclosing label.
-// Selection supports automatic hyphenation but takes over the baselines used for trimming.
-fn owns_paragraph(mounts: &Mounts, node: &NodesRow, style: StyleId) -> bool {
-    use exact_schema::NodeType;
-    let plan = mounts.plan();
-    let selected = |id| exact_core_plan::selection_binding(plan, &plan.binding(id));
-    mounts.ancestors(node).into_iter().all(|id| {
-        let parent = plan.node(id);
-        match NodeType::from_wire(parent.node_type) {
-            Some(NodeType::Text | NodeType::Control | NodeType::TextInput) => false,
-            _ if style == StyleId::TextBoxTrim => !parent.bindings.iter().any(selected),
-            _ => !exact_core_plan::button_box(plan, &parent),
-        }
-    })
-}
-
-/// The vector record draws the contents of an SVG. Its root view still
-/// owns rotation, the scale pivot and layout transitions.
-pub fn uikit_style_nodes(
-    plan: &Plan,
-    vectors: BTreeSet<u32>,
-) -> impl Iterator<Item = (usize, NodesRow, impl Iterator<Item = BindingsRow> + '_)> + '_ {
-    plan.nodes.iter().enumerate().filter_map(move |(i, n)| {
-        let vector = vectors.contains(&(i as u32));
-        if vector && n.node_type != exact_schema::NodeType::Svg as u8 {
-            return None;
-        }
-        let styles = node_styles(plan, &n).filter(move |b| {
-            !vector
-                || exact_core_plan::presentation::rotates(b)
-                || b.id == StyleId::TransformOrigin as u16
-                || b.id == StyleId::LayoutTransition as u16
-        });
-        Some((i, n, styles))
-    })
-}
-
-/// Both UIKit preflights reuse a node’s rotation check for its angle and axis.
-pub fn uikit_node_style<'p, 'plan>(
-    site: NodesId,
-    opt_outs: &'p StyleOptOuts<'plan, { u32::MAX }>,
-    leaf: &'p dyn Fn(NodesId) -> bool,
-    anchored: &'p dyn Fn(NodesId) -> bool,
-) -> impl FnMut(&BindingsRow, bool) -> (&'static str, bool) + use<'p, 'plan> {
-    use exact_core_plan::presentation;
-    let mounts = &opt_outs.mounts;
-    let plan = mounts.plan();
-    let node = plan.node(site);
-    let opt_out = opt_outs.for_node(node);
-    let mut rotation = None;
-    move |binding, glyph_conflict| {
-        let id = binding.id.into();
-        let (name, carried, heading_only, _) =
-            exact_scene_images::uikit_style(id).expect("plan style row");
-        let presented = if presentation::rotates(binding) {
-            *rotation.get_or_insert_with(|| presentation::rotation_on_node::<true>(plan, &node))
-        } else {
-            (binding.id != StyleId::LayoutTransition as u16
-                || !presentation::may_have_gesture(plan, &node))
-                && presentation::carries(plan, binding)
-        };
-        let carried = carried
-            // Only an anchored panel can prefer a side. UIKit places menus itself.
-            || (id == StyleId::PositionArea as u32 && anchored(site))
-            || presented
-            || presentation::scale_origin(plan, &node, binding)
-            || exact_scene::uikit_style(id).is_some_and(|r| r.1)
-            || row_default(mounts, &node, binding, glyph_conflict)
-            || (id == StyleId::TextBoxTrim as u32
-                && !glyph_conflict
-                && node.node_type == exact_schema::NodeType::Text as u8
-                && !exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site, AdmissionHost::UIKit)
-                && leaf(site)
-                && owns_paragraph(mounts, &node, StyleId::TextBoxTrim))
-            || opt_out(binding) == Some(true)
-            || exact_core_plan::selectable_group(plan, site, binding)
-            || (exact_core_plan::selection_binding(plan, binding)
-                && exact_core_plan::selectable_text::<{ u32::MAX }>(plan, site, AdmissionHost::UIKit))
-            || (exact_core_plan::visibility::declaration(binding)
-                && opt_outs.mounts.hidden_content(site, leaf))
-            || (heading_only && has_heading(plan, &node));
-        (name, carried)
-    }
-}
-
-pub fn uikit_style_refusals(plan: &Plan) -> Vec<(u32, &'static str)> {
-    let mut index = ComponentCache::default();
-    let opt_outs = StyleOptOuts::new(Mounts::new(plan, &mut index), AdmissionHost::UIKit);
-    let leaf = leaf_test(plan);
-    let anchored = crate::popovers::anchored(&opt_outs.mounts, |_, _| false);
-    uikit_style_nodes(plan, authored_vector_sites(plan))
-        .flat_map(|(i, _, styles)| {
-            let mut style = uikit_node_style(NodesId(i as u32), &opt_outs, &leaf, &anchored);
-            styles.filter_map(move |b| {
-                let (name, carried) = style(&b, false);
-                (!carried).then_some((i as u32, name))
-            })
-        })
-        .chain(exact_core_plan::presentation::invalid_handles(plan))
-        .collect()
-}
-
-/// A label can request the same wrapping and hyphenation as a standard row.
-fn row_default(mounts: &Mounts, node: &NodesRow, b: &BindingsRow, glyph_conflict: bool) -> bool {
-    use exact_schema::{metrics, MetricValue, NodeType};
-    let plan = mounts.plan();
-    if b.kind != BindingKind::Style {
-        return false;
-    }
-    let Some(value) = b.direct_text(plan) else {
-        return false;
-    };
-    let label = || {
-        node.node_type == NodeType::Text as u8
-            && exact_core_plan::theme_fixed_literal(plan, value).is_none()
-    };
-    match (StyleId::from_bit(u32::from(b.id)), b.written) {
-        (Some(StyleId::OverflowWrap), written) => match value {
-            // A run cannot restore the minimum width of a paragraph that breaks anywhere.
-            "break-word" => {
-                let anywhere = |b: BindingsRow| {
-                    b.is_style(StyleId::OverflowWrap) && b.direct_text(plan) == Some("anywhere")
-                };
-                let above = mounts.ancestors(node);
-                let within = |&id| node_styles(plan, &plan.node(id)).any(anywhere);
-                !written || (label() && !above.iter().any(within))
-            }
-            // A label splits an overlong token by character, and its measurement
-            // offers one character as the minimum width of the whole paragraph.
-            "anywhere" => label() && owns_paragraph(mounts, node, StyleId::OverflowWrap),
-            _ => false,
-        },
-        (Some(StyleId::Hyphens), written) if !glyph_conflict => match value {
-            "auto" => !written || (label() && owns_paragraph(mounts, node, StyleId::Hyphens)),
-            "none" => written && label(),
-            _ => false,
-        },
-        (Some(StyleId::CornerShape), false) => metrics::named(value).is_some_and(|metric| {
-            matches!(
-                metrics::value(metric, metrics::Column::Web),
-                MetricValue::Text("unset")
-            )
-        }),
-        _ => false,
     }
 }

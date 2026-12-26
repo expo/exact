@@ -1,4 +1,5 @@
 //! Focus uses the same site and row identities as the DOM projection.
+use crate::control::Inert;
 use crate::control_emission::choose;
 use crate::events::Template;
 use crate::{expr, plan::Plan, projection::props};
@@ -8,11 +9,27 @@ use exact_plan::{RegionKind, RegionsId, Value};
 pub(crate) fn reachable(plan: &Plan, site: usize) -> bool {
     let node = plan.node(exact_plan::NodesId(site as u32));
     crate::regions::included(plan, node.parent, node.arm)
-        && enclosing(plan, site).all(|(region, arm)| match plan.region(region).kind {
-            RegionKind::When => selected_arm(plan, region, arm).unwrap_or(true),
-            RegionKind::Each => row_count(plan, region) != Some(0),
-            _ => true,
-        })
+        && enclosing(plan, site).all(|(region, arm)| may_show(plan, region, arm))
+}
+
+/// The arms that can show: [`reachable`] accepts them, and no constant condition leaves one out.
+/// Published plans hold no arm of the second kind around drawn children, but the census also checks
+/// the plan with every arm.
+pub(crate) fn shown_arms(plan: &Plan) -> Vec<bool> {
+    plan.arms_where(|arm, id| {
+        let region = plan.region(id);
+        may_show(plan, id, arm)
+            && crate::bindings::constant_condition(plan, region)
+                .is_none_or(|yes| region.arms.iter().nth(usize::from(!yes)) == Some(arm))
+    })
+}
+
+fn may_show(plan: &Plan, id: RegionsId, arm: exact_plan::ArmsId) -> bool {
+    match plan.region(id).kind {
+        RegionKind::When => selected_arm(plan, id, arm).unwrap_or(true),
+        RegionKind::Each => row_count(plan, id) != Some(0),
+        _ => true,
+    }
 }
 
 fn enclosing<'a>(
@@ -143,7 +160,7 @@ pub(crate) struct Pages {
     /// A page below the one on top. The list of a wide split stays visible there.
     under: &'static str,
     /// A page below another that is inert.
-    covered: &'static str,
+    pub(crate) covered: &'static str,
 }
 pub(crate) fn pages(plan: &Plan) -> Option<Pages> {
     let split = crate::routes::split::selected(plan);
@@ -173,8 +190,10 @@ pub(crate) fn runtime(
     select_text: bool,
     reveal: bool,
     geometry: bool,
+    metrics: bool,
     target_action: bool,
     pages: Option<Pages>,
+    inert: Inert,
 ) -> Result<String, String> {
     const APPLY: &str = "if(apply)return apply(node);";
     let covers = pages.is_some();
@@ -188,11 +207,12 @@ pub(crate) fn runtime(
         "return warnFocus(id,nodes.size?'ambiguous':'inert');",
         "return warnFocus(id,'ambiguous');",
     );
-    let (args, check_aria, action) = match (geometry, select_text || reveal || target_action) {
-        (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
-        (_, true) => (",apply", "", APPLY),
-        _ => ("", "", ""),
-    };
+    let (args, check_aria, action) =
+        match (geometry || metrics, select_text || reveal || target_action) {
+            (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
+            (_, true) => (",apply", "", APPLY),
+            _ => ("", "", ""),
+        };
     let refusal = |warning| if development { warning } else { "return;" };
     let missing = "const outside=r.ownerDocument.getElementById(id);return warnFocus(id,outside&&!r.contains(outside)?'outside the mount':'missing');";
     let mut target =
@@ -202,6 +222,12 @@ pub(crate) fn runtime(
             .replace("COVERED", pages.covered)
             .replace("UNDER", pages.under)
             .replace("PAGE", pages.page);
+    }
+    if let Inert::Modal(covered) = inert {
+        const INERT: &str = "parent.hasAttribute('inert')";
+        let covers = covered.map_or_else(String::new, |c| format!("||parent.matches('{c}')"));
+        let blocks = format!("{INERT}&&(parent===node.closest('[inert],dialog:modal'){covers})");
+        target = target.replace(INERT, &blocks);
     }
     let mut script = crate::control_emission::parts(
         target,

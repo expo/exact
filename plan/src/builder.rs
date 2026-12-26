@@ -5,7 +5,7 @@
 //! this, so a plan is constructed in exactly one way and `Plan::validate`
 //! is the one gate before encoding.
 
-use crate::asm::Asm;
+use crate::asm::{Asm, Expansion};
 use crate::generated::*;
 use crate::value::Value;
 use crate::{Bytes, Code, Plan, PlanError, StrId};
@@ -58,6 +58,8 @@ pub struct PlanBuilder {
     /// Equal `args` and `params` runs share one span (see [`runs::Runs`]).
     args_by: runs::Runs,
     params_by: runs::Runs,
+    /// The functions expanded in each code body that has any.
+    pub expansions: std::collections::BTreeMap<Vec<u8>, Vec<Expansion>>,
 }
 
 /// A `types` row's structure: what makes two rows equal.
@@ -123,6 +125,12 @@ impl Plan {
 }
 
 impl PlanBuilder {
+    /// Require the additional calendar labels selected at compile time.
+    #[cfg(exact_date_styles)]
+    pub fn date_styles(&mut self, mask: u8) {
+        self.plan.date_styles.push(DateStylesRow { mask });
+    }
+
     /// Empty, with the identities every plan must carry.
     pub fn new(kernel_schema_digest: u64, compiler_identity: u64) -> PlanBuilder {
         let mut builder = PlanBuilder {
@@ -180,7 +188,8 @@ impl PlanBuilder {
 
     /// Append an assembled code body, or return the identical one already
     /// in the pool.
-    pub fn code(&mut self, asm: Asm) -> Code {
+    pub fn code(&mut self, mut asm: Asm) -> Code {
+        let expansions = std::mem::take(&mut asm.expansions);
         let bytes = asm.finish();
         if let Some(code) = self.bodies.get(&bytes) {
             return *code;
@@ -191,6 +200,9 @@ impl PlanBuilder {
             len: bytes.len() as u32,
         };
         pool.extend_from_slice(&bytes);
+        if !expansions.is_empty() {
+            self.expansions.insert(bytes.clone(), expansions);
+        }
         self.bodies.insert(bytes, code);
         code
     }
@@ -611,8 +623,7 @@ impl PlanBuilder {
         ResourcesId(self.plan.resources.len() as u32 - 1)
     }
 
-    /// A mutation (LLP 1016): the `option<T>` slot its reply fills, and `T`;
-    /// the source is named at each `send`.
+    /// Each send names its source and shares this `option<T>` reply slot (LLP 1016).
     pub fn mutation(&mut self, name: &str, slot: SlotsId, ty: TypesId) -> MutationsId {
         let name = self.str(name);
         self.plan.mutations.push(MutationsRow {
@@ -626,9 +637,18 @@ impl PlanBuilder {
         MutationsId(self.plan.mutations.len() as u32 - 1)
     }
 
-    /// The action run after each of `mutation`'s answers lands.
+    /// The action run after each of `mutation`'s answers lands. Set the mode and the failure
+    /// action first: a `parallel` mutation's action receives each reply, as the
+    /// second of two rows. Without a failure action it is the first one too.
     pub fn set_mutation_then(&mut self, mutation: MutationsId, action: ActionsId) {
         self.plan.mutations[mutation.0 as usize].then = Some(action);
+        if self.plan.receives_replies(mutation.0 as usize) {
+            let rows = &mut self.plan.mutation_failures;
+            if rows.last().is_none_or(|row| row.mutation != mutation) {
+                rows.push(MutationFailuresRow { mutation, action });
+            }
+            rows.push(MutationFailuresRow { mutation, action });
+        }
     }
 
     /// Bind the private action that receives this send's failure.
@@ -638,21 +658,26 @@ impl PlanBuilder {
             .push(MutationFailuresRow { mutation, action });
     }
 
+    /// The scalar type shared by sends and pending reads of this mutation.
+    #[cfg(exact_send_keys)]
+    pub fn send_key(&mut self, mutation: MutationsId, ty: TypesId) {
+        self.plan.send_keys.push(SendKeysRow { mutation, ty });
+    }
+
     /// `mutation … queue` (LLP 1092 D1), whose sends wait their turn, or
     /// `mutation … parallel` (LLP 1161.000 D1), whose sends run together.
     pub fn set_mutation_mode(&mut self, mutation: MutationsId, mode: MutationMode) {
         self.plan.mutations[mutation.0 as usize].mode = mode;
     }
 
-    /// The resources a send to `mutation` refreshes (LLP 1054.000.000 D1),
-    /// once its resources exist.
+    /// Bind refreshes after declaring the resources (LLP 1054.000.000 D1).
     pub fn mutation_refreshes(&mut self, mutation: MutationsId, resources: &[ResourcesId]) {
         let start = self.plan.mutation_refreshes.len() as u32;
-        for r in resources {
-            self.plan
-                .mutation_refreshes
-                .push(MutationRefreshesRow { resource: *r });
-        }
+        self.plan.mutation_refreshes.extend(
+            resources
+                .iter()
+                .map(|&resource| MutationRefreshesRow { resource }),
+        );
         self.plan.mutations[mutation.0 as usize].refreshes = MutationRefreshesRange {
             start,
             len: resources.len() as u32,
@@ -832,6 +857,27 @@ impl PlanBuilder {
         }
     }
 
+    /// One dispatch that either opens a picker or returns its selection.
+    #[cfg(exact_route_results)]
+    pub fn route_result(
+        &mut self,
+        action: ActionsId,
+        receiver: Option<ActionsId>,
+        args: ArgsRange,
+    ) {
+        // Mutation continuations lower after the other actions. Dispatch searches by action.
+        let rows = &mut self.plan.route_results;
+        let at = rows.partition_point(|row| row.action.0 < action.0);
+        rows.insert(
+            at,
+            RouteResultsRow {
+                action,
+                receiver,
+                args,
+            },
+        );
+    }
+
     /// An action: parameters, the slots it writes, and its body.
     pub fn action(
         &mut self,
@@ -866,88 +912,6 @@ impl PlanBuilder {
             body,
         });
         ActionsId(self.plan.actions.len() as u32 - 1)
-    }
-
-    /// Dispatch `action` after a fixed interval and repeat unless `once` is set.
-    pub fn timer(&mut self, interval_ms: u32, action: ActionsId, once: bool) -> TimersId {
-        self.timer_row(interval_ms, action, once, false)
-    }
-
-    /// Dispatch once per presented or virtual frame (LLP 1073).
-    pub fn frame_timer(&mut self, action: ActionsId) -> TimersId {
-        self.timer_row(0, action, false, true)
-    }
-
-    /// A keyed action queued after a committed change, without a time delay.
-    pub fn change_task(&mut self, action: ActionsId) -> TimersId {
-        let id = self.timer_row(0, action, true, false);
-        self.plan.timers[id.0 as usize].change = true;
-        id
-    }
-
-    fn timer_row(
-        &mut self,
-        interval_ms: u32,
-        action: ActionsId,
-        once: bool,
-        frame: bool,
-    ) -> TimersId {
-        let always = self.constant(&Value::Bool(true));
-        let name = self.str("");
-        self.plan.timers.push(TimersRow {
-            change: false,
-            interval_ms,
-            wait: 0,
-            max_ms: 0,
-            tolerance_ms: 0,
-            action,
-            once,
-            frame,
-            name,
-            gated: false,
-            gate: always,
-            keyed: false,
-            key: always,
-        });
-        TimersId(self.plan.timers.len() as u32 - 1)
-    }
-
-    /// Set the admission kind and optional waiting bound (LLP 1147).
-    pub fn set_timer_wait(&mut self, timer: TimersId, wait: u8, max_ms: u32) {
-        let row = &mut self.plan.timers[timer.0 as usize];
-        row.wait = wait;
-        row.max_ms = max_ms;
-    }
-
-    /// Allow the host to coalesce the wake within this many milliseconds.
-    pub fn set_timer_tolerance(&mut self, timer: TimersId, tolerance_ms: u32) {
-        self.plan.timers[timer.0 as usize].tolerance_ms = tolerance_ms;
-    }
-
-    /// A task's name, for the agent (LLP 1092 D10).
-    pub fn set_timer_name(&mut self, timer: TimersId, name: &str) {
-        self.plan.timers[timer.0 as usize].name = self.str(name);
-    }
-
-    /// Omit the gate or key to leave that input unset (LLP 1092 D7, D9).
-    pub fn set_timer_gate(&mut self, timer: TimersId, gate: Option<Code>, key: Option<Code>) {
-        let row = &mut self.plan.timers[timer.0 as usize];
-        if let Some(gate) = gate {
-            row.gated = true;
-            row.gate = gate;
-        }
-        if let Some(key) = key {
-            row.keyed = true;
-            row.key = key;
-        }
-    }
-
-    /// The delay of a gated or keyed one-shot, evaluated when the task arms.
-    #[cfg(not(exact_literal_timers))]
-    pub fn computed_after(&mut self, delay: Code, action: ActionsId) -> TimersId {
-        let timer = self.timer(0, action, true);
-        self.plan.timer_delays.push(TimerDelaysRow { timer, delay });
-        timer
     }
 
     /// A sequence with its gate, key, playback arguments and end action (LLP 1125 D2).
@@ -1193,9 +1157,9 @@ impl PlanBuilder {
         self.plan.resources[id.0 as usize].gate = range;
     }
 
-    /// A component-owned resource's gate and what mounts its instance (LLP
-    /// 1191 S4b): while `mounts` is false the instance is unmounted, and
-    /// the resource drops its value and every request in flight.
+    /// A resource's gate, and when it holds its answer: while `mounts` is false it drops its value
+    /// and every request in flight. For an app's own source that is the gate itself (LLP 1161.002
+    /// D2), else what mounts the owning component (LLP 1191 S4b).
     pub fn set_resource_mount(&mut self, id: ResourcesId, gate: Code, mounts: Code) {
         let range = self.args(&[gate, mounts]);
         self.plan.resources[id.0 as usize].gate = range;

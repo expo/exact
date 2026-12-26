@@ -75,6 +75,7 @@ pub(super) struct Editor {
     pub session: u64,
     pub sent: u64,
     pub value: String,
+    pub limit: Option<u32>,
     pub cursor: usize,
     pub anchor: usize,
     pub scroll: std::cell::Cell<i32>,
@@ -172,8 +173,6 @@ pub(super) enum Aim {
     Other,
 }
 
-/// Clicks this close together select a word, then the whole label.
-const CLICKS: Duration = Duration::from_millis(400);
 /// How long a scroll indicator outlasts the scroll.
 const LINGER: Duration = Duration::from_millis(900);
 
@@ -229,6 +228,7 @@ impl Model {
         self.suspended = self.suspended.filter(|t| self.drafts.contains_key(t));
         if let Some(edit) = self.editor.as_mut() {
             if let Some(c) = available(edit.target) {
+                edit.limit = c.meta.maxlength();
                 if self.frame.edit >= edit.sent && c.title != edit.value {
                     edit.compose.cancel();
                     edit.mark = None;
@@ -496,13 +496,7 @@ impl Model {
     }
     /// Begin a selection at a click, or widen it on a repeated one.
     pub(super) fn start_selection(&mut self, x: f32, y: f32) {
-        let (serial, count, at) = self.clicks;
-        let near = (at.0 - x).abs() < 5. && (at.1 - y).abs() < 5.;
-        let count = match serial {
-            Some(t) if near && t.elapsed() < CLICKS => count % 3 + 1,
-            _ => 1,
-        };
-        self.clicks = (Some(Instant::now()), count, (x, y));
+        let count = (self.clicks.count - 1) % 3 + 1;
         let next = self.selectable(x, y).and_then(|p| {
             let c = &self.frame.controls[p.index];
             let (target, text) = (c.target, &c.title);
@@ -573,6 +567,7 @@ impl Model {
         }
     }
     pub fn activate(&mut self, hit: Hit) {
+        self.clicks = Default::default();
         match hit {
             Hit::Back(visit) => {
                 if current_back(self.frame.back, visit) {
@@ -600,6 +595,7 @@ impl Model {
             bridge.window_focus(active);
         }
         if !active {
+            self.clicks = Default::default();
             self.held = None;
             self.suspended = self.editor.as_ref().map(|e| e.target);
             self.change_focus(None);
@@ -648,6 +644,7 @@ impl Model {
         let _ = self.input.send(Action::Editor(t, self.serial, true));
         if let Some(mut saved) = self.drafts.remove(&t) {
             saved.session = self.serial;
+            saved.limit = c.meta.maxlength();
             if self.suspended != Some(t) {
                 let end = saved.value.len();
                 saved.select(end, end);
@@ -664,6 +661,7 @@ impl Model {
             anchor: c.title.len(),
             scroll: Default::default(),
             value: c.title.clone(),
+            limit: c.meta.maxlength(),
             history: Default::default(),
             compose: Default::default(),
             mark: None,
@@ -768,11 +766,27 @@ impl Model {
         if !down {
             self.selecting = false;
             let held = self.held.take();
-            if self.thumb.take().is_none() && self.editor.is_none() {
-                if let Some(h) = held.filter(|&h| self.pick(x, y) == Some(h)) {
-                    self.activate(h);
-                }
+            if self.thumb.take().is_some() || self.editor.is_some() {
+                return;
             }
+            let Some(hit) = held else { return };
+            if self.pick(x, y) != Some(hit) {
+                self.clicks = Default::default();
+                return;
+            }
+            let Hit::Control(t) = hit else {
+                return self.activate(hit);
+            };
+            let Some(p) = self
+                .placement(t)
+                .filter(|p| self.frame.controls[p.index].meta.mouse_press)
+            else {
+                return self.activate(hit);
+            };
+            let keys = self.keyboard.as_ref().map(|k| k.held()).unwrap_or_default();
+            let border = [x - p.rect.x as f32, y - p.rect.y as f32];
+            let release = keys.release([x, y], Some(border), self.clicks.count);
+            let _ = self.input.send(Action::Click(t, release));
             return;
         }
         (self.fling, self.fingers) = Default::default();
@@ -800,6 +814,14 @@ impl Model {
         });
         self.focus(hit);
         self.point_field(x, extend);
+        let target = match hit {
+            Some(Hit::Control(t)) => Some((t.node, t.generation)),
+            _ => None,
+        };
+        if self.touch.is_some() {
+            self.clicks = Default::default();
+        }
+        self.clicks.begin(target, x, y, Instant::now());
         self.start_selection(x, y);
         if matches!(hit, Some(Hit::Row(..))) && !matches!(previous, Some(Hit::Control(_))) {
             // Pointer focus in a compiled list has no focus ring. A duplicate
@@ -821,6 +843,7 @@ impl Model {
         if self.offsets.insert(t, offset) == Some(offset) {
             return;
         }
+        self.clicks = Default::default();
         self.held = None;
         self.pending = None;
         if !self.dirty || self.passive_scroll {
@@ -1104,12 +1127,11 @@ impl Model {
             }
             _ => {
                 if let Some(ch) = k.text.filter(|_| !k.control) {
-                    e.replace(
-                        (0, 0),
-                        Some(ch.encode_utf8(&mut [0; 4])),
-                        Some((e.anchor, e.cursor)),
-                    );
-                    self.send_edit();
+                    let mut bytes = [0; 4];
+                    let typed = Some(&*ch.encode_utf8(&mut bytes));
+                    if e.replace((0, 0), typed, Some((e.anchor, e.cursor))) {
+                        self.send_edit();
+                    }
                 }
                 return;
             }

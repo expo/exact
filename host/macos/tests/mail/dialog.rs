@@ -51,3 +51,53 @@ fn rename_retirement() {
         );
     }
 }
+
+#[test]
+#[ignore = "opens two AppKit windows and records the element each suggests to VoiceOver"]
+fn default_focus() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "DefaultFocus",
+            include_str!("default-focus.contract"),
+            include_str!("DefaultFocusWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "reads merged summaries in an AppKit window as their background and count change"]
+fn merged_names() {
+    exercise_list_fixture(
+        false,
+        "MergedNames",
+        include_str!("merged-names.contract"),
+        include_str!("MergedNamesWindow.swift"),
+    );
+}
+
+#[test]
+#[ignore = "runs an element's actions in an AppKit window while their button changes"]
+fn access_actions() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "AccessActions",
+            include_str!("access-actions.contract"),
+            include_str!("AccessActionsWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "joins an element's actions and hides those of buttons that no window shows"]
+fn access_shown() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "AccessShown",
+            include_str!("access-shown.contract"),
+            include_str!("AccessShownWindow.swift"),
+        );
+    }
+}

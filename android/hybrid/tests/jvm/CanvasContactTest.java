@@ -13,9 +13,12 @@ final class CanvasContactTest {
     private final SceneState scene;
     private final SceneNode list;
     private final List<Float> reports;
+    private final List<Integer> commits;
     private long time;
 
-    CanvasContactTest(ExactCanvasView canvas, SceneState scene, SceneNode list, List<Float> reports) {
+    CanvasContactTest(
+            ExactCanvasView canvas, SceneState scene, SceneNode list, List<Float> reports, List<Integer> commits) {
+        this.commits = commits;
         this.reports = reports;
         this.canvas = canvas;
         this.scene = scene;
@@ -50,6 +53,42 @@ final class CanvasContactTest {
         port.setChildren(new int[]{5});
         scene.getNodes().put(5, row);
         return row.getId();
+    }
+
+    /** A mirrored box shows its last row at the top, so a short viewport must draw that row. */
+    void mirroredRows() {
+        var box = new SceneNode(4);
+        box.setParentId(list.getId());
+        box.setWidth(400);
+        box.setHeight(1000);
+        var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
+        box.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1));
+        scene.getNodes().put(4, box);
+        scene.getMotionIds$main().add(4);
+        list.setChildren(new int[]{4});
+        var row = scene.getNodes().get(row(box));
+        row.setY(900);
+        row.setBgColor(0xff00ff00);
+        scene.setGesturesVersion(1);
+        canvas.syncGesturesFromScene$main();
+        canvas.gestureTransform$main(4).setScaleY(-1);
+        var draw = new android.graphics.Canvas() {
+            @Override public boolean isHardwareAccelerated() { return false; }
+        };
+        canvas.draw(draw);
+        check(draw.ops.stream().anyMatch(op -> op.color == 0xff00ff00), "missing last row " + draw.ops);
+    }
+
+    /** A mirrored editor reaches to the left of its origin, and so does what its viewport shows of it. */
+    static void mirroredEditor(ExactFieldHost.ExactEditText edit) {
+        edit.setScaleX(-2);
+        edit.setScreenLocForTest(280, 20);
+        var info = android.view.accessibility.AccessibilityNodeInfo.obtain();
+        var bounds = new android.graphics.Rect(40, 20, 280, 120);
+        info.setBoundsInScreen(bounds);
+        edit.clipAccessibilityBounds(info);
+        info.getBoundsInScreen(bounds);
+        check(bounds.equals(new android.graphics.Rect(60, 30, 260, 110)), "accessibility clip of a mirrored editor " + bounds);
     }
 
     private void glide(int target) {
@@ -426,7 +465,24 @@ final class CanvasContactTest {
         check(list.getScrollY() == 40, "late frame moved a detached list");
     }
 
+    private void endsOnce() {
+        list.scrollFlags = 16;
+        VelocityTracker.yForTest.put(0, -400f);
+        check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260) && send(ACTION_UP, 260), "missing drag");
+        check(canvas.frameForTest != null && commits.isEmpty(), "ended while coasting " + commits);
+        check(send(ACTION_DOWN, 316) && commits.isEmpty(), "ended under a finger " + commits);
+        check(send(ACTION_UP, 316) && commits.equals(List.of(255)), "a stopped fling owes one end " + commits);
+        check(send(ACTION_DOWN, 316) && send(ACTION_UP, 316) && commits.size() == 1, "a tap ended a scroll");
+        VelocityTracker.yForTest.put(0, 0f);
+        check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260), "missing slow drag");
+        check(send(ACTION_UP, 260) && commits.equals(List.of(255, 255)), "a slow drag owes one end " + commits);
+        list.scrollFlags = 0;
+        check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260) && send(ACTION_UP, 260), "missing plain drag");
+        check(commits.size() == 2, "a scroller without a listener woke the engine " + commits);
+    }
+
     static void plain() {
+        CanvasHandoffTest.contact().endsOnce();
         for (int end : new int[]{ACTION_UP, ACTION_CANCEL}) {
             CanvasHandoffTest.contact().sidewaysBeforeReply(false, end);
             CanvasHandoffTest.contact().nextDragBeforeReply(end, false);

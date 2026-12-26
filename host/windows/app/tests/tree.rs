@@ -22,11 +22,13 @@ const PAGE: &str = r##"component App:
     scroll height=300 gap=8 align-items="start":
       h1 "People"
       text `Count ${n}` testId="count"
-      button press=more testId="more":
+      button press=more testId="more" aria-describedby="how rule absent":
         text "Add"
         text "one"
       button press=more disabled=true testId="off":
         text "Off"
+      text "Not a rule" id="rule" display="none"
+      text `After ${n}` id="how"
       a href="/about" testId="about":
         text "About"
       input value=name input=edit aria-label="Name" testId="name"
@@ -46,9 +48,10 @@ const PAGE: &str = r##"component App:
               text "Old" display="none"
       button command="show-modal" commandfor="ask" testId="open":
         text "Ask"
-      dialog id="ask" aria-label="Sure?":
-        button command="close" commandfor="ask" testId="yes":
-          text "Yes"
+      column inert=true:
+        dialog id="ask" aria-label="Sure?":
+          button command="close" commandfor="ask" testId="yes":
+            text "Yes"
 "##;
 
 fn read(display: &mut Display<Standard>) -> Watch {
@@ -91,6 +94,7 @@ fn seeded_the_tree_names_what_the_frame_shows_and_nothing_else() {
         (Kind::Text, "Count 0"),
         (Kind::Button, "Add one"),
         (Kind::Button, "Off"),
+        (Kind::Text, "After 0"),
         (Kind::Link, "About"),
         (field, "Name"),
         (field, "Code"),
@@ -108,6 +112,10 @@ fn seeded_the_tree_names_what_the_frame_shows_and_nothing_else() {
 
     assert_eq!(named(&tree, "Name").value.as_deref(), Some("Ada"));
     assert_eq!(named(&tree, "Secret").value, None);
+    let more = |tree: &Tree| named(tree, "Add one").description.clone();
+    assert_eq!(more(&tree), "After 0 Not a rule");
+    act(&mut display, &watch, "Add one", Action::Press);
+    assert_eq!(more(&watch.tree()), "After 1 Not a rule");
     assert!(!named(&tree, "Off").enabled && !named(&tree, "Off").focusable);
     for (name, id) in [("Add one", "more"), ("Name", "name")] {
         let at = named(&tree, name).bounds;
@@ -153,6 +161,24 @@ component App:
 }
 
 #[test]
+fn seeded_a_client_can_write_windows_line_breaks_in_a_textarea() {
+    let mut display = open(
+        r#"component App:
+  state note = ""
+  action write(v: string):
+    note = v
+  view:
+    textarea value=note input=write aria-label="Note"
+"#,
+    );
+    let watch = read(&mut display);
+    let text = "one\r\ntwo".to_owned();
+    act(&mut display, &watch, "Note", Action::Write(text));
+    let tree = watch.tree();
+    assert_eq!(named(&tree, "Note").value.as_deref(), Some("one\ntwo"));
+}
+
+#[test]
 fn seeded_a_client_can_complete_a_journey_without_the_pointer() {
     let mut display = open(PAGE);
     let watch = read(&mut display);
@@ -194,6 +220,8 @@ fn seeded_a_client_can_complete_a_journey_without_the_pointer() {
         outline(&tree),
         [(Kind::Dialog, "Sure?"), (Kind::Button, "Yes")]
     );
+    let yes = named(&tree, "Yes");
+    assert!(yes.enabled && yes.focusable);
     act(&mut display, &watch, "Yes", Action::Press);
     named(&watch.tree(), "People");
 }

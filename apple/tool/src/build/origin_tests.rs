@@ -598,6 +598,10 @@ fn the_origin_archive_selects_only_the_evaluator_features_the_plan_uses() -> Res
             "flat+scalars",
         ),
         (
+            ORIGIN.replace("text n.title", r#"text formatDate(0, 0, "weekday-short")"#),
+            "flat+dates",
+        ),
+        (
             ORIGIN.replace("title: string,", r#"title: string = "New","#),
             "flat+defaults",
         ),
@@ -631,10 +635,11 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         let selected = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
         let apple = selected.collection;
         assert!(!selected.code.paged);
-        assert!(!selected.code.rereads);
+        assert!(!selected.code.rereads && !selected.bundle_version);
         let updated = selected.with_updates(true);
         assert!(updated.code.paged);
-        assert!(updated.code.rereads);
+        assert!(updated.code.rereads && updated.code.shared_answers);
+        assert!(updated.bundle_version);
         let mut large = compiled.plan.plan().clone();
         large
             .code_mut()
@@ -1048,6 +1053,47 @@ component App:
 }
 
 #[test]
+fn toolbar_search_selects_the_uikit_editor_only_at_the_bottom() {
+    let routes = "routes nav:\n  home \"/\"\n";
+    let bar = r#"role="toolbar" toolbarPlacement="bottom""#;
+    let authored = r#"role="toolbar" toolbarPlacement="bottom" appearance="none""#;
+    let window = r#"role="toolbar" toolbarPlacement="window""#;
+    let search = r#"input type="search" aria-label="Find""#;
+    let text = r#"input type="text" aria-label="Find""#;
+    let nested = format!("row:\n          {search}");
+    let definition = format!("component Find:\n  view:\n    {search}\n");
+    for (routes, row, field, selected) in [
+        (routes, bar, search, true),
+        (routes, bar, "Find()", true),
+        (routes, bar, &nested, false),
+        (routes, bar, text, false),
+        (routes, authored, search, false),
+        (routes, window, search, false),
+        (routes, r#"toolbarPlacement="bottom""#, search, false),
+        ("", bar, search, false),
+    ] {
+        let plan = contract::compile(&format!(
+            "{routes}component App:\n  view:\n    main navigationBack=\"back\":\n      row {row}:\n        {field}\n{definition}"
+        ))
+        .unwrap();
+        assert!(!crate::selection::header_search(&plan));
+        let mut sources = vec![];
+        let mut hooks = super::swift_hooks::SwiftHooks {
+            field: true,
+            window_host: true,
+            ..Default::default()
+        };
+        hooks.select_editors(crate::selection::uikit_search(&plan), true, &mut sources);
+        for file in ["HeaderSearch.swift", "SearchFont.swift"] {
+            let linked = sources.iter().any(|p| p.ends_with(file));
+            assert_eq!(linked, selected, "{file}: {row}: {field}");
+        }
+        let keyboard = super::swift_hooks::owner_policy(&plan).owner_keyboard;
+        assert_eq!(keyboard, selected, "{row}: {field}");
+    }
+}
+
+#[test]
 fn search_and_arrangement_share_one_pane_controller_when_needed() {
     for search in [false, true] {
         for arranged in [false, true] {
@@ -1097,7 +1143,7 @@ component Panel(shown: bool)
 }
 
 #[test]
-fn origin_archives_select_catalog_and_list_readers_from_the_envelope() -> Result<()> {
+fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Result<()> {
     let app = App::new(
         "languages",
         &ORIGIN.replace("    column:", "    column:\n      text t(\"title\")"),
@@ -1110,67 +1156,99 @@ fn origin_archives_select_catalog_and_list_readers_from_the_envelope() -> Result
             format!(r#"{{"title":"{text}"}}"#),
         )?;
     }
+    let spaced = |source: &str| source.replace("    column:", "    column gap=\"-exact-system\":");
     let cards = ORIGIN
         .replace("  view:", "  state selected: string[]? = none\n  view:")
         .replace("list virtualized", "list bind=selected virtualized");
-    for (app, localized, bound) in [
-        (App::new("plain-origin", ORIGIN), false, false),
-        (app, true, false),
-        (App::new("cards", &cards), false, true),
+    let weekly = ORIGIN
+        .replace("  view:", "  resource clock = exactTime()\n  view:")
+        .replace(
+            "    column:",
+            "    column:\n      text `${clock.firstDayOfWeek}`",
+        );
+    let versioned = format!("type Build = {{ version: string }}\n{ORIGIN}")
+        .replace(
+            "  view:",
+            "  resource release = exactDelivery() as shape Build\n  view:",
+        )
+        .replace("    column:", "    column:\n      text release.version");
+    for (app, selects) in [
+        (App::new("plain-origin", ORIGIN), &[][..]),
+        (app, &["-localized"]),
+        (App::new("weekly-origin", &weekly), &["-localized"]),
+        (App::new("versioned-origin", &versioned), &["-version"]),
+        (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
+        (App::new("cards", &cards), &["-list-selection"]),
+        (
+            App::new("spaced-cards", &spaced(&cards)),
+            &["-list-selection", "-spacing"],
+        ),
     ] {
         let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
-        let (_, mut selected) = origin::Origin::select(
+        let ((plan, _), mut selected) = origin::Origin::select(
             &app.source(),
             origin::Target::Standalone(&app.0, false),
             compiled,
             origin::collection_declaration_range,
         )?;
+        let bound = selects.contains(&"-list-selection");
         selected.account_images = bound;
         let archive = selected.archive;
         let target = catalogue::target(true);
-        let catalogue = if bound {
-            "rust-vectors-admission-images"
-        } else {
-            "rust"
-        };
+        let typography = crate::selection::typography(&plan);
+        let catalogue = swift_hooks::scene_catalogue(bound, bound, false, typography, bound);
         let hooks = swift_hooks::SwiftHooks {
             images: bound,
             ..Default::default()
         };
         let account = delivery::AccountArchive {
-            catalogue,
+            catalogue: &catalogue,
             archive,
             origin: &selected,
             press_detail: false,
+            context_events: true,
             popover_side: false,
+            popover_anchor: false,
+            background_layers: false,
             button_hints: false,
             live_options: false,
         };
         let (_, origin) = origin_product::command(
             &app.0,
-            target,
-            (catalogue, "shown"),
+            (target, false),
+            (&catalogue, "shown"),
             (false, archive, &hooks),
         )?;
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
+        assert!(account.iter().any(|s| s.contains("exact_context_events")));
         for args in [origin, account] {
-            assert_eq!(
-                args.iter().any(|s| s.contains("exact_localized")),
-                localized
-            );
-            for flag in [
-                "exact_list_selection",
-                "exact_native",
-                "exact_vectors",
-                "exact_canvas_images",
-                "exact_scene_admission",
-            ] {
-                assert_eq!(args.iter().any(|s| s.contains(flag)), bound, "{flag}");
-            }
+            // Without this choice the engine keeps every resolver, also that of `aria-actions`.
+            assert!(!args.iter().any(|s| s.contains("exact_core_product")));
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
-            assert_eq!(dir[1].ends_with("-localized"), localized, "{dir:?}");
-            assert_eq!(dir[1].ends_with("-list-selection"), bound, "{dir:?}");
+            // The name of the checkout can hold a suffix too.
+            let dir = Path::new(&dir[1]).file_name().unwrap().to_str().unwrap();
+            for suffix in ["-localized", "-version", "-spacing", "-list-selection"] {
+                assert_eq!(dir.contains(suffix), selects.contains(&suffix), "{dir}");
+            }
+            let spacing = selects.contains(&"-spacing");
+            for (flag, set) in [
+                ("exact_localized", selects.contains(&"-localized")),
+                ("exact_bundle_version", selects.contains(&"-version")),
+                ("exact_no_system_spacing", !spacing),
+                ("exact_typography", spacing || bound),
+                ("exact_list_selection", bound),
+                ("exact_native", bound),
+                ("exact_vectors", bound),
+                ("exact_canvas_images", bound),
+                ("exact_scene_admission", bound),
+            ] {
+                assert_eq!(
+                    args.iter().any(|s| s.contains(flag)),
+                    set,
+                    "{selects:?} {flag}"
+                );
+            }
         }
     }
     Ok(())

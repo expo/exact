@@ -1,8 +1,15 @@
 use display::Picture;
+#[cfg(any(feature = "local-photos", feature = "web-pictures"))]
+use exact_linux_api::heif;
+use exact_linux_api::scaled;
 use exact_plan::Value;
+#[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+#[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
+use std::{thread::JoinHandle, time::Duration};
 
-#[cfg(all(windows, feature = "local-photos"))]
+#[cfg(all(windows, feature = "system-codecs"))]
 mod wic;
 
 #[derive(Default)]
@@ -10,16 +17,6 @@ struct Pending {
     preview: Option<(String, Picture)>,
     owner: Option<u64>,
     thumbnails: Vec<(String, Picture)>,
-}
-
-/// Bound the longer side, keeping the aspect ratio.
-fn scaled(size: (u32, u32), limit: u16) -> (u32, u32) {
-    let (limit, edge) = (u32::from(limit), size.0.max(size.1));
-    if edge <= limit {
-        return size;
-    }
-    let fit = |n: u32| ((n * limit + edge / 2) / edge).max(1);
-    (fit(size.0), fit(size.1))
 }
 
 pub(crate) fn fit(raster: exact_linux_api::Raster, limit: u16) -> Result<Picture, String> {
@@ -35,6 +32,132 @@ pub(crate) fn fit(raster: exact_linux_api::Raster, limit: u16) -> Result<Picture
         width: image.width(),
         height: image.height(),
         pixels: image.pixels().map(|p| u32::from_be_bytes(p.0)).collect(),
+    })
+}
+
+/// The pixels of a HEIC or AVIF still, its longer side no longer than asked, and the
+/// upright size of the file.
+#[cfg(feature = "web-pictures")]
+pub type Decode = fn(&[u8], u16) -> Result<(exact_linux_api::Raster, u32, u32), String>;
+
+/// The codec that the person installed in Windows. A window decodes one still at a time,
+/// because the codec holds whole frames, some 80 MB for 16 megapixels.
+#[cfg(feature = "web-pictures")]
+#[derive(Clone, Debug)]
+pub struct Codec(pub Arc<Mutex<Decode>>);
+
+#[cfg(feature = "web-pictures")]
+impl Default for Codec {
+    fn default() -> Self {
+        #[cfg(all(windows, feature = "system-codecs"))]
+        let decode: Decode = wic::installed;
+        #[cfg(not(all(windows, feature = "system-codecs")))]
+        let decode: Decode = |_, _| Err("this system has no codec for it".into());
+        Self(Arc::new(Mutex::new(decode)))
+    }
+}
+
+/// The longer side of a picture from the package or the network, in a box of unknown size.
+#[cfg(feature = "web-pictures")]
+pub(crate) const EDGE: u16 = 1024;
+
+/// A picture for the page.
+#[cfg(feature = "web-pictures")]
+#[derive(Clone)]
+pub(crate) struct Shown {
+    pub picture: Picture,
+    /// The size of its file.
+    #[cfg_attr(not(feature = "artwork"), expect(dead_code))]
+    pub natural: (f32, f32),
+    /// Its own size, while a larger box would get more pixels.
+    pub held: Option<(u32, u32)>,
+}
+
+/// Large JPEGs of the package that threads decode, `None` until one is done.
+#[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
+#[derive(Clone, Default)]
+pub(crate) struct Decodes(Arc<Mutex<HashMap<String, Option<Result<Shown, String>>>>>);
+
+#[cfg(all(feature = "web-pictures", any(feature = "artwork", test)))]
+impl Decodes {
+    /// What became of `source`, if a thread has it. A result is given once.
+    pub(crate) fn take(&self, source: &str) -> Option<Option<Result<Shown, String>>> {
+        // The thread can finish between two locks.
+        let mut all = self.0.lock().unwrap();
+        if all.get(source)?.is_none() {
+            return Some(None);
+        }
+        all.remove(source)
+    }
+
+    /// Decode `source` on a thread, then `wake` the page. A page that has moved on takes
+    /// nothing, so the picture is dropped after `kept`.
+    pub(crate) fn start(
+        &self,
+        source: String,
+        kept: Duration,
+        decode: impl FnOnce(&str) -> Result<Shown, String> + Send + 'static,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> JoinHandle<()> {
+        self.set(source.clone(), None);
+        let decodes = self.clone();
+        std::thread::spawn(move || {
+            let shown = decode(&source);
+            decodes.set(source.clone(), Some(shown));
+            wake();
+            std::thread::sleep(kept);
+            let mut all = decodes.0.lock().unwrap();
+            if matches!(all.get(&source), Some(Some(_))) {
+                all.remove(&source);
+            }
+        })
+    }
+
+    pub(crate) fn set(&self, source: String, shown: Option<Result<Shown, String>>) {
+        self.0.lock().unwrap().insert(source, shown);
+    }
+}
+
+/// Decode a still for a box of `cover` device pixels, or bound its longer side to `limit`.
+/// Only a large JPEG follows the box. An app's `own` picture can be a whole display.
+#[cfg(feature = "web-pictures")]
+pub(crate) fn still(
+    bytes: &[u8],
+    own: bool,
+    codec: &Codec,
+    cover: Option<(u32, u32)>,
+) -> Result<Shown, String> {
+    let limit = if own { u16::MAX } else { EDGE };
+    if heif(bytes) {
+        if !own {
+            exact_linux_api::heif_fits(bytes)?;
+        }
+        let (raster, width, height) = codec.0.lock().unwrap()(bytes, limit)?;
+        return Ok(Shown {
+            picture: fit(raster, limit)?,
+            natural: (width as f32, height as f32),
+            held: None,
+        });
+    }
+    let decode = if own {
+        exact_linux_api::own_still
+    } else {
+        exact_linux_api::still
+    };
+    let still = decode(bytes, cover.unwrap_or((EDGE.into(), EDGE.into())))?;
+    let (width, height) = still.natural;
+    let decoded = (still.raster.width, still.raster.height);
+    let limit = if still.large && cover.is_some() {
+        u16::MAX
+    } else {
+        limit
+    };
+    let picture = fit(still.raster, limit)?;
+    let less = still.more || (still.large && decoded != (picture.width, picture.height));
+    Ok(Shown {
+        held: less.then_some((picture.width, picture.height)),
+        natural: (width as f32, height as f32),
+        picture,
     })
 }
 
@@ -105,20 +228,20 @@ impl PicturePreview {
     }
 
     fn decode(&self, bytes: &[u8], limit: u16) -> Result<(Picture, u32, u32), String> {
-        let (raster, width, height) = match exact_linux_api::raster(bytes) {
-            Ok(r) => {
-                let (width, height) = (r.width, r.height);
-                (r, width, height)
-            }
-            #[cfg(all(windows, feature = "local-photos"))]
-            Err(_) if self.granted_file && wic::heif(bytes) => wic::decode(bytes, limit)
-                .map_err(|e| format!("Windows cannot decode this image: {e}"))?,
-            #[cfg(feature = "local-photos")]
-            Err(error) if self.granted_file => {
-                exact_linux_api::Raster::reduced_jpeg(bytes, limit).ok_or(error)?
-            }
-            Err(error) => return Err(error),
-        };
+        #[cfg(all(windows, feature = "local-photos"))]
+        if self.granted_file && bytes.len() <= 8 << 20 && heif(bytes) {
+            let (raster, width, height) = wic::installed(bytes, limit)?;
+            return Ok((fit(raster, limit)?, width, height));
+        }
+        #[cfg(feature = "local-photos")]
+        if self.granted_file {
+            let edge = u32::from(limit);
+            let still = exact_linux_api::still(bytes, (edge, edge))?;
+            let (width, height) = still.natural;
+            return Ok((fit(still.raster, limit)?, width, height));
+        }
+        let raster = exact_linux_api::raster(bytes)?;
+        let (width, height) = (raster.width, raster.height);
         Ok((fit(raster, limit)?, width, height))
     }
 

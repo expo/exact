@@ -35,6 +35,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 | `measure("id")` | The element's height. See [Natural height](#natural-height). The `id` must be a literal. | All five |
 | `rangeFrame(id, start, end)` | The box around some of a text field's characters | Web. macOS answers only for the current selection. |
 | `querySelectorAll(selector)` | The `id`s of the elements that carry a word you declared | Web |
+| `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | Web |
 
 `elementFromPoint` and `elementsFromPoint` are in the language, and every host refuses them. To find the row under a finger, put the handler on the row.
 
@@ -51,11 +52,33 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 - **Actions only.** In a view, a `derive` or a `fn`, the compiler reports `type-geometry-outside-action`. To keep a measurement, store it in state.
 - **A read sees the layout from before the action.** If an action makes a box taller and then calls `frame`, it gets the old height. Read first, then write.
-- **A missing `id` does not fail.** All four numbers are 0 and `unavailable` is `true`. The compiler warns `lower-geometry-id` when nothing has a literal `id`, but not in an app that computes any of its `id`s.
+- **A missing `id` does not fail.** All four numbers are 0 and `unavailable` is `true`. The compiler warns `lower-geometry-id` when no element can have the `id`. It cannot tell when an element's whole `id` is computed.
 
 ## Natural height
 
 On the web, `measure` gives the height the element would have if its `height` were `auto`, so you can open a collapsed box to its full size. On iOS, macOS, Android, Linux and in `exact test`, it gives the height the element has now. A box held at 50 pixels around 90 pixels of content measures 90 on the web and 50 elsewhere.
+
+## Is there more below?
+
+`scrollMetrics(id)` answers for a `scroll`, a `list`, or a box with `overflow`. Its `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` are the numbers of the `scroll` event, so an action can read them before anybody scrolls. Here `resize` runs once when the feed appears, and again when its size changes:
+
+```contract
+component App:
+  state more = false
+  action look:
+    more = (match scrollMetrics("feed") { case some(m) => m.scrollTop + m.clientHeight < m.scrollHeight, case none => false })
+  action sized(width: number, height: number):
+    look()
+  view:
+    column:
+      scroll id="feed" height=300 resize=sized scrollend=look:
+        for i in range(40) key=i:
+          text `Row ${i}`
+      if more:
+        text "More below"
+```
+
+The answer is `none` when nothing on the screen with that `id` scrolls. A virtualized list answers with its whole height, the rows it has measured and its estimate for the rest. To follow the position while it changes, use the `scroll` event.
 
 ## Place a panel beside a button
 
@@ -119,7 +142,7 @@ component App:
 
 ## Find elements by a word
 
-On the web, `querySelectorAll` lists the elements that carry a `data-*` word. Declare the word in `app.json` with `"data": ["paint"]`, and select it with `[data-paint~="accent"]`, the only form of selector it takes:
+On the web, `querySelectorAll` lists the elements that carry a `data-*` word. Select the word with `[data-paint~="accent"]`, the only form of selector it takes:
 
 ```contract
 component App:
@@ -134,13 +157,22 @@ component App:
       text found.toString() testId="found"
 ```
 
+Declare the word in `app.json`:
+
+```json app.json
+{
+  "app": { "id": "com.example.accents", "name": "Accents" },
+  "data": ["paint"]
+}
+```
+
 It returns the `id`s of the elements on screen, in page order, and skips an element that has no `id`.
 
 ## Test it
 
 Save this test in `app.test.contract` beside the scrolling example. Run `exact test` to lay out the rows and check when the action scrolls.
 
-```contract
+```contract-test
 test "a row below the fold scrolls into view, and a visible one stays put":
   tap "show-9"
   clock settle

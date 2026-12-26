@@ -5,13 +5,18 @@
 use exact_core::{
     layout_seam::{
         Constraints, Grid, GridMeasure, LayoutDelta, LayoutDriver, LayoutFlush, LayoutKind,
-        LayoutRefusalKey, MeasureFont, Measurement, Rect, TextSource,
+        MeasureFont, Measurement, Rect, TextSource,
     },
     style_ir::*,
     CoreFault, CoreSession, CoreVerdict, RefusalCause, SlotId,
 };
 use exact_core_layout::{driver_all_without_inline, with_typography};
 use std::{cell::RefCell, rc::Rc};
+
+#[path = "reviewed/grid_templates.rs"]
+mod grid_templates;
+#[path = "reviewed/refused_box.rs"]
+mod refused_box;
 
 fn site(rules: &[(StylePropId, StyleValue)]) -> StyleSite {
     let rules: Vec<_> = rules
@@ -693,55 +698,6 @@ fn text_outside_its_box_extends_the_scroller() {
     }
 }
 
-/// A bare grid of 4,097 children needs 4,097 implicit rows: the grid solver's limit
-/// of 4,096 tracks reaches the session as that refusal.
-#[test]
-fn a_grid_past_its_track_limit_is_refused_by_name() {
-    let mut s = session();
-    let verdict = s.turn(|t| {
-        let space = Constraints::new(800 * 64, 600 * 64);
-        let grid = site(&[(StylePropId::DISPLAY, StyleValue::Display(Display::Grid))]);
-        let grid = t.layout_node("", None, LayoutKind::Container, space, grid)?;
-        for _ in 0..4097 {
-            let cell = site(&[(StylePropId::HEIGHT, px(1))]);
-            t.layout_node("", Some(grid), LayoutKind::Container, NONE, cell)?;
-        }
-        t.into_view(|q| q.layout(grid).map(|_| grid))
-    });
-    assert_eq!(refused(verdict), Some("layout.grid-track-limit"));
-    // Admission counts against the limit the solver holds.
-    assert_eq!(
-        exact_core::layout_seam::GRID_TRACK_LIMIT,
-        exact_layout_grid::MAX_GRID_TRACKS
-    );
-}
-
-/// Both axes need a template resolver even when the grid has only one child.
-#[test]
-fn a_grid_template_without_a_resolver_is_refused() {
-    let grid = |property: Option<StylePropId>| {
-        let mut s = session();
-        s.turn(|t| {
-            let space = Constraints::new(800 * 64, 600 * 64);
-            let mut rules = vec![(StylePropId::DISPLAY, StyleValue::Display(Display::Grid))];
-            rules.extend(property.map(|p| (p, StyleValue::GridTracks(1))));
-            let grid = t.layout_node("", None, LayoutKind::Container, space, site(&rules))?;
-            let cell = site(&[(StylePropId::HEIGHT, px(1))]);
-            t.layout_node("", Some(grid), LayoutKind::Container, NONE, cell)?;
-            t.into_view(|q| q.layout(grid).map(|_| grid))
-        })
-    };
-    assert!(grid(None).is_ok());
-    for axis in [StylePropId::GRID_COLUMNS, StylePropId::GRID_ROWS] {
-        assert!(matches!(
-            grid(Some(axis)),
-            Err(CoreVerdict::Refused(RefusalCause::Fault(
-                CoreFault::MalformedStyle
-            )))
-        ));
-    }
-}
-
 /// A field's sample is measured at the width it is offered: with the monospace grid and
 /// a 16 px font the 20-character sample takes four lines at 40 px and one at 160 px, so
 /// a field restyled from 40 px wide to 160 is 16 px high, as a fresh session lays it
@@ -1283,9 +1239,23 @@ fn sticky_position_preserves_sticky_style_insets_and_constraints_without_relativ
     assert_eq!(abs_rect, in_px(7, 5, 20, 10));
 }
 
-#[test]
-fn tier2_reveals_an_auto_sized_button_with_a_fixed_width_label() {
+fn tier2_session(plan: exact_plan::Plan) -> exact_core_plan::Session<true, { u32::MAX }> {
     use exact_core_plan::{Admitted, StyleColumn};
+    assert!(exact_core_link::plan_needs_tier2_text(&plan));
+    let mut links = exact_core_link::dynamic(StyleColumn::Web);
+    links.layout = Some(|| {
+        let shaper = Rc::new(RefCell::new(exact_layout::DeterministicShaper::default()));
+        exact_core_layout::attach_shaper(exact_core_layout::driver_flex_buttons_tier2(), shaper)
+            .unwrap()
+    });
+    Admitted::<true, { u32::MAX }>::new(plan, links)
+        .unwrap()
+        .boot(1, Constraints::new(390 * 64, 844 * 64), "/", 0.0)
+        .unwrap()
+}
+
+#[test]
+fn tier2_reveals_a_button_with_sized_labels() {
     use exact_plan::EventKind;
 
     let plan = contract::compile(
@@ -1302,28 +1272,25 @@ fn tier2_reveals_an_auto_sized_button_with_a_fixed_width_label() {
           row:
             text "Item" flex=1
             text "A" width=18 testId="tag"
+        button width="100%" padding=12 box-sizing="border-box":
+          column width="100%" align-items="flex-start":
+            text "Item"
+            text "A long note" width="50%" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="note"
 "#,
     )
     .unwrap();
-    assert!(exact_core_link::plan_needs_tier2_text(&plan));
-    let mut links = exact_core_link::dynamic(StyleColumn::Web);
-    links.layout = Some(|| {
-        let shaper = Rc::new(RefCell::new(exact_layout::DeterministicShaper::default()));
-        exact_core_layout::attach_shaper(exact_core_layout::driver_flex_buttons_tier2(), shaper)
-            .unwrap()
-    });
-    let mut session = Admitted::<true, { u32::MAX }>::new(plan, links)
-        .unwrap()
-        .boot(1, Constraints::new(390 * 64, 844 * 64), "/", 0.0)
-        .unwrap();
+    let mut session = tier2_session(plan);
     assert!(session.target("card").is_none());
     let reveal = session.target("reveal").unwrap();
     session.dispatch(reveal, EventKind::Press, None).unwrap();
     let card = rect(session.core(), session.target("card").unwrap());
     let tag = session.target("tag").unwrap();
     assert!(card.width > 0 && card.height > 0);
-    assert_eq!(rect(session.core(), tag).width, 18 * 64);
-    assert!(session.core().glyph_lines(tag).is_some());
+    let note = session.target("note").unwrap();
+    for (label, width) in [(tag, 18), (note, (390 - 2 * 12) / 2)] {
+        assert_eq!(rect(session.core(), label).width, width * 64);
+        assert!(session.core().glyph_lines(label).is_some());
+    }
 }
 
 #[test]
@@ -1380,19 +1347,16 @@ fn tile_caption_uses_its_own_positioned_button_in_a_row() {
     assert_eq!((label.x, label.y), (4 * 64, 6 * 64));
     assert!(label.width > 0 && label.height > 0);
     assert!(s.glyph_lines(caption).is_some());
-    // A static button cannot supply the caption's containing block.
+    // The viewport places the caption of a static button.
     let unpositioned = site(&[(StylePropId::WIDTH, px(90)), (StylePropId::HEIGHT, px(96))]);
-    assert!(matches!(
-        s.turn(|t| t.set_layout_style(button, unpositioned)),
-        Err(CoreVerdict::Refused(RefusalCause::Fault(
-            CoreFault::LayoutRefused(LayoutRefusalKey::Fragmentation)
-        )))
-    ));
-    assert_eq!(rect(&s, caption), label);
+    s.turn(|t| t.set_layout_style(button, unpositioned))
+        .unwrap();
+    let label = rect(&s, caption);
+    assert_eq!((label.x, label.y), ((4 - 90) * 64, 6 * 64));
 }
 
 #[test]
-fn tile_caption_recomputes_its_percentage_from_the_fixed_button() {
+fn tile_caption_recomputes_its_percentage_from_the_button() {
     let mut s = CoreSession::new(1);
     let shaper = Rc::new(RefCell::new(exact_layout::DeterministicShaper::default()));
     s.set_layout_driver(Some(exact_core_layout::driver_all_with_inline(shaper)));
@@ -1420,13 +1384,10 @@ fn tile_caption_recomputes_its_percentage_from_the_fixed_button() {
     s.turn(|t| t.set_layout_style(button, tile(px(100))))
         .unwrap();
     assert_eq!(rect(&s, caption).width, 50 * 64);
-    assert!(matches!(
-        s.turn(|t| t.set_layout_style(button, tile(StyleValue::Auto))),
-        Err(CoreVerdict::Refused(RefusalCause::Fault(
-            CoreFault::LayoutRefused(LayoutRefusalKey::Fragmentation)
-        )))
-    ));
-    assert_eq!(rect(&s, caption).width, 50 * 64);
+    // An automatic button fits the text, and the caption takes its share of that width.
+    s.turn(|t| t.set_layout_style(button, tile(StyleValue::Auto)))
+        .unwrap();
+    assert_eq!(rect(&s, caption).width * 2, rect(&s, button).width);
 }
 
 /// An absolute box too large for the space between its insets can reach past the bottom of

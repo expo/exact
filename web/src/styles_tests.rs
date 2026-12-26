@@ -103,6 +103,16 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
             ])
         }
         Filter => return quoted(&["none", "blur(2px)", "contrast(1.5) saturate(0.5)"]),
+        Scale => {
+            return pairs(&[
+                ("0", "0"),
+                ("1", "1"),
+                ("2.5", "2.5"),
+                ("700", "700"),
+                ("\"1 0.5\"", "1 0.5"),
+                ("\"50% 2\"", "50% 2"),
+            ])
+        }
         Rotate => return quoted(&["none", "0deg", "45deg", "x 30deg", "1 2 3 20deg"]),
         BackdropFilter => return quoted(&["none", "blur(4px)", "saturate(1.5) blur(2px)"]),
         BackgroundImage | MaskImage => return pairs(&[
@@ -185,6 +195,7 @@ fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
         StrokeMiterlimit => return pairs(&[("0", "1"), ("1", "1"), ("4", "4")]),
         Perspective => return pairs(&[("0", "none"), ("100", "100px"), ("300", "300px")]),
         FontStretch => return pairs(&[("\"75%\"", "75%"), ("\"125%\"", "125%")]),
+        Fit => return quoted(&["none", "shrink 90%", "shrink 62.5%"]),
         ContentVisibility => return quoted(&["visible", "auto"]),
         ContainIntrinsicHeight => return quoted(&["none", "auto 36px", "auto 36.5px"]),
         _ => {}
@@ -259,13 +270,8 @@ pub(crate) enum Outcome {
 /// Every case through one build of one fixture; a refused case is set aside
 /// and the rest built again, so one run reports every refusal.
 pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
-    let temp = std::env::temp_dir().join(format!(
-        "exact-styles-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&temp);
-    std::fs::create_dir_all(&temp).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let temp = dir.path();
     let hello = repository().join("apps/hello/app.json");
     std::fs::copy(hello, temp.join("app.json")).unwrap();
     let mut outcomes: Vec<Option<Outcome>> = cases.iter().map(|_| None).collect();
@@ -362,12 +368,7 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
             }
             continue;
         }
-        let result = crate::build(&crate::Build {
-            app: temp.clone(),
-            out: out.clone(),
-            development: false,
-            fragment: None,
-        });
+        let result = crate::build(&crate::tests::options(temp, &out));
         if result.exit_code == 0 {
             break std::fs::read_to_string(out.join("index.html")).unwrap();
         }
@@ -385,7 +386,6 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
             });
         }
     };
-    let _ = std::fs::remove_dir_all(&temp);
     let outcomes = outcomes
         .into_iter()
         .enumerate()
@@ -853,12 +853,7 @@ fn guide_examples_publish_logical_insets_and_a_script_free_grid() {
         let source = blocks.next().unwrap().split_once("```").unwrap().0;
         fs::write(app.path().join("app.contract"), source).unwrap();
         let out = app.path().join(name);
-        let result = crate::build(&crate::Build {
-            app: app.path().into(),
-            out: out.clone(),
-            development: false,
-            fragment: None,
-        });
+        let result = crate::build(&crate::tests::options(app.path(), &out));
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         fs::read_to_string(out.join("index.html")).unwrap()
     };
@@ -892,6 +887,41 @@ mod responsive {
         }
         let mut site = crate::prepare(&request).unwrap();
         String::from_utf8(site.files.remove("index.html").unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_page_whose_mode_can_change_compares_its_first_rows() {
+        let design = "forma pins\naxes\n  density = compact | roomy\ntheme\n  \
+            space = 4px\n    when density=roomy: 8px\n";
+        let rows: String = (0..100).map(|i| format!("      text \"{i}\"\n")).collect();
+        let pin = r#"-exact-mode=(on ? "density=roomy" : "density=compact")"#;
+        for (press, pin, trusts) in [
+            ("on = !on", r#"-exact-mode="density=roomy""#, true),
+            (r#"setMode("density", "roomy")"#, "", false),
+            ("on = !on", pin, false),
+        ] {
+            let source = format!(
+                r#"component App:
+  state on = false
+  state count = 0
+  action flip:
+    {press}
+  action add:
+    count = count + 1
+  view:
+    column {pin}:
+      button "Flip" press=flip
+      button "Add" press=add
+      text `${{count}}`
+      if on:
+        text "On"
+      column gap="space":
+        text "Inside"
+{rows}"#
+            );
+            let html = release(&source, Some(design));
+            assert_eq!(html.contains("coldPatch"), trusts, "{press} {pin}");
+        }
     }
 
     #[test]
@@ -933,6 +963,35 @@ component App:
         assert!(html.contains(crate::tint::AGAIN));
         assert!(html.contains("color-scheme:dark"));
         assert!(!html.contains("<script"));
+    }
+
+    #[test]
+    fn an_inherited_design_colour_is_read_again_in_another_mode_or_scheme() {
+        let design = "forma ink\naxes\n  density = compact | roomy\ntheme\n  \
+            ink = light-dark(#112233, #aabbcc)\n    when density=roomy: light-dark(#334455, #ccddee)\n";
+        let text = |color: &str, boundary: &str| {
+            let source = format!(
+                "component App:\n  view:\n    column {color}:\n      \
+                 column {boundary}:\n        text \"Ink\"\n"
+            );
+            let html = release(&source, Some(design));
+            let (above, _) = html.rsplit_once("Ink<").unwrap();
+            let boundary = above.rsplit("<div").nth(1).unwrap();
+            boundary
+                .split_once("color:")
+                .map(|(_, css)| css.split(';').next().unwrap().to_owned())
+        };
+        let ink = r#"color="ink""#;
+        let dark = r#"padding=4 color-scheme="dark""#;
+        let roomy = r#"-exact-mode="density=roomy""#;
+        let pair = |light, dark| Some(format!("light-dark(#{light}ff, #{dark}ff)"));
+        assert_eq!(text(ink, dark), pair("112233", "aabbcc"));
+        assert_eq!(text(ink, roomy), pair("334455", "ccddee"));
+        // Without a design colour above it, a boundary sets no colour.
+        for color in [r##"color="#445566""##, "padding=1"] {
+            assert_eq!(text(color, dark), None);
+            assert_eq!(text(color, roomy), None);
+        }
     }
 
     #[test]
@@ -1126,4 +1185,171 @@ theme
             assert_eq!(html.matches("direction:rtl;").count(), copies);
         }
     }
+
+    const SCHEME: &str = "html{color-scheme:light dark}";
+
+    #[test]
+    fn the_page_of_one_mode_button_takes_the_scheme_of_a_later_value() {
+        let source = "component App\n  action flip\n    setMode(\"density\", \"roomy\")\n  view\n    column color=\"ink\"\n      button \"Flip\" press=flip\n";
+        let design = |roomy: &str| {
+            format!("forma t\n\naxes\n  density = compact | roomy\n\ntheme\n  ink = #ff0000\n    when density=roomy: {roomy}\n")
+        };
+        let paired = release(source, Some(&design("light-dark(#ff0000, #0000ff)")));
+        assert!(paired.contains(SCHEME), "{paired}");
+        assert!(!release(source, Some(&design("#0000ff"))).contains(SCHEME));
+    }
+
+    #[test]
+    fn a_platform_colour_with_a_pair_declares_the_scheme() {
+        let page = |color: &str| {
+            release(
+                &format!("component App\n  view\n    column background-color=\"{color}\"\n      link \"Next\" href=\"https://example.org\"\n"),
+                None,
+            )
+        };
+        for paired in [
+            "-exact-platform-color(ios systemBackgroundColor, light-dark(#fff, #123456))",
+            "-exact-platform-color(web light-dark(white, black), #fff)",
+            "-exact-secondary-background",
+        ] {
+            assert!(page(paired).contains(SCHEME), "{paired}");
+        }
+        for single in [
+            "-exact-platform-color(ios systemBackgroundColor, #fff)",
+            "-exact-platform-color(web white, light-dark(#fff, #123456))",
+            "AccentColor",
+            "#fff",
+        ] {
+            assert!(!page(single).contains(SCHEME), "{single}");
+        }
+    }
+
+    #[test]
+    fn a_link_with_a_row_or_a_role_takes_the_ink_around_it() {
+        let page = |link: &str, live: &str| {
+            release(
+                &format!("component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column color=\"#123456\"\n      {live}\n      link \"Go\" href=\"https://example.org\" {link}\n"),
+                None,
+            )
+        };
+        let live = "button (on ? \"On\" : \"Off\") press=flip";
+        for live in ["text \"Fixed\"", live] {
+            let html = page("role=\"button\"", live);
+            let links = html.matches("color:inherit;").count();
+            let plain = page("", live).matches("color:inherit;").count();
+            assert!(links > plain, "{html}");
+            for (link, count) in [
+                ("role=\"link\"", plain),
+                ("\n        row\n          text \"Row\"", links),
+            ] {
+                let html = page(link, live);
+                assert_eq!(html.matches("color:inherit;").count(), count, "{html}");
+            }
+            assert!(
+                !page("role=\"button\" color=\"#fff\"", live).contains("<a style=\"color:inherit")
+            );
+        }
+    }
+}
+
+/// Only a hint whose colour differs between fields or turns costs a property, and only a turn
+/// costs a script.
+#[test]
+fn a_hint_pays_for_the_colours_it_can_take() {
+    let hint = |color: &str| {
+        crate::expr_tests::build(&format!(
+            r##"component App:
+  view:
+    column:
+      for tone in ["#112233", "#445566"] key=tone:
+        input placeholder="Example" aria-label=tone:
+          ::placeholder:
+            color={color}
+"##
+        ))
+        .unwrap()
+    };
+    let fixed = hint("\"#385169\"");
+    assert!(
+        fixed.contains("::placeholder{color:#385169ff;opacity:1}"),
+        "{fixed}"
+    );
+    assert!(!fixed.contains("--exact-placeholder"), "{fixed}");
+    let rows = hint("tone");
+    for css in [
+        "::placeholder{color:var(--exact-placeholder,revert);opacity:1}",
+        "--exact-placeholder:#112233ff",
+        "--exact-placeholder:#445566ff",
+    ] {
+        assert!(rows.contains(css), "{css} in {rows}");
+    }
+    let cleared = hint("(tone == \"#112233\" ? \"unset\" : tone)");
+    assert_eq!(
+        cleared.matches("--exact-placeholder:").count(),
+        1,
+        "{cleared}"
+    );
+    for page in [fixed, rows, cleared] {
+        assert!(!page.contains("<script"), "{page}");
+    }
+}
+
+/// An action with two writes needs turns, which a look of a button or a hint selects by itself.
+#[test]
+fn a_look_that_follows_state_takes_two_writes() {
+    for control in [
+        "button \"Look\" press=check appearance=\"none\":\n        :active:",
+        "input placeholder=\"Example\" aria-label=\"Name\":\n        ::placeholder:",
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r##"component App:
+  state invalid = false
+  state count = 0
+  action check:
+    count = count + 1
+    invalid = !invalid
+  view:
+    column:
+      {control}
+          color=(invalid ? "#BC002D" : "#385169")
+      button "Check" press=check
+"##
+        ))
+        .unwrap();
+        assert!(page.contains("#bc002dff"), "{control}: {page}");
+    }
+}
+
+/// `:active` takes the authored opacity and scale. A press eases, and the element's own
+/// `transition` outranks that rule.
+#[test]
+fn a_press_changes_opacity_and_scale() {
+    let page = crate::expr_tests::build(
+        r##"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button press=flip padding=8 scale=2:
+        :active:
+          scale=1.5
+          opacity=0.8
+        text "Fixed"
+      button press=flip padding=8 transition="scale 300ms linear":
+        :active:
+          scale=(on ? 0.5 : 0.9)
+        text (on ? "On" : "Off")
+"##,
+    )
+    .unwrap();
+    for css in [
+        ":active{scale:1.5!important;opacity:0.8!important}",
+        ":active{scale:0.5!important}",
+        ":active{scale:0.9!important}",
+        "]){transition:scale .12s ease-out,opacity .12s ease-out}}",
+    ] {
+        assert!(page.contains(css), "{css} in {page}");
+    }
+    assert!(page.contains("transition:scale 0.3s linear"), "{page}");
 }

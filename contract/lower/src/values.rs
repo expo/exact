@@ -10,8 +10,12 @@ use exact_kernel_style::{PropId, StyleId, StyleValue, StyleValueError};
 use std::{cell::Cell, rc::Rc};
 
 mod prop_syntax;
+mod prop_value;
 mod style_syntax;
 pub(crate) use prop_syntax::{prop_syntax, PropSyntax};
+pub(crate) use prop_value::{
+    aria_bool_literal, aria_takes_bool, aria_words, bool_words, check_prop_value,
+};
 use style_syntax::row_syntax;
 pub(crate) use style_syntax::{
     additional, enum_argument, grid_tokens, safe_area_padding, style_binding, style_input,
@@ -285,24 +289,91 @@ fn builds_platform_color(e: &Expr) -> bool {
     };
     written || e.operands().any(builds_platform_color)
 }
-/// `position-area` places a popover against the invoker that opens it (its
-/// implicit anchor, LLP 1021 §5): there is no `anchor-name`, so on any other
-/// node it would name nothing to place against.
-pub(crate) fn check_position_area(attrs: &[Attr]) -> Result<(), LowerError> {
-    let Some(a) = attrs
-        .iter()
-        .find(|a| matches!(a.name.as_str(), "position-area" | "position-try-fallbacks"))
-    else {
-        return Ok(());
-    };
-    if attrs.iter().any(|a| a.name == "popover") {
-        return Ok(());
+#[derive(Default)]
+pub(crate) struct Anchors {
+    names: std::collections::BTreeSet<String>,
+    references: Vec<(String, Span)>,
+}
+
+impl Anchors {
+    pub fn record(
+        &mut self,
+        attrs: &[Attr],
+        platform: Option<&str>,
+        has_box: bool,
+    ) -> Result<(), LowerError> {
+        for a in attrs {
+            let key = a.name.as_str();
+            match key {
+                "position-anchor" | "position-area" | "position-try-fallbacks"
+                    if !attrs.iter().any(|a| a.name == "popover") =>
+                {
+                    return err("lower-css-position-area", format!("`{key}` belongs on a `popover` only. Add `popover=\"auto\"` or remove `{key}`."), a.span);
+                }
+                "anchor-name" | "position-anchor" => {}
+                _ => continue,
+            }
+            if let Some(platform) =
+                platform.filter(|p| !matches!(*p, "web" | "ios" | "macos" | "linux" | "android"))
+            {
+                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS, Linux and Android, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+            }
+            if key == "position-anchor" && platform == Some("android") {
+                for a in attrs {
+                    let why = match (a.name.as_str(), &a.value) {
+                        ("position-area", value) if !matches!(value, Expr::Str(..)) => {
+                            "Beside `position-anchor`, Android takes one literal `position-area`. Write the value itself."
+                        }
+                        ("role", Expr::Str(role, _)) if role == "alertdialog" => {
+                            "Android shows a `role=\"alertdialog\"` popover as a system alert in the middle of the screen. Remove `position-anchor`."
+                        }
+                        _ => continue,
+                    };
+                    return err("lower-attr-value", why.to_string(), a.span);
+                }
+            }
+            if !has_box {
+                return err(
+                    "lower-attr-tag",
+                    format!("Put `{key}` on an element with a box."),
+                    a.span,
+                );
+            }
+            let name = match &a.value {
+                Expr::Str(s, _)
+                    if s.starts_with("--")
+                        && s.len() > 2
+                        && s.chars().all(|c| {
+                            c.is_alphanumeric() || matches!(c, '-' | '_') || !c.is_ascii()
+                        }) =>
+                {
+                    s
+                }
+                _ => {
+                    return err(
+                        "lower-attr-value",
+                        format!("Use one literal dashed name for `{key}`, such as `--field`."),
+                        a.span,
+                    )
+                }
+            };
+            if key == "anchor-name" {
+                self.names.insert(name.clone());
+            } else {
+                self.references.push((name.clone(), a.span));
+            }
+        }
+        Ok(())
     }
-    err(
-        "lower-css-position-area",
-        "`position-area` and `position-try-fallbacks` are admitted on a `popover` only: its anchor is the button whose `popovertarget` opens it. `anchor-name` and `position-anchor` are not implemented",
-        a.span,
-    )
+
+    pub fn check(&self) -> Result<(), LowerError> {
+        for (name, span) in &self.references {
+            if !self.names.contains(name) {
+                return err("lower-attr-value", format!("`position-anchor=\"{name}\"` has no matching box. Add `anchor-name=\"{name}\"` to the field or omit `position-anchor` to use the button."), *span);
+            }
+        }
+        Ok(())
+    }
 }
 /// A keyword CSS defines that no presenter builds: the row's reason, then
 /// the keywords an author may write instead.
@@ -412,7 +483,10 @@ pub(crate) fn check_style_value(
     let inferred = match ty {
         Ty::Option(inner)
             if **inner == Ty::Unknown
-                && matches!(a.value, Expr::Ternary(..) | Expr::Let { .. }) =>
+                && matches!(
+                    a.value,
+                    Expr::None(_) | Expr::Ternary(..) | Expr::Let { .. }
+                ) =>
         {
             contract_types::style_value(&a.value, scope, shapes).ok()
         }
@@ -440,6 +514,39 @@ pub(crate) fn check_style_value(
         })
     })
 }
+
+// A substitution can add digits, but cannot remove a decimal point or a unit.
+fn possible_z_index(parts: &[TemplatePart]) -> bool {
+    let literal: String = parts
+        .iter()
+        .filter_map(|part| match part {
+            TemplatePart::Text(s) => Some(s.as_str()),
+            TemplatePart::Expr(_) => None,
+        })
+        .collect();
+    let text = literal.trim_ascii();
+    if text
+        .strip_prefix(['+', '-'])
+        .unwrap_or(text)
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+    {
+        return true;
+    }
+    // A hole can supply any missing letters of the keyword.
+    let mut keyword = "auto".bytes();
+    text.bytes()
+        .all(|b| keyword.any(|c| b.eq_ignore_ascii_case(&c)))
+}
+
+pub(crate) fn shadow_text(a: &Attr, span: Span) -> LowerError {
+    LowerError {
+        id: "lower-attr-type",
+        message: format!("`{}` takes a string, as CSS writes a shadow", a.name),
+        span,
+    }
+}
+
 fn style_value(
     cx: &crate::cx::LowerCx,
     a: &Attr,
@@ -503,10 +610,16 @@ fn style_value(
             }
             _ => {}
         }
-        // A computed gradient is parsed where it is painted: a native host drops one its
-        // parse refuses while a browser paints it. The functions a template's own text
-        // already names are refused here, on every target, as a literal's are.
         if let Expr::Template(parts, _) = value {
+            if rows.contains(&StyleId::ZIndex) && !possible_z_index(parts) {
+                return err(
+                    "lower-attr-value",
+                    "Write `z-index` as an integer or `auto`, for example `z-index=2`",
+                    value.span(),
+                );
+            }
+            // Refuse gradient functions named in a template as in a literal. Otherwise a
+            // native host can drop the computed gradient while a browser paints it.
             if rows.contains(&StyleId::BackgroundImage) || rows.contains(&StyleId::MaskImage) {
                 let text: String = parts
                     .iter()
@@ -575,7 +688,7 @@ fn style_value(
             if rows.contains(&StyleId::PositionArea)
                 && !StyleId::PositionArea.enum_names().contains(&v.trim())
             {
-                return err("lower-css-position-area", format!("`position-area=\"{v}\"`: exact3 places an invoker's popover in a subset of CSS `position-area`: {}. Logical areas and other spellings are not implemented by the native top layers", StyleId::PositionArea.enum_names().join(", ")), span);
+                return err("lower-css-position-area", format!("`position-area=\"{v}\"`: exact3 places an invoker's popover in a subset of CSS `position-area`: {}", StyleId::PositionArea.enum_names().join(", ")), span);
             }
             if rows.contains(&StyleId::FlexBasis)
                 && matches!(
@@ -707,11 +820,7 @@ fn style_value(
             && (numeric_literal(value).is_some()
                 || (std::ptr::eq(value, &a.value) && matches!(ty, Ty::Number)))
         {
-            return err(
-                "lower-attr-type",
-                format!("`{}` takes a string, as CSS writes a shadow", a.name),
-                span,
-            );
+            return Err(shadow_text(a, span));
         }
         // The compiler checks every row's grammar (LLP 1053.000 §2).
         let literal = match value {
@@ -939,9 +1048,9 @@ fn computed_string_arm<'a>(
             none,
             ..
         } => {
-            let ty = match contract_types::infer(subject, scope, shapes) {
+            let ty = match scope.probe(subject, shapes) {
                 Ok(Ty::Option(inner)) => *inner,
-                Err(e) if e.id == "type-branches" => return Some(e.span),
+                Err(("type-branches", span)) => return Some(span),
                 _ => Ty::Unknown,
             };
             let mut inner = scope.clone();
@@ -959,7 +1068,7 @@ fn computed_string_arm<'a>(
         Expr::Let {
             name, value, body, ..
         } => {
-            let ty = contract_types::infer(value, scope, shapes).unwrap_or(Ty::Unknown);
+            let ty = scope.probe(value, shapes).unwrap_or(Ty::Unknown);
             let mut inner = scope.clone();
             inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
             let mut bound_body = bound.to_vec();
@@ -984,11 +1093,7 @@ fn computed_string_arm<'a>(
                     return result;
                 }
             }
-            matches!(
-                contract_types::infer(e, scope, shapes),
-                Ok(Ty::String | Ty::Enum(_))
-            )
-            .then_some(e.span())
+            matches!(scope.probe(e, shapes), Ok(Ty::String | Ty::Enum(_))).then_some(e.span())
         }
         Expr::Typed(inner, _, _) => computed_string_arm(inner, scope, shapes, rows, bound),
         Expr::Str(s, _)
@@ -998,294 +1103,12 @@ fn computed_string_arm<'a>(
         {
             None
         }
-        _ => match contract_types::infer(e, scope, shapes) {
+        _ => match scope.probe(e, shapes) {
             Ok(Ty::String | Ty::Enum(_)) => Some(e.span()),
-            Err(error) if error.id == "type-branches" => Some(error.span),
+            Err(("type-branches", span)) => Some(span),
             _ => None,
         },
     }
-}
-/// An ARIA state whose value is a word: the words it takes. When the first
-/// two are `true` and `false` it also takes a bool, written as one of them.
-pub(crate) fn aria_words(prop: PropId) -> Option<(&'static str, &'static [&'static str])> {
-    Some(match prop {
-        PropId::AccessibilityPressed => ("aria-pressed", &["true", "false", "mixed"]),
-        PropId::AccessibilityInvalid => ("aria-invalid", &["true", "false", "grammar", "spelling"]),
-        PropId::AccessibilityHasPopup => (
-            "aria-haspopup",
-            &["true", "false", "menu", "listbox", "tree", "grid", "dialog"],
-        ),
-        PropId::AccessibilityCurrent => (
-            "aria-current",
-            &["true", "false", "page", "step", "location", "date", "time"],
-        ),
-        PropId::AccessibilitySort => ("aria-sort", &["ascending", "descending", "none", "other"]),
-        _ => return None,
-    })
-}
-pub(crate) fn aria_takes_bool(words: &[&str]) -> bool {
-    words.starts_with(&["true", "false"])
-}
-/// An ARIA state that is a bool, written as the WAI-ARIA token: `aria-hidden="true"` is
-/// `aria-hidden=true` (WAI-ARIA 1.2 §8.2, "true/false"). Not an HTML boolean attribute, whose
-/// `disabled="false"` would mean present.
-pub(crate) fn aria_bool_literal(value: &Expr) -> Option<Expr> {
-    match value {
-        Expr::Some(inner, span) => aria_bool_literal(inner).map(|v| Expr::Some(Box::new(v), *span)),
-        Expr::Str(s, span) if s == "true" || s == "false" => Some(Expr::Bool(s == "true", *span)),
-        _ => None,
-    }
-}
-/// HTML's enumerated attributes with a Boolean IDL attribute.
-pub(crate) fn bool_words(prop: PropId) -> Option<(&'static str, &'static str)> {
-    match prop {
-        PropId::Spellcheck => Some(("true", "false")),
-        PropId::Autocorrect => Some(("on", "off")),
-        _ => None,
-    }
-}
-/// Whether a literal `target` is HTML's (empty, or `_blank`, `_self`,
-/// `_parent`, `_top`, matched ASCII case-insensitively) or a name an author
-/// may give a window: not starting with `_`, and not `window-<n>`.
-fn target_literal(s: &str) -> bool {
-    if let Some(rest) = s.strip_prefix('_') {
-        return ["blank", "self", "parent", "top"]
-            .iter()
-            .any(|k| rest.eq_ignore_ascii_case(k));
-    }
-    !s.strip_prefix("window-")
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-}
-/// A prop attribute's value by the prop's type: text for most, a bool for
-/// `disabled`, a whole number for `aria-level`, either for [`bool_words`].
-pub(crate) fn check_prop_value(
-    cx: &crate::cx::LowerCx,
-    name: &str,
-    value: &Expr,
-    span: Span,
-    prop: PropId,
-    ty: &Ty,
-) -> Result<(), LowerError> {
-    let syntax = prop_syntax(name, prop);
-    if let PropSyntax::Media(kind) = syntax {
-        media::check(kind, name, value, span)?;
-    }
-    if prop == PropId::SafeAreaExtend
-        && !matches!(value, Expr::Str(s, _) if exact_kernel_style::Direction::Ltr.image_edges(s).is_some())
-    {
-        return err("lower-attr-value", "`-exact-safe-area-extend` takes a literal list of distinct edges (top, end, bottom, start) or none", span);
-    }
-    if let PropSyntax::ImageHint(allowed) = syntax {
-        crate::images::check_value(prop, allowed, value, span)?;
-    }
-    if syntax == PropSyntax::Role {
-        crate::roles::check(value)?;
-    }
-    let ty = crate::roles::widget_value(prop, value, ty)?;
-    let want = tags::prop_ty(prop);
-    if prop == PropId::Popover
-        && matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::String | Ty::Enum(_) | Ty::Unknown))
-    {
-        return Ok(());
-    }
-    // @ref LLP 1030.004 D1 — HTML's keywords, in any case, or a window's
-    // name. `window-<n>` is the agent's label for an unnamed window.
-    if let (PropSyntax::Target, Expr::Str(s, _)) = (syntax, value) {
-        if !target_literal(s) {
-            return err(
-                "lower-attr-value",
-                format!(
-                    "`target` accepts {}; given \"{s}\"",
-                    vocab::accepts(prop).unwrap()
-                ),
-                span,
-            );
-        }
-    }
-    if syntax == PropSyntax::StatusBarStyle
-        && matches!(value, Expr::Str(s, _) if !matches!(s.as_str(), "light-content" | "dark-content" | "auto"))
-    {
-        return err(
-            "lower-attr-value",
-            "`status-bar-style` takes \"light-content\" (light text, for a dark surface), \"dark-content\" or \"auto\"",
-            span,
-        );
-    }
-    // @ref LLP 1075.003 §9.11 — a sheet's resting heights: UIKit's two named
-    // detents, CSS's `fit-content`, a positive point height, or a percentage
-    // of the sheet's maximum (§9.13).
-    if syntax == PropSyntax::Detent {
-        if let Expr::Str(s, _) = value {
-            use exact_kernel_style::detents::{validate, Error};
-            match validate(s) {
-                Ok(()) => {}
-                Err(Error::Word(word)) => return err(
-                    "lower-attr-value",
-                    format!(
-                        "`navigationDetent` accepts {}; given \"{word}\"",
-                        vocab::accepts(prop).unwrap()
-                    ),
-                    span,
-                ),
-                Err(Error::Fit) => return err(
-                    "lower-attr-value",
-                    format!("`navigationDetent` accepts {}: a content height can pass any other detent, and UIKit's go from shortest to tallest; given \"{s}\"", vocab::accepts(prop).unwrap()),
-                    span,
-                ),
-                Err(Error::Order(word)) => return err(
-                    "lower-attr-value",
-                    format!("`navigationDetent`'s heights go from shortest to tallest on every screen, as UIKit takes them; a point height and a share of the screen (`medium`, half, or a percentage) cross on some screen, so use one kind, each taller than the one before, with `large` last; given \"{word}\" in \"{s}\""),
-                    span,
-                ),
-            }
-        }
-    }
-    // @ref LLP 1045 D11 — HTML's `dir` words, one per source line; a literal,
-    // which never sends new words, says one for every line. The literal's
-    // place is the error's: through a component's prop, the caller's.
-    if syntax == PropSyntax::ParagraphDirs {
-        if let Some(s) = constant_text(value) {
-            let span = value.span();
-            if let Some(word) = s
-                .split_ascii_whitespace()
-                .find(|w| !matches!(*w, "ltr" | "rtl" | "auto"))
-            {
-                return err(
-                    "lower-attr-value",
-                    format!(
-                        "`paragraphDirs` accepts {}; given \"{word}\"",
-                        vocab::accepts(prop).unwrap()
-                    ),
-                    span,
-                );
-            }
-            if s.split_ascii_whitespace().nth(1).is_some() {
-                return err(
-                    "lower-paragraph-dirs-literal",
-                    format!("a literal `paragraphDirs` says one word, which every line takes: it never sends new words, so a list written here drifts from its lines with the first edit; bind a list the app derives from the value, `paragraphDirs=dirs`, one word per source line; given \"{s}\""),
-                    span,
-                );
-            }
-        }
-    }
-    // @ref LLP 1116.004 D1.2, LLP 1116.006 D2 — a stack's split on a wide window: off, or the list column's
-    // width; or, on a box in the root route, the detail pane's placeholder.
-    if syntax == PropSyntax::SplitWidth && matches!(value, Expr::Str(s, _) if s == "split") {
-        return err(
-            "lower-attr-value",
-            r#"`navigationSplit="split"` needs the keyed pane of a root route in a `stack` loop under a navigation `main` with `navigationBack`. Declare `split` on the parent route to use a different view structure."#,
-            span,
-        );
-    }
-    if syntax == PropSyntax::SplitWidth
-        && matches!(value, Expr::Str(s, _) if s != "none" && s != "placeholder" && !s.parse::<f64>().is_ok_and(|w| w.is_finite() && w > 0.0))
-    {
-        return err(
-            "lower-attr-value",
-            "`navigationSplit` takes \"none\" (the stack pushes on a wide window too) or the list column's width, a positive number, on the root route; or \"placeholder\" on a box in it, which the detail pane shows while nothing is selected",
-            span,
-        );
-    }
-    // A prop that takes one of a few words, and what its refusal says.
-    if let (PropSyntax::Words(allowed, why), Expr::Str(s, _)) = (syntax, value) {
-        if !allowed.contains(&s.as_str()) {
-            return err("lower-attr-value", why, span);
-        }
-    }
-    // @ref LLP 1053.000 D4 — a material is a name in the schema's table, or
-    // `none`, no material; each string a computed value can take is one.
-    if syntax == PropSyntax::Material {
-        let mut leaves = Vec::new();
-        string_leaves(value, &mut leaves);
-        for (name, at) in leaves {
-            if name != "none" && exact_kernel_style::generated::material(name).is_none() {
-                return err(
-                    "lower-attr-value",
-                    format!(
-                        "`backgroundMaterial=\"{name}\"` is not a material; materials: {}, or `none` for no material",
-                        exact_kernel_style::generated::MATERIALS.join(", ")
-                    ),
-                    if matches!(value, Expr::Str(..)) { span } else { at },
-                );
-            }
-        }
-    }
-    if prop == PropId::ImageSource {
-        symbols::check(cx, value, span)?;
-    }
-    if syntax == PropSyntax::Integer {
-        if let Some(number) = numeric_literal(value) {
-            if !whole_i64(number) {
-                return err(
-                    "lower-attr-value",
-                    format!(
-                        "`{name}` takes a whole number in the signed 64-bit range; given {number}"
-                    ),
-                    span,
-                );
-            }
-        }
-    }
-    // ARIA's word-valued states (`aria-pressed`'s `mixed`), or a bool.
-    if let PropSyntax::AriaWords(attr, words) = syntax {
-        let takes_bool = aria_takes_bool(words);
-        if matches!(value, Expr::Str(s, _) if !words.contains(&s.as_str())) {
-            let (last, rest) = words.split_last().unwrap();
-            let rest: Vec<String> = rest.iter().map(|w| format!("\"{w}\"")).collect();
-            let bool = if takes_bool { "a bool or " } else { "" };
-            return err(
-                "lower-attr-value",
-                format!("`{attr}` takes {bool}{} or \"{last}\"", rest.join(", ")),
-                span,
-            );
-        }
-        if takes_bool && matches!(ty, Ty::Bool) {
-            return Ok(());
-        }
-    }
-    if bool_words(prop).is_some() && matches!(ty, Ty::Bool) {
-        return Ok(());
-    }
-    let ok = matches!(
-        (want, ty),
-        (_, Ty::Unknown)
-            | (tags::PropTy::Str, Ty::String | Ty::Enum(_))
-            | (tags::PropTy::Bool, Ty::Bool)
-            | (tags::PropTy::Int | tags::PropTy::Float, Ty::Number)
-    ) || (matches!(prop, PropId::Text | PropId::NavigationKey)
-        && matches!(ty, Ty::Number));
-    if !ok && prop == PropId::Datetime {
-        return err(
-            "lower-time-instant",
-            crate::live_time::INSTANT_REFUSAL,
-            span,
-        );
-    }
-    if !ok {
-        return err(
-            "lower-attr-type",
-            format!(
-                "`{}` takes {}; this expression is `{}`{}",
-                name,
-                match want {
-                    tags::PropTy::Str => "a string",
-                    tags::PropTy::Bool => "a bool",
-                    tags::PropTy::Int => "a whole number",
-                    tags::PropTy::Float => "a number",
-                },
-                ty,
-                match (want, ty) {
-                    (tags::PropTy::Str, Ty::Id(..)) => ". Use `formatId(...)` to display the ID",
-                    (tags::PropTy::Str, Ty::Number | Ty::Bool) => {
-                        ": interpolate it in a template, `${…}`, or write `x.toString()`"
-                    }
-                    _ => "",
-                }
-            ),
-            span,
-        );
-    }
-    Ok(())
 }
 /// The string literals `e` can be: itself, or the arms of a `?:`, `match` or `let`.
 pub(crate) fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {
@@ -1323,24 +1146,12 @@ pub(crate) fn flex_longhands(value: &Expr) -> Option<(f64, f64, String)> {
     };
     Some((grow, shrink, basis))
 }
-/// Whether a `flex` bounds its box on the main axis by itself: a positive
-/// grow (it takes the container's free space), or a definite length basis,
-/// zero included (`flex="0 0 0px"` is an empty scrollport, as `height=0`
-/// is). `none`, `initial`, `unset`, `"0"` (grow 0 over a `0%` basis) and
-/// zero grow over `auto`, content or a zero percentage are not. A computed
-/// value is left to the bake's lint.
-pub(crate) fn flex_bounds(value: &Expr) -> bool {
-    let Some((grow, _, basis)) = flex_longhands(value) else {
-        return true;
-    };
-    grow > 0.0 || flex_basis_bounds(&basis)
-}
 /// Whether a literal flex basis is a definite length: not `auto`, a content
 /// keyword or a zero percentage.
 pub(crate) fn flex_basis_bounds(basis: &str) -> bool {
-    let basis = basis.trim();
+    let basis = basis.trim().to_ascii_lowercase();
     let intrinsic = matches!(
-        basis,
+        basis.as_str(),
         "auto" | "content" | "min-content" | "max-content" | "fit-content"
     );
     let zero_percent = basis

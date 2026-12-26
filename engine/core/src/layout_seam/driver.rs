@@ -330,6 +330,12 @@ impl super::LayoutRow {
             {
                 flags |= (width as u8) << 4;
             }
+            #[cfg(exact_host_appkit)]
+            if let Some(StyleValue::Keyword(value)) =
+                style.extension(StylePropId::OVERSCROLL_BEHAVIOR_Y)
+            {
+                flags |= (value as u8) << 2;
+            }
         }
         flags
     }
@@ -356,6 +362,10 @@ impl super::Extended {
     pub fn content_insets(&self) -> Option<[f32; 4]> {
         let edges = self.bounds.padding;
         (self.scroll().is_none() && edges != [0; 4]).then(|| edges.map(super::points))
+    }
+
+    pub fn overscroll_y(&self) -> u8 {
+        (self.edge_flags & super::OVERSCROLL_Y) >> 2
     }
 
     pub fn scrollbar_width(&self) -> u8 {
@@ -403,6 +413,9 @@ pub struct LayoutDelta {
     /// A measured leaf's first baseline from its content top, as the host measured
     /// it; zero for any other box. The box's `baseline` is held inside its height.
     pub first_line: i32,
+    /// The size a text shrank to in its box (`text-fit`), in 1/64 px; zero at its own size.
+    #[cfg(exact_text_fit)]
+    pub shrunk: i32,
     pub participates: bool,
     pub interior: Option<LayoutInterior>,
 }
@@ -432,6 +445,9 @@ pub type LayoutRetirement = Box<dyn FnMut() -> bool>;
 /// top, right, bottom, left and keyboard clearance in layout units.
 pub type InsetChange = (SlotId, usize, i32, i32);
 
+/// The box whose solver refused last, its refusal, and the solver's words if it has any.
+pub type RefusedBox = (SlotId, CoreFault, &'static str);
+
 // The session, driver and host share the core's diagnostic selection.
 #[cfg(exact_layout_diagnostics)]
 #[derive(Default)]
@@ -459,6 +475,9 @@ pub trait LayoutDriver: core::any::Any {
     #[cfg(exact_layout_diagnostics)]
     fn inset_changes(&self) -> &[InsetChange] {
         &[]
+    }
+    fn refused(&self) -> Option<RefusedBox> {
+        None
     }
     fn retire(self: Box<Self>) -> LayoutRetirement;
     /// Install the session's text measurer before its first turn.

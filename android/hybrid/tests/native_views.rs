@@ -159,6 +159,23 @@ mod native_view_tests {
             mirror.apply(&session.take_and_acknowledge_delta().unwrap());
             let status = mirror.by_test_id("status").unwrap();
             assert_eq!(mirror.nodes[&status].text, "Loads:1 Msg:tap:1");
+            for (event, error) in [
+                (r#"{"exact:event":"unheard","args":[]}"#, ""),
+                (
+                    r#"{"exact:event":"changed","args":[7]}"#,
+                    "event changed does not match its declaration",
+                ),
+            ] {
+                session.native_event(
+                    mirror.revision,
+                    node,
+                    gen,
+                    NativeEvent::Message as u32,
+                    event.into(),
+                    40,
+                );
+                assert_eq!(session.last_error(), error, "{event}");
+            }
         }
     }
 
@@ -883,6 +900,7 @@ class ExactFieldHost {
         var portX = 0f
         var portY = 0f
         var portScale = 1f
+        var portScaleY = 1f
         val drawInPort get() = port != 0
         var viewportClip: android.graphics.Rect? = null
     }
@@ -896,6 +914,7 @@ class ExactFieldHost {
     val scene = SceneState()
 }
 class CanvasPrimitives
+class OwnerGate { fun post(block: Runnable) = false }
 class Tier2Host {
     fun clear() {}
     fun removeNode(id: Int) {}
@@ -903,6 +922,8 @@ class Tier2Host {
     fun render(canvas: android.graphics.Canvas, node: SceneNode, l: Float, t: Float, r: Float, b: Float) {}
     fun invalidate(id: Int) {}
 }
+internal const val ROUTE_ZOOM = false
+internal fun SceneState.readRouteSources(buf: java.nio.ByteBuffer) = Unit
 internal const val GESTURE_TRANSFORMS = true
 class GestureController : CanvasGestureState() {
     var scene = SceneState()
@@ -939,7 +960,9 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     var hardwareLayerAcquireCount: Int = 0
     var exposedIdsForTest: Set<Int> = emptySet()
     var samples = emptyMap<Int, GestureController.TransformState>()
-    fun gestureTransform(id: Int): GestureController.TransformState? = samples[id]
+    var pressed = emptyMap<Int, GestureController.TransformState>()
+    fun restingTransform(id: Int): GestureController.TransformState? = samples[id]
+    fun gestureTransform(id: Int): GestureController.TransformState? = pressed[id] ?: samples[id]
     fun hasActiveGestureTransforms(): Boolean = samples.isNotEmpty()
     fun hiddenReorderRowId(): Int = 0
     fun setNativeViewTransformListener(listener: (() -> Unit)?) {}
@@ -979,14 +1002,18 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ProgressStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SelectMenuStub.kt"))
-            .arg(root.join("app/src/main/java/exact/android/ProgressStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/TextSelectionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/controls/Toggles.kt"))
+            .arg(root.join("app/src/main/java/exact/android/SliderStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WheelScrollStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
             .arg(root.join("app/src/main/java/exact/android/CaretStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/MaterialBackdropStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/BorderPatternStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/BoxShadowStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/HitSlopStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/PressFeedbackStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SceneCommands.kt"))
@@ -1005,6 +1032,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/CanvasEffects.kt"))
             .arg(root.join("app/src/main/java/exact/android/LayoutMotionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeyboardMotionStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/KeyboardDismissalStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactWindowInsets.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
@@ -1025,6 +1053,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/nativeviews/NativeViewBackdrop.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/OcclusionSyncCache.kt"))
             .arg(root.join("app/src/main/java/exact/android/nativeviews/ExactNativeViewHost.kt"))
+            .arg(root.join("app/src/main/java/exact/android/localcalls/ExactLocalCalls.kt"))
             .output()
             .expect("invoke kotlinc for prod sources");
         assert!(
@@ -1035,7 +1064,14 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
         );
 
         // 2. Compile JVM framework shims (Matrix + View/FrameLayout/Canvas/Accessibility stubs).
-        let mut java_stubs = vec![root.join("tests/jvm/stubs/android/graphics/Matrix.java")];
+        let mut java_stubs = [
+            "graphics/Matrix",
+            "widget/CompoundButton",
+            "widget/CheckBox",
+            "widget/Switch",
+        ]
+        .map(|name| root.join(format!("tests/jvm/stubs/android/{name}.java")))
+        .to_vec();
         fn collect_java_files(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
             for entry in std::fs::read_dir(dir).unwrap() {
                 let p = entry.unwrap().path();
@@ -1080,7 +1116,10 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("tests/jvm/NativeViewHostLifecycleTest.kt"))
             .arg(root.join("tests/jvm/NativeHandoffTest.kt"))
             .arg(root.join("tests/jvm/NativeViewHardeningTest.kt"))
+            .arg(root.join("tests/jvm/NativeServiceTest.kt"))
+            .arg(root.join("tests/jvm/Activity.kt"))
             .arg(root.join("tests/jvm/NativeStretchTest.kt"))
+            .arg(root.join("tests/jvm/ToggleStateTest.kt"))
             .output()
             .expect("invoke kotlinc for JVM tests");
         assert!(

@@ -18,6 +18,8 @@
 -keep class exact.android.MaterialBackdrop
 -keep class exact.android.GestureController$StyleSlot
 -keep class exact.android.ProgressKt
+-keep class exact.android.TogglesKt
+-keep class exact.android.SliderKt
 -keep class exact.android.ExactPickerHost
 -keep class exact.android.SelectHost
 -keep class exact.android.ExactActivity {
@@ -26,6 +28,12 @@
 -keep class exact.android.PlaybackService { public <init>(); }
 -keep class exact.android.ExactDocumentActivity { public <init>(); }
 -keep class exact.android.HapticNative {
+    public static native <methods>;
+}
+-keep class exact.android.SoundNative {
+    public static native <methods>;
+}
+-keep class exact.android.SoundOutput {
     public static native <methods>;
 }
 -keep class exact.android.OpenUrlNative {
@@ -45,6 +53,9 @@
     public static native <methods>;
 }
 -keep class exact.android.PageNative {
+    public static native <methods>;
+}
+-keep class exact.android.PlayerNative {
     public static native <methods>;
 }
 -keep class exact.android.SchemeNative {
@@ -89,7 +100,8 @@
 -keep class exact.android.Tier2Shaper {
     public <methods>;
 }
--dontwarn androidx.window.extensions.**
+# Android's default rules have this line too, and libraries refer to optional AndroidX classes.
+-dontwarn androidx.**
 -dontwarn android.net.http.**
 -dontwarn kotlin.**
 -dontwarn org.jetbrains.**
@@ -122,6 +134,9 @@
     public <init>();
 }
 -keep class exact.android.app.ExactModuleRelease_*
+-keep class exact.local.*.RustProvider {
+    native <methods>;
+}
 -keep class exact.android.NativeMeasurement {
     public static native <methods>;
 }

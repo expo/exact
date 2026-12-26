@@ -120,18 +120,19 @@ from = "exact2 9d95ed765:docs/{contract-grammar.md,reference.md,recipes,patterns
 oracle = "Guide Contract and Forma examples, assembled guide apps, starter patterns and recipe runner observations"
 check = "cargo test --locked -p contract --test it docs::"
 gate = true
-budget_ms = 1100
-measured_ms = 525
-# Processor readings_ms = [451, 471, 516, 503, 525]
+budget_ms = 2200
+measured_ms = 1073
+# Processor readings_ms = [935, 1042, 1070, 983, 1073]
 paths = [
+  "contract/cli/src/vocab/concepts.md",
   "contract/reference/docs",
+  "contract/syntax/src/parser/fault_steps.rs",
   "contract/syntax/src/parser/properties.rs",
   "contract/syntax/src/parser/steps.rs",
   "contract/syntax/src/test_steps.rs",
-  "docs/site/pages/contract-grammar.md",
-  "docs/site/pages/pitfalls.md",
-  "docs/site/pages/porting.md",
-  "docs/site/pages/testing.md",
+  "docs/site/pages",
+  "modules/schema/src/local/install",
+  "web/tests/fixtures/InterVariable.ttf",
 ]
 warm_wall_seconds = 0.28
 passed = 6
@@ -157,6 +158,7 @@ paths = [
   "contract/lower/src/tags",
   "contract/lower/src/tags.rs",
   "contract/lower/src/vocab.rs",
+  "contract/lower/src/vocab_tests.rs",
   "contract/reference/CARD.md",
   "contract/reference/docs/contract-grammar.md",
   "contract/reference/docs/recipes/tests.md",

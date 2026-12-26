@@ -46,8 +46,8 @@ impl Driver {
 
 #[test]
 #[cfg(all(
-    target_os = "macos",
-    target_arch = "aarch64",
+    any(target_os = "macos", target_os = "linux"),
+    target_pointer_width = "64",
     not(any(
         feature = "desktop-audio",
         feature = "loopback",
@@ -64,7 +64,10 @@ fn unsplit_hello_keeps_its_storage() {
     let hello = "component Hello:\n  view:\n    text \"Hello world\"\n";
     let d = Driver::launch(hello, "/", 667);
     assert!(std::mem::size_of_val(d.host.companion()) <= 104);
-    assert!(std::mem::size_of_val(&d.host) <= 7064);
+    // The engine for Linux also caches the sites of repeated rows inline.
+    let cache = if cfg!(target_os = "linux") { 32 } else { 0 };
+    let size = std::mem::size_of_val(&d.host) - cache;
+    assert!(size <= 6800, "the host takes {size} bytes inline");
 }
 
 #[test]
@@ -108,7 +111,7 @@ component App:
     nav = select(nav, name)
   view:
     main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column":
-      column flex=1 navigationKey=`${top(nav).id}` navigationBar="auto":
+      column flex=1 navigationKey=`${top(nav).id}` navigationBar="auto" navigationSource="photo":
         header testId="header":
           text "Chats" role="heading" aria-level=1
         text "body"
@@ -130,4 +133,69 @@ component App:
         d.click(at.x + at.w / 2, at.y + at.h / 2);
         assert_eq!(d.host.url(), url);
     }
+}
+
+#[test]
+fn a_clear_bar_draws_the_header_without_its_background() {
+    for (look, drawn) in [
+        ("auto", true),
+        ("opaque", true),
+        ("transparent", false),
+        ("clear", false),
+    ] {
+        let source = format!(
+            r##"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}` width="100%" height="100%":
+      column navigationKey=`${{top(nav).id}}` navigationBar="{look}" background-color="#ffffff":
+        header height=60 background-color="#ff0000":
+          text "Reading" role="heading" aria-level=2
+"##
+        );
+        let mut d = Driver::launch(&source, "/", 320);
+        let pixel = d.host.frame().unwrap().pixel(300, 50).unwrap();
+        assert_eq!(pixel == 0xffff0000, drawn, "{look}: {pixel:x}");
+    }
+}
+
+#[test]
+fn modal_route_keeps_the_tab_bar_out_of_pointer_and_keyboard_reach() {
+    let source = r#"routes nav:
+  tab home "/" Home:
+    edit "/edit" modal Edit
+  tab saved "/saved" Home
+component App:
+  action pick:
+    nav = select(nav, "saved")
+  view:
+    column width="100%" height="100%":
+      main flex=1:
+        outlet
+      row role="tablist" height=44:
+        button "Saved" role="tab" press=pick testId="saved" width=100 height=44
+component Home:
+  view:
+    text "Home"
+component Edit:
+  action close:
+    nav = back(nav)
+  view:
+    button "Close" press=close testId="close"
+"#;
+    let mut d = Driver::launch(source, "/edit", 320);
+    let close = d.host.find("close").unwrap();
+    let stops = [(); 3].map(|_| {
+        d.key("Tab");
+        d.host.focus()
+    });
+    d.click(50, 180);
+    assert_eq!(
+        (stops, d.host.url()),
+        ([Some(close); 3], "/edit".to_string())
+    );
+    d.key("BrowserBack");
+    d.click(50, 180);
+    assert_eq!(d.host.url(), "/saved");
 }

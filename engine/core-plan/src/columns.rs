@@ -29,6 +29,31 @@ pub struct ColumnLink {
     pub publish: Publish,
     #[cfg(exact_field_decorations)]
     pub decoration: fn(&str, &str) -> Option<[u32; 5]>,
+    #[cfg(exact_inline_atoms)]
+    pub atoms: crate::AtomLink,
+    /// An authored test leaves a style at its initial value while the core cannot read
+    /// the value that the app gives it.
+    #[cfg(not(exact_core_product))]
+    pub lenient: bool,
+    /// An authored test ignores what only a host shows or performs.
+    #[cfg(not(exact_core_product))]
+    pub authored: bool,
+}
+
+impl ColumnLink {
+    pub(crate) fn authored(&self) -> bool {
+        #[cfg(not(exact_core_product))]
+        return self.authored;
+        #[cfg(exact_core_product)]
+        false
+    }
+
+    pub(crate) fn lenient(&self) -> bool {
+        #[cfg(not(exact_core_product))]
+        return self.lenient;
+        #[cfg(exact_core_product)]
+        false
+    }
 }
 pub type Publish = fn(
     &'static Link,
@@ -45,7 +70,14 @@ pub const COLUMNS: ColumnLink = ColumnLink {
     },
     #[cfg(exact_field_decorations)]
     decoration: |_, _| None,
+    #[cfg(exact_inline_atoms)]
+    atoms: crate::AtomLink::NONE,
+    #[cfg(not(exact_core_product))]
+    lenient: false,
+    #[cfg(not(exact_core_product))]
+    authored: false,
     kind: if support::FIELD_PAINT
+        || support::INLINE_ATOMS
         || support::VIDEO_POLICY
         || support::WAKE_ROWS
         || support::ORIENTATION_ROWS
@@ -120,6 +152,13 @@ fn publish(
         let paint = value.map(|_| json.as_deref().map_or(Operand::Other, Operand::Text));
         return turn.set_column(store, id, column, kind, paint);
     }
+    #[cfg(exact_inline_atoms)]
+    if column == crate::vocab::PropId::AtomFaces as u16 {
+        let json = value.and_then(crate::atoms::faces_json);
+        turn.set_atoms(id, true, json.as_deref())?;
+        let faces = value.map(|_| json.as_deref().map_or(Operand::Other, Operand::Text));
+        return turn.set_column(store, id, column, kind, faces);
+    }
     let operand = value.map(|value| match value {
         Value::Bool(on) => Operand::Bool(*on),
         Value::Number(n) => Operand::Number(*n),
@@ -156,6 +195,27 @@ fn publish(
             ordinal.map(|i| StyleOperand::Value(StyleValue::Keyword(i as u16 + 1))),
         )?;
     }
+    // A view has the popover's own layout kind. Text keeps its kind and leaves the flow here.
+    // Without the start edges, its place beside the button would limit its width.
+    if cfg!(any(
+        not(exact_core_product),
+        exact_text_popover,
+        exact_popovers,
+        target_os = "linux"
+    )) && column == crate::vocab::PropId::Popover as u16
+        && turn.is_text(id)
+    {
+        use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleValue as V};
+        const ABSOLUTE: V = V::Keyword(2);
+        for (property, edge) in [
+            (P::POSITION, ABSOLUTE),
+            (P::TOP, V::Length(0)),
+            (P::LEFT, V::Length(0)),
+        ] {
+            let edge = value.map(|_| StyleOperand::Implied(edge));
+            turn.set_style_value(id, property, edge)?;
+        }
+    }
     if exact_core::layout_seam::SIZING_TITLES
         && column == crate::vocab::PropId::TextReservation as u16
     {
@@ -168,6 +228,10 @@ fn publish(
                 .and_then(Value::as_str)
                 .is_some_and(|s| s.eq_ignore_ascii_case("markdown"));
         turn.set_markdown(id, markdown)?;
+    }
+    #[cfg(exact_inline_atoms)]
+    if column == crate::vocab::PropId::Atoms as u16 {
+        turn.set_atoms(id, false, value.and_then(Value::as_str))?;
     }
     if column == crate::vocab::PropId::ViewBox as u16 {
         let size = if ok {
@@ -316,12 +380,13 @@ pub fn carried_kind(prop: u16) -> Option<Kind> {
     (COLUMNS.kind)(prop)
 }
 
-/// A range publishes a form-control row even when all its bounds are implicit.
+/// A range or a stepper publishes a form-control row even when all its bounds are implicit.
 pub fn needs_columns(p: &Plan) -> bool {
     crate::lists::uses_window(p)
         || authored_columns(p)
         || (crate::sites::BUTTON_METRICS && crate::needs_button_metrics(p))
         || crate::range_inputs(p).next().is_some()
+        || crate::needs_stepper(p)
 }
 
 fn authored_columns(p: &Plan) -> bool {
@@ -335,6 +400,10 @@ fn authored_columns(p: &Plan) -> bool {
 #[inline(always)]
 pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
     match (b.kind, columns) {
+        #[cfg(not(exact_core_product))]
+        (BindingKind::Style, Some(c)) if c.authored && crate::visibility::declaration(b) => {
+            Some(crate::authored::VISIBILITY)
+        }
         (BindingKind::Prop, Some(c)) => (c.kind)(b.id).map(|kind| Lower::Column(b.id, kind)),
         _ => None,
     }
@@ -347,7 +416,9 @@ pub(crate) fn rule_of(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> 
         return Some(Lower::Metadata);
     }
     support::binding(b.kind, b.id).or_else(|| match b.kind {
-        BindingKind::Style => crate::terminal_style(&crate::binding_name(b)),
+        BindingKind::Style => {
+            column(b, columns).or_else(|| crate::terminal_style(&crate::binding_name(b)))
+        }
         BindingKind::Prop => column(b, columns),
     })
 }

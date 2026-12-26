@@ -10,6 +10,8 @@
 
 use alloc::{borrow::ToOwned, format, string::String};
 mod locale;
+mod units;
+pub use locale::date_names;
 
 use core::fmt::Write;
 use exact_num::date::{civil, MONTHS, WEEKDAYS};
@@ -34,6 +36,12 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
                 return None;
             }
             let (data, cycle) = plan.format_data(locale)?;
+            if f == Stdlib::FormatDateRange {
+                return locale::format_date_range(args, data);
+            }
+            if f == Stdlib::FormatDuration {
+                return locale::format_duration(args, data);
+            }
             return locale::formatting(f, args, data, cycle);
         }
     }
@@ -51,8 +59,10 @@ pub fn formatting(f: Stdlib, args: &[Value], plan: &Plan) -> Option<Value> {
             )))
         }
         Stdlib::FormatDate => format_date(args),
+        Stdlib::FormatDateRange => format_date_range(args),
         Stdlib::FormatDay => format_day(args),
         Stdlib::FormatNumber => format_number(args),
+        Stdlib::FormatDuration => format_duration(args, &units::Words::DURATIONS),
         Stdlib::ToFixed => fixed(args),
         Stdlib::FormatDecimal => decimal(args),
         _ => None,
@@ -70,19 +80,84 @@ fn style(args: &[Value], i: usize) -> Option<&str> {
 /// `formatDate(input, utcOffset, style)` in `en-US`. Each `en-US` entry is its own
 /// function, so a product that calls one links that one.
 pub(super) fn format_date(args: &[Value]) -> Option<Value> {
-    let style = match style(args, 2)? {
+    let style = style(args, 2)?;
+    let wall = date_wall(args.first()?, num(args, 1)?);
+    if let Some((month, width)) = match style {
+        "weekday" => Some((false, 0)),
+        "weekday-narrow" => Some((false, 1)),
+        "weekday-short" => Some((false, 3)),
+        "month" => Some((true, 0)),
+        "month-short" => Some((true, 3)),
+        _ => None,
+    } {
+        return Some(Value::str(wall.map_or("", |w| {
+            let i = name_index(w, month);
+            let name = if month { MONTHS[i] } else { WEEKDAYS[i] };
+            if width == 0 {
+                name
+            } else {
+                &name[..width]
+            }
+        })));
+    }
+    let style = match style {
         "medium" => Style::Medium,
         "month-year" => Style::MonthYear,
         "month-day" => Style::MonthDay,
         "iso" => Style::Iso,
-        "weekday" => Style::Weekday,
-        "weekday-narrow" => Style::WeekdayNarrow,
+        "full" if exact_plan::FULL_DATES => {
+            return Some(Value::str(&wall.map_or(String::new(), |w| {
+                let (year, month, day) = civil(day_index(w));
+                let (month, weekday) = (MONTHS[month as usize - 1], WEEKDAYS[name_index(w, false)]);
+                format!("{weekday}, {month} {day}, {year}")
+            })));
+        }
         _ => return None,
     };
-    Some(match date_wall(args.first()?, num(args, 1)?) {
+    Some(match wall {
         Some(wall) => Value::str(&date(wall, style)),
         None => Value::str(""),
     })
+}
+
+fn name_index(wall: f64, month: bool) -> usize {
+    let days = day_index(wall);
+    if month {
+        civil(days).1 as usize - 1
+    } else {
+        (days + 4).rem_euclid(7) as usize
+    }
+}
+
+/// `formatDateRange(start, end, style)` in `en-US`.
+fn format_date_range(args: &[Value]) -> Option<Value> {
+    let (style, years) = match style(args, 2)? {
+        "medium" => (Style::Medium, Style::Medium),
+        "month-year" => (Style::MonthYear, Style::MonthYear),
+        "month-day" => (Style::MonthDay, Style::Medium),
+        _ => return None,
+    };
+    let Some((from, to, apart)) = range(args) else {
+        return Some(Value::str(""));
+    };
+    let mut out = match (apart, style) {
+        (Apart::Same, _) | (Apart::Days, Style::MonthYear) => {
+            return Some(Value::str(&date(to, style)));
+        }
+        (Apart::Months, Style::MonthYear) => {
+            MONTHS[civil(day_index(from)).1 as usize - 1].to_owned()
+        }
+        (Apart::Days | Apart::Months, _) => date(from, Style::MonthDay),
+        (Apart::Years, _) => date(from, years),
+    };
+    out.push_str(" – ");
+    match apart {
+        // Without the month's three letters and a space.
+        Apart::Days => out.push_str(&date(to, style)[4..]),
+        Apart::Years => out.push_str(&date(to, years)),
+        _ => out.push_str(&date(to, style)),
+    }
+    Some(Value::str(&out))
 }
 
 /// `formatDay(then, now, utcOffset, mode)` in `en-US`.
@@ -102,9 +177,18 @@ pub(super) fn format_number(args: &[Value]) -> Option<Value> {
     let n = num(args, 0)?;
     match (style(args, 1)?, num(args, 2)) {
         ("compact", _) => Some(compact(n)),
+        ("file", _) if exact_plan::FILE_SIZES => {
+            Some(Value::str(&units::file_size(n, &units::Words::FILE_SIZES)))
+        }
         (s @ ("decimal" | "percent"), Some(d)) => styled(n, s, "", Some(digits(d, 100)? as usize)),
         (s, _) => styled(n, s, style(args, 2).unwrap_or(""), None),
     }
+}
+
+/// `formatDuration(ms, style, units)` in the language of `words`.
+fn format_duration(args: &[Value], words: &units::Words<'_>) -> Option<Value> {
+    let text = units::duration(num(args, 0)?, style(args, 1)?, style(args, 2)?, words)?;
+    Some(Value::str(&text))
 }
 
 /// `toFixed(x, digits)`.
@@ -128,6 +212,32 @@ fn date_wall(input: &Value, offset: f64) -> Option<f64> {
     Some(days as f64 * 86_400_000.0)
 }
 
+/// The largest field in which two dates differ.
+#[derive(Clone, Copy, PartialEq)]
+enum Apart {
+    Same,
+    Days,
+    Months,
+    Years,
+}
+
+/// The midnights of `formatDateRange`'s two day keys, unless one is invalid.
+fn range(args: &[Value]) -> Option<(f64, f64, Apart)> {
+    let day = |i: usize| date_wall(args.get(i)?, 0.0);
+    let (from, to) = (day(0)?, day(1)?);
+    let ((y, m, d), (year, month, day)) = (civil(day_index(from)), civil(day_index(to)));
+    let apart = if y != year {
+        Apart::Years
+    } else if m != month {
+        Apart::Months
+    } else if d != day {
+        Apart::Days
+    } else {
+        Apart::Same
+    };
+    Some((from, to, apart))
+}
+
 /// A `formatDate` style.
 #[derive(Clone, Copy, PartialEq)]
 enum Style {
@@ -135,8 +245,6 @@ enum Style {
     MonthYear,
     MonthDay,
     Iso,
-    Weekday,
-    WeekdayNarrow,
 }
 
 /// `Sep 26, 2026` (`{ dateStyle: "medium" }`), `September 2026`
@@ -146,15 +254,6 @@ enum Style {
 /// the long ones.
 fn date(wall: f64, style: Style) -> String {
     let days = day_index(wall);
-    if matches!(style, Style::Weekday | Style::WeekdayNarrow) {
-        let name = WEEKDAYS[(days + 4).rem_euclid(7) as usize];
-        return if style == Style::Weekday {
-            name
-        } else {
-            &name[..1]
-        }
-        .to_owned();
-    }
     let (year, month, day) = civil(days);
     let mut out = String::with_capacity(16);
     if style == Style::Iso {
@@ -396,7 +495,7 @@ fn compact(n: f64) -> Value {
 /// `Intl.NumberFormat("en-US", { style: "currency", currency })` (ICU 78.1)
 /// prints them. A symbol that ends in a letter is set apart from the number
 /// by a no-break space (`CHF 5.00`), as ICU's currency spacing does.
-const CURRENCIES: [(&str, &str, u32); 24] = [
+pub const CURRENCIES: [(&str, &str, u32); 24] = [
     ("USD", "$", 2),
     ("EUR", "€", 2),
     ("GBP", "£", 2),

@@ -2,6 +2,30 @@ import ObjectiveC
 import UIKit
 
 private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
+private func joinLayout(_: some UIView, _: CALayer, _: [String], _ change: () -> Void) { change() }
+private func drawnAlpha<T>(_: T, _ effect: ExactSceneEffect?) -> CGFloat {
+  CGFloat(effect?.opacity ?? 1)
+}
+
+/// Whether the shadow behind a box can show through it, at rest or in a motion.
+@MainActor private func showsThrough(
+  _ node: ExactSceneNode, _ paint: ExactScenePaint, _ snapshot: Snapshot, _ before: Bool
+) -> Bool {
+  let id = node.node
+  if drawnAlpha(node, snapshot.row(id, .effect)) < 1 { return true }
+  if paint.background_light & paint.background_dark & 255 != 255 { return true }
+  if snapshot.row(id, .keyframeanim) as ExactSceneKeyframeAnim? != nil { return true }
+  // Flag 1 is a pressed opacity and 8 a pressed background.
+  let press: ExactScenePressFeedback? = snapshot.row(id, .pressfeedback)
+  if let press, press.flags & 1 != 0 { return true }
+  if let press, press.flags & 8 != 0, press.bg_light & press.bg_dark & 255 != 255 { return true }
+  // Style 8 is an opacity that a gesture drives.
+  let gesture: ExactSceneGesture? = snapshot.row(id, .gesture)
+  if let gesture, gesture.style_mask & 8 != 0 { return true }
+  // A transition of opacity (2) or background (64) keeps the mask while the box turns opaque.
+  let motion: ExactSceneTransform? = snapshot.row(id, .transform)
+  return before && (motion?.transitions ?? 0) & 66 != 0
+}
 
 /// Session-owned outer and inset shadows (LLP 1258.003 D2).
 @MainActor final class BoxShadowHost {
@@ -11,11 +35,12 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
   private struct Carriers {
     var outer = [CALayer](), inset = [CALayer]()
     weak var owner: UIView?
+    var alpha = AlphaShadow()
     var unregister: (() -> Void)?
     var dynamic = false, dark = false
     var wire: String?
     var outerSpecs = [ShadowLayer](), insetSpecs = [ShadowLayer]()
-    var box = (CGSize.zero, SIMD4<Float>.zero, SIMD8<Float>.zero)
+    var box = (CGSize.zero, SIMD4<Float>.zero, SIMD8<Float>.zero, false)
 
     @MainActor mutating func paint(for view: UIView, wireChanged: Bool = false) {
       let isDark = view.traitCollection.userInterfaceStyle == .dark
@@ -29,25 +54,45 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
         layer.shadowOpacity = Float(rgba & 255) / 255
         if wireChanged {
           layer.shadowOffset = CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY))
-          layer.shadowRadius = CGFloat(max(0, spec.blur)) * 0.5
+          layer.shadowRadius = CGFloat(spec.blur) * (spec.drop ? 1 : 0.5)
         }
       }
       for (layer, spec) in zip(outer, outerSpecs.reversed()) { apply(layer, spec) }
       for (layer, spec) in zip(inset, insetSpecs) { apply(layer, spec) }
+      alpha.paint(apply)
     }
 
-    @MainActor mutating func shape(_ size: CGSize, _ p: ExactScenePaint, _ wireChanged: Bool) {
+    @MainActor mutating func shape(
+      _ session: SessionView, _ size: CGSize, _ p: ExactScenePaint, _ cut: Bool,
+      _ wireChanged: Bool
+    ) {
       let edges = SIMD4(p.top, p.right, p.bottom, p.left)
       let corners = SIMD8(
         p.top_left_x, p.top_left_y, p.top_right_x, p.top_right_y,
         p.bottom_right_x, p.bottom_right_y, p.bottom_left_x, p.bottom_left_y)
-      guard wireChanged || box != (size, edges, corners) else { return }
-      box = (size, edges, corners)
+      guard wireChanged || box != (size, edges, corners, cut) else { return }
+      box = (size, edges, corners, cut)
 
       let (w, h) = (size.width, size.height)
       let radii = paintRadii(p)
       for (layer, spec) in zip(outer, outerSpecs.reversed()) {
-        layer.shadowPath = BoxShadowHost.path(size, radii, CGFloat(spec.spread))
+        let path = BoxShadowHost.path(size, radii, CGFloat(spec.spread))
+        if layer.shadowPath != path {
+          joinLayout(session, layer, ["shadowPath"]) { layer.shadowPath = path }
+        }
+        // A box that stays opaque hides the shadow under it. Only other boxes pay for a mask.
+        guard cut else {
+          layer.mask = nil
+          continue
+        }
+        let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
+        suppressLayerActions(mask)
+        mask.fillRule = .evenOdd
+        let outside = BoxShadowHost.outside(
+          size, radii, path, CGSize(width: CGFloat(spec.offsetX), height: CGFloat(spec.offsetY)),
+          CGFloat(spec.blur))
+        joinLayout(session, mask, ["path"]) { mask.path = outside }
+        layer.mask = mask
       }
 
       guard !inset.isEmpty else { return }
@@ -58,7 +103,7 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       let inner = insetRadii(radii, p, radiusScale(radii, w, h))
       let clip = roundedBoxPath(0, 0, local.width, local.height, inner)
       for (layer, spec) in zip(inset, insetSpecs) {
-        layer.frame = padding
+        session.frameLayer(layer, padding)
         guard !padding.isEmpty else { continue }
         layer.mask?.frame = local
         (layer.mask as? CAShapeLayer)?.path = clip
@@ -70,7 +115,10 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
         let path = UIBezierPath(rect: outerRect)
         let hole = BoxShadowHost.path(local.size, inner, s, inset: true)
         if !hole.isEmpty { path.append(UIBezierPath(cgPath: hole).reversing()) }
-        layer.shadowPath = path.cgPath
+        let cgPath = path.cgPath
+        if layer.shadowPath != cgPath {
+          joinLayout(session, layer, ["shadowPath"]) { layer.shadowPath = cgPath }
+        }
       }
     }
   }
@@ -107,7 +155,8 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       guard let parsed = ShadowWire.decode(wire), !parsed.isEmpty else { return retire(id) }
       entry.wire = wire
       entry.dynamic = parsed.contains { $0.lightRgba != $0.darkRgba }
-      entry.outerSpecs = parsed.filter { !$0.inset }
+      entry.alpha.update(parsed)
+      entry.outerSpecs = parsed.filter { !$0.inset && !$0.drop }
       entry.insetSpecs = parsed.filter(\.inset)
       func resize(_ layers: inout [CALayer], count: Int, inset: Bool) {
         while layers.count > count { layers.removeLast().removeFromSuperlayer() }
@@ -134,7 +183,8 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
     let placement = session.placement(id)
     let frame = placement?.1 ?? node.frame
     let owner = targetView ?? placement?.0 ?? session
-    entry.paint(for: owner, wireChanged: wireChanged)
+    let mounted = entry.alpha.mount(targetView)
+    entry.paint(for: owner, wireChanged: wireChanged || mounted)
     // UIKit can deliver an inherited scheme after the scene and scope walks have finished.
     let observed = entry.dynamic ? owner : nil
     if entry.owner !== observed {
@@ -142,13 +192,18 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
       entry.owner = observed
       entry.unregister = observed.map { observeAppearance(of: $0, id: id) }
     }
-    entry.shape(frame.size, snapshot.row(id, .paint) ?? ExactScenePaint(), wireChanged)
+    let paint = snapshot.row(id, .paint) ?? ExactScenePaint()
+    let cut = showsThrough(node, paint, snapshot, entry.box.3)
+    entry.shape(session, frame.size, paint, cut, wireChanged)
     let (z, transform) = (targetHostLayer?.zPosition ?? 0, targetHostLayer?.transform)
     let anchor = paintLayer?.superlayer == nil ? targetView?.layer : paintLayer
 
     // Render outer layers in reverse authored order so layer 0 paints topmost behind the box.
     for layer in entry.outer {
       session.frameLayer(layer, frame)
+      if let mask = layer.mask, mask.contentsScale != session.traitCollection.displayScale {
+        mask.contentsScale = session.traitCollection.displayScale
+      }
       if let transform, !CATransform3DEqualToTransform(layer.transform, transform) {
         layer.transform = transform
       }
@@ -177,8 +232,9 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
 
   func outerLayers(for id: UInt32) -> [CALayer] { entries[id]?.outer ?? [] }
   func retire(_ id: UInt32) {
-    guard !entries.isEmpty, let entry = entries.removeValue(forKey: id) else { return }
+    guard !entries.isEmpty, var entry = entries.removeValue(forKey: id) else { return }
     entry.unregister?()
+    _ = entry.alpha.mount(nil)
     for l in entry.outer { l.removeFromSuperlayer() }
     for l in entry.inset { l.removeFromSuperlayer() }
   }
@@ -244,6 +300,19 @@ private func inheritShadowKeyframes(_: some CALayer, _: CALayer) {}
     let fit = radiusScale(r, size.width, size.height)
     let radii = r.map { (spread($0.0 * fit, s), spread($0.1 * fit, s)) }
     return roundedBoxPath(b.minX, b.minY, b.width, b.height, radii)
+  }
+
+  // CSS cuts an outer shadow off inside the border box (CSS Backgrounds 3 §7.1.1). Fill, with the
+  // even-odd rule, all that the shadow reaches except the box.
+  static func outside(
+    _ size: CGSize, _ r: Radii, _ caster: CGPath, _ offset: CGSize, _ blur: CGFloat
+  ) -> CGPath {
+    let reach = caster.boundingBox.offsetBy(dx: offset.width, dy: offset.height)
+      .union(CGRect(origin: .zero, size: size)).insetBy(dx: -2 * blur - 1, dy: -2 * blur - 1)
+    let path = CGMutablePath()
+    path.addRect(reach)
+    path.addPath(BoxShadowHost.path(size, r, 0))
+    return path
   }
 
   static func spread(_ r: CGFloat, _ s: CGFloat) -> CGFloat {

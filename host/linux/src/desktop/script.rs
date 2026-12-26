@@ -2,6 +2,8 @@
 use super::*;
 #[cfg(all(feature = "origin", feature = "script"))]
 use crate::worker::Request;
+#[cfg(feature = "script")]
+use crate::worker::Requests;
 #[cfg(feature = "documents")]
 pub(super) use crate::worker::Store;
 #[cfg(feature = "script")]
@@ -12,19 +14,34 @@ use crate::worker::QUEUE_CAPACITY;
 use crate::Answer;
 #[cfg(feature = "script")]
 use exact_plan::Plan;
+#[cfg(feature = "script")]
+use std::path::PathBuf;
 #[cfg(all(feature = "account", feature = "script"))]
 use std::sync::mpsc::SyncSender;
 #[cfg(feature = "origin")]
 use std::sync::Arc;
 
 #[cfg(feature = "script")]
-pub fn run<const MOTION: bool>() -> Result<(), String> {
-    let provider = api::MotionWindow::Script.presenter(MOTION);
+pub fn run<const MOTION: bool, S: Requests + Default>() -> Result<(), String> {
+    let window = match S::HTTP {
+        true => api::MotionWindow::ScriptHttp,
+        false => api::MotionWindow::Script,
+    };
+    let provider = window.presenter(MOTION);
     let Some((bundle, dev, entry)) = entry::package_for::<MOTION>(provider)? else {
         return Ok(());
     };
-    let (mut app, plan) =
-        bundle.decode(|data| api::script::decode_window::<MOTION>(data, provider))?;
+    let (mut app, plan) = bundle.decode(|data| match S::HTTP {
+        true => api::script::decode_sending::<MOTION>(data, provider),
+        false => api::script::decode_window::<MOTION>(data, provider),
+    })?;
+    if S::HTTP
+        && std::env::args_os()
+            .nth(1)
+            .is_some_and(|arg| arg == "--verify")
+    {
+        return Ok(());
+    }
     if dev && !app.dev {
         return Err("Use a development build for --dev".into());
     }
@@ -32,9 +49,22 @@ pub fn run<const MOTION: bool>() -> Result<(), String> {
     let Some(api::Payload::Script(module)) = app.payload.take() else {
         return Err("Missing app.ts module".into());
     };
-    windows::run::<MOTION, _>(app, plan, entry, dev, move |plan| {
-        Worker::<false>::open(plan.clone(), module.clone(), None)
-    })
+    let open = opener::<S>(data_dir(&app), module);
+    windows::run::<MOTION, _>(app, plan, entry, dev, open)
+}
+
+/// Starts the worker of each window. The windows share the app's folder, and each has its own
+/// picked files.
+#[cfg(feature = "script")]
+pub(super) fn opener<S: Requests + Default>(
+    folder: Result<PathBuf, String>,
+    module: Vec<u8>,
+) -> impl Fn(&Plan) -> Result<Worker<false, S>, String> {
+    move |plan| {
+        let files = S::default();
+        files.keep(folder.clone());
+        Worker::open(plan.clone(), module.clone(), None, files)
+    }
 }
 
 #[cfg(feature = "origin")]
@@ -62,7 +92,7 @@ impl<C> CollectionCalls<C> {
         input: Sender<Action>,
     ) -> Result<Self, String> {
         Ok(Self::attach(
-            Worker::open(plan.clone(), module, None)?,
+            Worker::open(plan.clone(), module, None, ())?,
             input,
         ))
     }
@@ -76,7 +106,7 @@ impl<C> CollectionCalls<C> {
 
     #[cfg(feature = "script")]
     fn attach(worker: Worker<false>, input: Sender<Action>) -> Self {
-        let live = Arc::downgrade(&worker._owner);
+        let live = Arc::downgrade(&worker.owner);
         Self::new(Destination::Script(worker), move || {
             if live.upgrade().is_some() {
                 let _ = input.send(Action::Wake);
@@ -129,7 +159,7 @@ impl<C> CollectionCalls<C> {
     }
 
     pub(super) fn drain(&mut self, mut deliver: impl FnMut(C, exact_engine_api::Reply)) {
-        for message in self.replies.take() {
+        for message in self.replies.take(true) {
             let crate::answer::Mail::Called(id, result) = message else {
                 unreachable!("only application calls use this mailbox")
             };

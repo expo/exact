@@ -38,12 +38,8 @@ fn published(state: &str, actions: &str, view: &str) -> (String, Vec<String>) {
         format!("component App\n{state}{actions}  view\n    column\n{view}"),
     )
     .unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result =
+        crate::build_unmeasured(&crate::tests::options(dir.path(), &dir.path().join("site")));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let needs = result.result["control_needs"]["index.html"]["union"]
         .as_array()
@@ -143,12 +139,7 @@ component App:
     )
     .unwrap();
     let out = app.join("site");
-    let result = crate::build_unmeasured(&crate::Build {
-        app: app.into(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build_unmeasured(&crate::tests::options(app, &out));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = |path: &str| std::fs::read_to_string(out.join(path)).unwrap();
     assert!(html("login/index.html").contains(" form=\""));
@@ -337,8 +328,7 @@ const REFERENCE: &Gated = &[
             &["controlDrop(node);"],
             &["controlDrop(child);"],
             &["function controlDrop("],
-            &["if(n._retired)return 'Dropped';"],
-            &["if(!n.isConnected||!r.contains(n))return 'Dropped';"],
+            &["if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';"],
             &[
                 "if(r.contains(n))controlRepair(n);",
                 "if(r.contains(n)&&!(n._offer&&!run))controlRepair(n);",
@@ -429,7 +419,7 @@ const ADMITTED: &[Site] = &[
     (REMOVABLE, "controlDrop(child);", |_| true),
     (REMOVABLE, "function controlDrop(", |_| true),
     (REMOVABLE, "if(n._retired||!r.isConnected||!r.contains(n))return 'Dropped';", line),
-    (REMOVABLE, "if(n._retired)return 'Dropped';if(!n.isConnected||!r.contains(n))return 'Dropped';", |r| r.carrier == Multi),
+    (REMOVABLE, "if(n._retired||!n.isConnected||!r.contains(n))return 'Dropped';", |r| r.carrier == Multi),
     (REMOVABLE, "finally{if(!n._retired)controlRepair(n);}", line),
     (REMOVABLE, "if(r.contains(n))controlRepair(n);", |r| r.carrier == Multi),
     (REMOVABLE, "n._hold=false;if(!n._retired)controlRepair(n);}", line),
@@ -521,12 +511,7 @@ fn fixture(name: &str) -> (String, exact_plan::Plan) {
         .join("../apps/web-fixture")
         .join(name);
     let dir = tempfile::tempdir().unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: app.clone(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build_unmeasured(&crate::tests::options(&app, &dir.path().join("site")));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
     let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
@@ -588,6 +573,7 @@ fn admitted_writer(plan: &Plan, hooks: &Hooks, render: Render) -> String {
         cold,
         &Default::default(),
         &[],
+        "",
         true,
         false,
         false,
@@ -793,6 +779,7 @@ fn recorder_samples_the_kinds_of_field_its_plan_has() {
         cold,
         &Default::default(),
         &[],
+        "",
         true,
         false,
         false,
@@ -1112,12 +1099,7 @@ fn every_page_without_retirement_holds_its_controls_unconditionally() {
         if !crate::projection::nodes::controlled(&plan) {
             continue;
         }
-        let options = crate::Build {
-            app: app.clone(),
-            out: out.path().join("site"),
-            development: false,
-            fragment: None,
-        };
+        let options = crate::tests::options(app, &out.path().join("site"));
         let Ok(site) = crate::prepare_checked(&options, &mut census, Some(&checked)) else {
             continue;
         };
@@ -1206,12 +1188,7 @@ component App:
     )
     .unwrap();
     std::fs::write(app.join("app.contract"), source).unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: app.clone(),
-        out: out.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result = crate::build_unmeasured(&crate::tests::options(&app, &out.path().join("site")));
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(out.path().join("site/index.html")).unwrap();
     assert!(!html.contains("node.selectionEnd"), "a range has no caret");
@@ -1274,9 +1251,18 @@ fn keeps_focus_in(fragment: Option<&str>, source: &str, development: bool) -> bo
     if fragment.is_some() {
         placement = placement.replace("document.activeElement", "focusHere()");
     }
-    std::fs::read_to_string(request.out.join("index.html"))
-        .unwrap()
-        .contains(&placement)
+    // The walk of a page that can drop the field steps over what leaves (`leaving.rs`).
+    let holds = placement
+        .replace(
+            "cursor=node.nextElementSibling",
+            "cursor=stay(node.nextElementSibling)",
+        )
+        .replace(
+            "cursor?.nextElementSibling",
+            "stay(cursor?.nextElementSibling)",
+        );
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    html.contains(&placement) || html.contains(&holds)
 }
 
 #[test]
@@ -1397,4 +1383,92 @@ component App:
     let row = "        column:";
     let target = source.replace(row, "        column tabindex=0:");
     assert!(keeps_focus(&target, false));
+}
+
+#[test]
+fn only_a_page_that_can_hold_a_dialog_in_an_inert_part_looks_for_the_dialog() {
+    let page = |view: &str| {
+        let source = format!("component App:\n  state locked = true\n  view:\n    column:\n{view}");
+        Inert::for_plan(&Plan::new(&contract::compile(&source).unwrap()))
+    };
+    let dialog = "dialog aria-label=\"Panel\":\n";
+    let text = "text \"Hi\"\n";
+    let inside = page(&format!(
+        "      column inert=locked:\n        column:\n          {dialog}            {text}"
+    ));
+    assert_eq!(inside, Inert::Modal(None));
+    let beside = format!("      column inert=locked:\n        {text}      {dialog}        {text}");
+    let own = format!("      dialog inert=locked aria-label=\"Panel\":\n        {text}");
+    let open = format!("      {dialog}        {text}");
+    for view in [beside, own, open] {
+        assert_eq!(page(&view), Inert::Ancestors, "{view}");
+    }
+}
+
+#[test]
+fn a_component_does_not_move_a_dialog_into_an_inert_part_unless_it_holds_its_children() {
+    let page = |view: &str| {
+        let source = format!(
+            r#"component App:
+  state locked = true
+  view:
+    column:
+      Card():
+        text "First"
+      Card():
+        text "Second"
+{view}
+component Panel:
+  view:
+    column:
+      dialog aria-label="Panel":
+        text "Hi"
+
+component Card:
+  slot
+  view:
+    column:
+      text "Card"
+      children
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert!(!plan.component_defs.is_empty(), "{view}");
+        Inert::for_plan(&Plan::new(&plan))
+    };
+    let locked = "      column inert=locked:\n        text \"Locked\"\n";
+    let twice = "      Panel()\n      Panel()\n";
+    assert_eq!(page(&format!("{locked}{twice}")), Inert::Ancestors);
+    for inside in [
+        format!("{locked}        Panel()\n{twice}"),
+        format!("{locked}        if locked:\n          Panel()\n"),
+        format!("{locked}      Card():\n        Panel()\n"),
+    ] {
+        assert_eq!(page(&inside), Inert::Modal(None), "{inside}");
+    }
+}
+
+#[test]
+fn a_media_event_leaves_a_checkbox_open_in_a_dialog_that_escapes_an_inert_part() {
+    let log = |inert| {
+        let cold = ColdControls {
+            choice_reader: true,
+            checked_reader: true,
+            media: true,
+            media_log: true,
+            inert,
+            ..Default::default()
+        };
+        let script = cold.activation();
+        let (_, rest) = script.split_once("if(e===0)p.open=!").unwrap();
+        rest.split_once(';').unwrap().0.to_owned()
+    };
+    assert_eq!(
+        log(Inert::Ancestors),
+        "n.matches(':disabled,[inert],[inert] *')"
+    );
+    assert_eq!(
+        log(Inert::Modal(None)),
+        "(n.matches(':disabled')||n.closest('[inert],dialog:modal')?.matches('[inert]'))"
+    );
 }

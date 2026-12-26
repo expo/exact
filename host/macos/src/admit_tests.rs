@@ -21,6 +21,56 @@ fn macos_refuses_a_dblclick_position_after_bound_arguments() {
 }
 
 #[test]
+fn macos_refuses_dblclick_where_a_native_view_keeps_the_mouse() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |element: &str| {
+        let source = format!(
+            "component App:\n  state on = false\n  state words = \"\"\n  action edit:\n    on = true\n  view:\n    column:\n      {element}\n"
+        );
+        admit_plan(&contract::compile(&source).unwrap(), dir.path(), false)
+    };
+    for element in [
+        r#"button "Travel" press=edit dblclick=edit aria-pressed=on"#,
+        "box dblclick=edit",
+        r#"text "Travel" dblclick=edit"#,
+        r#"image "symbol:star" alt="Star" dblclick=edit"#,
+    ] {
+        check(element).unwrap_or_else(|e| panic!("{element}: {e:?}"));
+    }
+    for element in [
+        r#"input bind=words aria-label="Name" dblclick=edit"#,
+        r#"input type="range" min=0 max=9 value=3 aria-label="Size" dblclick=edit"#,
+        "scroll height=80 dblclick=edit",
+    ] {
+        let errors = check(element).unwrap_err();
+        let error = errors
+            .iter()
+            .find(|e| e.key.as_deref() == Some("host.macos.dblclick-target"))
+            .unwrap_or_else(|| panic!("{element}: {errors:?}"));
+        assert!(!error.sites.is_empty() && error.guidance.is_some());
+    }
+}
+
+#[test]
+fn macos_refuses_a_pan_event_after_bound_arguments() {
+    let src = r#"component App:
+  state x = 0
+  action settle(n: number, vx: number, vy: number, e: PanEvent):
+    x = n + e.dx
+  view:
+    box gesture="pan(x)" panrelease=settle(1)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
+    let errors = check(src).unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("PanEvent")
+        && e.guidance
+            .as_deref()
+            .is_some_and(|g| g.contains("without gesture"))));
+    check(&src.replace(", e: PanEvent", "").replace("e.dx", "vx")).unwrap();
+}
+
+#[test]
 fn macos_presents_refresh_with_and_without_other_native_hints() {
     let source = r#"component App
   state count = 0
@@ -45,6 +95,37 @@ fn macos_presents_refresh_with_and_without_other_native_hints() {
     let cfg = crate::MacosAppConfig::defaults_for("scroll");
     let (_, links) = crate::build::emit_links(&crate::build::select_for_plan(&plain, &cfg, true));
     assert!(!links.contains("class MacRefreshControl"));
+}
+
+/// A shared host takes no host commands, so the result of a reveal would never come.
+#[test]
+fn macos_reports_the_end_of_a_reveal_only_in_a_standalone_app() {
+    let source = |then: &str| {
+        let source = r#"component App
+  state log = ""
+  action finished(outcome: string)
+    log = outcome
+  action go
+    scrollIntoView("end"THEN)
+  view
+    scroll height=100
+      button "Go" press=go
+      text log id="end"
+"#;
+        contract::compile(&source.replace("THEN", then)).unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let refused = |plan: &exact_plan::Plan, origin: bool| {
+        admit_plan(plan, dir.path(), origin).is_err_and(|refusals| {
+            refusals
+                .iter()
+                .any(|r| r.key.as_deref() == Some("command.scrollIntoView.then"))
+        })
+    };
+    let then = source(", then=finished");
+    assert!(refused(&then, true));
+    assert!(!refused(&then, false));
+    assert!(!refused(&source(""), true));
 }
 
 /// A standalone AppKit product links the placement consumer and admits a list that opens at
@@ -156,4 +237,36 @@ fn a_keyed_loop_of_paths_offers_one_drawing_for_each_series() {
             .any(|r| r.guidance.as_deref() == Some(hint) && r.message.contains(hint)),
         "{refusals:?}"
     );
+}
+
+#[test]
+fn atom_faces_need_a_standalone_app_without_tier2_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"atom who link="who:"
+component App:
+  view:
+    column:
+      text "[Sam](who:1)" markup="markdown" atoms="who" atomFaces=[]
+"#;
+    let balanced = format!("{source}      text \"A title\" text-wrap=\"balance\"\n");
+    let outlined = source.replace("\"who:\"", "\"who:\" outline=\"1px solid #777777\"");
+    let plain = source.replace(
+        "text \"[Sam](who:1)\" markup=\"markdown\"",
+        "textarea value=\"[Sam](who:1)\" aria-label=\"To\"",
+    );
+    let [plan, tier2, outlined, plain] =
+        [source, &balanced, &outlined, &plain].map(|s| contract::compile(s).unwrap());
+    admit_plan(&plan, dir.path(), false).unwrap();
+    admit_plan(&plain, dir.path(), false).unwrap();
+    for (plan, shared, repair) in [
+        (&plan, true, "build a standalone app"),
+        (&tier2, false, "the styles that need Tier-2 text"),
+        (&outlined, false, "`outline`"),
+    ] {
+        let refusals = admit_plan(plan, dir.path(), shared).unwrap_err();
+        assert!(
+            refusals.iter().any(|r| r.message.contains(repair)),
+            "{refusals:?}"
+        );
+    }
 }

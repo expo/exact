@@ -47,3 +47,24 @@ component App
         assert_eq!(tabs.remote_icons, remote, "{icon}");
     }
 }
+
+#[test]
+fn sidebar_tabs_follow_the_placement() {
+    let app = |placement: &str| {
+        let source = format!(
+            r#"component App:
+  state wide = false
+  action widen:
+    wide = true
+  view:
+    row role="tablist" {placement}:
+      button "Widen" press=widen
+"#
+        );
+        exact_core_link::plan_uses_sidebar_tabs(&contract::compile(&source).unwrap())
+    };
+    assert!(app(r#"toolbarPlacement="sidebar-adaptable""#));
+    assert!(app(r#"toolbarPlacement=(wide ? "sidebar-adaptable" : "")"#));
+    assert!(!app(r#"toolbarPlacement="bottom""#));
+    assert!(!app(""));
+}

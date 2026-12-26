@@ -1,6 +1,8 @@
 use super::*;
 use crate::{demand::ViewQuery, journal::Write, CoreSession, Turn};
 use alloc::{boxed::Box, collections::LinkedList, rc::Rc};
+#[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+use core::cell::Cell;
 
 #[inline]
 fn style_val_hash(v: StyleValue) -> u64 {
@@ -117,6 +119,8 @@ impl LayoutRow {
                 .as_deref()
                 .map(|[v]| try_box(*v))
                 .transpose()?,
+            #[cfg(exact_inline_atoms)]
+            atoms: self.atoms.clone(),
             ..*self
         })
     }
@@ -152,11 +156,22 @@ impl LayoutRow {
             && style.insets[0] == Auto
             && style.insets[2] != Auto;
         let measure = ANDROID_IMAGE_SIZES && self.kind == LayoutKind::Image;
+        let (text, font_size) = (style.text, style.font_size);
+        #[cfg(exact_text_fit)]
+        let (text, font_size) = match self.shrunk {
+            0 => (text, font_size),
+            shrunk => (text.resized(), shrunk),
+        };
         LayoutOutput {
             precise: None,
             #[cfg(exact_typography)]
             content_baseline: self.content_baseline,
-            text: style.text,
+            #[cfg(exact_item_order)]
+            order: match style.position {
+                2 | 4 => 0,
+                _ => style.order(),
+            },
+            text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
                 | self.sticky_flags(style)
@@ -168,7 +183,7 @@ impl LayoutRow {
             baseline: self.baseline,
             color: style.color,
             dark: style.dark,
-            font_size: style.font_size,
+            font_size,
             direction: style.direction,
             display: style.display,
         }
@@ -385,7 +400,12 @@ impl CoreSession {
 }
 
 enum HostText {
-    Platform(points::PlatformText),
+    Platform(
+        points::PlatformText,
+        /// The display's pixels to a point.
+        #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+        Option<Rc<Cell<f32>>>,
+    ),
     Custom(Box<dyn TextMeasurer>),
 }
 
@@ -395,8 +415,9 @@ pub struct TextSource {
     host: Option<Rc<HostText>>,
     #[cfg(exact_button_metrics)]
     buttons: Option<Rc<ButtonMetrics>>,
+    /// The size of the host's switch, or 0 for the size of the control table.
     #[cfg(exact_switch_control)]
-    pub switch_size: Option<[i32; 2]>,
+    pub switch_size: [i32; 2],
     #[cfg(all(exact_host_appkit, exact_select_control))]
     pub popup_font: BodyFont,
 }
@@ -405,6 +426,15 @@ impl TextSource {
     #[cfg(exact_button_metrics)]
     pub fn buttons(&self) -> Option<&Rc<ButtonMetrics>> {
         self.buttons.as_ref()
+    }
+
+    /// The display's pixels to a point.
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    pub fn pixels(&self) -> f32 {
+        match self.host.as_deref() {
+            Some(HostText::Platform(_, Some(pixels))) => pixels.get(),
+            _ => 1.,
+        }
     }
 
     /// The session uses the built-in hostless grid.
@@ -423,7 +453,7 @@ impl core::ops::Deref for TextSource {
 
     fn deref(&self) -> &Self::Target {
         match self.host.as_deref() {
-            Some(HostText::Platform(host)) => host,
+            Some(HostText::Platform(host, ..)) => host,
             Some(HostText::Custom(host)) => host.as_ref(),
             None => &MONOSPACE,
         }
@@ -484,6 +514,9 @@ pub struct SessionInputs {
     pub column: named::FontColumn,
     pub body: BodyFont,
     pub border_grid: Option<BorderGrid>,
+    /// The display's pixels to a point. A window can move to another display.
+    #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+    pub pixels: Option<Rc<Cell<f32>>>,
     pub driver: Option<LayoutDriverFactory>,
     /// Opt-in native button caption sizing policy (`LLP 1258.003` D1).
     pub native_button_sizing: bool,
@@ -510,6 +543,8 @@ impl From<u64> for SessionInputs {
             column: Default::default(),
             body: Default::default(),
             border_grid: None,
+            #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+            pixels: None,
             driver: None,
             native_button_sizing: false,
             #[cfg(exact_tier2_text)]
@@ -543,13 +578,19 @@ impl SessionInputs {
             result.layout.markdown_runs = self.markdown_runs;
         }
         result.layout.border_grid = self.border_grid;
-        let platform = |f| Rc::new(HostText::Platform(points::PlatformText(f)));
+        let platform = |f| {
+            Rc::new(HostText::Platform(
+                points::PlatformText(f),
+                #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
+                self.pixels,
+            ))
+        };
         result.layout_links.text = TextSource {
             host: self.measure.map(platform),
             #[cfg(exact_button_metrics)]
             buttons: self.buttons,
             #[cfg(exact_switch_control)]
-            switch_size: self.switch_size,
+            switch_size: self.switch_size.unwrap_or_default(),
             #[cfg(all(exact_host_appkit, exact_select_control))]
             popup_font: self.body,
         };
@@ -650,6 +691,10 @@ impl CoreSession {
         let row = self.layout.row(id).ok()?;
         Some((row.rect, row.parent.filter(|_| !row.kind.is_top_layer())))
     }
+    /// Whether a host scrolls this node. A clipped box has scroll bounds too, but nothing moves it.
+    pub fn is_scroller(&self, id: SlotId) -> bool {
+        matches!(self.layout.row(id), Ok(row) if row.kind == LayoutKind::Scroll)
+    }
     /// The border paint and scroll bounds settled beside a node's layout record, where it
     /// has either.
     pub fn layout_extended(&self, id: SlotId) -> Option<crate::layout_seam::Extended> {
@@ -693,10 +738,13 @@ impl CoreSession {
     /// layout so subsequent scene publication sees the updated glyph lines even at
     /// an unchanged viewport (`LLP 1236.000` D4).
     pub fn set_layout_env_revision(&mut self, rev: u64) {
-        if let Some(driver) = self.layout_links.driver.as_deref_mut() {
-            driver.set_env_revision(rev);
+        if self.layout_links.driver.is_some() {
             let _ = self.turn(|turn| {
-                turn.session.layout.needs_flush = true;
+                let session = &mut *turn.session;
+                if let Some(driver) = session.layout_links.driver.as_deref_mut() {
+                    driver.set_env_revision(rev);
+                }
+                session.layout.needs_flush = true;
                 Ok(())
             });
         }
@@ -1317,6 +1365,9 @@ impl Turn<'_> {
                 &mut s.layout_links.driver,
             )
         })
+    }
+    pub fn is_text(&self, id: SlotId) -> bool {
+        self.session.layout.is_text_paragraph(id)
     }
     pub fn layout_parent(&self, id: SlotId) -> Option<SlotId> {
         self.session.layout.row(id).ok().and_then(|r| r.parent)

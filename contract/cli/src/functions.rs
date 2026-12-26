@@ -59,18 +59,39 @@ pub struct Function {
 /// first parameter before the name for a function written on its value
 /// (`any.slice(number[, number]) -> any`, `any.length -> number`; LLP 1116.015 D2).
 pub fn signature(f: Stdlib) -> String {
+    signature_parts(f).0
+}
+
+/// The same signature and its argument labels, excluding a method's receiver.
+pub fn signature_parts(f: Stdlib) -> (String, Vec<String>) {
     let name = f.name();
-    let params = f.params();
-    let required = params.len() - f.defaults().len();
-    let params: Vec<String> = params.iter().map(|p| written(p)).collect();
-    let returns = written(f.returns());
+    // The roster holds the lowered call. An author writes a callback and a direction,
+    // and may name a zone for an offset.
+    let (mut params, required, returns) = if f == Stdlib::SortBy {
+        (
+            vec![
+                "list".into(),
+                "(item, index) => key".into(),
+                r#""asc" | "desc""#.into(),
+            ],
+            2,
+            "list".into(),
+        )
+    } else {
+        let params = f.params();
+        (
+            (params.iter().enumerate())
+                .map(|(i, p)| match contract_types::offset_param(f) == Some(i) {
+                    true => "number | string".into(),
+                    false => written(p),
+                })
+                .collect::<Vec<_>>(),
+            params.len() - f.defaults().len(),
+            written(f.returns()),
+        )
+    };
     if name == "length" {
-        return format!("{}.length -> {returns}", params[0]);
-    }
-    // The roster row is the lowered call (the list, its keys, descending);
-    // an author writes the key callback and a direction literal.
-    if f == Stdlib::SortBy {
-        return "sortBy(list, (item, index) => key[, \"asc\" | \"desc\"]) -> list".into();
+        return (format!("{}.length -> {returns}", params[0]), Vec::new());
     }
     let skip = usize::from(contract_syntax::idioms::is_method(name));
     let mut out = match skip {
@@ -89,7 +110,8 @@ pub fn signature(f: Stdlib) -> String {
     out.push_str(&"]".repeat(params.len() - required.max(skip)));
     out.push_str(") -> ");
     out.push_str(&returns);
-    out
+    params.drain(..skip);
+    (out, params)
 }
 
 /// A roster type as an author writes it: the table's `list<T>` is `T[]`.
@@ -203,6 +225,11 @@ mod tests {
         assert_eq!(signature(trim), "string.trim() -> string");
         let now = Stdlib::from_name("performanceNow").unwrap();
         assert_eq!(signature(now), "performanceNow() -> number");
+        let time = Stdlib::from_name("formatTime").unwrap();
+        assert_eq!(
+            signature(time),
+            r#"formatTime(number, number | string, "short" | "2-digit") -> string"#
+        );
     }
 
     #[test]

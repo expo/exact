@@ -75,6 +75,7 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         // was.
         "pointerdown" | "pointerup" | "pointermove" | "contextmenu" => Some("PointerEvent"),
         "dblclick" => Some("TapEvent"),
+        "panrelease" => Some("PanEvent"),
         "wheel" => Some("WheelEvent"),
         "drop" | "dragenter" | "dragover" | "dragleave" => Some("DragEvent"),
         "atompress" => Some("AtomEvent"),
@@ -314,7 +315,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     );
     // DOM's `ClipboardEvent`, its data as plain text (`getData("text/plain")`)
     // and its `clipboardData.files` as `app:/tmp/picked/` paths of copies the
-    // host made, image data with no file or text among them as a PNG:
+    // host made, image data with no file or text among them as a picture file:
     // what a paste carries; empty on copy and cut, as the DOM's is until a
     // listener sets it — the action writes the clipboard with `copyText`.
     // `html` is `getData("text/html")`. It stays last: lowering leaves it out
@@ -534,12 +535,13 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     );
 }
 
-fn reads_tap_position(file: &File) -> bool {
+/// Whether a handler of `event` takes its record after `scalars` other values.
+fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
     file.components.iter().any(|c| {
         Node::walk(&c.view).any(|node| {
             let Node::Element { attrs, .. } = node else { return false };
             attrs.iter().any(|a| {
-                if a.name != "dblclick" {
+                if a.name != event {
                     return false;
                 }
                 let (name, bound) = match &a.value {
@@ -548,10 +550,10 @@ fn reads_tap_position(file: &File) -> bool {
                     _ => return false,
                 };
                 if let Some(action) = c.actions.iter().find(|action| action.name == *name) {
-                    return action.params.len() == bound + 1;
+                    return action.params.len() == bound + scalars + 1;
                 }
                 c.props.iter().any(|p| p.name == *name &&
-                    matches!(&p.ty, Some(TypeExpr::Action(Some(params), _)) if params.len() == bound + 1))
+                    matches!(&p.ty, Some(TypeExpr::Action(Some(params), _)) if params.len() == bound + scalars + 1))
             })
         })
     })
@@ -575,22 +577,43 @@ pub(super) fn drop_unread_character(shapes: &mut Shapes) {
     }
 }
 
+const FIRST_DAY: &str = "firstDayOfWeek";
+
+/// The one field of the built-in clock record that needs a region's week.
+pub(super) fn is_first_day(shape: &str, field: &str) -> bool {
+    shape == "ExactTime" && field == FIRST_DAY
+}
+
+/// Without a read the clock has no such field, as with [`drop_unread_character`].
+pub(super) fn drop_unread_first_day(shapes: &mut Shapes) {
+    let Some(read) = &shapes.reads_first_day else {
+        return;
+    };
+    if !read.load(Ordering::Relaxed) {
+        if let Some(fields) = shapes.map.get_mut("ExactTime") {
+            fields.retain(|(name, _)| name != FIRST_DAY);
+        }
+    }
+}
+
 /// Built-in host resource shapes (`LLP 1259.004`), registered after authored `file.shapes` so
 /// user declarations shadow cleanly without hitting `type-duplicate-shape`.
 pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
-    if !shapes.map.contains_key("TapEvent")
-        && !shapes.tagged_enums.contains_key("TapEvent")
-        && reads_tap_position(file)
-    {
-        shapes.map.insert(
-            "TapEvent".into(),
-            vec![
-                ("offsetX".into(), Ty::Number),
-                ("offsetY".into(), Ty::Number),
-            ],
-        );
+    for (event, scalars, record, fields) in [
+        ("dblclick", 0, "TapEvent", &["offsetX", "offsetY"][..]),
+        // The order of `GestureCommitKind::PanRelease`'s wire payload.
+        ("panrelease", 2, "PanEvent", &["dx", "dy", "clause"]),
+    ] {
+        if !shapes.map.contains_key(record)
+            && !shapes.tagged_enums.contains_key(record)
+            && takes_record(file, event, scalars)
+        {
+            let fields = fields.iter().map(|f| (f.to_string(), Ty::Number));
+            shapes.map.insert(record.into(), fields.collect());
+        }
     }
     shapes.map.entry("ExactTime".into()).or_insert_with(|| {
+        shapes.reads_first_day = Some(Default::default());
         vec![
             ("epochAtZero".into(), Ty::Number),
             ("utcOffset".into(), Ty::Number),
@@ -599,6 +622,7 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
             ("resolvedLocale".into(), Ty::String),
             ("timeZone".into(), Ty::String),
             ("seed".into(), Ty::Number),
+            (FIRST_DAY.into(), Ty::Number),
         ]
     });
     shapes.map.entry("ExactAccount".into()).or_insert_with(|| {
