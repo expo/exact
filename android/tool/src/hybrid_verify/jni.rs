@@ -83,6 +83,7 @@ pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("PlayerNative", players, &["report"]),
         ("PlayerReportsStubKt", false, &[]),
         ("MediaSeekStubKt", false, &[]),
+        ("MotionTransactionStubKt", false, &[]),
         ("SchemeNative", scheme, &["take"]),
         ("AppSchemeStubKt", false, &[]),
         ("MotionNative", motion, &["set"]),

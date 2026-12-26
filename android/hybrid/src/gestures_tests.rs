@@ -767,3 +767,36 @@ fn reduced_motion_preserves_swipe_decisions_and_ends_only_this_sessions_return()
         }
     }
 }
+
+/// The host observes a gesture's authored value, then lands it with this curve.
+#[cfg(exact_motion_transaction)]
+#[test]
+fn a_still_update_lands_one_value_and_keeps_its_transition() {
+    let mut s = HybridGestureSession::new(8.0);
+    let set = |s: &mut HybridGestureSession, node, x, curve, now| {
+        assert!(s.set_style(
+            node,
+            Opacity,
+            [x, 0., 0., 0.],
+            BOX,
+            curve,
+            1.,
+            0.,
+            [0.; 4],
+            now
+        ));
+    };
+    for node in [4, 5] {
+        set(&mut s, node, 0., 0, 0.);
+        set(&mut s, node, 1., 0, 0.);
+    }
+    let shown = |s: &mut HybridGestureSession, now| [4, 5].map(|n| s.sample_transform(n, now).0[4]);
+    assert_eq!(shown(&mut s, 0.25), [0.25, 0.25]);
+    assert!(s.observe_style(4, 3, 0.5, 0., 0.25));
+    assert_eq!(shown(&mut s, 0.25), [0.25, 0.25], "it would play");
+    set(&mut s, 4, 0.5, -2, 0.25);
+    assert_eq!(shown(&mut s, 0.25), [0.5, 0.25], "one node has landed");
+    assert_eq!(shown(&mut s, 0.5), [0.5, 0.5], "the other moves on");
+    assert!(s.observe_style(4, 3, 0., 0., 0.5));
+    assert_eq!(shown(&mut s, 1.), [0.25, 1.], "the next change plays");
+}
