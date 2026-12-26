@@ -179,17 +179,21 @@ ${declares}  resource item = title(${argument}) when chosen != ""
     expect(await answer(0,'Ann')).toBe('a');
     await item('current settled Ann');
     // The same choice again asks for nothing.
+    const chosen=page.waitForResponse('https://rows.example/choice');
     await click('Again');
+    await (await chosen).finished();
     await page.waitForTimeout(100);
     expect(titles.length).toBe(1);
     choice='b';
     await click('Again');
     await item('old asking Ann');
-    // A late reply to the choice before does not win.
+    // A late reply to the choice before shows nothing. The page can have ended that request.
     choice='c';
     await click('Again');
     while(titles.length<3)await page.waitForTimeout(5);
     expect(await answer(1,'Bob')).toBe('b');
+    await page.waitForTimeout(100);
+    await item('old asking Ann');
     expect(await answer(2,'Cat')).toBe('c');
     await item('current settled Cat');
     expect(titles.length).toBe(3);

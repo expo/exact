@@ -756,7 +756,7 @@ pub(crate) fn wire(
         let current = crate::live_replies::current(plan).replace("/*asked*/", &asked);
         runtime += &crate::events::compact_script(&current);
     }
-    if plan.shares_answers() {
+    if shares_answers(plan) {
         runtime = share_answers(plan, runtime, !asked.is_empty())?;
     }
     runtime = before_scenes(plan, runtime, !asked.is_empty())?;
@@ -776,10 +776,22 @@ pub(crate) fn wire(
     Ok(runtime)
 }
 
+/// The resources whose answer resource `index` can start from. An event belongs to the connection
+/// that delivered it, so no stream gives or takes one.
+fn answer_peers<'a>(plan: &'a Plan, index: usize) -> impl Iterator<Item = usize> + 'a {
+    let streams = |id: usize| plan.facts.replies.streams(plan.resources[id].name);
+    let peers = plan.answer_peers(index);
+    peers.filter(move |&peer| !streams(index) && !streams(peer))
+}
+
+pub(crate) fn shares_answers(plan: &Plan) -> bool {
+    (0..plan.resources.len()).any(|index| answer_peers(plan, index).next().is_some())
+}
+
 /// Whether a sign-out must keep the answers before it from other resources. A login change, a
 /// reset of the router and a sign-out in another window can each be one.
 pub(crate) fn drops_answers(plan: &Plan) -> bool {
-    plan.shares_answers()
+    shares_answers(plan)
         && (crate::admission::auth::declared(plan)
             || !plan.route_guards.is_empty()
             || plan.router.is_some() && crate::routes::operations(plan).reset)
@@ -798,7 +810,7 @@ fn gate_call(runtime: &str) -> &'static str {
 /// A repaint after a refused turn restores its rows and has no answer to share.
 fn before_scenes(plan: &Plan, runtime: String, current: bool) -> Checked<String> {
     let settle = pick(current, "$settled();");
-    let share = pick(plan.shares_answers(), "$shareAnswers();");
+    let share = pick(shares_answers(plan), "$shareAnswers();");
     if settle.is_empty() && share.is_empty() {
         return Ok(runtime);
     }
@@ -810,7 +822,7 @@ fn before_scenes(plan: &Plan, runtime: String, current: bool) -> Checked<String>
         )
         .replace("prepared=view()", &format!("{settle}prepared=view()"))
     };
-    let turn = "function turn(body){";
+    let turn = "function turn(body";
     let scene = crate::leaf_updates::scene(plan);
     let (before, body) = runtime.split_once(turn).ok_or("The page has no turn")?;
     let (gated, after) = (body.split_once(scene)).ok_or("The turn prepares no scene")?;
@@ -830,7 +842,7 @@ fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<Str
     // Every other page asks again when arguments change, so its rows keep them.
     let unkept = !keyed(plan) && plan.resource_pages.is_empty() && !crate::routes::enabled(plan);
     for (index, row) in plan.resources.iter().enumerate() {
-        let of = plan.answer_peers(index).map(|peer| peer.to_string());
+        let of = answer_peers(plan, index).map(|peer| peer.to_string());
         let of = of.collect::<Vec<_>>().join(",");
         if of.is_empty() {
             continue;

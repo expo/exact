@@ -18,7 +18,7 @@ async function until(predicate,description){
 const frame=value=>'data: '+JSON.stringify(value)+'\n\n';
 
 // `extra` adds declarations beside the stream, which select another gate runtime of the page.
-const roomApp=({source='',extra='',views='',context='',args='id, token'}={})=>`type Event = { text: string }
+const roomApp=({source='',extra='',views='',context='',args='id, token',beside=''}={})=>`type Event = { text: string }
 source room(id: string, token: string) -> Event:
 ${source||`  origin serving
   url "/rooms/{id}/events"
@@ -33,12 +33,14 @@ component App:
   state ends = 0
 ${extra.split('---')[1]??''}
   resource event = room(${context?'id) with token':args+')'} when open as shape Event?
-  action opened:
+${beside}  action opened:
     opens = opens + 1
   action record:
     log = log.concat([match event { case some(e) => e.text, case none => "none" }])
   action closed:
     ends = ends + 1
+  action noted:
+    log = log.concat(["noted"])
   action choose(next: string):
     id = next
   action hop:
@@ -70,7 +72,7 @@ function write(root,source,manifest={}){
 }
 
 /** Publish `source`, serve it with event streams under `/rooms/`, and drive the page. */
-async function rooms(source,drive,{dev=false,socket=false,script}={}){
+async function rooms(source,drive,{dev=false,socket=false,script,streams}={}){
   const root=mkdtempSync(join(tmpdir(),'exact-rooms-')),out=join(root,'site');
   const calls=[],errors=[];
   let browser,serve;
@@ -100,7 +102,7 @@ async function rooms(source,drive,{dev=false,socket=false,script}={}){
     }});
   try{
     const origin=`ws://127.0.0.1:${server.port}`;
-    write(root,source.replaceAll('ORIGIN',origin),socket?{grants:['net.websocket '+origin]}:{});
+    write(root,source.replaceAll('ORIGIN',origin),{...streams&&{event_streams:streams},...socket&&{grants:['net.websocket '+origin]}});
     if(script)writeFileSync(join(root,'app.ts'),script);
     const built=Bun.spawnSync([cli,'--static-web','build',root,...dev||socket?['--dev']:[],'--out',out,'--json']);
     expect(built.exitCode,built.stdout.toString().slice(0,1500)).toBe(0);
@@ -228,6 +230,25 @@ test('only a stream whose arguments can change has the script for it, follows='+
   await show('event','a2');
   await show('current','current');
 }),30000);
+
+for(const [name,options] of [['on its own',{}],['with rows that show a draft',byRow]])
+test('a stream does not start from the event of another one, '+name,()=>rooms(roomApp({...options,
+  beside:'  resource other = room("b", token) as shape Event?\n'}),async({page,calls,text,show,press})=>{
+  const call=async(room,n)=>{
+    await until(()=>calls.filter(c=>c.room===room).length>n,room+' connection '+n);
+    return calls.filter(c=>c.room===room)[n];
+  };
+  (await call('b',0)).send(frame({text:'b1'}));
+  (await call('a',0)).send(frame({text:'a1'}));
+  await show('event','a1');
+  await until(async()=>(await text('log')).includes('noted'),'the event of the other stream');
+  await press('B');
+  await until(async()=>await text('event')!=='a1','the switch');
+  expect([await text('event'),await text('status'),await text('current')]).toEqual(['none','waiting','old']);
+  (await call('b',1)).send(frame({text:'b2'}));
+  await show('event','b2');
+  await show('current','current');
+},{streams:{event:{on_event:'record'},other:{on_event:'noted'}}}),30000);
 
 test('a quick switch there and back leaves one connection',()=>rooms(roomApp(),async({page,call,calls,text,show,press})=>{
   const first=await call(0);
