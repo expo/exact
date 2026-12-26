@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 18 standard packages, named `@exact/<name>`. Their
+Exact includes 19 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -25,10 +25,16 @@ On **iOS, Android, macOS and Linux**, Contract can call
 - Standalone iOS, macOS and Android apps without collections can read the
   device's details and follow its network with [`@exact/device`](#exactdevice).
   On iOS, the app must also omit Canvas drawers and `worlds`.
+- Standalone iOS, macOS and Android apps without collections can ask for
+  Face ID, a fingerprint or the device passcode with
+  [`@exact/local-auth`](#exactlocal-auth). On iOS, the app must also omit
+  Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
+- Standalone iOS apps without collections, Canvas drawers or `worlds` can
+  scan codes with the camera through [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can use [`@exact/passkeys`](#exactpasskeys). On iOS, the app must also omit
   Canvas drawers and `worlds`.
@@ -63,6 +69,7 @@ Check each package's entry for browser requirements.
 |---|---|---|
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
+| [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
@@ -81,7 +88,8 @@ Check each package's entry for browser requirements.
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, the `Map` view from
-`@exact/maps`, the macOS `Browser` view from `@exact/webview`, the
+`@exact/maps`, the iOS `barcode-scanner` view from
+`@exact/barcode-scanner`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` stream from `@exact/media`, the `networkChanges` stream from
 `@exact/device` and, on the web, the `pushEvents` stream from
 `@exact/notifications`.
@@ -108,12 +116,12 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
-| Android | `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal` and `cancelLocal` |
-| macOS | `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
+| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `scheduleLocal` and `cancelLocal` |
+| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
 
 An operation that needs a press runs only from a Contract action. Importing
-one, such as `openBrowser`, `readText` or `pickMedia`, reports
+one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Streams and views also stay in Contract. On iOS,
 Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
@@ -252,6 +260,82 @@ Android and the web exclude `enqueueTransfer` with
 `contract-module-target-unsupported`. On iOS, macOS, Linux and Windows
 the check reports `manifest-grant-scope-owed` because the manifest cannot
 scope a standard package grant to an origin.
+
+### `@exact/barcode-scanner`
+
+iOS only. `barcode-scanner` shows the picture of the back camera and
+reports the codes in it. Other targets refuse the package by name.
+
+In `app.json`, add the package and the grant, and say why the app uses the
+camera. iOS shows this text when it asks for permission.
+
+```json
+{
+  "app": { "id": "com.example.tickets", "name": "Tickets" },
+  "packages": ["@exact/barcode-scanner"],
+  "grants": ["media.camera"],
+  "apple": {
+    "permissions": {
+      "NSCameraUsageDescription": "Scan the code on a ticket."
+    }
+  }
+}
+```
+
+```contract
+use barcode-scanner, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanner"
+
+component App:
+  state open = false
+  state lit = false
+  state status = "Scan a ticket"
+  action start:
+    open = true
+  action light:
+    lit = !lit
+  action found(code: DetectedBarcode):
+    status = code.rawValue
+    open = false
+  action refuse(refusal: ScannerRefusal):
+    status = refusal.message
+  view:
+    column gap=12:
+      barcode-scanner active=open torch=lit formats=["qr_code", "ean_13"] detect=found unavailable=refuse width="100%" height=320 border-radius=24
+      text status
+      button "Scan" press=start
+      button "Light" press=light
+```
+
+Give the view a width and height. The picture fills it and is cropped to fit.
+
+| Property | Value |
+|---|---|
+| `active` | `false` stops the camera. The default is `true`. The camera also stops while the view is not on screen. |
+| `formats` | The kinds of code to report. The default is all of them: `aztec`, `codabar`, `code_39`, `code_93`, `code_128`, `data_matrix`, `ean_8`, `ean_13`, `itf`, `pdf417`, `qr_code`, `upc_a` and `upc_e`. |
+| `torch` | `true` lights the torch while the camera runs. A device without one ignores it. |
+
+`detect` receives a `DetectedBarcode` for each new code. A code that stays in
+the picture is reported once. It is reported again after it was out of the
+picture for one second, or after the camera stopped and started. The fields
+have the names of the [Barcode Detection API](https://wicg.github.io/shape-detection-api/#detectedbarcode-section):
+
+| Field | Value |
+|---|---|
+| `rawValue` | The text of the code |
+| `format` | One of the names above |
+| `boundingBox` | `{ x, y, width, height }` |
+| `cornerPoints` | Points `{ x, y }`, clockwise from the top left corner of the code |
+
+Coordinates are CSS pixels from the top left corner of the view. An `ean_13`
+code that starts with `0` is also a UPC-A code. It arrives as `upc_a` with 12
+digits when `formats` includes `upc_a`, and otherwise as `ean_13`.
+
+The view asks for the camera when it is first active on screen. `unavailable`
+receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
+shown to a person, and its `reason` is `denied` (no permission), `missing` (no
+back camera, as in the iOS simulator) or `failed` (the camera did not start or
+stopped). After `denied`, iOS does not ask again. The person can allow the
+camera in Settings. Offer a text field for the code in these cases.
 
 ### `@exact/clipboard`
 
@@ -433,15 +517,81 @@ Web only. Removes focus from a text field in the app.
 
 ### `@exact/local-auth`
 
-All six targets refuse the biometric and device passcode operations.
+Ask the person at the device for Face ID, a fingerprint or the device
+passcode on iOS, Android and macOS. The web, Linux and Windows refuse the
+package.
+
+Add `"@exact/local-auth"` to `packages` and `"local-auth"` to `grants` in
+`app.json`. Explain the request for each phone platform you ship. macOS needs
+no explanation there.
+
+```json
+{
+  "app": { "id": "com.example.wallet", "name": "Wallet" },
+  "packages": ["@exact/local-auth"],
+  "grants": ["local-auth"],
+  "apple": { "permissions": { "NSFaceIDUsageDescription": "Shows your recovery phrase." } },
+  "permissions": { "android.permission.USE_BIOMETRIC": "Shows your recovery phrase." }
+}
+```
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `canAuthenticate` | none | `LocalAuthCapabilities` | `local-auth` |
-| `authenticate` | `reason: string` | `bool` | `local-auth` |
+| `authenticate` | `reason: string` | `LocalAuthResult` | `local-auth` |
 
-`LocalAuthCapabilities` is `{ biometry: string, canProtectSecrets: bool }`,
-where `biometry` is `"none"`, `"weak-class2"` or `"strong-class3"`.
+Call `authenticate` from a press. The system shows `reason`, which can take up
+to 256 bytes. If the person cannot use biometry, the system offers the device
+passcode.
+
+```contract
+use authenticate, LocalAuthResult from "@exact/local-auth"
+component App:
+  mutation result as shape LocalAuthResult
+  derive status = match result { case some(r) => r.status, case none => "locked" }
+  action unlock:
+    send result = authenticate(reason="Show your recovery phrase")
+  view:
+    column:
+      button "Show recovery phrase" press=unlock
+      if status == "authenticated":
+        text "correct horse battery staple"
+      elif status == "unavailable":
+        text "Set a passcode on this device first."
+```
+
+`LocalAuthResult` is `{ status: string, method?: string }`. Every way the
+prompt can end is an answer, not an error.
+
+| `status` | Meaning |
+|---|---|
+| `"authenticated"` | The person passed. |
+| `"cancelled"` | The person or the system closed the prompt. |
+| `"locked-out"` | Too many attempts failed. The person must wait or unlock the device with its passcode. |
+| `"unavailable"` | The device has no passcode, or cannot ask now. |
+| `"failed"` | The attempt ended for another reason. |
+
+`method` is `"biometry"` or `"passcode"` on Android 11 and later. Other
+systems do not say which one the person used, so it is absent there. A call
+fails if the reason is blank, no press started it or a prompt is already open.
+On iOS and Android, a prompt closes when the screen with the pressed button
+goes away. The call then has no answer, so nothing unlocks.
+
+`LocalAuthCapabilities` is `{ available: bool, biometry: string }`.
+`available` is false on a device without a passcode. `biometry` is `"none"`,
+`"weak-class2"` or `"strong-class3"` and describes what the person has set up
+and lets this app use. Apple devices report `"strong-class3"`. On Android,
+`"weak-class2"` includes face unlock that Android does not trust with keys,
+and Android 10 reports it for all biometry. From Android 11, the prompt asks a
+person with only weak biometry for the passcode. Reading the capabilities
+shows nothing and needs no press.
+
+A pass shows that someone could unlock this device just now. It does not tell
+a server who they are, so keep your [sign-in](../docs/site/pages/sign-in.md).
+It does not encrypt anything either: code that skips the check can still read
+what the app stored. To protect a key, keep it in the Keychain or the Android
+Keystore under a rule that asks for the person on every read, from an
+[app-owned module](AUTHORING.md).
 
 ### `@exact/local-server`
 

@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** Drives the client of `exact:http` against a server on loopback, as the worker of a session does. */
-object AppHttpTest {
+object AppHttpRequestTest {
     /** The first line, the header lines and the body of each request, one for each connection. */
     private val received = LinkedBlockingQueue<Triple<String, List<String>, String>>()
     private val waiting = CountDownLatch(1)
@@ -83,7 +83,7 @@ object AppHttpTest {
             check(System.nanoTime() < end) { "${relays()} relay threads outlive their requests" }
             Thread.sleep(10)
         }
-        println("AppHttpTest passed")
+        println("AppHttpRequestTest passed")
     }
 
     private fun equal(expected: Any?, actual: Any?) = check(expected == actual) { "expected $expected, got $actual" }
