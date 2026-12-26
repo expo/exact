@@ -2183,6 +2183,7 @@ grow = [
   [136, "A panel on iPhone, iPad and Mac opens beside the box that position-anchor names, follows it and moves to the button when the box leaves."],
   [59, "A bar button or a page button on iOS runs its action on a tap and opens a menu on a hold."],
   [4, "Info.plist keys of an app, with the ones Exact writes itself refused by name"],
+  [3, "An iOS session can ask for soft scroll edges on all its lists and editors, and reuse and disposal give the system defaults back."],
 ]
 
 [[piece]]
