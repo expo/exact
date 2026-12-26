@@ -1,4 +1,5 @@
 <!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+<!-- Published on exact.expo.dev. The toolchain ships this file without docs/site, so link to site pages as https://exact.expo.dev/docs/. -->
 
 # Build an app-owned module
 
@@ -92,7 +93,7 @@ prevents linking.
 The installed CLI uses the simulator SDK pinned by the toolchain.
 If you built the CLI from source, keep Git and the Exact checkout available.
 The first run prepares the SDK from that checkout, also with `--once`. Later
-runs [reuse it](../docs/site/pages/platforms/ios.md#run-the-app-in-the-simulator)
+runs [reuse it](https://exact.expo.dev/docs/platforms/ios#run-the-app-in-the-simulator)
 until Exact's source files, its revision, Xcode, Rust, the CLI or a build
 environment variable changes.
 
