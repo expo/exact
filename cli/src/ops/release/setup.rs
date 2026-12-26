@@ -44,7 +44,8 @@ pub(super) fn plan_host(
         let unavailable = |why| Refusal::new("setup.missing-android-prerequisite", why);
         exact_android_tool::hybrid_preflight(from_source, app).map_err(unavailable)?;
         // The build reads app.ts only after it has compiled its own tools, which takes minutes.
-        if app.is_some_and(|app| app.join("app.ts").is_file()) {
+        // Windows builds no Android app with an app.ts and says so itself.
+        if !cfg!(windows) && app.is_some_and(|app| app.join("app.ts").is_file()) {
             contract::ts_driver().map_err(|e| unavailable(e.message))?;
             exact_js_ts_build::Tools::resolve().map_err(|e| unavailable(e.to_string()))?;
         }
