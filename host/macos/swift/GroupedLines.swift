@@ -20,22 +20,22 @@ import QuartzCore
   }
 
   func paint(_ layer: CALayer, _ fill: CALayer?, _ dark: Bool) {
-    func attach(_ line: CAShapeLayer) {
-      if line.superlayer !== layer {
+    if let shape {
+      if shape.superlayer !== layer {
         if let fill {
-          layer.insertSublayer(line, above: fill)
+          layer.insertSublayer(shape, above: fill)
         } else {
-          layer.insertSublayer(line, at: 0)
+          layer.insertSublayer(shape, at: 0)
         }
       }
-      line.frame = layer.bounds
-    }
-    if let shape {
-      attach(shape)
+      shape.frame = layer.bounds
       shape.fillColor = packedNSColor(dark ? 0xffff_ff0c : 0x0000_000c).cgColor
     }
     if let outline {
-      attach(outline)
+      // An opaque row has a layer of its own. The screen follows the depth of this line,
+      // and `CALayer.render(in:)` follows the order of the layers.
+      if layer.sublayers?.last !== outline { layer.addSublayer(outline) }
+      outline.frame = layer.bounds
       outline.contentsScale = layer.contentsScale
       // A section with a transparent background has no card to outline.
       outline.isHidden =
@@ -66,7 +66,6 @@ import QuartzCore
     let line = CAShapeLayer()
     MacBoxBorder.suppress(line)
     line.fillColor = nil
-    // An opaque row has a layer of its own, which would cover the edge.
     line.zPosition = 1
     outline = line
   }

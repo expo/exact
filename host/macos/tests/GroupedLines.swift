@@ -146,7 +146,13 @@ MainActor.assumeIsolated {
   precondition(edge.superlayer === layer && edge.frame == layer.bounds && edge.fillColor == nil)
   precondition(edge.borderWidth == 1 && edge.cornerRadius == 12 && edge.path == nil)
   precondition(edge.borderColor == NSColor.darkGray.cgColor)
-  precondition(edge.zPosition > 0 && !edge.isHidden, "an opaque row must not cover the edge")
+  let row = CALayer()
+  layer.addSublayer(row)
+  card.groupedLines.paint(layer, nil, false)
+  precondition(
+    edge.zPosition > 0 && layer.sublayers?.last === edge && !edge.isHidden,
+    "an opaque row must not cover the edge")
+  row.removeFromSuperlayer()
   layer.backgroundColor = nil
   card.groupedLines.paint(layer, nil, false)
   precondition(edge.isHidden, "a section without a card has no edge")
