@@ -45,7 +45,9 @@ internal class SharedElements {
     var view: ExactCanvasView? = null
 
     /** The page that a Back gesture let go: its scale, and the offset that places it, in dp. */
-    private var held: FloatArray? = null
+    var held: FloatArray? = null
+
+    val flying get() = flights.isNotEmpty()
 
     fun read(scene: SceneState, node: SceneNode, buf: ByteBuffer) {
         if (buf.get(buf.position()).toInt() != 0x26) {
@@ -69,6 +71,7 @@ internal class SharedElements {
     /** After a change, let each name fly to the element that shows it now. */
     fun commit(scene: SceneState, whole: Boolean) {
         if (names.isEmpty() && holders.isEmpty()) return
+        if (whole) names.keys.retainAll { scene.nodeById(it) != null }
         val before = holders
         val now = HashMap<String, Holder?>()
         for ((id, name) in names) {
@@ -76,7 +79,6 @@ internal class SharedElements {
             if (scene.isPresented(node)) now[name] = if (name in now) null else Holder(id, node.generation)
         }
         holders = now
-        prune(scene)
         if (!whole && (held != null || view?.predictiveBack?.isActive != true)) {
             for ((name, holder) in now) {
                 val old = before[name] ?: continue
@@ -84,8 +86,9 @@ internal class SharedElements {
                 val from = leaving[name] ?: look(scene, old.id) ?: continue
                 fly(scene, checkNotNull(scene.nodeById(holder.id)), from)
             }
-            if (held != null && flights.isNotEmpty()) view?.letGoOfPage()
         }
+        prune(scene)
+        if (held != null && flying) view?.letGoOfPage()
         held = null
         leaving.clear()
         pictures.keys.retainAll(names.values.toSet())
@@ -93,7 +96,7 @@ internal class SharedElements {
 
     /** Forget the flights that have ended or whose element no longer shows its name. */
     fun prune(scene: SceneState) {
-        if (flights.isEmpty()) return
+        if (!flying) return
         flights.keys.retainAll { id ->
             holders[names[id].orEmpty()]?.id == id && scene.nodeById(id)?.animatingLayout == true
         }
@@ -114,7 +117,7 @@ internal class SharedElements {
     }
 
     /** A flying element is drawn above the page, so its own place stays empty. */
-    fun hides(node: SceneNode) = flights.isNotEmpty() && node.animatingLayout && node.id in flights
+    fun hides(node: SceneNode) = flying && node.animatingLayout && node.id in flights
 
     /**
      * The element's picture. Until that is decoded, the picture that its name showed last. On the way to a smaller

@@ -1,5 +1,6 @@
 package exact.android
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import java.io.File
@@ -57,8 +58,13 @@ object SharedElementsTest {
         same(emptyList<String>(), air(), "nothing flies at the start")
 
         // The third card is 160 down the list. Its page has the picture at the top.
+        val small = Bitmap.createBitmap(10, 8, Bitmap.Config.ARGB_8888)
+        val large = Bitmap.createBitmap(39, 20, Bitmap.Config.ARGB_8888)
+        same(small, scene.shared.picture(named("card-2"), small), "the card has its own image")
         change("card-2")
         same(listOf("0 160 100 80 10 ffff0000"), air(), "the picture starts as the card")
+        same(small, scene.shared.picture(named("photo"), null), "the card's image until the page has its own")
+        same(large, scene.shared.picture(named("photo"), large), "then the page's image")
         frame(0.5)
         same(listOf("0 80 245 140 5 ff800080"), air(), "half way")
         val picture = named("photo")
@@ -69,7 +75,9 @@ object SharedElementsTest {
         same(listOf("0 80 245 140 5 ff800080"), air(), "Back starts from the same place")
         frame(0.5)
         same(listOf("0 120 173 110 8 ffc00040"), air(), "half way back")
+        same(large, scene.shared.picture(named("card-2"), small), "the sharper image on the way to a small box")
         frame(1.0)
+        same(small, scene.shared.picture(named("card-2"), small), "the card's image where it lands")
         same(emptyList<String>(), air(), "the card has landed")
         same(false, scene.shared.hides(named("card-2")), "the card shows in its place")
         same(RED, named("card-2").bgColor, "with its own colour")
@@ -91,6 +99,39 @@ object SharedElementsTest {
         change("back", 0.5)
         same(emptyList<String>(), air(), "no flight back")
         animations(true)
+
+        // A page that covers the flight carries it on.
+        change("card-2")
+        frame(0.5)
+        change("again")
+        same(listOf("0 80 245 140 5 ff800080"), air(), "the new page's picture starts from the flight")
+        frame(1.0)
+        change("back")
+        frame(1.0)
+
+        // A Back gesture let go of the page at half its size.
+        scene.shared.held = floatArrayOf(0.5f, 20f, 30f)
+        change("back")
+        same(listOf("20 30 195 100 0 ff0000ff"), air(), "the picture starts from the page under the finger")
+        frame(1.0)
+
+        // A dialog has a window of its own.
+        change("card-0")
+        frame(1.0)
+        named("photo").let { it.flags = it.flags or FLAG_DIALOG_ROOT }
+        scene.shared.commit(scene, false)
+        change("back")
+        same(emptyList<String>(), air(), "nothing flies out of a dialog")
+
+        // Two elements have one name, and another holds a field. A name moves on from an element that stays.
+        change("still")
+        change("flip")
+        same(listOf("0 50 100 50 0 ffff0000"), air(), "only the tag flies")
+        same(true, named("tagged").animatingLayout, "to the element that has its name now")
+        frame(1.0)
+        change("flip")
+        same(listOf("0 250 200 50 0 ff0000ff"), air(), "and back to the one that stayed")
+        change("back")
 
         // On one screen a box takes the place of another.
         change("open")

@@ -1,20 +1,28 @@
 //! An element that takes the name of another moves in from where that one was (LLP 1013.000).
 use super::*;
 
-/// Cards of 100 by 80 in a list 400 high. Each opens a page with a picture of 390 by 200, and one
-/// screen has a box in two sizes.
+/// Cards of 100 by 80 in a list 400 high. Each opens a page with a picture of 390 by 200. One
+/// screen has a box in two sizes, and another has elements that must not fly.
 const CARDS: &str = r##"
 routes nav:
   home "/"
   photo "/photo/:id"
   box "/box"
+  still "/still"
 
 component App:
   state large = false
+  state draft = ""
+  action type(value: string):
+    draft = value
   action show(id: number):
     nav = push(nav, path("photo", `${id}`))
+  action again:
+    nav = push(nav, path("photo", "2"))
   action open:
     nav = push(nav, "/box")
+  action rest:
+    nav = push(nav, "/still")
   action flip:
     large = !large
   view:
@@ -28,9 +36,25 @@ component App:
                   text `${n}`
             button press=open testId="open":
               text "Box"
+            button press=rest testId="still":
+              text "Still"
           elif e.name == "photo":
             column testId="photo" width="100%" height=200 sharedElement=`photo-${e.params.id}` background-color="#0000ff"
-            text `Photo ${e.params.id}`
+            button press=again testId="again":
+              text `Photo ${e.params.id}`
+          elif e.name == "still":
+            button press=flip testId="flip" height=50:
+              text "Flip"
+            box testId="tag" width=100 height=50 sharedElement=(large ? "" : "tag") background-color="#ff0000"
+            if large:
+              box width=50 height=50 sharedElement="twin" background-color="#0000ff"
+              box width=50 height=50 sharedElement="twin" background-color="#0000ff"
+              box width=50 height=50 sharedElement="form" background-color="#0000ff":
+                input value=draft input=type aria-label="Draft" width=40 height=20
+              box testId="tagged" width=200 height=50 sharedElement="tag" background-color="#0000ff"
+            else:
+              box width=100 height=50 sharedElement="twin" background-color="#ff0000"
+              box width=100 height=50 sharedElement="form" background-color="#ff0000"
           elif large:
             button press=flip testId="box" width=300 height=300 sharedElement="box" background-color="#0000ff":
               text "Large"
@@ -45,8 +69,9 @@ fn steps(source: &str) -> Vec<(&'static str, Mirror, Vec<u8>)> {
     let mut mirror = Mirror::default();
     let mut now = 0;
     [
-        "start", "card-2", "back", "card-2", "back", "card-1", "back", "open", "box", "box",
-        "back", "card-3", "back",
+        "start", "card-2", "back", "card-2", "back", "card-1", "back", "card-2", "again", "back",
+        "back", "card-0", "back", "still", "flip", "flip", "back", "open", "box", "box", "back",
+        "card-3", "back",
     ]
     .into_iter()
     .map(|step| {
@@ -84,6 +109,9 @@ fn an_element_sends_the_name_that_it_shares() {
     assert_eq!(names(start, "open").as_deref(), Some(""));
     let (_, photo, _) = &steps[1];
     assert_eq!(names(photo, "photo").as_deref(), Some("photo-2"));
+    let (_, flipped, _) = steps.iter().find(|(step, ..)| *step == "flip").unwrap();
+    assert_eq!(names(flipped, "tag").as_deref(), Some(""));
+    assert_eq!(names(flipped, "tagged").as_deref(), Some("tag"));
 }
 
 /// The changes as `SharedElementsTest` reads them.

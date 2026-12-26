@@ -195,7 +195,7 @@ internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean
             SystemClock.uptimeMillis(),
         )
     ) {
-        if (outgoingHasRenderConflict(pb)) {
+        if (outgoingHasRenderConflict(pb) || SHARED_ELEMENTS && scene.shared.flying) {
             pb.suppressVisualPreviewKeepSwipe()
         } else {
             postOnAnimation(ensurePbRender().stepRunnable)
