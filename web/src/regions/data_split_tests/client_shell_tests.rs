@@ -141,9 +141,13 @@ fn a_client_shell_with_guards_splits_and_asks_only_for_views_no_guard_refuses() 
     let html = read("index.html");
     let runtime = read(&regions["continuation"].as_str().unwrap()[1..]);
     assert!(!html.contains("Screen ") && !runtime.contains("Screen "));
-    assert!(runtime.contains("regionLibrary.start=function*("));
-    assert_eq!(runtime.matches("yield(").count(), 1);
-    assert!(!runtime.contains("regionPause"));
+    // A start that is only asked for the views attaches no listener.
+    let (asked, opens) = runtime
+        .split_once(crate::routes::requests::OPENING)
+        .unwrap();
+    let listens = "addEventListener('storage'";
+    assert!(asked.starts_with("regionLibrary.start=function(") && !asked.contains(listens));
+    assert!(opens.contains(listens));
     let refusable: Vec<_> = (2..8).map(|i| format!("page{i}")).collect();
     let asks = serde_json::to_string(&refusable).unwrap();
     assert!(html.contains(&format!("if({asks}.includes(d.row.name))return[];")));
