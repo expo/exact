@@ -267,11 +267,12 @@ for (const engine of engines) {
     await page.close();
   }, 60000);
 
-  test(`${engine}: another file forgets the part that waits and the time of a frame`, async () => {
-    const {page, press, pressAt, shown, log, runs} = await open(engine);
+  test(`${engine}: another file forgets the part that waits`, async () => {
+    const {page, press, pressAt, past, shown, log, runs} = await open(engine);
     await press('Fast');
     await press('Play');
-    await pressAt(5, 'Numbers');
+    await past(5);
+    await press('Numbers');
     await shown(29);
     await log('pause ended');
     matches((await runs()).slice(-1), [[0, 29]]);
@@ -338,3 +339,33 @@ for (const engine of engines) {
     await page.close();
   }, 60000);
 }
+
+test('chromium: another file forgets how long a frame is', async () => {
+  const {page, press, shown, log} = await open('chromium');
+  await press('Fast');
+  await press('Play');
+  // The script learns it from two frames that follow each other.
+  await page.evaluate(() => new Promise(done => {
+    const video = document.querySelector('video');
+    let last;
+    video.requestVideoFrameCallback(function look(now, {mediaTime}) {
+      if (mediaTime > last && mediaTime < last + 0.02) return done();
+      last = mediaTime;
+      video.requestVideoFrameCallback(look);
+    });
+  }));
+  await press('Numbers');
+  await shown(29);
+  await log('pause ended');
+  // The video rests at the start of its last frame, 0.967, or just before the end of the part if the
+  // next frame had come. A busy page can be too late in any one pass, but with the time of the other
+  // file's frames it would be in each.
+  const rest = () => page.evaluate(() => document.querySelector('video').currentTime);
+  for (let passes = 1; await rest() > 0.98; passes++) {
+    expect(passes).toBeLessThan(20);
+    await press('Play');
+    await press('Play');
+    await log('pause ended'.concat(' pause ended'.repeat(passes)));
+  }
+  await page.close();
+}, 60000);

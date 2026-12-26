@@ -29,8 +29,10 @@ component App:
     file = "assets/fast.mp4"
     start = 0
     end = 1
+    again = true
   action numbers:
     file = "assets/numbers.mp4"
+    again = false
   action hides:
     least = 0.5
   action far:
