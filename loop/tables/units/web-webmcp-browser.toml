@@ -7,6 +7,7 @@ builds = "Build the publisher before the browser fixture starts its timer."
 exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
+platform = "linux"
 
 package = "exact-static-web"
 
