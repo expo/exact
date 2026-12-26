@@ -654,7 +654,7 @@ impl Loader<'_, '_> {
             used_elsewhere.extend(&listed - &unused);
         }
         self.sources.used_elsewhere = used_elsewhere;
-        self.leaves_out_calls = leaves_out_calls;
+        self.leaves_out_calls = by_platform || leaves_out_calls;
         let own = self.packages(&calls);
         if let Some(host) = target.filter(|host| *host != "web") {
             if self.units.iter().any(|u| !u.file.collections().is_empty()) {

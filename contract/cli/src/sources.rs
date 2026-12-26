@@ -732,7 +732,8 @@ struct Loader<'a, 'b> {
     edge_errors: Vec<CompileError>,
     declaration_diagnostics: Vec<crate::PreflightDiagnostic>,
     declaration_files: crate::declaration::DeclarationFiles,
-    /// Whether a condition on the target's platform left out a package call at admission.
+    /// Whether another target can make other package calls: a condition on the platform left out
+    /// one of them, or a file is chosen for the platform.
     leaves_out_calls: bool,
     package_metadata:
         std::collections::BTreeMap<usize, Option<crate::preflight::PackageRequirements>>,

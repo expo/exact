@@ -454,7 +454,8 @@ fn a_check_without_a_host_blames_only_the_hosts_that_run_the_call() {
     let app = counted(ios, "");
     // Another host refuses these icons for a reason of their own.
     rewrite(&app, |manifest| {
-        manifest["alternate_icons"] = json!(["assets/night"]);
+        manifest["alternate_icons"] =
+            json!([{"name": "Night", "icons": [{"src": "assets/night.png"}]}]);
     });
     assert!(!refusals(&app, Some("android")).is_empty());
     assert_eq!(refusals(&app, None), []);
