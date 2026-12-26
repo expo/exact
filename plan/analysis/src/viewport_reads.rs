@@ -558,6 +558,9 @@ fn query(fact: &str, op: Opcode, constant: &Constant) -> Option<String> {
             feature("pointer", s, &["fine", "coarse", "none"]).map(|q| not(q, eq))
         }
         ("hover", Constant::Str(s)) => feature("hover", s, &["hover", "none"]).map(|q| not(q, eq)),
+        ("anyHover", Constant::Str(s)) => {
+            feature("any-hover", s, &["hover", "none"]).map(|q| not(q, eq))
+        }
         ("displayMode", Constant::Str(s)) => feature(
             "display-mode",
             s,

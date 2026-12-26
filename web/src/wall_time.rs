@@ -27,6 +27,7 @@ fn default_field(name: &str) -> Option<(&'static str, TypeKind)> {
         "firstDayOfWeek" => ("7", TypeKind::Number),
         "locale" | "formatLocale" => ("'en-US'", TypeKind::String),
         "resolvedLocale" => ("''", TypeKind::String),
+        "direction" => ("'ltr'", TypeKind::String),
         "timeZone" => ("'UTC'", TypeKind::String),
         _ => return None,
     })
@@ -177,6 +178,7 @@ pub(crate) fn sample(plan: &Plan) -> String {
         } else {
             "navigator.language"
         };
+    let direction = crate::texts::direction(plan, locale);
     let values = fields
         .iter()
         .map(|name| match name.as_str() {
@@ -191,6 +193,7 @@ pub(crate) fn sample(plan: &Plan) -> String {
             "formatLocale" => "format.locale",
             "firstDayOfWeek" => "week?.firstDay??7",
             "resolvedLocale" => locale,
+            "direction" => &direction,
             "seed" => "wallSeed??=crypto.getRandomValues(new Uint32Array(1))[0]",
             _ => unreachable!("admitted clock field"),
         })
@@ -206,7 +209,8 @@ pub(crate) fn events(plan: &Plan) -> Option<String> {
         .any(|&name| fields.contains(name));
     let language = ["firstDayOfWeek", "locale", "formatLocale", "resolvedLocale"]
         .iter()
-        .any(|&name| fields.contains(name));
+        .any(|&name| fields.contains(name))
+        || crate::texts::turns(plan);
     if !minute && !language {
         return None;
     }

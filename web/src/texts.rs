@@ -71,7 +71,33 @@ fn slot(plan: &Plan) -> Option<usize> {
 }
 
 fn reads_locale(plan: &Plan) -> bool {
-    crate::wall_time::reads(plan).contains("resolvedLocale")
+    crate::wall_time::reads(plan).contains("resolvedLocale") || turns(plan)
+}
+
+/// Whether `exactTime().direction` can change while the page is open. A page that never leaves
+/// its base table, or whose tables all read the same way, has one answer.
+pub(crate) fn turns(plan: &Plan) -> bool {
+    let reads = crate::wall_time::reads(plan);
+    let base = document(plan, None).1;
+    reads.contains("direction")
+        && plan.locales.iter().any(|row| row.rtl != base)
+        && (reads.contains("resolvedLocale")
+            || slot(plan).is_some()
+            || crate::commands::selected(plan).locale)
+}
+
+/// The direction of `locale`, a JavaScript expression that names the table in use.
+pub(crate) fn direction(plan: &Plan, locale: &str) -> String {
+    if turns(plan) {
+        format!("([{}].includes({locale})?'rtl':'ltr')", right_to_left(plan))
+    } else {
+        choose(document(plan, None).1, "'rtl'", "'ltr'").into()
+    }
+}
+
+fn right_to_left(plan: &Plan) -> String {
+    let rows = plan.locales.iter().filter(|row| row.rtl);
+    comma(rows.map(|row| quote(plan.str(row.name))))
 }
 
 pub(crate) fn clock_slot(plan: &Plan) -> Option<usize> {
@@ -139,8 +165,7 @@ fn shown(plan: &Plan, census: &Census, picker: bool) -> String {
     let mount = "r instanceof ShadowRoot?r.host:r";
     let node = choose(inside, mount, "document.documentElement");
     let mut js = format!("function $textsShown(l){{const n={node};n.lang={tag};");
-    let rtl = plan.locales.iter().filter(|row| row.rtl);
-    let tags = comma(rtl.map(|row| quote(plan.str(row.name))));
+    let tags = right_to_left(plan);
     if !tags.is_empty() {
         js.push_str(&format!("n.dir=[{tags}].includes(l)?'rtl':'ltr';"));
     } else if inside {

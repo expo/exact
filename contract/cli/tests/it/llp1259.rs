@@ -630,6 +630,14 @@ fn llp1259_builtin_host_shapes() {
 "#;
     contract::compile(src).expect("compile exactTime() and exactAccount() without as shape");
 
+    // A plan carries the direction only for an app that reads it.
+    for (view, present) in [("clock.timeZone", false), ("clock.direction", true)] {
+        let plan = contract::compile(&src.replace("clock.timeZone", view)).unwrap();
+        let clock = &plan.resources[0];
+        assert_eq!(plan.field_index(clock.ty, "direction").is_some(), present);
+        assert!(plan.field_index(clock.ty, "firstDayOfWeek").is_none());
+    }
+
     // User-shadowed ExactTime still compiles cleanly.
     let shadowed = r#"type ExactTime = { epochAtZero: number }
 component App:
