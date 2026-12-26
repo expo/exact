@@ -22,7 +22,16 @@ fn files() -> [(&'static str, String); 3] {
 
 /// The files whose committed text is not the generated one.
 fn stale(committed: impl Fn(&str, &str) -> String) -> Vec<&'static str> {
-    let differs = |(name, text): &(&str, String)| committed(name, text) != *text;
+    let differs = |(name, text): &(&str, String)| {
+        let found = committed(name, text);
+        if name.ends_with(".json") {
+            // Another package in the build can change the order of the keys.
+            let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).ok();
+            json(&found) != json(text)
+        } else {
+            found != *text
+        }
+    };
     files().into_iter().filter(differs).map(|f| f.0).collect()
 }
 
