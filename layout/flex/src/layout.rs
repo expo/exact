@@ -64,6 +64,8 @@ impl<T> SmallLines<T> {
         self.buffer.clear();
     }
 
+    /// Out of line: most containers have a single line.
+    #[inline(never)]
     pub(crate) fn push(&mut self, line: T) {
         if let Some(first) = self.single.take() {
             self.buffer.reserve_exact(INITIAL_LINE_CAPACITY);
@@ -256,7 +258,7 @@ impl Layout {
                     || (cs.display != Display::Contents
                         && in_flow(cs)
                         && cs.writing.mode == WritingMode::HorizontalTb
-                        && cs.flex_basis == LengthValue::Auto
+                        && cs.flex_basis.is_auto()
                         && !cs.has_item_keywords()
                         && cs.aspect_ratio.is_none())
             })
@@ -455,8 +457,8 @@ impl Layout {
                 && (style.flex_grow == 0. || self.c.inner[0].is_none())
                 && !item.has_keywords(style, 0)
                 && style.aspect_ratio.is_none()
-                && (style.min_size[0] == LengthValue::Auto || style.min_size[0].is_zero_px())
-                && style.max_size[0] == LengthValue::Auto
+                && (style.min_size[0].is_auto() || style.min_size[0].is_zero_px())
+                && style.max_size[0].is_auto()
                 && (!item.stretch
                     || self.knows_row_height(parent)
                     || natural_height_item(ctx.tree, ctx.arena, item.node, style))

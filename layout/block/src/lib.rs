@@ -602,7 +602,7 @@ impl MeasuredBlockFrame {
             && parent.writing.mode == WritingMode::HorizontalTb
             && parent.display == Display::Block
             && parent.position == Position::Static
-            && parent.size[1] == LengthValue::Auto
+            && parent.size[1].is_auto()
             && basis[1].is_none()
         {
             space.percent_basis[1] = self.space.percent_basis[1];
@@ -818,7 +818,7 @@ impl MeasuredBlockFrame {
             && !column_content
             && children_len > 0
             && (resume::container(&self.metrics, s, &self.space, self.separate)
-                || resume::scroll_container(ctx, &self.metrics, s, &self.space));
+                || resume::scroll_container(ctx.tree, ctx.node, &self.metrics, s, &self.space));
         #[cfg(debug_assertions)]
         let can_independent = can_independent && self.omitted.is_none();
         if self.extras.as_deref().is_some_and(|e| e.resume.is_some()) {
@@ -845,7 +845,7 @@ impl MeasuredBlockFrame {
             && matches!(self.kind, QuestionTag::Measure)
             && matches!(self.space.available[0], Available::Definite(_))
             && self.space.exclusions.is_none()
-            && s.size[0] == LengthValue::Auto
+            && s.size[0].is_auto()
             && self.space.fixed[0].is_none()
             && s.aspect_ratio.is_none()
         {

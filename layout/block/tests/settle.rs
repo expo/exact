@@ -145,6 +145,52 @@ fn a_text_that_grows_in_a_column_costs_the_same_in_a_longer_one() {
     assert_eq!([64, 512].map(edit), [cost; 2]);
 }
 
+/// The fast paths lay a root out again as it settles, so it asks what the first layout
+/// asked. The first edit then costs what the second does.
+#[test]
+fn a_root_settles_on_the_fast_path() {
+    let mut tree = SimpleTree::default();
+    let mut boxes = Vec::new();
+    for depth in 0..12 {
+        let style = BoxStyle {
+            display: Display::Flex,
+            flex_direction: match depth % 2 {
+                0 => FlexDirection::Column,
+                _ => FlexDirection::Row,
+            },
+            align_items: AlignItems::FlexStart,
+            ..block()
+        };
+        boxes.push(tree.insert(boxes.last().copied(), style));
+    }
+    let leaf = tree.insert(boxes.last().copied(), sized(100., 10.));
+    let root = boxes[0];
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = calls.clone();
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    exact_layout_flex::register_flex(&mut registry);
+    let registry = registry.with_guarded_configured_factory(
+        move || {
+            count.set(count.get() + 1);
+            false
+        },
+        |_| None,
+    );
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    turn(&mut job, root, 200);
+    let first = calls.take();
+    job.settle();
+    assert_eq!(calls.take(), first);
+    let edits = [90., 80.].map(|width| {
+        job.begin_txn();
+        job.txn_set_style(leaf, sized(width, 10.));
+        revalidated_at(&mut job, root, 200);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        calls.take()
+    });
+    assert_eq!(edits[0], edits[1]);
+}
+
 /// Every box of a first layout answers, and the root settles to the same geometry
 /// before an edit, which then holds at the box it changed.
 #[test]
@@ -505,8 +551,8 @@ fn a_resize_keeps_content_widths_and_an_edit_does_not() {
             commit(&mut job);
         }
         job.begin_txn();
-        let read = if rolls_back { measured } else { 0 };
-        assert_eq!(lay_out(&mut job, 220), (px(after), read));
+        // A rollback restores the record from before the turn, and with it the width.
+        assert_eq!(lay_out(&mut job, 220), (px(after), 0));
         commit(&mut job);
     }
 }
@@ -550,6 +596,60 @@ fn a_resize_keeps_that_a_row_has_no_simple_content_width() {
     // The fourth turn edits the row.
     #[cfg(debug_assertions)]
     assert_eq!(read, [2, 0, 0, 2, 0]);
+}
+
+/// The pass that settles a root finds no content width for a grid of flexible columns, and cannot
+/// ask the general solver. The resizes after it can, so the fast path lays out all boxes.
+#[test]
+fn resizes_ask_again_for_a_width_that_settling_did_not_find() {
+    let resizes = |columns: Vec<GridTrackSize>| {
+        let column = BoxStyle {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            ..block()
+        };
+        let mut grid = BoxStyle {
+            display: Display::Grid,
+            align_self: AlignSelf::FlexStart,
+            ..block()
+        };
+        grid.grid.columns = columns;
+        // The height of the general solver's layout of this box is not known to stay as it is.
+        let ratio = BoxStyle {
+            size: [LengthValue::Px(20.), LengthValue::Auto],
+            aspect_ratio: Some(AspectRatio::new(1., 1.)),
+            ..block()
+        };
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, column.clone());
+        let page = (0..6).fold(root, |page, _| {
+            let list = tree.insert(Some(page), block());
+            for _ in 0..10 {
+                tree.insert(Some(list), sized(30., 10.));
+            }
+            tree.insert(Some(page), column.clone())
+        });
+        let grid = tree.insert(Some(page), grid);
+        for _ in 0..3 {
+            tree.insert(Some(grid), sized(30., 10.));
+        }
+        tree.insert(Some(page), ratio);
+        let mut registry = registry_with_leaves();
+        exact_layout_grid::register_grid(&mut registry);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        turn(&mut job, root, 200);
+        job.settle();
+        [201, 202, 203, 204].map(|width| {
+            let mut budget = Budget::new(u32::MAX);
+            job.begin_txn();
+            laid_out(&mut job, root, width, &mut budget);
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+            budget.spent
+        })
+    };
+    let flexible = [0.7, 1., 1.].map(GridTrackSize::Fr);
+    let fixed = [40.; 3].map(|w| GridTrackSize::Length(LengthValue::Px(w)));
+    assert_eq!(resizes(flexible.to_vec()), resizes(fixed.to_vec()));
 }
 
 /// A box whose column gives it its width is not laid out again while that stays the same,
