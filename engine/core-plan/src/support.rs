@@ -232,13 +232,14 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
         "style.field_sizing" if !apple_canvas => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
+        "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
+        // The Android canvas follows a drag but no scroller.
+        #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"
         | "style.animation_range"
         | "style.timeline_scope"
-        | "style.scroll_timeline_name"
-        | "style.scroll_timeline_axis"
         | "style.drag_timeline"
-            if !uikit =>
+            if !uikit && !canvas =>
         {
             None
         }

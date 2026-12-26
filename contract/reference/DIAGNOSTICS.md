@@ -10826,7 +10826,9 @@ Rebuild the plan for … to read exactPage().platform
 
 ### `target-account-unsupported`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+app.json auth.kind `password` is not yet supported on `…`. It signs in on Linux. Here, sign in through the browser with `oauth2-pkce` where the target supports it
+```
 
 ### `target-secret-header`
 

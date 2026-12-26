@@ -130,6 +130,17 @@ struct Probe {
     precondition(abs(stepper.value - 0.2) < 1e-6)
     answer(2)
 
+    if #available(iOS 17, *) {
+      let sides: [(UInt32, UITraitEnvironmentLayoutDirection)] = [
+        (SceneFlag.layoutRtl, .rightToLeft), (0, .leftToRight),
+      ]
+      for (flags, side) in sides {
+        scene.item.flags = flags
+        host.syncStepperFace(7)
+        guard stepper.traitOverrides.layoutDirection == side else { exit(44) }
+      }
+    }
+
     // UIKit throws for a range of one value.
     scene.form = ExactSceneFormControl(node: 7, flags: 4, value: 3, min: 3, max: 3, step: 1)
     host.syncStepperFace(7)
