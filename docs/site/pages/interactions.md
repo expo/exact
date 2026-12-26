@@ -127,7 +127,7 @@ component Keys:
 
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
 
-On macOS, Linux and Windows, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus.
+On macOS, Linux, Windows and Android, a chord that types a character without Command or Control, such as `D` or `/`, does not press its button while a text field has the focus.
 
 On macOS, such a chord also does not press its button in these cases:
 
@@ -135,6 +135,13 @@ On macOS, such a chord also does not press its button in these cases:
 - The button is in a closed popover or dialog and has no `-exact-menu`.
 
 On macOS, a chord with Command or Control, such as `Mod+D`, can still press a button in a closed popover.
+
+On Android, the shortcuts work with a hardware keyboard:
+
+- A text field that has the focus keeps the keys that edit it, such as the arrows, Ctrl+A and Ctrl+Z. A `canvas` or `view` with `keydown` that has the focus hears every key first.
+- A button does not hear its shortcut while it is disabled, `inert`, in a closed dialog, or on a page that another page or a modal dialog covers.
+- Holding the keys presses the button once.
+- `Meta` in a chord is Ctrl. Android keeps the keyboard's own Meta key, and Meta+/ shows a list of the app's shortcuts with the buttons' labels.
 
 A browser ignores the chord until `app.json` has `"web_shortcuts": {}`. `exact check web` warns when it is missing. `formatShortcut(chord)` shows the same chord in a menu or tooltip, also while the shortcut is off.
 
@@ -144,7 +151,7 @@ button "Open" aria-keyshortcuts="Mod+Shift+O" title=formatShortcut("Mod+Shift+O"
 
 The label reads `⇧⌘O` on macOS, iOS and iPadOS and `Ctrl+Shift+O` on Windows, Linux and Android. Pass one chord at a time. An invalid chord or a list gives `""`. On the web the published HTML leaves the label empty until the page starts and reads the reader’s platform. Set a `min-width` on a visible label to reserve its space.
 
-[Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Linux, Windows and [terminal apps](platforms/terminal.md#add-keyboard-shortcuts) support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`. Android does not dispatch these shortcuts.
+[Declare editor shortcuts](../../@main/web/INTERACTIONS.md#declare-editor-shortcuts) lists the options of `web_shortcuts`, such as a chord that works while a person types. Apple hosts, Android, Linux, Windows and [terminal apps](platforms/terminal.md#add-keyboard-shortcuts) support button shortcuts. The Windows check refuses a shortcut if every chord in it uses `Meta`, `F10`, or `Alt` without an arrow key. Include a chord that Windows sends to the app, as in `aria-keyshortcuts="Mod+S"`.
 
 ### Type into a canvas
 

@@ -44,6 +44,7 @@ const QUERIES: &[&str] = &[
     "--has-inline-controls",
     "--has-invokers",
     "--has-key-routes",
+    "--has-key-shortcuts",
     "--has-keyboard-dismissal",
     "--has-layout-motion",
     "--has-link-role",
@@ -198,6 +199,7 @@ fn main() {
                 "--has-disclosures" => exact_core_plan::disclosures(&plan),
                 "--has-invokers" => native_tables::uses_invokers(&plan),
                 "--has-key-routes" => exact_core_plan::routes_keys(&plan),
+                "--has-key-shortcuts" => exact_core_plan::key_shortcuts(&plan),
                 "--has-keyboard-dismissal" => exact_core_plan::keyboard_dismissal(&plan),
                 "--has-dialogs" => {
                     exact_core_link::plan_uses_dialogs(&plan)

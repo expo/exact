@@ -713,7 +713,7 @@ internal class ExactDialogHost(
                 }
                 true
             } else {
-                false
+                SHORTCUTS && scene.pressShortcut(dialog.window!!, event, this, onPress)
             }
         }
         // Register API 33+ OnBackInvokedCallback inside OnShowListener (after Dialog.onStart) so
@@ -725,6 +725,8 @@ internal class ExactDialogHost(
             }
             if (presented[record.spec.node] === record) {
                 notifyAllSurfaceActivity()
+                // Android spends the first arrow key on giving a window the focus.
+                if (SHORTCUTS && dialog.currentFocus == null) record.sheetCanvas?.requestFocus()
             }
         }
     }

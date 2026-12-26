@@ -546,6 +546,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/ProgressStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/ShortcutsStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SliderStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/MaterialBackdropStubKt.class")).unwrap();
     for class in ["PlacementStubKt", "PlacementStub", "PlacementNative"] {
@@ -616,6 +617,8 @@ object PlainStubParityTest {
                 "trackRing",
                 "TogglesStubKt",
                 "KeySurfaceStubKt",
+                "ShortcutsStubKt",
+                "pressShortcut",
                 "takesKeys",
                 "isToggle",
                 "pressToggle",
@@ -681,6 +684,7 @@ object PlainStubParityTest {
             "KeyFocus.class",
             "KeyHit.class",
             "KeyNative.class",
+            "ShortcutOwner.class",
             "SliderOwner.class",
             "SelectionOwner.class",
         ] {
@@ -782,7 +786,10 @@ object PlainStubParityTest {
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
-        assert_eq!(activity.contains("exact.android.AudioActivity"), selected);
+        assert_eq!(
+            activity.contains("exact.android.ShortcutActivity"),
+            selected
+        );
         assert_eq!(activity.contains("Method bindAudio"), selected);
         assert!(!activity.contains("ExactAudioHostStubKt."));
         assert!(!activity.contains("java.lang.Object audio;"));
@@ -796,12 +803,14 @@ object PlainStubParityTest {
             let bases = run_checked(
                 jdk.command("javap")
                     .args(["-p", "-c"])
+                    .arg(host.join("ShortcutActivity.class"))
                     .arg(host.join("AudioActivity.class"))
                     .arg(host.join("HapticActivity.class"))
                     .arg(host.join("MotionActivity.class"))
                     .arg(host.join("OpenUrlKt.class")),
                 "javap action and motion bridges",
             );
+            assert!(bases.contains("ShortcutActivity extends exact.android.AudioActivity"));
             assert!(bases.contains("AudioActivity extends exact.android.HapticActivity"));
             for (callback, on_screen) in [("onStart", "iconst_1"), ("onStop", "iconst_0")] {
                 let (_, body) = bases.split_once(&format!(" {callback}();\n")).unwrap();
@@ -1118,6 +1127,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/PlayerReportsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/ShortcutsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SliderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();

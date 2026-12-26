@@ -914,6 +914,9 @@ class ExactFieldHost {
     }
     val scene = SceneState()
 }
+// ShortcutsStub.kt names them.
+open class AudioActivity : android.app.Activity()
+class ExactDialogHost
 typealias LabelPaint = android.text.TextPaint
 class CanvasPrimitives { fun leading(node: SceneNode, paint: LabelPaint) = 0f }
 class OwnerGate { fun post(block: Runnable) = false }
@@ -1047,6 +1050,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/KeyboardMotionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeyboardDismissalStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeySurfaceStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ShortcutsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactWindowInsets.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))

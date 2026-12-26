@@ -496,6 +496,22 @@ fn only_aria_actions_ship_the_actions_of_an_element() {
 }
 
 #[test]
+fn only_aria_keyshortcuts_ship_the_keys_of_a_button() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (keys, ships) in [("", false), (r#" aria-keyshortcuts="Mod+K""#, true)] {
+        let plan = hello_plan(dir.path(), &format!(r#"button "Search"{keys}"#));
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("keyboard/Shortcuts.kt"), ships);
+        assert_eq!(has("keyboard/KeyNames.kt"), ships);
+        assert_eq!(has("ShortcutsStub.kt"), !ships);
+    }
+}
+
+#[test]
 fn only_an_own_spinbutton_ships_its_steps() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();

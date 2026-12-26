@@ -979,6 +979,11 @@ echo "$f"
             "keyboard/KeySurface.kt",
         ),
         (
+            "ShortcutsStub.kt",
+            "has_key_shortcuts",
+            "keyboard/Shortcuts.kt",
+        ),
+        (
             "DisclosureStub.kt",
             "has_disclosures",
             "fields/Disclosure.kt",
