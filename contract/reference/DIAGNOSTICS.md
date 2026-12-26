@@ -636,7 +636,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -6017,6 +6017,9 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 ### `lower-asset-path`
 
 ```text
+… `…` is a role. On a map, write its SF Symbol, `symbol:sf/…`.
+… `…` is no SF Symbol. Write `symbol:sf/<name>`.
+… `…` is not a file of the app. Add a PNG or JPEG file under assets/ and write "assets/<name>".
 … `…` is outside assets/, the folder every host ships the app's pictures and media from; move the file under assets/ and write "assets/…"
 … `…` spells the …/ folder in another case, which a case-sensitive file system (Linux, a web server) does not find; write it "…/…" in lowercase
 ```
@@ -6556,6 +6559,22 @@ component App:
 3:17 warning [lower-colour-one-scheme] `red` on `accent-color` stays the same in dark mode while the platform's text and controls change: name a role (`-exact-system-teal`) or write one `light-dark(light, dark)` pair. Leave the accent unsaid (the platform's; a brand is an `app.forma`), or write it as a role or one `light-dark(light, dark)` pair on `accent-color`. A forced `color-scheme` is no repair: the app then has no dark mode (docs/contract-for-agents.md, "Colours: say a role, not a value")
 ```
 
+### `lower-command-id`
+
+```contract
+component App:
+  action show:
+    scrollIntoView("save")
+  view:
+    column:
+      button "Show" press=show
+      button "Save" testId="save"
+```
+
+```text
+3:20 warning [lower-command-id] `scrollIntoView("save")` names no element: nothing in the view has `id="save"`, so the command does nothing, except that Linux and Windows accept a `testId` too; `testId="save"` names an element for tests and the agent: give that element `id="save"` as well
+```
+
 ### `lower-component-key`
 
 ```contract
@@ -7017,7 +7036,7 @@ component App:
 ```
 
 ```text
-4:15 warning [lower-geometry-id] `frame("bya")` names no element: nothing in the view has `id="bya"`, so the read answers `unavailable` on every host, as it does before the first layout; did you mean `frame("bay")`? Otherwise give the element to read `id="bya"`
+4:15 warning [lower-geometry-id] `frame("bya")` names no element: nothing in the view has `id="bya"`, so the read answers `unavailable` on every host (`none` from `scrollMetrics`), as it does before the first layout; did you mean `frame("bay")`? Otherwise give the element `id="bya"`
 ```
 
 ### `lower-gesture-handler`
@@ -9498,6 +9517,7 @@ Use openBrowser from … on … in a standalone app without ….
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
+… does not draw app surfaces yet. Build this app for iOS or macOS, or leave the canvas out.
 … is not supported on `…`: …
 ```
 
@@ -9840,7 +9860,8 @@ No `…` has id `…`
 ```text
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
-Use map-marker, map-polyline or map-polygon directly under map. Put a single child under each optional if.
+Use map-marker, map-polyline or map-polygon under map. An if or a for can hold them, and nothing can be inside them.
+`mapType` picks a MapKit look and needs iOS or macOS. On the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
 ```

@@ -216,18 +216,23 @@ Compiler intrinsics and special forms additionally include:
 | `capped(feed)` | Boolean. The list reached `limit` with a next token still available. | `capped(feed)` is `true` after page 10 of `limit 10` when there is a page 11 |
 
 `failure(x).code` preserves a nonempty string `reason` from a source error.
-A declared HTTP `source` or an `api` accepts one `refusal "field"` line.
-The name can include Unicode, as in `refusal "échec"`. Use 1 to 128 UTF-8
-bytes with at least one non-whitespace character. Dots, slashes, ASCII control
-characters and the names `reason`, `constructor`, `prototype` and `__proto__`
-are reserved. An `api` supplies a default. A source can override it or clear
+A declared HTTP `source` or an `api` accepts one `refusal "field"` line. It
+names a top-level member, or gives a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901)
+to a nested one, as in `refusal "/error/code"` or `refusal "/errors/0/code"`.
+A value that starts with `/` is a pointer. In a pointer, write `~` as `~0` and
+a `/` inside a key as `~1`. Both forms can include Unicode, as in
+`refusal "échec"`. Use 1 to 128 UTF-8 bytes with at least one non-whitespace
+character and no ASCII control characters. A member name has no dots or slashes
+and cannot be `reason`, `constructor`, `prototype` or `__proto__`.
+
+An `api` supplies a default. A source can override it or clear
 it with `refusal none`. Only a source accepts `none`. Clear any default on a
 source used by `event_streams`, which does not read error bodies. Binary
 `remote X3RS` sources reject `refusal`.
 
-On a status outside 200–299, Exact reads only the JSON object's own top-level
-members. A nonempty string in `reason` wins. Otherwise Exact tries the named
-field. A nonempty string supplies both `code` and `reason`. If neither qualifies,
+On a status outside 200–299, Exact reads only members that the JSON body itself
+holds. A nonempty string in the top-level `reason` wins. Otherwise Exact tries the
+declared field. A nonempty string supplies both `code` and `reason`. If neither qualifies,
 `code` is `"error"` and `reason` is `""`. Only successful replies use the
 `pointer` and result shape.
 
@@ -440,7 +445,7 @@ Exact 3 runtimes do not yet execute all of them:
   `formatTime`, `formatDate`, `formatDateRange`, `formatDuration`, `formatNumber` and `formatDay`
   use the selected table on every host.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
-  the compiler refuses `formatDecimal` and `sharedFiles`. For `params`, pass the literal name
+  the compiler refuses `sharedFiles`. For `params`, pass the literal name
   of a path parameter, as in `params(nav, "id")`.
   Live `formatNumber` calls support every style, including an optional
   fraction digit count for `"decimal"` and `"percent"`. Live formats use the selected
@@ -569,7 +574,7 @@ the first component on its own. It must take no props.
 | --- | --- |
 | `exact test` | Each test without `on` in a fresh hostless session. It accepts every step below except [those that need a host](#steps-that-need-a-host). |
 | `exact verify` | The same tests in `app.test.contract`, under the same rules, as one claim each. |
-| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the pointer, key and drag steps that only a browser runs](#steps-that-need-a-host), `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
+| [`exact test web`](../../../docs/site/pages/testing.md#run-a-file-in-a-browser) | Each test without `on` or with `web` in its list, in a fresh browser context. At launch it accepts `at`, `size`, `epoch`, `time-zone`, `locale`, `prefer prefers-color-scheme`, `prefer prefers-reduced-motion`, `stored NAME JSON` and `before data`. It runs `tap`, `scroll`, `type`, `pick`, `burst`, `back` and [the pointer, key and drag steps that only a browser runs](#steps-that-need-a-host), `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and [screenshot comparisons](#steps-that-need-a-host). Any other step makes the whole test `unknown`. |
 
 In this example, `exact test web` runs both tests. The tap opens a detail page so the
 browser has a page to go back to. The two hostless commands report the first test as
@@ -632,7 +637,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |
 | `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
-| `type "<id>" key "<key>"` | Runs the focused control’s own `keydown` handler once. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
+| `type "<id>" key "<key>"` | Runs the `keycapture` handlers around the focused control, then its `keydown` handler and those around it, each once. A `keydown` handler that takes only the key’s name ends the route, as on iOS and macOS. So does `stopPropagation()`. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Runs the field's `paste` action, if it has one, then adds the text to the end of the value that the action left. The action's `ClipboardEvent` has the text, an empty `files` list and `html` set to `none`. If the action removes, hides or disables the field, or sets `readonly` on it, the text is not added. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel` | Chooses JPEG or PNG files under the test file's directory for a file input, or cancels its picker. | `pick "photo" "photo.jpg"` |
@@ -657,7 +662,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `fold DEGREES` | The hinge angle, from 0 through 180. Between the two, the viewport has two panes. | `fold 130` |
 | `keyboard height POINTS`, `keyboard height clear` | Covers the bottom of the viewport as a keyboard does, or stops. | `keyboard height 300` |
 | `pass fetch "<prefix>"` | Removes the answers and failures set for this prefix. | `pass fetch "https://api.example.com/"` |
-| `request METHOD "<path>" [JSON] [as NAME] [expect STATUS]` | The runner sends a setup request directly to [the test server](../../../docs/site/pages/testing.md#set-up-a-test-server). `as` sends the bearer token that `EXACT_TEST_PERSONAS` holds for this name. Any 2xx status passes unless `expect` names one. | `request POST "/meals" {"name": "Soup"} as shopper expect 409` |
+| `request METHOD "<path>" [JSON] [as NAME] [expect STATUS]` | The runner sends a setup request directly to [the test server](../../../docs/site/pages/testing.md#set-up-a-test-server). `as` keeps the cookies that replies set for this name and sends them, and the bearer token that `EXACT_TEST_PERSONAS` holds for it, if any. Any 2xx status passes unless `expect` names one. | `request POST "/meals" {"name": "Soup"} as shopper expect 409` |
 
 ### Expectations
 
@@ -672,7 +677,8 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `expect state PATH == state PATH` | Two such values are equal. Each is a number, a string, `true`, `false` or `none`. | `expect state rows.0.id == state selected` |
 | `expect sent SOURCE times == N` | How often the app has sent a mutation to this source since launch or the last `reload`, including sends still in the queue. For a local module stream, counts subscriptions, as in `expect sent samples times == 2`. A refused action sends nothing. | `expect sent save times == 2` |
 | `expect sent SOURCE.INDEX == VALUE` | An argument of the last such send, counted from 0. A local module stream takes only `times`. You can follow the same path segments as in `expect state`. | `expect sent save.0 == "Tea"` |
-| `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
+| `expect layout "<id>" MEASURE == POINTS [within POINTS]`, `expect layout "<id>" MEASURE == layout "<id>" MEASURE [+ POINTS] [within POINTS]` | Compares boxes in viewport points, also with `>=` or `<=`, and `-` for `+`. A measure is `width`, `height`, `left`, `right`, `top`, `bottom`, `x`, `y`, `centerX`, `centerY` or `baseline`. The step is `unknown` when the test ignores a style that can move the box. | `expect layout "row" top == layout "header" bottom + 8 within 0.5` |
+| `remember layout "<id>" as NAME` | Keeps the node’s box under a name for the rest of the test. In `expect layout`, `layout NAME` without quotes [reads that box](#compare-with-an-earlier-box). | `remember layout "guide" as safe` |
 | `expect drag "<id>" has "<type>" [== "<value>"]`, `expect drag "<id>" has "<type>" [name "<file>"]`, `expect drag "<id>" missing "<type>"`, `expect drag "<id>" none` | What a drag source offers. | `expect drag "card" has "text/plain" == "Soup"` |
 | `expect wakelock held`, `expect wakelock released` | Whether a displayed element asks to keep the screen on. | `expect wakelock held` |
 | `expect refusal "<mutation>"` | A send to this mutation failed since launch or the last such check. | `expect refusal "saved"` |
@@ -697,6 +703,25 @@ The address in `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`,
 `app.json` without `launch: true`, and set it to an absolute HTTP(S) API base in
 the environment, `.env.local` or `.env`. The rest of the address is joined to that
 base as an endpoint's path is joined to its `api` group's `url`.
+
+### Compare with an earlier box
+
+`expect layout` cannot measure a node that another route covers or that has left the screen.
+Remember its box first, then name it on either side of a later check:
+
+```contract-test
+test "The next screen keeps the safe area":
+  remember layout "guide" as safe
+  tap "next"
+  expect layout "toolbar" right <= layout safe right
+  expect layout "toolbar" top == layout safe top + 8 within 0.5
+```
+
+The remembered box keeps its position and size in viewport points, and its text baseline if it
+has one. Navigation, `resize` and `reload` do not change it. Use each name for one box in a test.
+A check that names a box not yet remembered in its test is a syntax error. The test fails at
+`remember layout` if the node has no box or is already covered. This works in `exact test`,
+`exact test web` and `exact verify`.
 
 ### Steps that need a host
 

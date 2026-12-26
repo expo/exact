@@ -42,6 +42,8 @@ mod expect_no_failures_tests;
 mod focus_tests;
 #[path = "test_driver_tests/host_styles_tests.rs"]
 mod host_styles_tests;
+#[path = "test_driver_tests/hostless_tests.rs"]
+mod hostless_tests;
 #[path = "test_driver_tests/inert_dialog_tests.rs"]
 mod inert_dialog_tests;
 #[path = "test_driver_tests/live_read_tests.rs"]
@@ -66,11 +68,15 @@ mod step_limit_tests;
 mod stream_tests;
 #[path = "test_driver_tests/tap_name_tests.rs"]
 mod tap_name_tests;
+#[path = "test_driver_tests/unusable_reply_tests.rs"]
+mod unusable_reply_tests;
 
 #[path = "test_driver_tests/back_guard_tests.rs"]
 mod back_guard_tests;
 #[path = "test_driver_tests/reload_tests.rs"]
 mod reload_tests;
+#[path = "test_driver_tests/remember_layout_tests.rs"]
+mod remember_layout_tests;
 
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;
@@ -585,6 +591,11 @@ fn the_failure_test_session_omits_callers_in_verification_mode() {
     };
     check(CompileMode::Development, 2);
     check(mode, 0);
+    // `exact test` asks for no declaration, so its sessions read no sources.
+    let authored = CompileMode::Authored;
+    let site = |client: &mut Client, _| call(client, Op::PublishedSite("a".into()));
+    let (site, _) = run(&dir.0, crate::built_carrier(), &tests[0], authored, site).unwrap();
+    assert!(matches!(site, Answer::PublishedSite(Err(_))), "{site:?}");
 }
 
 /// A component file run standalone (LLP 1191 S4b): `Card` owns a resource
@@ -639,6 +650,7 @@ fn request(cwd: &Path, file: &str) -> exact_op::Request {
         verb: "test",
         host: None,
         target: Some(file.into()),
+        more: vec![],
         flags: Default::default(),
         args: Default::default(),
         argv: vec![],
