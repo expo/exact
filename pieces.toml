@@ -2318,7 +2318,6 @@ grow = [
   [2, "Give the named hosts of a session their own file. `session/src/hosts.rs` held 1,498 of the 1,500 lines that a file may have."],
   [6, "Give the socket and the loop of a session their own files. `session/src/lib.rs` held 1,471 of the 1,500 lines that a file may have."],
   [47, "A declared stream opens a dropped connection again after a growing delay, and a test of the app plays the same delays on its clock."],
-  [44, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
 ]
 
 [[piece]]
@@ -3415,7 +3414,7 @@ grow = [
   [7, "The macOS reader resolves both colours of a grouped button whose disabled state is computed, as the iOS reader does."],
   [12, "The failure of a resource that layout refused names the box and the solver's reason."],
   [6, "Give buttons and scrolling in a plan their own files. `engine/core-plan/src/sites.rs` held 1,476 of the 1,500 lines that a file may have."],
-  [770, "A test of an app starts even when part of the app needs a browser or a phone, hides what the app hides, and names the style and line behind a layout that it cannot measure."],
+  [3, "Give the Android admission of a plan its own file. `engine/core-link/src/native.rs` held 1,439 of the 1,500 lines that a file may have."],
 ]
 
 [[piece]]
@@ -4750,6 +4749,7 @@ grow = [
   [5, "An app that sets an Info.plist key without a native module gets a release record, so an update cannot change the key unnoticed"],
   [6, "A Mac app that writes reminders signs the calendars entitlement, which also covers reminders"],
   [1, "Protocol handlers and background audio of an app without a native module enter its release record"],
+  [218, "The installable desktop-window module adds its Swift provider, its declaration and the accessor that gives a provider the window of the calling page."],
 ]
 
 [[piece]]
