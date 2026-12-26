@@ -174,7 +174,7 @@ fn counted(body: &str, more: &str) -> App {
     let app = App::new();
     let used = [body, more].iter().any(|text| text.contains("show"));
     let show = match used {
-        true => "  action show:\n    setAppBadge(count=due)\n",
+        true => "  action show:\n    setAppBadge(count=1)\n",
         false => "",
     };
     app.write(

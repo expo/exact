@@ -89,7 +89,7 @@ impl Loader<'_, '_> {
 
     /// Without a target, the packages are judged for each host that app.json lists, with every arm
     /// of a condition on the platform. Keep such a refusal only if the check of one of these hosts
-    /// has it too (LLP 1258.003 D4).
+    /// has it too (LLP 1258.003 D4). If none has it and one still refuses the app, keep all.
     pub(super) fn keep_refusals_of_hosts(
         &mut self,
         entry: &Entry<'_>,
@@ -124,13 +124,16 @@ impl Loader<'_, '_> {
             loader.observe_paths();
         }
         self.cx.page_target = None;
-        diagnostics.retain(|issue| {
+        let stays = |issue: &PreflightDiagnostic| {
             let same = |other: &PreflightDiagnostic| {
                 (&issue.code, &issue.pointer, &issue.name)
                     == (&other.code, &other.pointer, &other.name)
             };
             !of_manifest(issue) || refused.iter().any(same)
-        });
+        };
+        if refused.is_empty() || diagnostics.iter().any(stays) {
+            diagnostics.retain(stays);
+        }
     }
 
     fn resolve_line(
