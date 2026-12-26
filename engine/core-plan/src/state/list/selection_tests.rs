@@ -250,6 +250,25 @@ fn clicks_and_keys_select_what_appkits_table_selects() {
     }
 }
 
+#[test]
+fn a_key_is_no_error_while_the_selection_is_none() {
+    let mut s = selection_session(
+        r#"component App:
+  state selected: string[]? = none
+  view:
+    list virtualized=true bind=selected height=100 testId="rows":
+      for id in ["A", "B"] key=id:
+        button id height=20
+"#,
+    );
+    let list = s.target("rows").unwrap();
+    for key in [0, keys::UP, keys::EXTEND, keys::ALL] {
+        let (changed, reached) = s.move_selection(list, key, None).unwrap();
+        assert_eq!((changed.unwrap(), reached), (vec![], None));
+        assert_eq!(s.slot(SlotsId(0)), Some(&Value::NONE));
+    }
+}
+
 /// The clicks do what AppKit's table with `allowsMultipleSelection = false` does.
 #[test]
 fn one_optional_key_selects_one_row() {

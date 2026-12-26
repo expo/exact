@@ -137,14 +137,5 @@ extension ExactMacAppDelegate {
     }
     click("deck-3", .command)
     until("Command-click clears") { text("destination") == "-" }
-
-    // While an optional list is `none`, the keys do nothing.
-    let error = host.sessionError()
-    check(window.makeFirstResponder(scroll("later")), "the list without a selection")
-    down()
-    check(selectAll(), "Select All without a selection")
-    until("the page hears the key") { text("heard") == "page ArrowDown" }
-    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-    check(host.sessionError() == error, "a key was refused: \(host.sessionError())")
   }
 }

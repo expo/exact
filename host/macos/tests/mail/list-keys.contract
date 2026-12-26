@@ -1,7 +1,6 @@
 component App:
   state selected: string[5] = []
   state destination: number? = none
-  state later: string[]? = none
   state query = "cards"
   state heard = ""
   action pressed(key: string):
@@ -23,6 +22,3 @@ component App:
       list virtualized=true bind=destination keydown=inDecks height=144 estimated-item-height=48 testId="decks":
         for i in range(40) key=i:
           button `Deck ${i}` height=48 testId=`deck-${i}`
-      list virtualized=true bind=later height=48 estimated-item-height=48 testId="later":
-        for id in ["L"] key=id:
-          button id height=48

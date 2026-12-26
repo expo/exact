@@ -233,7 +233,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     /// Answer a key of a focused list as AppKit's table does. The second result is the row that
-    /// the key reached and that the list has to show.
+    /// the key reached and that the list has to show. While an optional state is `none` the list
+    /// selects nothing.
     pub fn move_selection(
         &mut self,
         list: SlotId,
@@ -242,7 +243,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Option<(Result<Vec<SlotsId>, ActionError>, Option<usize>)> {
         let selection = self.list_selection(self.list(list)?)?;
         if !selection.editing() {
-            return None;
+            return Some((Ok(Vec::new()), None));
         }
         let step = Some(Step::Key(key));
         let (action, args, reached) = selection.change(step, &self.refusals(selection.list));
