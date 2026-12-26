@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 pub mod browser;
 #[path = "../../packages/device/src/identity.rs"]
 pub mod device;
+#[path = "../../packages/local-auth/src/identity.rs"]
+pub mod local_auth;
 #[path = "../../packages/location/src/identity.rs"]
 pub mod location;
 #[path = "../../packages/media/src/identity.rs"]
@@ -832,6 +834,7 @@ pub fn provider_interface(id: &str) -> &str {
             | webview::PACKAGE_ID
             | browser::PACKAGE_ID
             | device::PACKAGE_ID
+            | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | translation::PACKAGE_ID),
@@ -853,6 +856,7 @@ pub fn standalone_apple_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = (
         match provider_interface(id) {
             browser::PACKAGE_ID
             | device::PACKAGE_ID
+            | local_auth::PACKAGE_ID
             | location::PACKAGE_ID
             | passkeys::PACKAGE_ID
             | translation::PACKAGE_ID => Some((name, id)),
@@ -891,16 +895,16 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             (media::PACKAGE_ID, media::VIDEO, name) => ios && media::VIDEO_CALLS.contains(&name),
             (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
             | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
-            | (device::PACKAGE_ID, device::CORE, _) => {
+            | (device::PACKAGE_ID, device::CORE, _)
+            | (local_auth::PACKAGE_ID, local_auth::CORE, _)
+            | (passkeys::PACKAGE_ID, _, _) => {
                 matches!(target, "ios" | "macos" | "android")
             }
             (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
                 matches!(target, "ios" | "android")
             }
             (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
-            (passkeys::PACKAGE_ID | translation::PACKAGE_ID, _, _) => {
-                matches!(target, "ios" | "macos")
-            }
+            (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "local", SCHEDULE) => {
                 matches!(target, "ios" | "macos" | "android" | "linux")
             }
@@ -939,6 +943,20 @@ pub fn device_provider(
         schema,
         &[(device::CORE, device::CALLS)],
         include_bytes!("../../registry/declarations/device.json"),
+    )
+}
+
+pub fn local_auth_provider(
+    plan: &exact_plan::Plan,
+    id: &str,
+    schema: ModuleSchema,
+) -> Result<ModuleSchema, String> {
+    linked_slice(
+        plan,
+        id,
+        schema,
+        &[(local_auth::CORE, local_auth::CALLS)],
+        include_bytes!("../../registry/declarations/local-auth.json"),
     )
 }
 

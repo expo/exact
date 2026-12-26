@@ -102,7 +102,7 @@ pub struct EventStream {
 pub struct ResolvedStream {
     /// Declared resource name.
     pub resource: exact_plan::StrId,
-    /// Fixed URL when this resource receives WebSocket messages.
+    /// URL template when this resource receives WebSocket messages.
     pub socket_url: Option<exact_plan::StrId>,
     /// Action that receives each decoded value.
     pub on_event: exact_plan::ActionsId,
@@ -132,22 +132,25 @@ impl EventStream {
         if plan.pagination(ResourcesId(i as u32)).is_some() {
             return Err(format!("{name} is paginated and needs one reply per page"));
         }
+        if !row.each.is_empty() {
+            return Err(format!("Remove `for` from {name}. Each row would hold a connection, and a browser allows six to a host over HTTP/1.1. Read one stream that carries every row"));
+        }
+        if row.keep {
+            return Err(format!(
+                "Remove `keep` from {name}. An event from an earlier visit would be shown as if it were live"
+            ));
+        }
         let fetch = plan
             .fetch_named(plan.str(row.source))
             .ok_or_else(|| format!("{name} needs a declared source with a URL"))?;
-        if !row.each.is_empty()
-            || row.keep
-            || row.args.len != 0
-            || plan.str(fetch.method) != "GET"
+        if plan.str(fetch.method) != "GET"
             || !plan.str(fetch.body).is_empty()
-            || fetch.params.len != 0
-            || !plan.str(fetch.pointer).is_empty()
             || plan
                 .fetch_parts(fetch.headers)
                 .any(|(n, _)| n.eq_ignore_ascii_case("accept"))
         {
             return Err(format!(
-                "{name} needs a fixed GET without keep, pointer or an Accept override"
+                "{name} needs a GET without a body or an Accept override"
             ));
         }
         let callback = |name: &str| -> Result<ActionsId, String> {
@@ -272,7 +275,7 @@ impl Manifest {
         development: bool,
     ) -> Result<(), String> {
         if !self.data_actor().is_empty() && !(standalone_apple && development) {
-            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release awaits owner ratification and verification on a physical iPhone. Remove dataActor for other products.".into());
+            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds refuse it. Remove dataActor for other products.".into());
         }
         Ok(())
     }
