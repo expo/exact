@@ -27,6 +27,7 @@ const seeds = {
   privacy: ['#staged', 'staged'],
   publish: ['      if(work.resume)work.resume(work.frame.bytes,work.id,work);', '      for(const [kind,entries] of work.objects)for(const [index,entry] of entries)this.#insert(this.#objects,kind,index,entry);\n      if(work.resume)work.resume(work.frame.bytes,work.id,work);'],
   surfaces: ['if(this.#staged||this.#waiting.length)throw', 'if(false)throw'],
+  alphaMode: ['width,height,s.alphaMode', 'width,height'],
   recoveryFree: ['this.#live();if(this.#recovery!==attempt)', 'if(false)'],
   recoveryOverlap: ['if(this.#recovery)throw', 'if(false)throw'],
   resize: ['!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0', '!width||!height'],
