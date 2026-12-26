@@ -287,6 +287,7 @@ fn resolve_packages(
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
             exact_pkg_device::schema,
+            exact_pkg_local_auth::schema,
             exact_pkg_location::schema,
             exact_pkg_passkeys::schema,
         );
