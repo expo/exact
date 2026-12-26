@@ -155,8 +155,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
       if player.rate != 0 { player.rate = rate }
     }
     if position >= 0 && (sourceChanged || previous.position != position) {
-      let time = CMTime(seconds: Double(position), preferredTimescale: 600)
-      seek(to: time, on: player.currentItem)
+      seek(to: Double(position))
     }
     if sourceChanged || previous.paused != playback.paused {
       playsAfterSeek = false
@@ -262,12 +261,12 @@ final class SceneVideoView: NSView, MacBorderSurface {
   func seek(to seconds: Double) {
     guard let player else { return }
     seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), on: player.currentItem)
+    videoMoves(self, arrived: false)
   }
 
   private func seek(to time: CMTime, on item: AVPlayerItem?) {
     seekID &+= 1
     pendingSeek = (time, item)
-    videoMoves(self, arrived: false)
     guard let item else { return }
     item.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, seekID] _ in
       DispatchQueue.main.async {
