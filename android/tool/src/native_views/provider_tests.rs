@@ -358,14 +358,21 @@ component App:
     );
     let read = |name: &str| std::fs::read_to_string(hears.join(name)).unwrap();
     let manifest = read("AndroidManifest.xml");
-    assert!(manifest.contains("android.permission.RECORD_AUDIO"), "{manifest}");
+    assert!(
+        manifest.contains("android.permission.RECORD_AUDIO"),
+        "{manifest}"
+    );
     let calls = read("calls.kt");
-    let prompt = r#""local/microphone/openMicrophone" -> setOf<String>("android.permission.RECORD_AUDIO")"#;
+    let prompt =
+        r#""local/microphone/openMicrophone" -> setOf<String>("android.permission.RECORD_AUDIO")"#;
     assert!(calls.contains(prompt), "{calls}");
 
     let silent = stage("silent", "", "component App:\n  view:\n    text \"Hi\"\n");
     for entry in std::fs::read_dir(silent).into_iter().flatten() {
         let text = std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default();
-        assert!(!text.contains("RECORD_AUDIO") && !text.contains("microphone"), "{text}");
+        assert!(
+            !text.contains("RECORD_AUDIO") && !text.contains("microphone"),
+            "{text}"
+        );
     }
 }
