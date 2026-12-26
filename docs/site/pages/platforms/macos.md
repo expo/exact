@@ -42,6 +42,8 @@ Buttons in a page's `header` go in the window's toolbar. If the first of them ap
 
 Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
 
+Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host.
+
 ```json
 {
   "host": {
