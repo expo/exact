@@ -2034,6 +2034,10 @@ component App:
       button "Share Link" press=shareLink
 ```
 
+On the web, `send outcome = share(url=link)` with `mutation outcome as shape string`
+gives the app `"handoff"` or `"cancelled"`, and `failed(outcome)` is true when the
+sheet did not open or its share failed. The other hosts refuse it.
+
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
@@ -2126,10 +2130,10 @@ Contract has no camera tag. A camera is a view of a package.
 
 - For a live picture on iOS, macOS and the web, run `exact module install camera`. It adds
   `requestCamera()` and the view `camera-preview` as `local/camera`.
-- To read a QR code or barcode from the live picture on iOS and the web, list
+- To read a QR code or barcode from the live picture on iOS, Android and the web, list
   `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
   scans with the front camera.
-- To read one on more hosts, copy `modules/camera` from
+- To read one on macOS and Linux too, copy `modules/camera` from
   `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
   libraries that the README there names.
 - To read codes from the bytes of a picture on iOS and macOS, run

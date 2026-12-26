@@ -803,6 +803,7 @@ pub(super) fn stands_at_its_size(
         if !cold.answers_generally() {
             let s = ctx.tree.style(it.node);
             return stands_at_content_height(ctx.tree, ctx.arena, it.node)
+                && !cold.may_change(ctx.tree, it.node)
                 && !(it.child_display.child_solver() == Solver::Grid
                     && own_reads_block_basis(s, false, ctx.tree.calc_table()));
         }

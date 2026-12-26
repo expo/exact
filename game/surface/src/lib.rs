@@ -7,7 +7,7 @@ use exact_game_host::{
     ViewFacts, WallTime, World, MAX_RECORD_BYTES,
 };
 use exact_gpu_device::{NoticeWake, Presentation, ReplyBody};
-use exact_gpu_surface::{self as surface, Args, Bundle, Link, Runner, Surface};
+use exact_gpu_surface::{self as surface, Args, Bundle, Glyphs, Link, Runner, Surface};
 use std::{num::NonZeroU32, time::Duration};
 
 const MAX_HZ: NonZeroU32 = NonZeroU32::new(120).unwrap();
@@ -19,19 +19,20 @@ pub trait HostEvent {
 
 /// Mounts `S`, which `app.json` calls `name`, with the shaders that the build baked for it.
 /// `wake` is the one that the mount's channel signals. The host asks for a draw with it after
-/// it put new arguments in `link`.
+/// it put new arguments in `link`. `glyphs` makes what `Cx::glyphs` answers.
 pub fn make<S, E>(
     name: &'static str,
     bundle: Option<&'static [u8]>,
     wake: NoticeWake,
     link: Link,
+    glyphs: impl Fn() -> Box<dyn Glyphs> + Send + 'static,
 ) -> Result<Made<E>, Refusal>
 where
     S: Surface + 'static,
     E: HostEvent,
 {
     let signal = wake.clone();
-    let runner = Runner::new(move || signal.request_draw(), link.clone());
+    let runner = Runner::new(move || signal.request_draw(), link.clone(), glyphs);
     Ok(Made::Ready {
         world: Box::new(Hosted::<S> {
             runner: runner.map_err(refusal)?,

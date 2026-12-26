@@ -409,7 +409,7 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
     swift_sources!(swift; selected.tab_sidebar => [include_str!("../swift/TabSidebar.swift")]);
     swift_sources!(swift; selected.tab_sidebar || selected.archive_plan.pane_choice =>
         [include_str!("../swift/SidebarCommand.swift")]
-        else "@inline(__always) func macSidebarMenu(_ main: NSMenu) -> NSMenu? { nil }\n");
+        else "@inline(__always) func macSidebarItem(_ main: NSMenu) -> NSMenuItem? { nil }\n");
     emit_scroll_and_recycle_links(selected, header, swift);
     if selected.archive_plan.interest {
         for (name, delay) in ["Hover", "Focus"].into_iter().zip(selected.tooltip_delays) {

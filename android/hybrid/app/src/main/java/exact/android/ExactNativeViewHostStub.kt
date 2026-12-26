@@ -41,6 +41,11 @@ internal inline fun NativeViewHostSlot.onDestroyNativeViewHost() {}
 
 internal inline fun NativeViewHostSlot.flushPendingNativeViewEvents() {}
 
+internal inline fun NativeViewHostSlot.sendWaitingSizes(
+    @Suppress("UNUSED_PARAMETER") handle: Long,
+    @Suppress("UNUSED_PARAMETER") revision: Long,
+) {}
+
 internal inline fun NativeViewHostSlot.runNativeViewDecodeFailureReset(reset: () -> Unit) {
     reset()
 }

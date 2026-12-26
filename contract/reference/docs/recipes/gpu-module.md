@@ -186,7 +186,7 @@ use exact_gpu_surface::*;
 
 pub struct Terminal {
     grid: Grid,
-    face: Face,
+    glyphs: Box<dyn Glyphs>,
 }
 
 impl Terminal {
@@ -210,8 +210,8 @@ impl Terminal {
 impl Surface for Terminal {
     const PIPELINES: &'static [Pipeline] = &PIPELINES;
 
-    fn new(_cx: &mut Cx) -> Result<Self, Refusal> {
-        let mut terminal = Self { grid: Grid::new(80, 24), face: Face };
+    fn new(cx: &mut Cx) -> Result<Self, Refusal> {
+        let mut terminal = Self { grid: Grid::new(80, 24), glyphs: cx.glyphs() };
         terminal.fill();
         Ok(terminal)
     }
@@ -221,14 +221,14 @@ impl Surface for Terminal {
     }
 
     fn draw(&mut self, view: &View, gpu: &mut Gpu<'_>) -> Result<Next, Refusal> {
-        let mut next = self.grid.upload(view, gpu, &mut self.face)?;
+        let mut next = self.grid.upload(view, gpu, &mut self.glyphs)?;
         // The first upload measures the font, which says how many cells fit.
         let [width, height] = self.grid.cell().ok_or("upload measures the font")?;
         let [columns, rows] = [view.size[0] / width, view.size[1] / height].map(|n| n.max(1) as usize);
         if [columns, rows] != [self.grid.columns(), self.grid.rows()] {
             self.grid.resize(columns, rows);
             self.fill();
-            next = self.grid.upload(view, gpu, &mut self.face)?;
+            next = self.grid.upload(view, gpu, &mut self.glyphs)?;
         }
         gpu.pass([0.0, 0.0, 0.0, 1.0], |pass| self.grid.paint(pass))?;
         Ok(next)
@@ -236,9 +236,25 @@ impl Surface for Terminal {
 }
 ```
 
-`Face` is your own type that implements `Glyphs`: it measures a monospaced font and draws one
-character into a bitmap. Exact does not supply one yet.
+`cx.glyphs()` draws one character at a time in the platform's fonts, on the surface's own thread. A
+character that the font lacks comes from the fonts that the platform falls back to, and an emoji comes
+in its colours.
 
+- **Font:** set `grid.family`, `grid.size` in points and `grid.weight`. The family is `ui-monospace`,
+  `system-ui`, the name of a [`font` declaration](../../../../docs/site/pages/styles.md#bundled-fonts)
+  in your Contract, or a font that the device has. A name that is none of these draws in `system-ui`.
+- **Bold and italic:** a family that has no such face draws them in the nearest one, so declare a file
+  for each style that your text uses:
+
+  ```text
+  font "Term":
+    400 = "assets/fonts/Term-Regular.ttf"
+    700 = "assets/fonts/Term-Bold.ttf"
+    400 italic = "assets/fonts/Term-Italic.ttf"
+  ```
+- **Your own atlas:** without the grid, `glyphs.metrics(&font)` gives the width of a `0` and the height
+  of a line in pixels, and `glyphs.rasterize("é", &font)` a bitmap, as coverage or in colour. Multiply
+  the font's size by `view.scale`.
 - **Your own shaders:** to draw them in the same pass, list `PIPELINES[0]` and `PIPELINES[1]` next to
   each other among your pipelines, and set `grid.first` to the place of the first.
 - **New output:** call `grid.scroll(1)` and then `grid.set` for the last row. That uploads one

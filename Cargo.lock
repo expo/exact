@@ -1515,6 +1515,7 @@ dependencies = [
  "exact-route",
  "exact-scene",
  "exact-schema",
+ "exact-stdlib",
  "exact-svg-parse",
  "exact-text-android",
  "exact-vector",
@@ -3478,6 +3479,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-origin-home"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "contract-analyze",
+ "contract-lower",
+ "contract-syntax",
+ "contract-types",
+ "exact-collection-api",
+ "exact-collection-door",
+ "exact-core-engine",
+ "exact-engine-api",
+ "exact-engine-origin",
+ "exact-origin-start",
+ "exact-origin-state",
+ "exact-partition-writer",
+ "exact-plan",
+ "exact-store-api",
+ "exact-store-file-host",
+ "exact-store-memory",
+ "tempfile",
+]
+
+[[package]]
 name = "exact-origin-start"
 version = "0.1.0"
 dependencies = [
@@ -4565,6 +4590,7 @@ dependencies = [
  "exact-svg-parse",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

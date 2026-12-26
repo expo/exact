@@ -282,7 +282,7 @@ final class PullRefreshTest {
         for (int touch = 0; touch < actions.length; touch++) {
             var test = new PullRefreshTest();
             test.list.setContentHeight(20);
-            test.list.setMotion$main(new CanvasMotion(0, 0, touch, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1));
+            test.list.setMotion$main(new CanvasMotion(0, 0, touch, 0, 0, 1, null, null, null, 0, 0, 0, null, 0, 1, null));
             test.pull(200);
             test.lift();
             test.asks(touch == 0 || touch == 3 ? 1 : 0, "a short list with touch-action " + actions[touch]);

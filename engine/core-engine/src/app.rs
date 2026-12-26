@@ -96,6 +96,18 @@ impl ExactApp {
         self.wake_siblings(origin_session);
     }
 
+    /// Wake one window that is registered and not closed.
+    pub fn wake_window(&self, session_id: u64) {
+        let waker = {
+            let windows = self.windows.lock().expect("ExactApp windows lock poisoned");
+            windows.get(&session_id).map(|reg| reg.waker.clone())
+        };
+        // As in `wake_siblings`, no callback runs under the lock.
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
     // Collect, unlock, then wake: no callback runs under the `windows` lock.
     pub(crate) fn wake_siblings(&self, origin_session: u64) {
         let siblings: Vec<Arc<WindowWaker>> = {
@@ -739,6 +751,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(any(not(exact_core_product), exact_shared_settings))]
         self.adopt_saved_settings();
         fenced
+    }
+
+    /// Whether this window took a setting that another one saved since the last call
+    /// (`LLP 1172.009` E7). An input can take it before the wake arrives, so a host that
+    /// draws only what changed asks on each wake, after [`Self::sync_auth_fence`].
+    pub fn take_adopted_settings(&mut self) -> bool {
+        #[cfg(any(not(exact_core_product), exact_shared_settings))]
+        if let Some(shared) = &self.shared_settings {
+            return shared
+                .adopted
+                .swap(false, core::sync::atomic::Ordering::Relaxed);
+        }
+        false
     }
 
     fn apply_sibling_fence(&mut self) -> bool {

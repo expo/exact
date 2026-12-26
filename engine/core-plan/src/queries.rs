@@ -18,7 +18,8 @@ pub fn uses_media_seek(plan: &Plan) -> bool {
 
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
-    crate::key_surfaces(p).next().is_some() || any_command(p, |name, _| name == "stopPropagation")
+    crate::key_surfaces(p, &[EventKind::Key]).next().is_some()
+        || any_command(p, |name, _| name == "stopPropagation")
 }
 
 /// What an Android `iframe` reports. The page host has bit `n + 1` of its flags for row `n`.

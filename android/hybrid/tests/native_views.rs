@@ -914,6 +914,9 @@ class ExactFieldHost {
     }
     val scene = SceneState()
 }
+// ShortcutsStub.kt names them.
+open class AudioActivity : android.app.Activity()
+class ExactDialogHost
 typealias LabelPaint = android.text.TextPaint
 class CanvasPrimitives { fun leading(node: SceneNode, paint: LabelPaint) = 0f }
 class OwnerGate { fun post(block: Runnable) = false }
@@ -1026,6 +1029,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ImageBlurStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/HitSlopStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PressFeedbackStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/KeyframesStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/press/ElementActions.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/Spinbutton.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
@@ -1053,6 +1057,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/KeyboardDismissalStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollDragsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeySurfaceStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ShortcutsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactWindowInsets.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
@@ -1432,6 +1437,15 @@ fn build_script_uses_positional_args_for_all_optional_kotlin_sources_and_stub_om
         let entry = format!("\"$has_{flag}:{source}\"");
         assert!(build_sh.contains(&entry), "build.sh misses {source}");
     }
+    let activity =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactActivity.kt"))
+            .unwrap();
+    let (_, acknowledged) = activity.split_once("Native.acknowledgeDelta(").unwrap();
+    let (before_the_next_update, _) = acknowledged.split_once("drainOwner(").unwrap();
+    assert!(
+        before_the_next_update.contains("nativeViewHost?.sendWaitingSizes(cur, rev)"),
+        "a size that waited goes to the engine before the next update starts"
+    );
     let stub = std::fs::read_to_string(
         root.join("app/src/main/java/exact/android/ExactNativeViewHostStub.kt"),
     )

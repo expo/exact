@@ -574,6 +574,7 @@ dependencies = [
  "exact-game-hosted",
  "exact-game-input",
  "exact-game-mount",
+ "exact-game-os-text",
  "exact-game-plant-life",
  "exact-game-render-core",
  "exact-game-session",
@@ -1323,12 +1324,15 @@ name = "exact-game-os-text"
 version = "0.1.0"
 dependencies = [
  "exact-game-host",
+ "exact-game-os-text",
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
  "exact-gpu-metal",
  "exact-gpu-painter",
+ "exact-gpu-surface",
  "exact-gpu-wgpu",
+ "objc2 0.6.5",
  "pollster",
 ]
 

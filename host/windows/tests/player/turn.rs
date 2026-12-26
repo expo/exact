@@ -52,7 +52,7 @@ fn seeded_a_paused_frame_is_copied_once_for_each_seek_and_size_of_its_box() {
     state.room = (1280, 720);
     state.update(Some(&track));
     let load = state.load;
-    assert!(!state.arrived(load), "the callback copies a playing frame");
+    assert!(!state.arrived(load), "a playing frame needs no paused copy");
     assert!(state.wants_frame(load));
     let playing = state.frame(load, picture());
     assert!(playing);
@@ -576,5 +576,164 @@ fn seeded_media_commands_ignore_device_flags_and_leave_other_commands_to_windows
     }
     for id in [1, 10, 13, 15, 45, 48] {
         assert_eq!(audio::media_key(id << 16), None);
+    }
+}
+
+/// The app can pause a finished video, scroll it or open a dialog over it.
+#[test]
+fn seeded_the_painter_keeps_the_last_frame_of_a_finished_clip() {
+    let picture = || {
+        Some(display::Picture {
+            width: 1,
+            height: 1,
+            pixels: vec![0xffffffff],
+        })
+    };
+    let mut track = AudioTrack {
+        node: 2,
+        generation: 1,
+        source: "film".into(),
+        paused: false,
+    };
+    for event in [AudioEvent::Ended, AudioEvent::Error] {
+        let mut state = State::default();
+        track.paused = false;
+        state.update(Some(&track));
+        state.video = true;
+        state.place(audio::Target::Painter);
+        let load = state.load;
+        state.arrived(load);
+        assert!(!state.stop(load - 1, AudioEvent::Ended) && !state.over(load));
+        assert!(state.stop(load, event) && state.over(load));
+        assert!(
+            state.take_event(true).is_none(),
+            "the last frame comes first"
+        );
+        assert!(state.end(load, picture()));
+        state.place(audio::Target::Hidden);
+        assert!(state.take_event(true).is_some());
+        assert!(state.take_frame("film").is_some());
+        track.paused = true;
+        state.update(Some(&track));
+        assert!(!state.clear_picture, "the window keeps the picture");
+        assert!(!state.over(state.load));
+        assert!(!state.end(load, picture()));
+        assert!(state.take_frame("film").is_none());
+    }
+}
+
+#[test]
+fn seeded_video_rejects_a_copy_after_a_seek_or_replacement() {
+    let mut state = State::default();
+    let mut track = AudioTrack {
+        node: 2,
+        generation: 1,
+        source: "film".into(),
+        paused: true,
+    };
+    state.update(Some(&track));
+    state.video = true;
+    state.room = (960, 540);
+    state.place(audio::Target::Painter);
+    let load = state.load;
+    state.sample(load, Sample::Duration(50_000_000));
+    assert!(state.arrived(load));
+    let first = state.frame_request(load).unwrap();
+    state.seek(&track, 3.);
+    assert_eq!(state.begin_seek(load), Some(30_000_000));
+    assert!(state.frame_request(load).is_none());
+    assert!(!state.arrived(load));
+    assert!(state.landed(load, 30_000_000));
+    assert!(
+        state.wants_still(load),
+        "no frame callback follows a paused seek"
+    );
+    let landed = state.frame_request(load).unwrap();
+    assert!(!state.accepts(first));
+    assert!(state.accepts(landed));
+    // A copy that the window refuses, as while it is minimized, is asked for again.
+    assert!(state.begin_still(load).is_some() && !state.wants_still(load));
+    state.minimized = true;
+    assert!(!state.accepts(landed));
+    state.minimized = false;
+    assert!(state.wants_still(load));
+    state.place(audio::Target::Hidden);
+    assert!(!state.accepts(landed));
+    state.place(audio::Target::Painter);
+    track.generation += 1;
+    state.update(Some(&track));
+    assert!(state.frame_request(state.load).is_none());
+    assert!(!state.arrived(load));
+    assert!(state.arrived(state.load));
+    assert!(!state.accepts(landed));
+}
+
+#[test]
+fn seeded_video_fits_before_clipping_and_yields_to_a_cover() {
+    use super::*;
+    use display::{frame::Grid, Rect};
+    struct App;
+    impl Calls for App {
+        fn call(&mut self, _: &str, _: &[Value], _: Answer) {
+            unreachable!()
+        }
+    }
+    impl Sources for App {
+        const NAMES: &'static [&'static str] = &[];
+        const VIDEO: bool = true;
+        fn media(&self) -> Option<MediaFiles> {
+            Some(MediaFiles::Snapshots(Default::default()))
+        }
+    }
+    let page = |fit, x, color, focus: bool| {
+        let text = format!(
+            r##"component App:
+  view:
+    column width=200 height=80 position="relative" overflow="hidden" tabindex=0:
+      video "film" paused=true width=160 height=120 position="absolute" left=0 top=-20 border-radius=12 opacity=0.5 object-fit="{fit}"
+      box position="absolute" left={x} top=0 width=20 height=20 background-color="{color}"
+"##
+        );
+        let plan = contract::compile(&text).unwrap();
+        let mut app = Display::with_calls(plan, App, (320, 240), 96, || {}).unwrap();
+        app.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+        if focus {
+            app.dispatch(Input::Stroke("Tab", Held::default(), false), |frame, _| {
+                Ok(frame)
+            })
+            .unwrap();
+            assert!(app.host.focus().is_some());
+        }
+        app.host.presented().unwrap().video.unwrap()
+    };
+    let video = page("contain", 160, "#ffffff", false);
+    assert_eq!(video.rect, Rect::snap(0., -20., 160., 120.));
+    assert_eq!(video.clip.rect, Rect::snap(0., 0., 160., 80.));
+    assert_eq!(video.radii, [(12, 12); 4]);
+    assert_eq!(video.alpha, 128);
+    assert_eq!(
+        video.destination((1920, 1080)),
+        Rect::snap(0., -5., 160., 90.)
+    );
+    // A focus ring lies just inside its box.
+    let ring = page("contain", 160, "#ffffff", true);
+    assert_eq!(ring.clip.rect, Rect::snap(3., 3., 157., 74.));
+    assert!(!ring.covered);
+    let crop = page("cover", 160, "#ffffff", false);
+    assert_eq!(
+        crop.destination((1920, 1080)),
+        Rect::snap(-27., -20., 214., 120.)
+    );
+    let target = |area| audio::Target::for_video(Some(area), Grid::new((320, 240), (480, 360)));
+    assert_eq!(
+        matches!(target(video), audio::Target::Visual(..)),
+        !cfg!(feature = "warp")
+    );
+    for color in ["#ffffff", "Canvas"] {
+        assert_eq!(
+            target(page("contain", 159, color, false)),
+            audio::Target::Painter,
+            "{color}"
+        );
     }
 }

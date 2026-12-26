@@ -1138,20 +1138,34 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   - Use the [MediaPlayer frame server](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer#use-mediaplayer-in-frame-server-mode).
     Check for video dimensions before enabling sound. Accept positive
     dimensions up to 8,192 pixels per axis and 8,388,608 pixels in all.
-    [Copy](../host/windows/src/win32/video.rs) a frame into a hardware
-    Direct3D 11 texture and a staging texture. While the video plays,
-    copy at up to 960 by 540 pixels.
-    Respect row pitch and convert BGRA to the painter's RGBA.
-    Avoid readback during minimization or while a frame awaits pickup.
-  - Copy a paused frame on the player's worker at the size of the video's
-    box, once for each new frame, seek and size, so that its details stay
-    legible. A paused seek delivers its only frame before `SeekCompleted`.
-    Copy the current frame when the seek is complete. Keep the last picture
-    if this copy fails. [Check](../host/windows/tests/player/still.rs) the
-    frames sought and their sharpness with the system's decoder.
-  - Check load identity before copying and again at publication.
-    Use the existing wake and picture cache. Fit and clip the picture
-    in the committed video box. Keep the last picture through pause.
+    Let each frame wake the [playback worker](../host/windows/src/win32/video.rs).
+    Coalesce wakes. Check the load, seek and placement before copying and
+    again before presentation. A paused seek can deliver its only frame
+    before `SeekCompleted`. Copy the current frame once the seek lands.
+  - For a GDI window, copy BGRA directly into a hardware Direct3D 11
+    [swap chain](../host/windows/src/win32/video_surface.rs) at the video's
+    resolution. Place its DirectComposition visual [above the page and
+    below child windows](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-createtargetforhwnd#remarks).
+    Use the painter's [fit, clip, corners and opacity](../host/linux/src/paint/video.rs).
+    A resize changes the visual without copying a paused frame again.
+    [Check](../host/windows/tests/player/surface.rs) the frame number and
+    require mean contrast above 192 out of 255 between adjacent one-pixel
+    lines in the 1080p buffer, both playing and after a paused seek.
+  - If the page paints over the video, use the painter until the cover
+    leaves. Use it throughout in `warp` and `quads` builds, which own the
+    composition target. If the device is removed or reset, release the
+    target and retry once. If the chain cannot open or present, keep the
+    same decoder and use the painter for the rest of the load.
+  - When a clip ends or fails, give the painter its last frame at the size
+    of the box before the app hears of it, and release the surface. The app
+    can then pause, scroll or cover the finished video without a decoder.
+  - For the painter, copy through a staging texture at up to 960 by 540
+    pixels while playing. Respect row pitch and convert BGRA to RGBA.
+    Avoid readback while minimized or while a playing frame awaits pickup.
+    Copy a paused frame at the size of its box once per frame, seek or
+    size change. Keep the previous picture if this fails.
+    [Check](../host/windows/tests/player/still.rs) the frames sought
+    and their sharpness with the system's decoder.
     Drop pending frames on replacement and reject callbacks from a
     previous load, including replay. [Check](../host/windows/tests/player/app.rs)
     audio to video to audio, pause, painted pixels and late errors.

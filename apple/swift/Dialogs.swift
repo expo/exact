@@ -127,6 +127,13 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     banners()
       + rawChain().compactMap { id, vc in !vc.isBeingDismissed && presented[id] != nil ? id : nil }
   }
+  /// Whether a key can press a button of this dialog, or of the page without one. A banner is in
+  /// use together with the page, and a dialog above covers both.
+  func hearsShortcuts(_ dialog: UInt32?) -> Bool {
+    let banners = banners()
+    let top = presentedChain().dropFirst(banners.count).last
+    return dialog == top || top == nil && dialog.map(banners.contains) == true
+  }
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
     actionSheetOpeners[id] = nil
@@ -915,8 +922,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       let page =
         (owner as? UINavigationController)?.topViewController?.viewIfLoaded as? SceneContent
       let container: UIView = page.flatMap { $0.host === host ? $0 : nil } ?? host
-      // Page controls can rank as high as twice a signed 32-bit z-index.
-      banner.layer.zPosition = container === host ? 0 : CGFloat(1 << 34)
+      // A page and its controls can rank as high as twice a signed 32-bit z-index.
+      banner.layer.zPosition = CGFloat(1 << 34)
       banner.frame = container.bounds
       banner.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       container.addSubview(banner)
