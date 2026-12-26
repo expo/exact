@@ -423,6 +423,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 return self.deliver_action(id, kind, Some(Value::Bool(*entered)), writes);
             }
+            #[cfg(feature = "context-input")]
+            ContextMenu => {
+                let kind = exact_plan::EventKind::Contextmenu;
+                return match session.handler(id, kind) {
+                    Some(_) => self.deliver_action(id, kind, None, writes),
+                    None => Verdict::Dropped,
+                };
+            }
             #[cfg(feature = "form-controls")]
             Dialog(input) => {
                 return self.dispatch_dialog(id, input, writes, |e| e.view.status.routed())

@@ -93,7 +93,7 @@ fn set_token_and_board_edit_refuse_after_external_design_change() {
 fn board_edit_refreshes_authored_sources_and_guards_repeat_board_edits() {
     let (app, mut state) = hostless_edit_app("board-refresh");
     let design = board_design(&app, &mut state);
-    state.authored = Some(crate::authored::Sources::read(&app.0));
+    state.authored = Some(crate::authored::Sources::read(&app.0, None));
     let revision = |state: &State<crate::CoreEngine>| {
         let sources = state.authored.as_ref().unwrap().as_ref().unwrap();
         sources.revision().to_owned()

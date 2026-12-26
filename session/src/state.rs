@@ -279,6 +279,8 @@ pub(crate) struct State<E: Engine> {
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
     streams: BTreeMap<Ticket, streams::Subscription>,
+    /// A test's time, and the subscriptions that started at it.
+    stream_starts: (f64, u32),
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
     sends: crate::test_faults::DeferredSends,
@@ -314,6 +316,19 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         name: String,
     ) -> Self {
         Self {
+            authored: crate::authored::Sources::preview(app),
+            ..Self::without_sources(engine, make, app, name)
+        }
+    }
+
+    /// For a session that nobody selects in or edits, such as one of `exact test`.
+    pub fn without_sources(
+        engine: E,
+        make: Box<dyn Fn() -> Result<E, String>>,
+        app: Option<&Path>,
+        name: String,
+    ) -> Self {
+        Self {
             board: None,
             board_generation: std::cell::Cell::new(0),
             board_config: None,
@@ -327,7 +342,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             app: app.map(Path::to_path_buf),
             source: None,
             selection: Default::default(),
-            authored: app.map(crate::authored::Sources::read),
+            authored: None,
             source_shifts: vec![],
             edit_serial: 0,
             #[cfg(test)]
@@ -351,6 +366,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             work: vec![],
             test_work: None,
             streams: BTreeMap::new(),
+            stream_starts: (0., 0),
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
             sends: Default::default(),
@@ -649,7 +665,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 self.kept.take().map_or(file, |k| k.0),
                 std::fs::read(path).unwrap_or_default(),
             ));
-            self.authored = self.app.as_deref().map(crate::authored::Sources::read);
+            self.authored = crate::authored::Sources::preview(self.app.as_deref());
         }
         // The replay maps accepted presentation records to the candidate's stamps.
         let retain = |op: &Op| match op {

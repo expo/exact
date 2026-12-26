@@ -1389,6 +1389,18 @@ struct HalfOpaqueSheetMain {
       bytes(content.backgroundColor, in: lightTraits) == lightBytes,
       "InspectorPaint must restore opaque light fill using session traits while sheet is still dark"
     )
+
+    // In landscape a page is as wide as its area, between the side safe areas.
+    let narrow = CGRect(x: 0, y: 0, width: 200, height: 240)
+    applyFitSheetGround(content, narrow, box.layer, traits: lightTraits, width: 200)
+    check(
+      bytes(content.backgroundColor, in: lightTraits) == lightBytes,
+      "a page between side safe areas left the sheet bare")
+    applyFitSheetGround(
+      content, narrow, box.layer, traits: lightTraits, width: 216, base: .systemGroupedBackground)
+    check(
+      content.backgroundColor == .systemGroupedBackground,
+      "a page short of its area must leave the sheet its own ground")
     print("HALF_OPAQUE_SHEET_PASSED")
     exit(0)
   }
@@ -1427,24 +1439,37 @@ fn half_opaque_sheet_ground_uses_session_traits_without_colour_scopes_and_refuse
         String::from_utf8_lossy(&run.stderr)
     );
 
-    let fit_seed = fit_src.replacen(
-        "traits ?? content.traitCollection",
-        "content.traitCollection",
-        1,
-    );
-    assert_ne!(fit_seed, fit_src, "W1 FitSheet traits anchor must exist");
     let fit_seed_path = tmp.path().join("FitSheetSeed.swift");
-    fs::write(&fit_seed_path, &fit_seed).unwrap();
-    compile_scene(
-        &[&style, &fit_seed_path, &inspector_path, &harness_path],
-        &bin,
-        true,
-        true,
-    );
-    let run = Command::new(&bin).output().unwrap();
-    assert_eq!(run.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&run.stderr)
-        .contains("FitSheet must use session traits when dark fill is translucent"));
+    for (anchor, seed, failure) in [
+        (
+            "traits ?? content.traitCollection",
+            "content.traitCollection",
+            "FitSheet must use session traits when dark fill is translucent",
+        ),
+        (
+            "width ?? content.bounds.width",
+            "content.bounds.width",
+            "a page between side safe areas left the sheet bare",
+        ),
+        (
+            "var ground = base",
+            "var ground = UIColor.systemBackground",
+            "a page short of its area must leave the sheet its own ground",
+        ),
+    ] {
+        let fit_seed = fit_src.replacen(anchor, seed, 1);
+        assert_ne!(fit_seed, fit_src, "W1 FitSheet anchor must exist: {anchor}");
+        fs::write(&fit_seed_path, &fit_seed).unwrap();
+        compile_scene(
+            &[&style, &fit_seed_path, &inspector_path, &harness_path],
+            &bin,
+            true,
+            true,
+        );
+        let run = Command::new(&bin).output().unwrap();
+        assert_eq!(run.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&run.stderr).contains(failure));
+    }
 
     let inspector_seed = inspector_src.replacen(
         "sheetGroundTraits(host, content)",

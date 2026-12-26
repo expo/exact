@@ -217,6 +217,28 @@ fn a_keyed_send_alone_selects_the_code_that_tracks_keys() {
 }
 
 #[test]
+fn padding_of_an_inline_element_alone_selects_the_room_beside_its_text() {
+    let marker = exact_plan::code_links::RUN_ROOM;
+    for (paragraph, run, selected) in [
+        ("", "padding=\"0 4px\"", true),
+        ("", "padding-left=4", true),
+        ("", "color=\"red\"", false),
+        ("padding=8", "", false),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    text {paragraph}:\n      text \"Run \"\n      text \"npm\" {run}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
+            let product = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(product.contains(marker), selected, "{source}");
+        }
+        assert_eq!(exact_core_link::archive_code(&plan).links(marker), selected);
+        assert!(!exact_core_link::emit(&plan).unwrap().contains(marker));
+    }
+}
+
+#[test]
 fn literal_timers_do_not_admit_the_computed_delay_table() {
     let source = include_str!("../../../../semantics/corpus/timers/reconnect.contract");
     for (app, computed) in [

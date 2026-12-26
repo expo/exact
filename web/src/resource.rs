@@ -59,6 +59,7 @@ fn independent_turns(plan: &Plan) -> bool {
         || crate::web_persist::has_persisted_slots(plan)
         || crate::app_data::esm::enabled(plan)
         || plan.facts.modules.file_picker
+        || crate::webmcp::enabled(plan)
         || crate::derive::needs_transaction(plan)
         || crate::mode::changing(plan)
         || props::live(plan)
@@ -773,11 +774,6 @@ impl<'a> NodeContext<'a> {
                 && !crate::control::gesture_values::slots(plan).is_empty();
             let (mut body, captures_row) =
                 crate::commands::handler_body(plan, census, &action_scope, id, node_id, &site);
-            let in_window = match h.event {
-                EventKind::Reachstart => window.is_some(),
-                EventKind::Intersect => crate::list_window::owns_intersection(plan, &node),
-                _ => false,
-            };
             let routed_input =
                 scope.instances && plan.facts.route_inputs.contains(&(id.0 as usize));
             // A lowered input runs as a press. Its action still takes the control's value.
@@ -786,7 +782,7 @@ impl<'a> NodeContext<'a> {
             } else {
                 h.event
             };
-            let admitted = events::admit_for(delivered, in_window)
+            let admitted = events::admit_for(delivered, window.is_some())
                 .and_then(|event| events::on_node(plan, node_id, h.event, event));
             let event = match admitted {
                 Ok(mut event)
@@ -964,17 +960,27 @@ impl<'a> NodeContext<'a> {
                         Some(b) if !crate::list_window::styles_rows(plan, id, b) => children,
                         Some(b) => {
                             let enabled = lower(plan, b.expr, scope)?;
-                            let estimate = props::binding(plan, id, PropId::EstimatedItemHeight)
-                                .map(|b| lower(plan, b.expr, scope))
-                                .transpose()?
-                                .unwrap_or("32".into());
+                            let estimate = |prop| {
+                                props::binding(plan, id, prop)
+                                    .map(|b| lower(plan, b.expr, scope))
+                                    .transpose()
+                            };
+                            let (estimate, end) = match estimate(PropId::EstimatedItemWidth)? {
+                                // The list's height decides how tall a skipped row is.
+                                Some(width) => (width, "px 0"),
+                                None => (
+                                    estimate(PropId::EstimatedItemHeight)?.unwrap_or("32".into()),
+                                    "px",
+                                ),
+                            };
+                            let style = format!(
+                                "({enabled})?'content-visibility:auto;contain-intrinsic-size:auto '+({estimate})+'{end};flex-shrink:0;':''"
+                            );
                             if crate::viewport_list::enabled(plan) {
-                                format!(
-                                    "viewportStyleRows({children},({enabled})?'content-visibility:auto;contain-intrinsic-size:auto '+({estimate})+'px;flex-shrink:0;':'')"
-                                )
+                                format!("viewportStyleRows({children},{style})")
                             } else {
                                 format!(
-                                    "{children}.map(row=>({{...row,attrs:{{...row.attrs,style:(row.attrs.style||'')+(({enabled})?'content-visibility:auto;contain-intrinsic-size:auto '+({estimate})+'px;flex-shrink:0;':'')}}}}))"
+                                    "{children}.map(row=>({{...row,attrs:{{...row.attrs,style:(row.attrs.style||'')+({style})}}}}))"
                                 )
                             }
                         }
@@ -1306,7 +1312,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         plan.multiple_handlers(),
         &runtime,
         "node.onclick=row.press||null;",
-        page.cold.sent(),
+        page.cold.sent() + crate::preview::attached(plan),
         crate::press_keys::selected(plan),
         !plan.disabled_fieldsets().is_empty(),
     )?;
