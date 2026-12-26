@@ -60,12 +60,19 @@ internal class ExactWindowInsets(
     }
 
     @Suppress("DEPRECATION")
-    private fun readLegacyInsets(insets: WindowInsets) {
-        // API 29 combines system bars and the keyboard. Include any larger cutout on each edge.
+    private fun readLegacyInsets(view: View, insets: WindowInsets) {
+        // API 29 combines the bars and the keyboard. Treat the excess over the stable inset as the keyboard.
+        // Only the window root still has that inset. Take off what the views above, such as a tab bar, consumed.
+        val root = view.rootWindowInsets ?: insets
+        val reach = insets.systemWindowInsetBottom
+        val taken = maxOf(0, root.systemWindowInsetBottom - reach)
+        navigationBottom = maxOf(0, root.stableInsetBottom - taken)
+        imeBottom = if (reach > navigationBottom) reach else 0
+        // Include any larger cutout on each edge.
         val cutout = insets.displayCutout
         top = maxOf(insets.systemWindowInsetTop, cutout?.safeInsetTop ?: 0) / density
         right = maxOf(insets.systemWindowInsetRight, cutout?.safeInsetRight ?: 0) / density
-        bottom = maxOf(insets.systemWindowInsetBottom, cutout?.safeInsetBottom ?: 0) / density
+        bottom = maxOf(minOf(reach, navigationBottom), cutout?.safeInsetBottom ?: 0) / density
         left = maxOf(insets.systemWindowInsetLeft, cutout?.safeInsetLeft ?: 0) / density
     }
 
@@ -77,7 +84,7 @@ internal class ExactWindowInsets(
                 imeBottom = if (insets.isVisible(ime)) insets.getInsets(ime).bottom else 0
                 navigationBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
             } else {
-                readLegacyInsets(insets)
+                readLegacyInsets(view, insets)
             }
             updateSize(view)
             insets
@@ -123,7 +130,12 @@ internal class ExactWindowInsets(
 
 @Suppress("DEPRECATION")
 internal fun Window.applyEdgeToEdge(background: Int) {
-    if (Build.VERSION.SDK_INT >= 30) setDecorFitsSystemWindows(false)
+    if (Build.VERSION.SDK_INT >= 30) {
+        setDecorFitsSystemWindows(false)
+    } else {
+        decorView.systemUiVisibility = decorView.systemUiVisibility or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+    }
     if (Build.VERSION.SDK_INT < 35) statusBarColor = Color.TRANSPARENT
     // From Android 15, a window without this colour keeps dark buttons while its theme is light.
     navigationBarColor = Color.TRANSPARENT
@@ -177,16 +189,19 @@ internal inline fun Window.keepBarIcons(update: () -> Unit) {
 
 @Suppress("DEPRECATION")
 internal fun Window.applySystemBarAppearance(dark: Boolean) {
+    // Seed both bars at launch. Once attached, the canvas owns the status icons.
+    val navigationOnly = STATUS_BAR_STYLE && decorView.isAttachedToWindow
     if (Build.VERSION.SDK_INT >= 30) {
-        // Seed both bars at launch. Once attached, the canvas owns the status icons.
-        val mask = if (STATUS_BAR_STYLE && decorView.isAttachedToWindow) {
-            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        } else LIGHT_BARS
+        val mask = if (navigationOnly) WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else LIGHT_BARS
         insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
     } else {
-        val decor = decorView
-        val mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        val flags = decor.systemUiVisibility
-        decor.systemUiVisibility = if (dark) flags and mask.inv() else flags or mask
+        val navigation = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        decorView.showDarkIcons(!dark, if (navigationOnly) navigation else navigation or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
     }
+}
+
+/** API 29 asks for dark bar icons through the view's flags. */
+@Suppress("DEPRECATION")
+internal fun View.showDarkIcons(dark: Boolean, bars: Int) {
+    systemUiVisibility = if (dark) systemUiVisibility or bars else systemUiVisibility and bars.inv()
 }
