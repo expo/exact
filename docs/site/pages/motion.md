@@ -418,7 +418,7 @@ component Card:
       text result
 ```
 
-A finger that drags on the web presses nothing at any distance, because the browser sends no click after it. `cancel-press` has no default. iOS, macOS, Android and Linux refuse it with `prop.gesture.cancel-press`: leave it out there. Write it in the app's source, not in text that arrives with data.
+A finger that drags 40 pixels presses nothing on the web, with or without the option, because the browser sends no click after it. `cancel-press` has no default. iOS, macOS, Android and Linux refuse it with `prop.gesture.cancel-press`: leave it out there. Write it in the app's source, not in text that arrives with data.
 
 On macOS, hold the button of the mouse or trackpad to swipe. A two-finger swipe scrolls instead, or shows the actions of a list row.
 
