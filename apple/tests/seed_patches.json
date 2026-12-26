@@ -2143,8 +2143,8 @@
         "measure-caltrain-home-hidden-bar"
       ],
       "infrastructure": false,
-      "find": "          let chrome =\n            cover || usesOwnerViewport(self)\n            ? 0 : nav.navigationBar.frame.maxY + nav.view.safeAreaInsets.bottom\n",
-      "replace": "          let chrome =\n            (cover || usesOwnerViewport(self)) && !seeded(\"measure-caltrain-home-hidden-bar\")\n            ? 0 : nav.navigationBar.frame.maxY + nav.view.safeAreaInsets.bottom\n"
+      "find": "          let chrome =\n            cover || usesOwnerViewport(self)\n            ? 0 : nav.navigationBar.frame.maxY + bottom\n",
+      "replace": "          let chrome =\n            (cover || usesOwnerViewport(self)) && !seeded(\"measure-caltrain-home-hidden-bar\")\n            ? 0 : nav.navigationBar.frame.maxY + bottom\n"
     },
     {
       "file": "Navigation.swift",

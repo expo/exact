@@ -1181,13 +1181,15 @@ fn path_parts<'a>(
         .iter()
         .find(|r| r.name == name)
         .expect("Table::path checked the name");
+    // A route can hold raw text, such as a space. The link is an address.
+    let pattern = exact_route::canonical(&route.pattern);
     // Keep a static path as one literal so the runner never joins its segments.
     if args.len() == 1 {
-        return Ok(vec![PathPart::Text(route.pattern.clone())]);
+        return Ok(vec![PathPart::Text(pattern)]);
     }
     let mut values = positional.into_iter();
     let mut parts = Vec::new();
-    for (i, segment) in route.pattern.split('/').enumerate() {
+    for (i, segment) in pattern.split('/').enumerate() {
         if i > 0 {
             parts.push(PathPart::Text("/".into()));
         }

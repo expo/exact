@@ -279,6 +279,8 @@ pub(crate) struct State<E: Engine> {
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
     streams: BTreeMap<Ticket, streams::Subscription>,
+    /// A test's time, and the subscriptions that started at it.
+    stream_starts: (f64, u32),
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
     sends: crate::test_faults::DeferredSends,
@@ -314,7 +316,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         name: String,
     ) -> Self {
         Self {
-            authored: app.map(crate::authored::Sources::read),
+            authored: crate::authored::Sources::preview(app),
             ..Self::without_sources(engine, make, app, name)
         }
     }
@@ -364,6 +366,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             work: vec![],
             test_work: None,
             streams: BTreeMap::new(),
+            stream_starts: (0., 0),
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
             sends: Default::default(),
@@ -662,7 +665,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 self.kept.take().map_or(file, |k| k.0),
                 std::fs::read(path).unwrap_or_default(),
             ));
-            self.authored = self.app.as_deref().map(crate::authored::Sources::read);
+            self.authored = crate::authored::Sources::preview(self.app.as_deref());
         }
         // The replay maps accepted presentation records to the candidate's stamps.
         let retain = |op: &Op| match op {

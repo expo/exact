@@ -75,6 +75,8 @@ mod unusable_reply_tests;
 mod back_guard_tests;
 #[path = "test_driver_tests/reload_tests.rs"]
 mod reload_tests;
+#[path = "test_driver_tests/remember_layout_tests.rs"]
+mod remember_layout_tests;
 
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;
@@ -174,7 +176,7 @@ fn verification_replay_opens_the_origin_notes_collection() {
         call(&client, Op::DragOffer("add".into())).unwrap(),
         Answer::DragOffer(Err(_))
     ));
-    let sources = crate::authored::Sources::read(&app).unwrap();
+    let sources = crate::authored::Sources::read(&app, None).unwrap();
     let source_revision = sources.publication_contract_revision().unwrap();
     let refusal = client
         .call(Op::MountedAtRevision {
