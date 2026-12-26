@@ -4,7 +4,8 @@
 use super::{finding, run};
 use exact_diag::Severity;
 
-const APP: &str = r#"component App:
+const APP: &str = r#"use Photo from "./photo.contract"
+component App:
   view:
     column:
       Photo()
@@ -12,7 +13,8 @@ const APP: &str = r#"component App:
         Photo()
       dialog id="settings":
         h2 "Settings"
-component Photo():
+"#;
+const PHOTO: &[u8] = br#"component Photo():
   view:
     image "https://example.com/harbour.png" width=48 height=48
 "#;
@@ -21,6 +23,7 @@ component Photo():
 fn the_web_refuses_what_every_other_check_and_build_warns_about() {
     let files: &[(&str, &[u8])] = &[
         ("app.contract", APP.as_bytes()),
+        ("photo.contract", PHOTO),
         (
             "app.json",
             br#"{"app": {"id": "dev.exact.fixture.harbour", "name": "Harbour", "version": "1"}}"#,
@@ -45,7 +48,7 @@ fn the_web_refuses_what_every_other_check_and_build_warns_about() {
             out.findings
         );
         let mut found: Vec<_> = out.findings.iter().collect();
-        found.sort_by_key(|d| d.range.as_ref().map(|r| r.line));
+        found.sort_by_key(|d| d.range.as_ref().map(|r| r.file.clone()));
         let severity = if web {
             Severity::Error
         } else {
@@ -63,7 +66,7 @@ fn the_web_refuses_what_every_other_check_and_build_warns_about() {
             })
             .collect();
         if said.is_empty() {
-            let call = ("app.contract".to_owned(), 4, 7);
+            let call = ("app.contract".to_owned(), 5, 7);
             assert_eq!(sites.len(), 2, "{found:?}");
             assert_eq!(sites[1].1, [call]);
             said = sites;
@@ -83,14 +86,35 @@ fn the_web_refuses_what_every_other_check_and_build_warns_about() {
     }
     for command in [
         "exact build ios --plan",
+        "exact build macos --plan",
         "exact build linux --plan",
         "exact build windows --plan",
         "exact build android --plan",
     ] {
+        if command.contains("linux") && !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            continue;
+        }
         let (out, _scratch) = run(command, files);
         for id in ["[lower-image-unnamed]", "[lower-dialog-unnamed]"] {
             assert!(finding(&out, id).is_some(), "{command}: {:?}", out.findings);
         }
         assert!(out.findings.iter().all(|d| d.severity == Severity::Warning));
+    }
+}
+
+#[test]
+fn a_check_of_every_host_the_app_names_reports_each_element_once() {
+    let json = br#"{"app": {"id": "dev.exact.fixture.harbour", "name": "Harbour", "version": "1"}, "host": {"ios": {}, "web": {}}}"#;
+    let files: &[(&str, &[u8])] = &[
+        ("app.contract", APP.as_bytes()),
+        ("photo.contract", PHOTO),
+        ("app.json", json),
+    ];
+    let (out, _scratch) = run("exact check", files);
+    assert_eq!(out.exit_code, 1);
+    assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
+    for d in &out.findings {
+        assert_eq!(d.severity, Severity::Error, "{d:?}");
+        assert!(d.message.starts_with("[web] "), "{d:?}");
     }
 }

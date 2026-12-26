@@ -24,6 +24,8 @@ const FORMS: &str = r#"component App:
         image "/switched.png"
       button aria-label="Add":
         image "/focusable.png" tabindex=-1
+        image "symbol:add" title="Add"
+        image "/uncaptioned.png" aria-labelledby=""
       image "/named.png" alt="A harbour"
       image "/label.png" aria-label="A harbour"
       image "/decoration.png" alt=""
@@ -75,7 +77,7 @@ fn every_target_finds_the_same_images_and_dialogs_and_only_the_web_refuses() {
     let lines: Vec<_> = expected.iter().map(|e| e.span.line).collect();
     assert_eq!(
         lines,
-        [7, 8, 9, 10, 11, 12, 13, 14, 16, 19, 21],
+        [7, 8, 9, 10, 11, 12, 13, 14, 16, 19, 21, 22, 23],
         "{expected:?}"
     );
     for target in exact_plan::page::PLATFORMS {

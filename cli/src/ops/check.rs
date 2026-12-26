@@ -275,6 +275,15 @@ pub(super) fn for_hosts(
         }
     }
     if out.findings.len() > common {
+        // The refusal of one host stands for the warning that the others give about the same element.
+        let own = out.findings.split_off(common);
+        let refused = |d: &Diagnostic| {
+            let error = exact_diag::Severity::Error;
+            own.iter()
+                .any(|o| o.severity == error && o.range == d.range)
+        };
+        (out.findings).retain(|d| !(undescribed(d) && refused(d)));
+        out.findings.extend(own);
         if common == 0 {
             out.text.clear();
         }
@@ -356,11 +365,14 @@ pub(super) fn build_name_warnings(request: &Request) -> Vec<Diagnostic> {
     check.host = None;
     check.flags.insert("strict", false);
     let (mut out, _) = check_source(&check, "app.contract", false, None);
-    out.findings.retain(|d| {
-        let id = d.actual.as_deref().unwrap_or_default();
-        contract_lower::undescribed(id.trim_matches(['[', ']'])).is_some()
-    });
+    out.findings.retain(undescribed);
     out.findings
+}
+
+/// Whether the compiler warns here about an image or a dialog that nothing describes.
+fn undescribed(d: &Diagnostic) -> bool {
+    let id = d.actual.as_deref().unwrap_or_default();
+    contract_lower::undescribed(id.trim_matches(['[', ']'])).is_some()
 }
 
 fn compiler_diagnostic(id: Id, err: &contract::CompileError) -> Diagnostic {

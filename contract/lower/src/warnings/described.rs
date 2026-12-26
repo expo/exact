@@ -146,8 +146,14 @@ fn image(tag: &str, attrs: &[Attr], at: &Call<'_>) -> Option<String> {
             "An empty image alternative conflicts with `{conflict}`. Remove `{conflict}` for decoration or describe the image with a nonempty `alt`"
         ));
     }
-    // An image with a role or a tab stop of its own is apart from the control around it.
-    let own = ["role", "tabindex", "aria-hidden"];
+    // The web publisher hides an image from the control around it only when it has none of these.
+    let own = [
+        "role",
+        "tabindex",
+        "aria-hidden",
+        "aria-labelledby",
+        "title",
+    ];
     let covered = at.hidden || at.control && !own.iter().any(|name| has(attrs, name));
     if covered || hidden(attrs) == Some(true) || at.given(attrs, "aria-labelledby") {
         return None;

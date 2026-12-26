@@ -35,9 +35,9 @@ mod signing;
 #[path = "table/states.rs"]
 mod states;
 mod support;
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "table/undescribed.rs"]
 mod undescribed;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "table/updates.rs"]
 mod updates;
 #[path = "table/vectors.rs"]
