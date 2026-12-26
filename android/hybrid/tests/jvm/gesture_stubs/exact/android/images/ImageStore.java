@@ -1,4 +1,10 @@
 package exact.android.images;
 
-// The touch tests never draw or fetch images.
-public final class ImageStore {}
+import android.graphics.Bitmap;
+
+/** Holds a square picture for every URL. */
+public final class ImageStore {
+    public Bitmap getOrFetch(String url, int width, int height, int fit) {
+        return Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    }
+}

@@ -49,7 +49,8 @@ internal class Atom(row: JSONArray, dark: Boolean, val fontSize: Float) {
     val end = start + row.getInt(1)
     val room = checkNotNull(AtomRoom.read(row.getString(2)))
     val isSymbol = row.getInt(3) == 2
-    val picture: String = row.getString(4)
+    /** Empty for an icon without a size, which nothing loads or draws. */
+    val picture: String = if (room.icon == 0f) "" else row.getString(4)
     val source: String = row.getString(5)
     val border = row.getDouble(6).toFloat()
     val radius = row.getDouble(7).toFloat()
@@ -204,11 +205,13 @@ internal class AtomSpan(
         }
         var left = box.left + room.inset * density
         var right = box.right - room.inset * density
-        if (side > 0f) {
+        // A pill cut to its line can have less room than its icon asks for.
+        val wide = minOf(side, right - left)
+        if (wide > 0f) {
             // An icon as tall as the capitals stands on the baseline. None is taller than the pill.
             val tall = minOf(side, box.height())
             val above = (y - (capitals + tall) / 2).coerceIn(box.top, box.bottom - tall)
-            drawIcon(canvas, atom, ink, if (rtl) right - side else left, above, tall)
+            drawIcon(canvas, atom, ink, if (rtl) right - wide else left, above, wide, tall)
             if (rtl) right -= side + room.gap * density else left += side + room.gap * density
         }
         if (right <= left) return
@@ -221,21 +224,21 @@ internal class AtomSpan(
         canvas.drawText(shown, if (rtl) right - pen.measureText(shown) else left, y.toFloat(), pen)
     }
 
-    private fun drawIcon(canvas: Canvas, atom: Atom, ink: Int, left: Float, top: Float, tall: Float) {
+    private fun drawIcon(canvas: Canvas, atom: Atom, ink: Int, left: Float, top: Float, wide: Float, tall: Float) {
         val icons = icons ?: return
         if (atom.isSymbol) {
             val saved = canvas.save()
             canvas.translate(left, top)
-            icons.symbols.draw(canvas, atom.picture, ink, side, tall)
+            icons.symbols.draw(canvas, atom.picture, ink, wide, tall)
             canvas.restoreToCount(saved)
         } else if (atom.picture.isNotEmpty()) {
             val pixels = atom.pixels(density)
             // The pill holds its place while the picture loads. Its arrival draws the text again.
             val picture = icons.images.getOrFetch(atom.picture, pixels, pixels, FIT_CONTAIN) ?: return
-            val fit = minOf(side / picture.width, tall / picture.height)
-            val (wide, high) = picture.width * fit to picture.height * fit
-            val (x, y) = left + (side - wide) / 2 to top + (tall - high) / 2
-            canvas.drawBitmap(picture, null, RectF(x, y, x + wide, y + high), Paint(Paint.FILTER_BITMAP_FLAG))
+            val fit = minOf(wide / picture.width, tall / picture.height)
+            val (across, high) = picture.width * fit to picture.height * fit
+            val (x, y) = left + (wide - across) / 2 to top + (tall - high) / 2
+            canvas.drawBitmap(picture, null, RectF(x, y, x + across, y + high), Paint(Paint.FILTER_BITMAP_FLAG))
         }
     }
 }

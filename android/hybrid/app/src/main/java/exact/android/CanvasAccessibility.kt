@@ -843,7 +843,7 @@ internal class CanvasAccessibility(
         if (node.label.isNotEmpty()) {
             info.contentDescription = node.label
         }
-        if (INLINE_ATOMS && !node.isDisabled) node.describeAtoms(info)
+        if (INLINE_ATOMS && !node.isDisabled && !node.isPointerNone) node.describeAtoms(info)
         if (info.isClickable) {
             info.addAction(AccessibilityAction.ACTION_CLICK)
             when (expandCollapseActionOf(node)) {

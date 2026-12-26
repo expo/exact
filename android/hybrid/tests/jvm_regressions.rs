@@ -233,8 +233,23 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         None,
         &mut gestures,
     );
-    gestures.push(root.join("android/hybrid/tests/jvm/stubs/android/graphics/Matrix.java"));
-    gestures.push(root.join("android/hybrid/tests/jvm/stubs/android/widget/OverScroller.java"));
+    collect_files(
+        &root.join("android/hybrid/tests/jvm/stubs/android/text/style"),
+        "java",
+        None,
+        &mut gestures,
+    );
+    gestures.extend(
+        [
+            "android/graphics/Bitmap",
+            "android/graphics/Matrix",
+            "android/graphics/Typeface",
+            "android/widget/OverScroller",
+            "org/json/JSONArray",
+        ]
+        .map(|name| root.join(format!("android/hybrid/tests/jvm/stubs/{name}.java"))),
+    );
+    gestures.push(root.join("android/hybrid/tests/jvm/AtomCanvasTest.java"));
     gestures.push(
         root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/images/ImageStore.java"),
     );
@@ -259,37 +274,35 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .args(&gestures),
         "javac GestureHandoffTest",
     );
+    let gesture_run_cp = std::env::join_paths([
+        &gesture_classes,
+        &full_classes,
+        &android_jar,
+        &shell_classes,
+        &stdlib,
+    ])
+    .unwrap();
     run_checked(
         jdk.command("java")
             .arg("-cp")
-            .arg(
-                std::env::join_paths([
-                    &gesture_classes,
-                    &full_classes,
-                    &android_jar,
-                    &shell_classes,
-                    &stdlib,
-                ])
-                .unwrap(),
-            )
+            .arg(&gesture_run_cp)
             .arg("exact.android.GestureHandoffTest"),
         "java GestureHandoffTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.AtomCanvasTest")
+            .args(native_event_tags(["atom-press"]).map(|n| n.to_string())),
+        "java AtomCanvasTest",
     );
 
     #[cfg(all(exact_native, exact_android_placement))]
     shown::exercise(
         jdk.command("java")
             .arg("-cp")
-            .arg(
-                std::env::join_paths([
-                    &gesture_classes,
-                    &full_classes,
-                    &android_jar,
-                    &shell_classes,
-                    &stdlib,
-                ])
-                .unwrap(),
-            )
+            .arg(&gesture_run_cp)
             .arg("exact.android.CanvasHandoffTest"),
     );
 
@@ -613,6 +626,8 @@ object PlainStubParityTest {
                 "SceneOverflowStubKt",
                 "SceneOverflowIndex",
                 // Kotlin keeps the inline stub file name in its source map.
+                // Only a class reference has the name's length before it.
+                "\0\u{19}exact/android/AtomsStubKt",
                 "dispatchWheel",
                 "holdForWheel",
                 "getScaledVerticalScrollFactor",
@@ -1074,6 +1089,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/LayoutPanStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ScrollSnapStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ExactGradientsStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/AtomsStubKt.class")).unwrap();
     let stub_video_facade =
         stub_video_classes.join("exact/android/ExactNativeViewHostStubKt.class");
     if stub_video_facade.exists() {
