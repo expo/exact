@@ -488,6 +488,20 @@ fn refuses_uikit_unpresented_aria_roles_and_admits_presented_roles() {
         "component App:\n  view:\n    main:\n      row(role=\"alert\"):\n        text(\"Failed\")\n",
     );
     admit_ios_plan(&alert_plan, dir.path(), false).unwrap();
+    for (role, tag) in [
+        ("dialog", "column role=\"dialog\" aria-label=\"Details\":\n        text \"Body\""),
+        ("listbox", "column role=\"listbox\" aria-label=\"Choices\":\n        button \"A\" role=\"option\""),
+        ("grid", "column role=\"grid\" aria-label=\"Matrix\":\n        text \"Cell\""),
+        ("log", "column role=\"log\" aria-label=\"Activity\":\n        text \"Ready\""),
+        ("search", "column role=\"search\" aria-label=\"Find\":\n        text \"Query\""),
+        ("searchbox", "input role=\"searchbox\" aria-label=\"Search\""),
+    ] {
+        let (dir, plan) = compile_ios_plan(&format!(
+            "component App:\n  view:\n    main:\n      {tag}\n"
+        ));
+        admit_ios_plan(&plan, dir.path(), false).unwrap_or_else(|e| panic!("{role}: {e:?}"));
+        assert!(crate::selection::accessibility(&plan), "{role}");
+    }
     let (dir, article_plan) = compile_ios_plan(
         "component App:\n  view:\n    main:\n      row(role=\"article\"):\n        text(\"Read\")\n",
     );

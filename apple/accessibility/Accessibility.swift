@@ -168,7 +168,7 @@ import UIKit
       view.semanticContentAttribute =
         n.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
       #if STATUS_ANNOUNCEMENTS
-        if role == .status || role == .alert, view.accessibilityLabel?.isEmpty ?? true {
+        if role == .status || role == .alert || role == .log, view.accessibilityLabel?.isEmpty ?? true {
           view.accessibilityLabel = snapshot.text(id)
         }
       #endif
@@ -315,7 +315,7 @@ import UIKit
             synthesized.isAccessibilityElement = true
             synthesized.accessibilityLabel = snapshot.name(id)
             #if STATUS_ANNOUNCEMENTS
-              if (role == .status || role == .alert) && synthesized.accessibilityLabel == "" {
+              if (role == .status || role == .alert || role == .log) && synthesized.accessibilityLabel == "" {
                 synthesized.accessibilityLabel = snapshot.text(id)
               }
             #endif
@@ -405,7 +405,7 @@ import UIKit
         while let child = pending.popLast() {
           let role = scene.role(child)
           if child != id {
-            guard !role.hidesChildren, role != .alert, role != .status,
+            guard !role.hidesChildren, role != .alert, role != .status, role != .log,
               covered?.contains(child) != true, accessExposed(child, in: scene),
               accessState(child) & SceneState.liveOff == 0
             else { continue }
@@ -426,7 +426,7 @@ import UIKit
       {
         guard let node = scene.node(id), covered?.contains(id) != true else { return nil }
         let role = scene.role(id)
-        guard role == .status || role == .alert, statusExposed(id, role, in: scene),
+        guard role == .status || role == .alert || role == .log, statusExposed(id, role, in: scene),
           accessState(id) & SceneState.liveOff == 0
         else { return nil }
         var parent = scene.parent(id)
@@ -567,7 +567,7 @@ import UIKit
             while let ancestor = UInt32(exactly: parent), parents.insert(ancestor).inserted {
               let role = scene.role(ancestor)
               if role == .alert && seen.insert(ancestor).inserted { alerts.append(ancestor) }
-              if role.hidesChildren || role == .alert || role == .status { break }
+              if role.hidesChildren || role == .alert || role == .status || role == .log { break }
               parent = scene.parent(ancestor)
             }
           }
