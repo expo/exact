@@ -337,10 +337,10 @@ fn link_product<const EMIT: bool>(
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
     }
-    if any || has("prop.datetime") || has("prop.start") {
+    if any || exact_core_plan::needs_live_time(has) {
         out.push_str(exact_plan::code_links::LIVE_TIME);
     }
-    if any || has("style.transition") || has("style.layout_transition") {
+    if any || exact_core_plan::needs_transitions(has) {
         out.push_str(exact_plan::code_links::TRANSITIONS);
     }
     if any || has("style.grid_template_rows") {
@@ -427,6 +427,7 @@ fn link_product<const EMIT: bool>(
         return Ok((out, false, 0));
     }
     let (flex, grid) = exact_core_plan::solvers::<STYLE_CHOICES>(p);
+    let grid = grid || any;
     let sheet_headers =
         host == AdmissionHost::UIKit && exact_core_plan::native_tables::needs_sheet_headers(p);
     let flex = flex || sheet_headers;

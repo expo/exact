@@ -908,3 +908,26 @@ impl CoreLayoutDriver {
 fn tracks_dom_children(kind: LayoutKind) -> bool {
     matches!(Part::of(kind), Some(Part::Table | Part::Group | Part::Row))
 }
+
+#[cfg(not(exact_grid_solver))]
+#[test]
+fn fixed_reader_table_guard() {
+    use exact_core::{layout_seam::Constraints, CoreSession, CoreVerdict, RefusalCause};
+    let mut core = CoreSession::new(1);
+    core.set_layout_factory(Some(crate::driver_block_without_inline));
+    let result = core.turn(|t| {
+        t.layout_node(
+            "",
+            None,
+            LayoutKind::Table,
+            Constraints::new(6400, 6400),
+            Default::default(),
+        )
+    });
+    assert_eq!(
+        result,
+        Err(CoreVerdict::Refused(RefusalCause::Fault(
+            CoreFault::InvalidPlan
+        )))
+    );
+}

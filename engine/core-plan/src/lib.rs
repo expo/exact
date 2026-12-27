@@ -814,6 +814,15 @@ pub fn orientationlock_required(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Orientationlock)
 }
 
+/// Effective binding keys after the host has selected the looks it plays.
+pub fn needs_live_time(has: impl Fn(&str) -> bool) -> bool {
+    has("prop.datetime") || has("prop.start")
+}
+
+pub fn needs_transitions(has: impl Fn(&str) -> bool) -> bool {
+    has("style.transition") || has("style.layout_transition")
+}
+
 pub fn sets_root_font(used: &Counts) -> bool {
     used.contains_key(support::ROOT_FONT_KEY)
 }

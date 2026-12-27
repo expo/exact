@@ -596,9 +596,9 @@ The source mutations for order refusal and copying, projection lifetime, child p
 
 ### C4. Direct scene deltas and layout
 
-Table parts select the grid solver. A product without that solver omits table grid construction.
+Table parts select the grid solver even without styles. Products that accept replacement plans keep the solver for tables introduced by an update. A product without that solver omits table grid construction.
 
-A fixed product selects live time for a datetime or interval start, and the transition parser for a CSS or layout transition. Admission refuses bindings that need an absent reader. Products that take replacement plans keep both readers.
+A fixed product selects live time for a datetime or interval start, and the transition parser for a CSS or layout transition. Selection and admission both count only the bindings the host applies. Admission refuses bindings that need an absent reader. Products that take replacement plans keep both readers.
 
 An AppKit window can change backing scale without a viewport resize.
 Round measured text widths up to the window's device pixel after reading

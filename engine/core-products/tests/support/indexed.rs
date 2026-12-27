@@ -194,3 +194,29 @@ fn indexed_release_bodies_share_long_prefixes_and_suffixes_without_aliasing() {
         }
     }
 }
+
+#[test]
+fn a_plain_table_opens_under_update_links() {
+    use exact_core_plan::{boot_linked, StyleColumn, PROPERTY_WORDS, STATEFUL};
+
+    // The indexed fixture admits only its own expressions. Let the replacement
+    // supply the table tags while keeping the generated product and driver.
+    let links = Links {
+        body: exact_core_link::DYNAMIC.body,
+        ..include!(concat!(env!("OUT_DIR"), "/updates.links.rs"))
+    }
+    .in_column(StyleColumn::Web);
+    let plan = contract::compile(
+        "component App\n  view\n    table\n      tbody\n        tr\n          td\n            view\n",
+    ).unwrap();
+    assert!(links.product.unwrap().grid);
+    boot_linked::<false, { STATEFUL | PROPERTY_WORDS }>(
+        plan,
+        7,
+        Default::default(),
+        "/",
+        0.,
+        links,
+    )
+    .unwrap();
+}

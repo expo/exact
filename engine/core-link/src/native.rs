@@ -336,6 +336,20 @@ pub fn enable_plan_updates(links: &mut String) {
             links.insert_str(header(true).len(), marker);
         }
     }
+    // A replacement can introduce a table even without any style bindings.
+    use exact_core_layout::{solver_link, FlexMode};
+    for flex in [FlexMode::Off, FlexMode::Rows, FlexMode::Full] {
+        for buttons in [false, true] {
+            for tier2 in [false, true] {
+                let old = solver_link(flex, false, buttons, tier2);
+                if links.contains(old) {
+                    *links = links
+                        .replace(old, solver_link(flex, true, buttons, tier2))
+                        .replace("grid: false", "grid: true");
+                }
+            }
+        }
+    }
     shrink_text(links);
 }
 

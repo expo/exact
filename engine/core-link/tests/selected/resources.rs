@@ -601,12 +601,17 @@ fn request_writers_follow_the_body_encoding() {
     let mut links = exact_core_link::emit(&plan).unwrap();
     let marker = exact_plan::code_links::REQUEST_BODIES;
     assert!(!links.contains(marker));
-    let post = source.replace(
-        "  url \"https://source.example/answer\"",
-        "  url \"https://source.example/answer\"\n  method \"POST\"\n  body json",
-    );
-    let plan = contract::compile(&post).unwrap();
-    assert!(exact_core_link::emit(&plan).unwrap().contains(marker));
+    for body in [
+        "graphql \"query { answer }\"",
+        "method \"POST\"\n  body json",
+    ] {
+        let post = source.replace("\n\n", &format!("\n  {body}\n\n"));
+        let plan = contract::compile(&post).unwrap();
+        assert!(
+            exact_core_link::emit(&plan).unwrap().contains(marker),
+            "{body}"
+        );
+    }
     exact_core_link::enable_plan_updates(&mut links);
     assert!(links.contains(marker));
 }
@@ -614,8 +619,11 @@ fn request_writers_follow_the_body_encoding() {
 #[test]
 fn fixed_products_only_link_the_timing_readers_they_use() {
     use exact_plan::code_links::{LIVE_TIME, TRANSITIONS};
+    let error = contract::compile("component App\n  view\n    progress end=1000\n").unwrap_err();
+    assert_eq!(error.id, "lower-progress-interval");
     for (element, time, transitions) in [
         ("view", false, false),
+        ("progress start=0 end=1000", true, false),
         ("time datetime=0 format=\"relative\"", true, false),
         ("view transition=\"opacity 200ms linear\"", false, true),
         (
@@ -645,7 +653,14 @@ fn a_table_selects_the_grid_solver_without_a_grid_display() {
         ),
     ] {
         let plan = contract::compile(&format!("component App\n  view\n    {content}\n")).unwrap();
-        let links = exact_core_link::emit(&plan).unwrap();
+        let mut links = exact_core_link::emit(&plan).unwrap();
         assert_eq!(links.contains("grid: true"), grid, "{content}");
+        let development = exact_core_link::emit_module_development(&plan, false, false).unwrap();
+        assert!(development.contains("grid: true"));
+        exact_core_link::enable_plan_updates(&mut links);
+        assert!(
+            links.contains("grid: true") && links.contains("driver_grid_"),
+            "{links}"
+        );
     }
 }
