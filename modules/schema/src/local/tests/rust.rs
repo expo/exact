@@ -428,12 +428,14 @@ fn a_rust_provider_answers_calls_and_streams() {
             "-> Result<Option<Vec<Vec<u8>>>, String>",
         ),
     ] {
-        for target in [Target::Ios, Target::Macos, Target::Linux, Target::Windows] {
+        for target in [Target::Linux, Target::Windows] {
             let error = generate(declaration, target).unwrap_err();
             assert!(error.contains(expected), "{error}");
         }
-        let api = generate(declaration, Target::Android).unwrap();
-        assert!(api.contains(field), "{api}");
+        for target in [Target::Ios, Target::Macos, Target::Android] {
+            let api = generate(declaration, target).unwrap();
+            assert!(api.contains(field), "{api}");
+        }
     }
     let error = generate("  async decode(at: Line) -> string\n", Target::Android);
     let expected = "argument decode.at. Use bool, number, string, bytes or Id<T>";

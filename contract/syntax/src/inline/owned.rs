@@ -724,10 +724,19 @@ pub(super) fn lift_tasks(
     let Some(shown) = shown else {
         let name = c.declared_name();
         let task = &c.tasks[0].name;
+        let in_row = !routed
+            && ctx
+                .gates
+                .iter()
+                .any(|g| matches!(g, Gate::Row | Gate::Local));
+        let frame = match in_row && c.states.is_empty() {
+            true => format!(" Or declare a `state` in `{name}`, even one that nothing reads: each row then keeps its own tasks."),
+            false => String::new(),
+        };
         ctx.refuse(
             "syntax-child-request-place",
             format!(
-                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`)."
+                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`).{frame}"
             ),
             span,
         );

@@ -1107,6 +1107,7 @@ echo "$f"
             "has_snap_changes",
             "scroll/SnapChanges.kt",
         ),
+        ("PinchesStub.kt", "has_pinch", "gestures/Pinches.kt"),
         (
             "PullRefreshStub.kt",
             "has_pull_refresh",

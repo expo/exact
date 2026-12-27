@@ -167,6 +167,7 @@ pub struct Compiled {
     plan: exact_core_plan::PlanRef,
     portable: Admissions,
     native: Admissions,
+    left_out: std::cell::OnceCell<String>,
     dev: DevState,
     map: Arc<SourceMap>,
 }
@@ -231,7 +232,14 @@ impl Compiled {
 
     /// Both hostless models refused the plan before either engine booted.
     pub fn verification_refused(&self) -> bool {
-        self.preview_refused() && self.native[0].get().is_some_and(Result::is_err)
+        self.preview_refused()
+            && self.native[0].get().is_some_and(Result::is_err)
+            && self.left_out().is_none()
+    }
+
+    /// The commands that verification leaves out, because neither hostless model runs them all.
+    pub fn left_out(&self) -> Option<&str> {
+        self.left_out.get().map(String::as_str)
     }
 
     /// An app compiled elsewhere: `plan` with the source `map` and its capture mode,
@@ -258,6 +266,7 @@ impl Compiled {
             plan: plan.into(),
             portable: Default::default(),
             native: Default::default(),
+            left_out: Default::default(),
             dev,
         }
     }
@@ -633,13 +642,18 @@ impl CoreEngine {
                     links(StyleColumn::Ios, UIKIT),
                 ];
                 let mut engine = uikit(false);
-                if test && engine.is_err() {
+                if !test && engine.is_err() && app.left_out().is_none() {
+                    if let Some(commands) = app.refused_commands(strict[0], "web") {
+                        app.left_out.get_or_init(|| commands);
+                    }
+                }
+                if engine.is_err() && (test || app.left_out().is_some()) {
                     engine = start(StyleColumn::Web, tables, &app.portable, true);
                     if let Err(why) = engine {
                         web = why;
                         engine = uikit(true);
                     }
-                    if let Ok(engine) = &engine {
+                    if let (true, Ok(engine)) = (test, &engine) {
                         let ios = engine.admitted.links().style_column == Some(StyleColumn::Ios);
                         let host = if ios { "ios" } else { "web" };
                         unlaid = app.unlaid(strict[usize::from(ios)], host);

@@ -1101,7 +1101,7 @@ fn transform_vocab_names_the_functions_and_the_individual_properties() {
             "at most 8 2D functions",
             "`skewX`",
             "translate=\"0px 25px\"",
-            "The web alone draws",
+            "The web and Linux alone draw",
         ] {
             assert!(note.contains(expected), "{expected}: {note}");
         }

@@ -261,6 +261,18 @@ A `dialog` opens with `command="show-modal"` on a button, or the `showModal("id"
 
 An iPhone shows a dialog as a sheet, as tall as its content until the screen is full. If the content can be taller, put all of it in one `scroll height="100%"` directly inside the `dialog`. To keep a title or a button in view, use `display="flex" flex-direction="column"` on the `dialog` and `flex=1 min-height=0` on the `scroll` between them. Leave out the dialog's own height so that the `scroll` can end above the keyboard.
 
+A `background-color` on the `dialog` itself replaces the sheet with a box of your own. A browser centers that box, and an iPhone places it at the top left of the page. To center it on both, give it a place and a size:
+
+```contract
+component Menu:
+  view:
+    column:
+      button "Open" commandfor="menu" command="show-modal"
+      dialog id="menu" aria-label="Menu" position="absolute" inset=0 margin="auto" width="20rem" height="fit-content" background-color="-exact-secondary-background" border-radius=16 padding=20:
+        text "Choose a view"
+        button "Close" commandfor="menu" command="close"
+```
+
 A `dialog role="alertdialog"` is the platform's alert, such as iOS's. Its `aria-label` is the question, a `text` the message, each action a `button` with a `press` that also closes it, and one Cancel button that only closes it:
 
 ```contract
@@ -644,7 +656,7 @@ An element with a `contextmenu` action can lie inside another one. Only the acti
 
 Without a bound menu, macOS runs the `contextmenu` action and offers the system text menu with Look Up and Translate. What the reader has selected in the paragraph stays selected, and the menu is for that text. To suppress that menu, call `preventDefault()` before any branch in the action. AppKit needs the decision before the action can run, even when you name a popover that might be absent. Selectable text without a `contextmenu` action and a `contextPopover` of its own keeps the system text menu on macOS, even inside a row that has them.
 
-On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. The text menu does not open, even without a bound menu. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. An app that uses Rust queries, live activities or a game cannot use either.
+On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. Without a bound menu, the text menu with **Copy** opens for the selected words, unless the action calls `preventDefault()`. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. An app with live activities or a game cannot use either. An app with [live Rust queries](rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
 
 On iOS, a long press on selectable text opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button. On any other element, a long press or the secondary button of a trackpad runs the nearest `contextmenu` action. It does not press a button under the finger. As in a browser, a long press gives `button` -1, `buttons` 0 and `pointerType` `"touch"`.
 
@@ -1527,7 +1539,7 @@ component App:
             Count(value=open)
 ```
 
-- `Count` works on the web and on Android. `exact check` refuses it on iOS, macOS, Linux and Windows. There, write the number as a `text` and add the chevron, as in the example below.
+- `Count` works on the web, Android, iOS and macOS. `exact check` refuses it on Linux and Windows. There, write the number as a `text` and add the chevron, as in the example below.
 - `Count` can stand in an `if` or a `match` whose other arm is empty or has a `Count` too.
 - Zero takes no space and is not spoken.
 - In a narrow list the title is cut with an ellipsis and the number keeps every digit.
@@ -1553,7 +1565,7 @@ component App:
       section:
         link href="/notes":
           text "Notes"
-          if page.platform == "web" || page.platform == "android":
+          if page.platform != "linux" && page.platform != "windows":
             Count(value=unread)
           else:
             if unread > 0:
@@ -1594,7 +1606,7 @@ Assigning a different item closes the first dialog and opens a fresh one, which 
 
 To close the dialog from an action, write `pending = none`. That runs no `finish`, because no item is left to act on.
 
-This works on the web, iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
+This works on the web, iOS, macOS, Android, Linux and Windows and in [terminal apps](platforms/terminal.md). On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
 
 ### Card insets
 
@@ -1695,11 +1707,13 @@ component App:
       text "Report.pdf"
 ```
 
-- On Linux, `files` takes paths below `app:/data/` in an app whose `app.ts` uses `exact:http`. Its `grants` need an `fs.read` line that covers them, such as `fs.read app:/data/mail`. Write each path exactly, without `..`, `%` or `\`. One drag carries at most 20 of these files and 512 MiB.
-- On iOS, macOS and Linux, `files` takes JPEG and PNG pictures below `assets/`.
-- `exact check` refuses any other path that it can read in the source, and `exact check android` refuses `files`.
-- The other app always gets a copy. The app's own file stays as it is.
-- If a file is missing on Linux when the drag starts, nothing is dragged. The log of the app names the path.
+- On macOS, iOS and Linux, `files` takes paths below `app:/data/`. Add a line such as `fs.read app:/data/mail` to the `grants` export of `app.ts`. On Linux the app must use `exact:http`.
+- On macOS and iOS you can also drag files below `app:/tmp/` without a grant. A `dropAccept="x-exact/file"` target in the same app can take copies from `app:/data/` and `app:/tmp/`.
+- Write each path exactly, without `..`, `%` or `\`. A computed path works too. One drag carries at most 20 app files. All files in the drag, including bundled pictures, share a 512 MiB limit.
+- All three hosts also take JPEG and PNG pictures below `assets/`. On macOS these go to other apps as file promises. A file target in the same Mac app cannot take a drag that includes one.
+- `exact check` refuses other paths it can read in the source. Android refuses `files`.
+- Give each app file its export name, including the extension. The recipient gets a copy. Omit `effectAllowed` or set it to `"copy"`.
+- If a file is missing or unreadable when the drag starts, nothing is dragged. The app logs the path.
 
 On Linux, an app with drags needs [presenters with the `transfers` feature](platforms/linux.md#install-the-tools).
 

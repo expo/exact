@@ -1888,6 +1888,8 @@ dependencies = [
  "crc32fast",
  "exact-core-link",
  "exact-core-plan",
+ "exact-grants",
+ "exact-js-admit",
  "exact-module-schema",
  "exact-op",
  "exact-plan",

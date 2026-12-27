@@ -692,7 +692,7 @@ fn style_value(
             }
             if rows.contains(&StyleId::FlexBasis)
                 && matches!(
-                    v.trim(),
+                    v.trim().to_ascii_lowercase().as_str(),
                     "content" | "min-content" | "max-content" | "fit-content"
                 )
             {

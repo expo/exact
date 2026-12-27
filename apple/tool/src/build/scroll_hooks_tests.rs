@@ -419,6 +419,42 @@ fn only_grouped_cards_link_the_row_separator_painter() {
     }
 }
 
+#[test]
+fn sidebar_counts_link_only_for_count() {
+    for (part, linked) in [
+        (r#"time datetime=120000 format="relative""#, false),
+        ("Count(value=128)", true),
+    ] {
+        let source = format!(
+            r#"use Count from "exact:content"
+component Inbox:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/notes":
+          text "Notes"
+          {part}
+"#
+        );
+        let plan =
+            contract::compile_path_source(std::path::Path::new("app.contract"), &source).unwrap();
+        let mut hooks = SwiftHooks {
+            appearance: true,
+            route_split: true,
+            window_host: true,
+            chrome_badges: true,
+            ..Default::default()
+        };
+        hooks.owner.inspector = true;
+        let mut sources = vec![];
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("SidebarCount.swift")),
+            linked
+        );
+    }
+}
+
 // Dividers and sidebar disclosures must compile even when the scene has no image records.
 #[cfg(target_os = "macos")]
 #[test]

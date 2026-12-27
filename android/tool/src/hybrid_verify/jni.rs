@@ -143,6 +143,8 @@ pub(super) fn bridges(
         ("SpinbuttonStubKt", false, &[]),
         ("ButtonValueKt", exact_core_plan::button_value(plan), &[]),
         ("ButtonValueStubKt", false, &[]),
+        ("InterestKt", exact_core_plan::interest_hints(plan), &[]),
+        ("InterestStubKt", false, &[]),
         ("DescriptionKt", exact_core_plan::descriptions(plan), &[]),
         ("DescriptionStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
