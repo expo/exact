@@ -1093,6 +1093,8 @@ On a file input, `accept=".zip"` or `accept="application/zip"` filters that pick
 
 On macOS, a file input is a button with the title from `aria-label`, or "Choose File" without one. It opens the file panel as a sheet on its own window, so two windows can pick files at the same time. The app gets copies, which last until the window closes. The macOS view of an Origin app refuses the input.
 
+On Linux, a file input's `cancel` action runs once when the person closes the file dialog without a choice, or presses the button again to stop an import. The button keeps the name of the earlier selection, and `input`, `change` and `error` do not run. An input that the app removes while its dialog is open sends nothing.
+
 A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
 
 On Linux, a file input can have an `error` action. It runs once when the files that a person chose could not be copied, for example because one of them is gone, and gets the message `"copy-failed"`. The app gets none of the files, `input` and `change` do not run, and the button keeps its title. Without an `error` action, the window shows a message instead. The window also shows a message of its own, and the action does not run, when the person must wait for another import to finish. `exact check` refuses `error` on a file input when you name another host. A check without a host accepts it, also with `--strict`.

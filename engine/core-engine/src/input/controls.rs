@@ -637,7 +637,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     #[cfg(any(
         exact_engine_development,
-        all(exact_native, any(not(exact_core_product), exact_file_cancel))
+        all(exact_native, any(not(exact_core_product), exact_file_cancel)),
+        all(feature = "form-controls", exact_dynamic_host, not(exact_native))
     ))]
     pub(super) fn cancel_file_pick(&mut self, id: SlotId, writes: &mut Vec<Write>) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
@@ -799,6 +800,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if picker.is_none() {
                     return Verdict::Dropped;
                 }
+                let Some(wire) = wire else {
+                    return self.cancel_file_pick(id, writes);
+                };
                 if wire.is_empty() {
                     let kind = EventKind::Error;
                     if self.session.as_ref().unwrap().handler(id, kind).is_none() {
