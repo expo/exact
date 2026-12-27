@@ -88,6 +88,13 @@ fn page_scroll_makes_a_block_box_around_the_page_a_column() {
         let error = shown(display).expect_err(display);
         assert!(error.contains("leave out `display`"), "{error}");
     }
+    // The rule reaches only the box that holds the page, so a box further out can say either word.
+    let hides = "(n == 0 ? \"flex\" : \"none\")";
+    for (outer, holder, block) in [("\"block\"", hides, false), (hides, "\"block\"", true)] {
+        let source = format!("component App:\n  state n = 0\n  action hear:\n    n = n + 1\n  view:\n    column height=\"100%\" display={outer}:\n      column flex=1 min-height=0 display={holder}:\n        scroll document flex=1 min-height=0:\n          button `${{n}}` press=hear\n");
+        let html = publish(&source, false).unwrap_or_else(|e| panic!("{outer}: {e}"));
+        assert_eq!(html.contains(column), block, "{outer}: {html}");
+    }
 }
 
 #[test]

@@ -43,7 +43,8 @@ impl Default for EmbedBuild {
 /// - `HistoryMode::Memory` stores canonical `origin + path` URLs so `routeTarget()` Back
 ///   traversal matches cleanly without ever touching host `window.history` or `location`.
 /// - `HistoryMode::Hash` reads the entries of its own visits from the Navigation API, where the
-///   browser has it, so that Back can find one. It enforces a single active hash mount per window via
+///   browser has it, so that Back can find one. The browser withholds the address of an entry whose
+///   document says `no-referrer`. It enforces a single active hash mount per window via
 ///   `Symbol.for('exact.hash')`, preserves inner `#fragment`, guards async `hashchange`
 ///   re-entry with `lastStampedHash`, and never calls host `history.replaceState`.
 pub fn embed_adapter(mode: HistoryMode, initial_url: &str) -> String {
@@ -75,7 +76,7 @@ routeEmbedAc.signal.addEventListener('abort',()=>{{if(globalThis[routeHashLockSy
 const routeHashInit=typeof routeEmbedInitUrl==='string'?routeEmbedInitUrl:{initial};\
 let routeLastStampedHash=null;const routeHashNav=globalThis.navigation,routeHashStates=new Map();\
 const routeHashFull=(hash=location.hash)=>{{const h=hash.slice(1);return h.startsWith('/')?h:routeHashInit;}};\
-const routeHashEntry=e=>({{key:e.key,index:e.index,url:location.origin+routeHashFull(new URL(e.url).hash),getState:()=>routeHashStates.get(e.key)??null}});\
+const routeHashEntry=e=>({{key:e.key,index:e.index,url:location.origin+routeHashFull(e.url?new URL(e.url).hash:''),getState:()=>routeHashStates.get(e.key)??null}});\
 const routeHashRead=()=>routeHashFull().split('#',1)[0];\
 const routeNavApi={{get currentEntry(){{return routeHashEntry(routeHashNav?.currentEntry??{{key:'h0',index:0,url:location.href}});}},\
 entries(){{return routeHashNav?routeHashNav.entries().map(routeHashEntry):[this.currentEntry];}},\

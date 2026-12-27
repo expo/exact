@@ -393,6 +393,13 @@ component App:
     expect(await page.evaluate(`(${end})(), watched()`)).toBe(0);
     expect(await change('no-preference', 'no-preference')).toEqual([]);
   }
+  // A signal that ended before the app began leaves the host as it is.
+  const started = await page.evaluate(() => {
+    const host = document.getElementById('host'), count = () => (host.shadowRoot ?? host).childElementCount;
+    const [queries, elements] = [asked.length, count()], dead = start({signal: AbortSignal.abort()});
+    return [dead.url, asked.length - queries, count() - elements];
+  });
+  expect(started).toEqual(['/', 0, 0]);
 }), 60000);
 
 published('a condition turns a pan off and leaves its children alone', 'pan-switch', `component App:

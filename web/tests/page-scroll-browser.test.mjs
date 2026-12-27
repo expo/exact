@@ -107,6 +107,7 @@ test('an embedded page scrolls the window from the place where the app is mounte
   const {site} = publish('page-embed', `routes nav:
   home "/"
   other "/other"
+  start "/start"
 component App:
   state place = 300
   state heard = ""
@@ -132,6 +133,9 @@ component App:
       if top(nav).name == "other":
         scroll document flex=1 min-height=0 testId="other":
           text "Other"
+      if top(nav).name == "start":
+        scroll document scrollTop=0 flex=1 min-height=0 testId="start":
+          text "Start"
 `, '--embed', '--history', 'document');
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
     new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
@@ -169,11 +173,14 @@ component App:
       // Above the app the page is at its start.
       await page.evaluate(() => scrollTo(0, 0));
       await said(/^0 /);
-      // Another page starts with the app's top in view and leaves the heading where it is.
-      await page.evaluate(() => { scrollTo(0, 200); view.navigate('/other'); });
-      await page.getByTestId('other').waitFor();
-      await frames(page);
-      expect(await page.evaluate(() => scrollY)).toBe(200);
+      // Another page starts with the app's top in view and leaves the heading where it is, also when
+      // it says that it starts at 0.
+      for (const name of ['start', 'other']) {
+        await page.evaluate(name => { scrollTo(0, 200); view.navigate('/' + name); }, name);
+        await page.getByTestId(name).waitFor();
+        await frames(page);
+        expect(await page.evaluate(() => scrollY)).toBe(200);
+      }
       expect(await page.getByTestId('other').evaluate(node => node.offsetHeight + 120 - innerHeight)).toBe(0);
       await page.goBack();
       await page.evaluate(() => { scrollTo(0, 9000); view.navigate('/other'); });

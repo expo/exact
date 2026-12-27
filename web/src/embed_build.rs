@@ -326,19 +326,13 @@ pub(crate) fn bundle_module(
         &format!("{REFUSED};"),
         &format!("{REFUSED} {{destroy,navigate(){{}},url:{address}}};"),
     );
-    let (cancel, retire) = if plan.reads_split() {
+    let retire = if plan.reads_split() {
         // A refused initial URL returns before the platform subscription exists.
         sanitized_body
             .push_str("routeEmbedAc.signal.addEventListener('abort',platformRetire,{once:true});");
-        (
-            "if(signal?.aborted)return {url:initialUrl,navigate(){},destroy(){}};",
-            "",
-        )
+        ""
     } else {
-        (
-            "",
-            "if(typeof routeSplitCleanup==='function')routeSplitCleanup();",
-        )
+        "if(typeof routeSplitCleanup==='function')routeSplitCleanup();"
     };
 
     let mut adapter = match embed.history {
@@ -440,7 +434,8 @@ const __APP_HASH={app_hash_json};\n\
 const __IDREF_ATTRS=new Set(['aria-actions','aria-details','aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for'{form_ref}]);\n\
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
-  {cancel}const routeEmbedInitUrl=String(initialUrl||'/');\n\
+  if(signal?.aborted)return {{url:String(initialUrl||'/'),navigate(){{}},destroy(){{}}}};\n\
+  const routeEmbedInitUrl=String(initialUrl||'/');\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
   const instPrefix=id=>shadow?id:(id?instId+'-'+id:id);\n\
@@ -495,10 +490,7 @@ export function mount(host,opts={{}}){{\n\
   {adapter}\n\
   const __obs=[],__chans=[],__timers=new Set(),__ends=[];\n\
   const __retire=()=>{{for(const end of __ends.splice(0))try{{end({{type:'pagehide',persisted:false}});}}catch(e){{console.error(e);}}r.dispatchEvent(new Event('exact-retire'));}};\n\
-  if(signal){{\n\
-    if(signal.aborted)routeEmbedAc.abort(signal.reason);\n\
-    else signal.addEventListener('abort',()=>{{__retire();routeEmbedAc.abort(signal.reason);}},{{once:true,signal:routeEmbedAc.signal}});\n\
-  }}\n\
+  signal?.addEventListener('abort',()=>{{__retire();routeEmbedAc.abort(signal.reason);}},{{once:true,signal:routeEmbedAc.signal}});\n\
   const __RO=typeof ResizeObserver==='function'?class extends ResizeObserver{{constructor(cb){{super(cb);__obs.push(this);}}}}:class{{observe(){{}}disconnect(){{}}}};\n\
   const __MO=typeof MutationObserver==='function'?class extends MutationObserver{{constructor(cb){{super(cb);__obs.push(this);}}}}:class{{observe(){{}}disconnect(){{}}}};\n\
   {intersections}{queries}const __BC=typeof BroadcastChannel==='function'?class extends BroadcastChannel{{constructor(n){{super(n);__chans.push(this);}}}}:class{{postMessage(){{}}close(){{}}}};\n\

@@ -69,7 +69,7 @@ const EMBED_HEADER_CSS: &str = concat!(
     " *{scroll-margin-top:var(--exact-page-bar,0px)}}",
 );
 /// The window as an embedded page sees it: its offsets begin where the app does, and its height is
-/// the app's. A page that opens without an offset leaves the window where the app's top is in view.
+/// the app's. An offset of 0 leaves the window where the app's top is in view.
 const EMBED_PORT: &str = include_str!("page-embed.js");
 /// A document with a session can add a page or a header.
 const ADDED: &str = "new MutationObserver(later).observe(document.currentScript.parentElement,{childList:true,subtree:true});";
@@ -129,7 +129,7 @@ pub(crate) fn css(plan: &Plan) -> String {
     let dialog = |(_, node)| plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog");
     let dialogs = plan.nodes.iter().enumerate().any(dialog);
     let fixed = pick(dialogs, DIALOG_FIXED);
-    let block = pick(boxes(plan).any(|at| shows(plan, at, "block")), BLOCK_CSS);
+    let block = pick(blocks(plan), BLOCK_CSS);
     if embedded(plan) {
         // The app's own root stands for the body. The rest of the document is not the app's.
         let own = format!("{CSS}{fixed}")
@@ -143,11 +143,10 @@ pub(crate) fn css(plan: &Plan) -> String {
     format!("{CSS}{block}{header}{}{fixed}", pick(dialogs, DIALOG_CSS))
 }
 
-/// The boxes around the pages.
-fn boxes<'a>(plan: &'a Plan<'a>) -> impl Iterator<Item = usize> + 'a {
-    sites(plan)
-        .flat_map(|(_, node)| ancestry(plan, parent(plan, &node)))
-        .map(|id| id.0 as usize)
+/// Whether a box that holds a page can be a block box.
+fn blocks(plan: &Plan) -> bool {
+    let mut holders = sites(plan).filter_map(|(_, node)| parent(plan, &node));
+    holders.any(|id| shows(plan, id.0 as usize, "block"))
 }
 
 /// The values that a box's `display` can have, or none when the build cannot list them.
@@ -543,12 +542,12 @@ fn check(plan: &Plan, pointer: &Sheet, site: usize) -> Result<(), (usize, String
         if !fills || !sized {
             return refuse(at, "a box around the page's scroller fills the window: give it `height=\"100%\"`, `flex=1 min-height=0`, or `position=\"absolute\" inset=0`");
         }
-        // One rule makes the block boxes columns, and it would show a hidden one.
+        // One rule makes the boxes that hold a page columns, and it would show a hidden one.
         let shown = displays(plan, at).filter(|_| !pointer.style(at as u32, Display));
         let fits = shown.is_some_and(|found| {
             let known = |v: &String| matches!(v.as_str(), "flex" | "block" | "none");
             let hides = found.iter().any(|v| v == "none");
-            found.iter().all(known) && !(hides && boxes(plan).any(|at| shows(plan, at, "block")))
+            found.iter().all(known) && !(hides && child.0 == site && blocks(plan))
         });
         if !fits {
             return refuse(at, "a box around the page's scroller fills the window as a column: leave out `display`, or write a condition with `flex` and `none` only");

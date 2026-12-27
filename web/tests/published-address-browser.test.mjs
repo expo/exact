@@ -129,7 +129,9 @@ const embedded = (engine, check) => async () => {
   let site;
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
     new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
-      : new Response('<!doctype html><div id="host"></div>', {headers: {'content-type': 'text/html'}})});
+      // The browser does not tell a later page the address of this one.
+      : new Response('<!doctype html><div id="host"></div>', {headers: {'content-type': 'text/html',
+        ...(new URL(request.url).pathname === '/before' && {'referrer-policy': 'no-referrer'})}})});
   const mount = initialUrl => page.evaluate(async initialUrl => {
     const {mount} = await import('/index.js'), host = document.querySelector('#host');
     globalThis.view = mount(host, {initialUrl});
