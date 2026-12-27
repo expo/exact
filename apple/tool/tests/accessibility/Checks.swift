@@ -74,6 +74,7 @@ final class AccessibilityChecks {
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
     if CommandLine.arguments.contains("--editor-hints") { return checkEditors(host, snapshot) }
     if CommandLine.arguments.contains("--input-labels") { return checkNames(host, snapshot) }
+    if CommandLine.arguments.contains("--access-focus") { return checkFocus(host, snapshot) }
     if CommandLine.arguments.contains("--button-value") { return checkValues(host, snapshot) }
     if CommandLine.arguments.contains("--activation-point") { return checkPoints(host, snapshot) }
     if CommandLine.arguments.contains("--tab-hints") { return checkTabHints(host, snapshot) }
@@ -180,6 +181,54 @@ final class AccessibilityChecks {
     waitingFor = snapshot.header.revision
     step += 1
     (step == 1 ? play : clear).sendActions(for: .touchUpInside)
+    poll()
+  }
+  /// What the groups heard as VoiceOver went from one element to the next. A simulator has no
+  /// VoiceOver, so the check posts the notification that UIKit sends for it.
+  private func checkFocus(_ host: SessionView, _ snapshot: Snapshot) {
+    func node(_ name: String) -> UInt32? {
+      snapshot.order.first { host.testIdentifier($0) == name }
+    }
+    guard let field = node("note").flatMap({ host.views[$0] }) as? UITextField,
+      let log = node("log")
+    else {
+      failures.append("missing a control")
+      return finish()
+    }
+    if step == 0 {
+      field.becomeFirstResponder()
+      field.selectAll(nil)
+    }
+    let range = field.selectedTextRange.map { field.offset(from: $0.start, to: $0.end) }
+    records.append([
+      "heard": snapshot.text(log), "editing": field.isFirstResponder, "selected": range ?? -1,
+    ])
+    // A move inside the group sends nothing, so it comes with the move after it.
+    let moves = [["previous", "next", "page"], ["article"], ["next"], ["note"], ["page"], []]
+    guard step < moves.count else { return finish() }
+    waitingFor = snapshot.header.revision
+    step += 1
+    if step == 2 {
+      // Notifications between disposal and the next session must not leave the reader.
+      disposeAccess(host)
+      NotificationCenter.default.post(
+        name: UIAccessibility.elementFocusedNotification, object: nil,
+        userInfo: [UIAccessibility.focusedElementUserInfoKey: field])
+      MainActor.assumeIsolated { watchAccessFocus(host) }
+    }
+    for name in moves[step - 1] {
+      guard let id = node(name), let element = host.views[id] ?? host.accessObject(id) else {
+        failures.append("no element for \(name)")
+        return finish()
+      }
+      NotificationCenter.default.post(
+        name: UIAccessibility.elementFocusedNotification, object: nil,
+        userInfo: [UIAccessibility.focusedElementUserInfoKey: element])
+    }
+    if moves[step - 1].isEmpty {
+      NotificationCenter.default.post(
+        name: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil)
+    }
     poll()
   }
   /// The name, the value and the button trait of each button, as they change and while one saves.
@@ -781,3 +830,5 @@ final class AccessibilityChecks {
     } catch { NSLog("accessibility report refused: %@", String(describing: error)) }
   }
 }
+
+private func watchAccessFocus(_: some UIView) {}

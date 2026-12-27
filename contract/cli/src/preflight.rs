@@ -555,18 +555,19 @@ pub(crate) fn check_packages<'a>(
                 if refused_everywhere {
                     continue;
                 }
+                let call = package.operations[op.name.as_str()];
                 for grant in &op.grants {
-                    check_grant(issues, name, &op.name, json, grant);
+                    check_grant(issues, name, (&op.name, call), json, grant);
                 }
                 if !op.alternatives.is_empty()
                     && !op.alternatives.iter().any(|name| has_grant(json, name))
                 {
-                    issues.named(
+                    issues.grant(
                         "manifest-grant-missing",
-                        "/grants/-",
+                        call,
                         &op.alternatives[0],
                         format!(
-                            "Add one of {} to grants.",
+                            "Add one of {} to grants in app.json.",
                             op.alternatives
                                 .iter()
                                 .map(|name| format!("`{name}`"))
@@ -865,12 +866,12 @@ impl ModuleRequirements {
                                         )
                                     }) =>
                             {
-                                check_temporary_files(issues, manifest, access);
+                                check_temporary_files(issues, call, manifest, access);
                             }
                             _ => check_grant(
                                 issues,
                                 name,
-                                &operation.operation.name,
+                                (&operation.operation.name, call),
                                 manifest,
                                 grant,
                             ),
@@ -975,13 +976,18 @@ impl ModuleRequirements {
     }
 }
 
-fn check_temporary_files(issues: &mut Issues<'_>, manifest: &Value, name: &str) {
+fn check_temporary_files(
+    issues: &mut Issues<'_>,
+    call: Option<(&Path, Span)>,
+    manifest: &Value,
+    name: &str,
+) {
     if !exact_module_schema::local::permits_temporary_files(manifest, name) {
-        issues.named(
+        issues.grant(
             "manifest-grant-missing",
-            "/grants/-",
+            call,
             name,
-            format!("Add `{name} app:/tmp` to grants."),
+            format!("Add `{name} app:/tmp` to grants in app.json."),
         );
     }
 }
@@ -1029,7 +1035,7 @@ fn has_grant(manifest: &Value, name: &str) -> bool {
 fn check_grant(
     issues: &mut Issues<'_>,
     package: &str,
-    called: &str,
+    (called, call): (&str, Option<(&Path, Span)>),
     manifest: &Value,
     grant: &GrantSpec,
 ) {
@@ -1039,11 +1045,11 @@ fn check_grant(
             if name != local::local_network::GRANT && !local::approves(manifest, name) {
                 let remedy = match &**name {
                     local::PROCESS_RUN => format!(
-                        "Add `{name}` and the programs that the app runs to grants, as in `{name} git node`."
+                        "Add `{name}` and the programs that the app runs to grants in app.json, as in `{name} git node`."
                     ),
-                    _ => format!("Add `{name}` to grants."),
+                    _ => format!("Add `{name}` to grants in app.json."),
                 };
-                issues.named("manifest-grant-missing", "/grants/-", name, remedy);
+                issues.grant("manifest-grant-missing", call, name, remedy);
             }
         }
         GrantSpec::UrlOrigin { capability, arg } | GrantSpec::PathPrefix { capability, arg } => {
@@ -1051,7 +1057,7 @@ fn check_grant(
                 GrantSpec::UrlOrigin { .. } => "origin",
                 _ => "path prefix",
             };
-            issues.named("manifest-grant-scope-owed", "/grants/-", capability, format!(
+            issues.grant("manifest-grant-scope-owed", call, capability, format!(
                 "Remove `{called}` from `{package}`: it requires a `{capability}` grant scoped by {scope} for `{arg}`. Manifest syntax for this scope is owed."
             ));
         }
@@ -1085,6 +1091,23 @@ impl<'a> Issues<'a> {
         remedy: impl Into<String>,
     ) {
         self.push(code, pointer.into(), remedy.into(), Some(name.into()));
+    }
+
+    /// A grant that app.json lacks, at the first call that needs it.
+    fn grant(&mut self, code: &str, call: Option<(&Path, Span)>, name: &str, remedy: String) {
+        const POINTER: &str = "/grants/-";
+        let call = call.map(|(file, span)| Box::new((file.into(), span)));
+        let same = |d: &&mut PreflightDiagnostic| {
+            d.code == code && d.pointer == POINTER && d.remedy == remedy
+        };
+        let Some(reported) = self.diagnostics.iter_mut().find(same) else {
+            self.named(code, POINTER, name, remedy);
+            self.diagnostics.last_mut().unwrap().call = call;
+            return;
+        };
+        let place = |call: &Box<(PathBuf, Span)>| (call.1.source_id, call.1.line, call.1.col);
+        let calls = reported.call.take().into_iter().chain(call);
+        reported.call = calls.min_by_key(place);
     }
 
     fn push(&mut self, code: &str, pointer: String, remedy: String, name: Option<String>) {

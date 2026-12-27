@@ -85,8 +85,11 @@ component App:
     fs::write(&source, format!("{alarm}      audio \"assets/song.mp3\"\n")).unwrap();
     let mixed = contract::compile_path(&source).unwrap();
     let errors = crate::admit_ios_plan(&mixed, app, false).unwrap_err();
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert_eq!(errors[0].key.as_deref(), Some("host.ios.backgroundModes"));
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for (error, named) in errors.iter().zip(["voip", "audio_session"]) {
+        assert_eq!(error.key.as_deref(), Some("host.ios.backgroundModes"));
+        assert!(error.message.contains(named), "{error:?}");
+    }
 
     write(&["audio"]);
     fs::write(&source, "component App:\n  view:\n    text \"Silent\"\n").unwrap();

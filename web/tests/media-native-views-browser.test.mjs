@@ -12,6 +12,7 @@ import { extname, resolve } from 'node:path';
 import { cdpBrowser, suiteBrowser } from '../../tools/browser/launch.mjs';
 import { policyOf } from './route-loading/publication-host.mjs';
 import { fixtureReady } from './support/browser.mjs';
+import { GALLERY, PICTURE, ROUTED, STORIES } from './support/media-apps.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const MIME = {
@@ -70,128 +71,17 @@ beforeAll(async () => {
     resolve(mediaApp, 'assets/poster.svg'),
     '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#2468c0"/></svg>',
   );
-  writeFileSync(
-    resolve(mediaApp, 'app.contract'),
-    `component App
-  state slide = 0
-  state paused = true
-  state events = ""
-  state errors = ""
-  state level = 1.0
-  state whole = 1.0
-  state start = 0.0
-  state backup = false
-  action tooLoud
-    level = 3.0
-  action unknown
-    level = 0.0
-    whole = 0.0
-  action nextSlide
-    slide = (slide + 1) % 3
-  action togglePlay
-    paused = !paused
-    start = start * -1.0
-  action onPlay
-    events = events + "play;"
-  action onPause
-    events = events + "pause;"
-  action onErr(code: string)
-    errors = errors + code + ";"
-    backup = !backup
-  view
-    column
-      row
-        button press=togglePlay testId="toggle"
-          text (paused ? "Play" : "Pause")
-        button press=nextSlide testId="next"
-          text "Next"
-        button press=tooLoud testId="loud"
-          text "Louder"
-        button press=unknown testId="unknown"
-          text "Unknown"
-      text \`slide:\${slide}|paused:\${paused}|events:\${events}|errors:\${errors}\` testId="status"
-      if slide == 0
-        video src=(backup ? "/clip.webm?backup" : "/clip.webm") poster="assets/poster.svg" muted=true volume=(level / whole) playbackRate=(level / whole) currentTime=(start / whole) playsinline=true loop=true paused=paused play=onPlay pause=onPause error=onErr testId="v0" width=160 height=90
-      if slide == 1
-        box inert=true testId="inert-wrap"
-          video src="/clip.webm" muted=true playsinline=true paused=false testId="v1-inert" width=160 height=90
-      if slide == 2
-        text "photo-slide" testId="photo"
-`,
-  );
+  writeFileSync(resolve(mediaApp, 'app.contract'), GALLERY);
   mediaSite = resolve(temp, 'media-site');
   buildWeb(mediaApp, mediaSite);
 
   const pipApp = resolve(temp, 'pip-app');
   mkdirSync(pipApp);
   writeFileSync(resolve(pipApp, 'app.json'), readFileSync(resolve(mediaApp, 'app.json')));
-  writeFileSync(resolve(pipApp, 'app.contract'), `type Page = { pictureInPictureEnabled: bool }
-component App:
-  resource page = exactPage() as shape Page
-  state log = ""
-  state shown = true
-  action start:
-    requestPictureInPicture("clip")
-  action stop:
-    exitPictureInPicture()
-  action replaceClip:
-    shown = false
-    requestPictureInPicture("other")
-  action cyclePip:
-    requestPictureInPicture("clip")
-    exitPictureInPicture()
-    requestPictureInPicture("other")
-  action toggle:
-    shown = !shown
-  action entered:
-    log = log + "in "
-  action left:
-    log = log + "out "
-  action refused(reason: string):
-    log = log + reason + " "
-  view:
-    column:
-      if shown:
-        video "/clip.webm" id="clip" width=160 height=90 muted=true playsinline=true controls=true loop=true paused=false enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused
-      video "/clip.webm" id="other" width=160 height=90 disablepictureinpicture=true pictureinpictureerror=refused
-      text \`\${page.pictureInPictureEnabled}\` id="enabled"
-      text log id="log"
-      button "Start" press=start id="start"
-      button "Stop" press=stop id="stop"
-      button "Next" press=replaceClip id="next"
-      button "Switch" press=cyclePip id="switch"
-      button "Toggle" press=toggle id="toggle"
-`);
+  writeFileSync(resolve(pipApp, 'app.contract'), PICTURE);
   pipSite = resolve(temp, 'pip-site');
   buildWeb(pipApp, pipSite, true);
-  writeFileSync(resolve(pipApp, 'app.contract'), `routes nav:
-  home "/" render=build
-  other "/other" render=build
-  notfound render=build
-
-component App:
-  state shown = true
-  state log = ""
-  action start:
-    requestPictureInPicture("clip")
-  action refused(reason: string):
-    log = log + reason + " "
-  action next:
-    nav = go(nav, "/other")
-  action remove:
-    shown = false
-  action left:
-    log = log + "out "
-  view:
-    column:
-      if top(nav).name == "home":
-        if shown:
-          video "/clip.webm" id="clip" leavepictureinpicture=left pictureinpictureerror=refused
-        button "Start" press=start id="start"
-        button "Remove" press=remove id="remove"
-        button "Next" press=next id="next"
-      text log id="log"
-`);
+  writeFileSync(resolve(pipApp, 'app.contract'), ROUTED);
   routedSite = resolve(temp, 'routed-site');
   buildWeb(pipApp, routedSite);
 
@@ -199,36 +89,7 @@ component App:
     resolve(mediaApp, 'app.json'),
     JSON.stringify({ name: 'Stories', app: { id: 'dev.exact.stories', name: 'Stories' }, audio_session: 'playback' }),
   );
-  writeFileSync(resolve(mediaApp, 'app.contract'), `component App:
-  state title = "One"
-  state cover = ""
-  state silent = true
-  state still = true
-  state stays = true
-  state shown = true
-  action listen:
-    silent = !silent
-  action watch:
-    still = !still
-  action rename:
-    title = (title == "One" ? "Two" : "Three")
-    cover = "https://["
-  action leave:
-    stays = !stays
-  action drop:
-    shown = false
-  view:
-    column:
-      audio "/clip.webm" loop=true paused=silent testId="sound" metadata=MediaMetadata(title=title, artist="Reader", album="Stories", artwork=cover)
-      if shown:
-        video "/clip.webm" loop=true paused=still testId="clip" audiovisualBackgroundPlaybackPolicy=(stays ? "continuesIfPossible" : "pauses") metadata=MediaMetadata(title="Film", artist="", album="", artwork="assets/poster.svg")
-      video "/clip.webm" loop=true muted=true paused=still testId="muted" audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
-      button "Listen" press=listen testId="listen"
-      button "Watch" press=watch testId="watch"
-      button "Rename" press=rename testId="rename"
-      button "Leave" press=leave testId="leave"
-      button "Drop" press=drop testId="drop"
-`);
+  writeFileSync(resolve(mediaApp, 'app.contract'), STORIES);
   storySite = resolve(temp, 'story-site');
   buildWeb(mediaApp, storySite);
 
@@ -348,79 +209,7 @@ component App
     writeFileSync(resolve(metro, file), readFileSync(resolve(source, input)));
   }
   writeFileSync(resolve(sdk, 'dist/maplibre-gl.css'), '');
-  writeFileSync(resolve(sdk, 'index.js'), `
-export default {
-  Map: class {
-    layers = []
-    sources = new Map()
-    constructor({container}) {
-      this.container = container
-      window.metro = this
-      container.style.position = 'relative'
-      this.corners = ['left', 'right'].map(side => {
-        const corner = document.createElement('div')
-        corner.className = 'maplibregl-ctrl-bottom-' + side
-        corner.style.position = 'absolute'
-        container.append(corner)
-        return corner
-      })
-    }
-    on(event, handler) { this[event] = handler }
-    setStyle(url) {
-      this.style = url
-      if (url === '/style.json') queueMicrotask(this['style.load'])
-    }
-    jumpTo({padding, ...camera}) {
-      if (padding) this.padding = padding.bottom
-      if (Object.keys(camera).length) this.camera = {...this.camera, ...camera}
-    }
-    getCenter() {
-      const [lng, lat] = this.camera?.center ?? [0, 0]
-      return {wrap: () => ({lat, lng, toArray: () => [lng, lat]})}
-    }
-    getZoom() { return this.camera?.zoom ?? 0 }
-    isMoving() { return !!this.dragging }
-    getBounds() { return {getWest: () => -122.5, getEast: () => -122.3, getNorth: () => 38, getSouth: () => 37} }
-    addSource(id, {data, cluster}) {
-      this.sources.set(id, {data, cluster, geometry: data.geometry, writes: 0,
-        setData(next) { this.data = next; this.geometry = next.geometry; this.writes++ },
-        getClusterExpansionZoom: async id => id})
-    }
-    getSource(id) {
-      if (!this.style) throw TypeError('the map has no style')
-      return this.sources.get(id)
-    }
-    removeSource(id) { this.sources.delete(id) }
-    addLayer(layer) { this.layers.push(layer) }
-    removeLayer(id) { this.layers = this.layers.filter(layer => layer.id !== id) }
-    moveLayer(id) { this.layers.push(...this.layers.splice(this.layers.findIndex(l => l.id === id), 1)) }
-    setPaintProperty(id, key, value) { this.layers.find(l => l.id === id).paint[key] = value }
-    setLayoutProperty(id, key, value) { this.layers.find(l => l.id === id).layout[key] = value }
-    getLayer(id) { return this.layers.find(l => l.id === id) }
-    getLayersOrder() { return this.layers.map(l => l.id) }
-    getCanvas() { return this.canvas ??= document.createElement('canvas') }
-    hasImage(id) { return !!this.images?.[id] }
-    addImage(id, image, {pixelRatio}) { (this.images ??= {})[id] = image.width / pixelRatio }
-    // One degree is 100 pixels here.
-    project([lng, lat]) { return {x: lng * 100, y: lat * 100} }
-    queryRenderedFeatures([[left, top], [right, bottom]], {layers}) {
-      return (this.rendered ?? []).filter(({source, geometry: {coordinates: [lng, lat]}}) => layers.includes(source)
-        && lng * 100 >= left && lng * 100 <= right && lat * 100 >= top && lat * 100 <= bottom)
-    }
-    easeTo(camera) { this.jumpTo(camera); this.moveend() }
-    remove() { this.container.remove() }
-  },
-  Marker: class {
-    constructor({element}) { this.button = element }
-    getElement() { return this.button }
-    getLngLat() { return {toArray: () => this.point} }
-    setLngLat(point) { this.point = point; return this }
-    setOffset([x, y]) { this.button.style.cssText += ';position:absolute;left:' + x + 'px;top:' + y + 'px' }
-    addTo(map) { map.container.append(this.button); map.pin = this.button; return this }
-    remove() { this.button.remove() }
-  },
-}
-`);
+  cpSync(resolve(import.meta.dir, 'support/maplibre.js'), resolve(sdk, 'index.js'));
   buildWeb(metro, metroSite);
   placesSite = resolve(temp, 'places-site');
   for (const file of ['app.contract', 'app.json', 'assets']) {
