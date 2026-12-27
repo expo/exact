@@ -672,6 +672,22 @@ pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
     corners.into_iter().any(|corner| b.is_style(corner)) && can_say(p, b, follows)
 }
 
+/// Whether this style can read the display's corner radius.
+pub fn reads_display_corner(p: &Plan, b: &BindingsRow) -> bool {
+    // CSS allows a comment before the name, and its first `-` as an escape.
+    let reads = |word: &str| {
+        let word = word.to_ascii_lowercase();
+        word.contains("env(") && word.contains("exact-display-corner-radius")
+    };
+    b.kind == BindingKind::Style && can_say(p, b, reads)
+}
+
+/// Whether the plan can read the display's corner radius.
+pub fn uses_display_corner(p: &Plan) -> bool {
+    let mut nodes = p.nodes.iter();
+    nodes.any(|node| node_bindings(p, &node).any(|b| reads_display_corner(p, &b)))
+}
+
 /// Whether this binding can put room between lines that keep their height.
 pub fn gaps_lines(p: &Plan, b: &BindingsRow) -> bool {
     let gap = |word: &str| {
@@ -1015,6 +1031,13 @@ pub fn key_surfaces<'a>(
             [NodeType::View as u8, NodeType::Canvas as u8].contains(&node.node_type)
                 && node_bindings(p, node).any(|b| b.is_prop(PropId::TabIndex))
         })
+}
+
+/// The fields that a person types in, and not the other controls that `input` writes.
+pub fn text_fields(p: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
+    p.nodes.iter().filter(|node| {
+        node.node_type == NodeType::TextInput as u8 && form_control(p, node).is_none()
+    })
 }
 
 /// Whether a canvas that takes keys can open the software keyboard.

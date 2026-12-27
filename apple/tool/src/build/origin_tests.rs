@@ -1173,6 +1173,10 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
     let cards = ORIGIN
         .replace("  view:", "  state selected: string[]? = none\n  view:")
         .replace("list virtualized", "list bind=selected virtualized");
+    let limited = cards.replace(
+        "    column:",
+        "    column:\n      input type=\"range\" -exact-enabled-max=40 aria-label=\"Level\"",
+    );
     let weekly = ORIGIN
         .replace("  view:", "  resource clock = exactTime()\n  view:")
         .replace(
@@ -1194,6 +1198,10 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
         (App::new("tagged-origin", &tagged), &["-language"]),
         (App::new("cards", &cards), &["-list-selection"]),
+        (
+            App::new("limited-cards", &limited),
+            &["-list-selection", "-slider-limits"],
+        ),
         (
             App::new("spaced-cards", &spaced(&cards)),
             &["-list-selection", "-spacing"],
@@ -1260,6 +1268,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             for suffix in [
                 "-localized",
                 "-language",
+                "-slider-limits",
                 "-version",
                 "-spacing",
                 "-list-selection",
@@ -1274,6 +1283,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_bundle_version", selects.contains(&"-version")),
                 ("exact_no_system_spacing", !spacing),
                 ("exact_text_language", language),
+                ("exact_slider_limits", selects.contains(&"-slider-limits")),
                 ("exact_typography", spacing || bound || language),
                 ("exact_list_selection", selects.contains(&"-list-selection")),
                 ("exact_geometry_observers", geometry),

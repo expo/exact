@@ -341,6 +341,51 @@ fn an_edit_moves_or_grows_an_item_in_a_named_row() {
     }
 }
 
+/// A row is as high as the vertical text in it, not as that is wide.
+#[test]
+fn an_edit_keeps_the_height_of_a_row_with_vertical_text() {
+    let mut vertical = style(Display::Block);
+    vertical.writing.mode = WritingMode::VerticalRl;
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(40.))];
+    for turned in 0..4 {
+        let item = |n| {
+            let mut s = style(Display::Block);
+            if n == turned {
+                s = vertical.clone();
+            }
+            text(s, [3, 1, 2, 1][n])
+        };
+        let root = block(vec![node(grid.clone(), (0..4).map(item).collect())]);
+        for edited in 2..6 {
+            assert_fresh(
+                root.clone(),
+                &[Edit::Text(edited, 4), Edit::Text(edited, 1)],
+            );
+        }
+    }
+}
+
+/// Vertical text turns horizontal, and is then as high as its column is wide. It stays in the middle
+/// of a row that the text beside it holds open.
+#[test]
+fn text_that_turns_horizontal_stays_in_the_middle_of_its_row() {
+    let mut horizontal = style(Display::Block);
+    horizontal.align_self = AlignSelf::Center;
+    let mut vertical = horizontal.clone();
+    vertical.writing.mode = WritingMode::VerticalRl;
+    horizontal.leaf_sizing = LeafSizing::BlockText;
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(48.)); 2];
+    grid.grid_container.auto_flow.packing = GridPacking::Dense;
+    let mut items: Vec<_> = [2, 4, 3, 4, 2]
+        .map(|n| text(style(Display::Block), n))
+        .into();
+    items[2] = text(vertical, 3);
+    let root = block(vec![node(grid, items)]);
+    assert_fresh(root, &[Edit::Style(4, horizontal)]);
+}
+
 /// A column with a grid of twelve texts.
 fn tiles(columns: Vec<GridTrackSize>, tile: impl Fn(usize) -> BoxStyle) -> Node {
     in_grid(columns, (0..12).map(|i| text(tile(i), 3)).collect())

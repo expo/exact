@@ -20,6 +20,8 @@ mod appkit;
 pub use appkit::appkit_workspace_refusal;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_scale_pairs};
 mod atoms;
+// A host made for one app links this crate too, without the readers of features it lacks.
+#[cfg(any(not(exact_core_product), exact_core_dynamic))]
 pub mod command;
 pub use atoms::{check_atoms, check_canvas_atoms};
 mod decorations;
@@ -71,7 +73,8 @@ mod terminal;
 pub mod tier2;
 
 pub use development::{
-    appkit_development, development, dynamic_window, split_readers, DATA as DEVELOPMENT_SOURCES,
+    apple_development, apple_window, development, dynamic_window, split_readers,
+    DATA as DEVELOPMENT_SOURCES,
 };
 pub use fonts::*;
 pub use predicates::*;
@@ -728,6 +731,7 @@ fn link_product<const EMIT: bool>(
                 && (plan_uses_element_scroll(p)
                     || leaves_app
                     || has("command.fastSeek")
+                    || has("command.captureScreenshot")
                     || has("command.motion")
                     || has("command.requestPictureInPicture")
                     || has("command.exitPictureInPicture"))

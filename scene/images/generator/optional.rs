@@ -69,6 +69,9 @@ pub(super) fn named(feature: &str) -> bool {
 
 /// A build that names its features keeps the sparse tables of these without the colour roles.
 pub(super) fn keeps(row: &Value) -> bool {
+    if row["name"] == "SliderLimits" {
+        return named("slider_limits");
+    }
     ["text_language", "scroll_clip", "hover_look", "scroll_zoom"]
         .iter()
         .any(|f| row["feature"] == *f && named(f))

@@ -18,8 +18,11 @@ public final class RenderNode {
     public int getWidth() { return width; }
     public int getHeight() { return bottom - top; }
     public boolean setClipToBounds(boolean clip) { return true; }
-    public boolean setPivotX(float value) { return true; }
-    public boolean setPivotY(float value) { return true; }
+    public float pivotX, pivotY;
+    public float getPivotX() { return pivotX; }
+    public float getPivotY() { return pivotY; }
+    public boolean setPivotX(float value) { pivotX = value; return true; }
+    public boolean setPivotY(float value) { pivotY = value; return true; }
     public boolean setTranslationX(float value) { x = value; return true; }
     public boolean setTranslationY(float value) { y = value; return true; }
     public boolean setScaleX(float value) { scaleX = value; return true; }

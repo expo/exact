@@ -729,6 +729,7 @@ internal class ExactDialogHost(
     internal fun attachBackAndShowListeners(dialog: Dialog, record: PresentedDialog) {
         var escaping = false
         dialog.setOnKeyListener { _, keyCode, event ->
+            if (KEY_SURFACES) scene.releaseKey(event)
             when {
                 keyCode == KeyEvent.KEYCODE_BACK -> goBack(record, event)
                 SHORTCUTS && scene.pressShortcut(dialog.window!!, event, this, onPress) -> {}
@@ -905,7 +906,7 @@ internal class ExactDialogHost(
         dialog.setCancelable(false)
         dialog.setCanceledOnTouchOutside(false)
 
-        val backdrop = FrameLayout(activity).apply {
+        val backdrop = (if (spec.popover) FrameLayout(activity) else KeyboardBackdrop(activity)).apply {
             if (spec.kind == 1) clipToPadding = false
         }
         val detentState = if (spec.kind == 1) SheetDetentState() else null

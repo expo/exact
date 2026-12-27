@@ -69,8 +69,11 @@ fn rotation_guard_selects_only_the_matching_keyed_arrow() {
 fn grouped_button_uses_both_colours_of_a_computed_disabled_or_destructive() {
     use exact_kernel_style::style::roles;
     macro_rules! check {
-        ($links:literal, $column:expr) => {{
-            const LINKS: Links = include!(concat!(env!("OUT_DIR"), $links));
+        ($links:literal, $column:expr) => {
+            check!(include!(concat!(env!("OUT_DIR"), $links)), $links, $column)
+        };
+        ($of:expr, $links:literal, $column:expr) => {{
+            const LINKS: Links = $of;
             let plan = Plan::decode(include_bytes!(concat!(
                 env!("OUT_DIR"),
                 "/grouped-button.plan"
@@ -115,10 +118,24 @@ fn grouped_button_uses_both_colours_of_a_computed_disabled_or_destructive() {
             heights
         }};
     }
-    check!("/grouped-button.links.rs", StyleColumn::Ios);
+    let release = check!("/grouped-button.links.rs", StyleColumn::Ios);
+    let development = check!("/grouped-button.ios-development.rs", StyleColumn::Web);
+    assert_eq!(development, release);
+    let shared = check!(
+        exact_core_link::apple_window(false, true),
+        "the shared iOS host",
+        StyleColumn::Web
+    );
+    assert_eq!(shared, release);
     let release = check!("/grouped-button.mac.rs", StyleColumn::Web);
     let development = check!("/grouped-button.mac-development.rs", StyleColumn::Web);
     assert_eq!(development, release);
+    let shared = check!(
+        exact_core_link::apple_window(true, true),
+        "the shared Mac host",
+        StyleColumn::Web
+    );
+    assert_eq!(shared, release);
 }
 
 /// The generated links read both margins that a windowed section's footer chooses between.
@@ -320,6 +337,7 @@ fn apple_grouped_cards_retain_the_window_ground_and_authored_fills() {
     const MAC: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-mac.rs"));
     const IOS: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-ios.rs"));
     const DEVELOPMENT: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-mac-development.rs"));
+    const SHARED: Links = exact_core_link::apple_window(true, true);
     let plan = Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/apple-form.plan"))).unwrap();
     const THEMED: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-themed.rs"));
     let theme = Plan::decode(include_bytes!(concat!(
@@ -340,6 +358,7 @@ fn apple_grouped_cards_retain_the_window_ground_and_authored_fills() {
         (&plan, Some(IOS), solid, grey),
         (&plan, Some(MAC), overlay, (0, 0, 0.)),
         (&plan, Some(DEVELOPMENT), overlay, (0, 0, 0.)),
+        (&plan, Some(SHARED), overlay, (0, 0, 0.)),
         (&plan, None, overlay, (0, 0, 0.)),
     ] {
         let mut inputs = measured();

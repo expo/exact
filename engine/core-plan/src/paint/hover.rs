@@ -1,5 +1,6 @@
-//! The look that an element takes while a pointer is over it. The compiler accepts only literals in
-//! a `:hover` block, so each look is read once for all mounts of its node.
+//! The look that an element takes while a pointer is over it, or while the keyboard's focus is on
+//! it. The compiler accepts only literals in a `:hover` and a `:focus-visible` block, so each look
+//! is read once for all mounts of its node.
 use super::{
     literal_declaration, literal_token, node_bindings, Declaration, PaintField, PaintValue,
 };
@@ -28,10 +29,10 @@ impl Colour {
     }
 }
 
-/// The properties that a `:hover` block writes. Each replaces the element's own.
+/// The properties that a state block writes. Each replaces the element's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Look {
-    /// The declaration of the element that the pointer is over.
+    /// The declaration of the element that is in the state.
     pub owner: u32,
     pub background: Option<Colour>,
     pub borders: [Option<Colour>; 4],
@@ -87,21 +88,45 @@ impl Held {
     }
 }
 
-/// The looks of a plan, and which nodes stop an inherited text colour with one of their own.
+/// The looks of a plan for the two states that the engine does not hear of.
+pub struct StateLooks {
+    pub hover: Option<Looks>,
+    /// `:focus-visible`. Android shows none.
+    pub focus: Option<Looks>,
+}
+
+impl StateLooks {
+    /// `None` for a plan without a look that a native host draws.
+    pub fn new(p: &Plan, parse: StyleLink) -> Option<Self> {
+        let hover = Looks::new(p, parse, 1);
+        let focus = (!cfg!(target_os = "android")).then(|| Looks::new(p, parse, 2));
+        let focus = focus.flatten();
+        (hover.is_some() || focus.is_some()).then_some(Self { hover, focus })
+    }
+
+    /// Those that the plan has.
+    #[cfg(exact_dials)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Looks> {
+        self.hover.iter().chain(&self.focus)
+    }
+}
+
+/// The looks of a plan for one state, and which nodes stop an inherited text colour with one of
+/// their own.
 pub struct Looks {
     by_node: BTreeMap<u32, Held>,
     inks: bool,
 }
 
 impl Looks {
-    /// `None` for a plan in which no `:hover` block writes anything that a native host draws.
-    pub fn new(p: &Plan, parse: StyleLink) -> Option<Self> {
-        if !crate::hover_looks(p) {
+    /// `None` where no block of the state `held` writes anything that a native host draws.
+    fn new(p: &Plan, parse: StyleLink, held: u8) -> Option<Self> {
+        if !crate::draws_look(p, held) {
             return None;
         }
         let owner = p.look_owner();
         let mut by_node = BTreeMap::<u32, Held>::new();
-        for row in p.looks.iter().filter(|row| row.held() == 1) {
+        for row in p.looks.iter().filter(|row| row.held() == held) {
             let Some(NodesId(owner)) = owner(row) else {
                 continue;
             };
@@ -179,8 +204,8 @@ impl Looks {
     }
 
     /// The look whose text colour a text takes. `sites` are the text and the elements around it,
-    /// from the inside out. An element that writes a `color`, and has none in a `:hover` block, ends
-    /// the search.
+    /// from the inside out. An element that writes a `color`, and has none in a block of this state,
+    /// ends the search.
     pub fn ink(
         &self,
         p: &Plan,
@@ -281,7 +306,7 @@ mod tests {
       button "120" press=pick
 "#;
         let p = crate::dials::tests::compile(design, source);
-        let looks = Looks::new(&p, crate::tests::DYNAMIC.styles.unwrap().parse).unwrap();
+        let looks = Looks::new(&p, crate::tests::DYNAMIC.styles.unwrap().parse, 1).unwrap();
         let held = looks.by_node.values().next().unwrap();
         let filled = |hue: f64| {
             held.fill(&[hue.to_bits()]);

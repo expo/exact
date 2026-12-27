@@ -239,33 +239,37 @@ pub(crate) fn check_link_interactions(
 
 const NEUTRAL_VALUE: &str = "-exact-neutral-value";
 
-pub(crate) fn check_neutral_value(
+pub(crate) fn check_slider_values(
     control: Option<&str>,
     attrs: &[contract_syntax::Attr],
 ) -> Result<(), LowerError> {
-    let Some(a) = attrs.iter().find(|a| a.name == NEUTRAL_VALUE) else {
-        return Ok(());
-    };
-    if control != Some("range") {
-        return err(
-            "lower-attr-tag",
-            "use `-exact-neutral-value` on an `input type=\"range\"`, whose fill starts there",
-            a.span,
-        );
-    }
-    let number = |s: &str| s.trim().parse::<f64>().is_ok_and(f64::is_finite);
-    if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
-        return err(
-            "lower-attr-value",
-            "`-exact-neutral-value` takes a number between `min` and `max`",
-            a.span,
-        );
+    for a in attrs.iter().filter(|a| {
+        matches!(
+            a.name.as_str(),
+            NEUTRAL_VALUE | "-exact-enabled-min" | "-exact-enabled-max"
+        )
+    }) {
+        if control != Some("range") {
+            return err(
+                "lower-attr-tag",
+                format!("use `{}` on an `input type=\"range\"`", a.name),
+                a.span,
+            );
+        }
+        let number = |s: &str| s.trim().parse::<f64>().is_ok_and(f64::is_finite);
+        if matches!(&a.value, Expr::Str(s, _) if !number(s)) || matches!(a.value, Expr::Bool(..)) {
+            return err(
+                "lower-attr-value",
+                format!("`{}` takes a number", a.name),
+                a.span,
+            );
+        }
     }
     Ok(())
 }
 
-/// HTML's `list` names suggestions for a range or a text field, and does not apply to a password or
-/// a hidden input. A browser offers them for a date, a time or a colour too, which is not admitted.
+/// HTML's `list` does not apply to a password, a hidden input or a checkbox
+/// (<https://html.spec.whatwg.org/multipage/input.html#attr-input-list>).
 pub(crate) fn check_suggestions(
     tag: &str,
     control: Option<&str>,
@@ -274,7 +278,7 @@ pub(crate) fn check_suggestions(
     // `control` has no name for these: the compiler reads each as a text field.
     fn without(value: &Expr) -> Option<&str> {
         match value {
-            Expr::Str(kind, _) => ["password", "hidden", "color"]
+            Expr::Str(kind, _) => ["password", "hidden"]
                 .iter()
                 .any(|k| kind.eq_ignore_ascii_case(k))
                 .then_some(kind),
@@ -292,9 +296,9 @@ pub(crate) fn check_suggestions(
         _ if tag != "input" => {
             format!("`list` names the `datalist` of an `input`, not of `{tag}`")
         }
-        Some("range") => return Ok(()),
+        Some("range" | "date" | "time" | "datetime-local") => return Ok(()),
         Some("stepper") => "a stepper has no track to mark. Remove `list`, or remove `appearance=\"-exact-stepper\"` to show a slider".into(),
-        Some(kind) => format!("`list` works on a text field and on `input type=\"range\"`, not on `type=\"{kind}\"`"),
+        Some(kind) => format!("`list` works on a text, range, date, time or colour field, not on `type=\"{kind}\"`"),
         None => return Ok(()),
     };
     err("lower-attr-tag", why, a.span)
@@ -716,7 +720,15 @@ pub(crate) fn range_attrs(
     // negative or positive. Its `value` stays its text: the field edits text,
     // and `1.` is on the way to `1.5`.
     let names: &[&str] = match control {
-        Some("range") => &["value", "min", "max", "step", NEUTRAL_VALUE],
+        Some("range") => &[
+            "value",
+            "min",
+            "max",
+            "step",
+            NEUTRAL_VALUE,
+            "-exact-enabled-min",
+            "-exact-enabled-max",
+        ],
         None if tag == "input" => &["min", "max", "step"],
         None if tag == "progress" => &["value", "max"],
         _ => &[],
@@ -998,7 +1010,8 @@ impl Lowerer<'_> {
                 }
                 "border-radius"
                     if literals(&a.value).is_some_and(|vs| {
-                        vs.iter().any(|v| v.trim().split_whitespace().nth(1).is_some() || v.contains('/'))
+                        use exact_kernel_style::style::sides::{elliptical, values};
+                        vs.iter().any(|v| values(v).len() > 1 || elliptical(v))
                     }) =>
                 {
                     return refuse(

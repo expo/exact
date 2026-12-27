@@ -10,6 +10,10 @@ internal typealias PlanTextMeasurer = TextMeasurer
 
 internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int) {}
 
+internal inline fun SceneState.textRuns(
+    node: SceneNode, accessible: Boolean, background: Int = 0, visit: (SceneNode, Int) -> Unit,
+) {}
+
 internal fun SceneState.paragraphText(node: SceneNode, accessible: Boolean): String = node.text
 
 internal fun CanvasPrimitives.drawParagraph(

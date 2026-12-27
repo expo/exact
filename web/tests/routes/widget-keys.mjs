@@ -137,6 +137,47 @@ export const widgetKeys = ({node, focus, key, canceled, settle, walk}) => {
   };
 };
 
+/** Each arrow moves the focus once in the group that has it, and an action around the group hears it once. */
+export const wrappedGroups = ({node, focus, key, canceled, settle}, groups) => async p => {
+  const text = id => p.evaluate(`${node(id)}.textContent`);
+  await p.evaluate(`document.addEventListener('focusin',()=>self.moved++)`);
+  const moves = async (counter, ...steps) => {
+    for (const [name, id] of steps) {
+      const before = +await text(counter);
+      await p.evaluate('self.moved=0');
+      await key(p, name, id);
+      await settle(p);
+      assert.deepEqual([await p.evaluate('moved'), await text(counter)], [1, String(before + 1)], `${name} to ${id}`);
+    }
+  };
+  await focus(p, 'tab-one');
+  await moves('heard', ['ArrowRight', 'tab-two'], ['ArrowRight', 'tab-three'], ['ArrowRight', 'tab-one'], ['ArrowLeft', 'tab-three']);
+  if (!groups) return;
+  await focus(p, 'first');
+  await p.evaluate(`self.attempts=0;
+    ${node('next')}.addEventListener('focus',()=>{attempts++;${node('first')}.focus()})`);
+  assert.equal(await canceled(p, 'ArrowRight', 'first'), false);
+  assert.equal(await p.evaluate('attempts'), 1, 'the document must not retry a rejected focus move');
+  await focus(p, 'small');
+  await moves('heard', ['ArrowRight', 'medium'], ['ArrowDown', 'large'], ['ArrowLeft', 'medium']);
+  await focus(p, 'open');
+  await moves('heard', ['ArrowDown', 'save'], ['End', 'close'], ['ArrowDown', 'open'], ['ArrowUp', 'close']);
+  const toolbar = async () => {
+    await focus(p, 'insert');
+    for (const [name, id] of [['ArrowRight', 'align'], ['End', 'delete'], ['ArrowRight', 'insert']]) await key(p, name, id);
+  };
+  await toolbar();
+  await p.evaluate(`${node('insert')}.click()`);
+  await focus(p, 'cell-a');
+  await moves('moves', ['ArrowRight', 'cell-b']);
+  assert.deepEqual(await p.evaluate(`['cell-a','cell-b'].map(id=>document.getElementById(id).tabIndex)`), [0, -1],
+    'the grid keeps its own Tab stop');
+  await p.evaluate(`document.getElementById('sizes').hidePopover()`);
+  await settle(p);
+  await toolbar();
+  assert.equal(await text('moves'), '1', 'the closed grid hears no key of the toolbar');
+};
+
 /** Groups whose keys the app writes keep them, on a page where Exact supplies another's. */
 export const keyedWidgets = ({node, focus, key, canceled, walk}) => async p => {
   await walk(p, 'own-one', 'own-two', 'own-a', 'own-b', 'three');

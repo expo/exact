@@ -353,17 +353,24 @@ fn uikit_release_links_stacking_only_when_the_plan_needs_paint_order() {
 }
 
 #[test]
-fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
+fn slider_options_link_only_where_used_or_on_reload() {
     let dir = tempfile::tempdir().unwrap();
     let slider =
         |description| format!(r#"input type="range" value=50 aria-label="Volume" {description}"#);
     let group = r#"box role="group" tabindex=0 keydown=adjust aria-label="N" aria-valuenow=n"#;
-    for (body, text, neutral) in [
-        (slider(""), false, false),
-        (slider(r#"aria-valuetext="Half""#), true, false),
-        (slider("-exact-neutral-value=50"), false, true),
-        (group.to_owned(), false, false),
-        (group.replace("group", "spinbutton"), true, false),
+    for (body, text, neutral, thumbless) in [
+        (slider(""), false, false, false),
+        (slider(r#"aria-valuetext="Half""#), true, false, false),
+        (slider("-exact-enabled-max=75"), false, false, false),
+        (slider("-exact-neutral-value=50"), false, true, false),
+        (group.to_owned(), false, false, false),
+        (group.replace("group", "spinbutton"), true, false, false),
+        (
+            slider(r#"appearance="-exact-thumbless""#),
+            false,
+            false,
+            true,
+        ),
     ] {
         let app = contract::compile(&format!(
             r#"component App:
@@ -393,6 +400,17 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
             hooks.emit(&mut swift);
             own.config.slider_text = hooks.slider_text;
             own.config.slider_neutral = hooks.slider_neutral;
+            own.config.uikit.slider_thumbless = hooks.slider_thumbless;
+            own.config.slider_limits = hooks.slider_limits;
+            let mut header = String::new();
+            if hooks.slider {
+                crate::build::emit_slider_limits(
+                    hooks.slider_limits,
+                    false,
+                    &mut header,
+                    &mut swift,
+                );
+            }
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
             // Only a slider has Swift code that asks. An own spinbutton needs the engine's part.
@@ -400,10 +418,27 @@ fn slider_text_and_neutral_values_link_only_where_used_or_on_reload() {
             for (name, cfg, written) in [
                 ("Text", "exact_slider_text", text),
                 ("Neutral", "exact_slider_neutral", neutral),
+                ("Thumbless", "exact_slider_thumbless", thumbless),
+                (
+                    "Limits",
+                    "exact_slider_limits",
+                    body.contains("-exact-enabled-"),
+                ),
             ] {
                 let expected = reload || written;
                 let hook = format!("linksSlider{name}() -> Bool {{ {expected} }}");
-                assert_eq!(swift.contains(&hook), asks, "{body}");
+                if name == "Limits" {
+                    assert_eq!(swift.contains("func sliderLimits("), asks, "{body}");
+                    for code in [&header, &swift] {
+                        assert_eq!(
+                            code.contains("exact_snapshot_slider_limits"),
+                            expected,
+                            "{body}"
+                        );
+                    }
+                } else {
+                    assert_eq!(swift.contains(&hook), asks, "{body}");
+                }
                 assert_eq!(args.iter().any(|a| a.contains(cfg)), expected, "{body}");
             }
         }

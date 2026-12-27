@@ -79,6 +79,24 @@ opt-level = "s"
     repository
 }
 
+#[test]
+fn rustc_paths_are_relative_to_the_remapped_root() {
+    let repo = repository();
+    let dir = repo.0.join(PROVIDER);
+    let files = inputs(dir.parent().unwrap()).unwrap();
+    let provider = crate::local::rust::build::Provider::new(dir, files).unwrap();
+    let expected = Path::new("modules/barcode/rust/lib.rs");
+    for name in [
+        r"\apps\shop\modules\barcode\rust\lib.rs",
+        "/apps/shop/modules/barcode/rust/lib.rs",
+    ] {
+        assert_eq!(provider.source(name).as_deref(), Some(expected));
+    }
+    let reader = dunce::canonicalize(repo.0.join("crates/reader/src/lib.rs")).unwrap();
+    assert_eq!(provider.source("crates/reader/src/lib.rs"), Some(reader));
+    assert_eq!(provider.source("entry.rs"), None);
+}
+
 fn record(repository: &Path) -> Release {
     let app = repository.join("apps/shop");
     let record = |target| release_for(&app, target, "shop", &[ID]).unwrap();
@@ -486,11 +504,12 @@ fn a_provider_reads_only_the_canonical_text_of_bytes() {
         (&[251, 255], "+/8="),
         (&[251, 255, 254], "+//+"),
     ] {
-        assert_eq!(Json::from(bytes.to_vec()), Json::String(text.into()));
+        assert_eq!(runtime::base64(bytes), text);
         assert_eq!(read(text).unwrap(), bytes);
     }
     for length in 0..=all.len() {
         let bytes = &all[all.len() - length..];
+        assert_eq!(read(&runtime::base64(bytes)).unwrap(), bytes);
         assert_eq!(Json::from(bytes.to_vec()).to_bytes().unwrap(), bytes);
     }
     let others = "A AA AAA AAA== = == ==== A=== AA=A AA==AAAA AB== AAB= -_-_ éé".split(' ');

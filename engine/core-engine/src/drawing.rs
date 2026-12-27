@@ -9,6 +9,7 @@ use super::draw_records::{CanvasKey, DrawRecords};
 #[cfg(exact_app_calls)]
 use super::draw_resources::Resources;
 use super::*;
+use exact_core::SmallSort;
 
 /// Inert until the owner commits the verified drawing release.
 pub struct DrawingPresentation<const DATA: bool, const SELECT: u32> {
@@ -159,7 +160,7 @@ impl SurfacePlanCache {
                 }
             }
         }
-        deps.sort_unstable();
+        deps.small_sort();
         deps.dedup();
         Some(deps)
     }
@@ -730,7 +731,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         && plan.str(StrId(u32::from_le_bytes([b0, b1, b2, b3]))) == "display-p3"
                 })
             });
-        let rtl = layout.direction == exact_core_plan::Direction::Rtl;
+        let rtl = layout.direction() == exact_core_plan::Direction::Rtl;
         Some((
             DrawBox {
                 x: 0.,

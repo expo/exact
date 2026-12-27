@@ -6,7 +6,13 @@ final class SceneSlider: UISlider {
   fileprivate var steps: RangeSteps?
   private var step: Float { steps.map { Float($0.step) } ?? 0 }
   fileprivate var lastValue: Float = 0
-  fileprivate var dragStart: Float?
+
+  fileprivate struct Drag {
+    let start: Float
+    var sentInput = false
+    var deferred = false
+  }
+  fileprivate var drag: Drag?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -80,11 +86,31 @@ final class SceneSlider: UISlider {
   /// A slider on screen keeps its old fill until its style or its size changes.
   private func redrawTrack() {
     guard #available(iOS 26, *) else { return }
-    sliderStyle = .thumbless
-    sliderStyle = .default
+    let style: UISlider.Style = linksSliderThumbless() ? sliderStyle : .default
+    sliderStyle = style == .thumbless ? .default : .thumbless
+    sliderStyle = style
   }
 
-  @objc private func begin() { dragStart = lastValue }
+  @objc private func begin() { drag = Drag(start: lastValue) }
+
+  fileprivate func syncThumb(_ form: ExactSceneFormControl) {
+    guard linksSliderThumbless(), #available(iOS 26, *) else { return }
+    let style: UISlider.Style = form.flags & (1 << 3) != 0 ? .thumbless : .default
+    if sliderStyle != style { sliderStyle = style }
+  }
+
+  private func finishDrag() -> Drag? {
+    let ended = drag
+    drag = nil
+    // The latest face can arrive before the scene echoes the last input.
+    if linksSliderThumbless(), ended?.deferred == true,
+      let scene = host?.snapshot, scene.node(identity.node)?.generation == identity.generation,
+      let form: ExactSceneFormControl = scene.row(identity.node, .formcontrol)
+    {
+      syncThumb(form)
+    }
+    return ended
+  }
 
   private func matchesLastValue(_ x: Float) -> Bool {
     guard let steps else { return x == lastValue }
@@ -92,28 +118,34 @@ final class SceneSlider: UISlider {
   }
 
   @objc private func moved() {
-    if isTracking && dragStart == nil { begin() }
-    let next = steps?.snapped(value) ?? value
-    if steps != nil {
+    if isTracking && drag == nil { begin() }
+    var next = steps?.snapped(value) ?? value
+    if let limits = sliderLimits(host?.snapshot, identity.node) {
+      next = limits.min > limits.max ? lastValue : min(limits.max, max(limits.min, next))
+    }
+    if steps != nil || next != value {
       // UIKit can read back a different Float even after setting the exact maximum.
       value = next
     }
     guard !matchesLastValue(next) else { return }
     lastValue = next
-    let discrete = dragStart == nil
+    drag?.sentInput = true
+    let discrete = drag == nil
     send(.controlinput)
     if discrete { send(.controlchange) }
   }
 
   @objc private func end() {
-    let start = dragStart
-    dragStart = nil
-    if let start, !matchesLastValue(start) { send(.controlchange) }
+    guard let ended = finishDrag() else { return }
+    if !matchesLastValue(ended.start) {
+      send(.controlchange)
+    } else if ended.deferred && !ended.sentInput {
+      host?.syncSliderFace(identity.node)
+    }
   }
 
   @objc private func cancel() {
-    guard let start = dragStart else { return }
-    dragStart = nil
+    guard let start = finishDrag()?.start else { return }
     let changed = !matchesLastValue(start)
     value = start
     lastValue = start
@@ -128,7 +160,7 @@ extension SessionView {
     else { return }
     slider.host = self
     slider.isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
-    if !slider.isEnabled || slider.identity != (id, node.generation) { slider.dragStart = nil }
+    if !slider.isEnabled || slider.identity != (id, node.generation) { slider.drag = nil }
     slider.identity = (id, node.generation)
     slider.accessibilityLabel = snapshot.name(id)
     // Without a direction, UIKit mirrors a control under a language read from the right.
@@ -136,7 +168,11 @@ extension SessionView {
       node.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .forceLeftToRight
     slider.minimumTrackTintColor = slider.tintColor
     // While UIKit owns the thumb, an earlier input can still be coming back through the scene.
-    guard slider.dragStart == nil else { return }
+    guard slider.drag == nil else {
+      slider.drag?.deferred = true
+      return
+    }
+    slider.syncThumb(form)
     slider.minimumValue = form.min
     slider.maximumValue = form.max
     slider.steps = form.step > 0 ? RangeSteps(form) : nil

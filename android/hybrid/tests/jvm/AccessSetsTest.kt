@@ -178,4 +178,14 @@ internal fun testAccessSets() {
     context.accessibilityManagerForTest.setEnabledForTest(true)
     for (id in listOf(2, 6, 8)) ax.sendVirtual(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED)
     expectSame(listOf(2, 6, 8).map { found(it).className }, sent, "an event names the class of its node")
+
+    // A table says the same of its size whether the author counts it or not.
+    scene.nodes[2]!!.apply { reset(2); parentId = 1; role = 79; children = intArrayOf(3, 6) }
+    for (id in listOf(6, 8)) scene.nodes[id]!!.forgetAccessSet()
+    for (id in 7..8) scene.nodes[id]!!.role = 14
+    val counted = group(2)
+    expectSame(listOf(2, 2), counted.take(2), "a table without numbers")
+    expectSame(listOf(1, 1), place(8), "its last cell")
+    write(2, null, null, 2, 2)
+    expectSame(counted, group(2), "a table with its numbers")
 }
