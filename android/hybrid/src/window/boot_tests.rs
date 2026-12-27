@@ -325,6 +325,35 @@ fn open_with_kept(store: &Store, plan: &exact_plan::Plan, kept: Option<&[u8]>) -
     session
 }
 
+#[test]
+fn a_saved_dial_is_in_the_first_frame() {
+    let app = tempfile::tempdir().unwrap();
+    let design = "forma saved\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime persist\n\ntheme\n  surface.page = oklch(0.985 0.005 hue)\n";
+    std::fs::write(app.path().join("app.forma"), design).unwrap();
+    let entry = app.path().join("app.contract");
+    let source = r#"component App:
+  action pick:
+    setDial("hue", 120)
+  view:
+    button "120" press=pick background-color="surface.page"
+"#;
+    std::fs::write(&entry, source).unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let store = Store::default();
+    let background = |session: &mut Session| {
+        session.take_and_acknowledge_delta().unwrap();
+        let paints = session.snapshot().tables().sides.paints;
+        let mut paints = paints.values().map(|(paint, _)| paint.background_light);
+        paints.find(|light| *light != 0).unwrap()
+    };
+    let mut first = open_with_kept(&store, &plan, None);
+    assert_eq!(background(&mut first), 0xfaf9fdff);
+    press(&mut first, 1);
+    drop(first);
+    let mut next = open_with_kept(&store, &plan, None);
+    assert_eq!(background(&mut next), 0xf9fbf7ff);
+}
+
 fn press(session: &mut Session, time: u64) -> (u32, u32) {
     fn button(snap: &exact_scene::Snapshot, id: u32) -> Option<(u32, u32)> {
         let item = snap.item(id)?;

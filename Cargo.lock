@@ -4475,6 +4475,7 @@ dependencies = [
  "rustix",
  "signal-hook",
  "smol_str",
+ "tempfile",
  "unicode-segmentation",
  "unicode-width",
  "vt100",
@@ -4608,6 +4609,7 @@ name = "exact-vector"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-color",
  "exact-core-engine",
  "exact-engine-api",
  "exact-kernel-style",
