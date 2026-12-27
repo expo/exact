@@ -64,6 +64,8 @@ mod settings;
 #[cfg(all(target_vendor = "apple", not(exact_core_product)))]
 #[doc(hidden)]
 pub use settings::store as root_settings;
+#[cfg(all(exact_native, exact_slider_limits))]
+mod sliders;
 mod snapshot;
 #[cfg(all(
     target_vendor = "apple",
@@ -1103,6 +1105,33 @@ pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
 pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
+/// Give the engine what the host knows. Answers 1 when the session has something to take, 0 when
+/// nothing it reads changed or it is not open yet, and -1 with the session's error when it refuses.
+#[cfg(any(
+    exact_activities,
+    exact_widget_values,
+    all(test, not(exact_core_product))
+))]
+fn take_facts<T>(
+    session: &mut Session,
+    given: Result<T, String>,
+    update: impl FnOnce(&mut exact_core_plan::host_facts::HostFacts, T),
+) -> i32 {
+    let result = given.and_then(|given| {
+        let engine = &mut session.engine()?.engine;
+        let changed = engine.try_update_host_facts(|facts| {
+            update(facts, given);
+            Ok(())
+        });
+        Ok(changed? && engine.is_open())
+    });
+    let changed = result == Ok(true);
+    if session.record(result.map(drop)) && (!changed || session.run()) {
+        changed.into()
+    } else {
+        -1
+    }
+}
 #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
 mod activities;
 #[cfg(any(exact_page, all(test, not(exact_core_product))))]

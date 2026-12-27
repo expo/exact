@@ -2,6 +2,7 @@
 //! Every relation is a range of one ordered set, tagged in the first word of its keys, so the
 //! set's code is linked once for all of them.
 use crate::*;
+use exact_sort::SmallSort;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -96,12 +97,12 @@ impl SmallU64Set {
             Self::Inline { buf, len } => {
                 let slice = &mut buf[..*len];
                 if slice.len() > 1 {
-                    slice.sort_unstable();
+                    slice.small_sort();
                 }
                 slice
             }
             Self::Heap(v) => {
-                v.sort_unstable();
+                v.small_sort();
                 v.dedup();
                 v.as_slice()
             }

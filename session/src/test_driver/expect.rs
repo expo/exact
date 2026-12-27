@@ -1,6 +1,26 @@
 //! What a check says of a reading. The session and a browser page both supply readings.
 use contract_syntax::Step;
 
+pub(crate) fn tree(target: &str, present: bool, found: bool) -> Option<String> {
+    let verb = if present { "have" } else { "omit" };
+    (present != found).then(|| format!("expected tree to {verb} {target:?}"))
+}
+
+/// `actual` is `None` when no node has the test ID. `hint` then says what may be meant.
+pub(crate) fn text(
+    target: &str,
+    value: &str,
+    actual: Option<&str>,
+    hint: impl FnOnce() -> String,
+) -> Option<String> {
+    let found = match actual {
+        Some(actual) if actual == value => return None,
+        Some(actual) => format!("got Some({actual:?})"),
+        None => format!("but no node has testId {target:?}{}", hint()),
+    };
+    Some(format!("expected text {target:?} to be {value:?}, {found}"))
+}
+
 pub(crate) fn name(step: &Step, read: Result<String, String>) -> Option<String> {
     let Step::ExpectName { target, value, .. } = step else {
         unreachable!("only a name check reads a name")

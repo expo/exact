@@ -2320,17 +2320,17 @@ output = '''
 verb = "dev"
 summary = "Preview the app with live reload and platform shortcuts."
 description = """
-Watches the app in the current directory and reloads it on edits. The web
-preview uses loopback HTTP by default. In a terminal, press w for web, i
-for iOS Simulator, Shift+I to pick a simulator, m for macOS, r to rebuild,
-l for logs or q to quit. The macOS host starts the web server only when
-you press w. Linux and Windows restart the native window on valid edits
-and keep development data separate."""
+Reloads the app in this directory on edits. The web preview uses loopback
+HTTP by default. In a terminal, press w for web, i for iOS Simulator,
+Shift+I to pick a simulator, m for macOS, r to rebuild, l for logs or q
+to quit. The macOS host starts its web server only when you press w. Linux and
+Windows restart the native window on valid edits and keep development
+data separate."""
 handler = "crate::ops::dev::run"
 hosts = ["web", "ios", "macos", "linux", "windows"]
 without_host = "serves the app interactively"
 flags = [
-  { name = "pick", help = "Open an interactive iOS Simulator picker before launching iOS." },
+  { name = "pick", help = "Choose an iOS Simulator before launch." },
   { name = "no-interactive", help = "Disable TTY single-key controls and interactive pickers." },
   { name = "once", help = "Build for the selected host (default web) and exit without launching." },
   { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
@@ -2342,7 +2342,7 @@ args = [
 side_effects = ["writes-files", "network", "spawns", "device"]
 progress = "events"
 cancellation = "instant"
-refusals = ["dev.no-app", "dev.refused"]
+refusals = ["dev.no-app", "dev.refused", "build.module-error"]
 output = '''
 {
   "type": "object",
@@ -2574,6 +2574,7 @@ cancellation = "per-file"
 refusals = [
   "build.release-requires-catalogue-link",
   "build.android-refused",
+  "build.module-error",
   "build.entitlements-conflict",
   "build.producer-unavailable",
   "build.signing-unavailable",

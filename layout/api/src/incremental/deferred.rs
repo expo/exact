@@ -9,6 +9,7 @@ use crate::no_std_collections::HashSet;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use core::num::NonZeroU64;
+use exact_sort::SmallSort;
 
 #[derive(Default)]
 pub(crate) struct Deferred {
@@ -183,7 +184,7 @@ impl JobState {
             older.release(&self.arena);
             return older.records;
         }
-        reused.sort_unstable();
+        reused.small_sort();
         // Both lists are nearly in the order the layouts were made in, so the next one asked
         // for mostly stands just before the last.
         let mut end = reused.len();
@@ -336,7 +337,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             return;
         }
         let mut waiting = core::mem::take(&mut self.state.deferred.waiting);
-        waiting.sort_by_key(|resize| resize.of_turn);
+        waiting.small_sort_by_key(|resize| resize.of_turn);
         let active = self.state.txn.active;
         let framed = active && self.state.txn.framed;
         for resize in waiting {

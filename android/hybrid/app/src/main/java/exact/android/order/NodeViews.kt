@@ -64,7 +64,7 @@ internal class NodeViews(private val ax: CanvasAccessibility) {
 }
 
 /** The layout around a canvas. It does not list the views that the canvas lists. */
-internal abstract class NodeViewLayout(context: Context) : ControlLayout(context) {
+internal abstract class NodeViewLayout(context: Context) : StopLayout(context) {
     override fun addChildrenForAccessibility(outChildren: ArrayList<View>) {
         super.addChildrenForAccessibility(outChildren)
         val canvas = (0 until childCount).firstNotNullOfOrNull { getChildAt(it) as? ExactCanvasView }

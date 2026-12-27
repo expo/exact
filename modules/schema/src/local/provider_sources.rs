@@ -228,7 +228,7 @@ pub(super) fn add_sources(
             ));
             vec![]
         } else if targets.contains(&target) {
-            match apple::check_background_requirements(&schema.slices[0].grants, target)
+            match apple::check_provider_requirements(&schema.slices[0].grants, target)
                 .and_then(|_| source_files(root, target, consulted))
             {
                 Ok(files)

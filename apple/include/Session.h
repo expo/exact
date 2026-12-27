@@ -9,6 +9,7 @@ void *exact_session_create(const uint8_t *, size_t, uint64_t, float, float, floa
 bool exact_session_open(void *, const uint8_t *, size_t);
 bool exact_session_receive_state(void *, const uint8_t *, size_t);
 int32_t exact_session_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);
+int32_t exact_session_placed_widgets(void *, const uint8_t *, size_t, const uint8_t *, size_t);
 bool exact_widget_settle(void *, const uint8_t *, size_t);
 bool exact_widget_choose(void *, const uint8_t *, size_t);
 bool exact_watch_clock(void *, double (*)(void));

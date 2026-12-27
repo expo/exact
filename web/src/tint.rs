@@ -14,7 +14,7 @@ pub(crate) const AGAIN: &str = "accent-color:var(--exact-accent,auto);";
 #[derive(Default)]
 pub(crate) struct Accent {
     pub css: String,
-    pub paired: bool,
+    pub sides: styles::Sides,
 }
 
 fn value(plan: &Plan) -> Option<StrId> {
@@ -48,7 +48,7 @@ pub(crate) fn sheet(plan: &Plan, fragment: bool) -> Result<Accent, String> {
     };
     Ok(Accent {
         css: format!("{root}{{--exact-accent:{accent};--exact-linktext:var(--exact-accent);{INK}}}{page}{{accent-color:var(--exact-accent)}}"),
-        paired: styles::paired_value(style.get(StyleId::AccentColor)),
+        sides: styles::sides(style.get(StyleId::AccentColor)),
     })
 }
 

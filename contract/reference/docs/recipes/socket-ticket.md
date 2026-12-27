@@ -4,12 +4,14 @@
 
 Open a declared WebSocket, subscribe to a feed, and show the latest price it sends.
 
-**Targets** Web, iOS, macOS
+**Targets** Web, iOS, macOS, Linux, Windows
 
 Use a declared WebSocket when a feed waits for a subscription before it sends
 the first price. For a feed that starts by itself, you can also use
 [server-sent events](../../../../web/DATA.md#follow-a-declared-stream).
-Android, Linux and Windows read server-sent events and NDJSON but refuse WebSocket sources.
+Android reads server-sent events and NDJSON but refuses WebSocket sources.
+Install the programs that open a WebSocket for [Linux](../../../../docs/site/pages/platforms/linux.md#install-the-tools)
+and [Windows](../../../../docs/site/pages/platforms/windows.md#install-the-tools).
 
 In `app.contract`, point the subscription at the **source** `book`.
 The resource `last` starts empty. Each text message must contain one
@@ -78,16 +80,16 @@ the connection.
 | Host | Signs of life |
 |---|---|
 | Web | The connection opens, or a message arrives |
-| iOS and macOS | The same, or the server answers a ping from the app |
+| iOS, macOS, Linux and Windows | The same, or the server answers a ping from the app |
 
-On iOS and macOS, the app sends a WebSocket ping when half of `idle_ms` has passed
+Outside the web, the app sends a WebSocket ping when half of `idle_ms` has passed
 without a sign of life. A quiet feed stays open while its server answers. A
 server that stops answering ends the stream within `idle_ms`.
 
 A web page cannot send a WebSocket ping. Set `idle_ms` above the longest
 quiet time of the feed, or have the service send a message in between.
-Pings from the server never renew the deadline. The browser or the system
-answers them without telling the app.
+Pings from the server never renew the deadline. The browser, the system or, on
+Linux and Windows, Exact answers them without telling the app.
 
 iOS suspends an app in the background, and its connections can end there. If more than
 `idle_ms` has passed when the app returns, the stream ends once.
@@ -204,7 +206,7 @@ If the service selects a subprotocol, add
 `header "Sec-WebSocket-Protocol" "graphql-transport-ws"` to `book`.
 If you request a subprotocol, the connection fails unless the server selects it.
 
-On iOS and macOS, `book` can have other `header` lines too, for example
+On iOS, macOS, Linux and Windows, `book` can have other `header` lines too, for example
 `header "X-Client" "{client}"` with the parameter `client`. An app with
 `event_streams` cannot have a sign-in, so a header cannot use `{secret:name}`.
 A browser cannot attach a header. `exact check web` refuses these lines.
@@ -220,5 +222,6 @@ on the server and redact it from logs.
 Release builds and `exact check web` require `wss:`. To test a loopback
 server over `ws:`, add a matching grant and make a development build. On the web,
 use `exact --static-web build . --dev --out dist`. On iOS and macOS, use
-`exact build ios --sdk simulator` or `exact build macos`. A page with these declarations
+`exact build ios --sdk simulator` or `exact build macos`. On Linux and Windows, use
+`exact dev linux` or `exact dev windows` and a numeric address such as `ws://127.0.0.1:8080`. A page with these declarations
 cannot be a fragment or use snapshots, and its app cannot use client navigation.

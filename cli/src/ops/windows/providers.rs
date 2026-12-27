@@ -186,6 +186,7 @@ pub(super) fn link(
         api::Runner::Script => ("script", "Script"),
         api::Runner::Web => ("web", "Web"),
         api::Runner::Streams => ("streams", "Streams"),
+        api::Runner::Sockets => ("sockets", "Sockets"),
         _ => ("standard", "Standard"),
     };
     let manifest = MANIFEST
