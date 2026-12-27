@@ -648,9 +648,16 @@ impl NodeCache {
 // The observation and the solver's cached answers have the same node key.
 impl crate::pages::Pages<NodeCache> {
     pub(crate) fn cache_for(&mut self, arena: &FragmentArena, node: NodeKey) -> &mut NodeCache {
-        self.get_or_insert_with(node, || NodeCache::new(arena, node))
+        self.near_or_insert_with(node, || NodeCache::new(arena, node))
     }
     pub(crate) fn observation(&self, node: &NodeKey) -> Option<&crate::incremental::ObservedNode> {
+        match self.near(node) {
+            Some(cache) => cache.observed.as_deref(),
+            None => self.search_observation(node),
+        }
+    }
+    #[inline(never)]
+    fn search_observation(&self, node: &NodeKey) -> Option<&crate::incremental::ObservedNode> {
         self.get(node)?.observed.as_deref()
     }
     pub(crate) fn observation_mut(

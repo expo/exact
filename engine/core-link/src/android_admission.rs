@@ -147,6 +147,7 @@ pub fn check_android_commands(
     plan: &Plan,
     fields: bool,
     reveals: bool,
+    captures: bool,
 ) -> Result<(), &'static str> {
     let mut check = Ok(());
     exact_core_plan::any_command(plan, |name, arity| {
@@ -158,6 +159,9 @@ pub fn check_android_commands(
             ("scrollIntoView", 4 | 7) if reveals => Ok(()),
             ("scrollIntoView", _) => {
                 Err("Use element or keyed scrollIntoView with --cfg exact_list_reveals")
+            }
+            ("captureScreenshot", _) if !captures => {
+                Err("captureScreenshot requires --cfg exact_native --cfg exact_canvas_capture")
             }
             _ => Ok(()),
         };

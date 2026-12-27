@@ -52,6 +52,12 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 15] = [
         message: "has no value for a button. Remove `-exact-accessibility-value` and put the value into `aria-label`",
     },
     AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::slider_thumbless,
+        site: |sites| sites.slider_thumbless,
+        message: "does not support `-exact-thumbless`. Remove `appearance` from this range",
+    },
+    AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::slider_limits,
         site: |sites| sites.slider_limits,
