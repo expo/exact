@@ -461,7 +461,7 @@ the signed-in account. Pass `account.subject` to its source and start its gate
 with the state of the account. Read both from one `exactAccount()` that has no
 `when`:
 
-```contract
+```text
 type Account = { subject: string, state: string }
 source messages(reader: string) -> string:
   url "https://api.example.com/readers/{reader}/messages"
