@@ -1383,23 +1383,23 @@ The counters span ingestion, reconciliation, demand, `into_view`, solver executi
 
 ### C9.1. How the readings are taken
 
-`engine/core-cost` runs the core on the E18 measurements: their plans, inputs, measurer and viewport through `engine/api`, in `engine/cost`'s retired-instruction counter and resident allocator, the cheapest of five readings after two warm-ups. The core runs on the links its plan's product generates (the plan bytes the build compiled, the generated evaluator, no theme link for a plan without a theme). The core with every link answering at run time runs beside it. Both get `engine/cost`'s viewport at a 16-point body font. Starting with the final setup frame, the comparison numbers node identities in preorder and keeps them across frames. Every comparison below is equal.
+`engine/core-cost` runs the core on the E18 measurements: their plans, inputs, measurer and viewport through `engine/api`, in `engine/cost`'s retired-instruction counter and resident allocator, the cheapest of five readings after two warm-ups. The readings that a bound holds, here and in C9.2, are of the engine as the shipping recipe compiles it, `toolchain/device/release.toml` (LLP 1277 D4). The shares of a turn were sampled in the workspace's release profile. The core runs on the links its plan's product generates (the plan bytes the build compiled, the generated evaluator, no theme link for a plan without a theme). The core with every link answering at run time runs beside it. Both get `engine/cost`'s viewport at a 16-point body font. Starting with the final setup frame, the comparison numbers node identities in preorder and keeps them across frames. Every comparison below is equal.
 
 The measurement includes the input turn, every publication attempt through an empty take, and each acknowledgement. The host applies each revision in a separate bracket outside both totals. The core lays out in its turn. C9.2 gives the Rows readings and bounds. The scroll operation changes the offset by one row in a 96 px container of 10,000 mounted rows. The virtualized window exchange is admitted and compared. Its instruction reading is pending.
 
-Notes is admitted whole and measured whole: `engine/cost`'s seven Notes turns on the real plan, the core as its product links it, every frame equal at 10, 1,000 and 10,000 notes (`notes_within_their_bounds`). A press to the detail and Back render one row and run 28 bindings at every size, and each creates or removes the detail's column, which carries a navigation key, and changes the root's; its revision is built from the change (C9.2): 5 sites projected and 16 entries compared for the press, 1 and 16 for Back, at every size. Through the driver the turn's layout work does not grow either: the press and Back lay the root out again and ask its columns, whose cached answers settle the question without a visit to the list's rows (C4). On arm64 macOS the press grows 1.13 times from 10 to 10,000 notes and Back 1.21 times. The table of published nodes keeps a quarter more room than it needs, so that the first press after the list was mounted does not copy it. A navigation turn reads its router once: the session's route table keeps the last router value read, one allocation, with what it read as and the spelling of its top visit, where the step, each admission, each `top` or `stack` a binding calls and the projection each matched every visit against the table and the admission and the projection each spelled the URL.
+Notes is admitted whole and measured whole: `engine/cost`'s seven Notes turns on the real plan, the core as its product links it, every frame equal at 10, 1,000 and 10,000 notes (`notes_within_their_bounds`). A press to the detail and Back render one row and run 28 bindings at every size, and each creates or removes the detail's column, which carries a navigation key, and changes the root's; its revision is built from the change (C9.2): 5 sites projected and 16 entries compared for the press, 1 and 16 for Back, at every size. Through the driver the turn's layout work does not grow either: the press and Back lay the root out again and ask its columns, whose cached answers settle the question without a visit to the list's rows (C4). On arm64 macOS the press grows 1.11 times from 10 to 10,000 notes and Back 1.18 times. The table of published nodes keeps a quarter more room than it needs, so that the first press after the list was mounted does not copy it. A navigation turn reads its router once: the session's route table keeps the last router value read, one allocation, with what it read as and the spelling of its top visit, where the step, each admission, each `top` or `stack` a binding calls and the projection each matched every visit against the table and the admission and the projection each spelled the URL.
 
 Each Notes turn is judged by the law C9 states for it, with `engine/cost`'s comparator: a reply's action residual is `max(1, action − 122 × bytes)` over its input brackets and the bodies it decodes, and grows at most 1.25 times from 10 notes to each larger size with a base of at least 4; a selective turn's whole work grows at most 1.25 times from 10 notes to each larger size; cold construction at most 12 times per tenfold over each measured interval (144 from 10 to 1,000, 12 from 1,000 to 10,000). `notes_within_their_bounds` holds each turn to its law, and each reading to a bound 5 % above the reading when the bound was last set.
 
 | Notes | Instructions at 10 / 1,000 / 10,000 notes | Growth bound | Growth 10 → 10,000 |
 |---|---:|---|---:|
-| Cold open and list reply | 1.592M / 112M / 1,182M | 12 per tenfold | 8.4, then 10.5 per tenfold |
-| Reply changing one row | 180,908 / 3.252M / 31.78M | action residual, 1.25 | residual clamped at 1 |
-| Equal reply | 92,095 / 3.205M / 30.71M | action residual, 1.25 | residual clamped at 1 |
-| Row press to detail | 653,941 / 688,308 / 736,329 | 1.25 | 1.13 |
-| Typing one character | 138,788 / 147,608 / 159,807 | 1.25 | 1.15 |
-| Back | 258,488 / 277,270 / 314,029 | 1.25 | 1.21 |
-| Save, mutation and refresh | 290,582 / 3.362M / 31.9M | action residual, 1.25 | residual clamped at 1 |
+| Cold open and list reply | 1.830M / 120M / 1,263M | 12 per tenfold | 8.1, then 10.5 per tenfold |
+| Reply changing one row | 202,829 / 3.539M / 34.45M | action residual, 1.25 | residual clamped at 1 |
+| Equal reply | 109,947 / 3.484M / 33.04M | action residual, 1.25 | residual clamped at 1 |
+| Row press to detail | 778,352 / 815,713 / 865,577 | 1.25 | 1.11 |
+| Typing one character | 147,250 / 156,703 / 169,335 | 1.25 | 1.15 |
+| Back | 312,800 / 332,380 / 369,298 | 1.25 | 1.18 |
+| Save, mutation and refresh | 331,164 / 3.667M / 34.59M | action residual, 1.25 | residual clamped at 1 |
 
 The cold open takes about 112,200 instructions a note at 1,000 notes. The shares that follow were sampled before the single pass described below, when the turn took 191,800 a note. Of those instructions the LLP 1186 solvers take about 76,600 a note (two fifths: four questions and 35 steps a note, the row and its text each asked once to measure and once to lay out, against 27,100 for the current engine's whole layout); mounting the two boxes about 56,000, of which the two counted orders 21,000, the driver's boxes 11,000 and a style read and shared through its pool entry 1,000; publishing the row's fields 13,000, each box styled once at its mount and again as each style value is published, five times a note; rendering 17,000; preparing the scene delta 14,000; and decoding, installation and the rest 15,000. The turn makes 115 allocations a note and its publication 13, against 41 and 32, and each engine asks the host one measurement a note. What reaches 1.00 from here is the solvers' share: one answer where a box's measure and layout questions cannot be told apart by its content (C9.2), outside the paths the core owns.
 
@@ -1893,28 +1893,28 @@ In instructions, on arm64 macOS. A single turn is the cheapest complete turn of 
 
 | Operation | Growth bound | Single turn at 10 / 1,000 / 10,000 rows | 200 consecutive turns, mean at 10 / 1,000 / 10,000 | Growth 10 → 10,000, single; consecutive |
 |---|---|---:|---:|---:|
-| Rows press, first row | 1.4 | 101,144 / 116,903 / 137,218 | 100,883 / 116,818 / 129,036 | 1.36; 1.28 |
-| Rows press, middle row | 1.4 | 100,954 / 117,282 / 138,155 | 100,704 / 116,377 / 130,186 | 1.37; 1.29 |
-| Rows press, last row | 1.4 | 101,305 / 117,797 / 135,492 | 101,483 / 117,217 / 129,100 | 1.34; 1.27 |
-| Notes, typing one character | 1.25 | 138,788 / 147,608 / 159,807 | 153,478 / 166,145 / 187,537 | 1.15; 1.22 |
-| Notes press to detail | 1.25 | 653,941 / 688,308 / 736,329 | 645,061 / 676,565 / 725,108 | 1.13; 1.12 |
-| Notes Back | 1.25 | 258,488 / 277,270 / 314,029 | 278,999 / 298,169 / 318,987 | 1.21; 1.14 |
-| Notes cold open and list reply | 12 per tenfold | 1.592M / 112M / 1,182M | 1.608M / 112M / 1,182M | — |
-| Notes one-row reply | residual, 1.25 | 180,908 / 3.252M / 31.78M | 202,755 / 3.276M / 31.84M | residual clamped at 1 |
-| Notes equal reply | residual, 1.25 | 92,095 / 3.205M / 30.71M | 112,250 / 3.229M / 30.75M | residual clamped at 1 |
-| Notes save and refresh | residual, 1.25 | 290,582 / 3.362M / 31.9M | 305,659 / 3.379M / 31.94M | residual clamped at 1 |
-| Rows one-row reply, first row | — | 135,636 / 2.804M / 27.91M | 164,367 / 2.833M / 27.9M | — |
-| Rows equal reply | — | 62,432 / 2.622M / 26.8M | — | — |
-| Rows reply changing every row | — | 421,941 / 42.87M / 476M | — | — |
-| Rows boot | — | 1.131M / 92.48M / 1,017M | — | — |
-| Rows insert, head | — | 378,412 / 17.21M / 180M | — | — |
-| Rows insert, middle | — | 322,172 / 10.43M / 107M | — | — |
-| Rows insert, tail | — | 254,848 / 3.284M / 31.26M | — | — |
-| Rows removal, head | — | 308,779 / 17.34M / 180M | — | — |
-| Rows removal, middle | — | 252,548 / 10.56M / 107M | — | — |
-| Rows removal, tail | — | 194,022 / 3.18M / 30.48M | — | — |
-| Rows keyed move, head to tail | — | 283,391 / 18.24M / 190M | — | — |
-| Rows scroll by one row | — | 20,660 / 20,681 / 21,050 | — | 1.02 |
+| Rows press, first row | 1.4 | 101,072 / 119,037 / 139,273 | 101,189 / 117,521 / 130,530 | 1.38; 1.29 |
+| Rows press, middle row | 1.4 | 100,930 / 119,568 / 140,814 | 101,829 / 117,743 / 133,557 | 1.40; 1.31 |
+| Rows press, last row | 1.4 | 101,701 / 120,003 / 138,148 | 102,345 / 118,117 / 131,171 | 1.36; 1.28 |
+| Notes, typing one character | 1.25 | 147,250 / 156,703 / 169,335 | 147,083 / 156,429 / 177,180 | 1.15; 1.20 |
+| Notes press to detail | 1.25 | 778,352 / 815,713 / 865,577 | 780,521 / 812,952 / 863,310 | 1.11; 1.11 |
+| Notes Back | 1.25 | 312,800 / 332,380 / 369,298 | 331,295 / 356,478 / 375,924 | 1.18; 1.13 |
+| Notes cold open and list reply | 12 per tenfold | 1.830M / 120M / 1,263M | 1.845M / 120M / 1,263M | — |
+| Notes one-row reply | residual, 1.25 | 202,829 / 3.539M / 34.45M | 222,677 / 3.562M / 34.48M | residual clamped at 1 |
+| Notes equal reply | residual, 1.25 | 109,947 / 3.484M / 33.04M | 129,109 / 3.507M / 33.06M | residual clamped at 1 |
+| Notes save and refresh | residual, 1.25 | 331,164 / 3.667M / 34.59M | 345,239 / 3.695M / 34.60M | residual clamped at 1 |
+| Rows one-row reply, first row | — | 144,237 / 2.844M / 28.17M | 175,485 / 2.874M / 28.24M | — |
+| Rows equal reply | — | 68,630 / 2.626M / 26.77M | — | — |
+| Rows reply changing every row | — | 455,894 / 45.84M / 504M | — | — |
+| Rows boot | — | 1.191M / 94.97M / 1,046M | — | — |
+| Rows insert, head | — | 417,558 / 19.22M / 200M | — | — |
+| Rows insert, middle | — | 352,330 / 11.54M / 118M | — | — |
+| Rows insert, tail | — | 274,376 / 3.385M / 32.08M | — | — |
+| Rows removal, head | — | 341,277 / 19.35M / 199M | — | — |
+| Rows removal, middle | — | 275,882 / 11.67M / 118M | — | — |
+| Rows removal, tail | — | 208,022 / 3.276M / 31.29M | — | — |
+| Rows keyed move, head to tail | — | 321,960 / 20.77M / 216M | — | — |
+| Rows scroll by one row | — | 16,035 / 16,158 / 16,097 | — | 1.00 |
 
 For a single edit to a column of independently sized rows, let m count surviving rows whose border-box position or size changes. The counted edit table requires at most 6 + 2m child questions and 64 + 2m solver steps, including its outer containers, at every length. A tail insert or removal therefore takes at most 6 questions and 64 steps, independent of column length. The column asks no surviving row for size when only the order changes. A changed text is measured at its boundary to determine whether its size stands. The table covers equal and unequal heights, gaps and scroll containers (`exact-core-cost --test column_edits`, in the counted hourly row).
 

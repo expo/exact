@@ -273,6 +273,7 @@ impl Manifest {
                             || m.json.get("event_streams").is_some()
                             || m.json.get("watch").is_some()
                             || m.json["widgets"].get(0).is_some()
+                            || m.json.pointer("/host/ios/widgetBundle").is_some()
                             || m.runs_at_launch()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
@@ -306,7 +307,12 @@ impl Manifest {
 
     /// Whether a `canvas` can hold the app's own Rust, a game world or a surface.
     pub fn draws_in_rust(&self) -> bool {
-        ["worlds", "surfaces"].iter().any(|key| {
+        self.rust_drawing_keys().next().is_some()
+    }
+
+    /// Nonempty app.json tables that select a Rust renderer.
+    pub fn rust_drawing_keys(&self) -> impl Iterator<Item = &'static str> + '_ {
+        ["worlds", "surfaces"].into_iter().filter(|key| {
             let rows = self.json[*key].as_object();
             rows.is_some_and(|rows| !rows.is_empty())
         })

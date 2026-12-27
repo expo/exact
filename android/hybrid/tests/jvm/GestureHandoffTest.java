@@ -315,6 +315,14 @@ final class Native {
         return 0;
     }
 
+    /** The quiet interval that core answers, if it has one. */
+    static float[] quiet;
+    static boolean quietInterval(long handle, int node, float[] out) {
+        if (quiet == null) return false;
+        System.arraycopy(quiet, 0, out, 0, 2);
+        return true;
+    }
+
     static double gestureNextDeadline(long handle) { return -1; }
     static int[] gestureTakeHaptics(long handle) { return null; }
     static String[] gestureTakeCommits(long handle) { return null; }
