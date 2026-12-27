@@ -651,7 +651,7 @@ fn a_host_without_a_swipe_cue_refuses_haptic_and_says_what_it_does() {
     );
     assert!(finding(&check("linux", &source("none")), key).is_none());
     let card = include_str!("../../../apps/apple-gestures/review/app.contract");
-    for host in ["ios", "android"] {
+    for host in ["ios", "macos", "android"] {
         let out = check(host, card);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }

@@ -1302,7 +1302,7 @@ fn build_at(
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(
             haptic_commands.then_some(prefix),
-            press_feedback || hooks.gestures || !app_worlds.is_empty(),
+            press_feedback || hooks.gesture_cues || !app_worlds.is_empty(),
             &mut header,
             &mut registry,
             &mut sources,

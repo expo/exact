@@ -1280,8 +1280,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
     {
         use presentation::{swipe_cue, SWIPE_HAPTIC};
-        use AdmissionHost::{AppKit, Gtk};
-        if matches!(host, AppKit | Gtk) {
+        if host == AdmissionHost::Gtk {
             presentation::gesture_option_sites(p, swipe_cue, |at| {
                 if let Some(at) = at {
                     site(at, SWIPE_HAPTIC);

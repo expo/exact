@@ -1137,30 +1137,63 @@ fn whole_gesture<'a>(p: &'a Plan, b: &BindingsRow) -> Option<&'a str> {
 /// that reads a value can.
 #[cfg(not(exact_core_product))]
 pub fn may_drag_along(p: &Plan, node: &NodesRow, x: bool) -> bool {
-    use exact_motion::gesture::{parse_gesture_dsl, GestureClause, GestureProgram, InputChannel};
+    use exact_motion::gesture::{GestureClause, GestureProgram, InputChannel};
+    may_have_gesture(p, node)
+        && known_gesture(p, node).is_none_or(|dsl| {
+            dsl.clauses.iter().any(|clause| match clause {
+                GestureClause::Program(GestureProgram::Single(program)) => {
+                    program.property == Property::Translate
+                        && match program.channel {
+                            InputChannel::PanX => x,
+                            InputChannel::PanY => !x,
+                            _ => true,
+                        }
+                }
+                GestureClause::Program(GestureProgram::TransformPair(_)) => true,
+                GestureClause::Recognizer { .. } => false,
+            })
+        })
+}
+
+#[cfg(not(exact_core_product))]
+fn known_gesture(p: &Plan, node: &NodesRow) -> Option<exact_motion::gesture::GestureDsl> {
     let spec = node_bindings(p, node)
         .filter(|b| b.is_prop(PropId::Dataset))
         .find_map(|b| match crate::native_tables::literal_string(p, b.expr) {
             Some(json) => gesture_spec(json),
             None => whole_gesture(p, &b).map(str::to_owned),
         });
-    may_have_gesture(p, node)
-        && spec
-            .and_then(|spec| parse_gesture_dsl(&spec).ok())
-            .is_none_or(|dsl| {
+    exact_motion::gesture::parse_gesture_dsl(&spec?).ok()
+}
+
+/// A computed gesture may acquire a cue after launch.
+#[cfg(not(exact_core_product))]
+pub fn gesture_cues(plan: &Plan) -> bool {
+    use exact_motion::gesture::{CrossingDirection, GestureClause, GestureProgram, GestureSpec};
+    plan.nodes.iter().any(|node| {
+        may_have_gesture(plan, &node)
+            && known_gesture(plan, &node).is_none_or(|dsl| {
                 dsl.clauses.iter().any(|clause| match clause {
-                    GestureClause::Program(GestureProgram::Single(program)) => {
-                        program.property == Property::Translate
-                            && match program.channel {
-                                InputChannel::PanX => x,
-                                InputChannel::PanY => !x,
-                                _ => true,
-                            }
-                    }
-                    GestureClause::Program(GestureProgram::TransformPair(_)) => true,
-                    GestureClause::Recognizer { .. } => false,
+                    GestureClause::Program(GestureProgram::Single(program)) => program
+                        .haptics
+                        .iter()
+                        .any(|cue| cue.direction != CrossingDirection::Never),
+                    GestureClause::Recognizer {
+                        spec: GestureSpec::LongPress { .. },
+                        ..
+                    } => true,
+                    _ => false,
                 })
             })
+    })
+}
+
+/// Only explicit cues play on a trackpad.
+#[cfg(not(exact_core_product))]
+pub fn trackpad_swipe_cues(plan: &Plan) -> bool {
+    let mut found = false;
+    gesture_option_sites(plan, swipe_cue, |_| found = true);
+    found
 }
 
 /// Report the site of each gesture whose text `has` an option, or `None` when a gesture that

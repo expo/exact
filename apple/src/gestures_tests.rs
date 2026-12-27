@@ -704,7 +704,15 @@ fn a_scroll_view_stops_waiting_when_the_press_in_a_photo_fails() {
 fn swipe_cues_cross_the_apple_bridge_in_both_directions() {
     for sign in [-1., 1.] {
         for (option, back, expected) in [
-            ("", true, &[3][..]),
+            (
+                "",
+                true,
+                if cfg!(target_os = "macos") {
+                    &[][..]
+                } else {
+                    &[3][..]
+                },
+            ),
             (", haptic=outward", true, &[3]),
             (", haptic=both", true, &[1, 1]),
             (", haptic=none", false, &[]),
@@ -738,4 +746,51 @@ fn swipe_cues_cross_the_apple_bridge_in_both_directions() {
             assert_eq!(s.take_commits().len(), usize::from(!back));
         }
     }
+}
+
+#[test]
+fn retuning_a_held_swipe_keeps_its_pose_crossings_and_release() {
+    let both = "swipe(both, knee=64, haptic=both)";
+    let none = "swipe(both, knee=64, haptic=none)";
+    let mut s = AppleGestureSession::new();
+    s.register_dsl(7, both).unwrap();
+    let retune = |s: &mut AppleGestureSession, from: &str, to: &str| unsafe {
+        exact_gesture_retune(
+            (s as *mut AppleGestureSession).cast(),
+            7,
+            from.as_ptr(),
+            from.len(),
+            to.as_ptr(),
+            to.len(),
+        )
+    };
+    let mut t = 0.;
+    let mut step = |s: &mut AppleGestureSession, phase, x| {
+        t += 0.1;
+        s.step_pointer(PointerSample::new(1, phase, x, 0., t), &[7])
+            .unwrap();
+        s.take_haptics()
+            .into_iter()
+            .map(|c| c.kind)
+            .collect::<Vec<_>>()
+    };
+    use PointerPhase::{Down, Move, Up};
+    step(&mut s, Down, 0.);
+    step(&mut s, Move, 5.);
+    step(&mut s, Move, 35.);
+    assert!(retune(&mut s, both, none));
+    assert!(step(&mut s, Move, 95.).is_empty());
+    let held = s.sample_transform(7, 0.4).0[0];
+    assert!(held > 64.);
+    assert!(retune(&mut s, none, both));
+    assert_eq!(s.sample_transform(7, 0.4).0[0], held);
+    assert!(step(&mut s, Move, 95.).is_empty());
+    assert_eq!(step(&mut s, Move, 35.), [HapticKind::ImpactLight]);
+    assert_eq!(step(&mut s, Move, 95.), [HapticKind::ImpactLight]);
+    assert!(!retune(&mut s, both, "swipe(both, knee=100)"));
+    assert!(retune(&mut s, both, none));
+    assert!(step(&mut s, Up, 95.).is_empty());
+    let commits = s.take_commits();
+    assert_eq!(commits.len(), 1);
+    assert!(matches!(commits[0].kind, GestureCommitKind::SwipeRight));
 }
