@@ -89,3 +89,59 @@ fn a_link_has_its_route_and_its_name() {
         ("1", "assets/a.png", "3")
     );
 }
+
+/// What the app saves for `next`, which `value` declares.
+fn saved(value: &str) -> Option<String> {
+    let source = format!("type Props = {{ title: string, at: number }}\ntype Entry = {{ date: number, props: Props }}\ncomponent App:\n  state title = \"Oslo\"\n  {value}\n  view:\n    text title\n");
+    let plan = contract::compile(&source).unwrap().encode();
+    let input =
+        PlanInput::decode_product::<{ exact_plan::table_id::ALL_MASK }, false>(&plan).unwrap();
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 200.,
+            height: 100.,
+            font: 16.,
+        },
+        platform: Box::new(Platform(Fixed)),
+        column: StyleColumn::Web,
+    };
+    let mut engine = Frame::product(input, 1, host, exact_core_link::ANDROID_STYLES).unwrap();
+    engine.open("/").unwrap();
+    assert!(engine.answered_value("other").is_none());
+    let (ty, value) = engine.answered_value("next").unwrap();
+    exact_plan_observe::save_entries(engine.plan(), ty, value)
+}
+
+#[test]
+fn the_widget_draws_what_the_app_saved_in_the_order_of_the_dates() {
+    let entry =
+        |date: usize, title: &str| format!("Entry(date={date}, props=Props(title={title}, at=1))");
+    let text = saved(&format!(
+        "derive next = [{}, {}]",
+        entry(20, "\"Late\""),
+        entry(3, "title")
+    ))
+    .unwrap();
+    let lines: Vec<_> = text
+        .lines()
+        .map(|line| line.split_once(' ').unwrap())
+        .collect();
+    assert_eq!([lines[0].0, lines[1].0], ["3", "20"]);
+    let items = drawn("column\n  text snapshot_props.title", Some(lines[0].1));
+    assert_eq!(shown(&items)[0][14], "Oslo");
+    assert_eq!(saved("state next: Entry[] = []").as_deref(), Some(""));
+    let many = |count| {
+        (0..count)
+            .map(|date| entry(date, "title"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    assert_eq!(
+        saved(&format!("derive next = [{}]", many(100)))
+            .unwrap()
+            .lines()
+            .count(),
+        100
+    );
+    assert_eq!(saved(&format!("derive next = [{}]", many(101))), None);
+}
