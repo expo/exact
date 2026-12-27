@@ -618,6 +618,11 @@ component App:
   view:
     image "symbol:star-fill" -exact-symbol-variant="fill"
 ---
+== lower-visible-ellipsis
+component App:
+  view:
+    text "A long title" white-space="nowrap" text-overflow="ellipsis"
+---
 == lower-text-px-width
 component App:
   view:
