@@ -196,6 +196,7 @@ public final class GestureHandoffTest {
         PullRefreshTest.run();
         TileReorderTest.run();
         ExitMotionTest.run();
+        SlidingPagesTest.run();
         ScrollClipTest.run();
         KeySurfaceTest.run();
         PhotoTimingTest.run();
@@ -313,6 +314,14 @@ final class Native {
         if (phase == 2 && hits.length >= 3) liftY = Double.longBitsToDouble(hits[2]);
         received.add(id + ":" + phase + ":" + (int) y);
         return 0;
+    }
+
+    /** The quiet interval that core answers, if it has one. */
+    static float[] quiet;
+    static boolean quietInterval(long handle, int node, float[] out) {
+        if (quiet == null) return false;
+        System.arraycopy(quiet, 0, out, 0, 2);
+        return true;
     }
 
     static double gestureNextDeadline(long handle) { return -1; }
