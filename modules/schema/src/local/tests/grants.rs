@@ -410,15 +410,22 @@ fn background_health_needs_the_read_grant_and_is_for_ios() {
 }
 
 #[test]
-fn seeded_each_icloud_grant_is_for_ios_and_pins_its_container() {
-    for (grant, instead) in [
-        ("device.cloudkit", "CloudKit Web Services"),
-        ("device.icloud-documents", "a file that the person picks"),
+fn seeded_each_icloud_grant_pins_its_container() {
+    for (grant, target) in [
+        ("device.cloudkit", Target::Ios),
+        ("device.icloud-documents", Target::Ios),
+        ("device.icloud-documents", Target::Macos),
     ] {
         let app = App::new();
+        app.file("modules/scanner/macos/Scanner.swift", "");
+        app.file(
+            "modules/scanner/module.contract",
+            &format!("module:\n  requires {grant}\n  present start() -> bool\n"),
+        );
         let release = |line: &str| {
             let doc = serde_json::json!({"packages": ["local/scanner"], "grants": [line]});
-            provider_release(&app, grant, &doc)
+            app.file("app.json", &doc.to_string());
+            release_for(&app.0, target, "map", &["local/scanner"])
         };
         let own = release(grant).unwrap();
         let shared = release(&format!("{grant} iCloud.org.example.shared")).unwrap();
@@ -429,13 +436,15 @@ fn seeded_each_icloud_grant_is_for_ios_and_pins_its_container() {
             error.contains(&format!("Add {grant} to app.json")),
             "{error}"
         );
-        for target in Target::ALL.into_iter().filter(|t| *t != Target::Ios) {
-            let error = load(&app.0, "local/scanner", target).unwrap_err();
-            assert!(
-                error.contains(&format!("{grant} is iOS only. On {}", target.as_str()))
-                    && error.contains(instead),
-                "{error}"
-            );
+        if grant == "device.cloudkit" {
+            for target in Target::ALL.into_iter().filter(|t| *t != Target::Ios) {
+                let error = load(&app.0, "local/scanner", target).unwrap_err();
+                assert!(
+                    error.contains(&format!("{grant} is iOS only. On {}", target.as_str()))
+                        && error.contains("CloudKit Web Services"),
+                    "{error}"
+                );
+            }
         }
     }
 }

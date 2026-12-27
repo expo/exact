@@ -2,7 +2,7 @@
 use super::*;
 use exact_plan_analysis::device::{
     icloud_container as container_named, Device, CLOUDKIT, DEVICES, ICLOUD_CONTAINERS,
-    ICLOUD_DOCUMENTS, ICLOUD_ENVIRONMENT, ICLOUD_GRANTS, UBIQUITY_CONTAINERS,
+    ICLOUD_ENVIRONMENT, ICLOUD_GRANTS, UBIQUITY_CONTAINERS,
 };
 
 const HEALTH_BACKGROUND: &str = "device.health-background";
@@ -127,7 +127,6 @@ pub(super) fn check_background_requirements(
             CLOUDKIT,
             "reach the container through CloudKit Web Services",
         ),
-        (ICLOUD_DOCUMENTS, "read a file that the person picks"),
         (HEALTH_BACKGROUND, "read new samples when the app opens"),
     ] {
         if requires(grant) && target != Target::Ios {
@@ -228,22 +227,31 @@ pub fn icloud_container(manifest: &Value, grant: &str) -> Result<Option<String>,
     Ok(container.map(str::to_owned))
 }
 
+fn documents_container(manifest: &Value, host: &str) -> Result<Option<String>, String> {
+    let bundle = manifest["host"]["ios"]["bundleId"]
+        .as_str()
+        .filter(|_| host == "ios");
+    let id = bundle
+        .or_else(|| manifest["app"]["id"].as_str())
+        .or_else(|| manifest["id"].as_str());
+    Ok(icloud_container(manifest, ICLOUD_DOCUMENTS)?
+        .or_else(|| id.map(|id| format!("iCloud.{id}"))))
+}
+
 /// `NSUbiquitousContainers` describes containers of the app, so the app must have each one.
-pub(super) fn ubiquitous_containers(manifest: &Value, value: &Value) -> Result<(), String> {
-    let field = "host.ios.infoPlist.NSUbiquitousContainers";
+pub(super) fn ubiquitous_containers(
+    manifest: &Value,
+    host: &str,
+    value: &Value,
+) -> Result<(), String> {
+    let field = format!("host.{host}.infoPlist.NSUbiquitousContainers");
     let Some(containers) = value.as_object() else {
         return Err(format!(
             "{field}: use an object whose keys are iCloud container names"
         ));
     };
     let granted = if approves(manifest, ICLOUD_DOCUMENTS) {
-        let id = [
-            &manifest["host"]["ios"]["bundleId"],
-            &manifest["app"]["id"],
-            &manifest["id"],
-        ];
-        let own = id.iter().find_map(|id| id.as_str()).unwrap_or_default();
-        icloud_container(manifest, ICLOUD_DOCUMENTS)?.or_else(|| Some(format!("iCloud.{own}")))
+        documents_container(manifest, host)?
     } else {
         None
     };
@@ -513,7 +521,11 @@ pub fn apple_access(
                 continue;
             }
             ICLOUD_DOCUMENTS => {
-                result.icloud_documents = icloud_container(&manifest, name)?;
+                result.icloud_documents = if target == Target::Macos {
+                    documents_container(&manifest, "macos")?
+                } else {
+                    icloud_container(&manifest, name)?
+                };
                 continue;
             }
             LIVE_ACTIVITIES => {

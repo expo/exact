@@ -10,6 +10,9 @@ pub fn info_keys(manifest: &Value, target: Target) -> Result<BTreeMap<String, Va
         Target::Macos => "macos",
         _ => return Ok(BTreeMap::new()),
     };
+    if target == Target::Macos && manifest["host"][host].get("entitlements").is_some() {
+        return Err("Remove host.macos.entitlements. Grant the capabilities required by the module in app.json grants.".into());
+    }
     let field = format!("host.{host}.infoPlist");
     let keys = match &manifest["host"][host]["infoPlist"] {
         Value::Null => return Ok(BTreeMap::new()),
@@ -26,8 +29,8 @@ pub fn info_keys(manifest: &Value, target: Target) -> Result<BTreeMap<String, Va
                  without null or control characters"
             ));
         }
-        if target == Target::Ios && root(key) == "NSUbiquitousContainers" {
-            apple::ubiquitous_containers(manifest, value)?;
+        if root(key) == "NSUbiquitousContainers" {
+            apple::ubiquitous_containers(manifest, host, value)?;
         }
     }
     Ok(keys.clone().into_iter().collect())

@@ -498,7 +498,7 @@ impl std::fmt::Display for BuildError {
         match self {
             Self::ExternalSigning => write!(
                 f,
-                "Sign in with Apple and passkeys need a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
+                "Sign in with Apple, iCloud Documents and passkeys need a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
             ),
             Self::EntitlementsConflict(path, SigningConflict::Plist(reason)) => write!(
                 f,
@@ -531,7 +531,7 @@ impl std::fmt::Display for BuildError {
     }
 }
 
-pub const EXTERNAL_PROFILE: &str = r#"The external signer must embed a provisioning profile that authorizes every entitlement in the plist. com.apple.developer.applesignin = ["Default"] needs a Mac development or Mac App Store profile. A Developer ID profile cannot authorize Sign in with Apple."#;
+pub const EXTERNAL_PROFILE: &str = r#"The external signer must embed a provisioning profile that authorizes every entitlement in the plist. For iCloud Documents, enable iCloud for the App ID and include the container in the profile. com.apple.developer.applesignin = ["Default"] needs a Mac development or Mac App Store profile. A Developer ID profile cannot authorize Sign in with Apple."#;
 
 struct PresentedApp {
     plan: Plan,
@@ -655,22 +655,30 @@ pub fn record_signing_plan(
     options: &MacosBuildOptions,
     blockers: &mut Vec<String>,
 ) -> Result<Option<&'static str>, String> {
-    result["info_plist"] = serde_json::json!(MacosAppConfig::load(app_dir)?.info_keys);
+    let config = MacosAppConfig::load(app_dir)?;
+    result["info_plist"] = serde_json::json!(config.info_keys);
     // Plans inspect destinations without opening any resource files.
     if crate::resources::declares_helper(app_dir)? && !permits_helper(options) {
         blockers.push(HELPER_SIGNING.into());
     }
+    let manifest = contract::Manifest::read(app_dir)?;
     if local::protocol_routes(app_dir)?.is_empty()
-        && !crate::admit::granted(app_dir, local::PASSKEYS)?
+        && !local::approves(&manifest.json, local::PASSKEYS)
         && (!app_dir.join("modules").is_dir()
-            || !crate::admit::granted(app_dir, local::APPLE_SIGN_IN)?)
+            || (!local::approves(&manifest.json, local::APPLE_SIGN_IN)
+                && !local::approves(&manifest.json, local::ICLOUD_DOCUMENTS)))
     {
         return Ok(None);
     }
     let (plan, ..) = compile_mapped_app(app_dir, None).map_err(|e| e.to_string())?;
     let packages = local::macos(&plan, app_dir)?;
     if packages.needs_profile() {
-        result["entitlements"] = crate::plist::module_entitlements(&packages).into();
+        let id = options
+            .bundle_id_override
+            .as_ref()
+            .unwrap_or(&config.bundle_id);
+        result["entitlements"] =
+            crate::plist::module_entitlements(&packages, id, !options.release).into();
         if options.unsigned {
             result["steps"] = serde_json::json!([EXTERNAL_PROFILE]);
             return Ok(Some(EXTERNAL_PROFILE));
@@ -1127,8 +1135,11 @@ fn build_compiled(
     let hardened_runtime = signed && identity.is_some();
     let capture = hardened_runtime && !packages.entitlements.is_empty();
     if capture || external {
-        fs::write(&entitlements, crate::plist::module_entitlements(packages))
-            .map_err(|e| e.to_string())?;
+        fs::write(
+            &entitlements,
+            crate::plist::module_entitlements(packages, &config.bundle_id, !options.release),
+        )
+        .map_err(|e| e.to_string())?;
     }
     if signed {
         sign_frameworks(&contents_dir, identity.unwrap_or("-"), hardened_runtime)?;
@@ -1287,7 +1298,7 @@ pub fn build_dev_generation_observing(
 
     let mut config = MacosAppConfig::load(&app_dir)?;
     let compiled = compile_presented_app(&app_dir, inputs, false)?;
-    reject_if!(compiled.packages.apple_sign_in => BuildError::ExternalSigning);
+    reject_if!(compiled.packages.refuses_dev_host() => BuildError::ExternalSigning);
     let (compatible, mut report) =
         compatibility::requirements(&compiled, &config, &app_dir, app_has_worlds(&app_dir)?);
     if !compatible {

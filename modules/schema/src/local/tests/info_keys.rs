@@ -109,6 +109,9 @@ fn seeded_ubiquitous_containers_name_only_the_container_of_the_grant() {
         let error = check("ios", &[grant], bundle, shows("iCloud.org.other")).unwrap_err();
         assert!(error.contains("names iCloud.org.other"), "{error}");
     }
+    let raw = serde_json::json!({"host":{"macos":{"entitlements":{"com.apple.developer.icloud-services":["CloudDocuments"]}}}});
+    let error = info_keys(&raw, Target::Macos).unwrap_err();
+    assert!(error.contains("Remove host.macos.entitlements"), "{error}");
     // CloudKit alone gives the app no documents to show.
     for grants in [vec![], vec!["device.cloudkit iCloud.org.example.shared"]] {
         let error = check("ios", &grants, None, shows("iCloud.org.example.shared")).unwrap_err();
@@ -116,8 +119,15 @@ fn seeded_ubiquitous_containers_name_only_the_container_of_the_grant() {
     }
     let error = check("ios", &[own], None, serde_json::json!("iCloud.a")).unwrap_err();
     assert!(error.contains("use an object"), "{error}");
-    // The grant is for iOS, so a Mac app sets the key for its own signer.
-    check("macos", &[], None, shows("iCloud.org.example.shared")).unwrap();
+    check("macos", &[own], None, shows("iCloud.org.example.reader")).unwrap();
+    check("macos", &[shared], None, shows("iCloud.org.example.shared")).unwrap();
+    for grants in [vec![], vec![own]] {
+        let error = check("macos", &grants, None, shows("iCloud.org.example.shared")).unwrap_err();
+        assert!(
+            error.contains("host.macos.infoPlist.NSUbiquitousContainers"),
+            "{error}"
+        );
+    }
 }
 
 /// Keys that a build writes, or that decide what an app may do.

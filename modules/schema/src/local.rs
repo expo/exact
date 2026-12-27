@@ -1,5 +1,6 @@
 //! App-owned, single-slice module interfaces (LLP 1172.008.003 D1–D3).
 use super::*;
+pub use exact_plan_analysis::device::ICLOUD_DOCUMENTS;
 use exact_plan_analysis::device::ICLOUD_GRANTS;
 use serde_json::Value;
 use std::fs;
