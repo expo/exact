@@ -4,13 +4,13 @@
 use super::{admission, ColdControls, Inert};
 use crate::{
     active,
-    control_emission::{optional, pick},
+    control_emission::{choose, optional, pick},
     plan::Plan,
 };
-use exact_kernel_style::PropId;
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{
-    bytecode::Instruction, ActionsId, Code, EventKind, HandlersRow, NodesRow, Opcode, ResourcesId,
-    SlotsId, Stdlib, StrId,
+    bytecode::Instruction, ActionsId, Code, EventKind, HandlersRow, NodesId, NodesRow, Opcode,
+    ResourcesId, SlotsId, Stdlib, StrId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -71,10 +71,12 @@ fn sort(plan: &Plan) -> Presses {
             continue;
         };
         let tag = crate::projection::nodes::plan_element(plan, &node).map(|(tag, _)| tag);
-        let why = if !tag.is_ok_and(|tag| tag == "button") {
-            "it is not a button element"
+        let why = if !tag.is_ok_and(|tag| tag == "button" || tag == "label") {
+            "it is not a button or label element"
         } else if node.handlers.len > 1 {
             "it has another event handler"
+        } else if own_control(plan, NodesId(site as u32)) {
+            "a control in it has an action of its own"
         } else if commands {
             "another action of the app runs a command, which can reach any part of the page"
         } else if !settled(plan, codes(plan, handler), &moving) {
@@ -98,6 +100,16 @@ fn sort(plan: &Plan) -> Presses {
 pub(crate) fn picks(plan: &Plan, node: &NodesRow) -> Option<super::Picks> {
     let still = presses(plan).still;
     (still || !held(plan, node)).then_some(super::Picks { still })
+}
+
+/// Whether a control in this element has a press of its own, which does not reach the element.
+fn own_control(plan: &Plan, site: NodesId) -> bool {
+    plan.nodes.iter().any(|node| {
+        !crate::press_keys::widget(plan, &node)
+            && node.node_type != NodeType::Pressable as u8
+            && authored(plan, &node).any(|h| h.event == EventKind::Press)
+            && crate::mode::ancestry(plan, crate::mode::parent(plan, &node)).any(|id| id == site)
+    })
 }
 
 /// The handlers as the source has them. A projection can turn a field's into a press.
@@ -258,9 +270,30 @@ fn places(sites: &BTreeSet<usize>) -> String {
     sites.join("|")
 }
 
-/// Runs the kept presses in order, each through the action its button has by then. An edit ends
-/// the queue (`cold_doors`), so no press runs beside one. An earlier press can have closed the
-/// button, and the start can have given its element to another one if a loop or a condition
+/// Takes the edits and choices since the last press, which the next press then finds. A text that
+/// the browser put back came with no event, so each field is read. A draft that Exact stores is
+/// left to its own state, unless a person changed it.
+pub(super) fn seal(cold: ColdControls) -> String {
+    let stored = pick(
+        cold.persisted_text,
+        "&&!n.hasAttribute('data-exact-persist')",
+    );
+    let script = include_str!("early-seal.js").replace("/*control.persisted*/", stored);
+    script.lines().map(str::trim).collect()
+}
+
+/// Ends the recorder and drops what it holds.
+pub(crate) fn forget(cold: ColdControls) -> &'static str {
+    match (cold.queued, cold.picks.is_some()) {
+        (true, true) => "r._log=r.onclick=null;r._picks?.end();",
+        (true, false) => "r._log=r.onclick=null;",
+        (false, picks) => pick(picks, "r._picks?.end();"),
+    }
+}
+
+/// Runs the kept presses in order, each through the action its button has by then, and before
+/// each one the edits and choices that a person made before it. An earlier press can have closed
+/// the button, and the start can have given its element to another one if a loop or a condition
 /// changes. The number in a key (`k`) names the place in the source. After a press has run, a
 /// button in a loop or a condition can stand for something else or be gone, so its press counts
 /// only if it is the first. The browser has already run a button's own command, so this calls
@@ -273,14 +306,24 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     let first = optional(held, || {
         format!("&&!(ran&&/^({})$/.test(at))", places(&presses.held))
     });
-    let same = pick(!presses.still, "&&at===site(k)");
+    let same = pick(!presses.still || cold.routed, "&&at===site(k)");
+    let button = choose(cold.labelled, ":is(button:enabled,label)", "button:enabled");
     let open = match cold.inert {
-        Inert::Ancestors => "n.matches('button:enabled:not([inert],[inert] *)')".into(),
-        inert => format!("n.matches('button:enabled')&&!{}", inert.blocks("n")),
+        Inert::Ancestors => format!("n.matches('{button}:not([inert],[inert] *)')"),
+        inert => format!("n.matches('{button}')&&!{}", inert.blocks("n")),
     };
     let (declared, ran) = pick(held, ("let ran;", "ran=1;"));
+    let (rest, batch, deliver, last) = pick(
+        cold.picks.is_some(),
+        (
+            ",rest=r._picks??[]",
+            ",batch",
+            "deliverPicks(batch);",
+            "deliverPicks(rest);",
+        ),
+    );
     format!(
-        "function drain(refused){{const log=r._log||[],site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1];{declared}r._log=r.onclick=r.oninput=null;for(const [n,e,k] of log){{{media}if(refused||log.off||!n)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}){{{ran}n.onclick(e);}}}}}}"
+        "function drain(refused){{const log=r._log||[]{rest},site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1];{declared}r._log=r.onclick=null;for(const [n,e,k{batch}] of log){{{media}{deliver}if(refused)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}){{{ran}n.onclick(e);}}}}{last}}}"
     )
 }
 
@@ -296,14 +339,14 @@ pub(crate) fn chosen(plan: &Plan) -> String {
     places(&sites.map(|(site, _)| site).collect())
 }
 
-/// Delivers the last choice of each control, and the text typed beside them, in the order in which
-/// a person left the controls. The first turn has put the values of the state back, and so does
-/// the action of an `input` before the `change`. A styled field shares the entry of the field that
-/// it replaced, so an entry's text runs once.
-pub(super) fn deliver(picks: super::Picks) -> String {
+/// Delivers the last choice of each control and the last text of each field, in the order in which
+/// a person left them. The first turn has put the values of the state back, and so does the action
+/// of an `input` before the `change`. The field's adoption (`ordinary_adoption`) says how its text
+/// runs.
+pub(super) fn deliver(picks: super::Picks, routed: bool) -> String {
     let same = pick(
-        !picks.still,
-        "&&p.at===picks.site(n._k??n.dataset.k??n.dataset.x)",
+        !picks.still || routed,
+        "&&p.at===p.site(n._k??n.dataset.k??n.dataset.x)",
     );
     let script = include_str!("deliver-picks.js").replace("/*control.same*/", same);
     script.lines().map(str::trim).collect()
@@ -369,8 +412,8 @@ pub(crate) fn notes<'a>(reports: impl Iterator<Item = (&'a str, &'a Report)>) ->
         text.push_str(&format!("\nnote: early presses in {files}: "));
         text.push_str(match (kept, waiting.as_str()) {
             (false, _) => "a press runs no action before the page's script has run",
-            (true, "") => "the page keeps each press on a button and runs its action once the script has run, unless something was entered in a field, the visit came back from history or the button is closed, gone or can stand for something else by then",
-            (true, _) => "the page keeps a press on a button and runs its action once the script has run, unless something was entered in a field, the visit came back from history or the button is closed, gone or can stand for something else by then. These buttons wait for the script: ",
+            (true, "") => "the page keeps each press on a button and runs its action once the script has run, unless the script restores an earlier visit of the app or the button is closed, gone or can stand for something else by then",
+            (true, _) => "the page keeps a press on a button and runs its action once the script has run, unless the script restores an earlier visit of the app or the button is closed, gone or can stand for something else by then. These buttons wait for the script: ",
         });
         text.push_str(&waiting);
     }
@@ -548,7 +591,7 @@ component Put:
         assert!(built.text.contains("\nnote: early presses in index.html: a press runs no action before the page's script has run"), "{}", built.text);
         let (large, built) = build(600);
         assert!(large.contains("const q=r._log=[];"));
-        assert!(built.text.contains("\nnote: early presses in index.html: the page keeps a press on a button and runs its action once the script has run, unless something was entered in a field, the visit came back from history or the button is closed, gone or can stand for something else by then. These buttons wait for the script: "), "{}", built.text);
+        assert!(built.text.contains("\nnote: early presses in index.html: the page keeps a press on a button and runs its action once the script has run, unless the script restores an earlier visit of the app or the button is closed, gone or can stand for something else by then. These buttons wait for the script: "), "{}", built.text);
     }
 
     #[test]
@@ -568,8 +611,8 @@ component Put:
             ("press=down", more),
             ("press=find", more),
             ("focus=look", "it has another event handler"),
-            ("\"Inner\"", "it is not a button element"),
-            ("checkbox", "it is not a button element"),
+            ("\"Inner\"", "it is not a button or label element"),
+            ("checkbox", "it is not a button or label element"),
             ("press=pick", more),
         ];
         assert_eq!(
@@ -740,7 +783,7 @@ component App:
         assert!(sites(&kept) == 2 && !kept.contains("p.at==="));
         // The start can give the select of a row to another row.
         let kept = projected(&moving, true);
-        assert!(sites(&kept) == 1 && kept.contains("p.at===picks.site("));
+        assert!(sites(&kept) == 1 && kept.contains("p.at===p.site("));
         // A choice that no action reads has nothing to run, so it is not kept.
         let unread = still.replacen(" change=pick", "", 1);
         assert_eq!(sites(&projected(&unread, true)), 1);

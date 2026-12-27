@@ -417,6 +417,8 @@ pub(crate) fn project_plan<'p>(
     page.cold.inert = crate::control::Inert::for_plan(plan);
     if crate::control::admission::outside(plan) {
         page.cold.leave(context.census.large);
+        page.cold.reopens =
+            page.cold.routed && crate::routes::reopens(plan).map_err(unsupported)?;
     } else {
         let fragment = context.census.fragment.is_some();
         page.cold.fragment = fragment;

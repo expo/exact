@@ -66,13 +66,25 @@ impl Hooks {
             "if(!n._input&&!n._change&&!n.readOnly)continue;",
         );
         let deliver = format!("{start}{guard}{run_input}{run_change}");
-        let deliver = if self.picks {
-            format!(
-                "const run=()=>{{{deliver}}},pick=r._picks?.get(n);if(pick)pick.run=run;else run();"
-            )
-        } else {
-            deliver
-        };
+        // A text that the page kept runs at its turn among the choices and presses, with the value
+        // that the field had then. An event that is still on its way delivers the last one itself.
+        let [read, hold, kept] = pick(
+            self.picks,
+            [
+                "const picks=r._picks,held=picks?.held;".to_owned(),
+                format!("if(t){{{}continue;}}", pick(self.change, "if(!n._input&&!picks.get(t.n)?.change){n._edit=(n._edit||0)+1;p.edit=n._edit;controlOffer(n,p);}")),
+                format!(
+                    "const t=held?.get(n);if(t){{\
+                       if(r._ed?.target===n&&{opening_edit})picks.delete(t.n);\
+                       else if(cur!==t.value)picks.set(t.n,{{t,value:cur,input:1,change:n!==active}});\
+                       t.run=p=>{{{start}if(p.input{}){{{run_input}}}{}}};\
+                     }}",
+                    pick(!self.ordinary_inputs_only(), "&&n._input"),
+                    pick(self.change, "if(p.change&&n._change)controlRun(n,{type:'change',_early:true,stopPropagation(){}},n._change,p);"),
+                ),
+            ],
+        );
+        let (open, close, logged) = pick(self.picks, ("!t&&(", ")", "||t"));
         // Activation holds at most the focused field it queued, and nothing holds a field
         // later, so only that field listens for the key or blur that releases it.
         format!(
@@ -80,16 +92,18 @@ impl Hooks {
              function controlActivate(){{\
                {reload}\
                const items=controlEarly;controlEarly=null;if(!items?.length)return;\
+               {read}\
                const active=document.activeElement,reads=items.map(([n,v,s])=>[n,v,s,controlRead(n)]),deliveries=[];let last;\
                for(const [n,value,shape,p]of reads){{\
                  {discrete}\
                  n.model=value;const cur=p.value,cold=n.defaultValue;\
-                 if({restored}cur===cold){{if({bound_val}cur!==value)controlRepair(n,true);continue;}}\
+                 {kept}\
+                 if({open}{restored}cur===cold{close}){{if({bound_val}cur!==value)controlRepair(n,true);continue;}}\
                  {editable_guard}\
                  {unread}\
                  const seen=cur===value||r._ed?.target===n&&{opening_edit};\
-                 if(n===active){{n._hold=true;n.addEventListener('keyup',e=>{{if(!e.isComposing)controlRelease(n);}});n.addEventListener('blur',()=>controlRelease(n));if(!seen){{{focused}{hold_offer}}}continue;}}\
-                 if(seen)continue;\
+                 if(n===active){{n._hold=true;n.addEventListener('keyup',e=>{{if(!e.isComposing)controlRelease(n);}});n.addEventListener('blur',()=>controlRelease(n));{hold}if(!seen){{{focused}{hold_offer}}}continue;}}\
+                 if(seen{logged})continue;\
                  deliveries.push({queued});\
                }}\
                if(last)deliveries.push(last);\

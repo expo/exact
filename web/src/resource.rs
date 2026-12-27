@@ -855,6 +855,9 @@ impl<'a> NodeContext<'a> {
                     body.insert_str(0, &crate::routes::dev_link_press(plan));
                 }
             }
+            if h.event == EventKind::Press {
+                body.insert_str(0, crate::press_keys::label(plan, &node));
+            }
             let extra = events::extended(h.event);
             let mut capture = String::new();
             let read = plan.event_field_read(h.action, events::WITHIN);
