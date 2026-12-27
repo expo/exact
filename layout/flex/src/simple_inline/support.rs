@@ -1002,6 +1002,7 @@ fn child_is_simple(
         || !(cinfo.is_plain_item() || allowed & ALLOW_ORDER != 0 && cs.is_plain_once_ordered())
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
+        || a == 0 && cs.size[0].is_intrinsic_keyword() && cs.display != Display::Flex
         || match cs.alignment_in(parent) {
             AlignItems::Baseline => a == 1,
             alignment => alignment == AlignItems::LastBaseline,

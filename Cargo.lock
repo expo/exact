@@ -2068,11 +2068,13 @@ dependencies = [
 name = "exact-canonical"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "exact-canonical-text",
  "exact-gpu-device",
  "exact-layout",
  "exact-painted",
  "exact-scene",
+ "exact-vector",
 ]
 
 [[package]]

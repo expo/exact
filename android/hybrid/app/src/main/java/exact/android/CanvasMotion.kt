@@ -273,7 +273,7 @@ internal fun SceneState.readGestureStyles(buf: ByteBuffer) {
         val ty = buf.float
         val sc = buf.float
         val rot = buf.float
-        val op = buf.float
+        buf.float // The paint already carries the authored opacity.
         val h = buf.float
         val node = nodes[gid]
         if (node != null) {
@@ -282,7 +282,6 @@ internal fun SceneState.readGestureStyles(buf: ByteBuffer) {
             node.gestureAuthoredTy = ty
             node.gestureAuthoredScale = sc
             node.gestureAuthoredRot = rot
-            node.gestureAuthoredOpacity = op
             node.gestureAuthoredHeight = h
             gesturesChanged = true
         }

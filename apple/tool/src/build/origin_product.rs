@@ -267,6 +267,9 @@ pub(super) fn command(
     if selected.localized {
         directory.as_mut_os_string().push("-localized");
     }
+    if selected.conditional_pan {
+        directory.as_mut_os_string().push("-conditional-pan");
+    }
     if selected.slider_limits {
         directory.as_mut_os_string().push("-slider-limits");
     }
@@ -304,6 +307,7 @@ pub(super) fn command(
         (hooks.access_focus, "exact_access_focus"),
         (selected.localized, "exact_localized"),
         (selected.text_language, "exact_text_language"),
+        (selected.conditional_pan, "exact_layout_pan"),
         (selected.slider_limits, "exact_slider_limits"),
         (selected.suggestions, "exact_suggestions"),
         (selected.bundle_version, "exact_bundle_version"),
