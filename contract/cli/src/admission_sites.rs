@@ -3,7 +3,9 @@ use super::SourceMap;
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::Span;
 use exact_core_plan::AdmissionSite;
+use exact_kernel_style::svg::{transform::TransformFn, TransformList};
 use exact_kernel_style::{NodeType, PropId, StyleId};
+use exact_motion::Keyframes;
 use exact_plan::{
     bytecode::Instruction, ActionsId, BindingKind, BindingsId, EventKind, HandlersId, NodesId,
     Opcode, Plan, StrId,
@@ -651,6 +653,26 @@ pub(crate) fn check_saved_host_support(
     if exact_core_plan::writes_system_spacing(plan) {
         errors.extend(system_spacing_error(target, Span::default()));
     }
+    let rules = plan.keyframes.iter();
+    let rules: Vec<_> = rules
+        .filter_map(|rule| Keyframes::parse(plan.str(rule.css)).ok())
+        .collect();
+    if rules.iter().any(Keyframes::has_scale_pair) {
+        errors.extend(scale_pair_error(target, Span::default()));
+    }
+    if let Some(name) = saved_transform(plan, &rules) {
+        errors.extend(transform_list_error(target, name, Span::default()));
+    }
+    for (span, message) in backdrops::refusals(target, plan, &backdrops::saved(plan)) {
+        errors.push(
+            contract_lower::LowerError {
+                id: "lower-attr-tag",
+                message,
+                span,
+            }
+            .into(),
+        );
+    }
     if let Err(other) = target_result {
         errors.extend(other);
     }
@@ -695,6 +717,53 @@ fn group_drop_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Ve
         return Vec::new();
     }
     plan.nodes.iter().enumerate().filter_map(refusal).collect()
+}
+
+/// The first `transform` list of the plan's keyframes and then of its boxes, as its first
+/// function that has no property of its own.
+fn saved_transform(plan: &Plan, rules: &[Keyframes]) -> Option<Option<&'static str>> {
+    use exact_core_plan::{node_bindings, BindingKey};
+    let odd = |list: &TransformList| {
+        list.0.iter().find_map(|function| match function {
+            TransformFn::Matrix(_) => Some("matrix"),
+            TransformFn::Skew(..) => Some("skew"),
+            TransformFn::SkewX(_) => Some("skewX"),
+            TransformFn::SkewY(_) => Some("skewY"),
+            _ => None,
+        })
+    };
+    if let Some(rule) = rules.iter().find(|rule| rule.transforms().next().is_some()) {
+        return Some(rule.transforms().find_map(odd));
+    }
+    // The hosts draw a list on an SVG element.
+    let boxes = plan.nodes.iter().filter(|node| {
+        NodeType::from_wire(node.node_type).is_some_and(|ty| ty.svg_tag().is_none())
+    });
+    let mut lists = boxes.flat_map(|node| node_bindings(plan, &node).collect::<Vec<_>>());
+    let list = lists.find(|b| b.is_style(StyleId::Transform))?;
+    let ops = exact_plan::bytecode::instructions_of(plan.read_code_at(list.expr).0);
+    let mut texts = ops.flatten().filter(|op| op.op == Opcode::Str);
+    Some(texts.find_map(|op| odd(&TransformList::parse(plan.str(StrId(op.args[0] as u32)))?)))
+}
+
+fn transform_list_error(target: &str, function: Option<&str>, span: Span) -> Option<CompileError> {
+    let drawn = match function {
+        Some(name) => format!("`{name}()` in `transform`"),
+        None => "this `transform` list".into(),
+    };
+    (target != "web").then(|| contract_lower::LowerError {
+        id: "lower-attr-tag",
+        message: format!("{drawn} is drawn on the web only. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name, or target web."),
+        span,
+    }.into())
+}
+
+fn scale_pair_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "web" | "android" | "ios" | "macos" | "linux")).then(|| contract_lower::LowerError {
+        id: "lower-keyframes",
+        message: format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android or Linux."),
+        span,
+    }.into())
 }
 
 fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
@@ -1046,24 +1115,13 @@ impl SourceMap {
                 ));
             }
         }
-        let plays_axes = matches!(target, "android" | "ios" | "macos" | "linux");
-        if let Some(span) = sites.scale_pair.filter(|_| !plays_axes) {
-            errors.push(refusal(
-                "lower-keyframes",
-                span,
-                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web, iOS, macOS, Android or Linux."),
-            ));
-        }
-        if let Some((span, name)) = sites.transform.as_ref().filter(|_| target != "web") {
-            let drawn = match name {
-                Some(name) => format!("`{name}()` in `transform`"),
-                None => "this `transform` list".into(),
-            };
-            errors.push(refusal(
-                "lower-attr-tag",
-                *span,
-                format!("{drawn} is drawn on the web only. For `{target}`, use the `translate`, `rotate` and `scale` properties, which `transition` and `keyframes` take by name, or target web."),
-            ));
+        errors.extend(
+            sites
+                .scale_pair
+                .and_then(|span| scale_pair_error(target, span)),
+        );
+        if let Some((span, name)) = &sites.transform {
+            errors.extend(transform_list_error(target, name.as_deref(), *span));
         }
         for (span, message) in backdrops::refusals(target, full, &sites.backdrops) {
             errors.push(refusal("lower-attr-tag", span, message));

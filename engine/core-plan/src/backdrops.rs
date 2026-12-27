@@ -2,6 +2,16 @@
 //! of the dialog's dataset.
 use exact_core_eval::native_props::string_property;
 use exact_plan::Plan;
+#[cfg(not(exact_core_no_std))]
+use {
+    crate::{
+        node_bindings,
+        presentation::{dataset_key, DatasetKey},
+        vocab::PropId,
+        BindingKey,
+    },
+    exact_plan::{bytecode::Instruction, NodesRow, Opcode, StrId},
+};
 
 const COLOR: &str = "exact-backdrop-color";
 const FILTER: &str = "exact-backdrop-filter";
@@ -18,6 +28,31 @@ pub struct Backdrop {
 /// Whether a dialog of this plan has a `::backdrop` block.
 pub fn has_backdrops(plan: &Plan) -> bool {
     plan.strings.iter().any(|s| s == COLOR || s == FILTER)
+}
+
+/// The colour in a dialog's `::backdrop` block as written, inside `None` for a dialog without one.
+#[cfg(not(exact_core_no_std))]
+pub fn declared(plan: &Plan, node: &NodesRow) -> Option<Option<String>> {
+    use exact_plan::bytecode::instructions_of;
+    let has = |key| match dataset_key::<false>(plan, node, key, None) {
+        Some(key) => key != DatasetKey::Absent,
+        // The other bindings can hide the keys.
+        None => plan.strings.iter().any(|s| s == key),
+    };
+    if !has(COLOR) && !has(FILTER) {
+        return None;
+    }
+    let dataset = node_bindings(plan, node).find(|b| b.is_prop(PropId::Dataset))?;
+    if let Some(json) = crate::native_tables::literal_string(plan, dataset.expr) {
+        return Some(string_property(json, COLOR));
+    }
+    // The compiler takes only a literal, which follows its key.
+    let text = |op: Instruction| (op.op == Opcode::Str).then(|| plan.str(StrId(op.args[0] as u32)));
+    let mut ops = instructions_of(plan.code_at(dataset.expr))
+        .flatten()
+        .map(text);
+    ops.find(|text| *text == Some(COLOR));
+    Some(ops.next().flatten().map(str::to_owned))
 }
 
 /// The colour as a host reads it: an sRGB colour, a `light-dark()` pair of them, or a token for one.

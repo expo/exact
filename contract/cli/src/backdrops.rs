@@ -28,6 +28,21 @@ pub(super) fn refusals(
     unread.collect()
 }
 
+/// The blocks of a saved plan, which has no places.
+pub(super) fn saved(plan: &Plan) -> BTreeSet<Backdrop> {
+    let row = |node| {
+        let color = exact_core_plan::backdrops::declared(plan, &node)?;
+        Some(Backdrop {
+            span: Span::default(),
+            color: color.map(|text| (Span::default(), text)),
+            blur: None,
+            alert: false,
+            popover: false,
+        })
+    };
+    plan.nodes.iter().filter_map(row).collect()
+}
+
 /// What `target` leaves out of each block that it accepts.
 pub(super) fn notes(target: &str, rows: &BTreeSet<Backdrop>) -> BTreeSet<(Span, &'static str)> {
     let note = |row: &Backdrop| {

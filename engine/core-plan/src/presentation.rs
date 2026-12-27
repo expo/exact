@@ -990,7 +990,7 @@ pub fn may_have_gesture(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DatasetKey {
+pub(crate) enum DatasetKey {
     Absent,
     Optional,
     Present,
@@ -1060,7 +1060,7 @@ pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
     })
 }
 
-fn dataset_key<const PRESENCE: bool>(
+pub(crate) fn dataset_key<const PRESENCE: bool>(
     plan: &Plan,
     node: &NodesRow,
     key: &str,
