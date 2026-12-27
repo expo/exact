@@ -473,6 +473,32 @@ fn a_context_menu_selects_the_long_press_and_the_place_it_reports() {
 }
 
 #[test]
+fn a_pointer_handler_selects_the_hold_and_the_place_it_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (event, selected) in [
+        ("press", false),
+        ("pointerdown", true),
+        ("pointermove", true),
+        ("pointerup", true),
+        ("pointercancel", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action go:\n    n = n + 1\n  view:\n    button `${{n}}` {event}=go\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let flag = features.link_flags.contains(&"--cfg=exact_pointer_events");
+        assert_eq!(flag, selected, "{event}");
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.contains(&root.join(name));
+        assert_eq!(has("press/PointerInput.kt"), selected, "{event}");
+        assert_eq!(has("PointerInputStub.kt"), !selected, "{event}");
+        assert_eq!(has("gestures/TapPositions.kt"), selected, "{event}");
+    }
+}
+
+#[test]
 fn a_button_that_names_its_titles_selects_their_layout() {
     let dir = tempfile::tempdir().unwrap();
     for (titles, selected) in [("", false), (r#" -exact-sizing-titles=["Hide"]"#, true)] {

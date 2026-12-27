@@ -189,6 +189,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "contextmenu and contextPopover require --cfg exact_context_events"
     } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_pointer_events))
+        && exact_core_plan::pointer_events(plan)
+    {
+        "pointer events require --cfg exact_native --cfg exact_pointer_events"
+    } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_access_actions))
         && exact_core_plan::access_actions(plan)
     {
