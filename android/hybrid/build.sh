@@ -567,6 +567,7 @@ for option in \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
+    "$has_text_groups:--cfg exact_android_groups" \
     "$has_text_selection:--cfg exact_android_selection" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
@@ -1007,6 +1008,7 @@ for f in "$host_dir"/*.kt; do
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         ScrollClipStub.kt) [ "$has_scroll_clip" = 0 ] || f="$host_dir/scroll/ScrollClip.kt" ;;
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
+        TextGroupsStub.kt) [ "$has_text_groups" = 0 ] || f="$host_dir/text/TextGroups.kt" ;;
         TextSelectionStub.kt) [ "$has_text_selection" = 0 ] || f="$host_dir/text/TextSelection.kt" ;;
         ShapedSelectionStub.kt) [ "$has_text_selection$has_tier2" != 11 ] || f="$host_dir/text/ShapedSelection.kt" ;;
         WheelScrollStub.kt)

@@ -95,6 +95,7 @@ TapPositionsStubKt.class
 TextBoxStubKt.class
 TextDecorationKt.class
 TextDecorationStubKt.class
+TextGroupsStubKt.class
 TextLanguageStubKt.class
 TextSelectionStubKt.class
 TileReorderStubKt.class
