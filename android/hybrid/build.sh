@@ -365,7 +365,8 @@ for row in \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_local_calls:calls.kt \
     has_launch:launch.kt \
-    has_clipboard_html:Sanitizer.kt \
+    has_clipboard_html:WriteHtml.kt \
+    has_clipboard_png:WritePng.kt \
     has_audio_level:PlaybackLevel.kt \
     has_native_views:nv_entry.kt
 do
@@ -452,7 +453,7 @@ fi
 delivery_assets
 exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
-[ "$has_clipboard_html" = 0 ] || exclude_libs=""
+[ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
 rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
@@ -571,6 +572,7 @@ for option in \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
     "$has_text_groups:--cfg exact_android_groups" \
     "$has_text_selection:--cfg exact_android_selection" \
+    "$has_selection_events:--cfg exact_selection_events" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
     "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
@@ -696,6 +698,7 @@ for option in \
     "$has_ibc:ibex-carrier" \
     "$has_clipboard:clipboard-writer" \
     "$has_clipboard_html:clipboard-html" \
+    "$has_clipboard_png:clipboard-png" \
     "$has_status_bar:status-bar" \
     "$has_border_patterns:border-patterns" \
     "$has_shadows:box-shadows" \
@@ -738,6 +741,7 @@ for option in \
     "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
     "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
+    "$has_clipboard_png:png:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
     "$has_delivery:delivery:Java_exact_android_ExactDelivery_bindRelease;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
@@ -751,6 +755,7 @@ for option in \
     "$has_display_corner:corner:Java_exact_android_CornerNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
+    "$has_atoms:atoms:Java_exact_android_AtomNative_tokens;" \
     "$has_key_routes:keys:Java_exact_android_KeyNative_send;" \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
@@ -1035,6 +1040,7 @@ for f in "$host_dir"/*.kt; do
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
         TextGroupsStub.kt) [ "$has_text_groups" = 0 ] || f="$host_dir/text/TextGroups.kt" ;;
         TextSelectionStub.kt) [ "$has_text_selection" = 0 ] || f="$host_dir/text/TextSelection.kt" ;;
+        SelectionEventsStub.kt) [ "$has_selection_events" = 0 ] || f="$host_dir/text/SelectionEvents.kt" ;;
         ShapedSelectionStub.kt) [ "$has_text_selection$has_tier2" != 11 ] || f="$host_dir/text/ShapedSelection.kt" ;;
         WheelScrollStub.kt)
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
@@ -1212,6 +1218,9 @@ for f in "$host_dir"/*.kt; do
     done
     set -- "$@" "$f"
 done
+if [ "$has_atoms" = 1 ]; then
+    set -- "$@" "$host_dir/atoms/FieldAtoms.kt"
+fi
 case "$has_gradients$has_background_layers" in
     10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
     11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;

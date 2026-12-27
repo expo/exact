@@ -74,6 +74,7 @@ fn lettered(families: &str) -> Vec<u8> {
 /// map that GTK would draw with.
 #[test]
 fn seeded_live_gtk_text_has_the_fonts_of_the_release_that_it_shows() {
+    use crate::desktop::wait_tests::wait;
     use futures_util::StreamExt;
     use gtk4::pango::{self, prelude::FontMapExt};
     let context = pangocairo::FontMap::default().create_context();
@@ -147,17 +148,15 @@ fn seeded_live_gtk_text_has_the_fonts_of_the_release_that_it_shows() {
     let list = styled(&crate::shaped::stack(9).unwrap());
     let [first, second, last] = [(square, square), (serif, serif), (serif, theme)];
     let mut seen = Vec::new();
-    glib::MainContext::new().block_on(async {
-        while let Some(frame) = frames.next().await {
-            let frame = frame.unwrap();
-            if let Some(change) = frame.fonts {
-                change.run();
-            } else if let Some(width) = frame.title {
-                let width = width.parse::<f32>().unwrap().floor() as i32;
-                seen.push((width, drawn(&list)));
-            }
+    while let Some(frame) = wait(frames.next()).expect("the worker neither sent nor ended") {
+        let frame = frame.unwrap();
+        if let Some(change) = frame.fonts {
+            change.run();
+        } else if let Some(width) = frame.title {
+            let width = width.parse::<f32>().unwrap().floor() as i32;
+            seen.push((width, drawn(&list)));
         }
-    });
+    }
     // The fixture has the font file, which this thread still draws with.
     let _f = worker.join().unwrap();
     // Each offer changes nothing. After the last release, the one before it is back.

@@ -45,7 +45,8 @@ private class RowReveal(
     // must not let an inner view move under a closed dialog or a retired route.
     fun steps(scene: SceneState, root: Int, settled: Boolean = false): List<ListStep> {
         val row = scene.nodes[id] ?: return emptyList()
-        if (row.generation != generation || row.width <= 0f || row.height <= 0f) return emptyList()
+        // An empty box still has a place, such as the spacer above the first row (CSSOM View).
+        if (row.generation != generation) return emptyList()
         val margin = edges[id]
         val before = margin?.get(3) ?: 0f
         val above = margin?.get(0) ?: 0f

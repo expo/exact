@@ -421,7 +421,7 @@ impl<'a> Checker<'a> {
         let keep = light.side(false).ok()?;
         let dark = match dark {
             Folded::One(h) => h,
-            Folded::Pair(l, d) if same(l, keep) => d,
+            Folded::Pair(l, d) if same(&l, &keep) => d,
             Folded::Pair(l, _) => {
                 self.at(&at, "forma-under-light", format!("the light side `{}` is not the default's `{}`: an axis `under scheme=dark` varies the dark side only", l.css(), keep.css()));
                 return None;

@@ -390,10 +390,13 @@ pub(super) fn compile_publication_warned(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("app.contract");
-    let (padded, others): (Vec<_>, Vec<_>) = lowered_warnings
-        .into_iter()
-        .partition(|w| w.id == "lower-width-padding");
-    let mut layout_warnings: Vec<_> = padded
+    let (layout, others): (Vec<_>, Vec<_>) = lowered_warnings.into_iter().partition(|w| {
+        matches!(
+            w.id.as_str(),
+            "lower-width-padding" | "lower-visible-ellipsis"
+        )
+    });
+    let mut layout_warnings: Vec<_> = layout
         .into_iter()
         .map(|w| {
             format!(
