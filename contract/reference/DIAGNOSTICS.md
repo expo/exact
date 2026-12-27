@@ -10849,6 +10849,14 @@ component App:
 Rebuild the plan for … to read exactPage().platform
 ```
 
+### `placed-widgets`
+
+```text
+write `placedWidgets(kind="…")` with the `kind` of an entry of `widgets` in app.json
+resource `…`: no entry of `widgets` in app.json has the kind `…` and a `configuration`
+resource `…`: `placedWidgets(kind="…")` answers `{ readAt: number?, placements: { … }[] }`
+```
+
 ### `screenshot-target`
 
 ```text

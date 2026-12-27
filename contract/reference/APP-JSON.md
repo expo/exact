@@ -287,6 +287,27 @@ The app saves the rows as it saves the value of `refresh`, with the same limits.
 
 iOS keeps the choice. A chosen row that the list no longer has keeps its `id`, so that signing out or a failed request does not undo the choice, and the sheet then shows the `title` of its kind. A chosen row whose `within` no longer matches the other choice reads as `none`.
 
+#### Which widgets a person placed
+
+`placedWidgets(kind="…")` tells the app the choices of the widgets on the Home Screen, so that it loads only the cities that they show:
+
+```text
+type Placement = { country: string?, city: string? }
+type Placed = { readAt: number?, placements: Placement[] }
+
+component App:
+  resource placed = placedWidgets(kind="forecast") as shape Placed
+  derive shown = placed.placements.map(p => p.city ?? "").filter(id => id != "")
+  view:
+    text `Loads ${shown.join(", ")}`
+```
+
+- `kind` names a widget with a `configuration`.
+- `placements` has a record for each different set of choices. Two widgets with the same choices are one record. A field has the name of a parameter: `string?` for the type `entity`, and `string` for `enum`.
+- `readAt` is the time of the list in Unix milliseconds, and `none` before the first one.
+
+The app asks iOS when it starts and each time that it comes to the front. For about a minute after a person edits or removes a widget, iOS can still list the old choices. On other hosts, and in an app with a collection or canvas drawers, the list stays empty and `readAt` stays `none`. In `exact test`, `answer source "placedWidgets" with {"readAt": 1798761600000, "placements": [{"country": "no", "city": "oslo"}]}` gives the list.
+
 ### Your own WidgetKit extension
 
 To keep widgets that you wrote in SwiftUI, put the extension's Swift files and resources in a folder beside `app.json` and name it:
