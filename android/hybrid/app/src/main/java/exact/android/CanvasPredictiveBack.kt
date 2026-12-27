@@ -1,5 +1,6 @@
 package exact.android
 
+import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -30,7 +31,12 @@ internal fun ExactCanvasView.notifyPredictiveBackTransform() {
     if (!ExactPredictiveBack.ENABLED) return
     val listener = onPredictiveBackTransformChanged ?: return
     val pb = predictiveBack
-    val outId = if (renderRootOverride == 0 && pb != null && pb.isActive) pb.outgoingNodeId else 0
+    val outId = when {
+        renderRootOverride != 0 || pb == null || !pb.isActive -> 0
+        // The fields of the page that is in place come into view with it.
+        pb.slidesOver -> pb.incomingNodeId
+        else -> pb.outgoingNodeId
+    }
     val frame = if (outId != 0) currentPredictiveBackFrame() else null
     if (frame == null) return listener(null, 0, 0f, 0f)
     val origin = ExactPredictiveBack.absOriginPx(scene, outId, density)
@@ -211,13 +217,25 @@ internal fun ExactCanvasView.keepLeavingPage(removed: IntArray) {
     if (!ExactPredictiveBack.ENABLED || removed.isEmpty() || !movesPages()) return
     val pb = predictiveBack ?: return
     val page = pb.leavingPage(scene, removed, density) ?: return
-    // The picture has neither the turn nor the offset of the page.
-    if (scene.transforms.hasTransform(page.id) || hasTransform(page.id)) return pb.forgetLeavingPage()
+    if (isOutOfPlace(page.id)) return pb.forgetLeavingPage()
+    record(page, pb.leavesOver)
+}
+
+/** The picture of a page has neither its turn nor its offset. */
+private fun ExactCanvasView.isOutOfPlace(page: Int) = scene.transforms.hasTransform(page) || hasTransform(page)
+
+private fun ExactCanvasView.record(page: SceneNode, over: Boolean) {
     val width = page.shownWidth * density
     val height = page.shownHeight * density
-    ensurePbRender().recordLeaving(width, height) {
+    ensurePbRender().recordLeaving(scene, page, width, height, isDarkMode, over) {
         drawNodeBody(it, page, width, height, childrenCanCache = true, suppressVideoPunch = true)
     }
+}
+
+/** Draw what is left of the old page over the new one, which is in its place. */
+internal fun ExactCanvasView.drawOldPage(canvas: Canvas, pb: PredictiveBackController) {
+    if (!pb.slidesOver) pbRender?.drawCommitExitOverlay(canvas, density, pb)
+    else currentPredictiveBackFrame()?.let { pbRender?.drawOver(canvas, scene, pb.incomingNodeId, it) }
 }
 
 internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean) {
@@ -242,10 +260,12 @@ internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean
     val still = hasOpenDialog || MOTION_TRANSACTION && scene.still || SHARED_ELEMENTS && scene.shared.flying || !movesPages()
     if (pb.onPagesChanged(scene, still, density, width.toFloat(), height.toFloat(), SystemClock.uptimeMillis())) {
         clearCommitSafetyTimer()
-        if (outgoingHasRenderConflict(pb)) {
+        val old = scene.nodes[pb.coveredNodeId]
+        if (outgoingHasRenderConflict(pb) || pb.slidesOver && old != null && isOutOfPlace(old.id)) {
             pb.suppressVisualPreviewKeepSwipe()
         } else {
             if (pressedId != 0 || draggingScroll) cancelActiveInteractionForPredictiveBack()
+            if (pb.slidesOver && old != null) record(old, over = true)
             postOnAnimation(ensurePbRender().stepRunnable)
         }
     }

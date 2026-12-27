@@ -288,6 +288,8 @@ class ExactCanvasView(
         if (ripple.targetId != 0) ripple.follow(scene, renderRootOverride, height / density, gestures::transformFor)
     }
 
+    private val recordsPage get() = ExactPredictiveBack.ENABLED && pbRender?.recording == true
+
     internal fun commitGesture(id: Int, kind: Int, payload: String) {
         // A long press can remove its recognizer before the matching Up.
         if (kind == LONG_PRESS && downTargetId != 0) cancelActivePress()
@@ -576,7 +578,7 @@ class ExactCanvasView(
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
         if (STATUS_BAR_STYLE && pb?.inProgress != true) scene.applyStatus(this, primitives)
         drawPbFrame = when {
-            pb == null || !pb.isActive -> null
+            pb == null || !pb.isActive || pb.slidesOver -> null
             pb.outgoingNodeId != 0 && outgoingHasRenderConflict(pb) -> {
                 pb.suppressVisualPreviewKeepSwipe()
                 pbRender?.discardExitSnapshot()
@@ -604,7 +606,7 @@ class ExactCanvasView(
                 drawPage(canvas)
                 if (SHARED_ELEMENTS) scene.shared.paint(scene, canvas, this)
                 if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
-                    pbRender?.drawCommitExitOverlay(canvas, density, pb)
+                    drawOldPage(canvas, pb)
                 }
             }
             gestures.drawReorderOverlay(canvas) { rec, row ->
@@ -899,7 +901,7 @@ class ExactCanvasView(
         // An overlay hides an inset shadow, as it hides the background.
         if (BOX_SHADOWS && !isOverlayLeaf) scene.drawShadow(canvas, primitives, node, wPx, hPx, null, inset = true)
 
-        if (stacked) {
+        if (stacked && !recordsPage) {
             val save = canvas.save()
             // The view takes its next frame only when it is drawn, also while the poster hides it.
             if (poster != null) {
@@ -979,7 +981,7 @@ class ExactCanvasView(
                     clipTopDp = visTop, clipBottomDp = visBottom,
                     suppressVideoPunch = suppressVideoPunch, skipCovered = true,
                 )
-                if (scene.editableIds.isNotEmpty() && !scene.backdrops.stopped && !(EXIT_MOTION && scene.exits.recording)) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
+                if (scene.editableIds.isNotEmpty() && !scene.backdrops.stopped && !recordsPage && !(EXIT_MOTION && scene.exits.recording)) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
                 if (EXIT_MOTION) scene.exits.draw(scene, target, node.id, primitives)
                 target.restoreToCount(scSave)
             }
@@ -1430,7 +1432,7 @@ class ExactCanvasView(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (ExactPredictiveBack.ENABLED && (w != oldw || h != oldh)) {
-            pbRender?.discardExitSnapshot()
+            pbRender?.discardExitSnapshot(resized = true)
             if (predictiveBack?.isActive == true) notifyPredictiveBackTransform()
         }
         if ((w != oldw || h != oldh) && w > 0 && h > 0) {

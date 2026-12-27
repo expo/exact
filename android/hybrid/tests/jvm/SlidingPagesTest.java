@@ -27,6 +27,7 @@ final class SlidingPagesTest {
     private final ExactCanvasView canvas;
     private int now = 1000;
     private final List<Integer> heard = new ArrayList<>();
+    private final Context context = new Context();
 
     private final int width;
     private final int direction;
@@ -43,7 +44,6 @@ final class SlidingPagesTest {
         scene.getNodes().get(1).setX(left);
         page(2, RED);
         scene.setRoots(new int[]{1});
-        var context = new Context();
         context.getResources().getDisplayMetrics().density = 1;
         canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
@@ -435,7 +435,132 @@ final class SlidingPagesTest {
         same(List.of(true, false), List.of(trial.flies(), trial.slides()), "flies on the way");
     }
 
+    /** Put a view of its own on a page. */
+    private void view(int page, int kind) {
+        node(page * 10 + 2, page).setKind(kind);
+        scene.getNodes().get(page * 10 + 2).setY(200);
+        scene.getNodes().get(page * 10 + 2).setHeight(100);
+        scene.getNodes().get(page).setChildren(new int[]{page * 10, page * 10 + 2});
+    }
+
+    private RenderNode goesOver(int newColor, String why) {
+        var draw = after(0);
+        var picture = pictures(draw, "page-leaving").get(0);
+        same(true, shows(picture.recorded, newColor == RED ? GREEN : RED), why + ": the picture holds the old page");
+        same(List.of(1f, 0f), List.of(picture.alpha, picture.x + 0f), why + ": as it was");
+        same(List.of(true, 255), List.of(canvasShows(draw, newColor), layer(draw)), why + ": the new page is in place");
+        return picture;
+    }
+
+    /** What the canvas draws itself, not through a picture. */
+    private static boolean canvasShows(Canvas canvas, int color) {
+        return canvas.ops.stream().anyMatch(op -> op.color == color)
+            || canvas.drawn.keySet().stream().anyMatch(node -> !node.label.equals("page-leaving") && shows(node.recorded, color));
+    }
+
+    /** A field or a video cannot fade with the canvas, so a picture of the old page goes over the new page. */
+    private static void goesOverAPageWithAView() {
+        for (int kind : new int[]{KIND_FIELD, KIND_VIDEO, KIND_NATIVE_VIEW}) for (int page : new int[]{2, 3}) {
+            var why = "kind " + kind + " on page " + page;
+            var trial = new SlidingPagesTest();
+            if (page == 2) trial.view(2, kind);
+            trial.page(3, GREEN);
+            if (page == 3) trial.view(3, kind);
+            trial.change(new int[0], 2, 3);
+            var picture = trial.goesOver(GREEN, "opens, " + why);
+            var draw = trial.after(60);
+            same(true, picture.alpha > 0 && picture.alpha < 0.5f && picture.x < -5, "on its way, " + why);
+            // The keyboard or a platform tab bar goes with the old page, and the canvas gets another size.
+            trial.canvas.setSizeForTest(400, 756);
+            same(1, pictures(trial.after(10), "page-leaving").size(), "a new size, " + why);
+            trial.rests(GREEN, "open, " + why);
+            trial.change(new int[]{3, 30, 32}, 2);
+            picture = trial.goesOver(RED, "closes, " + why);
+            draw = trial.after(60);
+            same(true, picture.alpha > 0 && picture.alpha < 0.5f && picture.x > 5, "on its way back, " + why);
+            trial.rests(RED, "closed, " + why);
+        }
+    }
+
+    /** The field stays out of the picture also in a scroller, where the canvas draws it. */
+    private static void takesNoPictureOfAField() {
+        var trial = new SlidingPagesTest();
+        var root = new FieldScrollLayout(trial.context);
+        root.addView(trial.canvas);
+        trial.page(3, GREEN);
+        trial.node(32, 30).setKind(KIND_FIELD);
+        trial.scene.getNodes().get(30).setFlags(FLAG_SCROLLS);
+        trial.scene.getNodes().get(30).setChildren(new int[]{32});
+        var edit = new ExactFieldHost.ExactEditText(trial.context);
+        edit.setPortX(123);
+        root.assignPort(edit, 30);
+        trial.change(new int[0], 2, 3);
+        trial.scene.getEditableIds().add(32);
+        trial.after(300);
+        same(true, draws(trial.after(0), 123), "the canvas draws the field");
+        trial.change(new int[]{3, 30, 32}, 2);
+        var picture = trial.goesOver(RED, "closes");
+        same(false, draws(picture.recorded, 123), "the picture holds the field");
+    }
+
+    /** Whether a field shows that is this far from the left. */
+    private static boolean draws(Canvas canvas, float x) {
+        return canvas.ops.stream().anyMatch(op -> op.op.equals("translate") && op.l == x)
+            || canvas.drawn.keySet().stream().anyMatch(node -> draws(node.recorded, x));
+    }
+
+    /** A video keeps the page from following the finger. It leaves once Back has closed it, and not before. */
+    private static void leavesAfterASwipeThatShowedNothing() {
+        for (boolean back : new boolean[]{true, false}) {
+            var trial = new SlidingPagesTest();
+            trial.page(3, GREEN);
+            trial.view(3, KIND_VIDEO);
+            trial.canvas.setVideoAncestorCheck(id -> id == 3 && trial.scene.getNodes().containsKey(32));
+            trial.change(new int[0], 2, 3);
+            trial.rests(GREEN, "open");
+            onPredictiveBackStarted(trial.canvas, 0, 0, false);
+            onPredictiveBackProgressed(trial.canvas, 0.6f, 0, 0);
+            trial.rests(GREEN, "under the finger");
+            if (!back) {
+                onPredictiveBackCancelled(trial.canvas);
+                trial.rests(GREEN, "cancelled");
+                continue;
+            }
+            long token = onPredictiveBackInvoked(trial.canvas);
+            trial.rests(GREEN, "let go");
+            trial.change(new int[]{3, 30, 32}, 2);
+            onPredictiveBackCommitSettled(trial.canvas, token, false);
+            var picture = trial.goesOver(RED, "closes");
+            trial.after(60);
+            same(true, picture.alpha > 0 && picture.alpha < 0.5f && picture.x > 5, "on its way after a swipe");
+            trial.rests(RED, "closed");
+        }
+    }
+
+    /** The page goes on from where the finger let it go, without its field. */
+    private static void goesOnAfterASwipeWithAField() {
+        var trial = new SlidingPagesTest();
+        trial.page(3, GREEN);
+        trial.view(3, KIND_FIELD);
+        trial.change(new int[0], 2, 3);
+        trial.scene.getEditableIds().add(32);
+        trial.rests(GREEN, "open");
+        onPredictiveBackStarted(trial.canvas, 0, 0, false);
+        onPredictiveBackProgressed(trial.canvas, 0.6f, 0, 0);
+        same(true, shows(trial.after(0), GREEN), "under the finger");
+        long token = onPredictiveBackInvoked(trial.canvas);
+        trial.change(new int[]{3, 30, 32}, 2);
+        onPredictiveBackCommitSettled(trial.canvas, token, false);
+        var picture = pictures(trial.after(40), "pb-exit");
+        same(true, picture.size() == 1 && shows(picture.get(0).recorded, GREEN) && picture.get(0).alpha < 1, "goes on");
+        trial.rests(RED, "closed");
+    }
+
     static void run() {
+        goesOverAPageWithAView();
+        takesNoPictureOfAField();
+        leavesAfterASwipeThatShowedNothing();
+        goesOnAfterASwipeWithAField();
         opens();
         closes();
         turnsRoundOnTheWay();
