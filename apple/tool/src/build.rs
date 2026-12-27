@@ -11,23 +11,6 @@ use std::{
 };
 use swift_hooks::swift;
 
-#[derive(Clone, Copy, Debug)]
-pub struct Options {
-    pub simulator: bool,
-    pub development: bool,
-    pub reference: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Product {
-    pub bundle: PathBuf,
-    pub executable: PathBuf,
-    pub identifier: String,
-    pub executable_bytes: u64,
-    pub bundle_bytes: u64,
-    pub ledger: BTreeMap<String, u64>,
-}
-
 pub fn prebuild(simulator: bool) -> Result<()> {
     prepare_catalogue(simulator).map(drop)
 }
@@ -136,7 +119,7 @@ pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
 pub use products::{
     build, build_app, build_app_from, build_image_field_probe, build_resident, build_resident_from,
-    compile_app, compile_app_from, product_directory,
+    compile_app, compile_app_from, product_directory, Options, Product,
 };
 mod paths;
 use paths::{cargo_home, list_fixtures, source_paths, SwiftFiles};

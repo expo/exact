@@ -860,9 +860,20 @@ pub fn repair_for(key: &str) -> Option<&'static str> {
     repairs().find_map(|(name, fix)| (name == key).then_some(fix))
 }
 
+#[cfg(not(exact_core_product))]
+const MIDI: &str = "No host runs the built-in MIDI, and no grant enables it. To read notes from a keyboard on the web and in standalone iOS and Android apps, run `exact module install midi`";
+
 fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
         ("list.section-reorder", "Use a flat virtualized list, or remove reorderdrop and reorderFor"),
+        #[cfg(not(exact_core_product))]
+        ("resource.exactMIDI", MIDI),
+        #[cfg(not(exact_core_product))]
+        ("completion.exactMIDI", MIDI),
+        #[cfg(not(exact_core_product))]
+        ("command.requestMIDIAccess", MIDI),
+        #[cfg(not(exact_core_product))]
+        ("command.sendMIDI", MIDI),
         #[cfg(not(exact_core_product))]
         ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
         #[cfg(not(exact_core_product))]

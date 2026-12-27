@@ -91,6 +91,11 @@ pub(crate) fn text_action(kind: Kind, meta: Option<&TerminalNodeMeta>) -> bool {
         && meta.is_some_and(|m| m.has_press || m.href.is_some())
 }
 
+#[cfg(feature = "app-surfaces")]
+pub(crate) fn canvas_source(node: u32, generation: u32) -> String {
+    format!("\0canvas/{node}/{generation}")
+}
+
 /// A node that a key can reach, where the frame shows it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Control {
@@ -903,6 +908,10 @@ fn node<'scene, const HARDWARE: bool>(
         }
     }
     let source = meta.and_then(|m| m.image_source.as_deref());
+    #[cfg(feature = "app-surfaces")]
+    let canvas = (kind == Kind::Canvas).then(|| canvas_source(id, record.generation));
+    #[cfg(feature = "app-surfaces")]
+    let source = canvas.as_deref().or(source);
     let picture = source.and_then(|key| view.pictures.get(key).filter(|_| alpha != 0));
     let mut background = 0;
     if let Some(p) = fill.filter(|_| !moving && !navigation.transparent(id)) {
@@ -1093,7 +1102,9 @@ fn node<'scene, const HARDWARE: bool>(
     }
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
     if out.rows.is_none()
-        && (flags & reachable != 0 || text_action(kind, meta))
+        && (flags & reachable != 0
+            || text_action(kind, meta)
+            || (cfg!(feature = "app-surfaces") && kind == Kind::Canvas))
         && !navigation.inert(snapshot, view.companion, id)
     {
         out.controls.push(target());

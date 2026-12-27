@@ -233,6 +233,19 @@ impl Session {
         }
     }
 
+    /// Fire what is due now, without the host's timer. A task can make another due, so the bound
+    /// ends only a chain that never settles.
+    #[cfg(any(exact_clock, not(exact_core_product)))]
+    pub(crate) fn run_due(&mut self, loader_now_ms: u64) {
+        for _ in 0..16 {
+            let due = self.next_deadline().filter(|due| due.delay_ms <= 0.0);
+            let Some(due) = due else { break };
+            if self.wake_deadline(due.token, loader_now_ms) != WakeOutcome::Ran {
+                break;
+            }
+        }
+    }
+
     #[doc(hidden)]
     pub fn set_test_clock_ms(&mut self, ms: f64) {
         self.install_live_clock();
