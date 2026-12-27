@@ -3979,7 +3979,9 @@ and request it from a foreground `present` operation.
 For camera capture, supply a localized, nonblank purpose in
 `apple.permissions.NSCameraUsageDescription`. On Android, declare
 `android.permission.CAMERA` as a literal `uses-permission` in the package's
-`android/AndroidManifest.xml` and approve it in `android.permissions`.
+`android/AndroidManifest.xml` and approve it in the array
+`android.permissions` of `app.json`. The top-level `permissions`, with usage
+text for each name, is for the [standard packages](PACKAGES.md).
 Ask for access from the foreground request. For example, call
 `try await self.context.request(.camera, for: call)` in Swift or
 `context.requestPermission("android.permission.CAMERA")` in Kotlin.
