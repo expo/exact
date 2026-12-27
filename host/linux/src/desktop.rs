@@ -105,7 +105,6 @@ use gtk4::{
     Button, DrawingArea, Entry, Fixed, Label, Widget, Window,
 };
 use native::Native;
-
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
