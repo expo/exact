@@ -35,6 +35,7 @@ mod tests;
 mod use_node;
 mod vnext;
 
+pub use arms::settled;
 use arms::{inline_when, Expansion};
 pub use derives::resolved_derives;
 use owned::Gate;

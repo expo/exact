@@ -8,7 +8,7 @@ pub(super) fn uikit(plan: &Plan, inputs: exact_core_engine::HostInputs) -> CoreE
     with_row_inset(plan, inputs, 20.)
 }
 
-fn with_row_inset(
+pub(super) fn with_row_inset(
     plan: &Plan,
     mut inputs: exact_core_engine::HostInputs,
     inset: f32,

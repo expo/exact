@@ -1082,7 +1082,10 @@ component App:
         unreachable!("the app has no port");
     };
     contract::check_plan_target(&plan, target, Some(&map), &path).unwrap();
-    let named = plan.strings.iter().any(|s| s.contains("MapFilter"));
+    let named = plan
+        .strings
+        .iter()
+        .any(|s| s.contains("MapFilter") || s.contains("MapUser"));
     (exact_module_schema::local::maps::Level::of(&plan), named)
 }
 
@@ -1103,6 +1106,114 @@ fn points_in_a_branch_that_never_shows_link_no_code() {
 fn the_word_points_brings_no_records_of_points() {
     let (_, named) = map_without_points("map-points-word", "", "web");
     assert!(!named);
+}
+
+#[test]
+fn only_the_web_draws_a_supplied_position() {
+    use exact_module_schema::local::maps::Level;
+    let app = App::new("map-user");
+    app.write("app.json", r#"{"app":{"id":"example.position","name":"Position"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"https://example.com/style.json"}}}"#);
+    let path = app.write(
+        "app.contract",
+        "use Places from \"./places.contract\"\ncomponent App:\n  view:\n    Places()\n",
+    );
+    let source = r#"use Map, MapCenter from "@exact/maps"
+type Page = { platform: string }
+component Places:
+  resource page = exactPage() as shape Page
+  derive center = MapCenter(latitude=1, longitude=2)
+  view:
+    map center=center zoom=12 width=300 height=320:
+      if page.platform == "web":
+        map-user center=center accuracy=400 heading=90
+      else:
+        map-marker id="me" coordinate=center label="Me"
+"#;
+    let check = |program: &str, target: &str| {
+        app.write("places.contract", program);
+        let mut session = contract::CompileSession::new();
+        let compiled = session.check_target(&path, Some(target), &mut Default::default())?;
+        let contract::PortCompiled::Ordinary(plan, map) = compiled else {
+            unreachable!()
+        };
+        contract::check_plan_target(&plan, target, Some(&map), &path)?;
+        Ok::<_, Vec<contract::CompileError>>(plan)
+    };
+    let web = check(source, "web").unwrap();
+    assert_eq!(Level::of(&web), Level::User);
+    assert!(!web.strings.iter().any(|s| s.contains("MapFilter")));
+    let unguarded = source
+        .replace("  resource page = exactPage() as shape Page\n", "")
+        .replace("page.platform == \"web\"", "true");
+    let portable = check(&unguarded, "web").unwrap();
+    for target in ["ios", "macos", "android"] {
+        assert_eq!(Level::of(&check(source, target).unwrap()), Level::Layers);
+        let errors = check(&unguarded, target).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e
+                .file
+                .as_deref()
+                .is_some_and(|f| f.ends_with("places.contract"))
+                && e.message.contains("`map-user`")
+                && e.message.contains("`map-marker`")),
+            "{target}: {errors:?}"
+        );
+        let saved = contract::check_plan_target(&portable, target, None, &path).unwrap_err();
+        assert!(saved[0].message.contains("`map-user`"), "{saved:?}");
+    }
+    let both = source.replace(
+        "        map-user",
+        "        map-points src=\"https://example.com/places.geojson\" cluster\n        map-user",
+    );
+    assert_eq!(
+        Level::of(&check(&both, "web").unwrap()),
+        Level::PointsAndUser
+    );
+    for (from, to, says) in [
+        ("center=center accuracy", "accuracy", "center"),
+        ("heading=90", "heading=\"north\"", "heading"),
+        ("coordinate=center", "coordinate=123", "coordinate"),
+    ] {
+        let errors = check(&unguarded.replace(from, to), "web").unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains(says)),
+            "{to}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn a_fallback_to_the_whole_program_links_its_map_layers() {
+    let app = App::new("map-fallback");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.fog","name":"Fog"},"packages":["@exact/maps","@exact/shader"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#,
+    );
+    // Only the selected program sees a literal zero for renderScale and refuses it.
+    app.write(
+        "app.contract",
+        r#"use shader from "@exact/shader"
+use Map, MapCenter from "@exact/maps"
+type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      map center=MapCenter(latitude=1, longitude=2) zoom=12 width=300 height=320:
+        if page.platform != "web":
+          map-user center=MapCenter(latitude=1, longitude=2)
+      canvas id="fog" surface=shader(src="assets/fog.wgsl", renderScale=(page.platform == "web" ? 0 : 1)) height=80
+"#,
+    );
+    diagnostics(
+        &app.run(&["app.contract", "--target", "web", "--json", "-o", "o.plan"]),
+        0,
+    );
+    let plan = exact_plan::Plan::decode(&fs::read(app.0.join("o.plan")).unwrap()).unwrap();
+    assert_eq!(
+        exact_module_schema::local::maps::Level::of(&plan),
+        exact_module_schema::local::maps::Level::User
+    );
 }
 
 fn conditional_markers(name: &str, declarations: &str, members: &str) {
