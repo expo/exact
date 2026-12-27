@@ -2,6 +2,16 @@
 use super::*;
 use exact_plan::collection::{Admission, CollectionPlan, ORIGIN};
 
+/// Whether the window needs the desktop's clock. The same sample supplies the language of `t`.
+pub fn needs_clock(plan: &Plan) -> bool {
+    plan.locale.is_some()
+        || plan
+            .resources
+            .iter()
+            .any(|r| plan.str(r.source) == "exactTime")
+        || has_datetime(plan)
+}
+
 pub fn has_datetime(plan: &Plan) -> bool {
     plan.bindings
         .iter()
@@ -29,7 +39,7 @@ pub(super) fn validated(
         || (!linked && !p.modules.is_empty())
         || p.sources.iter().any(|s| {
             let name = p.str(s.name);
-            name != "exactTime"
+            !matches!(name, "exactTime" | "exactViewport")
                 && !(linked && p.module_named(name).is_some())
                 && (!scripted || exact_plan::host_owned_source(name))
         })

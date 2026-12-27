@@ -64,7 +64,7 @@ class FocusStopsTest {
         for (id in listOf(FIRST, LAST)) node(id, KIND_FIELD).also { scene.editableIds.add(id) }
         for (id in listOf(SAVE, DELETE)) node(id, KIND_PRESSABLE, FLAG_PRESSABLE).apply { role = ROLE_BUTTON; bgColor = Color.CYAN }
         val slider = node(VOLUME, KIND_RANGE)
-        scene.readSlider(slider, ByteBuffer.allocate(16).putFloat(5f).putFloat(0f).putFloat(10f).putFloat(1f).apply { flip() })
+        scene.readSlider(slider, ByteBuffer.allocate(17).putFloat(5f).putFloat(0f).putFloat(10f).putFloat(1f).put(0).apply { flip() })
         for (id in listOf(BOX, DRAWING)) node(id, flags = KEYS)
         node(PASSED, flags = KEYS or PASSED_BY)
         node(OFF, flags = KEYS or FLAG_DISABLED)

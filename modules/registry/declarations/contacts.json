@@ -3,7 +3,8 @@
     "ContactProperty": [
       "name",
       "email",
-      "tel"
+      "tel",
+      "address"
     ]
   },
   "kind": "module-schema",
@@ -24,7 +25,7 @@
         },
         "properties": {
           "optional": false,
-          "type": "enum<name|email|tel>[]",
+          "type": "enum<name|email|tel|address>[]",
           "wire": {
             "item": {
               "kind": "named",
@@ -49,7 +50,73 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "ContactAddress": {
+      "addressLine": {
+        "optional": false,
+        "type": "string[]",
+        "wire": {
+          "item": {
+            "kind": "string",
+            "max_bytes": 4096
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "city": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "country": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "dependentLocality": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "postalCode": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "region": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      }
+    },
     "ContactInfo": {
+      "address": {
+        "optional": false,
+        "type": "ContactAddress[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "ContactAddress"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
       "email": {
         "optional": false,
         "type": "string[]",

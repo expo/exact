@@ -339,6 +339,7 @@ impl Host {
         hooks.line_room = selection::line_room(plan);
         hooks.face_options = selection::face_options(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
+        hooks.owner.sibling_scrolls = swift_hooks::sibling_scrolls(plan);
         hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
         hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
         let carrier = CapturedInputs::CLOCK_SHOWN;
@@ -372,6 +373,10 @@ impl Host {
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
         files.swift(hooks.button, "glass/ButtonConfiguration");
+        files.swift(
+            hooks.button && exact_core_plan::shrinking_titles(plan),
+            "glass/ButtonFit",
+        );
         let prominent_glass = hooks.button && exact_core_link::plan_uses_prominent_glass(plan);
         files.swift(prominent_glass, "glass/ButtonInk");
         files.swift(hooks.button, "swift/BoxlessControl");

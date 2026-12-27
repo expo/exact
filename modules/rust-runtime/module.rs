@@ -9,9 +9,18 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+#[path = "later.rs"]
+pub(super) mod later;
+
+/// The end of a call in a program that takes its answer later.
+pub(super) trait Program: Sync {
+    fn reply(&self) -> Result<Box<dyn later::Reply>, String>;
+}
+
 pub struct Context<'a> {
     data_dir: &'a Path,
     cancelled: &'a AtomicBool,
+    program: Option<&'a dyn Program>,
     #[cfg(exact_streams)]
     pub(super) output: Option<std::sync::Arc<dyn super::stream::Output>>,
     #[cfg(exact_app_window)]
@@ -23,11 +32,17 @@ impl<'a> Context<'a> {
         Self {
             data_dir,
             cancelled,
+            program: None,
             #[cfg(exact_streams)]
             output: None,
             #[cfg(exact_app_window)]
             window: None,
         }
+    }
+
+    pub(super) fn in_program(self, program: &'a dyn Program) -> Self {
+        let program = Some(program);
+        Self { program, ..self }
     }
 
     #[cfg(exact_app_window)]
@@ -60,6 +75,23 @@ impl<'a> Context<'a> {
 
     pub fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
+    }
+
+    /// Answer this call with what `work` returns. On Linux and Windows `work` has a thread of its
+    /// own, so return what this gives at once, and the module's next call runs. Other hosts wait
+    /// for `work` here. It gets a function that says whether the call was cancelled.
+    pub fn later<T: Into<Json>>(
+        &self,
+        work: impl FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        #[cfg(exact_streams)]
+        if self.output.is_some() {
+            return Err("this call has no later answer to give".into());
+        }
+        match self.program {
+            Some(program) => later::answer(program.reply()?, work),
+            None => later::guarded(|| work(&|| self.cancelled())),
+        }
     }
 }
 
