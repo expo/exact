@@ -57,7 +57,7 @@ pub struct Packages {
     pub calls: bool,
     pub background_calls: bool,
     /// A tap on a reminder can open a page.
-    pub(in crate::build) reminder_paths: bool,
+    pub reminder_paths: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
     /// Swift that makes the providers that work from the start of a window.
@@ -1348,6 +1348,9 @@ impl Packages {
             let path = ctx.out.join("ProtocolRoutes.swift");
             fs::write(&path, swift).map_err(|e| e.to_string())?;
             sources.push(path);
+        }
+        if self.reminder_paths && ctx.sdk_name == "macosx" {
+            sources.push(root().join("modules/packages/notifications/swift/MacReminderTap.swift"));
         }
         return_if!(!self.selected() => self.write_receipt(ctx).map(|()| Vec::new()));
         let sdk = root().join("modules/apple-runtime");

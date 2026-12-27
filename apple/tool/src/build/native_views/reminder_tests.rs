@@ -53,6 +53,22 @@ fn only_an_app_with_a_reminder_path_links_the_tap() {
     }
 }
 
+#[test]
+fn a_mac_app_with_a_reminder_path_compiles_the_tap_into_its_own_host() {
+    let route = root().join("modules/packages/notifications/tests/route");
+    let app = tempfile::tempdir().unwrap();
+    fs::copy(route.join("app.json"), app.path().join("app.json")).unwrap();
+    let entry = app.path().join("app.contract");
+    let source = fs::read_to_string(route.join("app.contract")).unwrap();
+    let plain = source.replace(r#", tapUrl=path("batch", id)"#, "");
+    for (source, linked) in [(source, true), (plain, false)] {
+        fs::write(&entry, source).unwrap();
+        let packages = macos(&contract::compile_path(&entry).unwrap(), app.path()).unwrap();
+        assert_eq!(packages.reminder_paths, linked);
+        assert_eq!(packages.can_register(), !linked);
+    }
+}
+
 /// Exercise each provider alone and in combination on the hosts that support it.
 fn check_reminder_providers(check: impl Fn(&str, &Packages)) {
     let schedule = r#"scheduleLocal(id="review", title="Read", body="Chapter 3", at=due, requestPermission=true)"#;

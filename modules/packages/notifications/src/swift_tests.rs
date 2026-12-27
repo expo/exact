@@ -406,3 +406,26 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
         }
     });
 }
+
+#[test]
+#[ignore = "hourly: compiles MacReminderTap.swift with swiftc"]
+fn a_tap_opens_its_page_on_a_mac() {
+    let doubles = include_str!("../tests/ReminderTapProbe.swift");
+    let start = doubles.find("final class UNNotificationRequest").unwrap();
+    let end = doubles.find("final class Taps").unwrap();
+    let probe = include_str!("../tests/MacReminderTapProbe.swift").to_owned()
+        + &doubles[start..end]
+            .replace("let targetScene: UIScene?", "let targetScene: Never?")
+            .replace("_ scene: UIScene?", "_ scene: Never?");
+    let router = ADAPTER.replace("public ", "");
+    let tap = include_str!("../swift/MacReminderTap.swift").replace(
+        "import AppKit\nimport ExactNotifications\nimport UserNotifications\n",
+        "",
+    );
+    let sources = format!("{router}\n{tap}");
+    run_slice_probe("local", &sources, &probe, "mac-tap").unwrap();
+    let anchor = "      reminderDelegate = NSApp?.delegate as? UNUserNotificationCenterDelegate\n";
+    assert_eq!(sources.matches(anchor).count(), 1);
+    let error = run_slice_probe("local", &sources.replace(anchor, ""), &probe, "mac-lost");
+    assert!(error.unwrap_err().contains("the tap opened no page"));
+}

@@ -10,6 +10,8 @@ import UserNotifications
 
 #if os(iOS)
   import UIKit
+#elseif os(macOS)
+  import AppKit
 #endif
 
 /// The start of the identifier of every request that this package adds.
@@ -335,6 +337,8 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     self.prior = prior
     #if os(iOS)
       reminderDelegate = UIApplication.shared.delegate as? UNUserNotificationCenterDelegate
+    #elseif os(macOS)
+      reminderDelegate = NSApp?.delegate as? UNUserNotificationCenterDelegate
     #endif
     super.init()
   }
