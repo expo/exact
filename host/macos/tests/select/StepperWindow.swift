@@ -76,11 +76,35 @@ extension ExactMacAppDelegate {
     previews(13)
     precondition(host.performAccessiblePress(lock) && !stepper.isEnabled)
     precondition(host.performAccessiblePress(lock) && stepper.isEnabled)
+    for (name, last, before) in [
+      ("Uneven", "10000", "0"), ("Tenths", "0.3", "0.2"), ("Below zero", "0", "-0.1"),
+    ] {
+      let button = scene.order.first { scene.name($0) == name }!
+      precondition(host.performAccessiblePress(button))
+      func expect(_ value: String, _ log: String, _ count: Int) {
+        let texts = scene.order.map { scene.text($0) }
+        guard texts.contains("\(value): \(log)"), texts.contains("Previews \(count)") else {
+          fatalError("\(name): expected \(value) after \(log), \(count) previews, got \(texts)")
+        }
+      }
+      expect(last, "", 0)
+      _ = cell.accessibilityPerformIncrement()
+      expect(last, "", 0)
+      _ = cell.accessibilityPerformDecrement()
+      expect(before, "\(before) ", 1)
+      _ = cell.accessibilityPerformIncrement()
+      expect(last, "\(before) \(last) ", 2)
+      guard stepper.doubleValue == stepper.maxValue else {
+        fatalError("\(name) reaches \(stepper.maxValue)")
+      }
+    }
     view.resetForRecycle(newId: 42)
     precondition(stepper.minValue == 0 && stepper.maxValue == 100 && stepper.increment == 1)
     view.updateBounds(
       ExactSceneFormControl(node: 42, flags: 4, value: 0.3, min: 0, max: 1, step: 0.1))
     _ = cell.accessibilityPerformDecrement()
-    precondition(Float(stepper.doubleValue) == 0.2 && stepper.maxValue == 1)
+    guard stepper.doubleValue == 0.2 && stepper.maxValue == 1 else {
+      fatalError("expected 0.2 of 1 after reuse, got \(stepper.doubleValue) of \(stepper.maxValue)")
+    }
   }
 }

@@ -250,8 +250,7 @@ extension SessionView {
     #if SCROLL && VIEWPORT && NAV_CHROME
       // Navigation can retag a controller without moving its view.
       var checkScrollRoutes = navChanged && !scrollInsets.routes.isEmpty
-      // Removing an inline header can briefly enlarge the list before
-      // UIKit reveals the bar. Save the reader before that frame clamps it.
+      // Save the position before removing an inline header briefly enlarges the list.
       var barReaders: [(UInt32, UIScrollView, ViewportScrollInsets.Position)] = []
       let insetBarChanges =
         revision.chrome.compactMap { row -> UInt32? in
@@ -605,8 +604,7 @@ extension SessionView {
             worked("ordered", id)
             parent.bringSubviewToFront(outlet)
             self.reordered(parent)
-            // The navigation controller owns this view. The scene's view index
-            // cannot use it to decide which siblings are already in order.
+            // The scene index cannot order siblings of a view owned by navigation.
             let key = ObjectIdentifier(parent)
             orderKeeps[key] = []
             lastView[key] = outlet
@@ -801,8 +799,7 @@ extension SessionView {
     #else
       let titleCoverageChanged = false
     #endif
-    // Selecting the bar's scroll view can supply both native insets. Only
-    // add missing clearance after selection, then resolve explicit positions.
+    // Select first so native bar insets count toward clearance.
     #if VIEWPORT
       let cover = viewportCover
       #if SCROLL

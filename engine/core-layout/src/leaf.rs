@@ -362,6 +362,11 @@ impl CoreLeaf {
                     size if k == LayoutKind::Switch && size != [0; 2] => size,
                     _ => [w, h],
                 };
+                #[cfg(not(exact_core_product))]
+                let h = match k {
+                    LayoutKind::Range => self.measurer.borrow().slider_height().unwrap_or(h),
+                    _ => h,
+                };
                 #[cfg(exact_select_control)]
                 let [w, h] = self.select_size([w, h], font)?;
                 let mut m = control(w, h);
