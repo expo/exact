@@ -90,10 +90,11 @@ pub(super) fn product_literal(
         column
     };
     let chosen = match value.as_str().filter(|_| !b.written) {
-        Some("-exact-grouped-list-bottom" | "-exact-grouped-compact-list-top") => Some(column),
-        // The section's top margin is a literal, which the session's column decides.
+        Some("-exact-grouped-list-bottom") => Some(column),
+        // A list writes these spaces as literals too, which the session's column decides.
         Some(
-            "-exact-grouped-section-bottom"
+            "-exact-grouped-compact-list-top"
+            | "-exact-grouped-section-bottom"
             | "-exact-grouped-section-bottom-footer"
             | "-exact-grouped-compact-section-bottom",
         ) => Some(session),

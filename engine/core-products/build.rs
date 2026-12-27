@@ -77,6 +77,7 @@ fn main() {
         ("display-fill", plan, "display-length-fill"),
         ("display-nested", plan, "display-length-nested"),
         ("route", "fixtures", "route-product"),
+        ("compact-top", "fixtures", "compact-top"),
     ];
     let fixtures = sources.into_iter().map(|(name, dir, stem)| {
         let path = format!("{dir}/{stem}.contract");
@@ -88,6 +89,7 @@ fn main() {
     let write = |name: &str, variant: &str, plan: exact_plan::Plan, native: bool| {
         let links = match (name, native) {
             ("box-math" | "row-math", _) => exact_core_link::emit_android(&plan),
+            ("compact-top", _) => emit_appkit(&plan, false, false, true, false),
             ("live-font", _) => emit_uikit_development(&plan, false, false, true, false),
             (_, true) => emit_uikit(&plan, false, false, true, false),
             _ => emit(&plan),

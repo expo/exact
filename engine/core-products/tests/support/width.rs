@@ -225,3 +225,51 @@ fn computed_scroll_padding_credits_only_the_safe_area() {
         (41., 34., 1)
     );
 }
+
+/// Open the app and press each button in turn, reading one coordinate of the nodes after each step.
+fn trace(
+    mut engine: impl Engine,
+    presses: &[&str],
+    ids: &[&str],
+    read: fn(&Snapshot, Node) -> f32,
+) -> Vec<Vec<f32>> {
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut steps = Vec::new();
+    for press in std::iter::once(None).chain(presses.iter().map(Some)) {
+        if let Some(id) = press {
+            let node = find(&mut engine, id);
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted, "{id}");
+        }
+        drain_scene(&mut engine, &mut scene);
+        steps.push(
+            ids.iter()
+                .map(|id| read(&scene, find(&mut engine, id)))
+                .collect(),
+        );
+    }
+    steps
+}
+
+/// The Mac takes `compact` with its ordinary spacing, however the list reaches it.
+#[test]
+fn a_compact_mac_list_keeps_its_top_space_when_a_class_restores_it() {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/compact-top.links.rs"));
+    let plan = include_bytes!(concat!(env!("OUT_DIR"), "/compact-top.plan"));
+    let plan = Plan::decode(plan).unwrap();
+    let product = CoreEngine::<
+        { L.data.is_some() },
+        { edits(&L) },
+        { routes(&L) },
+        { L.selection() },
+    >::product(&plan, 7, measured(), L.in_column(StyleColumn::Web))
+    .unwrap();
+    let top = |scene: &Snapshot, node| {
+        let above = std::iter::successors(Some(node), |&node| scene.parent(node));
+        above.map(|node| scene.item(node).unwrap().node.y).sum()
+    };
+    let steps = trace(product, &["toggle", "toggle"], &["written", "chosen"], top);
+    // Each card is 12 below its list's padding: 23 as written and as restored, or the class's 50.
+    assert_eq!(steps, [[79., 222.], [79., 249.], [79., 222.]]);
+}
