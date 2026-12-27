@@ -52,6 +52,12 @@ fn a_stream_reaches_the_engine_in_order_and_each_seed_is_refused() {
             "SystemClock.elapsedRealtime()",
         ),
         (
+            "waiting",
+            "a wake ends the current wait and leaves the next wait alone",
+            "        open.values.forEach(EventStream::retryNow)\n",
+            "",
+        ),
+        (
             "asleep",
             "an app that slept hears once that the stream was silent",
             "kind >= CLOSED && due",
