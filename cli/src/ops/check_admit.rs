@@ -285,6 +285,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.scrolldragend" => "Use `scrollend` here: it runs once the content has come to rest, momentum included. Only Android reports that a finger let go or lost the touch.",
         "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup" => "This host does not report it yet. The web, iOS, macOS, Windows and Android do. Here use `press` for a tap or `longpress` for a hold.",
         "handlers.event.scrollsnapchange" => "Only the web and Android report which element a scroller came to rest on. Here, keep the offset that `scroll` reports and work out the element from the width of a card and the gap in `scrollend`.",
+        "handlers.event.pinch" | "handlers.event.pinchrelease" => "Only the web and Android report a pinch. Here, put buttons beside it that run the same action.",
         "resource.exactGeometry.visibleKeys" => "Only the web and Android report which rows of a list show. On iOS and macOS, put `intersect` on each row and keep the keys whose last entry had `isIntersecting`. On Linux, `scroll` on the list reports the first row as `firstVisibleKey`.",
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web answers what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
@@ -292,7 +293,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
         "command.captureScreenshot" | "handlers.event.capture" => "Keep `captureScreenshot` and `capture` in an entry for Android. No other native host saves a picture of a `canvas` yet.",
         "command.openFind" => "Remove `openFind` from this entry. Only iOS and macOS open the system's Find bar in an `iframe`.",
-        "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS and macOS can say what a field has selected.",
+        "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS, macOS and Linux can say what a field has selected.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",
         "value.style.fit" => TEXT_FIT_REPAIR,
@@ -385,7 +386,18 @@ fn ios_module_refusal(
             calls.insert(format!("`{name}` from `{package}`"));
         }
     }
+    let blur = calls.len() == 1 && calls.contains("`dismiss` from `@exact/keyboard`");
     let calls = calls.into_iter().collect::<Vec<_>>().join(", ");
+    if blur {
+        let repair = "Call `blur()`, which needs no package and works on every host.";
+        let message = format!("The iOS host has no linked provider for {calls}. {repair}");
+        return host_finding(
+            message,
+            Some("modules.send".into()),
+            Some(repair.into()),
+            ranges,
+        );
+    }
     let repair = "Create an app-owned module with `exact module new <slug>`. Implement the operation in `modules/<slug>/ios/` and import it from `local/<slug>`.";
     let message = format!(
         "The iOS host has no linked provider for {calls}. Grants cannot add a provider. {repair}"
@@ -612,7 +624,8 @@ pub(super) fn push_admission_missing(
                 (audio.or_else(|| guidance_for(key, count, sites)))
                     .or_else(|| binding_repair(key).map(String::from))
             };
-            let hint = match key.starts_with("command.") && host != "preview" {
+            let elsewhere = !matches!(key.as_str(), "command.requestMIDIAccess" | "command.sendMIDI");
+            let hint = match key.starts_with("command.") && host != "preview" && elsewhere {
                 true => Some([hint, Some(omit_call(host))].into_iter().flatten().collect::<Vec<_>>().join(" ")),
                 false => hint,
             };

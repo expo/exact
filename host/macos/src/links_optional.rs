@@ -154,6 +154,8 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
 "#] else r#"@inline(__always) func macSuppressesFocusRing(_ flags: UInt32) -> Bool { false }
 @inline(__always) func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {}
 "#);
+    swift_sources!(swift; selected.key_target => ["struct MacKeyFocus { let id: UInt32? }\n"]
+        else "struct MacKeyFocus { init(id: UInt32?) {}\n  var id: UInt32? { nil } }\n");
     swift_sources!(swift; selected.key_releases => [
         include_str!("../swift/KeyRelease.swift"),
         r#"let macKeyFlags = SceneFlag.fieldKey | SceneFlag.keyCapture
