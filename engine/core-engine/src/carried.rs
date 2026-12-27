@@ -523,7 +523,11 @@ pub(super) fn button_face_row(
             face.image_padding = val;
             face.flags |= 1 << 4;
         }
-        face.corner_style = s.control_corner_style();
+        // Face 6 carries an explicit radius, so the sixth named style uses 7.
+        face.corner_style = match s.control_corner_style() {
+            6 => 7,
+            other => other,
+        };
     }
     let styles = || computed_style.into_iter().chain(caption_style);
     if let Some(s) = styles().find(|s| s.written(P::TEXT_ALIGN)) {

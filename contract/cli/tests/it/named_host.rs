@@ -150,3 +150,37 @@ fn a_warning_of_one_host_is_said_for_that_host() {
         assert_eq!(said(&source, r#""web":{}"#, None), [symbol]);
     }
 }
+
+#[test]
+fn circular_buttons_need_an_apple_host_and_a_symbol() {
+    let source = r#"component App:
+  view:
+    button buttonStyle="bordered" aria-label="Close" -exact-corner-style="circle":
+      image "symbol:close"
+"#;
+    let check = |host, app: &str| {
+        contract::CompileSession::new().check_path_source_for_target(
+            std::path::Path::new("app.contract"),
+            app,
+            Some(host),
+        )
+    };
+    for host in ["ios", "macos"] {
+        let report = check(host, source);
+        assert!(report.ok, "{host}: {:?}", report.diagnostics);
+        let text = source.replace("image", "text");
+        assert!(!check(host, &text).ok);
+    }
+    for host in ["android", "linux", "web"] {
+        let report = check(host, source);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.error.message.contains("-exact-corner-style")
+                    && d.error.message.contains("Omit")),
+            "{host}: {:?}",
+            report.diagnostics
+        );
+    }
+}

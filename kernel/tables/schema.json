@@ -2192,7 +2192,8 @@
         "small",
         "medium",
         "large",
-        "capsule"
+        "capsule",
+        "circle"
       ],
       "default": "dynamic"
     },

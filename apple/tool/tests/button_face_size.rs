@@ -476,6 +476,26 @@ struct ButtonFaceSizeMain {
     host.controlFace(20)
     check(host.flushButtonFaceSizes(), "reused recycled button must report its face again")
 
+    snap.childrenMap[20] = [21]
+    for symbol in ["chevron.forward", "ellipsis"] {
+      snap.setSymbol(21, source: symbol)
+      var small: Float = 0
+      for size: UInt32 in [2, 3] {
+        snap.faces[20] = ButtonFaceOverride(style: 6, controlSize: size, cornerStyle: 7)
+        host.controlFace(20)
+        check(host.flushButtonFaceSizes(), "changing the circle must report its new size")
+        let report = host.reportedBatches.last![0]
+        check(report.2 == report.3 && report.2 > small, "circle size \(size): \(report)")
+        small = report.2
+        btn2.frame.size = CGSize(width: CGFloat(report.2), height: CGFloat(report.3))
+        btn2.layoutIfNeeded()
+        let center = btn2.imageView!.center
+        check(btn2.configuration?.cornerStyle == .capsule
+          && abs(center.x - btn2.bounds.midX) <= 1 && abs(center.y - btn2.bounds.midY) <= 1,
+          "circle must center \(symbol) at size \(size): \(center) in \(btn2.bounds)")
+      }
+    }
+
     // Case 10: a right-to-left button is the mirror of the same left-to-right one, and its
     // chevron points along the line.
     func look(_ rtl: Bool, _ align: UInt32) -> (title: CGRect, symbol: CGRect, right: Bool) {
@@ -663,7 +683,7 @@ func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor { .label }
 #[test]
 #[ignore = "runs production and seeded button face sizing probes on an owned ephemeral iOS simulator"]
 fn ios_button_face_sizing_and_w1_negative_controls() -> exact_apple_tool::Result<()> {
-    let sim = Simulator::fresh_named("button-face-size")?;
+    let sim = Simulator::fresh_named("i12311-button-face-size")?;
     let root = repo_root();
     let button_src = fs::read_to_string(root.join("apple/swift/Button.swift")).unwrap();
     let host_src = fs::read_to_string(root.join("apple/swift/ImageHost.swift")).unwrap();

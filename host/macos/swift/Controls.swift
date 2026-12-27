@@ -503,6 +503,7 @@ struct MacButtonFaceSpec: Equatable {
   var style: UInt32 = 0
   var bezel: Bezel { macButtonBezel(style) }
   var controlSize: UInt32 = 0
+  var circle = false
   var imagePlacement: UInt32 = 0
   var textAlign: UInt32 = 0
   var lineBreak: UInt32 = 0
@@ -547,6 +548,10 @@ final class MacButtonFace: SceneBitmapView {
   // Use the cell's own metrics so a later smaller caption can restore it.
   func fitBezel() {
     guard cell.isBordered, !fitMacStack(cell) else { return }
+    if faceSpec.circle {
+      cell.bezelStyle = .circular
+      return
+    }
     if cell.bezelStyle != .push { cell.bezelStyle = .push }
     let bezel = NSRect(origin: .zero, size: cell.cellSize)
     func reachesEdge(_ rect: NSRect) -> Bool {

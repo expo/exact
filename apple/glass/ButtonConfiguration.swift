@@ -194,7 +194,7 @@ func applyButtonFaceOverrides(
   case 2: config.cornerStyle = .small
   case 3: config.cornerStyle = .medium
   case 4: config.cornerStyle = .large
-  case 5: config.cornerStyle = .capsule
+  case 5, 7: config.cornerStyle = .capsule
   case 6:
     config.cornerStyle = .fixed
     config.background.cornerRadius = CGFloat(face.cornerRadius)

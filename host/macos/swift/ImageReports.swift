@@ -79,7 +79,13 @@ private func macRightToLeft(_ symbol: NSImage) -> NSImage {
   // Keep the requested name even if AppKit has no glyph. A late clear
   // must never erase a newer symbol's measurement.
   var size = cell.image == nil ? .zero : cell.cellSize
-  if let image = cell.image, cell.bezelStyle == .flexiblePush {
+  if cell.image != nil && view.faceSpec.circle {
+    // The circular cell measures its image. Use the push button height for this control size.
+    let reference = newMacButtonCell()
+    reference.controlSize = cell.controlSize
+    let diameter = reference.cellSize.height
+    size = NSSize(width: diameter, height: diameter)
+  } else if let image = cell.image, cell.bezelStyle == .flexiblePush {
     // AppKit sizes a symbol by its alignment rect. Keep the cell's padding
     // around the full image unless the title already reserves that height.
     let title = cell.titleRect(forBounds: NSRect(origin: .zero, size: size))

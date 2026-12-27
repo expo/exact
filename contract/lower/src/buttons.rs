@@ -201,6 +201,32 @@ impl Lowerer<'_> {
             None
         };
         let children = spinner.as_deref().unwrap_or(children);
+        for a in attrs.iter().filter(|a| a.name == "-exact-corner-style") {
+            if literals(&a.value).is_some_and(|values| values.contains(&"circle")) {
+                if self
+                    .cx
+                    .named_host
+                    .is_some_and(|host| !matches!(host, "ios" | "macos"))
+                {
+                    return err(
+                        "lower-button-style-attr",
+                        r#"`-exact-corner-style="circle"` needs iOS or macOS. Omit `-exact-corner-style` on this host."#,
+                        a.span,
+                    );
+                }
+                if in_bar
+                    || crate::controls::face_counts(self, children, false)?
+                        .iter()
+                        .any(|&face| face != (0, 1))
+                {
+                    return err(
+                        "lower-button-style-attr",
+                        r#"`-exact-corner-style="circle"` needs a button outside a system bar with one symbol image and no text. Omit `-exact-corner-style` for other buttons."#,
+                        a.span,
+                    );
+                }
+            }
+        }
         let timed = crate::motion::attrs(&attrs, crate::theme::motion_tokens(&self.cx));
         let timed = timed.as_deref().unwrap_or(&attrs);
         let composed = self.compose_animation(timed)?;

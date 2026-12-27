@@ -179,7 +179,7 @@ extension SessionView {
     func measuredButtonFace(_ id: UInt32, _ button: SceneButton) -> CGSize? {
       guard let snapshot, button.configuration != nil else { return nil }
       button.updateConfiguration()
-      let fit = button.sizeThatFits(CGSize(width: 4096, height: 4096))
+      var fit = button.sizeThatFits(CGSize(width: 4096, height: 4096))
       guard fit.width.isFinite, fit.height.isFinite, fit.width > 0, fit.height > 0 else {
         return nil
       }
@@ -188,6 +188,7 @@ extension SessionView {
       var authoredX: CGFloat = 0
       var authoredY: CGFloat = 0
       if let face = sceneButtonFace(snapshot, id) {
+        if face.cornerStyle == 7 { fit.width = fit.height }
         if face.flags & 1 != 0 { authoredY += CGFloat(face.insetTop) }
         if face.flags & 2 != 0 { authoredX += CGFloat(face.insetRight) }
         if face.flags & 4 != 0 { authoredY += CGFloat(face.insetBottom) }

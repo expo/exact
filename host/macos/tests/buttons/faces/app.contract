@@ -71,3 +71,8 @@ component App:
         button testId="row" press=grade buttonStyle="bordered":
           text "Good"
           text next
+      row gap=8 align-items="center":
+        button testId="close" press=grade buttonStyle="bordered" aria-label="Close" -exact-corner-style="circle" -exact-control-size=(step == 0 ? "small" : "regular"):
+          image "symbol:close"
+        button testId="more" press=grade buttonStyle="bordered" aria-label="More" -exact-corner-style="circle" -exact-control-size=(step == 0 ? "small" : "regular"):
+          image "symbol:sf/ellipsis"
