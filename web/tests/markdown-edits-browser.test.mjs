@@ -1,4 +1,4 @@
-// Drags, deletions, table selections and saved ranges in fields of the web.
+// Drags, deletions, blank quoted lines, table selections and saved ranges in fields of the web.
 import {afterAll, expect, test} from 'bun:test';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -142,6 +142,36 @@ test.each(engines)('%s: a deletion without a direction takes its own range and j
     expect(await state(field)).toEqual(['\ntwo',0,0]);
     expect(await remove('deleteEntireSoftLine',[0,0])).toBe(true);
     expect((await state(field))[0]).toBe('\ntwo');
+  }),30000);
+
+test.each(engines)('%s: a quoted line without text shows its bars in place of its markers',engine=>
+  withPage(engine,notes,async page=>{
+    const field=await editor(page);
+    const lines=()=>field.evaluate(n=>[...n.children].map(line=>
+      [line.getAttribute('data-exact-quote'),line.textContent,getComputedStyle(line).backgroundImage.includes('gradient')]));
+    await put(field,'> a\n>\n> b\n\n> > c\n> > \n> > d\n>',0);
+    expect(await lines()).toEqual([['1','a\n',true],['1','\n',true],['1','b\n',true],[null,'\n',false],
+      ['2','c\n',true],['2','\n',true],['2','d\n',true],['1','',true]]);
+    // The bar has no gap between the lines.
+    const edges=await field.evaluate(n=>[...n.children].slice(0,3).map(line=>line.getBoundingClientRect()).map(b=>[b.top,b.bottom]));
+    expect([edges[1][0],edges[2][0]]).toEqual([edges[0][1],edges[1][1]]);
+    expect(edges[1][1]-edges[1][0]).toBe(edges[0][1]-edges[0][0]);
+    // Source in a block of code keeps its sign.
+    await put(field,'```\n>\n```',0);
+    expect((await lines())[1]).toEqual([null,'>\n',false]);
+    for(const [value,start,keys,after] of [
+      ['> a\n>\n> b',5,['c'],['> a\n>c\n> b',6,6]],
+      ['> a\n>\n> b',5,['Backspace'],['> a\n\n> b',4,4]],
+      ['> a\n> > \n> b',8,['Backspace'],['> a\n>\n> b',5,5]],
+      ['> a\n>\n> b',3,['Delete'],['> a\n> b',3,3]],
+      ['> a\n>\n> b',8,['Backspace'],['> a\n> b',4,4]],
+      ['> a\n>\n> b',3,['ArrowDown','c'],['> a\n>c\n> b',6,6]],
+      ['> a\n>\n> b',9,['ArrowUp','c'],['> a\n>c\n> b',6,6]],
+    ]){
+      await put(field,value,start);
+      for(const key of keys)await page.keyboard.press(key);
+      expect((await state(field)).slice(0,2),JSON.stringify([value,start,keys])).toEqual(after.slice(0,2));
+    }
   }),30000);
 
 test.each(engines)('%s: a selection across a table reads as its copied text',engine=>

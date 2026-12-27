@@ -21,6 +21,8 @@ function editorRuns(field){
     const [all,quote]=source.slice(a,b).match(/^((?:\s*>)*(?<=>) ?|)\s*/);
     return [a+quote.length,a+all.length];
   });
+  const lines=editorLines(source,syntax.p,content,value.length,indents);
+  indents.sort((a,b)=>a[0]-b[0]);
   // Each line break is a run of its own.
   function literal(to){
     while(last<to){
@@ -40,18 +42,25 @@ function editorRuns(field){
   }
   literal(source.length);
   if(!runs.length)return plain();
-  field._lines=editorLines(source,syntax.p,content);
+  field._lines=lines;
   field._pairs=pairs;field._indents=indents;return runs;
 }
 const lineKinds=['body','h','bullet','ordered','task','rule','fence','code','footnote','table','embed','image','video'];
 const isItem=([,,kind])=>kind>1&&kind<5;
 // Cover the source with whole lines, one entry for each paragraph and for each blank line between
-// two. The entry of an item also has its level and the offset where its text starts.
-function editorLines(source,paragraphs,content){
+// two. The entry of an item also has its level and the offset where its text starts. The bars of a
+// quoted line without text stand for its markers, which `hidden` gets with the start of the last one.
+function editorLines(source,paragraphs,content,limit,hidden){
   const lines=[];
   let at=0;
   function blank(to){
-    while(at<to)lines.push([at=source.indexOf('\n',at)+1||source.length+1]);
+    while(at<to){
+      const from=at;
+      at=source.indexOf('\n',at)+1||source.length+1;
+      const mark=from<limit&&source.slice(from,at).match(/^((?:[ \t]{0,3}>)*)[ \t]{0,3}>[ \t]*(?=\r?\n?$)/);
+      if(mark)hidden.push([from,from+mark[0].length,from+mark[1].length]);
+      lines.push(mark?[at,'body',mark[0].split('>').length-1]:[at]);
+    }
   }
   for(const [i,p] of paragraphs.entries()){
     const [a,b,kind,level,depth,quote]=p;
@@ -526,11 +535,16 @@ function styledEditor(){
       let a=visibleAt(start),b=visibleAt(end),done;
       if(a===b){
         // The indentation of an item goes before its line joins another, one character at a time
-        // unless a word or the line is deleted.
+        // unless a word or the line is deleted. A quoted line without text loses one marker.
         const indent=back&&n._indents.find(([i,j])=>i<start&&start<=j);
-        if(indent)done=splice(e.inputType==='deleteContentBackward'?start-1:indent[0],start,'',e.inputType);
-        else if((back||ahead)&&shown[back?a-1:b]==='\n')back?a--:b++;
-        else if(near&&!near.collapsed){
+        if(indent)done=splice(e.inputType==='deleteContentBackward'?indent[2]??start-1:indent[0],start,'',e.inputType);
+        else if((back||ahead)&&shown[back?a-1:b]==='\n'){
+          back?a--:b++;
+          // A quoted line without text leaves with its markers.
+          const from=sourceAt(a,true),to=sourceAt(b,false);
+          const mark=n._indents.find(([i,j,last])=>last!==undefined&&(j===from||i===to));
+          if(mark)done=splice(Math.min(from,mark[0]),Math.max(to,mark[1]),'',e.inputType);
+        }else if(near&&!near.collapsed){
           // Firefox also removes the line break after a space that ends its line.
           const from=ahead?a:shownBefore(near.startContainer,near.startOffset);
           let to=back?b:shownBefore(near.endContainer,near.endOffset);
