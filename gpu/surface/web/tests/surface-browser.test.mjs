@@ -31,6 +31,24 @@ GPUAdapter.prototype.requestDevice=async function(...args){
   channel.postMessage('devices');
   return device;
 };`;
+/** A display that updates when the page says so, and counts the pictures. */
+const DISPLAY=`let asked,clock=1000,pictures=0;
+const heard=new BroadcastChannel('asked');
+self.requestAnimationFrame=f=>{asked=f;heard.postMessage('frames');return 1;};
+self.cancelAnimationFrame=()=>{asked=undefined;};
+const take=GPUCanvasContext.prototype.getCurrentTexture;
+GPUCanvasContext.prototype.getCurrentTexture=function(){pictures++;return take.call(this);};
+const channel=new BroadcastChannel('display');
+channel.onmessage=async({data:[hz,updates]})=>{
+  const before=pictures;
+  for(let i=0;i<updates;i++){
+    while(!asked)await new Promise(done=>setTimeout(done));
+    const f=asked;
+    asked=undefined;
+    f(clock+=1000/hz);
+  }
+  channel.postMessage([pictures-before,!asked]);
+};`;
 /** Keeps every size from the page until `resize()`. */
 const UNSIZED=`const late=[];let sizes=false;
 window.ResizeObserver=class extends ResizeObserver{
@@ -81,14 +99,14 @@ afterAll(async()=>{
   rmSync(tmp,{recursive:true,force:true});
 });
 
-async function open(name,setup='',serve=text=>text) {
+async function open(name,setup='',serve=text=>text,worker=COUNTED) {
   const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request){
     const {pathname}=new URL(request.url),file=Bun.file(join(sites[name],pathname==='/'?'index.html':pathname));
     if(!await file.exists())return new Response(null,{status:404});
     const headers=policies[name]&&pathname==='/'?{'Content-Security-Policy':policies[name]}:{};
     if(pathname==='/')return new Response(serve(await file.text()),{headers:{...headers,'Content-Type':'text/html'}});
     if(!pathname.endsWith('/worker.mjs'))return new Response(file,{headers});
-    return new Response(COUNTED+await file.text(),{headers:{'Content-Type':'text/javascript'}});
+    return new Response(worker+await file.text(),{headers:{'Content-Type':'text/javascript'}});
   }});
   const {targetId,sessionId}=await browser.page();
   const send=(method,params={})=>browser.cdp.send(method,params,sessionId);
@@ -106,6 +124,12 @@ async function open(name,setup='',serve=text=>text) {
     until:(what,signal)=>fixtureReady({evaluate},what,signal),
     text:id=>evaluate(`document.querySelector('[data-testid=${id}]').textContent`),
     press:id=>evaluate(`document.querySelector('[data-testid=${id}]').click()`),
+    /** The pictures in a number of updates of `DISPLAY`, and whether nothing asks for another. */
+    display:(hz,updates)=>evaluate(`new Promise(done=>{
+      const channel=new BroadcastChannel('display');
+      channel.onmessage=({data})=>done(data);
+      channel.postMessage([${hz},${updates}]);
+    })`),
     /** What the probe has told the app. */
     heard:async()=>(await page.text('heard')).split(';').slice(0,-1),
     says:(id,text)=>page.until(`${id} ${text}`,`document.querySelector('[data-testid=${id}]').textContent.includes(${JSON.stringify(text)})`),
@@ -146,8 +170,8 @@ async function open(name,setup='',serve=text=>text) {
   await page.until('the canvas',`!!document.querySelector('canvas')`);
   return page;
 }
-const using=(name,setup,run,serve)=>async()=>{
-  const page=await open(name,setup,serve);
+const using=(name,setup,run,serve,worker)=>async()=>{
+  const page=await open(name,setup,serve,worker);
   try{await run(page);}finally{await page.close();}
 };
 
@@ -171,6 +195,22 @@ test('a surface that asks for every frame gets them, which the count at rest wou
   await page.press('busy');
   await page.until('frames',`frames>${before}+10`);
 }));
+
+test('a surface that asks for every frame draws at most 120 in a second, and an event at once',using('probe','',async page=>{
+  await page.until('the first frame','frames>0');
+  await page.display(60,1);
+  await page.shows([0.5],['128,0,0']);
+  expect(await page.display(240,0)).toEqual([0,true]);
+  await page.mouse('mouseMoved',10,20);
+  expect((await page.display(240,1))[0]).toBe(1);
+  await page.press('busy');
+  await page.display(60,1);
+  for(const hz of [60,120,240])expect([hz,(await page.display(hz,hz))[0]]).toEqual([hz,Math.min(hz,120)]);
+  expect((await page.display(240,2))[0]).toBe(1);
+  await page.press('busy');
+  await page.says('count','2');
+  expect((await page.display(240,1))[0]).toBe(1);
+},undefined,DISPLAY));
 
 test('a tap runs message=, and a pinch of a trackpad zooms',using('meter','',async page=>{
   await page.shows([0.35,0.45],[GREEN,GREY]);
