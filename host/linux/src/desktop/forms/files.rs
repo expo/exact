@@ -369,14 +369,23 @@ impl Store {
     }
 }
 
+/// Where the request in `Chooser::active` is.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Phase {
+    #[default]
+    Choosing,
+    Importing,
+    /// The person asked the worker to stop the import.
+    Stopping,
+}
+
 pub(super) struct Chooser {
     button: glib::WeakRef<Button>,
     name: RefCell<String>,
     options: RefCell<Option<FileInput>>,
     selected: RefCell<String>,
     active: RefCell<Option<gio::Cancellable>>,
-    /// Whether the dialog of `active` has closed with a choice.
-    importing: Cell<bool>,
+    phase: Cell<Phase>,
 }
 
 impl Chooser {
@@ -387,7 +396,7 @@ impl Chooser {
             options: Default::default(),
             selected: Default::default(),
             active: Default::default(),
-            importing: Default::default(),
+            phase: Default::default(),
         }
     }
 
@@ -471,9 +480,7 @@ impl Chooser {
         step: Step,
     ) {
         let (reply, answer) = futures_channel::oneshot::channel();
-        // Only an import answers for certain.
-        let lost =
-            matches!(step, Step::Read(_)).then_some(Err("The selection is no longer available."));
+        let import = matches!(step, Step::Read(_));
         let job = Request {
             target,
             field,
@@ -484,9 +491,13 @@ impl Chooser {
         let _ = tx.send(Action::Files(Box::new(job)));
         let owner = self.clone();
         glib::spawn_future_local(async move {
-            if let Some(result) = answer.await.ok().or(lost) {
-                owner.finish(&cancel, result);
-            }
+            let result = match answer.await {
+                Ok(result) => result,
+                Err(_) if !import => return,
+                Err(_) if owner.phase.get() == Phase::Stopping => Ok(None),
+                Err(_) => Err("The selection is no longer available."),
+            };
+            owner.finish(&cancel, result);
         });
     }
 
@@ -499,13 +510,18 @@ impl Chooser {
     ) {
         let active = self.active.borrow().clone();
         if let Some(cancel) = active {
-            if self.importing.get() {
-                // The worker knows whether the app has the files already.
-                self.ask(&tx, target, field, cancel, Step::Stopped);
-            } else {
-                self.cancel();
-                let done = gio::Cancellable::new();
-                self.ask(&tx, target, field, done, Step::Dismissed);
+            match self.phase.get() {
+                Phase::Choosing => {
+                    self.cancel();
+                    let done = gio::Cancellable::new();
+                    self.ask(&tx, target, field, done, Step::Dismissed);
+                }
+                Phase::Importing => {
+                    // The worker knows whether the app has the files already.
+                    self.phase.set(Phase::Stopping);
+                    self.ask(&tx, target, field, cancel, Step::Stopped);
+                }
+                Phase::Stopping => {}
             }
             return;
         }
@@ -515,7 +531,7 @@ impl Chooser {
         let dialog = dialog(&options.accept, &self.name.borrow());
         let cancel = gio::Cancellable::new();
         self.active.replace(Some(cancel.clone()));
-        self.importing.set(false);
+        self.phase.set(Phase::Choosing);
         self.caption();
         let owner = self.clone();
         let token = cancel.clone();
@@ -535,7 +551,7 @@ impl Chooser {
                 Err(_) => Err(UNREADABLE),
                 Ok(chosen) => chosen,
             };
-            owner.importing.set(true);
+            owner.phase.set(Phase::Importing);
             owner.ask(&tx, target, field, token, Step::Read(chosen));
         };
         let stop = gio::Cancellable::new();

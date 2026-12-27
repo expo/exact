@@ -470,11 +470,11 @@ fn seeded_collection_files_recheck_the_field_before_dispatch() {
     let (target, _) = selected(&controls(&host), "Attach");
     let identity = host.engine.shown_identity();
     let revision = host.snapshot().header.revision;
-    let mut deliver = |generation| {
-        let wire = ["app:/tmp/picked/key/0", "lock", "text/plain", "4"].join("\0");
+    let wire = ["app:/tmp/picked/key/0", "lock", "text/plain", "4"].join("\0");
+    let mut deliver = |generation, files: Option<&str>| {
         let field = Event::Field {
             node: target.node,
-            action: FieldAction::Files(Some(wire)),
+            action: FieldAction::Files(files.map(str::to_owned)),
         };
         assert_eq!(
             host.engine
@@ -483,9 +483,14 @@ fn seeded_collection_files_recheck_the_field_before_dispatch() {
         );
         host.engine.run()
     };
-    assert_eq!(deliver(target.generation + 1), Verdict::Dropped);
+    assert_eq!(
+        deliver(target.generation + 1, Some(&wire)),
+        Verdict::Dropped
+    );
+    // No action hears of a dismissal.
+    assert_eq!(deliver(target.generation, None), Verdict::Dropped);
     // The filter is advisory. Input disables the field before change.
-    assert_eq!(deliver(target.generation), Verdict::Accepted);
+    assert_eq!(deliver(target.generation, Some(&wire)), Verdict::Accepted);
     host.settle().unwrap();
     host.frame().unwrap();
     assert!(controls(&host).iter().any(|c| c.title == "Input lock"));
@@ -690,6 +695,9 @@ fn seeded_a_dismissed_file_dialog_sends_one_cancel_and_keeps_the_selection() {
     handle(&mut host, copied);
     until(|| caption("one.txt"));
     assert!(log(&host, "one.txt cancel cancel cancel"));
+    while glib::MainContext::default().iteration(false) {}
+    let windows = Window::list_toplevels();
+    assert_eq!(windows.iter().filter(|w| w.is_visible()).count(), 1);
 
     // The worker gives up an import on its own thread, and the field leaves.
     let child = parent.child().unwrap();
