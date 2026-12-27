@@ -1,13 +1,14 @@
 let regionScope;
 function turn(...a){
   if(traversing==='link'&&turn.waits?.arrival)return 'Deferred';
-  const v=regionTurn(...a),p=v==='CommitRefused'&&turn.error?.regionPending;
+  const v=regionTurn(...a),p=v==='CommitRefused'&&turn.error?.regionPending;/*login{*/turn.bare=false;/*}else{*//*}login*/
   /*field-retry{*/if(routeBlur.field&&(p||v==='Accepted'))routeBlur.steps.push(()=>turn(...a));/*}else{*//*}field-retry*/
-  if(!p){/*login{*/if(!regionBare&&!regionLate.size)turn.bare=null;regionBare=false;/*}else{*//*}login*/regionSeen();return v;}
+  if(!p){regionSeen();return v;}
   /*field-retry{*/if(routeBlur.field){routeBlur.pending={regionPending:p,again:routeBlur.steps};return v;}/*}else{*//*}field-retry*/
   const slot=traversing?'arrival':'action',token=Symbol();
   turn.waits={...turn.waits,[slot]:{token,a,/*field-retry{*/again:turn.error.again??routeBlur.retry,/*}else{*//*}field-retry*/href:location.href,tr:traversing,to:turn.error.to}};
   /*field-retry{*/delete turn.error.again;/*}else{*//*}field-retry*/
+  /*tools{*/p.stands=()=>turn.waits?.[slot]?.token===token;/*}else{*//*}tools*/
   regionWait(p,slot,token);
   return 'Deferred';
 }

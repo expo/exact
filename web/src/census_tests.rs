@@ -415,6 +415,63 @@ component App:
     }
 }
 
+/// A page without a script holds the first value, and a script without turns only what its page
+/// writes. A script with turns has to hold every binding that the app can change.
+#[test]
+fn a_page_whose_script_runs_turns_must_hold_each_binding() {
+    let app = |own: &str| {
+        format!(
+            r#"routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state count = 3
+  state open = false
+  action add:
+    count = count + 1
+  action flip:
+    open = !open
+  view:
+    column:
+      if top(nav).name == "home":
+        text `Count ${{count}}`
+{own}      if top(nav).name == "other":
+        button "Add" press=add
+"#
+        )
+    };
+    let flips = "        button (open ? \"Close\" : \"Open\") press=flip\n";
+    let turns = "        if open:\n          text \"Shown\"\n        button \"Flip\" press=flip\n";
+    for (own, development, refused) in [
+        ("", false, false),
+        (flips, false, false),
+        (turns, false, true),
+        ("", true, true),
+    ] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&app(own));
+        request.development = development;
+        let (raw, map) = contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
+        let plan = crate::plan::Plan::new(&raw);
+        let count = (plan.nodes.iter())
+            .flat_map(|node| node.bindings.iter())
+            .find(|id| crate::active::depends(&plan, plan.binding(*id).expr))
+            .unwrap();
+        let key = format!("binding {}", count.0);
+        let documents = [("/", "index.html"), ("/other", "other/index.html")]
+            .map(|(url, file)| (url.to_owned(), file.to_owned()));
+        let mut census = Census::default();
+        prepare_recorded(&request, &mut census).unwrap();
+        census.emitted.remove(&key);
+        let lost = census.finish(&plan, true, &documents, &map, &request.app);
+        assert_eq!(lost.is_err(), refused, "{own} {development} {lost:?}");
+        if !refused {
+            let mut census = Census::default();
+            census.omit = Some(key);
+            assert!(prepare_recorded(&request, &mut census).is_err());
+        }
+    }
+}
+
 #[test]
 fn seeded_missing_handlers_are_named_by_place_and_event() {
     let rows: String = (0..13)

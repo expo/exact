@@ -10,7 +10,8 @@
 // so from the start, and a request that the document sent is still taken over.
 // A sign-in through auth.web opens its account channel once the page's view has arrived. A change of
 // login never waits for a view: the private page goes at once and the sign-in page fills in later. A
-// tool that opens another page answers when that page shows, and each tool is registered once.
+// link after it waits as always. A tool that opens another page answers when that page shows, or is
+// refused once when the page cannot show. Each tool is registered once.
 import assert from 'node:assert/strict';
 import {beforeAll, test} from 'bun:test';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -137,6 +138,9 @@ routes nav`).replace('  state count', `  resource account = exactAccount() as sh
     send left = exactSignOut()
   action add`).replace(/(.*testId="leave"\n)?      link href/, `      button "Leave" press=leave testId="leave"
       text account.state testId="state"
+      text top(nav).name testId="route"
+      link href="/" testId="first":
+        text "First"
       link href`);
 const signed = account(source('account.state == "signed-in"', '', names.slice(0, 10)));
 const members = '    when account.state == "signed-in" else redirect verify\n';
@@ -162,6 +166,9 @@ routes nav`).replace('  state count', '  mutation kept as shape Kept\n  state co
   tool file writes "Keep and open a page." = file
     returns \`\${top(nav).name} \${count} \${pending(kept)}\`
   action enter`);
+
+// Without a guard the loader keeps its waits by another rule.
+const open = sending.replace(/\n    when session == "in" else redirect verify/g, '');
 
 // `publish` writes the app at a directory beside `work()` and returns where and its regions.
 export function clientShellTests(engines, work, publish) {
@@ -206,6 +213,7 @@ export function clientShellTests(engines, work, publish) {
         tokenEndpoint: 'https://account.example/token', userInfoEndpoint: 'https://account.example/userinfo'}}),
       tooled: site('tooled', tooled, {intents: {tools: {openPage: {title: 'Open Page'}, addOne: {title: 'Add One'}}}}),
       sending: site('sending', sending, {intents: {tools: {openPage: {title: 'Open Page'}, addOne: {title: 'Add One'}, file: {title: 'File'}}}}),
+      open: site('open', open, {intents: {tools: {openPage: {title: 'Open Page'}, addOne: {title: 'Add One'}, file: {title: 'File'}}}}),
       asked: site('asked', source('who.id == "me"', '  resource who = whoami() as shape Who else empty()\n')),
     };
   }, 60000);
@@ -540,6 +548,55 @@ export function clientShellTests(engines, work, publish) {
       assert.deepEqual(errors, []);
     });
 
+    run('keeps the address when a new release has removed the view of the sign-in page', 'signed', async ({page, errors, at, origin, module}) => {
+      const account = await accounts(page.context()), asks = Promise.withResolvers(), held = Promise.withResolvers();
+      account.current = login('alice');
+      await page.goto(origin + 'page2');
+      await at('page2');
+      let removed = true;
+      page.on('request', request => { if (request.isNavigationRequest()) removed = false; });
+      await page.route(module('verify'), async route => {
+        if (!removed) return route.fallback();
+        if (route.request().method() === 'HEAD') return route.fulfill({status: 404});
+        asks.resolve();
+        await held.promise;
+        return route.abort();
+      });
+      await page.getByTestId('leave').click();
+      await asks.promise;
+      await page.waitForURL('**/verify?next=%2Fpage2');
+      await page.evaluate(() => history.replaceState(history.state, '', '#part'));
+      held.resolve();
+      await at('verify', '/verify?next=%2Fpage2');
+      assert.deepEqual([removed, new URL(page.url()).hash], [false, '#part']);
+      assert.deepEqual(errors, []);
+    });
+
+    run('holds a link that follows a change of login until its view arrives', 'signed', async ({page, asked, errors, at, origin, module}) => {
+      const account = await accounts(page.context());
+      account.current = login('alice');
+      await page.goto(origin + 'page2');
+      await at('page2');
+      const verify = await hold(page, module('verify')), home = await hold(page, module('home'));
+      asked.length = 0;
+      await page.getByTestId('leave').click();
+      await verify.waits.promise;
+      await page.getByTestId('route').filter({hasText: 'verify'}).waitFor();
+      await page.getByTestId('first').click();
+      await home.waits.promise;
+      await page.getByTestId('add').click();
+      await page.getByTestId('add').filter({hasText: '1'}).waitFor();
+      assert.equal(await page.getByTestId('route').textContent(), 'verify');
+      home.held.resolve();
+      await at('home', '/');
+      verify.held.resolve();
+      await page.getByTestId('add').click();
+      await page.getByTestId('add').filter({hasText: '2'}).waitFor();
+      await at('home', '/');
+      assert.deepEqual(asked, ['verify', 'home']);
+      assert.deepEqual(errors, []);
+    });
+
     run('starts one worker for a browser sign-in, under its policy', 'browser', async ({page, asked, errors, at, origin}) => {
       page.on('console', message => { if (/Content.Security.Policy/i.test(message.text())) errors.push(message.text()); });
       await page.addInitScript(() => {
@@ -557,6 +614,17 @@ export function clientShellTests(engines, work, publish) {
       assert.deepEqual(asked, ['runtime', 'verify']);
       assert.deepEqual(errors, []);
     });
+
+    // Holds the fetch of a view until the test lets it go.
+    const hold = async (page, view) => {
+      const held = Promise.withResolvers(), waits = Promise.withResolvers();
+      await page.route(view, async route => {
+        waits.resolve();
+        await held.promise;
+        await route.fallback();
+      });
+      return {held, waits};
+    };
 
     const caller = async page => {
       await page.addInitScript(() => {
@@ -601,27 +669,18 @@ export function clientShellTests(engines, work, publish) {
       assert.deepEqual(errors, []);
     });
 
-    run('runs a tool once when its page arrives, and tracks what it sent', 'sending', async ({page, errors, at, origin, module}) => {
+    for (const site of ['sending', 'open']) run(`runs a tool once when its page arrives, and tracks what it sent (${site})`, site, async ({page, errors, at, origin, module}) => {
       const call = await caller(page);
       let posts = 0;
       await page.route('https://routes.example/keep', route => {
         posts++;
         return route.fulfill({json: {ok: true}, headers: {'access-control-allow-origin': '*'}});
       });
-      const hold = async name => {
-        const held = Promise.withResolvers(), waits = Promise.withResolvers();
-        await page.route(module(name), async route => {
-          waits.resolve();
-          await held.promise;
-          await route.fallback();
-        });
-        return {held, waits};
-      };
       await page.goto(origin);
       await page.getByTestId('enter').click();
       await at('page3');
-      // A press meanwhile runs the call's turn again, which still waits.
-      const page4 = await hold('page4'), first = call('file', {url: '/page4'});
+      // A press meanwhile leaves the call waiting.
+      const page4 = await hold(page, module('page4')), first = call('file', {url: '/page4'});
       await page4.waits.promise;
       await page.getByTestId('add').click();
       await page.getByTestId('add').filter({hasText: '1'}).waitFor();
@@ -630,16 +689,51 @@ export function clientShellTests(engines, work, publish) {
       const {outcome, value} = await first;
       assert.deepEqual([outcome, value, posts], ['ok', 'page4 2 false', 1]);
       await at('page4');
-      // The person opens another page that is not loaded either. The call runs after it.
-      const page5 = await hold('page5'), second = call('file', {url: '/page5'});
-      await page5.waits.promise;
+      assert.deepEqual(errors, []);
+    });
+
+    for (const site of ['sending', 'open']) run(`refuses a waiting tool once when its page cannot show (${site})`, site, async ({page, errors, at, origin, module}) => {
+      const call = await caller(page);
+      let posts = 0;
+      await page.route('https://routes.example/keep', route => {
+        posts++;
+        return route.fulfill({json: {ok: true}, headers: {'access-control-allow-origin': '*'}});
+      });
+      await page.goto(origin);
+      await page.getByTestId('enter').click();
+      await at('page3');
+      const waiting = async name => {
+        const view = await hold(page, module(name)), reply = call('file', {url: '/' + name});
+        await view.waits.promise;
+        return {name, view, reply};
+      };
+      const refused = async ({name, view, reply}, why) => {
+        const {outcome, certainty, message} = await reply;
+        assert.deepEqual([outcome, certainty, message], ['refused', 'none', why]);
+        view.held.resolve();
+        await page.evaluate(path => import(path), sites[site].regions.templates[name]);
+      };
+      const replaced = 'Another page opened before this one had loaded';
+      // The person opens a page whose view fails to load, while the view of the call is still out.
+      const page4 = await waiting('page4');
+      await page.route(module('page2'), route => route.request().method() === 'HEAD' ? route.fallback() : route.abort());
       await page.getByTestId('open').click();
-      await at('page2');
-      page5.held.resolve();
-      const {value: later} = await second;
-      assert.deepEqual([later, posts], ['page5 3 false', 2]);
-      await at('page5');
-      assert.equal(await page.getByTestId('add').textContent(), '3');
+      await refused(page4, replaced);
+      await page.waitForURL('**/page3');
+      await at('page3');
+      // The person goes back.
+      const page5 = await waiting('page5');
+      await page.goBack();
+      await refused(page5, replaced);
+      await at('home', '/');
+      // The next call takes its turn.
+      assert.equal((await call('openPage', {url: '/page6'})).value, 'page6');
+      await at('page6');
+      const page7 = await waiting('page7');
+      await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide')));
+      await refused(page7, 'The page has closed');
+      await at('page6');
+      assert.deepEqual([posts, await page.getByTestId('add').textContent()], [0, '0']);
       assert.deepEqual(errors, []);
     });
 

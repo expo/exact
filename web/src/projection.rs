@@ -61,6 +61,9 @@ pub(crate) struct Page {
     pub activation_view: Option<std::ops::Range<usize>>,
     /// The data split passes the document root to the route module.
     pub activation_module: bool,
+    /// The script runs turns and holds every binding that the app can change. The script without turns
+    /// leaves out what no action of its page writes.
+    pub turns: bool,
     pub edit_activation: Option<String>,
     pub region_edits: Vec<crate::regions::Edit>,
     pub(crate) region_draft: Option<crate::regions::Draft>,
@@ -433,6 +436,7 @@ pub(crate) fn project_plan<'p>(
     if let Some(why) = &auth {
         context.census.refuse("plan:script", why.as_ref());
     }
+    page.turns = live;
     if live {
         context.census.unreachable_destructive =
             props::destructive::live(plan, runner, &mut page.destructive_ink);

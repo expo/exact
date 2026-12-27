@@ -159,6 +159,8 @@ pub(crate) struct Census {
     pub asset_work: (usize, usize),
     /// Some documents of this publication are static and others live, so an item may be markup in one and script in another.
     pub mixed: bool,
+    /// The routes with a document whose script runs turns (`Page::turns`).
+    pub(crate) scripted: BTreeSet<usize>,
     expected: BTreeSet<String>,
     pub emitted_handlers: usize,
     pub emitted: BTreeMap<String, BTreeSet<&'static str>>,
@@ -181,6 +183,7 @@ pub(crate) struct WorkerCensusDelta {
     boots: BTreeMap<String, crate::tx_lazy::Boot>,
     css_sheet: crate::css_sheet::Sheet,
     mixed: bool,
+    scripted: BTreeSet<usize>,
     emitted_live: bool,
     local_turn: bool,
     input: bool,
@@ -323,6 +326,7 @@ impl Census {
             boots: self.boots,
             css_sheet: self.css_sheet,
             mixed: self.mixed,
+            scripted: self.scripted,
             emitted_live: self.emitted_live,
             local_turn: self.local_turn,
             input: self.input,
@@ -350,6 +354,7 @@ impl Census {
         self.boots.extend(other.boots);
         self.css_sheet.merge(other.css_sheet, offset);
         self.mixed |= other.mixed;
+        self.scripted.extend(other.scripted);
         self.emitted_live |= other.emitted_live;
         self.local_turn |= other.local_turn;
         self.input |= other.input;
@@ -766,7 +771,8 @@ impl Census {
         if !failures.is_empty() && !plan.routes.is_empty() {
             let views = crate::regions::route_views(plan, documents);
             // Each page of an app without a routed session starts from the first values, so a
-            // write on another page changes nothing here.
+            // write on another page changes nothing here. A script with turns still has to hold the
+            // binding.
             let apart = !crate::routes::stateful(plan);
             let written: Vec<_> = (views.iter())
                 .map(|view| {
@@ -779,18 +785,19 @@ impl Census {
                 })
                 .collect();
             for node in plan.nodes.iter() {
-                let pages: Vec<_> = (views.iter().zip(&written))
-                    .filter(|(view, _)| crate::regions::included(view, node.parent, node.arm))
+                let pages: Vec<_> = (views.iter().zip(&written).enumerate())
+                    .filter(|(_, (view, _))| crate::regions::included(view, node.parent, node.arm))
                     .collect();
                 if pages.is_empty() {
                     self.unshown(&node);
-                } else if apart {
+                } else if apart && !pages.iter().any(|(route, _)| self.scripted.contains(route)) {
                     for id in node.bindings.iter() {
                         let key = format!("binding {}", id.0);
                         let expr = plan.binding(id).expr;
                         if !self.emitted.contains_key(&key)
+                            && !self.drops(&key)
                             && !(pages.iter())
-                                .any(|(view, written)| active::reads_any(view, expr, written))
+                                .any(|(_, (view, written))| active::reads_any(view, expr, written))
                         {
                             self.record(key, "build");
                         }

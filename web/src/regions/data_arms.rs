@@ -46,7 +46,7 @@ const NAMES: [&str; 16] = [
     "regionTurns",
     "regionSeen",
     "regionFailed",
-    "regionBare",
+    "regionFills",
     "regionLate",
     "regionFill",
 ];
@@ -486,10 +486,12 @@ pub(super) fn split(
         }
         if i + 1 == a.statements.len() {
             let failed = include_str!("view-failed.js");
+            let failed = crate::routes::select_template(failed, "login", login);
+            let tools = crate::webmcp::enabled(plan);
             out.extend(failed.lines().map(str::trim));
             let guards = !plan.route_guards.is_empty();
             if login {
-                out.push_str(include_str!("view-late.js"));
+                out.push_str(&crate::events::compact_script(include_str!("view-late.js")));
             }
             if blur || guards || login {
                 // A guarded visit can outlive a session change even without a field.
@@ -500,28 +502,33 @@ pub(super) fn split(
                 let asked = guards && plan.facts.route_options.client_shell;
                 let retry = crate::routes::select_template(&retry, "asked", asked);
                 let retry = crate::routes::select_template(&retry, "login", login);
+                let retry = crate::routes::select_template(&retry, "tools", tools);
                 out.push_str(&crate::routes::select_template(&retry, "guards", guards));
             } else {
+                let stands = pick(tools, "p.stands=()=>t===regionVisit;");
                 // `turn.reads` belongs to one wait (LLP 1172.007.001 D3).
-                out.push_str(concat!(
+                out.push_str(&concat!(
                     "function turn(...a){const o=routeTop(),v=regionTurn(...a),p=v==='CommitRefused'&&turn.error?.regionPending;",
                     "if(routeTop()[0]!==o[0])regionVisit++;",
                     "if(!p){/*split-reads{*/if(turn.reads?.visit!==regionVisit)turn.reads?.drop();/*}split-reads*/regionSeen();return v;}",
                     "const to=turn.error.to,t=++regionVisit,u=location.href,tr=traversing;regionEntry=historyEntry().key;",
-                    "/*split-reads{*/const reads=turn.reads;reads.visit=t;/*}split-reads*/",
+                    "/*split-reads{*/const reads=turn.reads;reads.visit=t;/*}split-reads*//*stands*/",
                     "p.then(()=>{if(t!==regionVisit||tr===true&&u!==location.href)return;",
                     "traversing=tr;try{if(turn(...a)!=='Accepted')return}finally{traversing=false}",
                     "if(tr===true)routeRestore()},e=>regionFailed(e,to,tr,()=>t===regionVisit&&u===location.href))/*split-reads{*/.finally(reads.drop)/*}split-reads*/;",
                     "return 'Deferred'}",
                     "let regionScope,regionVisit=0,regionEntry;addEventListener('popstate',()=>{const k=historyEntry().key;if(!globalThis.navigation||k!==regionEntry){regionEntry=k;regionVisit++;}});",
-                ));
+                ).replace("/*stands*/", stands));
             }
             out.push_str(concat!(
                 "const regionArms=new Map();",
                 "function regionArm(name){let f=regionArms.get(name);if(!f){const m=regionLoaded.get(name);",
                 "if(!m)",
             ));
-            out.push_str(pick(login, "if(turn.bare)return regionFill(name);else "));
+            out.push_str(pick(
+                login,
+                "if(regionFills(name))return regionFill(name);else ",
+            ));
             out.push_str(
                 "throw{regionPending:regionModule(name),to:routeTop()[2]+(routeTop()[5]?'#'+routeTop()[5]:'')};",
             );

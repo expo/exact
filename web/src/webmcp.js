@@ -16,6 +16,7 @@ if (document.modelContext?.registerTool) {
   const end = (...result) => {
     const call = running;
     running = null;
+    /*views{*/held = null;/*}else{*//*}views*/
     answer(call, ...result);
     queueMicrotask(next);
   };
@@ -29,7 +30,6 @@ if (document.modelContext?.registerTool) {
     settle = verdict => verdict !== 'Accepted'
       ? end('failed', 'uncertain', 'refused-commit', null, turn.error.message + '. ' + uncertain)
       : failed ? end('failed', 'uncertain', '', value, uncertain) : end('ok', 'applied', '', value);
-    /*views{*/settle.again = () => finish(call);/*}else{*//*}views*/
     if (returns) value = returns() ?? null;
     if (fails) failed = fails();
   });
@@ -85,17 +85,22 @@ if (document.modelContext?.registerTool) {
   };
   /*}else{*//*}work*/
   /*views{*/
-  // The turn of a call that waits for the view of the page it opens. The page runs it again once the
-  // view has loaded. If the person opens another page first, the page drops it, and it runs after that
-  // page's turn.
+  // The turn of the running call while it waits for the view of the page it opens. The page runs that
+  // turn again once the view has loaded, unless `stands` says that another visit has replaced the
+  // wait. A turn that does not run again is refused here, and `end` forgets it.
   let held = null;
+  const drop = error => {
+    turn.error = error;
+    held.own('CommitRefused');
+  };
+  const lapse = () => {
+    if (held && !held.missing.stands?.()) drop(Error('Another page opened before this one had loaded'));
+  };
   const wait = (own, missing) => {
-    held = own;
-    missing.catch(error => {
-      if (held !== own) return;
-      held = null;
-      turn.error = error;
-      own('CommitRefused');
+    held = {own, missing};
+    // The page's own reaction to the view comes after this one.
+    missing.then(() => queueMicrotask(lapse), error => {
+      if (held?.missing === missing) drop(error);
     });
   };
   /*}else{*//*}views*/
@@ -104,24 +109,28 @@ if (document.modelContext?.registerTool) {
     const own = settle;
     settle = null;
     /*views{*/
-    const missing = verdict !== 'Accepted' && turn.error.regionPending;
+    const missing = verdict !== 'Accepted' && turn.error?.regionPending;
+    if (held) queueMicrotask(lapse);
     if (missing) return own && wait(own, missing);
-    if (held && !own && verdict === 'Accepted') queueMicrotask(() => held?.again());
     /*}else{*//*}views*/
     own?.(verdict);
     /*work{*/follow();
     // A refused reply can be marked failed without a turn.
     if (verdict !== 'Accepted') queueMicrotask(follow);/*}else{*//*}work*/
   };
-  // A turn can put its body off, so the body takes the call.
+  // A turn can put its body off, so the body takes the call. A body that runs again keeps its call,
+  // and does nothing once that call has ended.
   const next = () => {
     if (!running && waiting.length) start();
   };
   const start = () => {
+    /*views{*/let call;/*}else{*//*}views*/
     turn((...mode) => {
-      if (/*views{*/running ? !held : /*}else{*/running || /*}views*/!waiting.length) return;
-      /*views{*/held = null;/*}else{*//*}views*/
-      const call = running ??= waiting.shift(), {tool} = call;
+      /*views{*/if (call ? running !== call : running || !waiting.length) return;
+      held = null;
+      call = running ??= waiting.shift();/*}else{*/if (running || !waiting.length) return;
+      const call = running = waiting.shift();/*}views*/
+      const {tool} = call;
       let refusal;
       settle = verdict => {
         // A refused turn has put back everything it changed.
@@ -132,7 +141,6 @@ if (document.modelContext?.registerTool) {
           call.timer = setTimeout(() => end('timeout', 'uncertain', '', null, uncertain), 10000);
         }/*}else{*/else queueMicrotask(() => finish(call));/*}work*/
       };
-      /*views{*/settle.again = start;/*}else{*//*}views*/
       if (tool.available && !tool.available()) {
         refusal = ['unavailable', 'The tool is not available now'];
         return;
@@ -169,6 +177,7 @@ if (document.modelContext?.registerTool) {
     if (event.persisted) return;
     registered.abort();
     waiting.splice(0).forEach(closed);
+    /*views{*/if (held) return drop(Error('The page has closed'));/*}else{*//*}views*/
     if (running) end('interrupted', 'uncertain', '', null, uncertain);
   };
   r.addEventListener('exact-retire', retire, {signal: registered.signal});

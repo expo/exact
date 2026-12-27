@@ -1220,7 +1220,10 @@ fn prepare_inner(
         let app_rules = [
             (
                 account && !client_shell,
-                "Cookie sign-in needs every request on the page's first script",
+                match census.web_auth.as_ref().and_then(|a| a.pkce.as_ref()) {
+                    Some(_) => "Browser sign-in needs its worker on the page's first script",
+                    None => "Cookie sign-in needs every request on the page's first script",
+                },
             ),
             (uses_sdui, "The app has server-driven views"),
             (snapshot.is_some(), "The build publishes web.snapshots"),

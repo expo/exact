@@ -399,3 +399,46 @@ fn documents_per_route_split_with_a_provider_that_their_policy_admits() {
         }
     }
 }
+
+/// A document per route keeps the sign-in on each page's first script, and the build names what the
+/// app signs in with.
+#[test]
+fn documents_per_route_name_the_sign_in_that_keeps_them_whole() {
+    use serde_json::{json, Value};
+    let manifest = include_str!("../../../tests/auth-cookie/app.json");
+    let manifest: Value = serde_json::from_str(manifest).unwrap();
+    let cookie = manifest["auth"].clone();
+    let at = |path: &str| format!("https://account.example{path}");
+    let mut browser = cookie.clone();
+    browser["web"] = json!({"kind": "oauth2-pkce", "origin": at(""), "clientId": "web"});
+    for (key, path) in [
+        ("issuer", ""),
+        ("authorizationEndpoint", "/authorize"),
+        ("tokenEndpoint", "/token"),
+        ("userInfoEndpoint", "/userinfo"),
+    ] {
+        browser[key] = json!(at(path));
+    }
+    for (auth, why) in [
+        (
+            cookie,
+            "Cookie sign-in needs every request on the page's first script",
+        ),
+        (
+            browser,
+            "Browser sign-in needs its worker on the page's first script",
+        ),
+    ] {
+        let app = local_routes(false, 48);
+        let parts = [
+            "type Account = { state: string, subject: string, error: string }\n",
+            "  resource account = exactAccount() as shape Account\n",
+            "      text account.state\n",
+        ];
+        shell_with(&app, json!({ "auth": auth }), parts);
+        let dir = app.path().to_str().unwrap();
+        let (result, _temp) = publish(dir, ColdEntries::Automatic, Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert_eq!(result.result["route_loading"]["blocked_by"][0], why);
+    }
+}

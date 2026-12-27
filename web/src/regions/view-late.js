@@ -1,12 +1,23 @@
-let regionBare=false;
-const regionLate=new Set();
+// Each view that the page draws empty since a change of login: the visit that shows it, and whether a
+// fetch is under way. Any other visit waits for the view as always.
+const regionLate=new Map();
+function regionFills(name){
+  return turn.bare||regionLate.get(name)?.visit===routeTop()[0];
+}
 function regionFill(name){
-  regionBare=true;
-  if(regionLate.has(name))return;
-  regionLate.add(name);
-  const draw=()=>{regionLate.delete(name);if(turn.bare){turn.bare();turn(()=>{});}};
+  const row=regionLate.get(name)??{};
+  regionLate.set(name,row);
+  row.visit=routeTop()[0];
+  if(row.asked)return;
+  row.asked=true;
+  const shown=()=>row.visit===routeTop()[0];
+  const draw=()=>{
+    row.asked=false;
+    if(shown()){accountRedraw();turn(()=>{});}
+    if(!row.asked)regionLate.delete(name);
+  };
   regionModule(name).then(draw,error=>{
-    regionFailed(error,location.pathname+location.search,false,()=>turn.bare);
+    regionFailed(error,'',false,shown);
     setTimeout(draw,1000);
   });
 }

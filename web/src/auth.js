@@ -156,7 +156,7 @@ function accountFence(error=''){
     }/*}else{*/routeLocals.clear();/*}observers*/
     if(typeof bindingVersions!=='undefined')bindingVersions=bindingVersions.map(v=>v+1);
   }/*views{*/
-  turn.bare=accountRedraw;/*}else{*//*}views*/
+  turn.bare=true;/*}else{*//*}views*/
   accountGen++;/*esm{*/
   $appMod=$appModP=null;/*}else{*//*}esm*/
   accountAsked++;
@@ -233,7 +233,7 @@ function accountConfirm(request,raw,error){
 }
 function accountSeen(raw,login/*settings{*/,partition/*}else{*//*}settings*/){
   const moved=accountLogin!==login;/*views{*/
-  if(moved)turn.bare=accountRedraw;/*}else{*//*}views*/
+  if(moved)turn.bare=true;/*}else{*//*}views*/
   if(moved&&!accountHold){accountFence();accountTell=!accountVerify;}
   accountReaders(raw);
   accountLogin=login;
