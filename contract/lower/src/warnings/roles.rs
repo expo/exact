@@ -4,10 +4,10 @@
 //! 1115.000 D12.5), and a bar with only one tab. A control with no name is
 //! refused (`names.rs`).
 
-use super::{computed, has, literal};
+use super::{calls::Calls, computed, has, literal};
 use crate::LowerError;
-use contract_syntax::{Attr, Expr, Node, Span, VisitSpans};
-use std::collections::BTreeSet;
+use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn elements<'a>(nodes: &'a [Node], visit: &mut impl FnMut(&'a [Attr], &'a [Node], Span)) {
     for node in nodes {
@@ -226,39 +226,131 @@ pub(crate) fn unsupplied(view: &[Node], target: Option<&str>) -> Vec<LowerError>
     out
 }
 
-/// What a `tag` element says of itself as a button: holding another.
-pub(super) fn button(tag: &str, children: &[Node]) -> Option<LowerError> {
-    (tag == "button").then(|| nested_button(children)).flatten()
-}
-
-/// The first `button` among `nodes` or under them, through `if`, `for`
-/// and `match`: its span.
-fn inner_button(nodes: &[Node]) -> Option<Span> {
-    nodes.iter().find_map(|node| match node {
-        Node::Element {
-            tag,
-            span,
-            children,
-            ..
-        } => (tag == "button")
-            .then_some(*span)
-            .or_else(|| inner_button(children)),
-        Node::Use { .. } | Node::Children { .. } => None,
-        node => node.child_lists().into_iter().find_map(inner_button),
-    })
-}
-
 /// `lower-nested-button`: a `button` inside a `button`, at the inner one. HTML allows
 /// no interactive content in a button (HTML § 4.10.6). Every host gives a press to the
 /// innermost button alone, but the outer button's accessible name takes in the inner
 /// one's words: the web reads a row labelled "Note" with a nested "Listen" button as
 /// "Note Listen".
-fn nested_button(children: &[Node]) -> Option<LowerError> {
-    Some(LowerError {
-        id: "lower-nested-button",
-        message: "this `button` is inside another `button`. A press on it is its own (the outer one does not hear it, on every host), but the outer button's accessible name reads this one's words with its own, and HTML allows no button in a button. Put the two side by side: a `row` holding the outer's content as one `button` (`flex=1`) and this one after it, as a table cell holds its accessory button".into(),
-        span: inner_button(children)?,
-    })
+pub(super) struct NestedButtons<'a> {
+    calls: &'a Calls<'a>,
+    /// What the body of a component holds.
+    bodies: BTreeMap<&'a str, Inner>,
+    /// Whether a component draws its children in a button, before any other button there.
+    around: BTreeMap<&'a str, bool>,
+    seen: BTreeSet<Span>,
+}
+
+/// The first `button` among some nodes, and whether the `children` of a component come before it.
+#[derive(Clone, Copy, Default)]
+struct Inner {
+    button: Option<Span>,
+    children: bool,
+}
+
+impl<'a> NestedButtons<'a> {
+    pub(super) fn new(calls: &'a Calls<'a>) -> Self {
+        NestedButtons {
+            calls,
+            bodies: BTreeMap::new(),
+            around: BTreeMap::new(),
+            seen: BTreeSet::new(),
+        }
+    }
+
+    /// The inner button that `node` puts into another: a button by what it holds, and a call by
+    /// a component that draws its children in a button.
+    pub(super) fn check(&mut self, node: &'a Node) -> Option<LowerError> {
+        let inner = match node {
+            Node::Element { tag, children, .. } if tag == "button" => self.inner(children),
+            node => {
+                let (component, fill) = self.calls.read(node)?;
+                (self.around(component).then(|| self.inner(fill))).unwrap_or_default()
+            }
+        };
+        let span = inner.button.filter(|span| self.seen.insert(*span))?;
+        Some(LowerError {
+            id: "lower-nested-button",
+            message: "this `button` is inside another `button`. A press on it is its own (the outer one does not hear it, on every host), but the outer button's accessible name reads this one's words with its own, and HTML allows no button in a button. Put the two side by side: a `row` holding the outer's content as one `button` (`flex=1`) and this one after it, as a table cell holds its accessory button".into(),
+            span,
+        })
+    }
+
+    /// Reads through `if`, `for`, `match` and calls.
+    fn inner(&mut self, nodes: &'a [Node]) -> Inner {
+        let mut found = Inner::default();
+        for node in nodes {
+            let next = match node {
+                Node::Element { tag, span, .. } if tag == "button" => Inner {
+                    button: Some(*span),
+                    children: false,
+                },
+                Node::Children { .. } => Inner {
+                    button: None,
+                    children: true,
+                },
+                Node::Use { .. } => match self.calls.read(node) {
+                    Some((component, fill)) => self.call(component, fill),
+                    None => Inner::default(),
+                },
+                node => {
+                    let lists = node.child_lists().into_iter();
+                    lists.fold(Inner::default(), |found, list| match found.button {
+                        Some(_) => found,
+                        None => found.then(self.inner(list)),
+                    })
+                }
+            };
+            found = found.then(next);
+            if found.button.is_some() {
+                break;
+            }
+        }
+        found
+    }
+
+    fn call(&mut self, component: &'a Component, fill: &'a [Node]) -> Inner {
+        let name = component.name.as_str();
+        let body = match self.bodies.get(name) {
+            Some(body) => *body,
+            None => {
+                let body = self.inner(&component.view);
+                self.bodies.insert(name, body);
+                body
+            }
+        };
+        if !body.children {
+            return body;
+        }
+        let fill = self.inner(fill);
+        Inner {
+            button: fill.button.or(body.button),
+            children: fill.children,
+        }
+    }
+
+    fn around(&mut self, component: &'a Component) -> bool {
+        let name = component.name.as_str();
+        if let Some(&known) = self.around.get(name) {
+            return known;
+        }
+        let around = Node::walk(&component.view).any(|node| match node {
+            Node::Element { tag, children, .. } => tag == "button" && self.inner(children).children,
+            node => (self.calls.read(node))
+                .is_some_and(|(called, fill)| self.around(called) && self.inner(fill).children),
+        });
+        self.around.insert(name, around);
+        around
+    }
+}
+
+impl Inner {
+    /// What nodes that hold `self` and then `next` hold.
+    fn then(self, next: Inner) -> Inner {
+        Inner {
+            button: next.button,
+            children: self.children || next.children,
+        }
+    }
 }
 
 /// `lower-dialog-role`: `role="dialog"` or `role="alertdialog"` on an

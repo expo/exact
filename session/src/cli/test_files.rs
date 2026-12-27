@@ -483,11 +483,11 @@ fn report(
                 }
             }
         }
-        let mut asides = said.clone();
+        let mut asides: Vec<_> = said.iter().map(|said| (None, said.clone())).collect();
         // No step fails when the app cannot use a reply, so say it beside the test.
-        for cause in result.watch.unusable {
-            if unusable.insert(cause.clone()) {
-                asides.push(format!("the app could not use a reply: {cause}"));
+        for (at, cause) in result.watch.unusable {
+            if unusable.insert((at.map(|at| (at.line, at.col)), cause.clone())) {
+                asides.push((at, format!("the app could not use a reply: {cause}")));
             }
         }
         inputs.extend(result.turns.into_iter().map(|turn| turn.input.to_string()));
@@ -499,9 +499,10 @@ fn report(
         result.failures.append(&mut result.assertions);
         // What the session's end said that fails nothing: beside the test's row, and a
         // warning.
-        for sentence in &asides {
+        for (at, sentence) in &asides {
             let mut finding = explain(ids::SESSION_REFUSED, sentence);
             finding.severity = exact_diag::Severity::Warning;
+            finding.range = at.and_then(&mut range);
             findings.push(finding);
         }
         // A launch preference can fail at the initial checkpoint, before any input.

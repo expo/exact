@@ -4,12 +4,8 @@ import android.app.Activity
 import android.credentials.CreateCredentialException
 import android.credentials.CreateCredentialRequest
 import android.credentials.CreateCredentialResponse
-import android.credentials.CredentialManager
-import android.credentials.CredentialOption
 import android.credentials.GetCredentialException
-import android.credentials.GetCredentialRequest
 import android.credentials.GetCredentialResponse
-import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.OutcomeReceiver
@@ -17,16 +13,6 @@ import exact.android.ExactModuleContext
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.suspendCoroutine
 import org.json.JSONObject
-
-// Password managers read the bundles that the androidx.credentials library writes.
-private const val FORMAT = "androidx.credentials"
-private const val PASSKEY = "$FORMAT.TYPE_PUBLIC_KEY_CREDENTIAL"
-private const val KEY = "$FORMAT.BUNDLE_KEY"
-
-private fun manager(context: ExactModuleContext): CredentialManager? {
-    if (Build.VERSION.SDK_INT < 34) return null
-    return checkNotNull(context.androidContext).getSystemService(CredentialManager::class.java)
-}
 
 internal suspend fun isSupported(context: ExactModuleContext): Boolean = manager(context) != null
 
@@ -61,18 +47,10 @@ internal suspend fun get(context: ExactModuleContext, options: String): PasskeyR
     val prf = json.optJSONObject("extensions")?.optJSONObject("prf")
     val asked = prf != null && (!prf.isNull("eval") || (prf.optJSONObject("evalByCredential")?.length() ?: 0) > 0)
     val manager = manager(context) ?: return ended("unsupported")
-    val data = bundle("GET_PUBLIC_KEY_CREDENTIAL_OPTION", options)
-    val request = GetCredentialRequest.Builder(Bundle())
-        .addCredentialOption(CredentialOption.Builder(PASSKEY, data, data).build())
-        .build()
+    val request = requestOptions(options)
     return ceremony<GetCredentialResponse, GetCredentialException>(
         context, asked, { it.credential.data.getString("${KEY}_AUTHENTICATION_RESPONSE_JSON") },
     ) { activity, signal, reply -> manager.getCredential(activity, request, signal, activity.mainExecutor, reply) }
-}
-
-private fun bundle(subtype: String, options: String) = Bundle().apply {
-    putString("${KEY}_SUBTYPE", "$FORMAT.BUNDLE_VALUE_SUBTYPE_$subtype")
-    putString("${KEY}_REQUEST_JSON", options)
 }
 
 /** Everything here runs on the main thread, so a call gets one reply. */

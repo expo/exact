@@ -981,9 +981,15 @@ fn share_start(library: &mut String, modules: &mut BTreeMap<&str, String>) -> Re
 const START: &str = "$start:";
 const SHARED_START: &str = "regionLibrary.start=function";
 
-/// The declarations of a start that act on the page: they import the module host, open the channel
-/// between windows, and watch the clock.
-const ACTING: [&str; 3] = ["const $modReady=", "let routeWinBc=", "const wallStop="];
+/// The declarations of a start that act on the page: they import the module host, open the channels
+/// between windows, start the worker that signs in, and watch the clock.
+const ACTING: [&str; 5] = [
+    "const $modReady=",
+    "let routeWinBc=",
+    "const accountChannel=",
+    "const clientWorker",
+    "const wallStop=",
+];
 
 /// Moves what the start in `source` runs before its question (`route_requests::OPENING`) to after
 /// it, so that a start that is only asked attaches no listener, claims no request and changes no

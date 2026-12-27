@@ -10710,10 +10710,18 @@ web_routes.transition requires the web publisher. Remove it from this target's a
 `…` has no effect on a stateless TypeScript source. It cannot enable `fetch`. For network reads, declare a `source` with a `url` in Contract.
 ```
 
+### `intents-confirm`
+
+```text
+tool `…`'s `confirm` has blank text, and the person reads its `message` and `cancel`: write what the tool deletes in `message`, and leave `cancel` out for "Cancel"
+tool `…`'s face has `confirm`, which a web page asks before a tool that destroys: remove it, or declare the tool `destroys` and name web in the face's `doors`
+```
+
 ### `intents-destroys-door`
 
 ```text
 tool `…` destroys, and the … door has no confirmation the person answers, so its face may not name it
+tool `…` destroys, so a web page asks the person first: write the question in its face, as `"confirm": { "message": "Remove every item?" }`, or leave web out of the face's `doors`
 ```
 
 ### `intents-door`
@@ -12326,6 +12334,7 @@ the iPhone widget draws a `text` in one style; put the pieces beside each other 
 ```text
 `…` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.
 `…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
+`…` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.
 `…` on `…`: a terminal entry cannot draw `…`…
 ```
 

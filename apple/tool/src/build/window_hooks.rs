@@ -849,13 +849,13 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     swift_sources! { out;
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];
         hooks.menu_interactions || (hooks.hrefs && hooks.drag_links) => [include_str!("../../../swift/LinkPreview.swift")];
+        drag || hooks.file_drops => [include_str!("../../../motion/LocalTransfer.swift")];
         drag => [
-            include_str!("../../../motion/LocalTransfer.swift"),
             include_str!("../../../swift/LinkOffer.swift"),
             include_str!("../../../swift/DragLinks.swift")
         ] else "@inline(__always) func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
         hooks.menu_interactions && !drag => ["@inline(__always) func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIPreviewParameters? { nil }\n"];
-        hooks.hrefs && hooks.local_drops => [
+        hooks.file_drops || (hooks.hrefs && hooks.local_drops) => [
             include_str!("../../../motion/LocalDrop.swift"),
             include_str!("../../../motion/DropLinks.swift")
         ] else "@inline(__always) func bindLinkDestination(_ host: SessionView, _ view: UIView) {}\n";

@@ -208,7 +208,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "media-video",
         dir: "media",
         file: "VideoProvider.swift",
-        edits: &[("grantDenied(capability: \"media.camera\")", "grantDenied(capability: \"media.microphone\")")],
+        edits: &[("permissionDenied(detail: \"Allow camera access to record.\")", "grantDenied(capability: \"media.camera\")")],
         message: "wrong permission refusal",
     },
     Seed {

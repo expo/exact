@@ -1304,3 +1304,16 @@ fn compile_generated_calls(
         .args(doubles);
     compile
 }
+
+#[test]
+fn passkeys_link_only_the_requested_operations() {
+    let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/passkeys/tests");
+    let dir = tempfile::tempdir().unwrap();
+    for (name, probe) in [("signing", false), ("probe", true)] {
+        let out = dir.path().join(name);
+        stage_package(&apps.join(name), &out);
+        assert_eq!(out.join("Capabilities.kt").exists(), probe);
+        assert_eq!(out.join("Passkeys.kt").exists(), !probe);
+    }
+}

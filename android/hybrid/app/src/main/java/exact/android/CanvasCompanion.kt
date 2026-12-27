@@ -10,6 +10,9 @@ internal fun ExactCanvasView.Companion.isRippleTargetLive(
 ): Boolean =
     isCanvasTargetLive(scene, nodeId, generation, rootOverride, released = released) && scene.nodes[nodeId]?.isDisabled == false
 
+internal fun ExactCanvasView.Companion.exceededTouchSlop(totalDxPx: Float, totalDyPx: Float, touchSlopPx: Float): Boolean =
+    totalDxPx * totalDxPx + totalDyPx * totalDyPx > touchSlopPx * touchSlopPx
+
 internal fun ExactCanvasView.Companion.accessibilityScrollAxis(node: SceneNode, forward: Boolean, axis: Int): Int =
     computeCanvasAccessibilityScrollAxis(node, forward, axis)
 
