@@ -74,7 +74,7 @@ impl Browser for Web {
             serde_json::from_value(request["work"].take()).map_err(|e| e.to_string())?;
         Ok(Some(PageRequest {
             live: request["live"] == true,
-            stream: (request["stream"].as_u64()).map(|index| index as usize),
+            stream: (request.get("stream")).map(|index| index.as_u64().map(|i| i as usize)),
             imported: request["imported"] == true,
             awaited: request["awaited"].as_bool(),
             work,

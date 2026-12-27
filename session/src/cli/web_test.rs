@@ -86,8 +86,9 @@ pub struct PageRequest {
     pub work: Work<CapabilityInfo>,
     /// The app still waits for the reply.
     pub live: bool,
-    /// The index of the resource that asks for a stream of events. `answer fetch` cannot give one.
-    pub stream: Option<usize>,
+    /// Asks for a stream, which `answer fetch` cannot give. Holds the index of the resource that
+    /// reads it, or nothing for a socket that `app.ts` opens itself.
+    pub stream: Option<Option<usize>>,
     /// A package call that `app.ts` makes, which no deferral holds.
     pub imported: bool,
     /// A `fetch` in the page that the app has no record of, and whether a function of `app.ts` was
@@ -404,7 +405,7 @@ impl Requests {
                 table.observe_fetch(&work);
                 let held = table.before_data;
                 drop(table);
-                if let Some(index) = request.stream.filter(|_| request.live) {
+                if let Some(index) = request.stream.flatten().filter(|_| request.live) {
                     self.streams
                         .open(browser, work.capability.ticket, index, held)?;
                 }
@@ -565,6 +566,8 @@ impl Requests {
         mut now: f64,
         until: f64,
     ) -> Result<(), Problem> {
+        // A stream that waits for its first events has them at their times within this step.
+        self.streams.release(browser)?;
         let mut fired = 0;
         loop {
             let clock = ask_clock(browser, json!({"until":until,"fired":fired}))?;

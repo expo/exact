@@ -93,6 +93,19 @@ test "the first events wait":
   clock +10
   expect text "log" == "ab"
   expect text "log" == "x" // wrong
+test "a connection that breaks at once":
+  answer events "line" with [at 0 {"text":"a"}] error at 0
+  expect text "log" == "a"
+  expect text "line" == "failed"
+  expect text "log" == "x" // wrong
+test "one step passes all that waits":
+  answer events "line" with [at 0 {"text":"a"}, at 10 {"text":"b"}] error at 20
+  before data
+  clock +2000
+  expect text "log" == "ab"
+  expect text "line" == "failed"
+  expect text "turns" == "1 1"
+  expect text "log" == "x" // wrong
 test "a name that reads no stream":
   answer events "lines" with [] // wrong
 "#;
@@ -119,6 +132,13 @@ const AGAIN: &str = r#"test "a connection that drops":
   clock +1
   expect text "turns" == "4 0"
   expect no failures
+  expect text "log" == "x" // wrong
+test "one step passes a connection that waits":
+  answer events "line" with [at 0 {"text":"a"}, at 10 {"text":"b"}] error at 20
+  before data
+  clock +2000
+  expect text "log" == "abab"
+  expect text "turns" == "2 0"
   expect text "log" == "x" // wrong
 "#;
 

@@ -78,7 +78,7 @@ export function holdRequests(){
         row.caller?{ticket:row.ticket,target:row.caller.target}:row.record??{};
       // The test server's port is not the app's. A source of the page's origin declares a path.
       const {origin}=location,url=row.url.startsWith(origin+'/')?row.url.slice(origin.length):row.url;
-      return {live:!signal?.aborted,stream:stream?.(),imported:!!row.caller?.imported,awaited:bare?.awaited,work:{ticket,target,method,url,body,headers,forced:!!forced}};
+      return {live:!signal?.aborted,stream:stream&&(stream()??null),imported:!!row.caller?.imported,awaited:bare?.awaited,work:{ticket,target,method,url,body,headers,forced:!!forced}};
     },
     waiting:()=>next<rows.length,
     open:()=>open().length>0,
@@ -151,22 +151,36 @@ export function holdRequests(){
       stream:eventStream===undefined?undefined:()=>eventStream,
       open(){
         const media=sent.headers.get('Accept'),encoder=new TextEncoder();
-        let sink;
-        const body=new ReadableStream({start(controller){sink=controller;}});
+        let sink,broken=false;
+        // An error drops what the page has not read, so it waits for the events before it.
+        const fail=()=>sink.error(new TypeError('Stream interrupted'));
+        const body=new ReadableStream({start(controller){sink=controller;},pull(){if(broken)fail();}});
         signal.addEventListener('abort',()=>sink.error(signal.reason));
         resolve(new Response(body,{headers:{'Content-Type':media}}));
         return {
           value:text=>sink.enqueue(encoder.encode(media==='text/event-stream'?'data: '+text+'\n\n':text+'\n')),
           close:()=>sink.close(),
-          error:()=>sink.error(new TypeError('Stream interrupted')),
+          error(){broken=true;if(sink.desiredSize>0)fail();},
         };
       },
       send:bytes=>load(...once?[bytes?new Request(sent,{body:bytes}):sent]:[url,options]).then(resolve,reject)});
   });
   // The browser sends a held request once it has a reply, and then gives the app its events.
   self.XMLHttpRequest=class extends Xhr{
-    #asked;#held;#state;
+    #asked;#held;#state;#limit=0;
     get readyState(){return this.#state??super.readyState;}
+    // The browser's own limit stays off, because time does not pass while the reply is on its way.
+    get timeout(){return this.#limit;}
+    set timeout(limit){
+      this.#limit=limit>>>0;
+      if(this.#held)this.#arm();
+    }
+    // The limit counts from the send, also when the app changes it later.
+    #arm(){
+      const held=this.#held;
+      clearTimeout(held.timer);
+      if(this.#limit)held.timer=setTimeout(()=>this.#finish('timeout'),held.at+this.#limit-exactClock.now());
+    }
     open(method,url,wait=true,...login){
       if(this.#held)this.#leave();
       super.open(method,url,wait,...login);
@@ -184,7 +198,8 @@ export function holdRequests(){
       const {method,url,href,wait,headers}=this.#asked;
       if(!wait)throw new DOMException('A browser test cannot answer a synchronous XMLHttpRequest','NetworkError');
       const sent=new Request(href,{method,headers,body:/^(get|head)$/i.test(method)?undefined:body}),cancel=new AbortController();
-      const limit=this.timeout,held=this.#held={cancel,timer:limit?setTimeout(()=>this.#finish('timeout'),limit):undefined};
+      const held=this.#held={cancel,at:exactClock.now()};
+      this.#arm();
       hold({url,href,method:sent.method,headers:[...sent.headers],signal:cancel.signal,script:true,
         body:typeof body==='string'&&sent.body?body:sent.body?sent:'',
         reject:error=>{if(this.#held===held)this.#finish(error.name==='TimeoutError'?'timeout':'error');},
@@ -192,9 +207,7 @@ export function holdRequests(){
           if(this.#held!==held)return resolve();
           clearTimeout(held.timer);
           this.#held=undefined;
-          // Time does not pass while the reply is on its way.
-          this.timeout=0;
-          this.addEventListener('loadend',()=>{this.timeout=limit;resolve();},{once:true});
+          this.addEventListener('loadend',resolve,{once:true});
           super.send(body);
         })});
     }

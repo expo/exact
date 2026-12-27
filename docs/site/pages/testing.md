@@ -920,7 +920,7 @@ test "Save a note and log the visit" on web:
 ```
 
 - **Another origin:** the request needs a reply. Without one the function gets a lost connection, and the test fails and names the method and URL. If `app.ts` asks while it loads, the test fails once a function has waited ten seconds.
-- **The page’s own origin:** name the path. The step then replaces a published file at that path, and any other request gets the published files. `"/"` leaves the page’s files in `/assets/` and `/exact-texts/` alone.
+- **The page’s own origin:** name the path. The step then replaces a published file at that path, and any other request gets the published files. `defer fetch` holds only a reply that `answer fetch` or `fail fetch` gives, so a published file is never held. `"/"` leaves the page’s files in `/assets/` and `/exact-texts/` alone.
 - **A `ReadableStream` as the body:** the request counts once the app has sent the last chunk, and `expect request` compares the whole body.
 - **`XMLHttpRequest`:** its `timeout` runs on the test’s clock. A synchronous request throws a `NetworkError`.
 - **`navigator.sendBeacon`:** it returns at once. It is `false` for more than 64 KiB, and such a beacon counts for no check. A beacon that no step answers fails the test, whichever origin it goes to.

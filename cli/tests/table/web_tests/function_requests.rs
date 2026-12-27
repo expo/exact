@@ -272,7 +272,7 @@ const SENDER: &str = r#"component App:
   view:
     column:
       text (failed(done) ? "lost" : pending(done) ? "asking" : match done { case some(text) => text, case none => "" }) testId="done"
-      for way in ["upload", "endless", "xhr", "late", "drop", "sync", "beacon", "local", "file", "local-xhr"] key=way:
+      for way in ["upload", "endless", "xhr", "late", "reset", "drop", "sync", "socket", "beacon", "local", "file", "local-xhr"] key=way:
         button way press=go(way) testId=way
 "#;
 
@@ -318,8 +318,18 @@ export const act = async (way: string): Promise<string> => {
   }
   if (way === 'xhr') return ask(xhr => xhr.send('{"n":1}'));
   if (way === 'late') return ask(xhr => { xhr.timeout = 200; xhr.send('{"n":1}'); });
+  if (way === 'reset') return ask(xhr => {
+    xhr.timeout = 100;
+    xhr.send('{"n":1}');
+    setTimeout(() => { xhr.timeout = 200; }, 50);
+  });
   if (way === 'drop') return ask(xhr => { xhr.send('{"n":1}'); xhr.abort(); });
   if (way === 'sync') return ask(xhr => xhr.send('{"n":1}'), false);
+  if (way === 'socket') {
+    const socket = new WebSocket('wss://api.test/room');
+    for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
+    return String(socket.readyState);
+  }
   const big = navigator.sendBeacon('https://api.test/log', new Uint8Array(65537));
   return big + ' ' + navigator.sendBeacon('https://api.test/log', '{"left":true}');
 };
@@ -365,6 +375,21 @@ test "the time limit of an XHR":
   release fetch "https://api.test/xhr"
   expect text "done" == "2 3 4 load loadend|200||kept"
   clock +1
+  expect text "done" == "x" // wrong
+test "a time limit that changes after the send":
+  answer fetch "https://api.test/xhr" with 200 "kept"
+  defer fetch "https://api.test/xhr"
+  tap "reset"
+  clock +199
+  expect text "done" == "asking"
+  clock +1
+  expect text "done" == "4 timeout loadend|0||"
+  expect text "done" == "x" // wrong
+test "a socket that the app opens itself":
+  answer fetch "https://api.test/" with 200 "kept"
+  tap "socket"
+  expect text "done" == "0"
+  expect fetch "wss://api.test/room" times == 1
   expect text "done" == "x" // wrong
 test "a synchronous XHR":
   tap "sync"
