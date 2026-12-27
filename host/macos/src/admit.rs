@@ -15,7 +15,7 @@ use std::path::Path;
 
 /// Check the complete AppKit presentation, including uses outside the candidate subtree.
 pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
-    let inspect = macos_checker(map.compiled_app_root(), Some(map), false);
+    let inspect = macos_checker(map.compiled_app_root(), Some(map), false, true);
     map.select_native_scroll_views(plan, "macos", inspect);
 }
 
@@ -424,7 +424,17 @@ pub fn check_macos_plan(
     is_origin: bool,
     check_links: bool,
 ) -> AdmissionResult {
-    macos_checker(app_dir, map, is_origin)(plan, check_links)
+    macos_checker(app_dir, map, is_origin, true)(plan, check_links)
+}
+
+/// Check what a build presents. A build plan does not open the files of `host.macos.resources`.
+pub(crate) fn check_build_plan(
+    plan: &Plan,
+    app_dir: &Path,
+    map: &contract::SourceMap,
+    is_origin: bool,
+) -> AdmissionResult {
+    macos_checker(app_dir, Some(map), is_origin, false)(plan, true)
 }
 
 // Scroll selection changes only node kinds. Reuse the manifest and preflight
@@ -433,6 +443,7 @@ fn macos_checker<'a>(
     app_dir: &'a Path,
     map: Option<&'a contract::SourceMap>,
     is_origin: bool,
+    read_resources: bool,
 ) -> impl Fn(&Plan, bool) -> AdmissionResult + 'a {
     let config = std::cell::LazyCell::new(move || MacosAppConfig::load(app_dir));
     let preflight = std::cell::OnceCell::<AdmissionResult<_>>::new();
@@ -451,7 +462,9 @@ fn macos_checker<'a>(
 
         let (mut refusals, has_motion_refusal) = preflight
             .get_or_init(|| {
-                crate::resources::plan(app_dir, true).map_err(general)?;
+                if read_resources {
+                    crate::resources::plan(app_dir, true).map_err(general)?;
+                }
                 crate::launch::sources(app_dir, &config.launch).map_err(general)?;
                 crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
                 local::check_macos(plan, app_dir).map_err(|errors| {

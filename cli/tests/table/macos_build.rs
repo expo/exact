@@ -139,6 +139,10 @@ fn a_development_build_refuses_what_check_refuses() {
 
 #[test]
 fn mac_host_packs_require_one_pinned_operation() {
+    let hello: Files = &[(
+        "app.contract",
+        b"component App:\n  view:\n    text \"Hello\"\n",
+    )];
     for bad in [
         "ios --release --export-host-pack",
         "macos --release --host-pack Pack --allow-unpinned-host-pack",
@@ -155,7 +159,7 @@ fn mac_host_packs_require_one_pinned_operation() {
         "--release --export-host-pack",
     ] {
         let cmd = format!("exact build macos --plan {flags}");
-        let (preview, _) = run(&cmd, &[]);
+        let (preview, _) = run(&cmd, hello);
         assert_eq!(
             preview.verdict,
             Verdict::Pass,
@@ -163,5 +167,128 @@ fn mac_host_packs_require_one_pinned_operation() {
             preview.findings
         );
         assert!(preview.result["macos_host_pack"].is_null());
+    }
+}
+
+/// The source line of the one finding that contains each of `needles`.
+fn lines(out: &exact_op::Envelope, needles: &[&str]) -> Vec<Option<usize>> {
+    let line = |needle: &&str| {
+        let mut named = out.findings.iter().filter(|f| f.message.contains(*needle));
+        let finding = named.next()?;
+        assert!(named.next().is_none(), "{needle}: {:?}", out.findings);
+        Some(finding.range.as_ref()?.line)
+    };
+    needles.iter().map(line).collect()
+}
+
+#[test]
+fn a_missing_grant_is_reported_at_the_first_call_that_needs_it() {
+    let module =
+        include_bytes!("../../../modules/schema/src/local/install/storage/module.contract");
+    let manifest = br#"{"app":{"id":"org.example.grants","name":"Grants"},
+        "packages":["@exact/clipboard","@exact/notifications","@exact/sign-in","local/storage"],
+        "config":{"@exact/sign-in":{"apple.clientId":"org.example.grants"}}}"#;
+    let calls = r#"use writeText from "@exact/clipboard"
+use clearAppBadge, setAppBadge from "@exact/notifications"
+use signInWithApple, SignInCredential from "@exact/sign-in"
+use removeFile from "local/storage"
+component App:
+  mutation signed as shape SignInCredential
+  mutation removed as shape bool
+  action copy:
+    writeText(text="Tea")
+  action count:
+    setAppBadge(count=1)
+  action clear:
+    clearAppBadge()
+  action sign:
+    send signed = signInWithApple(nonce="nonce-1")
+  action remove:
+    send removed = removeFile(name="tea", cache=false)
+  view:
+    column:
+      button "Copy" press=copy
+      button "Count" press=count
+      button "Clear" press=clear
+      button "Sign in" press=sign
+      button "Remove" press=remove
+"#;
+    let files: Files = &[
+        ("app.json", manifest),
+        ("app.contract", calls.as_bytes()),
+        ("modules/storage/module.contract", module),
+    ];
+    let grants = [
+        "Add `clipboard.write` to grants in app.json.",
+        "Add `notifications.deliver` to grants in app.json.",
+        "Add `signin.apple` to grants in app.json.",
+        "Add `storage.files` to grants in app.json.",
+    ];
+    for command in [
+        "exact check macos",
+        "exact check ios",
+        "exact build macos --plan",
+    ] {
+        let (out, _) = run(command, files);
+        let expected = [9, 11, 15, 17].map(Some);
+        assert_eq!(lines(&out, &grants), expected, "{command}: {out:?}");
+    }
+
+    let export = b"component App:\n  action export:\n    saveFile(\"note\", text=\"Tea\", suggestedName=\"Tea.md\")\n  view:\n    button \"Export\" press=export\n";
+    let (out, _) = run("exact check macos", &[("app.contract", export)]);
+    assert_eq!(lines(&out, &["fs.write doc:/"]), [Some(3)], "{out:?}");
+
+    let midi = b"type Midi = { state: string }\ncomponent App:\n  resource midi = exactMIDI() as shape Midi\n  view:\n    text midi.state\n";
+    for host in ["macos", "ios"] {
+        let (out, _) = run(&format!("exact check {host}"), &[("app.contract", midi)]);
+        let keys = ["`resource.exactMIDI`", "`completion.exactMIDI`"];
+        assert_eq!(lines(&out, &keys), [Some(3); 2], "{host}: {out:?}");
+    }
+}
+
+#[test]
+fn a_macos_plan_refuses_the_source_that_the_build_refuses() {
+    let week = b"component App:\n  state due = \"\"\n  view:\n    input value=due type=\"week\" aria-label=\"Due\"\n";
+    let field = "AppKit cannot present input type=\"week\"";
+    let missing = br#"{"app":{"id":"org.example.plan","name":"Plan"},
+        "host":{"macos":{"resources":[{"from":"later.txt","to":"Resources/later.txt"}]}}}"#;
+    for command in [
+        "exact check macos",
+        "exact build macos --plan",
+        "exact build macos --release --plan",
+    ] {
+        let (out, _) = run(command, &[("app.contract", week)]);
+        assert_eq!(out.exit_code, 1, "{command}: {out:?}");
+        assert_eq!(lines(&out, &[field]), [Some(4)], "{command}: {out:?}");
+    }
+    // A plan does not open the files that the bundle copies.
+    let hello = b"component App:\n  view:\n    text \"Hello\"\n";
+    let files: Files = &[("app.contract", hello), ("app.json", missing)];
+    let (out, _) = run("exact build macos --release --plan", files);
+    assert_eq!(out.exit_code, 0, "{out:?}");
+}
+
+#[test]
+fn macos_reports_a_refused_app_module_at_its_line() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        eprintln!("skipped: the TypeScript tools are not installed");
+        return;
+    }
+    let source =
+        b"component App:\n  resource name = greeting() as shape string\n  view:\n    text name\n";
+    let greeting = "export function greeting(): string {\n  return 'Tea';\n}\n";
+    let grants = format!("const host = 'a';\nexport const grants = host + 1;\n{greeting}");
+    let types = greeting.replace("'Tea'", "7");
+    for (module, code) in [
+        (grants, "[contract-ts-grants]"),
+        (types, "[contract-ts-typecheck]"),
+    ] {
+        let files: Files = &[("app.contract", source), ("app.ts", module.as_bytes())];
+        for command in ["exact check macos", "exact build macos --release --plan"] {
+            let (out, _) = run(command, files);
+            assert_eq!(lines(&out, &[code]), [Some(2)], "{command}: {out:?}");
+            let range = out.findings[0].range.as_ref().unwrap();
+            assert_eq!(range.file, "app.ts", "{command}");
+        }
     }
 }

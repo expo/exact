@@ -649,26 +649,35 @@ pub fn require_no_helper(app_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn account_signing() -> String {
+    format!("{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle.")
+}
+
+/// Refuse what the build refuses in the source, and list what it needs to sign.
 pub fn record_signing_plan(
     result: &mut serde_json::Value,
     app_dir: &Path,
     options: &MacosBuildOptions,
     blockers: &mut Vec<String>,
-) -> Result<Option<&'static str>, String> {
-    result["info_plist"] = serde_json::json!(MacosAppConfig::load(app_dir)?.info_keys);
+) -> Result<Option<&'static str>, BuildError> {
+    let config = MacosAppConfig::load(app_dir).map_err(BuildError::Admission)?;
+    result["info_plist"] = serde_json::json!(config.info_keys);
     // Plans inspect destinations without opening any resource files.
-    if crate::resources::declares_helper(app_dir)? && !permits_helper(options) {
+    let helper = crate::resources::declares_helper(app_dir).map_err(BuildError::Admission)?;
+    if helper && !permits_helper(options) {
         blockers.push(HELPER_SIGNING.into());
     }
-    if local::protocol_routes(app_dir)?.is_empty()
-        && !crate::admit::granted(app_dir, local::PASSKEYS)?
-        && (!app_dir.join("modules").is_dir()
-            || !crate::admit::granted(app_dir, local::APPLE_SIGN_IN)?)
-    {
-        return Ok(None);
+    let (plan, map, envelope, account) = compile_mapped_app(app_dir, None)?;
+    let (whole, sites) = match map.unpruned() {
+        Some((plan, map)) => (plan, map),
+        None => (&plan, &map),
+    };
+    crate::admit::check_build_plan(whole, app_dir, sites, envelope.is_some())
+        .map_err(|refusals| presentation(whole.clone(), sites.clone(), refusals))?;
+    if account.is_some() && options.signing_identity.is_some() {
+        blockers.push(account_signing());
     }
-    let (plan, ..) = compile_mapped_app(app_dir, None).map_err(|e| e.to_string())?;
-    let packages = local::macos(&plan, app_dir)?;
+    let packages = local::macos(&plan, app_dir).map_err(BuildError::Admission)?;
     if packages.needs_profile() {
         result["entitlements"] = crate::plist::module_entitlements(&packages).into();
         if options.unsigned {
@@ -706,6 +715,14 @@ fn compile_presented_app(
     })
 }
 
+impl From<crate::MacosAdmissionRefusal> for BuildError {
+    fn from(refusal: crate::MacosAdmissionRefusal) -> Self {
+        let mut finding = Diagnostic::new(ids::CHECK_FINDING, refusal.message);
+        finding.range = refusal.range;
+        Self::Source(vec![finding])
+    }
+}
+
 impl From<String> for BuildError {
     fn from(message: String) -> Self {
         Self::Tool(message)
@@ -715,14 +732,6 @@ impl From<String> for BuildError {
 /// Compile and check all requested products in one private generation.
 pub fn build_artifacts(
     app_dir: &Path,
-impl From<crate::MacosAdmissionRefusal> for BuildError {
-    fn from(refusal: crate::MacosAdmissionRefusal) -> Self {
-        let mut finding = Diagnostic::new(ids::CHECK_FINDING, refusal.message);
-        finding.range = refusal.range;
-        Self::Source(vec![finding])
-    }
-}
-
     options: &MacosBuildOptions,
     release: &ReleaseOptions<'_>,
 ) -> Result<(MacosProduct, Option<MacosPackage>), BuildError> {
@@ -760,9 +769,7 @@ impl From<crate::MacosAdmissionRefusal> for BuildError {
     let has_identity = options.signing_identity.is_some();
     reject_if!(compiled.packages.needs_profile() && (!options.unsigned || has_identity) =>
         BuildError::ExternalSigning);
-    reject_if!(compiled.account.is_some() && has_identity => BuildError::Admission(format!(
-        "{ACCOUNT_SIGNING_REMEDY} Use --unsigned instead of --sign-identity, then embed the profile and sign the bundle."
-    )));
+    reject_if!(compiled.account.is_some() && has_identity => BuildError::Admission(account_signing()));
     build_compiled(&app_dir, config, options, compiled, release, None, None)
 }
 
