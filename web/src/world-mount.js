@@ -1,4 +1,5 @@
 const gameHandles=new Map();
+/*shader{*/const gameShared={};/*}else{*//*}shader*/
 function gameUpdate(name,apply,status=false){
   return turn(()=>{for(const row of resources)if(row.world===name/*metrics{*/||status&&row.worldSize===name/*}else{*//*}metrics*/)apply(row);});
 }
@@ -93,6 +94,7 @@ function gameOpen(id,name){
       /*scale{*/let sentScale=canvas._gameScale;/*}else{*//*}scale*/
       /*shortcuts{*/wrapper.addEventListener('keydown',r._claimShortcut);
       state.releaseShortcuts=()=>wrapper.removeEventListener('keydown',r._claimShortcut);/*}else{*//*}shortcuts*/
+      /*shader{*/canvas._gameShared=gameShared;/*}else{*//*}shader*/
       const handle=mount(canvas,{
         ...JSON.parse(canvas.dataset.worldOptions||'{}'),
         /*scale{*/...(sentScale===undefined?{}:{renderScale:sentScale}),/*}else{*//*}scale*/

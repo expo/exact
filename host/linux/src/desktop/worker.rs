@@ -625,7 +625,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 *serial = receipt.id;
                 receipt.hold = hold.take();
                 #[cfg(feature = "surfaces")]
-                drawn.stage(&controls);
+                if let Some(frame) = drawn.stage(&surface, &controls) {
+                    if frames.unbounded_send(Ok(frame)).is_err() {
+                        return Ok(());
+                    }
+                }
                 let (background, next) = next_ground(&shown, &staged.frame, &surface, fills);
                 let frame = Frame {
                     #[cfg(feature = "origin")]

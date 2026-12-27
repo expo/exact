@@ -591,7 +591,7 @@ fn only_a_reveal_that_names_an_action_links_the_observer_of_scroll_views() {
             (AdmissionHost::AppKit, true),
             (AdmissionHost::UIKit, true),
             (AdmissionHost::Portable, false),
-            (AdmissionHost::AndroidCanvas, false),
+            (AdmissionHost::AndroidCanvas, true),
         ] {
             let report = exact_core_link::DYNAMIC
                 .admit_on(host, &plan, |_, _| {})

@@ -55,13 +55,14 @@ extension ExactMediaModule {
       defer { host.retire(request) }
       try await provider.startVideoRecording(context: call, args: .init())
     }
-    for (id, grant) in [(2, "media.camera"), (3, "media.microphone")] {
+    for (id, input) in [(2, "camera"), (3, "microphone")] {
       do {
         try await start(UInt64(id))
-        checks.that(false, "recorded without \(grant)")
+        checks.that(false, "recorded without \(input)")
       } catch {
         checks.that(
-          error as? ModuleCallError == .grantDenied(capability: grant) && !provider.busy,
+          error as? ModuleCallError == .permissionDenied(detail: "Allow \(input) access to record.")
+            && !provider.busy,
           "wrong permission refusal")
       }
     }

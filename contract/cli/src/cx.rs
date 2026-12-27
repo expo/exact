@@ -36,6 +36,9 @@ pub(crate) struct CompileCx<'a> {
     pub(crate) selected: Option<Box<File>>,
     /// The selection of the language check that this admission follows.
     pub(crate) checked: Option<CheckedSelection>,
+    /// See the same fields of [`crate::CompileSession`].
+    pub(crate) refuse_whole: bool,
+    pub(crate) took_whole: bool,
     /// The warnings of that admission's program for its target.
     pub(crate) target_warnings: Vec<CompileError>,
     pub(crate) verification_entry: Option<PathBuf>,

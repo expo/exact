@@ -31,6 +31,24 @@ GPUAdapter.prototype.requestDevice=async function(...args){
   channel.postMessage('devices');
   return device;
 };`;
+/** A display that updates when the page says so, and counts the pictures. */
+const DISPLAY=`let asked,clock=1000,pictures=0;
+const heard=new BroadcastChannel('asked');
+self.requestAnimationFrame=f=>{asked=f;heard.postMessage('frames');return 1;};
+self.cancelAnimationFrame=()=>{asked=undefined;};
+const take=GPUCanvasContext.prototype.getCurrentTexture;
+GPUCanvasContext.prototype.getCurrentTexture=function(){pictures++;return take.call(this);};
+const channel=new BroadcastChannel('display');
+channel.onmessage=async({data:[hz,updates]})=>{
+  const before=pictures;
+  for(let i=0;i<updates;i++){
+    while(!asked)await new Promise(done=>setTimeout(done));
+    const f=asked;
+    asked=undefined;
+    f(clock+=1000/hz);
+  }
+  channel.postMessage([pictures-before,!asked]);
+};`;
 /** Keeps every size from the page until `resize()`. */
 const UNSIZED=`const late=[];let sizes=false;
 window.ResizeObserver=class extends ResizeObserver{
@@ -81,14 +99,14 @@ afterAll(async()=>{
   rmSync(tmp,{recursive:true,force:true});
 });
 
-async function open(name,setup='',serve=text=>text) {
+async function open(name,setup='',serve=text=>text,worker=COUNTED) {
   const server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request){
     const {pathname}=new URL(request.url),file=Bun.file(join(sites[name],pathname==='/'?'index.html':pathname));
     if(!await file.exists())return new Response(null,{status:404});
     const headers=policies[name]&&pathname==='/'?{'Content-Security-Policy':policies[name]}:{};
     if(pathname==='/')return new Response(serve(await file.text()),{headers:{...headers,'Content-Type':'text/html'}});
     if(!pathname.endsWith('/worker.mjs'))return new Response(file,{headers});
-    return new Response(COUNTED+await file.text(),{headers:{'Content-Type':'text/javascript'}});
+    return new Response(worker+await file.text(),{headers:{'Content-Type':'text/javascript'}});
   }});
   const {targetId,sessionId}=await browser.page();
   const send=(method,params={})=>browser.cdp.send(method,params,sessionId);
@@ -106,6 +124,12 @@ async function open(name,setup='',serve=text=>text) {
     until:(what,signal)=>fixtureReady({evaluate},what,signal),
     text:id=>evaluate(`document.querySelector('[data-testid=${id}]').textContent`),
     press:id=>evaluate(`document.querySelector('[data-testid=${id}]').click()`),
+    /** The pictures in a number of updates of `DISPLAY`, and whether nothing asks for another. */
+    display:(hz,updates)=>evaluate(`new Promise(done=>{
+      const channel=new BroadcastChannel('display');
+      channel.onmessage=({data})=>done(data);
+      channel.postMessage([${hz},${updates}]);
+    })`),
     /** What the probe has told the app. */
     heard:async()=>(await page.text('heard')).split(';').slice(0,-1),
     says:(id,text)=>page.until(`${id} ${text}`,`document.querySelector('[data-testid=${id}]').textContent.includes(${JSON.stringify(text)})`),
@@ -146,8 +170,8 @@ async function open(name,setup='',serve=text=>text) {
   await page.until('the canvas',`!!document.querySelector('canvas')`);
   return page;
 }
-const using=(name,setup,run,serve)=>async()=>{
-  const page=await open(name,setup,serve);
+const using=(name,setup,run,serve,worker)=>async()=>{
+  const page=await open(name,setup,serve,worker);
   try{await run(page);}finally{await page.close();}
 };
 
@@ -171,6 +195,22 @@ test('a surface that asks for every frame gets them, which the count at rest wou
   await page.press('busy');
   await page.until('frames',`frames>${before}+10`);
 }));
+
+test('a surface that asks for every frame draws at most 120 in a second, and an event at once',using('probe','',async page=>{
+  await page.until('the first frame','frames>0');
+  await page.display(60,1);
+  await page.shows([0.5],['128,0,0']);
+  expect(await page.display(240,0)).toEqual([0,true]);
+  await page.mouse('mouseMoved',10,20);
+  expect((await page.display(240,1))[0]).toBe(1);
+  await page.press('busy');
+  await page.display(60,1);
+  for(const hz of [60,120,240])expect([hz,(await page.display(hz,hz))[0]]).toEqual([hz,Math.min(hz,120)]);
+  expect((await page.display(240,2))[0]).toBe(1);
+  await page.press('busy');
+  await page.says('count','2');
+  expect((await page.display(240,1))[0]).toBe(1);
+},undefined,DISPLAY));
 
 test('a tap runs message=, and a pinch of a trackpad zooms',using('meter','',async page=>{
   await page.shows([0.35,0.45],[GREEN,GREY]);
@@ -385,13 +425,17 @@ test('an argument whose type the build does not know goes by its value',using('m
   return untyped;
 }));
 
-test('exact dev web builds a crate beside the app again after each edit, also after a first build that failed',async()=>{
+test('exact dev web builds the crates beside the app again after each edit, also after a first build that failed',async()=>{
   const dir=join(tmp,'dev'),app=join(dir,'app'),crate=join(dir,'crate'),meter=join(ROOT,'apps/surface-meter');
   mkdirSync(app,{recursive:true});
   for(const file of ['app.json','app.contract'])cpSync(join(meter,file),join(app,file));
   writeFileSync(join(app,'Cargo.toml'),'[dependencies]\nmeter-view = { path = "../crate" }\n');
   cpSync(join(meter,'src'),join(crate,'src'),{recursive:true});
-  writeFileSync(join(crate,'Cargo.toml'),`[workspace]\n[package]\nname = "meter-view"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nexact-gpu-surface = { path = "${ROOT}gpu/surface" }\n`);
+  writeFileSync(join(crate,'Cargo.toml'),`[workspace]\n[package]\nname = "meter-view"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nexact-gpu-surface = { path = "${ROOT}gpu/surface" }\nscale = { path = "../scale" }\n`);
+  const scale=join(dir,'scale/src/lib.rs');
+  mkdirSync(join(dir,'scale/src'),{recursive:true});
+  writeFileSync(join(dir,'scale/Cargo.toml'),'[workspace]\n[package]\nname = "scale"\nversion = "0.1.0"\n');
+  writeFileSync(scale,'fn broken(');
   const shader=join(crate,'src/bar.wgsl'),wgsl=readFileSync(shader,'utf8');
   writeFileSync(shader,wgsl+'\nfn broken(');
   const port=await freePort();
@@ -405,7 +449,9 @@ test('exact dev web builds a crate beside the app again after each edit, also af
     throw Error('No '+what);
   };
   try{
-    await shown('refusal',page=>page.includes('bar.wgsl'));
+    await shown('refusal of the crate',page=>page.includes('must also build on this machine'));
+    writeFileSync(scale,'');
+    await shown('refusal of the WGSL',page=>page.includes('bar.wgsl'));
     writeFileSync(shader,wgsl);
     let module;
     const next=page=>{

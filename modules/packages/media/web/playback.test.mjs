@@ -562,7 +562,7 @@ test('a development build reports a file that cannot be read, unless a view read
     if (said) for (const end = Date.now() + 5000; !errors.length && Date.now() < end;) await Bun.sleep(20);
     else await app.page.waitForFunction(() => document.querySelector('[data-testid=failed]').textContent === 'failed');
     await Bun.sleep(200);
-    expect(errors).toEqual(Array(said).fill(expect.stringMatching(/^exact: unhandled resource failure \[refused\] .*at most 10 minutes/)));
+    expect(errors).toEqual(Array(said).fill(expect.stringMatching(/^exact: unhandled resource failure \[Unavailable\] .*at most 10 minutes/)));
     await app.page.close();
   }
 }, 60000);
@@ -689,6 +689,56 @@ test('a recording has a level, also while Chromium does not know its length', as
   expect(reads()).toBe(0);
   await app.page.close();
 }, 60000);
+
+for (const dev of [false, true]) test('a recording start reports microphone refusal and clears it on retry, dev=' + dev, async () => {
+  const source = `use startAudioRecording from "@exact/media"
+component App:
+  state recording = false
+  mutation started as shape unit then accepted
+  action accepted:
+    recording = true
+  action record:
+    send started = startAudioRecording()
+  view:
+    column:
+      button "Record" press=record
+      text (failure(started)?.code ?? (recording ? "Recording" : "Idle"))
+      match started:
+        case Failed(e):
+          text \`Refused \${e.code}\`
+        case Pending:
+          text "Asking"
+        case Ok(_):
+          text "Started"
+        case Idle:
+          text "Not started"
+      text (started == none ? "No answer" : "Answered")
+`;
+  const name = dev ? 'permission-dev' : 'permission';
+  expect(build(name, source, microphone, dev ? ['--dev'] : [])).toBe('');
+  const page = await (await suiteBrowser('chromium')).newPage();
+  try {
+    await page.addInitScript(() => {
+      let refused = false;
+      navigator.mediaDevices.getUserMedia = async () => {
+        if (refused) return new AudioContext().createMediaStreamDestination().stream;
+        refused = true;
+        throw new DOMException('Microphone refused', 'NotAllowedError');
+      };
+    });
+    await page.goto(serve(join(work, name)).href);
+    const shows = async messages => {
+      for (const message of messages) await page.getByText(message, {exact: true}).waitFor({timeout: 5000});
+    };
+    await shows(['Idle', 'Not started', 'No answer']);
+    for (const messages of [['PermissionDenied', 'Refused PermissionDenied', 'No answer'], ['Recording', 'Started', 'Answered']]) {
+      await page.getByRole('button', {name: 'Record'}).click();
+      await shows(messages);
+    }
+  } finally {
+    await page.close();
+  }
+}, 30000);
 
 test('a page carries only the half of the package that it reads', () => {
   const files = name => readdirSync(join(work, name, 'exact-pkg/media'), {recursive: true})

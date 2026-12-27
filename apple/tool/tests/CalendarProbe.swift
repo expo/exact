@@ -6,7 +6,11 @@ func report(_ message: String) -> Never {
   exit(0)
 }
 
-enum Table { case formcontrol }
+enum Table { case formcontrol, textcolour }
+struct ExactSceneTextColour {
+  let light: UInt32
+  let dark: UInt32
+}
 enum SceneFlag {
   static let disabled: UInt32 = 1
   static let authoredInert: UInt32 = 2
@@ -51,7 +55,10 @@ final class Snapshot {
   func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
   func option(_ id: UInt32) -> (value: String, name: String?) { (history![Int(id) - 12], nil) }
   var flags: UInt32 = 0
-  func row(_ id: UInt32, _ table: Table) -> ExactSceneFormControl? { limits }
+  var ink: ExactSceneTextColour?
+  func row<T>(_ id: UInt32, _ table: Table) -> T? {
+    table == .textcolour ? ink as? T : limits as? T
+  }
   func inert(_ id: UInt32) -> Bool { blocked || (id >= 11 && listInert) }
   func text(_ id: UInt32) -> String { day }
   func name(_ id: UInt32) -> String { "Sample date" }
@@ -668,8 +675,24 @@ final class RecordingSelection: UICalendarSelectionSingleDate {
     update("2024-02-29")
     precondition(picker.configuration?.image == nil && picker.configuration?.title != nil)
     precondition(picker.accessibilityValue == picker.configuration?.title)
+    let title = picker.configuration?.title
+    picker.overrideUserInterfaceStyle = .light
+    await wait { self.picker.traitCollection.userInterfaceStyle == .light }
+    scene.ink = .init(light: 0x1122_3300, dark: 0x1122_3301)
+    update("2024-02-29")
     let prior = await open()
     precondition(prior.selectedDate?.day == 29)
+    if picker.configuration != .plain() { report("Transparent date painted its button") }
+    precondition(picker.accessibilityLabel == "Sample date" && picker.accessibilityValue == title)
+    picker.overrideUserInterfaceStyle = .dark
+    await wait { self.picker.traitCollection.userInterfaceStyle == .dark }
+    precondition(picker.configuration?.title == title)
+    picker.overrideUserInterfaceStyle = .light
+    await wait { self.picker.traitCollection.userInterfaceStyle == .light }
+    update("")
+    precondition(picker.configuration == .plain() && picker.accessibilityValue == nil)
+    scene.ink = nil
+    picker.overrideUserInterfaceStyle = .unspecified
     update("")
     await wait { self.owner.presentedViewController == nil }
     let detached = await open()

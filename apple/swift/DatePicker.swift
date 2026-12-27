@@ -12,7 +12,6 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
   func apply(_ view: SessionView, _ id: UInt32) {
     guard let snapshot = view.snapshot else { return }
     if host == nil {
-      configuration = .gray()
       addTarget(self, action: #selector(openCalendar), for: .primaryActionTriggered)
     }
     let day = PickerValue(
@@ -22,10 +21,34 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
     }
     host = view
     value = day
-    configuration?.title = day.title
-    configuration?.image = day.valid ? nil : UIImage(systemName: "calendar")
     accessibilityLabel = snapshot.name(id)
-    accessibilityValue = configuration?.title
+    updateFace(snapshot, id)
+  }
+
+  private func updateFace(_ snapshot: Snapshot, _ id: UInt32) {
+    guard let value else { return }
+    let title = value.title
+    accessibilityValue = title
+    // UIKit can draw the popover source separately from the page that fades it.
+    if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour),
+      (traitCollection.userInterfaceStyle == .dark ? ink.dark : ink.light) & 255 == 0
+    {
+      configuration = .plain()
+      return
+    }
+    var face = UIButton.Configuration.gray()
+    face.title = title
+    face.image = value.valid ? nil : UIImage(systemName: "calendar")
+    configuration = face
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    if traitCollection.hasDifferentColorAppearance(comparedTo: previous),
+      let snapshot = host?.snapshot, let id = UInt32(exactly: tag)
+    {
+      updateFace(snapshot, id)
+    }
   }
 
   override func didMoveToWindow() {
