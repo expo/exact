@@ -23,6 +23,8 @@ fn only_a_text_that_wraps_brings_the_script() {
     for other in [
         r#"white-space="nowrap" text-fit="shrink 50%""#,
         r#"line-clamp=2 text-fit="none""#,
+        r#"line-clamp=2 text-fit="NONE""#,
+        r#"line-clamp=2 text-fit="shrink 100%""#,
         "line-clamp=2",
     ] {
         let html = page(other);

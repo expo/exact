@@ -84,12 +84,12 @@ const press = async (page, id) => {
 const size = (page, id) => page.getByTestId(id).evaluate(node => parseFloat(getComputedStyle(node).fontSize));
 /** Whether the text overflows its box at its size, and at one half a pixel larger. */
 const over = (page, id) => page.getByTestId(id).evaluate(node => {
-  const own = node.style.fontSize;
+  const own = node.style.fontSize, priority = node.style.getPropertyPriority('font-size');
   const overflows = () => node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth;
   const now = overflows();
   node.style.fontSize = parseFloat(getComputedStyle(node).fontSize) + 0.5 + 'px';
   const larger = overflows();
-  node.style.fontSize = own;
+  node.style.setProperty('font-size', own, priority);
   return [now, larger];
 });
 
@@ -103,8 +103,9 @@ for (const [mode, flags] of [['release', []], ['development', ['--dev']]]) {
       expect(sizes[id], id).toBeLessThan(28);
       expect(await over(page, id), id).toEqual([false, true]);
     }
-    // A run keeps its share of the paragraph's size.
-    expect(await size(page, 'loud') / await size(page, 'runs')).toBeCloseTo(1.5, 3);
+    // Firefox rounds each computed size to 1/60 px.
+    const loud = await size(page, 'loud'), runs = await size(page, 'runs');
+    expect(Math.abs(loud - 1.5 * runs)).toBeLessThan(0.025);
     expect(await size(page, 'runs')).toBeLessThan(sizes.clamp);
     // At its limit a text is cut off.
     expect(await size(page, 'limit')).toBeCloseTo(25.2, 1);
@@ -167,3 +168,81 @@ test('an embedded module shrinks its text too', async () => {
     await page.context().close();
   }
 }, 60000);
+
+test('page styles can equal the last fitted size and the browser override', () => open('edits', `component App:
+  state words = ${JSON.stringify(long)}
+  state big = true
+  action change:
+    big = false
+  action short:
+    words = "Short"
+  view:
+    column width=200:
+      button "Change" press=change testId="to-change"
+      button "Short" press=short testId="to-short"
+      text words testId="size" height=60 overflow="hidden" font-size=(big ? 40 : 20) text-fit="shrink 50%"
+      text words testId="fit" height=60 overflow="hidden" font-size=28 text-fit=(big ? "shrink 25%" : "none")
+`, [], async page => {
+  await frames(page);
+  expect(await size(page, 'size')).toBe(20);
+  expect(await size(page, 'fit')).toBeLessThan(28);
+  await press(page, 'change');
+  expect(await size(page, 'fit')).toBe(28);
+  const fit = await page.getByTestId('fit').evaluate(node => getComputedStyle(node).textFit);
+  expect(fit ?? 'none').toBe('none');
+  expect(await over(page, 'size')).toEqual([false, true]);
+  await press(page, 'short');
+  expect(await size(page, 'size')).toBe(20);
+}));
+
+test('revealing a fixed box, breaking a word and changing the root size refit the text', () => open('styles', `component App:
+  state shown = false
+  state breaks = false
+  action show:
+    shown = true
+  action wrap:
+    breaks = true
+  action enlarge:
+    setRootFontSize(24)
+  view:
+    column:
+      button "Show" press=show testId="to-show"
+      button "Wrap" press=wrap testId="to-wrap"
+      button "Enlarge" press=enlarge testId="to-enlarge"
+      column display=(shown ? "flex" : "none"):
+        column width=200 height=60:
+          text ${JSON.stringify(long)} testId="hidden" width=200 height=60 font-size=28 overflow="hidden" text-fit="shrink 25%"
+      column width=200 height=100 overflow-wrap=(breaks ? "anywhere" : "normal"):
+        text "Donaudampfschifffahrtsgesellschaft" testId="wrap" font-size=28 text-fit="shrink 25%"
+      column width=200 height=100 font-size=16:
+        text ${JSON.stringify(long)} testId="reader" font-size="1.5rem" line-clamp=2 text-fit="shrink 90%"
+`, [], async page => {
+  await frames(page);
+  expect(await page.getByTestId('hidden').isVisible()).toBe(false);
+  await press(page, 'show');
+  expect(await over(page, 'hidden')).toEqual([false, true]);
+  expect(await size(page, 'wrap')).toBeLessThan(28);
+  await press(page, 'wrap');
+  expect(await size(page, 'wrap')).toBe(28);
+  expect(await size(page, 'reader')).toBeCloseTo(21.6, 1);
+  await press(page, 'enlarge');
+  expect(await size(page, 'reader')).toBeCloseTo(32.4, 1);
+}));
+
+test('a font that finishes loading changes the size in a fixed box', () => open('font', `component App:
+  view:
+    column width=200 height=60:
+      text "iiiiiiiiiiiiiiiiiiiiiiii" testId="word" font-family="Card, monospace" font-size=28 height=60 text-fit="shrink 25%"
+`, [], async page => {
+  await frames(page);
+  expect(await size(page, 'word')).toBeLessThan(20);
+  await page.route('**/card.ttf', route => route.fulfill({ path: join(import.meta.dir, 'fixtures/InterVariable.ttf') }));
+  await page.evaluate(async () => {
+    const face = new FontFace('Card', 'url(/card.ttf)');
+    document.fonts.add(face);
+    await face.load();
+    await document.fonts.ready;
+  });
+  await frames(page);
+  expect(await size(page, 'word')).toBe(28);
+}));

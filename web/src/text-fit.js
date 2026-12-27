@@ -11,35 +11,46 @@ let settle=()=>{};
 const holder=text=>text.parentElement??text;
 // What the size depends on: the box, and what the text inherits.
 function room(text){
+  if(!text.getClientRects().length)return '';
   const {width,height}=getComputedStyle(text),around=getComputedStyle(holder(text));
-  return [width,height,around.width,around.height,around.font,around.letterSpacing,around.whiteSpace,limit(around)].join();
+  return [width,height,around.width,around.height,around.fontFamily,around.fontSize,around.fontWeight,
+    around.fontStyle,around.lineHeight,around.letterSpacing,around.whiteSpace,around.overflowWrap,limit(around)].join();
 }
 const limit=style=>style.getPropertyValue('--exact-text-fit');
 const moved=text=>text.isConnected&&room(text)!==known.get(text);
-// Writes a style, or without a value restores what the page wrote last.
+// Page declarations have normal priority. Mark our overrides so a new page declaration wins
+// even when it has exactly the value we measured.
 function write(node,name,value){
-  const all=own.get(node)??{},last=all[name],now=node.style[name],page=last&&last.ours===now?last.page:now;
-  node.style[name]=value??page;
-  all[name]={page,ours:node.style[name]};
-  own.set(node,all);
+  const page=own.get(node)??{},style=node.style;
+  if(value===undefined){
+    if(name in page&&style.getPropertyPriority(name))style.setProperty(name,page[name]);
+    delete page[name];
+  }else{
+    page[name]??=style.getPropertyValue(name);
+    style.setProperty(name,value,'important');
+    own.set(node,page);
+  }
 }
 function fit(text){
+  if(!text.getClientRects().length)return;
   const parts=[text,...text.querySelectorAll('*')];
-  for(const part of parts)write(part,'fontSize');
-  write(text,'textFit');
+  for(const part of parts)write(part,'font-size');
+  write(text,'text-fit');
   const style=getComputedStyle(text),{width,padding}=style,share=parseFloat(limit(style));
   if(!(share<100&&parseFloat(width)>=0)||style.whiteSpace==='nowrap')return;
   // The browser would shrink a word that is too wide below the limit.
-  write(text,'textFit','none');
+  write(text,'text-fit','none');
   const points=parts.map(part=>parseFloat(getComputedStyle(part).fontSize));
   const pixels=size=>Math.min(points[0],size/64);
   // Three copies out of the flow, so that measuring moves nothing: the lines that a `line-clamp`
   // leaves, all the lines, and the longest word.
-  const copies=['','display:block;-webkit-line-clamp:none;','display:block;-webkit-line-clamp:none;width:min-content;'].map(more=>{
+  const unclamped={display:'block',webkitLineClamp:'none'};
+  // WebKit can lose an inline clamp when it clones a style that the page has changed.
+  const copies=[{webkitLineClamp:style.webkitLineClamp},unclamped,{...unclamped,width:'min-content'}].map(more=>{
     const copy=text.cloneNode(true);
     copy.removeAttribute('id');
-    copy.style.cssText+=`;position:absolute;inset:auto;visibility:hidden;transition:none;animation:none;padding:${padding};`+
-      `width:${width};height:auto;min-width:0;max-width:none;min-height:0;max-height:none;`+more;
+    Object.assign(copy.style,{position:'absolute',inset:'auto',visibility:'hidden',transition:'none',
+      animation:'none',padding,width,height:'auto',minWidth:0,maxWidth:'none',minHeight:0,maxHeight:'none'},more);
     return copy;
   });
   text.after(...copies);
@@ -61,7 +72,7 @@ function fit(text){
     return best;
   };
   const draw=size=>{
-    if(size<most)parts.forEach((part,i)=>write(part,'fontSize',points[i]*pixels(size)/points[0]+'px'));
+    if(size<most)parts.forEach((part,i)=>write(part,'font-size',points[i]*pixels(size)/points[0]+'px'));
     return size;
   };
   // The parent sizes the box by the text that fits its width. Then the height of the box counts.
@@ -91,6 +102,10 @@ function find(){
 function change(rows){
   const texts=new Set();
   for(const {type,target} of rows){
+    if(target===document.documentElement){
+      for(const text of known.keys())texts.add(text);
+      continue;
+    }
     const text=(target.closest?target:target.parentElement)?.closest('[data-exact-text-fit]');
     if(known.has(text))texts.add(text);
     else if(type==='attributes')for(const text of known.keys())if(target.contains(text)&&moved(text))texts.add(text);
@@ -98,8 +113,10 @@ function change(rows){
   refit([...texts]);
   if(rows.some(row=>row.type==='childList'))find();
 }
-const again=()=>refit([...known.keys()]);
-document.fonts.addEventListener('loadingdone',again);
+// WebKit can resolve ready without sending loadingdone.
+const loading=()=>document.fonts.ready.then(()=>refit([...known.keys()]));
+document.fonts.addEventListener('loading',loading);
+if(document.fonts.status==='loading')loading();
 /*added*/
 find();
 }
