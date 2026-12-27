@@ -35,8 +35,18 @@ class ExactWorldSurface {
 }
 
 public final class AppSurfaceTest {
-    public static void main(String[] args) {
-        ExactAppSurface app = new ExactAppSurface(null, "meter", null, null);
+    public static void main(String[] args) throws ReflectiveOperationException {
+        byte[] pixels = {1, 2, 3, 4};
+        ExactAppSurface app = new ExactAppSurface(null, "meter", null, null,
+            (family, weight, italic, size, text) -> {
+                assert family.equals("Term") && weight == 700 && italic && size == 16f;
+                assert "🙂".equals(text);
+                return pixels;
+            });
+        var draw = ExactAppSurface.class.getDeclaredMethod("onNativeGlyph",
+            String.class, int.class, boolean.class, float.class, String.class);
+        draw.setAccessible(true);
+        assert draw.invoke(app, "Term", 700, true, 16f, "🙂") == pixels;
         assert app.insets == Insets.NONE;
         SurfaceTexture a = new SurfaceTexture();
         if (args[0].equals("empty")) {

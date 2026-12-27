@@ -41,12 +41,22 @@ public final class ExactAppSurface extends ExactWorldSurface implements TextureV
     private static native void nativeSetArgs(long handle, byte[] args);
     private static native String nativeTakeMessage(long handle);
 
+    public interface Glyphs {
+        byte[] draw(String family, int weight, boolean italic, float size, String cluster);
+    }
+
+    private final Glyphs glyphs;
     private final Runnable heard;
 
+    private byte[] onNativeGlyph(String family, int weight, boolean italic, float size, String cluster) {
+        return glyphs.draw(family, weight, italic, size, cluster);
+    }
+
     /** {@code heard} runs on the surface's frame thread, and says that a message waits. */
-    public ExactAppSurface(Activity activity, String name, Listener listener, Runnable heard) {
+    public ExactAppSurface(Activity activity, String name, Listener listener, Runnable heard, Glyphs glyphs) {
         super(activity, listener);
         this.heard = heard;
+        this.glyphs = glyphs;
         open(name);
         // The renderer waits for insets. The page has already applied them to the canvas.
         canvasInsets(Insets.NONE);
