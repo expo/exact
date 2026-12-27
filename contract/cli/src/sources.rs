@@ -1249,7 +1249,22 @@ impl Loader<'_, '_> {
             return Err(vec![name_error("contract-source-root", why, s.span)]);
         }
         let mut shared = HashSet::new();
+        // The plan holds every record of the map. An app that names no points goes without theirs.
+        let points = (self.sources.origins.iter().zip(&self.sources.texts))
+            .filter(|(origin, _)| !matches!(origin, Origin::Pinned(_)))
+            .any(|(_, text)| {
+                ["points", "MapPoints", "MapFilter"]
+                    .iter()
+                    .any(|name| text.contains(name))
+            });
         for (unit, origin) in self.units.iter_mut().zip(&self.sources.origins) {
+            if !points
+                && matches!(origin, Origin::Pinned(id) if id == exact_module_schema::local::MAPS)
+            {
+                unit.file
+                    .shapes
+                    .retain(|s| !matches!(s.name.as_str(), "MapPoints" | "MapFilter"));
+            }
             if matches!(origin, Origin::Pinned(id) if id.starts_with("local/")) {
                 unit.file.shapes.retain(|s| shared.insert(s.name.clone()));
             }
@@ -1262,10 +1277,9 @@ impl Loader<'_, '_> {
             .values_mut()
             .find(|v| v.package == exact_module_schema::local::MAPS_PROVIDER)
         {
-            if crate::package_views::map_layers(&file, &map.tag) {
-                use exact_module_schema::local::maps;
-                map.extension = map.extension.replacen(maps::CAMERA, maps::OVERLAYS, 1);
-            }
+            use exact_module_schema::local::maps;
+            let level = crate::package_views::map_level(&file, &map.tag);
+            map.extension = map.extension.replacen(maps::CAMERA, level.prefix(), 1);
             let defaults = file.vnext().map(|v| v.field_defaults.clone());
             let defaults = defaults.unwrap_or_default();
             for component in &mut file.components {
