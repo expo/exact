@@ -216,13 +216,19 @@ fn link_files_require_a_possible_read_grant_before_lift() {
 "#)).unwrap();
         std::fs::write(
             root.join("app.ts"),
-            r#"export const grants = "fs.read app:/data/mail";"#,
+            r#"export const grants = `fs.read app:/data/mail
+fs.read app:/database
+fs.read app:/tmp`;"#,
         )
         .unwrap();
         let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
         let reads = crate::build::stage_drag_reads(root, &plan, &map);
         if allowed {
             reads.unwrap();
+            if file.contains("app:/tmp/") {
+                assert!(!root.join("ExactDragReads.json").exists());
+                continue;
+            }
             let staged = std::fs::read_to_string(root.join("ExactDragReads.json")).unwrap();
             assert_eq!(staged, r#"["app:/data/mail"]"#);
         } else {
@@ -236,9 +242,14 @@ fn rebuilding_without_drag_files_removes_the_read_table() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let entry = root.join("app.contract");
+    std::fs::write(
+        root.join("app.ts"),
+        r#"export const grants = "fs.read app:/data";"#,
+    )
+    .unwrap();
     for (link, expected) in [
         (
-            r#"link href="/" draggable=true dataTransfer=DataTransfer(files=["app:/tmp/a"], names=["A"]):
+            r#"link href="/" draggable=true dataTransfer=DataTransfer(files=["app:/data/a"], names=["A"]):
       text "Drag""#,
             true,
         ),

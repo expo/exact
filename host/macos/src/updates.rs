@@ -42,13 +42,20 @@ pub(crate) fn host_features(
 pub(crate) fn record_host(
     bootstrap: Option<Vec<u8>>,
     selected: &super::SelectedPlan,
+    bundle: &std::path::Path,
     (plan, bytes): (&exact_plan::Plan, &[u8]),
     vectors: &[u8],
 ) -> Result<Option<Vec<u8>>, String> {
     let linked = host_features(selected, plan);
     let names = linked.iter().map(String::as_str);
     let record = |json: Vec<u8>| {
-        exact_apple_tool::build::delivery::record_mac_host(&json, names, bytes, vectors)
+        exact_apple_tool::build::delivery::record_mac_host(
+            &json,
+            names,
+            bundle,
+            (plan, bytes),
+            vectors,
+        )
     };
     let recorded = bootstrap.map(record).transpose();
     recorded.map_err(|e| format!("record Mac host features: {e:?}"))

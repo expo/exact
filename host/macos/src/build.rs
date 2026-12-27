@@ -1001,6 +1001,7 @@ fn build_compiled(
     let delivery_json = crate::links::updates::record_host(
         delivery_json,
         &selected,
+        &resources_dir,
         (plan, &compiled.plan_bytes),
         &vectors,
     )?;

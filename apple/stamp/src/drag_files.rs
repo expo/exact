@@ -5,6 +5,41 @@ pub fn drag_files(plan: &exact_plan::Plan) -> bool {
     crate::classify::uses_any_prop(plan, &[exact_schema::PropId::TransferFiles])
 }
 
+/// A literal list of pictures or temporary files needs no installed grants.
+/// Computed paths can reach app:/data/ and are checked again at lift.
+pub fn needs_drag_reads(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::{bytecode::instructions_of, BindingKind, Opcode, StrId};
+    plan.bindings.iter().any(|binding| {
+        if binding.kind != BindingKind::Prop
+            || binding.id != exact_schema::PropId::TransferFiles as u16
+        {
+            return false;
+        }
+        let mut code = instructions_of(plan.code_at(binding.expr));
+        while let Some(Ok(step)) = code.next() {
+            match step.op {
+                Opcode::Str => {
+                    let path = plan.str(StrId(step.args[0] as u32));
+                    if !path.starts_with("assets/") && !path.starts_with("app:/tmp/") {
+                        return true;
+                    }
+                }
+                // The final map encodes the list for transfer. A map in the
+                // author's expression can replace even a literal picture path.
+                Opcode::List => {
+                    use Opcode::*;
+                    return !code
+                        .map(|step| step.ok().map(|s| s.op))
+                        .eq([Map, LoadLocal, Call, Str, Concat, Str, Call, Return]
+                            .map(Option::Some));
+                }
+                _ => return true,
+            }
+        }
+        true
+    })
+}
+
 pub fn drag_reads(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
@@ -20,6 +55,7 @@ pub fn drag_reads(
             _ => None,
         })
         .collect();
+    reads.retain(|path| path == "app:" || path == "app:/data" || path.starts_with("app:/data/"));
     reads.sort_unstable();
     reads.dedup();
     for path in map.drag_paths() {
@@ -57,7 +93,7 @@ pub fn stage_drag_reads(
     map: &contract::SourceMap,
 ) -> Result<(), String> {
     let path = bundle.join("ExactDragReads.json");
-    if drag_files(plan) {
+    if needs_drag_reads(plan) {
         let reads = drag_reads(plan, map)?;
         let data = serde_json::to_vec(&reads).map_err(|e| e.to_string())?;
         crate::fs_confined::write_file_mode(&path, &data, false).map_err(|e| e.to_string())?;
