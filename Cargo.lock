@@ -2266,8 +2266,10 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-cost",
  "exact-kernel-style",
+ "exact-macos",
  "exact-plan",
  "exact-scene",
+ "libc",
  "serde_json",
 ]
 

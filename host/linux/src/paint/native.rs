@@ -76,6 +76,10 @@ pub trait Native {
         Grid::ONE
     }
 
+    /// Draw on another grid from here on.
+    #[cfg(feature = "frames")]
+    fn set_grid(&mut self, _grid: Grid) {}
+
     /// A separate surface takes the whole face.
     fn delegate(&mut self, _id: u32, _kind: Kind, _rect: Rect) -> bool {
         false

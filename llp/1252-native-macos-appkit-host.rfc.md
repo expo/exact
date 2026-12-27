@@ -77,6 +77,14 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
 
 ### D1. Crate Boundary (`host/macos/`) & Shared Single-Archive Selector (`P9`, `P11`)
 
+A release that uses the minimal session and shows one fixed label selects
+the same text root as the iPhone archive. Both hosts check the root and
+its populated plan tables before omitting the general scene readers. A
+development host or an app that accepts signed updates keeps those readers
+because a replacement plan can change the scene. A Metal world supplies
+its own links even when the initial view is a single label.
+
+
 1. **Standalone `host/macos/` outside `apple/swift/`:**
    - Share one list of required Swift files across release builds, development
      builds and signed window exercises. A window exercise substitutes its
@@ -1361,7 +1369,9 @@ Only a horizontal gesture that no enclosing scroller can take may start
 history tracking in the key window. Respect the system swipe preference.
 AppKit decides the direction, distance and release. Report distinct progress
 on the navigation root and one end or cancellation, omitting settling frames.
-Core checks the offered direction, visit and mounted target before stepping.
+Only a router projects history. Products without one drop swipe samples
+without linking the route steps. Core checks the offered direction, visit
+and mounted target before stepping.
 Reserve the terminal report in queue order (LLP 1250.001 D2). A replacement
 tracker starts fresh when the old target retires. A publication that makes
 the root inert or disabled cancels tracking even if its final sample cannot

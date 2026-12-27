@@ -162,7 +162,8 @@ macro_rules! selection_flags {
             pub(crate) fn capabilities(&self) -> std::collections::BTreeSet<&'static str> {
                 let CoreArchivePlan {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
-                    // The Mac has no shared text session: a fixed text compiles its own record.
+                    // The shared text session is a build choice. Development hosts
+                    // and releases with signed updates keep the general readers.
                     text_root: _, uikit: _, quick: _,
                     // `mac_reader` selects the reader of this host.
                     reader: _,
@@ -602,10 +603,8 @@ selection_flags! {
 }
 
 impl SelectedPlan {
-    pub(crate) fn core_links(
-        &mut self,
-        plan: &Plan,
-    ) -> Result<String, crate::MacosAdmissionRefusal> {
+    /// Finish archive selection and return the generated links for this plan.
+    pub fn core_links(&mut self, plan: &Plan) -> Result<String, crate::MacosAdmissionRefusal> {
         if let Some(links) = self.release_links.take() {
             return links;
         }
@@ -949,6 +948,8 @@ pub(crate) fn select_with_modules(
         s.release_links = Some(s.core_links(plan));
     }
     s.no_std = s.archive_plan.uses_no_std();
+    s.archive_plan.text_root =
+        s.no_std && !config.any_expression && CoreArchivePlan::fixed_text_root(plan);
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine

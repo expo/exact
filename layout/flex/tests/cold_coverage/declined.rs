@@ -144,15 +144,16 @@ fn a_declined_box_leaves_the_grids_above_it_on_the_fast_path() {
     }
 }
 
-/// So does a declined absolute box, for the block that places it and the rows of that block. One
-/// that fits its content is not declined, in a first layout or in a resize.
+/// So does a declined absolute box, of a given width or as wide as its content, for the box that
+/// places it and the rows of that. One that fits its content is not declined, in a first layout or
+/// in a resize.
 #[test]
 fn an_absolute_box_leaves_its_container_on_the_fast_path() {
-    let steps = |rows, fits: bool| {
+    let steps = |rows, around, direction, fits: bool, width| {
         let build = || {
             let root_style = BoxStyle {
                 size: [300., 400.].map(LengthValue::Px),
-                ..plain(FlexDirection::Column)
+                ..plain(direction)
             };
             let (mut tree, root) = flat(root_style, &[]);
             let block = BoxStyle {
@@ -160,7 +161,12 @@ fn an_absolute_box_leaves_its_container_on_the_fast_path() {
                 position: Position::Relative,
                 ..Default::default()
             };
-            let around = tree.insert(Some(root), block.clone());
+            let around = BoxStyle {
+                display: around,
+                flex_direction: FlexDirection::Column,
+                ..block.clone()
+            };
+            let around = tree.insert(Some(root), around);
             for _ in 0..rows {
                 let row = BoxStyle {
                     position: Position::Static,
@@ -175,7 +181,6 @@ fn an_absolute_box_leaves_its_container_on_the_fast_path() {
             }
             let reverse = BoxStyle {
                 flex_wrap: FlexWrap::WrapReverse,
-                size: [LengthValue::Percent(1.), LengthValue::Auto],
                 ..plain(FlexDirection::Row)
             };
             let bar = if fits { block } else { reverse };
@@ -183,6 +188,8 @@ fn an_absolute_box_leaves_its_container_on_the_fast_path() {
                 Some(around),
                 BoxStyle {
                     position: Position::Absolute,
+                    size: [width, LengthValue::Auto],
+                    max_size: [LengthValue::Px(200.), LengthValue::Auto],
                     ..bar
                 },
             );
@@ -194,8 +201,24 @@ fn an_absolute_box_leaves_its_container_on_the_fast_path() {
         let resize = fits.then(|| works(tree, root, &[310.])[1].1);
         (check(build).1, resize)
     };
-    for fits in [false, true] {
-        assert_eq!(steps(4, fits), steps(16, fits), "fits its content: {fits}");
+    // In a row the container is as wide as its content, so it first stands at another width.
+    for (around, direction) in [
+        (Display::Block, FlexDirection::Column),
+        (Display::Flex, FlexDirection::Column),
+        (Display::Flex, FlexDirection::Row),
+    ] {
+        for (fits, width) in [
+            (false, LengthValue::Percent(1.)),
+            (false, LengthValue::Auto),
+            (true, LengthValue::Auto),
+        ] {
+            let steps = |rows| steps(rows, around, direction, fits, width);
+            assert_eq!(
+                steps(4),
+                steps(16),
+                "{around:?} in {direction:?}, fits: {fits}, {width:?}"
+            );
+        }
     }
 }
 
