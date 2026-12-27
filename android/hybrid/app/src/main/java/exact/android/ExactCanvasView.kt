@@ -283,6 +283,7 @@ class ExactCanvasView(
     }
 
     internal fun scrolledLocally(node: SceneNode, syncOverlays: Boolean = true) {
+        if (SCROLL_ZOOM) node.rememberZoomOffset()
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
         if (ripple.targetId != 0) ripple.cancel()
         if (syncOverlays) onLocalScroll()
@@ -935,7 +936,7 @@ class ExactCanvasView(
             }
         }
 
-        if (poster != null) primitives.drawFittedBitmap(canvas, poster, node, wPx, hPx, hasRadius)
+        if (VIDEO_POSTER && node.kind == KIND_VIDEO) drawPoster(canvas, node, poster, wPx, hPx, hasRadius)
         if (node.kind == KIND_SVG && wPx > 0f && hPx > 0f) vectors.draw(canvas, node.id, wPx, hPx, density, ink(false), ink(true))
         if (node.kind == KIND_BUTTON && wPx > 0f && hPx > 0f) {
             primitives.drawButtonCaption(canvas, scene, node, wPx, hPx, symbols, ink())

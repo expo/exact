@@ -402,6 +402,21 @@ impl SimpleTree {
         }
     }
 
+    /// Take a style that changes only where `k` is placed. `false` changes nothing.
+    fn place_only(&mut self, k: NodeKey, style: &alloc::rc::Rc<BoxStyle>, local: bool) -> bool {
+        let parent = self.parent(k);
+        let Some(p) = parent.filter(|&p| self.is_placement_only(k, p, style)) else {
+            return false;
+        };
+        let turn = self.turn;
+        let node = self.node_mut(k);
+        node.style = style.clone();
+        node.style_epoch = turn;
+        self.touch_mode(p, local);
+        self.bump_natural_gen();
+        true
+    }
+
     #[inline]
     fn adjust_maybe_crossed(
         &mut self,
@@ -730,6 +745,13 @@ impl SimpleTree {
             }
             return StyleChangeKind::AffectsParent;
         }
+        // Pixel insets read no basis, so a box that only moved has the dependencies it had.
+        let pixels = |v: LengthValue| matches!(v, LengthValue::Px(_));
+        let moved = core::iter::zip(self.style(k).inset, style.inset)
+            .all(|(a, b)| a == b || pixels(a) && pixels(b));
+        if moved && self.place_only(k, &style, local) {
+            return StyleChangeKind::PlacementOnly;
+        }
         let readers = self.height_readers(k);
         let excused = excuses(self.style(k));
         let kept = local && (0..2).any(|i| excused[i] && !excuses(&style)[i]);
@@ -742,18 +764,8 @@ impl SimpleTree {
             && self.calc.expressions.is_empty())
         .then(|| self.style_meta(&style));
         let new = cached_meta.map_or_else(|| style.dependencies(&self.calc), |m| m.0);
-        if old == new {
-            if let Some(p) = self.parent(k) {
-                if self.is_placement_only(k, p, &style) {
-                    let turn = self.turn;
-                    let node = self.node_mut(k);
-                    node.style = style;
-                    node.style_epoch = turn;
-                    self.touch_mode(p, local);
-                    self.bump_natural_gen();
-                    return StyleChangeKind::PlacementOnly;
-                }
-            }
+        if old == new && !moved && self.place_only(k, &style, local) {
+            return StyleChangeKind::PlacementOnly;
         }
         let old_h = Self::style_hints(self.style(k), &self.calc, &old);
         let new_h =

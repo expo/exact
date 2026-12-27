@@ -373,6 +373,22 @@ fn a_right_to_left_slider_rises_to_the_left() {
     }
 }
 
+#[test]
+fn a_slider_marks_its_suggestions_below_the_rail() {
+    let below = |list: &str| {
+        let display = open(&format!(
+            "component App:\n  view:\n    column padding=10:\n      input type=\"range\" value=50{list} aria-label=\"Level\" testId=\"level\" width=224 height=40\n      datalist id=\"levels\":\n        option \"10\"\n        option \"90\"\n"
+        ));
+        let [x, y, w, h] = bounds(&display, "level");
+        // The track starts 12 pixels inside the control.
+        let at = |part: i32| x + 12 + (w - 24) * part / 100;
+        [10, 30, 90].map(|part| pixel(&display, at(part), y + h / 2 + 6))
+    };
+    let [first, between, last] = below(r#" list="levels""#);
+    assert!(first == last && first != between, "{first:x} {between:x}");
+    assert_eq!(below(""), [between; 3]);
+}
+
 /// DirectWrite places the title on Windows.
 #[cfg(not(windows))]
 #[test]

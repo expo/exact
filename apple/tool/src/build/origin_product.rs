@@ -55,12 +55,6 @@ fn link_notebook(options: Options, action: BuildAction<'_>) -> Result<Product> {
     options.link_standalone("notebook", &source, action)
 }
 
-/// Preferences belong to the app. A collection of a signed-in account would show one account's
-/// values to the next, so it gets none.
-fn keeps_settings(plan: &CoreArchivePlan) -> bool {
-    plan.root_settings && plan.piece != "account-origin"
-}
-
 pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
     let mut flags = Vec::new();
     catalogue_flags(&mut flags, &plan.catalogue, plan.images);
@@ -71,7 +65,7 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             !(plan.system_spacing || plan.development),
             super::NO_SYSTEM_SPACING,
         ),
-        (keeps_settings(plan), "exact_root_settings"),
+        (plan.root_settings, "exact_root_settings"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
     ]));

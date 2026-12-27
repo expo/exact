@@ -255,6 +255,15 @@ entry!(exact_account_view_wake(v, now: f64) -> bool {
     ran
 });
 
+#[cfg(exact_page)]
+entry!(exact_account_view_window_visibility(v, focused: bool, hidden: bool) -> i32 {
+    match v.call(|engine| engine.set_window_visibility(focused, hidden)) {
+        Some(false) => 0,
+        Some(true) if v.run() => 1,
+        _ => -1,
+    }
+});
+
 entry!(exact_account_view_run(v) -> bool { v.run() });
 
 entry!(exact_account_view_take_delivery_check(v) -> bool {
@@ -323,7 +332,7 @@ entry!(exact_account_view_set_presented_dialogs(s, nodes: *const u32, count: usi
 entry!(exact_account_view_take_clipboard(v, context: *mut c_void, emit: exact_apple_session::ClipboardEmit) -> () {
     let Some(emit) = emit else { return };
     v.call(|engine| {
-        engine.take_clipboard_writes(|text| emit(context, text.as_ptr(), text.len()));
+        engine.take_clipboard_writes(|text| emit(context, text.as_ptr(), text.len(), 0, 0));
         Ok(())
     });
 });

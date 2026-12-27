@@ -116,6 +116,7 @@ final class AccountScene: AccountOriginStartup, AccountWindow {
   fileprivate var asked: String?
   private var joined = false
 
+  override var pageID: UInt64 { id }
   var page: SessionView? { mounted }
 
   /// The windows share the running release.
