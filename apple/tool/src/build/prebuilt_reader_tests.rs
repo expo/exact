@@ -309,6 +309,18 @@ fn each_control_alone_links_the_input_that_it_sends() {
     }
 }
 
+#[test]
+fn notes_without_scroll_still_links_scroll_extents_and_reading_position() {
+    let mut files = Vec::new();
+    files.applier_sources(&SwiftHooks::default(), true);
+    for file in [
+        "scroll/ScrollExtents.swift",
+        "list-placement/ReadingPosition.swift",
+    ] {
+        assert!(files.contains(&root().join("apple").join(file)), "{file}");
+    }
+}
+
 /// Hello and Notes both use the flat list. An alert links the accessibility tree instead.
 #[test]
 fn unrelated_apps_share_only_the_files_that_every_app_links() {
@@ -321,7 +333,7 @@ fn unrelated_apps_share_only_the_files_that_every_app_links() {
             ("accessibility/FlatAccessibility", !flag("ACCESSIBILITY")),
             ("accessibility/NavigationAccessibility", flag("NAVIGATION")),
             ("appearance/SessionAppearance", flag("APPEARANCE")),
-            ("scroll/ScrollExtents", flag("SCROLL")),
+            ("scroll/ScrollExtents", flag("SCROLL") || flag("NOTES")),
         ] {
             let path = format!("apple/{file}.swift");
             assert_eq!(linked.names.contains(&path), selected, "{app} {file}");

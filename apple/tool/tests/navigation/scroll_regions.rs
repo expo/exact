@@ -8,7 +8,6 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
     let app_src = fs::read_to_string(apple.join("swift/App.swift")).unwrap();
     let fold_src = fs::read_to_string(apple.join("fold/FoldHost.swift")).unwrap();
     let viewport_src = fs::read_to_string(apple.join("swift/Viewport.swift")).unwrap();
-    let applier_src = fs::read_to_string(apple.join("swift/Applier.swift")).unwrap();
 
     // P9: viewLayoutMarginsDidChange must stay guarded inside #if VIEWPORT.
     let vp_block = &app_src[app_src.find("  #if VIEWPORT\n").unwrap()..];
@@ -20,10 +19,7 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
         .unwrap();
 
     let extents = include_str!("../../../scroll/ScrollExtents.swift");
-    let dismissal = &applier_src[applier_src
-        .find("\n@MainActor func applyKeyboardDismissal(")
-        .unwrap()..];
-    let (dismissal, _) = dismissal.split_once("\n\n").unwrap();
+    let dismissal = super::applier_helpers::keyboard_dismissal();
 
     let sdk_out = Command::new("xcrun")
         .args(["--sdk", "macosx", "--show-sdk-path"])
