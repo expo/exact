@@ -333,11 +333,9 @@ open class ExactActivity : PlaybackLevelActivity() {
                 if (report.resting) {
                     drainOwnerAndNotifyUi { scene.placements.delivered(scene, report) }
                 } else {
-                    val idle = drainOwner() == DrainOutcome.IDLE
+                    val outcome = drainOwner()
                     if (report.live) {
-                        // A new scene carries the interval of its lists. Without one the last
-                        // report can still have moved it.
-                        val quiet = if (idle) report.quiet(h) else null
+                        val quiet = report.quiet(h, outcome)
                         postOwnerResult { scene.placements.delivered(scene, report, quiet) }
                     }
                 }

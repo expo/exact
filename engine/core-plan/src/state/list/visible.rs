@@ -99,7 +99,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         travel: &impl Fn(&Self, SlotId) -> [f64; 2],
     ) -> Option<Shown> {
         let list = self.list(id)?;
-        list.port?;
+        // A list without rows is never measured. It shows none of them once it is laid out.
+        if list.len() != 0 {
+            list.port?;
+        }
         let (offset, _) = self.window_position(id)?;
         let offset = crate::vocab::float::floor(offset / UNIT + 0.5) * UNIT;
         let [left, top, right, bottom] = self.list_clip(id, document, travel)?;
@@ -140,7 +143,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         Some(Shown {
             keys: keys.into(),
-            quiet: (lo < hi).then_some((lo, hi)),
+            // A list that rests on an edge has it on one side, so the next offset can differ.
+            quiet: (lo < hi && (lo..=hi).contains(&offset)).then_some((lo, hi)),
         })
     }
 

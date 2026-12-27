@@ -874,6 +874,31 @@ final class CanvasHandoffTest {
         freshTap();
     }
 
+    /** A finger that turns back while a scene is on its way must not pass in silence. */
+    private void turnWhileSceneWaits() {
+        var sent = new ArrayList<ListReport>();
+        mountList(sent);
+        var placement = scene.getPlacements$main();
+        placement.begin(scene, 3, new Object());
+        list.setQuietLo(20);
+        list.setQuietHi(60);
+        list.setScrollY(61);
+        placement.move(scene, list, false);
+        var report = sent.get(sent.size() - 1);
+        expect(report.getLive() && report.getOffset() == 61, "the first move " + sent);
+        Native.quiet = null;
+        list.setScrollY(21);
+        placement.delivered(scene, report, report.quiet(1L, DrainOutcome.WITHHELD));
+        report = sent.get(sent.size() - 1);
+        expect(report.getLive() && report.getOffset() == 21, "the turn " + sent);
+
+        Native.quiet = new float[]{15, 55};
+        expect(report.quiet(1L, DrainOutcome.DELTA) == null, "a scene brings its own interval");
+        placement.delivered(scene, report, report.quiet(1L, DrainOutcome.IDLE));
+        expect(list.getQuietLo() == 15 && list.getQuietHi() == 55, "the interval without a scene");
+        Native.quiet = null;
+    }
+
     private void flingAfterLift() {
         VelocityTracker.yForTest.put(7, -400f);
         retire();
@@ -1438,6 +1463,7 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest().flingAfterLift();
         new CanvasHandoffTest().hiddenPlacementFling(true);
         new CanvasHandoffTest().hiddenPlacementFling(false);
+        new CanvasHandoffTest().turnWhileSceneWaits();
         for (var wheel : List.of(false, true)) {
             new CanvasHandoffTest(false).fastScrollStopsAtFirstRow(80, wheel, false);
             new CanvasHandoffTest(false).fastScrollStopsAtFirstRow(-160, wheel, false);

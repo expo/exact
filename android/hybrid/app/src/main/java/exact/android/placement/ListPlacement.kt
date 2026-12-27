@@ -44,8 +44,11 @@ internal data class ListReport(
         }
     }
 
-    /** The offsets between which core needs no report, or an empty range if it needs each. */
-    fun quiet(h: Long): FloatArray {
+    /** The offsets between which core needs no report, or an empty range if it needs each. A new
+     * scene carries the interval of its lists, so there is none then. A report that waits for a
+     * scene on its way must take back the interval of an older offset. */
+    fun quiet(h: Long, outcome: DrainOutcome): FloatArray? {
+        if (outcome == DrainOutcome.DELTA) return null
         val range = floatArrayOf(Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)
         Native.quietInterval(h, id, range)
         return range

@@ -10,8 +10,8 @@ type Seen = { scroll: Port? }
 `;
 const status = '  derive shown = match seen.scroll { case some(p) => p.visibleKeys.join(","), case none => "none" }\n';
 /** Rows of 40 px in a port of 120. */
-const words = (threshold, virtual = 'estimated-item-height=40') => `${shape('string')}component App
-  state words = range(60).map(n => \`w\${n}\`)
+const words = (threshold, virtual = 'estimated-item-height=40', first = 'range(60).map(n => `w${n}`)') => `${shape('string')}component App
+  state words: string[] = ${first}
   state tall = 0
   state port = 120
   state clip = 400
@@ -33,12 +33,14 @@ ${status}  action swap
     clip = 80
   action clear
     words = []
+  action fill
+    words = ["a", "b"]
   action leave
     there = false
   view
     column width=390
       text shown testId="status"
-${['swap', 'flip', 'drop', 'grow', 'flatten', 'shorten', 'cover', 'clear', 'leave'].map(name => `      button "${name}" press=${name} testId="${name}"\n`).join('')}      column testId="outer" width=390 height=clip overflow="hidden"
+${['swap', 'flip', 'drop', 'grow', 'flatten', 'shorten', 'cover', 'clear', 'fill', 'leave'].map(name => `      button "${name}" press=${name} testId="${name}"\n`).join('')}      column testId="outer" width=390 height=clip overflow="hidden"
         if there
           list listStyle="none" id="words" testId="words" virtualized=true ${virtual} height=port overflow-y="auto" width=200
             for w in words key=w
@@ -143,6 +145,11 @@ const touching = async ({ shows, press, scroll }) => {
   await shows('w1,w2,w3', 'a row without height');
 };
 
+const empty = async ({ shows, press }) => {
+  await shows('', 'laid out without rows');
+  await press('fill');
+  await shows('a,b', 'the first rows');
+};
 const reuse = async ({ shows, scroll }) => {
   await shows('0,1,2', 'number keys');
   await scroll(400);
@@ -173,6 +180,7 @@ export function registerVisibleKeys({ cli, engine }) {
         expect(reused).toContain('windowTakePool');
         await Promise.all([half, edits, order, above].flatMap(act => [page, plain].map(html => drive(browser, html, act))));
         await drive(browser, any, touching);
+        await drive(browser, await build(words('', undefined, '[]'), mode), empty);
         await drive(browser, reused, reuse);
       }
       const seeds = [

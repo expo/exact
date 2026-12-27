@@ -235,10 +235,10 @@ fn a_quiet_list_keeps_its_answer() {
         let at = f64::from(start) * 1.25;
         let before = app.scroll("words", at);
         // At an offset where a row enters or leaves, each report counts.
-        let quiet = app.session.quiet_interval(list);
-        let Some((lo, hi)) = quiet.filter(|&(lo, hi)| (lo..=hi).contains(&(at as f32))) else {
+        let Some((lo, hi)) = app.session.quiet_interval(list) else {
             continue;
         };
+        assert!((lo..=hi).contains(&(at as f32)), "{at} in {lo}..{hi}");
         for offset in [lo, hi].map(|n| f64::from(n).clamp(0., 2000.)) {
             if (offset - at).abs() < 200. {
                 moves += 1;
@@ -282,4 +282,46 @@ component App:
     assert_eq!(app.shown(), "0,1");
     assert_eq!(app.scroll("days", 25.), "1", "only one whole row");
     assert_eq!(app.scroll("days", 100.), "2,3");
+}
+
+/// Drag as the canvas does: an offset inside the last interval is not reported.
+#[test]
+fn a_drag_that_reports_only_outside_the_interval_keeps_the_keys() {
+    for (argument, least) in [("", 1.), (", threshold=0.5", 20.), (", threshold=1", 40.)] {
+        let source = WORDS.replace(", threshold=0.5", argument);
+        let mut app = App::source(&source.replace("OUTER", "column:"));
+        let list = app.id("words");
+        for at in (0..=90)
+            .chain((0..90).rev())
+            .map(|step| f64::from(step) * 5.)
+        {
+            let quiet = app.session.hand_quiet_interval(list);
+            if !quiet.is_some_and(|(lo, hi)| (lo..=hi).contains(&(at as f32))) {
+                app.scroll("words", at);
+            }
+            let shows = |row: &i32| {
+                let top = f64::from(*row) * 40. - at;
+                (top + 40.).min(120.) - top.max(0.) >= least
+            };
+            let rows: Vec<_> = (0..60).filter(shows).map(|row| format!("w{row}")).collect();
+            assert_eq!(
+                app.shown(),
+                rows.join(","),
+                "{argument} at {at} in {quiet:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_list_that_starts_without_rows_shows_none_of_them() {
+    let source = WORDS
+        .replace(
+            "words = range(60).map(n => `w${n}`)",
+            "words: string[] = []",
+        )
+        .replace("words = []", "words = [\"w0\", \"w1\"]");
+    let mut app = App::source(&source.replace("OUTER", "column:"));
+    assert_eq!(app.shown(), "", "laid out without rows");
+    assert_eq!(app.press("clear"), "w0,w1", "the first rows");
 }
