@@ -55,6 +55,11 @@ pub(crate) struct Window {
 }
 
 impl Window {
+    /// Whether a row can change its height while it is out of view.
+    pub fn row_content(self) -> bool {
+        self.measured && self.patch_items
+    }
+
     // Both the viewport and the snapshot limit the number of rows in the HTML.
     pub fn cold_count(self, list: &SsrCollection) -> usize {
         list.rows.len().min(cold_rows(self.port, self.pitch))
@@ -821,6 +826,7 @@ window_flags! {
     pub(crate) fragments => window.fragments,
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
+    row_content => window.row_content(),
     glides => window.glides,
     fragment_children => window.fragment_children,
     images => window.images,
@@ -1060,10 +1066,12 @@ pub(crate) fn runtime(
             ("scoped-ids", scoped_ids),
             ("qualified", qualified_keys),
             ("indexed", selection.page_items_indexed == Some(true)),
-            ("pages", selection.page_items_indexed.is_some()),
-            ("discovers", !development && selection.lazy),
             ("lazy-scopes", selection.lazy && scoped),
             ("lazy", selection.lazy),
+            ("fresh", kept && selection.measured_reach),
+            ("row-content", selection.row_content),
+            ("pages", selection.page_items_indexed.is_some()),
+            ("discovers", !development && selection.lazy),
             ("document-port", selection.document),
             ("either-port", either_port),
             ("document-kept-port", selection.measured_document),
@@ -1079,7 +1087,6 @@ pub(crate) fn runtime(
                 "saves-height",
                 selection.reach || selection.measured_element,
             ),
-            ("fresh", kept && selection.measured_reach),
             ("fragment-children", selection.fragment_children),
             ("fragments", selection.fragments),
             ("either-images", images && selection.no_images),

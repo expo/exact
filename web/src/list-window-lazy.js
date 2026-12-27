@@ -1,6 +1,6 @@
 const windowKeyCache=new WeakMap();
-function windowEach(src,keyFn,emitFn,site,nodeKey,regionId,itemOnly/*section-gaps{*/,footed/*}else{*//*}section-gaps*/){
-  /*pages{*/if(src.chain)return /*section-gaps{*/Object.assign(/*}else{*//*}section-gaps*/windowPageRows(src,keyFn,emitFn,site,nodeKey,regionId)/*section-gaps{*/,{footed})/*}else{*//*}section-gaps*/;/*}else{*//*}pages*/const parentKey=site[0]||'';
+function windowEach(src,keyFn,emitFn,site,nodeKey,regionId,itemOnly/*row-content{*/,inputs/*}else{*//*}row-content*//*section-gaps{*/,footed/*}else{*//*}section-gaps*/){
+  /*pages{*/if(src.chain)return /*section-gaps{*/Object.assign(/*}else{*//*}section-gaps*/windowPageRows(src,keyFn,emitFn,site,nodeKey,regionId/*row-content{*/,inputs/*}else{*//*}row-content*/)/*section-gaps{*/,{footed})/*}else{*//*}section-gaps*/;/*}else{*//*}pages*/const parentKey=site[0]||'';
   let entry=itemOnly&&windowKeyCache.get(src);
   let raw,full;
   if(entry&&entry.parentKey===parentKey&&entry.keyFn===keyFn&&entry.regionId===regionId&&entry.nodeKey===nodeKey){
@@ -19,7 +19,7 @@ function windowEach(src,keyFn,emitFn,site,nodeKey,regionId,itemOnly/*section-gap
     entry={parentKey,keyFn,regionId,nodeKey,raw,full};
     if(itemOnly)windowKeyCache.set(src,entry);
   }
-  const owner={src,raw,emit:emitFn,site};
+  const owner={src,raw,emit:emitFn,site/*row-content{*/,inputs/*}else{*//*}row-content*/};
   const n=src.length,out=new Array(n);
   for(let i=0;i<n;i++)out[i]={key:full[i],_i:i,_w:owner};
   /*section-roles{*/out.projectSection=project=>{owner.emit=(...args)=>emitFn(...args).map(project);};/*}else{*//*}section-roles*/

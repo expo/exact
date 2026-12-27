@@ -1,9 +1,35 @@
 import { expect, test } from 'bun:test';
-import { rejectionMessage } from './differential.mjs';
+import { once, rejectionMessage } from './differential.mjs';
+
+/** Row 2 has a note that a button shows and hides. Its mark changes only the color. A key that
+ * reads state makes the page draw every row itself, not only the mounted ones. */
+export function rowNoteSource(source, lazy) {
+  if (lazy) source = once(source, ' key=position - prepended:', ' key=position:');
+  source = once(source, 'component App:\n', [
+    'component App:', '  state noted = 2', '  state marked = false',
+    '  action note(row: number):', '    noted = row',
+    '  action mark:', '    marked = !marked', '',
+  ].join('\n'));
+  source = once(source, '            text `${edges}`', [
+    '            button press=note(2) testId="show-note":', '              text "Show note"',
+    '            button press=note(-1) testId="hide-note":', '              text "Hide note"',
+    '            button press=note(40) testId="move-note":', '              text "Move note"',
+    '            button press=mark testId="mark":', '              text "Mark"',
+    '            text `${edges}`',
+  ].join('\n'));
+  const rows = source.slice(source.indexOf('              row height=96 gap=8'));
+  return once(source, rows, [
+    '              column id=`row-${position}` testId=`row-${position}`:',
+    '                view height=96 color=(marked && position == 2 ? "#ff0000" : "#000000"):',
+    '                  text `Row ${position}`',
+    '                if noted == position:',
+    '                  text "A note" height=18', '',
+  ].join('\n'));
+}
 
 /** Rows whose heights change keep the visible anchor, and stale extents are dropped. */
 export function registerChangingHeights({
-  withPage, measuredSeed, fill, frames, mounted, scroll, click, snapshot, sizes, pitch, height, engine,
+  withPage, seed, measuredSeed, fill, frames, mounted, scroll, click, snapshot, sizes, pitch, height, engine,
 }) {
   async function variableAnchor(page, port, mode, sizesToCheck = sizes, heldX = 120) {
     const rows = i => page.locator('[data-testid=row-' + i + ']');
@@ -111,7 +137,8 @@ export function registerChangingHeights({
     const list = page.getByTestId('list');
     const railHeight = () => list.evaluate(node => node.firstElementChild.offsetHeight);
     const beforeResize = await railHeight();
-    const first = page.getByTestId('row-0');
+    // Only row 0 reads the width, and a row whose content changes loses its height anyway.
+    const first = page.getByTestId('row-1');
     await first.evaluate(node => { node.style.height = '312px'; });
     await page.waitForFunction(extent =>
       document.querySelector('[data-testid=list]').firstElementChild.offsetHeight > extent + 180,
@@ -154,5 +181,73 @@ export function registerChangingHeights({
     expect(await rejectionMessage(withPage('element','release',
       page => invalidateMeasuredRows(page,'element',kind,24),'-stale-'+kind))).toMatch(
         'invalidating layout drops stale offscreen extents');
+  });
+
+  const extent = page => page.getByTestId('list').evaluate(list => list.firstElementChild.offsetHeight);
+
+  // The extent of a new list that measured row 2 with the note where `state` puts it.
+  const freshExtent = (port, mode, selection, state) => {
+    let total;
+    return withPage(port, mode, async page => {
+      await click(page, state);
+      await fill(page, 84);
+      await frames(page);
+      total = await extent(page);
+    }, selection).then(() => total);
+  };
+
+  async function changeRowOutOfView(page, port, mode, selection = '-row-note') {
+    const fresh = {};
+    for (const state of ['show-note', 'hide-note', 'move-note']) fresh[state] = await freshExtent(port, mode, selection, state);
+    expect(fresh['show-note'], 'the note takes space').toBe(fresh['hide-note'] + 18);
+    await fill(page, 84);
+    await frames(page);
+    await scroll(page, port, pitch * 20 + 30);
+    await page.getByTestId('row-20').waitFor();
+    await frames(page);
+    expect(await page.getByTestId('row-2').count(), 'the row is out of view').toBe(0);
+    const { top } = await snapshot(page, port, 20);
+    for (const state of ['mark', 'hide-note', 'show-note', 'move-note', 'show-note']) {
+      await click(page, state);
+      await frames(page);
+      expect(await extent(page), state + ' leaves the extent of a new list').toBe(fresh[state] ?? fresh['show-note']);
+      expect(Math.abs((await snapshot(page, port, 20)).top - top), state + ' keeps the visible row').toBeLessThanOrEqual(1);
+    }
+    if (mode === 'development') {
+      const signatures = () => page.getByTestId('list').evaluate(list => list.windowRowWork.signatures);
+      const before = await signatures();
+      await click(page, 'append');
+      await frames(page);
+      expect(await signatures(), 'rows with the same inputs are not drawn again').toBe(before);
+      return;
+    }
+    // The row changes and leaves the window in the same frame, before it is measured again.
+    await scroll(page, port, 0);
+    await page.getByTestId('row-2').waitFor();
+    await frames(page);
+    await page.evaluate(([port, y]) => {
+      document.querySelector('[data-testid=hide-note]').click();
+      if (port === 'document') window.scrollTo(0, y);
+      else document.querySelector('[data-testid=list]').scrollTop = y;
+    }, [port, pitch * 40]);
+    await frames(page);
+    expect(await page.getByTestId('row-2').count()).toBe(0);
+    expect(await extent(page), 'a row that left unmeasured gives up its note').toBe(fresh['hide-note']);
+  }
+
+  for (const selection of ['-row-note', '-row-note-drawn']) for (const port of ['document', 'element']) for (const mode of ['release', 'development']) {
+    test(port + ' ' + mode + selection + ' drops the measurement of a row that changes out of view', () =>
+      withPage(port, mode, page => changeRowOutOfView(page, port, mode, selection), selection));
+  }
+
+  for (const [name, rule, without, message, mode = 'release'] of [
+    ['stale-row', 'for(const key of recheck)changed=verify(key,next,rendered)||changed;', '', 'hide-note leaves the extent'],
+    ['paint-row', "name==='style'", "name==='none'", 'mark leaves the extent'],
+    ['unmeasured-row', 'if(rendered)measure(slot);', 'recheck.delete(key);', 'a row that left unmeasured'],
+    ['redrawn-rows', 'if(inputs&&known?.inputs', 'if(false', 'rows with the same inputs', 'development'],
+  ]) test('without its rule, ' + name + ' fails the same acceptance', async () => {
+    seed('element', mode, name, rule, without, '-row-note');
+    expect(await rejectionMessage(withPage('element', mode,
+      page => changeRowOutOfView(page, 'element', mode), '-' + name))).toMatch(message);
   });
 }

@@ -342,7 +342,9 @@ export function registerCaptureCases({ withPage, changeDocument, engine }) {
         resizedAway, 1, forgetWidth, '-forget-width'))).toMatch('the closing table retains the width it measured');
     });
     test('seed rejects skipping width invalidation on return', async () => {
-      const skipWidth = html => once(html, 'if((heights.width??next)!==next)reset();', '');
+      // These rows also read the width, so the rule for changed content would drop their heights too.
+      const skipWidth = html => once(once(html, 'if((heights.width??next)!==next)reset();', ''),
+        'for(const key of recheck)changed=verify(key,next,rendered)||changed;', '');
       expect(await rejectionMessage(run('element', 'release', 'width', resizedAway, 1, skipWidth, '-skip-width')))
         .toMatch('remeasurement drops the old width heights outside the band');
     });
