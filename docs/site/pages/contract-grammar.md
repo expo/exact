@@ -1823,7 +1823,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
 | `toggle` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | `ToggleEvent` | iOS |
 | `toggle` | A row or card [with `delete`](interactions.md#know-when-a-row-shows-delete) | | `ToggleEvent` | iOS, Android, macOS |
-| `toggle` | A `scroll` with `swipeLeading` or `swipeTrailing` actions | | `ToggleEvent` | iOS, macOS |
+| `toggle` | A `scroll` with `swipeLeading` or `swipeTrailing` actions | | `ToggleEvent` | iOS, macOS, the web. The web takes only `swipeTrailing`. |
 | `cancel` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | | All five, Windows. Only iOS sends it. |
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |

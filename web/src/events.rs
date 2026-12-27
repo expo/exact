@@ -324,9 +324,6 @@ pub(crate) fn on_node(
             row.carried = Carried::Fixed(COPY_HTML_ARGS);
         }
     }
-    if kind == EventKind::Toggle && exact_core_plan::presentation::has_swipe(plan, &node) {
-        return Err("the web has no swipe actions, so it reports no `toggle` for them. Remove `toggle` here and use explicit buttons".into());
-    }
     if kind == EventKind::Error && exact_core_plan::file_input(plan, &node) {
         return Err("the web copies no files for a file input, so it reports no `error` for one. Remove `error` here, and report a failed read where the app's web module reads the files".into());
     }
@@ -783,6 +780,7 @@ pub(crate) fn runtime_for_plan(
             bound_dialog: contract::binds_dialog(plan),
             press_keys,
             layout_pan: layout_pan(plan),
+            swipe_toggles: exact_core_plan::swipes::has_swipe_toggles(plan),
             pan_start: pan_start(plan),
             pan_switch: pan_switch(plan),
             fieldset,
@@ -1158,6 +1156,11 @@ fn runtime_for(
         removal.push_str(&hooks.page_events);
         out.push_str("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&n.hasAttribute('data-exact-scroll-document'))attachPage(n,row.event[0],run);");
     }
+    // A row that left the page hears that it closed, so its script takes the action itself.
+    out.push_if(
+        hooks.swipe_toggles,
+        &format!("if(row.event[0]==='toggle'&&n.hasAttribute('data-exact-swipe')){{n._swiped=()=>{call};return;}}"),
+    );
     if kinds.contains(&EventKind::Scrollend) {
         // Deliver the last coalesced scroll offset before the end event.
         out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");

@@ -528,6 +528,7 @@ pub(crate) fn project_plan<'p>(
     let root = crate::embed_build::script_root(context.census.fragment.as_deref());
     crate::css_sheet::speech(plan);
     crate::css_sheet::window_regions(plan);
+    crate::swipes::rule(plan);
     if let Some(script) = crate::css_sheet::anchors(plan, &root) {
         if context.census.embed.is_none() {
             // The session adopts the page's boxes by their places, so it may not find a script there.
@@ -539,7 +540,11 @@ pub(crate) fn project_plan<'p>(
     let exits = motion.publish_closing(&mut page, plan, context.census);
     motion.publish_layouts(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
-    for script in [crate::scroll_start::SCRIPT, crate::scroll_zoom::SCRIPT] {
+    for script in [
+        crate::scroll_start::SCRIPT,
+        crate::scroll_zoom::SCRIPT,
+        crate::swipes::SCRIPT,
+    ] {
         script.publish(plan, &mut page, context.census);
     }
     page.press_haptic = plan.facts.emitted_press_haptic.get();
