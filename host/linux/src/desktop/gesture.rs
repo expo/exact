@@ -2,7 +2,7 @@
 use super::*;
 use exact_motion::{
     gesture::{
-        GestureCommitKind as Commit, GestureProgramEvent as Event, GestureRuntime,
+        GestureCommitKind as Commit, GestureProgramEvent as Event, GestureRuntime, KneePress,
         PointerPhase as Phase, PointerSample,
     },
     Engine,
@@ -54,8 +54,11 @@ impl Handoff {
 }
 
 struct Drag {
+    /// The innermost widget under the press.
+    hit: Widget,
     timer: Option<glib::SourceId>,
     claimed: bool,
+    press: KneePress,
     handoff: Option<Handoff>,
     height: Option<i32>,
     start: exact_motion::Value,
@@ -120,10 +123,15 @@ impl Drag {
         }
     }
 
+    /// Whether the contact is the gesture's from now on, which ends the press of a button.
+    fn claims(&mut self) -> bool {
+        let taken = self.press == KneePress::Taken;
+        taken && !std::mem::replace(&mut self.claimed, taken)
+    }
+
     fn motion(&mut self, event: &gdk::Event) -> Option<(bool, bool)> {
         let start = self.start_ms;
         let history = history(event, start);
-        let mut began = false;
         let mut lift = false;
         for mut point in history.chain(sample(event, Phase::Move, start)) {
             if let Some(transfer) = &mut self.handoff {
@@ -134,21 +142,17 @@ impl Drag {
                 }
             }
             point.time_s = point.time_s.max(self.runtime.arena().now());
-            for change in self.runtime.step(point, &mut self.engine).ok()? {
+            let changes = self.runtime.step(point, &mut self.engine).ok()?;
+            self.press.step(&changes, &self.runtime);
+            for change in changes {
                 match change {
-                    Event::Lifecycle {
-                        kind: exact_motion::gesture::GestureEventKind::Began,
-                        ..
-                    } => began = true,
                     Event::Commit(c) if c.kind == Commit::LongPress => lift = true,
                     Event::Present { value, .. } => self.position = Some(value),
                     _ => {}
                 }
             }
         }
-        let claim = began && !self.claimed;
-        self.claimed |= began;
-        Some((claim, lift))
+        Some((self.claims(), lift))
     }
 }
 
@@ -177,6 +181,18 @@ pub(super) fn gesture_target(widget: &Widget, event: &gdk::Event) -> Option<Widg
 
 pub(super) fn button_around(widget: &Widget) -> Option<Button> {
     widget.ancestor(Button::static_type()).and_downcast()
+}
+
+/// Gives the contact to the gesture, which cancels the press of a button. GTK shows everything
+/// under a held pointer as pressed until the release, so that look ends here.
+fn claim(gesture: &GestureDrag, hit: &Widget) -> bool {
+    let claimed = gesture.set_state(EventSequenceState::Claimed);
+    let mut shown = claimed.then(|| hit.clone());
+    while let Some(widget) = shown {
+        widget.unset_state_flags(gtk4::StateFlags::ACTIVE);
+        shown = widget.parent();
+    }
+    claimed
 }
 
 fn row(gesture: &GestureDrag) -> Option<(Fixed, Widget)> {
@@ -232,10 +248,10 @@ pub(super) fn attach(
         let Some(event) = g.current_event() else {
             return;
         };
-        if gesture_target(&widget, &event).is_none() {
+        let Some(hit) = gesture_target(&widget, &event) else {
             g.set_state(EventSequenceState::Denied);
             return;
-        }
+        };
         let Some(down) = sample(&event, Phase::Down, event.time()) else {
             return;
         };
@@ -303,9 +319,10 @@ pub(super) fn attach(
                     return;
                 }
                 drag.claimed = true;
+                let hit = drag.hit.clone();
                 drop(held);
                 if let Some(g) = gesture.upgrade() {
-                    if g.set_state(EventSequenceState::Claimed) {
+                    if claim(&g, &hit) {
                         let _ = sender.send(Action::Gesture(target, frame, Commit::LongPress));
                     } else {
                         active.borrow_mut().take();
@@ -314,8 +331,10 @@ pub(super) fn attach(
             })
         });
         *begin.borrow_mut() = Some(Drag {
+            hit,
             timer,
             claimed: false,
+            press: KneePress::default(),
             handoff,
             height,
             start,
@@ -348,11 +367,12 @@ pub(super) fn attach(
             held.take();
             return;
         }
-        let Some((claim, lift)) = drag.motion(&event) else {
+        let Some((claims, lift)) = drag.motion(&event) else {
             drag.restore(&parent, &widget);
             held.take();
             return;
         };
+        let hit = drag.hit.clone();
         let frame = drag.receipt;
         let position = drag.position.unwrap_or(drag.start);
         let x = drag.base.0 + position.x - drag.start.x;
@@ -360,7 +380,7 @@ pub(super) fn attach(
         let resized = drag.height.is_some();
         let scroll = drag.handoff.as_ref().map(|h| (h.axis.clone(), h.offset));
         drop(held);
-        if claim && !g.set_state(EventSequenceState::Claimed) {
+        if claims && !claim(g, &hit) {
             moving.borrow_mut().take();
             return;
         }
@@ -399,6 +419,8 @@ pub(super) fn attach(
         let Some((parent, widget)) = row(g) else {
             return;
         };
+        // GTK moves the widget at its next layout, so a button in it still hears this release at the
+        // place where the drag shows it.
         drag.restore(&parent, &widget);
         let Some(event) = g.current_event() else {
             return;
@@ -419,6 +441,12 @@ pub(super) fn attach(
         let Ok(events) = drag.runtime.step(up, &mut drag.engine) else {
             return;
         };
+        let waited = drag.press == KneePress::Waits;
+        drag.press.step(&events, &drag.runtime);
+        // The button hears this release next, unless its swipe claims it. A tap leaves it.
+        if waited && drag.claims() {
+            claim(g, &drag.hit);
+        }
         for event in events {
             if let Event::Commit(commit) = event {
                 let _ = tx.send(Action::Gesture(target, drag.receipt, commit.kind));

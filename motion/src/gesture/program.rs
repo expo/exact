@@ -358,6 +358,8 @@ impl GestureProgram {
         resistance: f64,
         committed_target: Option<f64>,
     ) -> Self {
+        // The start lies outside the hysteresis, so that each drag from there plays its cue.
+        let hysteresis = (knee / 2.0).min(4.0);
         let (min, max, haptics) = match direction {
             CommitDirection::Positive => (
                 0.0,
@@ -365,7 +367,7 @@ impl GestureProgram {
                 vec![HapticThreshold {
                     value: knee,
                     kind: HapticKind::Commit,
-                    hysteresis: 4.0,
+                    hysteresis,
                     direction: CrossingDirection::Rising,
                 }],
             ),
@@ -375,7 +377,7 @@ impl GestureProgram {
                 vec![HapticThreshold {
                     value: -knee,
                     kind: HapticKind::Commit,
-                    hysteresis: 4.0,
+                    hysteresis,
                     direction: CrossingDirection::Falling,
                 }],
             ),
@@ -386,13 +388,13 @@ impl GestureProgram {
                     HapticThreshold {
                         value: knee,
                         kind: HapticKind::Commit,
-                        hysteresis: 4.0,
+                        hysteresis,
                         direction: CrossingDirection::Rising,
                     },
                     HapticThreshold {
                         value: -knee,
                         kind: HapticKind::Commit,
-                        hysteresis: 4.0,
+                        hysteresis,
                         direction: CrossingDirection::Falling,
                     },
                 ],

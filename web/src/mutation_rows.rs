@@ -163,6 +163,7 @@ pub(super) fn hooks(
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.filled = crate::option_lines::any(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
+    row_hooks.swipe_toggles = exact_core_plan::swipes::has_swipe_toggles(plan);
     row_hooks.pan_start = events::pan_start(plan);
     row_hooks.pan_switch = events::pan_switch(plan);
     row_hooks.fieldset = plan.session_fieldset(census);
@@ -178,6 +179,8 @@ pub(super) fn hooks(
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.character = plan.names_character();
     row_hooks.primary = plan.names_primary();
+    row_hooks.pointer_fields = events::optional_fields(plan, "PointerEvent");
+    row_hooks.every_pointer = plan.handlers.iter().any(|h| plan.reads_primary(h));
     row_hooks.paste_outside = events::pastes_outside(plan);
     row_hooks.drag_record = events::drag_record(plan);
     row_hooks.drop_tokens = events::drops::DropTokens::of(plan);

@@ -34,7 +34,7 @@ struct StoryPlayback {
             self.now_playing() && self.artwork => [include_str!("../../../video/NowPlayingArtwork.swift")];
             self.now_playing() && !self.artwork => ["import MediaPlayer
 struct NowPlayingArtwork {
-  func at(_ address: String, loaded: () -> Void) -> MPMediaItemArtwork? { nil }
+  func at(_ address: String, retry: Bool = false, loaded: () -> Void) -> MPMediaItemArtwork? { nil }
 }
 "];
         }
@@ -889,8 +889,11 @@ pub(super) fn compile_and_link(
         ]));
     }
     paths::link_paths(if separate { &mut link } else { &mut args });
-    let combined =
-        simulator && !separate && !ctx.compile_only && ctx.manifest.json.get("controls").is_none();
+    let combined = simulator
+        && !separate
+        && !ctx.compile_only
+        && ctx.manifest.json.get("controls").is_none()
+        && ctx.own.placed_widgets.is_none();
     let incremental = if combined && ctx.combined_simulator {
         let help = run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
         help.split_whitespace()

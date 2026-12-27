@@ -97,7 +97,11 @@ impl crate::Links {
             ("resource" | "completion", "exactSurface") => facts || data.terminal_surface.is_some(),
             (
                 "resource" | "completion",
-                "exactTime" | "exactDelivery" | "exactActivities" | "exactPage",
+                "exactTime"
+                | "exactDelivery"
+                | "exactActivities"
+                | "exactPage"
+                | exact_plan::PLACED_WIDGETS,
             ) => facts,
             ("send" | "completion", "startActivity" | "updateActivity" | "endActivity") => facts,
             ("resource" | "completion", "exactAccount")

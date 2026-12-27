@@ -373,7 +373,10 @@ test('a page plays the cues of a swipe as the motion crate does', async () => {
   const pulses = [];
   navigator.vibrate = pattern => pulses.push(pattern);
   try {
-    for (const knee of ['64', '25%']) for (const line of table) {
+    for (const [knee, line] of table.flatMap(line => {
+      const own = line.match(/^knee=(\S+) (.*)/);
+      return own ? [own.slice(1)] : [['64', line], ['25%', line]];
+    })) {
       const [side, first, ...steps] = line.split(' ');
       const swipe = choice => `swipe(${side}, haptic=${choice}, knee=${knee})`;
       const el = makeFakeElement(1);
@@ -461,5 +464,37 @@ test('each swipe of a node plays its own cues, and only a swipe takes the option
     mo.close();
     globalThis.__files = saved.files;
     navigator.vibrate = saved.vibrate;
+  }
+});
+
+test('a held height takes only new targets from the page', async () => {
+  const saved = globalThis.__files;
+  globalThis.__files = () => wasmBytes;
+  const sheet = makeFakeElement(1), changes = [];
+  sheet.getAttribute = () => 'height:' + sheet.style.height + ';opacity:' + sheet.style.opacity;
+  let mo, now = 0;
+  try {
+    mo = await engine({views: new Map([[1, sheet]]), viewId: () => 1, wall: () => now,
+      controller: {animate: op => changes.push(op.property)}});
+    mo.height(1, [80, null]);
+    mo.gesture(sheet, 'detents(height, 60, 80, 200)');
+    const send = (type, y) => sheet.dispatch({type, clientX: 100, clientY: y, timeStamp: now += 20});
+    send('pointerdown', 40);
+    send('pointermove', 46);
+    send('pointermove', 36);
+    expect(sheet.style.height).toBe('70px');
+    // An opacity edit repeats the page's height. Only a new height cancels the return.
+    changes.length = 0;
+    Object.assign(sheet.style, {height: '80px', opacity: '0.5'});
+    mo.restyle(sheet);
+    expect(changes).not.toContain('height');
+    expect(sheet.style.height).toBe('70px');
+    // A new target can coincide with the height under the finger.
+    sheet.style.height = '70px';
+    mo.restyle(sheet);
+    expect(changes.filter(p => p === 'height')).toHaveLength(1);
+  } finally {
+    mo?.close();
+    globalThis.__files = saved;
   }
 });

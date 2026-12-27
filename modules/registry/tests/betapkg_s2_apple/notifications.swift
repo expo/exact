@@ -15,11 +15,12 @@ final class Center: ExactNotificationCenter, @unchecked Sendable {
   var held: [CheckedContinuation<Void, Never>] = []
 
   /// Runs while the person reads the question.
-  var whileAsking: (@Sendable () -> Void)?
+  var whileAsking: (@MainActor @Sendable () async throws -> Void)?
+  var permitted = true
 
   func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
-    lock.withLock { whileAsking }?()
-    return true
+    try await lock.withLock { whileAsking }?()
+    return lock.withLock { permitted }
   }
 
   func add(_ request: UNNotificationRequest) async throws {
@@ -68,6 +69,8 @@ final class Taps: @unchecked Sendable {
   var all: [ExactNotificationTap] { lock.withLock { taps } }
 }
 
+final class PriorDelegate: NSObject, UNUserNotificationCenterDelegate {}
+
 final class Flag: @unchecked Sendable {
   let lock = NSLock()
   var value = false
@@ -108,6 +111,16 @@ func lasting(_ checks: Checks) async {
         id: "fast", title: "t", requestPermission: asks, at: at, daily: daily))
   }
   let center = Center()
+  func dailyOnly(_ hour: Int, _ minute: Int) -> Bool {
+    let trigger = center.lock.withLock {
+      center.pending["exact.app.fast"]?.trigger as? UNCalendarNotificationTrigger
+    }
+    return center.pendingIds == ["exact.app.fast"] && trigger?.repeats == true
+      && trigger?.dateComponents == DateComponents(hour: hour, minute: minute)
+  }
+
+  let prior = PriorDelegate()
+  center.delegate = prior
   let a = open(1, center)
   let soon = (Date().timeIntervalSince1970 + 16 * 3600).rounded(.down)
   try? await schedule(a, 1, at: soon * 1000 + 250)
@@ -115,18 +128,13 @@ func lasting(_ checks: Checks) async {
     center.next("exact.app.fast") == Date(timeIntervalSince1970: soon + 1),
     "a reminder at a set time shows at \(String(describing: center.next("exact.app.fast")))")
   await a.destroy().value
+  checks.that(center.delegate === prior, "a window without a tap handler kept the delegate")
   checks.that(
     center.pendingIds == ["exact.app.fast"], "a reminder with a time left with its session")
 
   let b = open(2, center)
   try? await schedule(b, 2, daily: "08:30")
-  let daily = center.lock.withLock {
-    center.pending["exact.app.fast"]?.trigger as? UNCalendarNotificationTrigger
-  }
-  checks.that(
-    center.pendingIds == ["exact.app.fast"] && daily?.repeats == true
-      && daily?.dateComponents == DateComponents(hour: 8, minute: 30),
-    "a daily reminder waits for \(String(describing: daily))")
+  checks.that(dailyOnly(8, 30), "the daily reminder did not repeat at 08:30")
   try? await schedule(b, 2)
   checks.that(
     center.pendingIds == ["exact.2.1.fast"], "a reminder without a time left the one with a time")
@@ -142,25 +150,29 @@ func lasting(_ checks: Checks) async {
 
   // A session that ends while the center takes the request does not take the reminder along. A
   // cancellation does.
-  for (cancels, expected) in [(false, ["exact.app.fast"]), (true, [])] {
+  for canceller: UInt64? in [nil, 4, 3] {
     let session = open(4, center)
     center.holdAdds = true
-    let entered = center.lock.withLock { center.addsEntered }
     let posting = Task { try? await schedule(session, 4, at: soon * 1000) }
-    _ = await waitUntil { center.lock.withLock { center.addsEntered } == entered + 1 }
-    if cancels { try? session.cancelLocal(id: "fast", context: context(session: 4)) }
+    checks.that(
+      await waitUntil { center.lock.withLock { !center.held.isEmpty } },
+      "the center never received the timed reminder")
+    if let canceller {
+      let window = canceller == 4 ? session : c
+      try? window.cancelLocal(id: "fast", context: context(session: canceller))
+    }
     let ending = session.destroy()
     center.releaseAdds()
     await posting.value
     await ending.value
     checks.that(
-      center.pendingIds == Set(expected),
-      "after a session that ended \(cancels ? "and cancelled" : "early"): \(center.pendingIds)")
+      center.pendingIds == (canceller == nil ? ["exact.app.fast"] : []),
+      "the center kept \(center.pendingIds) after cancellation by \(String(describing: canceller))")
   }
 
   // `cancelLocal` also ends a call whose question is still open, before it shows anything.
   let asking = open(6, center)
-  center.whileAsking = { try? asking.cancelLocal(id: "fast", context: context(session: 6)) }
+  center.whileAsking = { try asking.cancelLocal(id: "fast", context: context(session: 6)) }
   let entered = center.lock.withLock { center.addsEntered }
   try? await schedule(asking, 6, at: soon * 1000, asks: true)
   checks.that(
@@ -170,6 +182,80 @@ func lasting(_ checks: Checks) async {
   try? await schedule(asking, 6, at: soon * 1000, asks: true)
   checks.that(
     center.pendingIds == ["exact.app.fast"], "a reminder was lost after the question")
+
+  func superseded() async -> Bool {
+    do {
+      try await schedule(asking, 6, daily: "08:30", asks: true)
+      return false
+    } catch {
+      return error as? ModuleCallError == .cancelled(requestId: 1)
+    }
+  }
+
+  let beforePrompt = center.lock.withLock { center.addsEntered }
+  center.whileAsking = { try c.cancelLocal(id: "fast", context: context(session: 3)) }
+  checks.that(
+    await superseded() && center.pendingIds.isEmpty
+      && center.lock.withLock { center.addsEntered } == beforePrompt,
+    "another window cancelled but the prompt added \(center.pendingIds)")
+  center.whileAsking = { try await schedule(c, 3, daily: "09:00") }
+  checks.that(
+    await superseded() && dailyOnly(9, 0)
+      && center.lock.withLock { center.addsEntered } == beforePrompt + 1,
+    "the prompt overwrote the other window's time")
+
+  // A refused replacement leaves the first window free to finish.
+  center.whileAsking = {
+    center.whileAsking = nil
+    center.permitted = false
+    defer { center.permitted = true }
+    do {
+      try await schedule(c, 3, daily: "09:00", asks: true)
+      checks.that(false, "a denied replacement posted")
+    } catch ModuleCallError.permissionDenied {}
+  }
+  try? await schedule(asking, 6, daily: "08:30", asks: true)
+  checks.that(dailyOnly(8, 30), "a refused replacement displaced the first reminder")
+
+  // Keep the first add at the center until the second is waiting for it.
+  for close in [false, true] {
+    let window = open(9, center)
+    center.holdAdds = true
+    let earlier = Task { try await schedule(asking, 6, daily: "08:30") }
+    checks.that(
+      await waitUntil { center.lock.withLock { center.held.count == 1 } },
+      "the center never received the earlier add")
+    let later = Task { try await schedule(window, 9, daily: "09:00") }
+    let router = center.delegate as? ExactNotificationsCenterRouter
+    let queued = await waitUntil {
+      router?.hasWaitingPost(for: "exact.app.fast") == true
+        || center.lock.withLock { center.held.count > 1 }
+    }
+    checks.that(
+      queued && center.lock.withLock { center.held.count == 1 },
+      "the replacement did not wait for the first add")
+    let ending = close ? window.destroy() : nil
+    center.releaseAdds()
+    checks.that((try? await earlier.value) != nil, "the queued call cancelled the first add")
+    do {
+      try await later.value
+      checks.that(!close && dailyOnly(9, 0), "a late add displaced its replacement")
+    } catch ModuleCallError.cancelled where close {
+      checks.that(dailyOnly(8, 30), "closing the queued window lost the first reminder")
+    } catch {
+      checks.that(false, "a replacement failed with \(error)")
+    }
+    await (ending ?? window.destroy()).value
+  }
+
+  // A reminder without a time still belongs to the window that asked.
+  center.whileAsking = { try await schedule(c, 3, daily: "09:00") }
+  try? await schedule(asking, 6, asks: true)
+  checks.that(
+    center.pendingIds == ["exact.6.1.fast", "exact.app.fast"],
+    "the untimed and timed reminders did not both survive")
+  center.whileAsking = nil
+  await asking.destroy().value
 
   let d = open(5, center)
   try? await schedule(d, 5, at: 1000)
@@ -194,6 +280,10 @@ func lasting(_ checks: Checks) async {
   checks.that(
     center.lock.withLock { center.addsEntered } == before, "a wrong time reached the center")
 
+  await b.destroy().value
+  await c.destroy().value
+  await d.destroy().value
+
   // Without a delegate the system shows nothing in front. A window joins before any call.
   let router = ExactNotificationsCenterRouter.attach(to: center)
   checks.that(
@@ -202,7 +292,7 @@ func lasting(_ checks: Checks) async {
       && router.presentation(of: "push") == nil,
     "a reminder of the app does not show in front")
   router.detach(from: center)
-  checks.that(center.delegate == nil, "the last window kept the delegate")
+  checks.that(center.delegate === prior, "the last window kept the delegate")
 }
 
 @main
@@ -284,10 +374,9 @@ struct Probe {
 
     // A post that passed its check before destroy is swept before destroy returns.
     center.holdAdds = true
-    let entered = center.lock.withLock { center.addsEntered }
     let posting = Task { try? await b.scheduleLocal(reminder, context: context(session: 8)) }
     checks.that(
-      await waitUntil { center.lock.withLock { center.addsEntered } == entered + 1 },
+      await waitUntil { center.lock.withLock { !center.held.isEmpty } },
       "the held post never reached the center")
     let returned = Flag()
     let destroying = Task { @MainActor in

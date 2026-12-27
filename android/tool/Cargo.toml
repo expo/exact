@@ -17,10 +17,12 @@ exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
 exact-toolchain-api = { path = "../../toolchain/api" }
 exact-surface-build = { path = "../../toolchain/surfaces" }
+exact-core-eval = { path = "../../engine/core-eval" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-delivery = { path = "../../delivery" }
+exact-grants = { path = "../../grants" }
 exact-native-cache = { path = "../../js/native-cache" }
 exact-js-ibex = { path = "../../js/ibex" }
 exact-loader = { path = "../../loader" }

@@ -142,6 +142,13 @@ pub(super) fn bridges(
         ("PlayerNative", players, &["report"]),
         ("PlayerReportsStubKt", false, &[]),
         ("MediaSeekStubKt", false, &[]),
+        // It holds the only PNG encoder of the host.
+        (
+            "CanvasCaptures",
+            exact_core_plan::uses_canvas_capture(plan),
+            &[],
+        ),
+        ("CanvasCaptureStubKt", false, &[]),
         ("MotionTransactionStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
         ("VideoAlphaStubKt", false, &[]),
