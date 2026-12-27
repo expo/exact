@@ -66,7 +66,20 @@ fn core_archive_args(directory: &str, target: &str, piece: &str) -> Vec<String> 
 fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>) -> Vec<String> {
     let target = &plan.target;
     let piece = plan.piece.as_str();
-    let mut args = core_archive_args(directory, target, piece);
+    let query = plan.queries.is_some();
+    let mut args = if query {
+        let mut args = strings(&["rustc", "--message-format=json-render-diagnostics"]);
+        args.extend(staticlib_args(target, directory, "exact-query-product"));
+        for arg in args
+            .iter_mut()
+            .filter(|arg| **arg == catalogue::RELEASE_CONFIG)
+        {
+            *arg = canvas::release_config();
+        }
+        args
+    } else {
+        core_archive_args(directory, target, piece)
+    };
     let text = if plan.canonical {
         "canonical-text"
     } else if plan.tier2_stress_lab {
@@ -85,14 +98,21 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (actor, "data-actor"),
         (plan.ibex_carrier && !actor, "ibex-carrier"),
         (plan.clipboard_writer, "clipboard-writer"),
+        // The writer has the sanitizer too.
+        (
+            plan.clipboard_html && !plan.clipboard_writer,
+            "clipboard-html",
+        ),
         (streams, "event-streams"),
     ])
     .map(|name| {
-        if piece == "session" || (name == "clipboard-writer" && matches!(piece, "inputs" | "shown"))
-        {
-            name.to_owned()
-        } else {
-            format!("exact-apple-session/{name}")
+        // The captured archive exports its own clipboard entry.
+        let captured = name == "clipboard-writer" && matches!(piece, "inputs" | "shown");
+        match (query, captured) {
+            (true, true) => format!("exact-apple-{piece}/{name}"),
+            (false, true) => name.to_owned(),
+            (false, false) if piece == "session" => name.to_owned(),
+            _ => format!("exact-apple-session/{name}"),
         }
     })
     .collect::<Vec<_>>();
@@ -111,12 +131,19 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         force(&mut args, "EXACT_EVENT_STREAMS", &plan.event_streams);
     }
     if plan.worker_haptics {
-        features.push("worker-haptics".to_owned());
+        features.push(
+            if query {
+                "exact-apple-inputs/worker-haptics"
+            } else {
+                "worker-haptics"
+            }
+            .to_owned(),
+        );
     }
     if !features.is_empty() {
         args.extend(["--features".into(), features.join(",")]);
     }
-    if plan.product(links.is_some()) {
+    if !query && plan.product(links.is_some()) {
         args.push("--config".into());
         args.push("profile.release.panic=\"abort\"".into());
     }
@@ -524,6 +551,8 @@ pub struct CoreArchivePlan {
     /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
+    /// The provider needs the HTML sanitizer even when the host writer is absent.
+    pub clipboard_html: bool,
     pub copy_image: bool,
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
     /// the app links `Wakelock.swift`.
@@ -579,6 +608,7 @@ pub struct CoreArchivePlan {
     pub timer_delays: bool,
     /// Link the whole evaluator, for expressions that a signed update brings.
     pub any_expression: bool,
+    pub queries: Option<Box<queries::Selection>>,
     pub mac_store: Option<PathBuf>,
     pub mac_store_package: Option<mac_store::Package>,
     /// Names of app calls routed to the native store.
@@ -700,8 +730,10 @@ impl CoreArchivePlan {
             && !self.ibex_carrier
             && !self.app_modules
             && !self.clipboard_writer
+            && !self.clipboard_html
             && !self.uikit.show_picker
             && self.event_streams.is_empty()
+            && self.queries.is_none()
             && self.mac_store.is_none()
             && self.catalogue == "rust"
             && self.piece == "session"
@@ -775,12 +807,13 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
 
 fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'static str> {
     let inputs = plan.piece == "inputs";
-    let calls = inputs && (plan.ibex_carrier || plan.mac_store.is_some());
+    let calls = inputs && (plan.ibex_carrier || plan.mac_store.is_some() || plan.queries.is_some());
     let mac = plan.appkit_host;
     cfgs([
         (!mac && plan.development, IOS_DEVELOPMENT),
         (plan.uikit.remote_tab_icons, "exact_tab_images"),
         (plan.mac_store.is_some(), "exact_mac_store"),
+        (plan.queries.is_some(), "exact_live_queries"),
         (plan.mac_dynamic(linked), DYNAMIC),
         (plan.development && linked, "exact_core_development"),
         (mac && plan.development && !linked, "exact_names_issuers"),
@@ -836,7 +869,13 @@ pub fn build_target_core_archive(
             eprintln!("{why}");
         }
     }
-    let archive = run_archive(cargo, &args, library)?;
+    let archive = if let Some(query) = &plan.queries {
+        let output = catalogue::run_recipe_command(&query.data, cargo, "cargo", &args)?;
+        artifact_archive(&output, queries::LIBRARY)
+            .ok_or("Cargo reported no query product archive")?
+    } else {
+        run_archive(cargo, &args, library)?
+    };
     if plan.appkit_host {
         fs::write(recipe, inputs)?;
     }
@@ -889,7 +928,12 @@ pub(super) fn archive_command(
     }
     let mut args = core_archive_recipe(archive_path(&directory)?, plan, generated.as_deref())?;
     push_quick(&mut args, plan.quick);
-    let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
+    let mut cargo = if let Some(query) = &plan.queries {
+        let (package, _) = admit(plan.development, &plan.catalogue, &plan.piece)?;
+        queries::command(out, &directory, package, &plan.piece, query, &mut args)?
+    } else {
+        catalogue::device_cargo(&root(), &directory, &mut args)?
+    };
     if let Some(store) = &plan.mac_store {
         if let Some(package) = &plan.mac_store_package {
             package.link(out, plan, &mut cargo, &mut args)?;

@@ -528,7 +528,8 @@ fn refused_operation(
         }
         // The Linux worker for app.ts sends no calls to a provider.
         "@exact/notifications" if host == "linux" => {
-            let name = ["scheduleLocal", "cancelLocal"].into_iter().find(|name| reads(name))?;
+            let calls = ["scheduleLocal", "cancelLocal", "setAppBadge", "clearAppBadge"];
+            let name = calls.into_iter().find(|name| reads(name))?;
             Some(locate(name, super::name_error(
                 "contract-module-target-unsupported",
                 format!("On {host}, `{name}` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action."),

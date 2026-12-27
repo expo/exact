@@ -590,10 +590,11 @@ fn paint_text(
         link: link_id,
     };
 
-    // If `markup="markdown"`, style via exact3/markdown::pieces (LLP 1211 D4).
+    // The engine read the Markdown source. `text` is what it shows (LLP 1211 D4).
     #[cfg(feature = "markdown")]
-    if meta.is_some_and(|m| m.markup_markdown) {
-        paint_markdown_text(ctx, out, node_id, text, rect, clip, base_style, no_wrap);
+    if let Some(markdown) = ctx.companion.markdown.get(&node_id) {
+        let pieces = markdown.pieces();
+        paint_markdown_text(ctx, out, node_id, &pieces, rect, clip, base_style, no_wrap);
         return;
     }
 
@@ -637,7 +638,7 @@ fn paint_markdown_text(
     ctx: &PaintContext<'_>,
     out: &mut Painted,
     node_id: u32,
-    source: &str,
+    pieces: &[exact_markdown::Piece],
     rect: CellRect,
     clip: CellRect,
     base: Style,
@@ -653,11 +654,9 @@ fn paint_markdown_text(
     } else {
         Rgb(0, 95, 175)
     };
-    // Use exact3/markdown's read-only `pieces(source)` (one parser, P11).
-    let pieces = exact_markdown::pieces(source);
     // Flatten visible text and per-byte style table.
     let mut flat = String::new();
-    let mut byte_styles: Vec<(usize, usize, Style, Option<String>)> = Vec::new();
+    let mut byte_styles: Vec<(usize, usize, Style, Option<&str>)> = Vec::new();
     for piece in pieces {
         let start = flat.len();
         flat.push_str(&piece.text);
@@ -688,8 +687,8 @@ fn paint_markdown_text(
             }
             exact_markdown::Role::Ink => {}
         }
-        let href = (!piece.href.is_empty()).then_some(piece.href);
-        if let Some(url) = href.as_deref() {
+        let href = (!piece.href.is_empty()).then_some(piece.href.as_str());
+        if let Some(url) = href {
             st.fg = Some(link_rgb);
             st.underline = true;
             st.link = out.grid.link(url);
@@ -720,7 +719,7 @@ fn paint_markdown_text(
             let (st, href) = byte_styles
                 .get(style_idx)
                 .filter(|(s, e, _, _)| glyph.byte_start >= *s && glyph.byte_start < *e)
-                .map(|(_, _, st, href)| (*st, href.as_deref()))
+                .map(|(_, _, st, href)| (*st, *href))
                 .unwrap_or((base, None));
             out.grid.put(cx, cy, &glyph.text, glyph.cols, st, clip);
             match (&mut active_link, href) {
