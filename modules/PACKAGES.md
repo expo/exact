@@ -765,7 +765,8 @@ macOS its name does not count as text, even beside a picture.
 The values update when the app becomes active. While it is active, they
 follow the clipboard on Linux, and on iOS they follow what the app itself
 copies. macOS does not report a change, so there they also update when a menu
-opens.
+opens. When a copy with `expiresIn` runs out while the app stays in front,
+the flags keep their values until the app next becomes active or copies.
 
 ```contract
 use clipboardKinds, ClipboardKinds from "@exact/clipboard"

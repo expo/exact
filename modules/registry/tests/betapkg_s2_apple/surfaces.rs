@@ -35,7 +35,7 @@ pub const PROBES: &[Probe] = &[
         swift: "clipboard.swift",
         support: &[],
         rust_core: Some("exact-pkg-clipboard"),
-        checks: 19,
+        checks: 27,
     },
     Probe {
         name: "webview-partitioned",

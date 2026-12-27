@@ -18,6 +18,7 @@ extension ExactClipboardModule {
 private nonisolated func sanitized(
   _ args: ExactClipboard_WriteHtmlArgs
 ) async throws -> (html: String, text: String) {
+  try exactClipboardCheckSize(args.html, args.text)
   let clean = try exactClipboardSanitize(
     Array(args.html.utf8), with: exact_clipboard_sanitize_html
   ).get()

@@ -327,11 +327,15 @@ pub fn run_probe(
             ),
         )
         .unwrap();
-        files.extend([
-            writer,
-            swift.join("WriteText.swift"),
-            swift.join("WriteHtml.swift"),
-        ]);
+        let schema = exact_pkg_clipboard::schema();
+        let link = crate::generate_swift6(&schema, "link", "ExactModules").unwrap();
+        let calls = out.join("Link.swift");
+        std::fs::write(&calls, link.content).unwrap();
+        files.extend([writer, calls]);
+        files.extend(
+            ["Address", "WriteText", "WriteHtml", "WriteUrl"]
+                .map(|name| swift.join(format!("{name}.swift"))),
+        );
     }
     files.push(probes_dir().join("Checks.swift"));
     files.extend(probe.support.iter().map(|s| probes_dir().join(s)));

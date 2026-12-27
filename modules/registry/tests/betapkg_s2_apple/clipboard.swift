@@ -18,9 +18,11 @@ func code(_ body: () async throws -> Void) async -> String? {
 @MainActor
 final class ExactClipboardModule {
   var localOnly: Bool?
+  var item: [String: Any]?
 
   func setItems(_ items: [[String: Any]], options: [UIPasteboard.OptionsKey: Any]) {
     localOnly = options[.localOnly] as? Bool
+    item = items.first
   }
 }
 
@@ -49,6 +51,52 @@ struct Probe {
     _ = try await writer.writeHtml(
       context: gesture, args: .init(html: "<b>note</b>", localOnly: true))
     checks.that(writer.localOnly == true, "writeHtml omitted localOnly")
+
+    let address = "https://example.org/käse?q=日本"
+    try await writer.writeUrl(context: gesture, args: .init(url: address, title: "Käse"))
+    let link = writer.item?[UTType.url.identifier]
+    checks.that(
+      link.map { Mirror(reflecting: $0).displayStyle != .optional } == true
+        && (link as? URL)?.absoluteString == "https://example.org/k%C3%A4se?q=%E6%97%A5%E6%9C%AC"
+        && writer.item?[UTType.utf8PlainText.identifier] as? String == address
+        && writer.item?["public.url-name"] as? String == "Käse",
+      "writeUrl wrote \(writer.item ?? [:])")
+
+    writer.item = nil
+    for expiresIn in [0, -1000] as [Double] {
+      let expired = await code {
+        try await writer.writeText(
+          context: gesture, args: .init(text: "314159", expiresIn: expiresIn))
+      }
+      checks.that(
+        expired?.hasPrefix("invalidArgument") == true && writer.item == nil,
+        "a copy that lasts \(expiresIn) ms gave \(expired ?? "no error")")
+    }
+
+    // One byte over what every host takes.
+    let long = String(repeating: "a", count: (64 << 20) + 1)
+    let refused: KeyValuePairs = [
+      "writeText": await code {
+        try await writer.writeText(context: gesture, args: .init(text: long, localOnly: true))
+      },
+      "writeHtml": await code {
+        _ = try await writer.writeHtml(context: gesture, args: .init(html: long))
+      },
+      "writeHtml with text": await code {
+        _ = try await writer.writeHtml(context: gesture, args: .init(html: "a", text: long))
+      },
+      "writeUrl": await code {
+        try await writer.writeUrl(context: gesture, args: .init(url: "a:" + long.dropFirst(2)))
+      },
+      "writeUrl with a title": await code {
+        try await writer.writeUrl(context: gesture, args: .init(url: "a:b", title: long))
+      },
+    ]
+    for (call, code) in refused {
+      checks.that(
+        code == "PAYLOAD_TOO_LARGE" && writer.item == nil,
+        "\(call) over 64 MiB gave \(code ?? "no error")")
+    }
 
     let wrote = await code {
       try await session.writeText(context: app, args: .init(text: "probe text"))
