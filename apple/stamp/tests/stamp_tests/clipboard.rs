@@ -65,3 +65,45 @@ fn stock_copy_requires_the_writer_and_only_its_grant() {
         fs::remove_dir_all(modules).unwrap();
     }
 }
+
+#[test]
+fn a_text_writer_alone_cannot_stamp_a_chart() {
+    let app = TempDir::new().unwrap();
+    let root = app.path();
+    write_hello_app(
+        root,
+        serde_json::json!({"app":{"id":"org.example.chart","name":"Chart"},"grants":["clipboard.write"]}),
+    );
+    fs::write(
+        root.join("app.contract"),
+        r##"component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    button "Copy" id="chart" press=copy
+"##,
+    )
+    .unwrap();
+    for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
+        let mut manifest = HostPackManifest::default_for(sdk);
+        manifest.hosts[0].clipboard_writer = true;
+        manifest.hosts[0].clipboard_pictures = true;
+        let plan = classify_template(root, sdk, &manifest);
+        assert!(plan.stampable && !plan.module_link, "{sdk:?} {plan:?}");
+        let mut old = serde_json::to_value(manifest).unwrap();
+        old["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("clipboard_pictures");
+        let plan = classify_template(root, sdk, &serde_json::from_value(old).unwrap());
+        assert!(
+            !plan.stampable
+                && !plan.module_link
+                && plan
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.detail.contains("copyImage")),
+            "{sdk:?} {plan:?}"
+        );
+    }
+}

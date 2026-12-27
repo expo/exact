@@ -571,6 +571,8 @@ pub(crate) fn project(
             String::new()
         };
         page.host_head.push_str(shared.preview_head);
+        let reader = crate::live_replies::preload(plan, &page.activation);
+        page.host_head.push_str(&reader.unwrap_or_default());
         page.past_page = plan.facts.route_options.fresh.clone().unwrap_or_default();
         shared.app_head.clone_into(&mut page.app_head);
         let viewport_meta = shared.viewport_meta.as_ref().map_err(Clone::clone)?;

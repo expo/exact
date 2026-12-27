@@ -723,6 +723,24 @@ component App:
 }
 
 #[test]
+fn declared_clipboard_writer_is_reached_by_copy_image() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        r##"component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    button "Copy" id="chart" press=copy
+"##,
+    );
+    app.manifest(&json!({"app":{"id":"example.copy","name":"Copy"},
+        "packages":["@exact/clipboard"], "grants":["clipboard.write"]}));
+    let issues = app.run(PREFLIGHT, 0);
+    assert!(issues.is_empty(), "{issues:?}");
+}
+
+#[test]
 fn an_import_alias_called_copy_text_keeps_its_declared_package() {
     let app = App::new();
     app.write(

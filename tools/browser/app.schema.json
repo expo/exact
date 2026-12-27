@@ -1886,7 +1886,7 @@
               "$ref": "#/$defs/webCsp"
             },
             "offline": {
-              "description": "Store the whole site on the first visit, so that every page opens without a connection. An object's `except` lists files and folders of the app that are stored once a page has loaded them.",
+              "description": "Store the whole site on the first visit, so that every page opens without a connection. An object's `except` lists files and folders of the app and its packages that are stored once a page has loaded them.",
               "oneOf": [
                 { "type": "boolean" },
                 {
@@ -1899,8 +1899,8 @@
                       "minItems": 1,
                       "items": {
                         "type": "string",
-                        "pattern": "^(assets|modules/web)(/[^./\\\\][^/\\\\]*)*$",
-                        "x-hint": "Name a file or folder of the app under modules/web or assets, such as \"modules/web/words\"."
+                        "pattern": "^(assets|modules/web|@exact/[a-z][a-z-]*)(/[^./\\\\][^/\\\\]*)*$",
+                        "x-hint": "Name a file or folder of the app under modules/web or assets, such as \"modules/web/words\", or a file of a package, such as \"@exact/barcode-scanner/decoder.mjs\"."
                       }
                     }
                   }

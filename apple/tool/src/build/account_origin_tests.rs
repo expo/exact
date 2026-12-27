@@ -920,7 +920,7 @@ fn account_product_accepts_bundled_typescript_and_images_together() {
 }
 
 #[test]
-fn an_account_collection_cannot_keep_secrets_from_app_ts() {
+fn an_account_collection_keeps_only_granted_secrets_from_app_ts() {
     let app = account_app_with(&[
         ("  resource account =", "  resource greeting = welcome() as shape Profile else empty(subject=\"\")\n  resource account ="),
         ("      button \"Sign in\"", "      text greeting.subject\n      button \"Sign in\""),
@@ -928,12 +928,23 @@ fn an_account_collection_cannot_keep_secrets_from_app_ts() {
     let source = r#"import {read} from "exact:secrets";
 export const grants = "secret.keep totp.entries";
 export async function welcome() { return {subject: await read("totp.entries") === null ? "" : "kept"} }"#;
-    fs::write(app.path().join("app.ts"), source).unwrap();
-    let refused = super::selected(app.path()).unwrap_err();
-    assert!(
-        refused.contains("account collection cannot load `exact:secrets`"),
-        "{refused}"
-    );
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let resolve = |text: &str| {
+        fs::write(app.path().join("app.ts"), text).unwrap();
+        let action = BuildAction::LinkPath {
+            core: true,
+            out: None,
+        };
+        admit(app.path(), &manifest, action, Options::release(true))
+            .map(|(_, app)| app.origin.unwrap().account_secrets)
+            .map_err(|why| why.to_string())
+    };
+    assert!(resolve(source).unwrap());
+    let denied =
+        resolve(&source.replace("secret.keep totp.entries", "secret.keep other")).unwrap_err();
+    assert!(denied.contains("totp.entries"), "{denied}");
+    let reserved = resolve(&source.replace("totp.entries", "auth.access_token")).unwrap_err();
+    assert!(reserved.contains("reserved"), "{reserved}");
 }
 
 /// A sign-in app that keeps files of the account from `app.ts`.

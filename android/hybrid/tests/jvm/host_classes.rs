@@ -22,6 +22,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "PointerCanvas.class",
             "PointerHit.class",
             "FocusPairs.class",
+            "EventFactsKt.class",
         ] {
             assert_eq!(host.join(class).exists(), selected, "{class}");
         }
