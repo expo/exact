@@ -111,10 +111,19 @@ internal object FrameTabsTest {
         check(ask(gesture = false) == null)
         val mail = ask()!!
         go(mail, "mailto:a@example.com")
-        check(taken().isEmpty())
-        // A window that never goes anywhere leaves with its tab.
+        check(taken().isEmpty() && mail.field("destroyedForTest") == true)
+        // A page can open an empty window and give it the address later.
+        val later = ask()!!
+        go(later, "about:blank")
+        check(later.field("destroyedForTest") == false)
+        go(later, "https://example.com/later")
+        check("https://example.com/later" in taken().single().second)
+        // A window that never goes anywhere leaves when the page asks for another, or with its tab.
+        val idle = ask()!!
+        val next = ask()!!
+        check(idle.field("destroyedForTest") == true && next.field("destroyedForTest") == false)
         show("home", "")
-        check(mail.field("destroyedForTest") == true)
+        check(next.field("destroyedForTest") == true)
 
         // A WebView without a feature loads nothing, now or on command, and says why for each page asked for.
         for ((feature, partition, origins) in listOf(

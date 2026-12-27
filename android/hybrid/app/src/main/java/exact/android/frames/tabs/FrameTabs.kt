@@ -48,15 +48,19 @@ internal fun saveTab(page: FrameDocument) {
     if (page.partition.isNotEmpty()) ProfileStore.getInstance().getProfile(page.profile)?.cookieManager?.flush()
 }
 
-/** A view for the window that a tab asks for. It loads nothing, and only learns the address for [open]. */
-internal fun windowOf(tab: WebView, page: FrameDocument, asked: Message, open: (String) -> Unit): WebView? {
+/**
+ * A view for the window that a tab asks for. It loads nothing, and only learns the address for
+ * [open], which gets null for an address that is not http or https.
+ */
+internal fun windowOf(tab: WebView, page: FrameDocument, asked: Message, open: (String?) -> Unit): WebView? {
     val window = WebView(tab.context)
     // A window has the profile of the tab that asks for it.
     WebViewCompat.setProfile(window, page.profile)
     window.settings.blockNetworkLoads = true
     window.webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            if (FrameDocument.link(request.url.scheme)) open(request.url.toString())
+            // A page can open `about:blank` and give the window its address later.
+            if (request.url.scheme != "about") open(request.url.toString().takeIf { FrameDocument.link(request.url.scheme) })
             return true
         }
     }

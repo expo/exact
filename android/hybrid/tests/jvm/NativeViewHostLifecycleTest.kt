@@ -129,6 +129,7 @@ internal object NativeViewHostLifecycleTest {
         var moduleDestroyed = false
         var failNextCreate = false
         var failNextSetProps = false
+        var failNextSetColors = false
         val instances = LinkedHashMap<Int, TestInstance>()
         var lastEvents: ExactNativeEvents? = null
 
@@ -141,6 +142,10 @@ internal object NativeViewHostLifecycleTest {
             val colours = ArrayList<Pair<Boolean, Int?>>()
 
             override fun setColors(dark: Boolean, accent: Int?) {
+                if (failNextSetColors) {
+                    failNextSetColors = false
+                    throw IllegalStateException("injected setColors failure")
+                }
                 colours += dark to accent
             }
 
@@ -181,6 +186,7 @@ internal object NativeViewHostLifecycleTest {
 
     fun runAll() {
         testPublishSceneLifecycleEagerMountRollbackAndSheetHost()
+        testSheetColours()
         testContainerDispatchDrawEarlierSiblingBackdropCutoutsAndBorders()
         testTransparentNativeOverEarlierUnderlaysAndTranslucentSiblingGroups()
         testContainerTouchHandoffClipAndBlocking()
@@ -321,6 +327,47 @@ internal object NativeViewHostLifecycleTest {
         requireEquals(0, am.listenerCountForTest(), "main host destroy unregisters accessibility listener")
         requireEquals(motion, canvasView.getOnGenericMotionListenerForTest(), "destroy keeps the canvas motion listener")
         requireEquals(true, mod.moduleDestroyed, "main host destroy destroys owned module")
+    }
+
+    /** A view in a sheet follows its colours, and one that throws on them stops the publication. */
+    private fun testSheetColours() {
+        val ctx = Context().apply { resources.displayMetrics.density = 1f }
+        val scene = SceneState()
+        addNode(scene, 1, w = 200f, h = 200f, children = intArrayOf(10))
+        addNode(scene, 10, parentId = 1, w = 200f, h = 200f, flags = FLAG_DIALOG_ROOT, children = intArrayOf(11))
+        addNode(scene, 11, parentId = 10, kind = KIND_NATIVE_VIEW, w = 100f, h = 80f)
+        scene.roots = intArrayOf(1)
+        scene.nativeViewIds = hashSetOf(11)
+        fun canvas() = ExactCanvasView(ctx).apply { setSizeForTest(200, 200) }
+        val page = canvas()
+        lateinit var mod: TestNativeModule
+        val host = ExactNativeViewHost(
+            context = ctx,
+            packageName = "dev.exact.test",
+            rootLayout = FrameLayout(ctx).apply { addView(page) },
+            scene = scene,
+            canvasView = page,
+            onNativeEvent = { _, _, _, _, _ -> },
+            moduleFactory = { mc -> TestNativeModule(mc) { _, _ -> RecordingChildView(ctx) }.also { mod = it } },
+            moduleContext = syncModuleContext(ctx),
+        )
+        val sheet = canvas().apply { renderRootOverride = 10 }
+        val sheetHost = host.createSheetHost(FrameLayout(ctx).apply { addView(sheet) }, sheet)
+        fun publish(tail: ByteBuffer, whole: Boolean = false) = host.publishScene(
+            rev = 1L, whole = whole, onCanvasUpdated = { host.applyTail(tail, whole) },
+            onSyncDialogs = { sheetHost.sync(failClosed = true) },
+        )
+        val views = encodeExnvTail(whole = true, upserts = listOf(Triple(11, "test-box", "{}")))
+        requireEquals(null, publish(coloured(11, 1, 0, views), whole = true), "a sheet opens")
+        val view = mod.instances.values.single()
+        requireEquals(null, publish(coloured(11, 2, 0xFF336699.toInt())), "the colours change")
+        requireEquals(listOf(true to null, false to 0xFF336699.toInt()), view.colours, "a view in a sheet gets its colours")
+
+        mod.failNextSetColors = true
+        requireTrue(publish(coloured(11, 1, 0)) != null) { "a view that throws on its colours fails the publication" }
+        requireEquals(2, view.colours.size, "the failed colours are not recorded")
+        sheetHost.onDestroy()
+        host.onDestroy()
     }
 
     private fun testContainerDispatchDrawEarlierSiblingBackdropCutoutsAndBorders() {
