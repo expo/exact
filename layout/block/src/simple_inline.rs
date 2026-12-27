@@ -37,7 +37,6 @@ fn is_simple_block(tree: &dyn LayoutTree, node: NodeKey, info: &NodeInfo<'_>) ->
         || (s.display == Display::Inline
             && matches!(s.position, Position::Absolute | Position::Fixed)))
         && s.writing == Writing::default()
-        && info.deps.viewport == 0
         && !s.uses_ratio()
         && s.block.is_none()
         && !s.has_intrinsic_bounds(0)
