@@ -299,6 +299,85 @@ fn keyboard_policy_keeps_ime_separate_and_counts_safe_placement_once() {
     }
 }
 
+const ROUTED: &str = r#"routes nav:
+  home "/" Home
+  notfound Home
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    text "Home"
+"#;
+
+#[test]
+fn a_damaged_start_reports_what_a_restore_or_a_resize_does() {
+    let plan = contract::compile(ROUTED).unwrap().encode();
+    let app = super::AndroidApp::from_bytes(&plan).unwrap();
+    let window = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let open = |nav: Option<&[u8]>, top: f32| {
+        let bars = exact_engine_api::SafeAreaInsets {
+            top,
+            ..Default::default()
+        };
+        Session::new_in_app(
+            &app,
+            1,
+            true,
+            false,
+            "/",
+            nav,
+            window,
+            bars,
+            crate::FixedMeasure,
+            || {},
+        )
+        .unwrap()
+    };
+
+    let mut fresh = open(None, 0.);
+    assert_eq!(fresh.take_error(), "");
+    assert!(!fresh.restore_nav_snapshot(&[1]));
+    let started_nav_error = fresh.take_error();
+    assert!(!started_nav_error.is_empty());
+    let mut started = open(Some(&[1]), 0.);
+    assert_eq!(started.take_error(), started_nav_error);
+    assert_eq!(started.export_nav_snapshot(), fresh.export_nav_snapshot());
+
+    #[cfg(exact_native)]
+    {
+        let bars = exact_engine_api::SafeAreaInsets {
+            top: f32::NAN,
+            ..Default::default()
+        };
+        assert!(!fresh.resize(window, bars, 0));
+        let refused = fresh.take_error();
+        assert!(refused.starts_with("resize refused"), "{refused}");
+        let mut started = open(None, f32::NAN);
+        assert_eq!(started.take_error(), refused);
+        assert_eq!(
+            started.engine().viewport_sample(),
+            fresh.engine().viewport_sample()
+        );
+        let mut damaged = open(Some(&[1]), f32::NAN);
+        let both = damaged.last_error().to_owned();
+        assert!(
+            both.contains(&refused) && both.contains(&started_nav_error),
+            "{both}"
+        );
+        // Before the first drain a window without viewport cover applies its safe area.
+        damaged.resize_window(window, bars, 0., true, 0);
+        assert_eq!(damaged.take_error(), both);
+        assert!(damaged.take_error().is_empty());
+        assert_eq!(both.lines().count(), 1, "{both}");
+    }
+}
+
 const COUNTER: &str = r#"component App
   state count = 0 persist
   state next = count + 1

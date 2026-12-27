@@ -295,6 +295,7 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         ),
         (r#"text "Price" line-height=24"#, false),
         (r#"text "Price" text-decoration="none""#, false),
+        ("column user-select=\"text\":\n      text \"Price\"", false),
         (r#"text "Price" user-select="text""#, false),
         (
             r#"text "Price" user-select="text" overflow-wrap="anywhere""#,
@@ -312,6 +313,13 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
         );
         assert_eq!(has("TextDecoration.kt"), selected, "{body}");
         assert_eq!(has("TextDecorationStub.kt"), !selected, "{body}");
+        let group = body.starts_with("column user-select");
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_android_groups"),
+            group
+        );
+        assert_eq!(has("TextGroups.kt"), group);
+        assert_eq!(has("TextGroupsStub.kt"), !group);
         let selects = body.contains("user-select");
         assert_eq!(
             features
@@ -923,6 +931,21 @@ fn only_a_refresh_ships_its_indicator() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("PullRefreshStub.kt"), !ships);
         assert_eq!(has("scroll/PullRefresh.kt"), ships);
+    }
+}
+
+#[test]
+fn only_a_zooming_scroll_ships_its_zoom() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (attributes, ships) in [("", false), ("-exact-max-zoom=4 ", true)] {
+        let body = format!("scroll {attributes}height=200:\n      text \"Hello\"");
+        let sources = Features::for_plan(&hello_plan(dir.path(), &body))
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("ScrollZoomStub.kt"), !ships);
+        assert_eq!(has("scroll/ScrollZoom.kt"), ships);
     }
 }
 

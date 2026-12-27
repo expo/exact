@@ -44,6 +44,7 @@ pub(crate) struct Features {
     scroll_clip: bool,
     scroll_snap: bool,
     pull_refresh: bool,
+    scroll_zoom: bool,
     rounded_clips: bool,
     gradients: bool,
     atoms: bool,
@@ -57,6 +58,7 @@ pub(crate) struct Features {
     toggles: bool,
     slider: bool,
     own_spinbutton: bool,
+    text_groups: bool,
     text_selection: bool,
     context: bool,
     border_patterns: bool,
@@ -132,6 +134,8 @@ impl Features {
         flags.extend(image_sizes.then_some("--cfg=exact_android_image_sizes"));
         flags.extend(admission.then_some("--cfg=exact_scene_admission"));
         flags.extend(caret.then_some("--cfg=exact_caret_color"));
+        let text_groups = exact_core_plan::uses_selection_group(plan, false);
+        flags.extend(text_groups.then_some("--cfg=exact_android_groups"));
         let text_selection = exact_core_plan::uses_text_selection(plan);
         flags.extend(text_selection.then_some("--cfg=exact_android_selection"));
         let context = link::plan_uses_context_menus(plan);
@@ -191,6 +195,7 @@ impl Features {
             scroll_clip,
             scroll_snap: exact_core_plan::native_tables::uses_scroll_snap(plan),
             pull_refresh: link::plan_uses_refresh(plan),
+            scroll_zoom: exact_core_plan::max_zoom(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
             child_order: crate::needs_child_order(plan),
             select: link::plan_uses_select(plan),
@@ -199,6 +204,7 @@ impl Features {
             toggles: exact_core_plan::needs_toggle(plan),
             slider: exact_core_plan::needs_slider(plan),
             own_spinbutton: exact_core_plan::own_spinbutton(plan),
+            text_groups,
             text_selection,
             context,
             border_patterns: link::plan_uses_border_patterns(plan),
@@ -309,6 +315,7 @@ impl Features {
             (self.tile_reorder, "gestures", "TileReorder"),
             (self.snap_changes, "scroll", "SnapChanges"),
             (self.pull_refresh, "scroll", "PullRefresh"),
+            (self.scroll_zoom, "scroll", "ScrollZoom"),
             (self.rounded_clips, "scroll", "RoundedClips"),
             (self.child_order, "order", "ChildOrder"),
             (self.keyboard, "order", "NodeViews"),
@@ -352,6 +359,7 @@ impl Features {
             (self.dials, "text", "DialPaints"),
             (self.decoration, "text", "TextDecoration"),
             (self.language, "text", "TextLanguage"),
+            (self.text_groups, "text", "TextGroups"),
             (self.text_selection, "text", "TextSelection"),
             (self.text_selection && self.tier2, "text", "ShapedSelection"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
@@ -601,6 +609,7 @@ pub(crate) fn compile_rust(
         (features.toggles, "--cfg=exact_android_toggles"),
         (features.toggles, "--cfg=exact_control_label"),
         (features.pull_refresh, "--cfg=exact_pull_refresh"),
+        (features.scroll_zoom, "--cfg=exact_scroll_zoom"),
         (features.slider, "--cfg=exact_android_slider"),
         (
             features.slider || features.own_spinbutton,

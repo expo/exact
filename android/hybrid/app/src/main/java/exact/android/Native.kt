@@ -129,7 +129,10 @@ object Native {
     @JvmStatic external fun gestureTakeCommits(handle: Long): Array<String>?
     @JvmStatic external fun gestureSetStill(handle: Long, still: Boolean)
     @JvmStatic external fun gestureSetClocks(handle: Long, nodeId: Long, rows: DoubleArray?, nowS: Double): Boolean
-    @JvmStatic external fun gestureObserveStyle(handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, nowS: Double): Boolean
+    @JvmStatic external fun gestureObserveStyle(
+        handle: Long, nodeId: Long, propCode: Int, x: Double, y: Double, z: Double, w: Double,
+        width: Double, height: Double, nowS: Double,
+    ): Boolean
     @JvmStatic external fun gestureSyncReorder(handle: Long, data: ByteArray, nowS: Double): Boolean
     @JvmStatic external fun gestureReorderStepPointer(
         handle: Long,

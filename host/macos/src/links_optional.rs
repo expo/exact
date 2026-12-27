@@ -331,6 +331,27 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
 @inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
+    swift_sources!(swift; selected.archive_plan.mac_key_groups => [
+        &format!("private let macGroupSelected: UInt32 = {}\n", exact_scene::state::SELECTED),
+        r#"/// The engine marks a toolbar with `aria-orientation="vertical"`.
+private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  let hints: ExactSceneKeyboardHints? = snapshot.row(id, .keyboardhints)
+  return hints.map { $0.flags & (1 << 6) != 0 } ?? false
+}
+"#,
+        include_str!("../swift/GroupKeys.swift")
+    ] else r#"struct MacKeyGroups {
+  static let enabled = false
+  struct Held {}
+  @inline(__always) func moved(_: SessionView, _: Snapshot) -> Bool { false }
+  @inline(__always) func rank(_: UInt32, _: Snapshot) -> Int64? { nil }
+  @inline(__always) func asked(_: UInt32, _: Snapshot) -> Bool? { nil }
+  @inline(__always) func read(_: SessionView, _: Snapshot, _: (UInt32) -> NSView?) {}
+  @inline(__always) static func move(_: NSEvent, _: @autoclosure () -> SessionView?, in _: NSWindow?) -> Bool { false }
+  @inline(__always) static func hold(_: SessionView) -> Held { Held() }
+  @inline(__always) static func recover(_: Held, _: SessionView) {}
+}
+"#);
     swift_sources!(swift; selected.archive_plan.list_selection => [include_str!("../swift/ListKeys.swift")]
         else r#"@inline(__always) func focusMacList(_ row: SceneControlView) {}
 @inline(__always) func macListKeyView(_ view: NSView) -> NSView? { nil }
@@ -481,9 +502,15 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
         "identifyMacMenu(_ item: NSMenuItem, _ name: String)" =>
             "item.identifier = NSUserInterfaceItemIdentifier(name)";
     }
+    if selected.menu_titles && selected.menu_languages {
+        swift.push_str(include_str!("../swift/MenuLanguage.swift"));
+    } else {
+        hooks! { swift, selected.menu_titles;
+            "macMenuTitle(_ name: String) -> String" =>
+                "(Bundle.main.object(forInfoDictionaryKey: \"ExactMenuTitles\") as? [String: String])?[name] ?? name", "name";
+        }
+    }
     hooks! { swift, selected.menu_titles;
-        "macMenuTitle(_ name: String) -> String" =>
-            "(Bundle.main.object(forInfoDictionaryKey: \"ExactMenuTitles\") as? [String: String])?[name] ?? name", "name";
         "macAppMenuTitle(_ verb: String) -> String" =>
             "macMenuTitle(verb + \" %@\").replacingOccurrences(of: \"%@\", with: macAppName)", "\"\\(verb) \\(macAppName)\"";
     }

@@ -199,15 +199,18 @@ pub(in super::super) fn present<const SELECT: u32>(
             side(sides, tr);
         }
     } else if cfg!(exact_android_canvas) {
-        // The gesture's row has the values of this box. Send only how they change.
+        // The gesture's row has the values of this box, except the percentages of its translation.
+        // Send those and how the values change.
         const TIMED: u32 = 1 | 4 | 128;
         if let Some(tr) = crate::carried::transform_row(node, paint, presentation)
-            .filter(|tr| tr.transitions & TIMED != 0)
+            .filter(|tr| tr.transitions & TIMED != 0 || [tr.tx_pct, tr.ty_pct] != [0.; 2])
         {
             side(
                 sides,
                 exact_scene::Transform {
                     node,
+                    tx_pct: tr.tx_pct,
+                    ty_pct: tr.ty_pct,
                     scale: 1.,
                     scale_y: 1.,
                     axis_z: 1.,

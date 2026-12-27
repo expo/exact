@@ -338,7 +338,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             secure: false,
             captured: false,
             #[cfg(exact_native)]
-            finishes: false,
+            delivery: NativeDelivery::Ordinary,
             wake: Some((arm, now_ms)),
             arrival,
             order: PostedOrder::Arrival,
@@ -529,7 +529,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         self.queue.push_back(QueuedInput {
             #[cfg(exact_native)]
-            finishes: captured && self.finishes_live_control(&event),
+            delivery: if captured && self.finishes_live_control(&event) {
+                NativeDelivery::Finish
+            } else {
+                NativeDelivery::Ordinary
+            },
             arrival_ms,
             event,
             #[cfg(any(exact_native, exact_engine_development))]

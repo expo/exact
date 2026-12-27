@@ -419,6 +419,9 @@ fn check_and_build_locate_unplayed_transitions() {
       view:
         view id="photo" transition="translate 1s, scale 1s, rotate 1s, opacity 1s":
           view transformDragFor="photo" transformgeometry=fit transformrelease=place
+      view:
+        view id="shifted" translate=(on ? "50% 0px" : "0px 0px") transition="translate 1s":
+          view transformDragFor="shifted" transformgeometry=fit transformrelease=place
 "##;
     let files = [("app.contract", source.as_bytes())];
     for command in [
@@ -441,9 +444,9 @@ fn check_and_build_locate_unplayed_transitions() {
         };
         check(
             "host.android.transition.translate",
-            &[17, 18],
+            &[17, 18, 23],
             "transition",
-            "translate",
+            "in px, not as a percentage",
         );
         check(
             "host.android.transition.opacity",
@@ -463,6 +466,29 @@ fn check_and_build_locate_unplayed_transitions() {
 }
 
 #[test]
+fn an_easing_that_android_lacks_is_named_for_scale() {
+    let source = r#"component App:
+  state on = false
+  view:
+    column:
+      view scale=(on ? 2 : 1) transition="scale 1s steps(2)"
+      view gesture="pan" scale=(on ? 2 : 1) transition="scale 1s steps(2)"
+      view gesture="pan" scale=(on ? 2 : 1) transition="translate 1s linear, scale 1s steps(2)"
+      view gesture="pan" scale=(on ? 2 : 1) transition="translate 1s linear, scale 1s linear"
+"#;
+    let (out, _) = run(
+        "exact check android",
+        &[("app.contract", source.as_bytes())],
+    );
+    assert_eq!(out.exit_code, 1);
+    let key = "host.android.transition.scale";
+    let lines: Vec<_> = finding_sites(&out, key).iter().map(|s| s.1).collect();
+    assert_eq!(lines, [5, 6, 7]);
+    let fix = finding(&out, key).unwrap().expected.as_deref().unwrap();
+    assert!(fix.contains("a keyword such as `linear`"), "{fix}");
+}
+
+#[test]
 fn immediate_changes_and_played_timings_pass() {
     let source = br##"component App:
   state on = false
@@ -473,6 +499,9 @@ fn immediate_changes_and_played_timings_pass() {
       view scale=1.25 transition="scale 150ms ease" -exact-layout-transition="200ms linear"
       view transition="opacity 1s, opacity 0s, translate 0s"
       view gesture="pan" translate=(on ? "9px 0px" : "0px 0px") scale=(on ? 2 : 1) rotate=(on ? "9deg" : "0deg") transition="translate 1s, scale 1s, rotate 1s, opacity 0s"
+      view gesture="pan" translate=(on ? "50% 3px" : "0px 0px") transition="translate 1s linear"
+      view scale=(on ? 2 : 1) transition="scale 1s linear"
+      view gesture="pan" scale=(on ? 2 : 1) transition="scale 1s linear"
       text "Turn" rotate=(on ? "180deg" : "0deg") transition="rotate 200ms ease"
       text "Spin" rotate=(on ? "360deg" : "0deg") scale=(on ? 1.2 : 1) transition="scale 1s, rotate -exact-spring()"
       view transition="none" border-style=(on ? "solid" : "none") border-color="#ffffff"
@@ -1390,5 +1419,54 @@ fn linux_check_accepts_a_stopped_key_and_no_stopped_press() {
         };
         let out = run_app("exact check linux", &source);
         assert_eq!(out.exit_code, code, "{handler}: {:?}", out.findings);
+    }
+}
+
+/// Android records with the options and cannot silence the sound. iOS records without them.
+#[test]
+fn each_host_refuses_the_video_calls_and_options_that_it_lacks() {
+    let clip = include_str!("../../../modules/packages/media/tests/clip/app.contract");
+    let config = include_str!("../../../modules/packages/media/tests/clip/app.json").replace(
+        r#""grants""#,
+        r#""apple": {"permissions": {"NSCameraUsageDescription": "Records you.", "NSMicrophoneUsageDescription": "Hears you."}}, "grants""#,
+    );
+    let config = config.as_bytes();
+    let check = |host: &str, entry: &str, found: &[&[&str]]| {
+        super::clipboard::refuses(&format!("exact check {host}"), config, entry, found);
+    };
+    check("android", clip, &[]);
+    let options = ["facingMode", "frameRate", "height", "maxDuration", "width"].map(|option| {
+        format!("Remove `{option}` from `startVideoRecording` on `ios`: it works on Android")
+    });
+    let options: Vec<_> = options.iter().map(|text| [text.as_str()]).collect();
+    let options: Vec<_> = options.iter().map(|text| &text[..]).collect();
+    check("ios", clip, &options);
+    let (before, after) = clip.split_once("facingMode").unwrap();
+    let plain = format!("{before}{}", &after[after.find(')').unwrap()..]);
+    for host in ["android", "ios"] {
+        check(host, &plain, &[]);
+    }
+    let muted = plain
+        .replace("use start", "use setVideoRecordingMuted, start")
+        .replace(
+            "    startVideoRecording()",
+            "    startVideoRecording()\n    setVideoRecordingMuted(muted=true)",
+        );
+    check("ios", &muted, &[]);
+    check(
+        "android",
+        &muted,
+        &[&[
+            "`setVideoRecordingMuted`",
+            "not available on `android` yet",
+            "works on iOS",
+        ]],
+    );
+    for host in ["web", "macos"] {
+        check(
+            host,
+            clip,
+            &[&["startVideoRecording and stopVideoRecording only in an iOS or Android app"]],
+        );
     }
 }

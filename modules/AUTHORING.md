@@ -166,6 +166,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
+| [`group-storage`](#share-files-between-ios-apps) | iOS | `group:<id>/` | App Group |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 | [`window-capture`](#capture-one-window) | macOS 15.2+, Windows | `device.window-capture` | None |
 
@@ -857,6 +858,54 @@ when the file was already absent.
 A name has 1 to 191 ASCII letters, digits, hyphens, underscores or dots.
 Start with a character other than a dot. Ordinary apps share one directory
 across logins. Keep credentials in the account host.
+
+### Share files between iOS apps
+
+In both apps, name the same [App Group](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#share-files-between-ios-apps)
+and grant its root in `app.json`. The identifier includes the `group.`
+prefix.
+
+```json
+{
+  "host": { "ios": { "appGroups": ["group.org.example.shared"] } },
+  "grants": ["group:group.org.example.shared/"]
+}
+```
+
+Run `exact module install group-storage` in each app. The installer binds
+the module to one root. The app can sign for other groups too. Register
+the group for both App IDs and renew both profiles before signing.
+
+From `app.ts`, read the last complete value when the app opens.
+
+```ts
+import { readText } from "local/group-storage";
+
+export async function readGoal(): Promise<string> {
+  return await readText({ name: "goal" });
+}
+```
+
+The other app can write the value from Contract.
+
+```contract
+use writeText from "local/group-storage"
+
+component App:
+  mutation saved as shape bool
+  action save:
+    send saved = writeText(name="goal", value="405")
+  view:
+    button "Save" press=save
+```
+
+The same file names as private storage work here. The files live in
+`ExactFiles` inside the group container. `readText` and `writeText` use
+UTF-8. Use `readFile(name)` and `writeFile(name, data)` for bytes,
+`listFiles()` for names and `removeFile(name)` to delete. A missing file
+fails a read. Each write replaces the whole file. A reader sees the old
+or new contents, and the last replacement wins. No change wakes the other
+app. Anyone using either app can access the shared data across logins.
 
 ### Files for a signed-in account on iOS
 
@@ -4313,8 +4362,10 @@ A new container requires a new native release.
 
 A Swift provider that reads and writes files in an app's
 [iCloud Documents](https://developer.apple.com/documentation/foundation/filemanager/url(forubiquitycontaineridentifier:))
-container on iOS declares `requires device.icloud-documents`. The app grants it,
-and names the container unless it is `iCloud.` and the iOS bundle ID:
+container on iOS or macOS declares `requires device.icloud-documents`. The app
+grants it and can name one container. The default is `iCloud.` followed by
+the bundle ID used for signing. On the Mac, `--bundle-id` overrides `app.id`.
+To share a container across two bundle IDs, name it explicitly.
 
 ```json
 {
@@ -4337,23 +4388,34 @@ and names the container unless it is `iCloud.` and the iOS bundle ID:
 ```
 
 [`NSUbiquitousContainers`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsubiquitouscontainers)
-is optional: it shows the container's `Documents` folder in the Files app. The
-build refuses it for a container that the grant does not name.
+is optional. To show the container's `Documents` folder in Files on iOS or
+iCloud Drive on the Mac, set it under `host.ios.infoPlist` or
+`host.macos.infoPlist` respectively. Both builds refuse an ungranted container.
+On the Mac, a build compares the key with the container of its own bundle ID, and
+`exact check macos` with that of `app.id`. Name the container in the grant to
+satisfy both when you pass `--bundle-id`.
 
 The app is signed for the `CloudDocuments` service, the container and its
-environment, which follows the signature as for CloudKit. An app can use both
+environment. On iOS the environment follows the signature. An iOS app can use both
 grants, with the same container or with two. To see what the build requests, run
 `exact build ios --plan --json` and read `entitlements`. Before you sign, turn
 on iCloud for the App ID, assign it the container and regenerate the
 provisioning profile. Signing refuses a profile that lacks a value, and names
 the container.
 
+On the Mac, inspect `entitlements` in `exact build macos --unsigned --plan --json`.
+Run the same command without `--plan` to write the app and the plist at
+`entitlements_path`. The plist requests `Development` by default and
+`Production` with `--release`. Have your signer verify that the profile allows
+the container, service and environment, embed it as
+`Contents/embedded.provisionprofile` and sign with the generated entitlements.
+Exact cannot check an outside signer's profile.
+
 In Swift, call `FileManager.default.url(forUbiquityContainerIdentifier:)` off
 the main thread, because it can take a while. It returns `nil` when nobody is
 signed in to iCloud. The provider downloads files and coordinates access to
-them itself. No other host accepts the grant: there, select a module without it,
-which can read a file that the person picks. A new container requires a new
-native release.
+them itself. A new container requires a new native release. On other hosts,
+select a module without this requirement. It can read a file the person picks.
 
 A Swift provider that starts its own
 [Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares

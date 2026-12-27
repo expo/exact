@@ -337,6 +337,14 @@ pub(super) fn plan_refusals(
             "Build a standalone Mac app to receive playback events from a video.",
         ));
     }
+    if is_origin {
+        for (_, key) in exact_core_plan::native_tables::video_parts(plan) {
+            out.push(keyed(
+                key,
+                "Remove `startTime` and `endTime` from the video or build a standalone Mac app.",
+            ));
+        }
+    }
     let shared = is_origin && exact_core_plan::native_tables::drives_picture(plan);
     let picture = exact_apple_tool::admit::picture_refusal(plan).or(shared.then_some((
         "command.requestPictureInPicture",
