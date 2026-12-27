@@ -29,7 +29,9 @@ struct Probe {
   @MainActor
   static func main() async throws {
     let checks = Checks()
-    let session = ExactClipboardSession()
+    // Other probes can write the general pasteboard while this one reads it.
+    let boardName = "exact-clipboard-probe-\(getpid())"
+    let session = ExactClipboardSession(pasteboardName: boardName)
     let app = context()
     let gesture = context(gesture: true)
     let background = CallContext(
@@ -51,13 +53,12 @@ struct Probe {
     let wrote = await code {
       try await session.writeText(context: app, args: .init(text: "probe text"))
     }
-    // A spawned process has no app pasteboard: what is written is not read back here.
     checks.that(wrote == nil, "writeText was refused: \(String(describing: wrote))")
     let ungestured = await code { _ = try await session.readText(context: app, args: .init()) }
     checks.that(
       ungestured == "USER_ACTIVATION_REQUIRED", "readText without a user gesture was served")
-    let read = await code { _ = try await session.readText(context: gesture, args: .init()) }
-    checks.that(read == nil, "readText with a gesture was refused")
+    let read = try? await session.readText(context: gesture, args: .init())
+    checks.that(read?.text == "probe text", "readText with a gesture missed the copy")
     let hidden = await code { _ = try await session.readText(context: background, args: .init()) }
     checks.that(hidden == "FOREGROUND_REQUIRED", "readText in the background was served")
 
@@ -95,14 +96,10 @@ struct Probe {
       }
     }
     checks.that(mismatch == nil, mismatch ?? "")
-    // The general pasteboard's contents are not readable here and other probes on the device
-    // write it; a pasteboard of this run's own name is. UIKit derives plain text from an
-    // HTML-only item while the writer lives (a list item becomes a bulleted line), so reading
-    // back exactly the sanitized text shows the item carries its own plain-text alternative.
-    let boardName = "exact-clipboard-probe-\(getpid())"
-    let own = ExactClipboardSession(pasteboardName: boardName)
+    // UIKit adds bullets when deriving text from an HTML list. The exact text below
+    // shows that the item supplied its own plain-text alternative.
     let list = "<ul><li>one</li><li>two</li></ul><p>Salt &amp; Pepper</p><ruby>日<rt>ひ</rt></ruby>"
-    let listed = try? await own.writeHtml(context: app, args: .init(html: list))
+    let listed = try? await session.writeHtml(context: app, args: .init(html: list))
     let board = UIPasteboard(name: UIPasteboard.Name(boardName), create: false)
     let itemTypes = board?.types(forItemSet: IndexSet(integer: 0))?.first ?? []
     let pasted = board?.string
@@ -112,15 +109,13 @@ struct Probe {
       "the HTML was written without its plain-text alternative in one item: "
         + "\(board?.numberOfItems ?? 0) items, \(itemTypes), text \(pasted.debugDescription)")
     // A numeric reference the sanitizer decodes into a combining mark right after a tag.
-    let marked = try? await own.writeHtml(context: app, args: .init(html: "<b>&#x301;x</b>"))
+    let marked = try? await session.writeHtml(context: app, args: .init(html: "<b>&#x301;x</b>"))
     let markedText = board?.string
     checks.that(
       marked == "<b>\u{301}x</b>"
         && markedText?.unicodeScalars.elementsEqual("\u{301}x".unicodeScalars) == true,
       "a combining mark after a tag lost its text: wrote \(marked.debugDescription), "
         + "text \(markedText.debugDescription)")
-    await own.destroy(sessionId: 1)
-    board.map { UIPasteboard.remove(withName: $0.name) }
 
     let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { ctx in
       UIColor.red.setFill()
@@ -151,6 +146,7 @@ struct Probe {
       "the sweep did not remove exactly the expired temp file")
 
     await session.destroy(sessionId: 1)
+    board.map { UIPasteboard.remove(withName: $0.name) }
     checks.that(
       !FileManager.default.fileExists(atPath: kept.path),
       "destroy left a tracked temp file on disk")

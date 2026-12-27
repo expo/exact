@@ -1380,7 +1380,7 @@ mod tests {
                 call_stmt("alpha", "one"),
                 call_stmt("alpha", "two"),
             ];
-            let errors = desugar(&mut file, &[], false).unwrap_err();
+            let errors = desugar(&mut file, &[], None).unwrap_err();
             let declared: Vec<&str> = errors
                 .iter()
                 .filter(|e| e.id == "contract-module-declared")
