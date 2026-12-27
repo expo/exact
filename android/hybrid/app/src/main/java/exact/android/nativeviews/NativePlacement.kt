@@ -193,6 +193,25 @@ internal class NativeBinding(
         }
     }
 
+    /**
+     * Move [canvas] from the fractional box of the node to the whole pixels of this view, so that its
+     * hole shows neither the window beside the view nor the canvas over it. [save] is a count to
+     * restore, or negative without one. Returns the same for the moved canvas.
+     */
+    fun fitHole(canvas: Canvas, density: Float, save: Int): Int {
+        val box = shown ?: return save
+        if (!box.isUpright()) return save
+        val dx = leftPx - box.leftDp * density
+        val dy = topPx - box.topDp * density
+        val sx = widthPx / (box.widthDp * density)
+        val sy = heightPx / (box.heightDp * density)
+        if (dx == 0f && dy == 0f && sx == 1f && sy == 1f) return save
+        val count = if (save >= 0) save else canvas.save()
+        canvas.translate(dx, dy)
+        canvas.scale(sx, sy)
+        return count
+    }
+
     /** Whether [over] shows through the canvas above a visible part of this view. */
     fun liesUnder(over: NativeBinding): Boolean {
         val own = shown ?: return false
@@ -240,9 +259,13 @@ internal class NativeBinding(
     }
 }
 
+/** Whether the view is only moved and cut to a rectangle. */
+internal fun NativeViewProjection.isUpright() =
+    scale == 1f && scaleY == 1f && rotationDeg == 0f && localClipQuadDp == null
+
 /** A separate opaque Android surface can translate and receive rectangular clipping. */
 internal fun NativeViewProjection.supportsSeparateSurface() =
-    alpha == 1f && scale == 1f && scaleY == 1f && rotationDeg == 0f && localClipQuadDp == null
+    alpha == 1f && isUpright()
 
 internal class FailedPresentation(
     context: Context,
