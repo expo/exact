@@ -323,6 +323,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     SeekMedia(..) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
+                    #[cfg(exact_motion_results)]
+                    AwaitMotion(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_video_picture))]
                     FloatVideo(_) => continue,
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
@@ -446,6 +448,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn terminal_dialog_event(&mut self, node: u32, cancel: bool) -> Result<(), String> {
         use EventKind::{Cancel, Close};
         self.companion_event(node, if cancel { Cancel } else { Close }, None)
+    }
+
+    /// Whether an item opens the dialog (LLP 1259.003).
+    pub fn binds_dialog(&self, node: u32) -> bool {
+        let close = self
+            .mounted_node(node)
+            .and_then(|(session, id)| session.handler_row(id, EventKind::Close));
+        close.is_some_and(|row| exact_core_plan::closes_bound_dialog(&self.plan, &row))
     }
 
     pub fn terminal_handles_field(&self, node: u32, action: &FieldAction) -> bool {
@@ -655,7 +665,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         sample: PointerSample,
     ) -> Result<(), String> {
         let button = match event {
-            EventKind::Pointerdown | EventKind::Pointerup => 0.,
+            EventKind::Pointerdown | EventKind::Pointerup | EventKind::Pointercancel => 0.,
             EventKind::Pointermove => -1.,
             _ => return Err("invalid companion pointer event".into()),
         };
@@ -910,6 +920,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             EventKind::Pointermove => meta.pointer.moves = true,
                             #[cfg(feature = "pointer-events")]
                             EventKind::Pointerup => meta.pointer.up = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointercancel => meta.pointer.cancel = true,
                             #[cfg(feature = "shortcut-menu")]
                             EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,

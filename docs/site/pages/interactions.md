@@ -97,7 +97,7 @@ component App:
 
 The web, macOS, Linux and Windows accept the attribute on a `list` or `scroll`, and it has no effect there.
 
-On iOS, a `textarea` can take the attribute itself. `exact check` refuses it on a `textarea` for every other host. For Android, omit it there and call `blur()` from a Done button.
+On iOS, a `textarea` can take the attribute itself. The web accepts it there too, without effect: the browser moves its own keyboard. `exact check` refuses it on a `textarea` for every other host. For Android, omit it there and call `blur()` from a Done button.
 
 ## Keyboard
 
@@ -281,9 +281,8 @@ On macOS, `-exact-severity="critical"` on the `dialog` adds the caution symbol t
 
 ```contract
 component Quit:
-  state left = false
   action leave:
-    left = true
+    close()
   view:
     column:
       button "Quit" command="show-modal" commandfor="lost"
@@ -292,6 +291,25 @@ component Quit:
         button "Quit" press=leave destructive=true commandfor="lost" command="close"
         button "Cancel" commandfor="lost" command="close"
 ```
+
+On macOS, an `image` in an alert takes the place of the app's icon. Use it where a picture tells two similar things apart, such as the covers of two editions, or show a symbol:
+
+```contract
+component Decks:
+  state erased = false
+  action erase:
+    erased = true
+  view:
+    column:
+      button "Erase" command="show-modal" commandfor="erase"
+      dialog id="erase" role="alertdialog" aria-label="Erase the deck?":
+        image "symbol:delete" alt=""
+        text "This can't be undone."
+        button "Erase" press=erase destructive=true commandfor="erase" command="close"
+        button "Cancel" commandfor="erase" command="close"
+```
+
+macOS scales the picture to the icon's place, 64 points at its longest side. A picture that is still loading appears when it is ready, and the next alert without an `image` shows the app's icon again. An alert has room for one `image`, and a list of choices has none. The web draws it in the alert, and iOS leaves it out because its alerts have no place for one. `exact check` refuses it for Android, Linux and Windows.
 
 On iOS, the actions of an open alert follow your state. A change of `disabled` and a new action at the end appear in place. If you rename, move or remove an action, iOS shows the alert again with the new actions. In an alert with an input that would close the keyboard, so there the old actions stay and the error log says why. Close such an alert before you change its actions.
 
@@ -1248,7 +1266,7 @@ component App:
 
 ### Confirm before removing a row
 
-On the web, bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
+Bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
 
 ```contract
 component Orders:
@@ -1270,8 +1288,8 @@ component Orders:
       column:
         for id in orders key=id:
           button `Remove order ${id}` press=ask(id)
-      dialog id="remove" role="alertdialog" bind=pending close=finish aria-labelledby="question":
-        text `Remove order ${target}?` id="question"
+      dialog id="remove" role="alertdialog" bind=pending close=finish aria-label=`Remove order ${target}?`:
+        text "You cannot undo this."
         button "Cancel" commandfor="remove" command="close"
         button "Remove" press=confirm destructive=true commandfor="remove" command="close"
 ```
@@ -1280,7 +1298,9 @@ Remove records the choice. When the dialog closes, including on Cancel or Escape
 
 Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`.
 
-iOS, macOS, Android, Linux and Windows refuse `bind` on a `dialog`. For those hosts, omit `bind`, call `showModal("remove")` in `ask` and clear `pending` in `finish`. The same form works on the web. Linux and Windows also refuse `aria-labelledby`, so name the dialog with `aria-label` there.
+To close the dialog from an action, write `pending = none`. That runs no `finish`, because no item is left to act on.
+
+This works on the web, iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
 
 ### Card insets
 
@@ -1468,7 +1488,7 @@ With a handle focused, press Space to lift, use the arrows to move, then press E
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
 
-Windows sends `hover`, `pointerdown`, `pointermove` and `pointerup`, and refuses the other events in this table.
+Windows sends `hover`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel`, and refuses the other events in this table.
 
 Declare the gesture on the element that handles it. For a left swipe, use `gesture="swipe(left)" swipeleft=remove`. Linux refuses `touch-action="pan-y"` but accepts this gesture. On Linux, `longpress` works as the first step of a hold and drag (`gesture="long-press(duration=0.35); pan; sequence(0, 1)"`), and `dblclick` works on a photo with `gesture="photo-transform(min-scale=0.6, max-scale=3.0); tap(taps=2); simultaneous(0, 1)"`.
 
@@ -1602,9 +1622,9 @@ To make an element that can be dragged, bind `pointermove` on it as well. On the
 
 Use `pointerup` to clear the hold and `press` to activate the button. A tap sends `pointerup` followed by `press`. If the browser interrupts a captured touch, the button gets `pointerup` without `press`. In both cases, `e.buttons` is zero on `pointerup`.
 
-To tell an interruption from a release, add `pointercancel` on the web, or on [a range on Linux](controls.md#sliders-and-progress). The element then hears one of the two at the end of each press: `pointerup` for a release and `pointercancel` for an interruption. Without a `pointercancel` handler it hears `pointerup` for both.
+To tell an interruption from a release, add `pointercancel` on the web and Windows, or on [a range on Linux](controls.md#sliders-and-progress). The element then hears one of the two at the end of each press: `pointerup` for a release and `pointercancel` for an interruption. Without a `pointercancel` handler it hears `pointerup` for both.
 
-On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets one `pointerup` and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it.
+On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets the end of the press once and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it. A slider sends the events of its own press.
 
 ```contract
 component Talk:

@@ -1374,6 +1374,7 @@ final class CanvasHandoffTest {
         ScaledField.run();
         new FadedHolesTest(new CanvasHandoffTest(false)).fadeOverlay(KIND_NATIVE_VIEW, true);
         new FadedHolesTest(new CanvasHandoffTest(false)).fadeOverlay(KIND_NATIVE_VIEW, false);
+        new FadedHolesTest(new CanvasHandoffTest(false)).stackedVideo();
         FadedHolesTest.stretchedList();
         for (var change : DragChange.values()) new CanvasHandoffTest().changedDuringDrag(change);
         for (boolean cancel : new boolean[]{false, true}) {
