@@ -39,6 +39,7 @@ internal class ExactVideoHost(
         @Suppress("UNUSED_PARAMETER") punchLeaf: (Canvas, SceneNode, Float, Float) -> Unit,
     ) {}
     fun sync() {}
+    fun syncBars() {}
     fun onPause() {}
     fun onResume() {}
     fun onDestroy() {}

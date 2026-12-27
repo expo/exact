@@ -1176,6 +1176,18 @@ final class CanvasHandoffTest extends CanvasDragTest {
         public static void main(String[] args) {
             CanvasContactTest.plain();
             for (var change : FlingChange.values()) new CanvasHandoffTest(false).flingWithReportInFlight(change);
+            new CanvasHandoffTest(false).keepsNothingForALeavingPage();
+        }
+    }
+
+    /** Without routes no page leaves, so a press keeps no box for one. */
+    private void keepsNothingForALeavingPage() {
+        try {
+            var cut = PressRipple.class.getDeclaredField("cut");
+            cut.setAccessible(true);
+            expect(cut.get(canvas.getRipple$main()) == null, "a press without routes keeps a box for a leaving page");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
         }
     }
 

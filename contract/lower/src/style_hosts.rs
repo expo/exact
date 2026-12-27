@@ -219,8 +219,8 @@ pub(crate) fn wrapped_text_fit(
         id: "style-undrawn",
         message: format!(
             "`text-fit` is not drawn on web for a text that wraps: browsers shrink only a line \
-             that does not wrap, so they cut this text off at its own font size ({set}). iOS and \
-             macOS shrink it. For the web, choose a `font-size` that fits, or write \
+             that does not wrap, so they cut this text off at its own font size ({set}). iOS, \
+             macOS and Linux shrink it. For the web, choose a `font-size` that fits, or write \
              `white-space=\"nowrap\"` for one line"
         ),
         span,

@@ -228,7 +228,12 @@ fn seeded_document_typing_preferences_reach_each_field() {
     let unsupported = include_str!("editor.contract").replace("glass-clear", "thin");
     let plan = contract::compile(&unsupported).unwrap();
     assert!(describe(root.path(), &plan, false).is_err());
-    for attr in ["smart-quotes", "smart-dashes", "text-replacement"] {
+    for attr in [
+        "smart-quotes",
+        "smart-dashes",
+        "text-replacement",
+        "smart-insert-delete",
+    ] {
         let changed = include_str!("editor.contract").replace(
             &format!("-exact-{attr}=false"),
             &format!("-exact-{attr}=true"),
@@ -360,7 +365,7 @@ fn seeded_data_windows_keep_host_facts_out_of_the_transport() {
 #[test]
 fn seeded_picker_selects_a_command_presenter_and_keeps_other_types_out() {
     let root = tempfile::tempdir().unwrap();
-    for kind in ["date", "time", "datetime-local"] {
+    for kind in ["date", "time", "color", "datetime-local"] {
         let source = format!(
             "component Trip:\n  view:\n    input type=\"{kind}\" aria-label=\"Departure\"\n"
         );
@@ -376,6 +381,14 @@ fn seeded_picker_selects_a_command_presenter_and_keeps_other_types_out() {
             let bytes = encode(&app, &plan).unwrap();
             let (_, copy) = exact_linux_api::decode_desktop::<false, false>(&bytes).unwrap();
             assert_eq!(app.provider(&copy), Provider::Commands);
+        }
+        if kind == "color" {
+            use exact_schema::NodeType;
+            let mut malformed = plan;
+            let input = &mut malformed.nodes.to_mut()[0];
+            assert_eq!(input.node_type, NodeType::TextInput as u8);
+            input.node_type = NodeType::Control as u8;
+            assert!(describe(root.path(), &malformed, false).is_err());
         }
     }
 }

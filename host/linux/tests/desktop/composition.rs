@@ -428,6 +428,34 @@ fn seeded_field_font_size_changes_without_an_edit() {
             assert_eq!(size(Some(px as f32)), want, "multiline={multiline}");
         }
         assert_eq!(size(None), theme, "multiline={multiline}");
+        let mut drawn = |family, weight| {
+            let face = c.meta.paragraph.as_mut().unwrap();
+            (face.family, face.weight) = (family, weight);
+            c.font = Some(32.);
+            native.apply(c, 0, &mut Default::default());
+            wait_for_editor_frame(&window);
+            let font = editor.pango_context().font_description().unwrap();
+            let line = editor.create_pango_layout(Some("Wednesday"));
+            let family = font.family().unwrap().to_string();
+            (family, font.weight(), line.pixel_size().0)
+        };
+        use gtk4::pango::Weight::{Bold, Normal, Semibold};
+        let (mono, regular, wide) = drawn(5, 400);
+        assert_eq!((&*mono, regular), ("monospace", Normal));
+        let (serif, regular, light) = drawn(3, 400);
+        assert_eq!((&*serif, regular), ("serif", Normal));
+        let (_, bold, heavy) = drawn(3, 700);
+        assert_eq!(bold, Bold);
+        assert_eq!(drawn(3, 610).1, Semibold);
+        for (slant, style) in [(1, pango::Style::Italic), (0, pango::Style::Normal)] {
+            c.meta.font_slant = slant;
+            native.apply(c, 0, &mut Default::default());
+            wait_for_editor_frame(&window);
+            let font = editor.pango_context().font_description().unwrap();
+            assert_eq!(font.style(), style, "multiline={multiline}");
+        }
+        // The faces have glyphs of different widths.
+        assert!(light != wide && light != heavy, "{light} {wide} {heavy}");
         assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
         window.close();
     }
