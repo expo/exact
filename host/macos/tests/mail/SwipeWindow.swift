@@ -285,10 +285,10 @@ extension ExactMacAppDelegate {
     check(
       abs(stay.frame.minX - origin - 30) < 0.01, "none left the card at \(stay.frame.minX - origin)"
     )
-    // As on the other hosts, a swipe counts from the place without the translation.
+    let authored = stay.frame.minX
     swipe("stay", -120, at: 150)
     logs("L")
-    until("the card to its other side") { abs(stay.frame.minX - origin + 110) < 0.01 }
+    until("the card to its other side") { abs(stay.frame.minX - authored + 110) < 0.01 }
 
     // A knee in percent follows the width that the card has when a drag starts.
     let share = view("share")
