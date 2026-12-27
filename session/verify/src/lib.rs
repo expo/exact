@@ -480,8 +480,9 @@ fn walked(
         Some(exact) if exact.starts_with("@exact/") => exact.to_string(),
         _ => id.to_string(),
     };
-    // Importing a type loads every declaration of its interface. The plan has the calls, views
-    // and events that the app and its `app.ts` use, including those the walk does not reach.
+    // Importing a type loads every declaration of its interface. The plan has the calls, views,
+    // surfaces and events that the app and its `app.ts` use, including those the walk does not
+    // reach.
     let mut reached_packages: BTreeSet<String> = plan
         .modules
         .iter()
@@ -493,11 +494,16 @@ fn walked(
     if let Some((file, _)) = &program {
         let mut declared = BTreeSet::new();
         for m in &file.modules {
-            // A surface has no row in the plan.
-            if m.kind == contract_syntax::ModuleKind::Surface {
-                reached_packages.insert(package(&m.package));
+            let id = package(&m.package);
+            // The plan names a package's surface `<package>:<canvas id>`.
+            let drawn =
+                |name| plan.str(name).strip_prefix(&*id).is_some_and(|r| r.starts_with(':'));
+            if m.kind == contract_syntax::ModuleKind::Surface
+                && plan.surfaces.iter().any(|s| drawn(s.name))
+            {
+                reached_packages.insert(id);
             } else {
-                declared.insert(package(&m.package));
+                declared.insert(id);
             }
         }
         for id in declared.difference(&reached_packages) {

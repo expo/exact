@@ -769,9 +769,15 @@ fn a_schema_package_is_in_scope_only_when_the_app_uses_it() {
         (
             &shader,
             "",
+            view(&format!("use ShaderState from \"{shader}\""), "text \"A\""),
+            false,
+        ),
+        (
+            &shader,
+            "",
             view(
-                &format!("use shader from \"{shader}\""),
-                "canvas surface=shader width=100 height=100",
+                &format!("use shader as wgsl from \"{shader}\""),
+                "canvas surface=wgsl(src=\"assets/fog.wgsl\") width=100 height=100",
             ),
             true,
         ),
