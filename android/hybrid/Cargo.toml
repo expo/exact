@@ -16,6 +16,7 @@ hit-slop = []
 image-blur = []
 press = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
+clipboard-html = ["dep:exact-pkg-clipboard"]
 inline-text = []
 select = ["exact-core-engine/form-controls"]
 toggles = ["exact-core-engine/form-controls"]
@@ -133,11 +134,14 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_route_sheets)',
   'cfg(exact_date_input)',
   'cfg(exact_select_control)',
+  'cfg(exact_option_groups)',
+  'cfg(exact_option_lines)',
   'cfg(exact_android_toggles)',
   'cfg(exact_key_routes)',
   'cfg(exact_android_shortcuts)',
   'cfg(exact_keyboard_dismissal)',
   'cfg(exact_scroll_drags)',
+  'cfg(exact_tile_reorder)',
   'cfg(exact_snap_changes)',
   'cfg(exact_pull_refresh)',
   'cfg(exact_android_selection)',
@@ -178,6 +182,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',
   'cfg(exact_app_download)',
+  'cfg(exact_event_streams)',
   'cfg(exact_single_line_inputs)',
   'cfg(exact_rust_sources)',
   'cfg(exact_field_length)',
