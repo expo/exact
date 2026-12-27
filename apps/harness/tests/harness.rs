@@ -504,3 +504,28 @@ fn a_table_shows_the_characters_that_begin_a_block_elsewhere() {
         assert!(screen.contains(row), "{row}:\n{screen}");
     }
 }
+
+/// Prose takes the rows it is painted in: spaces where a line wraps add none.
+#[test]
+fn prose_with_a_run_of_spaces_leaves_no_empty_row() {
+    let plan = contract::compile_path_terminal(&terminal_contract_path())
+        .unwrap_or_else(|errs| panic!("compile apps/harness/terminal.contract failed: {errs:?}"));
+    for mode in [Mode::Inline, Mode::Fullscreen] {
+        let data = HarnessData::new(Options::offline(None));
+        let mut host =
+            terminal_links::boot(plan.clone(), "/", data, (), mode, 40, 40).expect("boot harness");
+        let mut vt = Vt::new(&host);
+        vt.render(&mut host);
+        let (left, right) = ("l".repeat(30), "r".repeat(30));
+        let gap = " ".repeat(20);
+        submit_prompt(&mut host, &format!("`\n\n{left}{gap}{right}\n\n`"));
+        vt.render(&mut host);
+        let screen = vt.text(true);
+        let lines: Vec<_> = screen.lines().map(str::trim).collect();
+        let end = lines
+            .iter()
+            .rposition(|line| line.contains(" on "))
+            .unwrap();
+        assert!(!lines[end + 1].is_empty(), "{screen}");
+    }
+}

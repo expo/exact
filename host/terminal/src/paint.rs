@@ -586,8 +586,9 @@ fn paint_text(
 
     // The engine read the Markdown source. `text` is what it shows (LLP 1211 D4).
     #[cfg(feature = "markdown")]
-    if let Some(pieces) = ctx.companion.markdown.get(&node_id) {
-        paint_markdown_text(ctx, out, node_id, pieces, rect, clip, base_style, no_wrap);
+    if let Some(markdown) = ctx.companion.markdown.get(&node_id) {
+        let pieces = markdown.pieces();
+        paint_markdown_text(ctx, out, node_id, &pieces, rect, clip, base_style, no_wrap);
         return;
     }
 

@@ -13,16 +13,6 @@ use exact_core_plan::BindingKey;
 use exact_engine_api::FieldAction;
 use exact_schema::{AxisOffer, OverflowWrap, TextMeasureRequest, WhiteSpace};
 
-#[cfg(feature = "markdown-pieces")]
-fn markdown_pieces(
-    row: &TextNode,
-    style: &exact_core::style_ir::ComputedStyle,
-) -> Vec<exact_markdown::Piece> {
-    let transform = style.text_transform();
-    row.text
-        .with_str(|text| carried::markdown_pieces(text, transform))
-}
-
 mod details;
 mod facts;
 pub use facts::*;
@@ -300,7 +290,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 // Other emphasis or another address can leave the words as they are.
                 #[cfg(feature = "markdown-pieces")]
                 if (previous.markdown.get(&node_num))
-                    .is_some_and(|shown| *shown != markdown_pieces(row, &style))
+                    .is_some_and(|shown| *shown != MarkdownText::new(row, &style))
                 {
                     return true;
                 }
@@ -1097,8 +1087,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 presentation::<SPARSE>(session.core(), row, &style, typed, &mut meta);
                 #[cfg(feature = "markdown-pieces")]
                 if meta.markup_markdown && item.node.kind == Kind::Text as u32 {
-                    let pieces = markdown_pieces(row, &style);
-                    companion.markdown.insert(node_num, pieces);
+                    let text = MarkdownText::new(row, &style);
+                    companion.markdown.insert(node_num, text);
                 }
             }
             let paint =
