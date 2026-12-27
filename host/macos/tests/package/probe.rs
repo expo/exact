@@ -331,6 +331,14 @@ final class Typist: ExactNativeInstance {
         "{direct}"
     );
     assert!(probe_texts(&direct).contains(&"Sent 1"), "{direct}");
+    // Tab leaves a field for the next stop, and Shift-Tab for the one before it.
+    for (steps, stop) in [
+        ("focus:query;tab", "quiet"),
+        ("focus:quiet;tab:back", "query"),
+    ] {
+        let report = run(steps);
+        assert_eq!(report["focused_test_id"], stop, "{steps}: {report}");
+    }
 
     // The report says why it left out each step, and the later steps still run.
     let reasons = [
