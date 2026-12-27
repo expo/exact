@@ -22,10 +22,14 @@ const fn higher(width: i32, height: i32) -> i32 {
     2 * UNEVEN + loaded(width, height)
 }
 
-/// [`Words`], [`Uneven`] ones, or an image from [`UNLOADED`] on.
+/// [`Words`], [`Uneven`] or [`after_resizes::Offered`] ones, or an image from [`UNLOADED`] on.
 pub fn source(n: i32) -> Option<Rc<dyn MeasureLeaf>> {
     if let Some(uneven) = Uneven::of(n) {
         return Some(Rc::new(uneven));
+    }
+    if n >= after_resizes::OFFERED {
+        let words = after_resizes::Offered::new(n - after_resizes::OFFERED);
+        return Some(Rc::new(words));
     }
     if n < UNLOADED {
         return Some(Rc::new(Words(n)));
