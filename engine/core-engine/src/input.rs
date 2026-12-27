@@ -460,7 +460,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     || matches!(kind, E::Load | E::Message)
                         && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
                         && !scene.authored_inert(t.node)
-                    || cfg!(any(not(exact_core_product), exact_apple_world))
+                    || exact_core_plan::SURFACES
                         && matches!(kind, E::ImageError | E::Message)
                         && node.kind == Kind::Canvas as u32
                         && !scene.authored_inert(t.node))
@@ -1024,8 +1024,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     return Verdict::Dropped;
                 }
-                let surface = cfg!(any(not(exact_core_product), exact_apple_world))
-                    && node == Some(Kind::Canvas);
+                let surface = exact_core_plan::SURFACES && node == Some(Kind::Canvas);
                 if (kind == NativeEvent::ImageError && !image && !surface)
                     || node == Some(Kind::Field)
                     || (kind == NativeEvent::Submit && node != Some(Kind::NativeView))

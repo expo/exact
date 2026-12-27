@@ -196,6 +196,7 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
         manifest: None,
         package: "com.exact.hello".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -364,6 +365,7 @@ fn seeded_hybrid_verify_refuses_every_packaging_p9_and_release_violation() {
         manifest: None,
         package: "com.exact.hello".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };

@@ -238,6 +238,7 @@ fn event_payloads_of_a_paste_need_a_picker_only_for_files() {
     let html = published_html(&copies);
     assert!(html.contains("addEventListener('beforecopy'"));
     assert!(!html.contains("beforepaste") && !html.contains("readPaste"));
+    assert!(!html.contains("beforecut"));
     let html = published_html(&source("column tabindex=0", "e.text"));
     assert!(html.contains("addEventListener('beforepaste'") && !html.contains("beforecopy"));
     assert!(!html.contains("html.length"));
@@ -255,13 +256,26 @@ fn event_payloads_of_a_paste_need_a_picker_only_for_files() {
 }
 
 #[test]
-fn a_copy_needs_an_element_that_takes_the_focus() {
+fn a_copy_and_a_cut_need_an_element_that_takes_the_focus() {
     let entry = root().join("apps/web-fixture/events/app.contract");
     let findings = exact_static_web::check_source(&entry, &copy_source(" tabindex=0"));
     assert!(findings.is_empty(), "{findings:?}");
     let findings = exact_static_web::check_source(&entry, &copy_source(""));
+    let refused = |d: &exact_diag::Diagnostic, event| {
+        d.message.starts_with(event) && d.message.contains("Add `tabindex=0`") && d.range.is_some()
+    };
     assert!(
-        matches!(&findings[..], [d] if d.message.contains("Add `tabindex=0`") && d.range.is_some()),
+        matches!(&findings[..], [copy, cut] if refused(copy, "copy") && refused(cut, "cut")),
+        "{findings:?}"
+    );
+    // A field already tells its own cut.
+    let field = copy_source("").replace(
+        "column copy=copied cut=copied:\n      text copies.toString()",
+        "input value=copies.toString() copy=copied cut=copied aria-label=\"Copies\"",
+    );
+    let findings = exact_static_web::check_source(&entry, &field);
+    assert!(
+        matches!(&findings[..], [d] if d.message.contains("A field keeps the browser's cut")),
         "{findings:?}"
     );
 }

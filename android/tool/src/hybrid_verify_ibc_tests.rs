@@ -48,6 +48,7 @@ fn app_ibc_verified_against_compiled_plan_and_dex_p9_isolation() {
         package: "com.exact.ibc".into(),
         min_sdk: 29,
         world: None,
+        surfaces: false,
         allow_cleartext: false,
     };
     let plain_tools = MockTools::plain("com.exact.ibc", false);

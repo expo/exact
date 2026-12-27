@@ -926,16 +926,16 @@ fn image_errors_require_a_provider_and_an_image_target() {
             inspect(&iframe).missing.get("handlers.error-target"),
             Some(&1)
         );
-        use AdmissionHost::{AppKit, Gtk, UIKit};
+        use AdmissionHost::Gtk;
         let refused = inspect(&file).missing;
         assert_eq!(refused.contains_key("handlers.file-error"), host != Gtk);
         assert!(!refused.contains_key("handlers.error-target"));
-        let surfaces = matches!(host, UIKit | AppKit | Gtk);
+        let draws = host != AdmissionHost::Portable;
         assert_eq!(
             inspect(&canvas)
                 .missing
                 .contains_key("handlers.error-target"),
-            !surfaces
+            !draws
         );
     }
     for (host, links) in [
