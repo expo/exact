@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Weak};
 
 #[cfg(exact_app_upload)]
-mod upload;
+pub mod upload;
 
 #[cfg(not(all(feature = "ibex-carrier", exact_local_calls)))]
 compile_error!("exact_app_http needs ibex-carrier and exact_local_calls");
