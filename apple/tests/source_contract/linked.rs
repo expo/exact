@@ -1,30 +1,22 @@
 //! Every UIKit app links the same few Swift files. What they use has a definition in each app.
 
+use super::{swift_files_of_host, LINKED};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
 };
 
-/// The files that `apple/tool/src/build.rs` links into every UIKit app.
-const LINKED: [&str; 6] = [
-    "swift/App.swift",
-    "swift/Applier.swift",
-    "swift/ApplierTake.swift",
-    "swift/ApplierApply.swift",
-    "swift/Snapshot.swift",
-    "scene/SceneReads.swift",
-];
-
 /// Compilation flags that are set only in an app that links the file. `native_session.rs` in the
 /// build names more of them. Add the pair for a new use.
-const FLAGS: [(&str, &str); 23] = [
+const FLAGS: [(&str, &str); 24] = [
     ("ACCESSIBILITY_HIDDEN", "accessibility/Accessibility.swift"),
     ("AUTHORED_INERT", "accessibility/Accessibility.swift"),
     ("CANVAS", "canvas/swift/CanvasView.swift"),
     ("CANVAS", "canvas/swift/ResidentCanvas.swift"),
     ("CANVAS_DEVELOPMENT", "canvas/swift/CanvasView.swift"),
     ("COLOUR_SCOPES", "swift/ColourScopes.swift"),
+    ("FIELD", "keyboard/LeavingField.swift"),
     ("FIELD_CHANGE", "swift/Field.swift"),
     ("HOVER", "swift/Style.swift"),
     ("IMAGES", "swift/ImageLoader.swift"),
@@ -225,26 +217,10 @@ fn build_source(root: &Path) -> String {
     out
 }
 
-fn swift(folder: &Path, root: &Path, out: &mut BTreeMap<String, String>) {
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.strip_prefix(root).unwrap().to_str().unwrap();
-        let name = name.replace('\\', "/");
-        if path.is_dir() {
-            if !name.ends_with("tests") && name != "target" {
-                swift(&path, root, out);
-            }
-        } else if name.ends_with(".swift") {
-            out.insert(name, fs::read_to_string(&path).unwrap());
-        }
-    }
-}
-
 #[test]
 fn every_app_links_what_the_applier_calls() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = BTreeMap::new();
-    swift(root, root, &mut files);
+    let files = swift_files_of_host(root).unwrap();
     let build = build_source(root);
     // One reading of the sources answers for all lines of its kind.
     let with = |lines: &[&str]| {

@@ -1483,6 +1483,8 @@ mod local;
 mod platform;
 #[path = "preflight/providers.rs"]
 mod providers;
+#[path = "preflight/publication.rs"]
+mod publication;
 #[path = "preflight/regressions.rs"]
 mod regressions;
 #[path = "preflight/typescript.rs"]

@@ -25,8 +25,10 @@ pub(super) struct Configuration {
     pub(super) app_http: bool,
     pub(super) app_upload: bool,
     pub(super) app_download: bool,
+    pub(super) app_secrets: bool,
     pub(super) button_hints: bool,
     pub(super) access_options: bool,
+    pub(super) access_focus: bool,
     pub(super) press_detail: bool,
     pub(super) popover_side: bool,
     pub(super) popover_anchor: bool,
@@ -52,7 +54,9 @@ impl Configuration {
             *header += "bool exact_canvas_deadline(void *, double, double *, double *, ExactArmedDeadline **);\n";
             *header +=
                 "bool exact_canvas_wake(void *, const ExactArmedDeadline *, double, bool *);\n";
-            *swift += "let exact_session_deadline = exact_canvas_deadline\nlet exact_session_wake = exact_canvas_wake\n";
+            *header += "bool exact_canvas_present_frames(void *, double);\n";
+            *swift += "let exact_session_deadline = exact_canvas_deadline\nlet exact_session_wake = exact_canvas_wake\n\
+                       let exact_session_present_frames = exact_canvas_present_frames\n";
         }
     }
 
@@ -89,7 +93,9 @@ impl Configuration {
         let hover = crate::selection::listens(plan, Hover);
         let image_load = super::images::plan_uses_image_load(plan);
         let press_detail = resident || plan.reads_mouse_record();
+        let access_focus = crate::selection::accessibility_focus(plan);
         let field_events = press_detail
+            || access_focus
             || field_change
             || field_submit
             || field_keys
@@ -129,8 +135,10 @@ impl Configuration {
             app_http: false,
             app_upload: false,
             app_download: false,
+            app_secrets: false,
             button_hints: crate::selection::control_hints(plan),
             access_options: exact_core_plan::access_options(plan),
+            access_focus,
         }
     }
 
@@ -139,16 +147,18 @@ impl Configuration {
             app_http,
             app_upload,
             app_download,
+            app_secrets,
             ..
         } = host
         {
             (self.app_http, self.app_upload) = (app_http, app_upload);
-            self.app_download = app_download;
+            (self.app_download, self.app_secrets) = (app_download, app_secrets);
         }
         if matches!(host, Host::Resident(_)) {
             self.markdown = true;
             self.button_hints = true;
             self.access_options = true;
+            self.access_focus = true;
             self.system_spacing = true;
         }
         prebuilt::Recipe::new(host.kind()).rust_flags(development, Some(self))
@@ -162,6 +172,7 @@ pub(super) enum Host {
         app_http: bool,
         app_upload: bool,
         app_download: bool,
+        app_secrets: bool,
     },
     Resident(ResidentKind),
 }

@@ -367,6 +367,7 @@ const EVENTS: &[EventKind] = {
     use EventKind::*;
     &[
         Press,
+        Key,
         Navigate,
         Reachend,
         Hover,
@@ -440,6 +441,8 @@ const STANDARD: &[&str] = &[
     "textarea",
     "shapes that follow state",
     "pointer targets",
+    "groups and second lines in a select",
+    "key targets",
     "event streams",
 ];
 
@@ -514,6 +517,25 @@ impl Report<'_> {
         kind == NodeType::Text && around.any(|n| n == NodeType::Text as u8)
     }
 
+    /// Text admits key handlers on its own press action or href binding.
+    /// The value of a bound href may change at runtime.
+    fn hears_keys(&self, kind: NodeType, node: &NodesRow) -> bool {
+        match kind {
+            NodeType::Text => {
+                node.handlers
+                    .iter()
+                    .any(|h| self.plan.handler(h).event == EventKind::Press)
+                    || node
+                        .bindings
+                        .iter()
+                        .any(|b| self.plan.binding(b).is_prop(PropId::Href))
+            }
+            NodeType::Image | NodeType::Svg | NodeType::WebView => false,
+            NodeType::Control => literal(self.plan, node, PropId::Type) != Some("progress"),
+            _ => true,
+        }
+    }
+
     fn node(&mut self, id: NodesId, node: &NodesRow, leaf: &dyn Fn(NodesId) -> bool) {
         let site = AdmissionSite::Node(id);
         let Some(kind) = NodeType::from_wire(node.node_type) else {
@@ -573,11 +595,8 @@ impl Report<'_> {
                 self.refuse(why.into(), Some(site));
             }
         }
-        let mut bindings = node.bindings.iter().map(|id| self.plan.binding(id));
-        let acts = hears(&[EventKind::Hover, EventKind::Press])
-            || bindings.any(|b| b.is_prop(PropId::Href));
-        if acts && self.run(kind, node) {
-            self.refuse(RUN.into(), Some(site));
+        if hears(&[EventKind::Key]) && !self.hears_keys(kind, node) {
+            self.refuse(UNFOCUSED.into(), Some(site));
         }
         // A tooltip of the system shows text alone.
         if !self.tips.is_empty() && !matches!(kind, NodeType::View | NodeType::Text) {
@@ -606,6 +625,12 @@ impl Report<'_> {
                 if place.is_none() {
                     self.refuse(PLACE.into(), Some(site));
                 }
+                continue;
+            }
+            // The compiler marks an option with two texts by its rows.
+            if binding.is_prop(PropId::Rows)
+                && exact_core_plan::option_lines(self.plan).any(|option| option == id)
+            {
                 continue;
             }
             match STATUS.iter().find(|p| binding.is_prop(**p)) {
@@ -699,6 +724,9 @@ impl Report<'_> {
                             exact_core_plan::lists::repair_for(&format!("prop.{}", prop.name()))
                                 .expect("a repair")
                                 .into()
+                        }
+                        None if prop == PropId::TransferType => {
+                            "Windows does not drag an item from one element to another. Put a Move button beside it.".into()
                         }
                         None => format!("Windows does not support the property {prop:?} yet."),
                     },
@@ -830,14 +858,14 @@ const POPOVER: &str =
 const HINT: &str =
     "Windows shows a hint as text in a tooltip of the system. Put only `text` in the element that `interestfor` names, or show a picture and a control in a `dialog`.";
 
+const UNFOCUSED: &str =
+    "Windows sends `keydown` from the element that has the focus and to those around it. This element never has the focus. Put `keydown` on a field, a button or the root of the page.";
+
 const FIELD_POINTER: &str =
     "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a text field, because the field takes the mouse while it has the focus. Use `input` and `change`.";
 
 const RUN_POINTER: &str =
     "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
-
-const RUN: &str =
-    "Windows does not send `hover` or `press` from a `text` inside another `text`, and opens no link there. For `hover`, put the handler on the outer `text`. For the other two, put a `button` or a `link` beside the `text` in a `row`.";
 
 const PLACE: &str =
     "Windows needs a literal `position-area` on a hint, such as `bottom` or `right`.";
@@ -878,18 +906,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node, &leaf);
     }
-    for id in exact_core_plan::option_groups(plan) {
-        report.refuse(
-            "Windows does not support headings in a select (select.optgroup). Put the options directly in the select.".into(),
-            Some(AdmissionSite::Node(id)),
-        );
-    }
-    for id in exact_core_plan::option_lines(plan) {
-        report.refuse(
-            "Windows does not support a second line of an option (select.option.subtitle). Give the option one text.".into(),
-            Some(AdmissionSite::Node(id)),
-        );
-    }
     for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(
             "Windows does not support changing options in a select (select.options). Use fixed options or put a button for each choice in a column.".into(),
@@ -910,10 +926,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             report.refuse(
                 if swipe {
                     "Windows does not support `toggle` on a row with swipe actions. Only iOS, Android and macOS report it. Use explicit action buttons.".into()
+                } else if handler.event == EventKind::Keyup {
+                    "Windows does not deliver `keyup` yet. Use `keydown`.".into()
+                } else if handler.event == EventKind::Keycapture {
+                    "Windows does not deliver `keycapture` yet. Put `keydown` on the element that has the focus, or name the chord in the `aria-keyshortcuts` of a button.".into()
                 } else if handler.event == EventKind::Compositionstart {
                     "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
                     format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
+                } else if handler.event == EventKind::Accessibilityfocuschange {
+                    "Windows does not deliver `accessibilityfocuschange`. Keep the controls on screen.".into()
                 } else if handler.event == EventKind::Scrollsnapchange {
                     "Windows does not deliver `scrollsnapchange` yet, and nothing there reports where a scroller comes to rest. Let the reader choose with a button on each card.".into()
                 } else {
@@ -930,7 +952,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         PropId::Interestfor,
     ];
     let mut bindings = plan.bindings.iter();
-    let mut outside = bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
+    // Its keys leave out most characters that a person types.
+    let keys = plan.handlers.iter().any(|h| h.event == EventKind::Key);
+    let mut outside = keys;
+    outside |= bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
     outside |= plan.bindings.iter().any(|b| {
         let href = b.kind == BindingKind::Prop && b.id == PropId::Href as u16;
         let inside = |v: &Value| v.as_str().is_some_and(|s| s.starts_with('/'));
@@ -990,12 +1015,21 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     if let Some(refusal) = exact_core_plan::modes::refusal(plan) {
         report.refuse(refusal, None);
     }
+    for dial in &plan.dials {
+        let name = plan.str(dial.name);
+        let message = format!("`{name}` changes while the app runs, which Windows does not show yet. Target the web, or remove `runtime` and `setDial`");
+        report.refuse(message, None);
+    }
     for resource in &plan.resources {
         let name = plan.str(resource.source);
         if exact_plan::host_owned_source(name)
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
-            report.refuse(format!("Windows does not supply `{name}()` yet."), None);
+            let mut message = format!("Windows does not supply `{name}()` yet.");
+            if exact_core_plan::visible_rows(plan, &resource).is_some() {
+                message.push_str(" Nothing there reports which rows of a list show (`visibleKeys`). To load more rows near the end, use `reachend` on the list.");
+            }
+            report.refuse(message, None);
         }
     }
     let framed = app.window.kind == crate::WindowKind::Framed;

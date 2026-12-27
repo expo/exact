@@ -114,6 +114,7 @@ extension SessionView {
 
     if snapshot == nil { snapshot = Snapshot() }
     guard let snapshot else { return }
+    let heldInGroup = MacKeyGroups.hold(self)
     if !removed.isEmpty { batchRecycleAllowed = rowRecycleAllowed }
     defer { batchRecycleAllowed = nil }
     let recyclePlan = prepareMacRowRecycle(snapshot, revision, removed)
@@ -393,7 +394,9 @@ extension SessionView {
       }
       // Listeners and menus still need every descendant. Reparented or resnapped
       // views and owners of changed rows take the full configuration path.
-      if !inertRoots.isEmpty { focusTopologyChanged = true }
+      if !inertRoots.isEmpty || (MacKeyGroups.enabled && !accessibilityRoots.isEmpty) {
+        focusTopologyChanged = true
+      }
       if inertRoots.isEmpty && accessibilityRoots.isEmpty {
         touched = set
       } else {
@@ -612,7 +615,7 @@ extension SessionView {
     detachDemotedViews()
     placementScale = grid.scale
     if (whole && !firstMount) || snapshot.hasTable(.site) {
-      applyMacGroupedLines(self, snapshot, placementIds)
+      applyMacGroupedLines(self, snapshot, placementIds, revision.sites)
     }
     // List height alone leaves the section slots and the inherited background intact.
     // A placed section or header still invalidates its own list.
@@ -667,6 +670,7 @@ extension SessionView {
 
     if focusTopologyChanged {
       keyViewLoopDirty = true
+      MacKeyGroups.recover(heldInGroup, self)
       // AppKit moves a focus ring with the frame of its view. An inline link has an empty one.
       if macosHasLinks, MacInlineRuns.enabled,
         let link = macInputWindow(self)?.firstResponder as? SceneLinkTextView, link.bounds.isEmpty

@@ -172,7 +172,7 @@ component App:
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `canShareFiles` | `bool` | Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
-| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS or macOS app that can float a video, `false` elsewhere |
+| [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name), Web (the tab's `window.name`) | `""` |
@@ -359,7 +359,7 @@ release reaches the app.
 | `production` | `bool` | Whether this is a release build | Android, macOS, Linux |
 | `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
 | `staged` | `bool` | Whether another release is ready, on iOS and Linux. `false` on Android and macOS | Web |
-| `seq` | `number` | Running release on iOS and Linux. 0 for the embedded app and on Android and macOS | Web |
+| `seq` | `number` | Sequence of the running update on iOS, Android and Linux. 0 for the embedded app and on macOS | Web |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
 | `embeddedSeq` | `number` | Always 0 | Web |
 | `sunset` | `string` | Always `""` | Web |
@@ -704,9 +704,54 @@ component App:
 
 The web also accepts `poster`, `preload`, `crossorigin`, `controlslist`,
 `disableremoteplayback`, `disablepictureinpicture`, `preservesPitch` and
-`playbackVisibilityThreshold` on `video`. `exact check` refuses them for
-iOS, macOS and Android, except that iOS and macOS accept
-`disablepictureinpicture`.
+`playbackVisibilityThreshold` on `video`. Of these, iOS, macOS and Android
+accept `disablepictureinpicture`, and Android also accepts `poster`.
+
+`startTime` and `endTime` play one part of a file on the web and in a
+standalone iOS or Mac app. Android, Linux and Windows refuse both settings.
+A character can keep all its moves in one file and go from one to the next.
+
+```contract
+component App:
+  state from = 0
+  state to = 2.5
+  state repeats = true
+  action idle:
+    from = 0
+    to = 2.5
+    repeats = true
+  action wave:
+    from = 2.5
+    to = 5
+    repeats = false
+  view:
+    column:
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle
+      button "Wave" press=wave
+```
+
+The wave starts when the idle part ends. `ended` fires then, and the
+action sets the idle part as the next one, so the character never stops.
+
+Both are positions in the file, in seconds. The part starts with the
+picture that the file shows at `startTime` and ends with the last one
+before `endTime`. Without `startTime` the part starts with the file, and
+without `endTime` it ends with it. Do not add `controls`, because they
+show the whole file.
+
+Use finite times with `0 <= startTime < endTime`. The web reports
+`invalid-value` for a negative start or an end at or before the start.
+iOS and macOS keep the last valid selection (initially the whole file)
+without sending an error. They treat a nonfinite time as an omitted bound.
+
+- While the video plays, a new part starts when the current one ends. A
+  part that starts where the last one ended goes on without a cut.
+  Before any other part, the last frame can stay for a frame or two.
+- To start the new part at once, also call `fastSeek` with a time in it.
+- `loop=true` repeats the part until you set a new one.
+- `ended` fires each time a part ends and does not repeat. If no other
+  part is set by then, the video first pauses on the last frame. It goes
+  on when you set a new part.
 
 A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
 other apps on the web, iOS and macOS.
@@ -993,4 +1038,5 @@ game](../web/AUTHORING.md#mount-a-built-game).
 target. On standalone iOS, Android and web, install
 [the audio module](AUTHORING.md#schedule-short-sounds) for short timed
 sequences and [the MIDI module](AUTHORING.md#read-notes-from-a-midi-keyboard)
-for the notes of a keyboard.
+for the notes of a keyboard. On Android and the web,
+[the microphone module](AUTHORING.md#hear-the-microphone) gives live samples.

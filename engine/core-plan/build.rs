@@ -368,7 +368,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_range_frames)");
     println!("cargo:rustc-check-cfg=cfg(exact_geometry_observers)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_text_export)");
-    println!("cargo:rustc-check-cfg=cfg(exact_mac_frames)");
+    println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
@@ -381,6 +381,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_vector_gradients)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_dynamic)");
     println!("cargo:rustc-check-cfg=cfg(exact_section_reorder)");
+    println!("cargo:rustc-check-cfg=cfg(exact_tile_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_section_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");

@@ -543,6 +543,13 @@ pub fn handles(p: &Plan, node: &NodesRow, event: EventKind) -> bool {
     node.handlers.iter().any(|id| p.handler(id).event == event)
 }
 
+/// Whether code computes the `translate` of a box.
+pub fn computes_translate(p: &Plan) -> bool {
+    let mut bindings = p.bindings.iter();
+    bindings
+        .any(|b| b.style_id() == Some(StyleId::Translate) && crate::literal_value(p, &b).is_none())
+}
+
 /// Whether layout has to place the boxes of a column by what they are. A plan holds the word
 /// only for a gap: the compiler writes the system's padding as a number.
 pub fn needs_system_spacing(p: &Plan) -> bool {
@@ -842,6 +849,29 @@ pub fn needs_time_picker(p: &Plan) -> bool {
     [LayoutKind::Time, LayoutKind::DateTimeLocal]
         .into_iter()
         .any(|kind| controls_of_kind(p, kind).next().is_some())
+}
+
+/// Why a native date picker refuses a `step`, after the name of its platform.
+pub const DATE_STEP_REASON: &str =
+    "date inputs offer every day, so they cannot keep a step of days";
+pub const DATE_STEP_REPAIR: &str =
+    "Remove `step`. Check the chosen day in the action, or offer the days in a `select`.";
+
+/// The `step` of a date input, unless it is always one day.
+pub fn unkept_date_step(p: &Plan, node: &NodesRow) -> Option<BindingsId> {
+    if form_control(p, node) != Some(LayoutKind::Date) {
+        return None;
+    }
+    let ids = node.bindings.iter();
+    let id = ids
+        .filter(|&id| p.binding(id).is_prop(PropId::Step))
+        .last()?;
+    let mut daily = false;
+    let closed = crate::binding_closed_values(p, &p.binding(id), |step| {
+        daily = step.as_str()?.parse() == Ok(1);
+        daily.then_some(())
+    });
+    (closed.is_none() || !daily).then_some(id)
 }
 
 /// File inputs need a document picker on the target host.

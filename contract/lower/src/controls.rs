@@ -264,6 +264,42 @@ pub(crate) fn check_neutral_value(
     Ok(())
 }
 
+/// HTML's `list` names suggestions for a range or a text field, and does not apply to a password or
+/// a hidden input. A browser offers them for a date, a time or a colour too, which is not admitted.
+pub(crate) fn check_suggestions(
+    tag: &str,
+    control: Option<&str>,
+    attrs: &[contract_syntax::Attr],
+) -> Result<(), LowerError> {
+    // `control` has no name for these: the compiler reads each as a text field.
+    fn without(value: &Expr) -> Option<&str> {
+        match value {
+            Expr::Str(kind, _) => ["password", "hidden", "color"]
+                .iter()
+                .any(|k| kind.eq_ignore_ascii_case(k))
+                .then_some(kind),
+            Expr::Ternary(_, yes, no, _) => without(yes).or_else(|| without(no)),
+            Expr::Let { body, .. } => without(body),
+            _ => None,
+        }
+    }
+    let Some(a) = attrs.iter().find(|a| a.name == "list") else {
+        return Ok(());
+    };
+    let kind = attrs.iter().find(|a| a.name == "type");
+    let why = match control.or_else(|| without(&kind?.value)) {
+        _ if crate::native::is_module_tag(tag) => return Ok(()),
+        _ if tag != "input" => {
+            format!("`list` names the `datalist` of an `input`, not of `{tag}`")
+        }
+        Some("range") => return Ok(()),
+        Some("stepper") => "a stepper has no track to mark. Remove `list`, or remove `appearance=\"-exact-stepper\"` to show a slider".into(),
+        Some(kind) => format!("`list` works on a text field and on `input type=\"range\"`, not on `type=\"{kind}\"`"),
+        None => return Ok(()),
+    };
+    err("lower-attr-tag", why, a.span)
+}
+
 /// @ref LLP 1141.002 D1 — a search tab keeps its tab role. Links and forms
 /// use `rel` for HTML link types.
 pub(crate) fn check_rel_and_tab_role(
@@ -478,7 +514,7 @@ pub const PICKER_ADMISSION: &str = "Use a comma-separated list of extensions (.z
 
 const DROP_ADMISSION: &str = "Name one type of your app, such as `x-exact/landmark`. On the web, use a comma-separated list of extensions (`.zip`), MIME types (`application/zip`), `image/*`, `audio/*`, `video/*`, `files` for any file, `text/plain` and `text/uri-list`.";
 
-fn drop_token(token: &str) -> bool {
+pub(crate) fn drop_token(token: &str) -> bool {
     let token = token.to_ascii_lowercase();
     match token.strip_prefix("x-exact/") {
         Some(name) => {
@@ -1040,6 +1076,7 @@ impl Lowerer<'_> {
                             | "blur"
                             | "focusin"
                             | "focusout"
+                            | "accessibilityfocuschange"
                             | "keycapture"
                             | "key"
                             | "keyup"
@@ -1048,7 +1085,7 @@ impl Lowerer<'_> {
                 {
                     return refuse(
                         "lower-button-context",
-                        format!("a native button takes `press`, `focus`, `blur`, `focusin`, `focusout`, `keydown`, `keycapture`, `keyup` and `hover` handlers, not `{name}`: {alternative}"),
+                        format!("a native button takes `press`, `focus`, `blur`, `focusin`, `focusout`, `accessibilityfocuschange`, `keydown`, `keycapture`, `keyup` and `hover` handlers, not `{name}`: {alternative}"),
                     );
                 }
                 _ => {}

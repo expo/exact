@@ -1,5 +1,6 @@
 //! Swift compiler invocation assembly, linker flags, and executable verification
 //! helpers extracted from `build.rs`.
+use super::reader::Reader;
 use super::*;
 use exact_core_plan::{handles, BindingKey, Mounts};
 use exact_plan::{NodesRow, Plan};
@@ -133,6 +134,7 @@ impl swift_hooks::SwiftHooks {
             || self.material
             || self.transform
             || self.gestures
+            || exact_core_plan::shared_elements(plan)
             || selection::appearance(plan);
         sources.swift(enabled, "swift/Style");
         sources.swift(enabled && self.scroll_edge, "scroll-edge/ScrollGround");
@@ -342,9 +344,8 @@ impl swift_hooks::SwiftHooks {
     pub(super) fn needs_shown_input(&self, dialogs: bool) -> bool {
         dialogs
             || self.native_views
-            || self.playback.audio_reports
-            || self.playback.video_reports
-            || self.playback.picture
+            || self.reader.is_some()
+            || self.playback.reports()
             || self.context_events
     }
 
@@ -364,14 +365,20 @@ impl swift_hooks::SwiftHooks {
             || self.viewport
             || self.gestures
             || self.video
+            || self.reader.is_some()
             || self.select_control
-            || self.slider
+            || self.input_controls()
+            || self.scroll_edge
+    }
+
+    /// Whether the app has a control that takes a value, other than a field or a `select`.
+    pub(super) fn input_controls(&self) -> bool {
+        self.slider
             || self.stepper
             || self.color_well
             || self.switch_control
             || self.file_picker
             || self.date_picker.any()
-            || self.scroll_edge
     }
 
     pub(super) fn needs_native_hints(&self, plan: &Plan) -> bool {
@@ -412,6 +419,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.video_seek, "video/VideoSeek");
     sources.swift(own.config.playback.video_reports, "video/VideoReports");
     sources.swift(own.config.playback.video_reports, "video/VideoReportsUIKit");
+    sources.swift(own.config.playback.part, "video/VideoPart");
     sources.swift(own.config.playback.picture, "video/VideoPicture");
     sources.swift(own.config.playback.picture, "video/VideoPictureUIKit");
     sources.swift(controls, "video/PlaybackControls");
@@ -422,6 +430,7 @@ pub(super) fn select_opt_in_hosts(
         canvas,
         tier2_text: own.is_tier2(),
         video,
+        reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
@@ -449,12 +458,16 @@ pub(super) fn select_opt_in_hosts(
         uses_transform: selection::uses_box_transforms(plan),
         ..Default::default()
     };
+    if let Some(reader) = &hooks.reader {
+        reader.attach(own.config.document_commands, sources);
+    }
     sources.swift(hooks.control_label, "controls/ControlLabel");
     sources.swift(hooks.radio_segments, "controls/RadioSegments");
     sources.swift(hooks.radio_segments, "controls/RepeatTap");
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
+    sources.swift(hooks.slider || hooks.stepper, "swift/RangeSteps");
     sources.swift(hooks.slider, "swift/Slider");
     sources.swift(hooks.stepper, "swift/Stepper");
     hooks.slider_text = (reloadable && (hooks.slider || hooks.stepper))
@@ -584,6 +597,7 @@ pub(super) fn host_defines(
         (hooks.clock, "CLOCK"),
         (hooks.heading, "HEADING"),
         (hooks.button, "BUTTON"),
+        (hooks.reader.is_some(), "DOCUMENT_READER"),
         (hooks.select_control, "SELECT_CONTROL"),
         (hooks.field, "FIELD"),
         (flags.field_policy, "FIELD_POLICY"),

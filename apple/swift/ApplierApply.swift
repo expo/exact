@@ -141,7 +141,6 @@ extension SessionView {
     }
     let newRoots = Array(revision.children.prefix(Int(header.roots)))
     let movedRoots = newRoots.filter { snapshot.parent($0) >= 0 }
-    let movingRoot = !movedRoots.isEmpty
     geometry += movedRoots
     #if CANVAS_DEVELOPMENT
       let oldRoots = snapshot.all.filter {
@@ -301,6 +300,8 @@ extension SessionView {
       try snapshot.apply(revision)
     #endif
     snapshot.updateGrid(revision, traitCollection.displayScale, &geometry)
+    syncSharedElements(self, applying: true)
+    defer { syncSharedElements(self, applying: false) }
     if applyTransformOnlyHook(self, revision, header.tables, whole || !geometry.isEmpty) {
       settleFoldDisplay(self)
       return []
@@ -320,7 +321,7 @@ extension SessionView {
     defer { clearDepartingLayers() }
     var touched = Set(withLanguages(revision.presented, revision))
     #if APPEARANCE
-      for id in revision.raising + movedChildren {
+      for id in raisedNodes(self, revision, revision.raising) + movedChildren {
         let view = views[id]
         let mounted: SceneTier = view != nil ? .view : layers[id] != nil ? .layer : .nothing
         let next = snapshot.node(id).map { presentationTier($0, snapshot) } ?? .nothing
@@ -335,6 +336,7 @@ extension SessionView {
       }
     #endif
     let recycled = detachRecycledViews(recycle)
+    holdLeavingField(self, whole, replaced, removed)
     generations.forEach { remove($0) }
     if whole { for id in objectIDs where snapshot.node(id) == nil { remove(id) } }
     removed.forEach { remove($0) }
@@ -587,7 +589,7 @@ extension SessionView {
       orderKeeps.removeAll(keepingCapacity: true)
       var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
       for id in mountOrder(
-        movingMountRoots(self, ordered + tailOrdered + frames, moving, movingRoot))
+        movingMountRoots(self, ordered + tailOrdered + frames, moving, !movedRoots.isEmpty))
       where frameSet.contains(id) || orderSet.contains(id) || tailSet.contains(id) {
         let framing = frameSet.contains(id)
         #if SCROLL || NOTES
@@ -653,7 +655,7 @@ extension SessionView {
     #if APPEARANCE
       for (id, view) in wrappers {
         removeEmptyMaterial(from: view)
-        if view.subviews.isEmpty { detachView(id, view) } else { view.removeFromSuperview() }
+        detachView(id, view, pool: view.subviews.isEmpty)
       }
     #endif
     #if SCROLL || NOTES
@@ -840,7 +842,7 @@ extension SessionView {
       }
     #endif
     #if APPEARANCE
-      groupedLines.apply(self, snapshot, touched, ancestors)
+      groupedLines.apply(self, snapshot, touched, ancestors, revision.sites)
       let rootChanged =
         newRoots.first.map { touched.contains($0) || frameSet.contains($0) } ?? false
       if rootsChanged || rootChanged { updateViewportGround() }
@@ -888,8 +890,8 @@ extension SessionView {
     retireAccess(id)
     removePresentation(id)
   }
-  private func detachView(_ id: UInt32, _ view: UIView) {
-    if chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view) {
+  private func detachView(_ id: UInt32, _ view: UIView, pool: Bool = true) {
+    if !pool || chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view) {
       view.removeFromSuperview()
     }
   }
@@ -916,7 +918,7 @@ extension SessionView {
     var detach = false
     if let view = views[id] {
       let removable = !departing && !nativeSearchField(view)
-      let held = removable && hold(view)
+      let held = removable && (keepsLeavingField(self, view) || hold(view))
       detach = removable && !held
       containerAccess.remove(ObjectIdentifier(view))
       bindSpringLink(self, view, nil)
@@ -989,7 +991,7 @@ extension SessionView {
     }
   }
   private func presentationTier(_ n: ExactSceneNode, _ snapshot: Snapshot) -> SceneTier {
-    if contextView(self, n) || keySurfaceView(self, n) { return SceneTier.view }
+    if contextView(self, n) || keySurfaceView(self, n) || sharesElement(self, n) { return .view }
     #if APPEARANCE && HOVER
       return n.flags & SceneFlag.nativeHover != 0 ? SceneTier.view : snapshot.tier(n)
     #elseif APPEARANCE
@@ -1367,6 +1369,8 @@ private func installEditor(_: some UIView, _: UIView) {}
 func applyTextAreaGate(_: some UIView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 private func videoViewType(_: some UIView, _: UInt32) -> UIView.Type? { nil }
 private func syncLinkedFaces(_: some UIView, _: UInt32) {}
+@inline(__always) private func holdLeavingField<T>(_: T, _: Bool, _: [UInt32], _: [UInt32]) {}
+@inline(__always) private func keepsLeavingField(_: some UIView, _: UIView) -> Bool { false }
 private func retireLinkedView(_: some UIView, _: UInt32, _: UIView, departing: Bool, held: Bool) {}
 private func isVideoViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func nativeViewType(_: some UIView) -> UIView.Type? { nil }
@@ -1417,6 +1421,9 @@ private func bindPressFeedback(_: some UIView, _: UInt32) {}
 private func applyTransformOnlyHook(_: some UIView, _: SceneRevision, _: UInt64, _: Bool) -> Bool {
   false
 }
+private func raisedNodes<T>(_: some UIView, _: SceneRevision, _ ids: T) -> T { ids }
+private func sharesElement(_: some UIView, _: ExactSceneNode) -> Bool { false }
+private func syncSharedElements(_: some UIView, applying: Bool) {}
 private func applyRouteSources(_: some UIView, _: SceneRevision) {}
 private func syncTransformHook(_: some UIView, _: UInt32) {}
 private func listSizeHook(_: some UIView, _: UIScrollView, _: UInt32, _ size: CGSize) -> CGSize {

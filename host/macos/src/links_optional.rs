@@ -156,19 +156,26 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
 "#);
     swift_sources!(swift; selected.key_releases => [
         include_str!("../swift/KeyRelease.swift"),
-        r#"let macInputEvents: NSEvent.EventTypeMask = [.keyDown, .keyUp, .leftMouseDown, .rightMouseDown]
-let macKeyFlags = SceneFlag.fieldKey | SceneFlag.keyCapture
+        r#"let macKeyFlags = SceneFlag.fieldKey | SceneFlag.keyCapture
 func macHearsOnlyRelease(_ flags: UInt32) -> Bool { flags & macKeyFlags == SceneFlag.keyCapture }
 "#
     ] else r#"struct MacHeldKeys {
   @inline(__always) func press(_ event: NSEvent, _ owner: ExactSceneTarget, _ host: SessionView) {}
   @inline(__always) func release(_ event: NSEvent, _ host: SessionView) {}
   @inline(__always) func queueMoved(_ host: SessionView) {}
+  @inline(__always) func releaseModifier(_ event: NSEvent, _ host: SessionView) -> Bool { true }
 }
-let macInputEvents: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown]
 let macKeyFlags = SceneFlag.fieldKey
 @inline(__always) func macHearsOnlyRelease(_ flags: UInt32) -> Bool { false }
 "#);
+    swift_sources!(swift; true => [
+        "let macInputEvents: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown",
+        optional(selected.key_releases, ", .keyUp"),
+        optional(selected.modifier_keys, ", .flagsChanged"),
+        "]\n"
+    ]);
+    swift_sources!(swift; selected.modifier_keys => [include_str!("../swift/ModifierKeys.swift")]
+        else "extension SessionView { @inline(__always) func hearModifier(_ event: NSEvent) {} }\n");
     swift_sources!(swift; selected.field_keys => [r#"typealias MacKeyListeners = MacProjectionIndex<UInt32>
 @MainActor func syncMacKeyListeners(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision,
@@ -324,6 +331,27 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
 @inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
+    swift_sources!(swift; selected.archive_plan.mac_key_groups => [
+        &format!("private let macGroupSelected: UInt32 = {}\n", exact_scene::state::SELECTED),
+        r#"/// The engine marks a toolbar with `aria-orientation="vertical"`.
+private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  let hints: ExactSceneKeyboardHints? = snapshot.row(id, .keyboardhints)
+  return hints.map { $0.flags & (1 << 6) != 0 } ?? false
+}
+"#,
+        include_str!("../swift/GroupKeys.swift")
+    ] else r#"struct MacKeyGroups {
+  static let enabled = false
+  struct Held {}
+  @inline(__always) func moved(_: SessionView, _: Snapshot) -> Bool { false }
+  @inline(__always) func rank(_: UInt32, _: Snapshot) -> Int64? { nil }
+  @inline(__always) func asked(_: UInt32, _: Snapshot) -> Bool? { nil }
+  @inline(__always) func read(_: SessionView, _: Snapshot, _: (UInt32) -> NSView?) {}
+  @inline(__always) static func move(_: NSEvent, _: @autoclosure () -> SessionView?, in _: NSWindow?) -> Bool { false }
+  @inline(__always) static func hold(_: SessionView) -> Held { Held() }
+  @inline(__always) static func recover(_: Held, _: SessionView) {}
+}
+"#);
     swift_sources!(swift; selected.archive_plan.list_selection => [include_str!("../swift/ListKeys.swift")]
         else r#"@inline(__always) func focusMacList(_ row: SceneControlView) {}
 @inline(__always) func macListKeyView(_ view: NSView) -> NSView? { nil }
@@ -336,6 +364,11 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
         writeln!(swift, "let macBoundListMask: UInt32 = {BOUNDLIST}").unwrap();
         writeln!(swift, "let macBoundRowMask: UInt32 = {SELECTIONMODE}").unwrap();
     }
+    swift_sources!(swift; selected.list_delete => [r#"@MainActor func addMacListDelete(to menu: NSMenu) {
+  menu.addItem(
+    withTitle: macMenuTitle("Delete"), action: #selector(NSText.delete(_:)), keyEquivalent: "")
+}
+"#] else "@MainActor @inline(__always) func addMacListDelete(to _: NSMenu) {}\n");
     swift_sources!(swift; selected.retain_focus => [r#"func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   var node: UInt32? = id
   while let at = node {
@@ -357,6 +390,11 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
   return false
 }
 "#] else "@inline(__always) func macReturnPresses(_ control: SceneControlView) -> Bool { false }\n");
+    hooks! { swift, selected.archive_plan.access_options;
+        @MainActor "clearMacAccessValue(_ box: SceneBoxView)" => [r#"{
+  if box.accessibilityValue() is String { box.setAccessibilityValue(nil) }
+}"#];
+    }
     let hints = selected.archive_plan.button_hints;
     hooks! { swift, selected.tooltips || hints;
         "macHasTitle(_ snapshot: Snapshot, _ id: UInt32) -> Bool" =>
@@ -366,7 +404,7 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
         swift.push_str(include_str!("../swift/Hints.swift"));
         swift_sources!(swift; selected.archive_plan.access_options => [include_str!("../swift/AccessOptions.swift")] else
             "@inline(__always) func macAdvice(_ snapshot: Snapshot, _ id: UInt32) -> String { snapshot.sideText(id, .advisorytitle) }
-@MainActor @inline(__always) func applyMacInputLabels(_ control: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
+@MainActor @inline(__always) func applyMacAccessOptions(_ control: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
 ");
     } else {
         hooks! { swift, selected.tooltips;
@@ -543,13 +581,16 @@ fn emit_scroll_and_recycle_links(selected: &SelectedPlan, header: &mut String, s
         };
         swift.push_str(&format!("let macGroupedLineInset: CGFloat = {end}\n"));
     }
-    swift_sources!(swift; selected.grouped_rows => [include_str!("../swift/GroupedLines.swift")]
+    swift_sources!(swift; selected.grouped_rows => [
+        include_str!("../../../apple/list-placement/GroupedTitle.swift"),
+        include_str!("../swift/GroupedLines.swift")
+    ]
         else r#"struct MacGroupedLines {
   var active: Bool { false }
   @inline(__always) func clear() {}
   @inline(__always) func paint(_ layer: CALayer, _ fill: CALayer?, _ dark: Bool) {}
 }
-@inline(__always) func applyMacGroupedLines(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32]) {}
+@inline(__always) func applyMacGroupedLines(_ host: SessionView, _ snapshot: Snapshot, _ ids: [UInt32], _ sites: some Sequence<ExactSceneSite>) {}
 "#);
     swift_sources!(swift; selected.grouped_rows || selected.show_borders => [include_str!("../swift/ShowBorders.swift")]);
     swift_sources!(swift; selected.pinned_headers => [

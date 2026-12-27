@@ -314,6 +314,22 @@ pub fn app_sources(plan: &Plan) -> Vec<String> {
     app_source_names(plan).map(String::from).collect()
 }
 
+/// Every name a `{secret:name}` header of the plan's requests uses. The account door keeps
+/// these, so `exact:secrets` cannot take them.
+pub fn secret_header_names(plan: &Plan) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for row in &plan.fetches {
+        for (_, value) in plan.fetch_parts(row.headers) {
+            for rest in value.split("{secret:").skip(1) {
+                if let Some((name, _)) = rest.split_once('}') {
+                    names.insert(name.into());
+                }
+            }
+        }
+    }
+    names
+}
+
 /// Whether `plan` declares any app source rows needing a call carrier.
 pub fn has_app_sources(plan: &Plan) -> bool {
     app_source_names(plan).next().is_some()
@@ -329,6 +345,17 @@ fn uses_midi(plan: &Plan) -> bool {
         || any_command(plan, |name, _| {
             matches!(name, "sendMIDI" | "requestMIDIAccess")
         })
+}
+
+/// Whether an element shows the host's time: a `time`, or a `progress` between two instants.
+pub fn shows_time(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.kind == BindingKind::Prop
+            && matches!(
+                PropId::from_wire(b.id),
+                Some(PropId::Datetime | PropId::Start | PropId::End)
+            )
+    })
 }
 
 /// True only when no input, reply or frame can ever make this plan report a due
