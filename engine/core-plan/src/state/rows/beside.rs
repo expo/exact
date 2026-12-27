@@ -5,6 +5,7 @@
 //! turn renders a part of a row.
 use super::*;
 use exact_core::keyed::tree::{reconcile_siblings, Siblings, Subscriptions};
+use exact_core::SmallSort;
 use exact_plan::RegionKind;
 
 /// How many rows a list has at least when a render keeps it. The work of a turn over the
@@ -101,7 +102,7 @@ pub(crate) const FNS: Fns = Fns {
             let mut stands = stands.into_iter();
             root.lists.retain(|_| stands.next() == Some(true));
             root.lists.extend(lists);
-            root.lists.sort_unstable_by_key(|list| list.at.rows.region);
+            root.lists.small_sort_by_key(|list| list.at.rows.region);
         }
         if let Some(now) = change.live {
             *live = now;

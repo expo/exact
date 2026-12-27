@@ -9,12 +9,25 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import exact.android.ExactCallFailure
 import exact.android.ExactModuleContext
 import exact.android.ExactPermissionDenied
 import kotlin.coroutines.suspendCoroutine
 
 /** Where a server reaches this installation. */
 internal class PushSubscription(val token: String, val apnsEnvironment: String?, val provider: String?)
+
+/** What an app can do about a word that Firebase puts in an error. */
+private val advice = mapOf(
+    "SERVICE_NOT_AVAILABLE" to "Try again later",
+    "TIMEOUT" to "Try again later",
+    "INTERNAL_SERVER_ERROR" to "Try again later",
+    "MISSING_INSTANCEID_SERVICE" to "This phone needs Google Play services",
+    "AUTHENTICATION_FAILED" to "Check google-services.json and its API key",
+    "FIS_AUTH_ERROR" to "Check google-services.json and its API key",
+    "INVALID_SENDER" to "Check google-services.json",
+    "TOO_MANY_REGISTRATIONS" to "Too many apps on this phone use Firebase",
+)
 
 /** Registers the app with Firebase Cloud Messaging. Its address is a token, which every version of a server takes. */
 @Suppress("DEPRECATION")
@@ -40,10 +53,19 @@ internal class PushProvider(private val reminders: ReminderProvider) {
 
     private suspend fun <T> Task<T>.answer(): T = suspendCoroutine { call ->
         addOnCompleteListener { done ->
-            // The app gets no text of an error. This one can name a setting of the project.
-            done.exception?.let { Log.w("ExactPush", "Firebase refused the call", it) }
-            call.resumeWith(runCatching { done.result })
+            call.resumeWith(runCatching { done.result }.recoverCatching { throw refused(done.exception ?: it) })
         }
+    }
+
+    /** Firebase messages can contain credentials of any length. Keep only known codes and exception types. */
+    private fun refused(error: Throwable): ExactCallFailure {
+        val causes = generateSequence(error) { it.cause }.take(8).toList()
+        val known = advice.entries.find { (code, _) -> causes.any { code in it.message.orEmpty() } }
+        val problem = "Firebase refused the call" + (known?.let { " with ${it.key}" } ?: "")
+        val types = causes.joinToString(" > ") { it.javaClass.simpleName }
+        Log.w("ExactPush", "$problem ($types)")
+        val step = known?.value ?: "Check the exception type in the ExactPush log"
+        return ExactCallFailure("Unavailable", "$problem. $step")
     }
 }
 

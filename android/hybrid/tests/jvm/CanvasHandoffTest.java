@@ -1,11 +1,10 @@
 package exact.android;
 
-import android.content.Context;
 import android.content.res.AssetManager;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.widget.OverScroller;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -15,23 +14,7 @@ import static android.view.MotionEvent.*;
 import static exact.android.SceneKt.*;
 
 // Exercise hit testing, gesture arbitration, scroll reports and release on the production canvas.
-final class CanvasHandoffTest {
-    static final class ScrollContext extends Context implements OverScroller.Frames {
-        boolean halfway;
-        public boolean halfway() { return halfway; }
-    }
-
-    final ScrollContext context = new ScrollContext();
-    final SceneState scene = new SceneState();
-    final SceneNode list = new SceneNode(3);
-    final ExactCanvasView canvas;
-    private final List<Float> reports = new ArrayList<>();
-    private final List<Float> moves = new ArrayList<>();
-    final List<Integer> commits = new ArrayList<>();
-    private final List<String> rests = new ArrayList<>();
-    private final List<String> presses = new ArrayList<>();
-    private long time;
-
+final class CanvasHandoffTest extends CanvasDragTest {
     public static void main(String[] args) {
         ListPlacementTest.replay(scene -> {
             var context = new ScrollContext();
@@ -56,383 +39,9 @@ final class CanvasHandoffTest {
     }
 
     CanvasHandoffTest(boolean sheetGesture) {
-        context.getResources().getDisplayMetrics().density = 1f;
-        var sheet = new SceneNode(1);
-        sheet.setWidth(400);
-        sheet.setHeight(700);
-        sheet.setChildren(new int[]{3});
-        if (sheetGesture) sheet.setGestureSpec("pan scroll=handoff");
-        list.setParentId(1);
-        list.setKind(KIND_SCROLL);
-        list.setFlags(FLAG_SCROLLS | FLAG_PRESSABLE);
-        list.setWidth(400);
-        list.setHeight(700);
-        list.setContentHeight(1000);
-        list.setQuietLo(0);
-        list.setQuietHi(300);
-        scene.getNodes().put(1, sheet);
-        scene.getNodes().put(3, list);
-        scene.setRoots(new int[]{1});
-        if (sheetGesture) scene.getGestureNodeIds().add(1);
-        canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
-                new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
-                (revision, id, generation) -> { presses.add(""); return Unit.INSTANCE; },
-                (id, y) -> { reports.add(y); return Unit.INSTANCE; },
-                (rev, id, gen, kind, value) -> {
-                    if (kind == 0) presses.add(value);
-                    else commits.add(kind);
-                    if (kind == 255) rests.add(value);
-                    return Unit.INSTANCE;
-                },
-                () -> { moves.add(list.getReportOffset()); return Unit.INSTANCE; });
-        canvas.setSizeForTest(400, 700);
-        canvas.syncGesturesFromScene$main();
-        Native.received.clear();
-        VelocityTracker.yForTest.clear();
-        VelocityTracker.yForTest.put(11, -1000f);
+        super(sheetGesture);
     }
 
-    private void send(int action, int id, int y, int other, int otherY) {
-        sendAt(action, id, 80, y, other, 80, otherY, 0);
-    }
-
-    private void cancelPointer(int index, int id, int y, int other, int otherY) {
-        sendAt(ACTION_POINTER_UP | (index << 8), id, 80, y, other, 80, otherY, FLAG_CANCELED);
-    }
-
-    private void sendAt(int action, int id, int x, int y, int other, int otherX, int otherY, int flags) {
-        time += 20;
-        var event = MotionEvent.obtain(1L, time, action, x, y, 0);
-        event.setFlagsForTest(flags);
-        event.setPointerIdForTest(id);
-        event.setSecondForTest(other, otherX, otherY);
-        if (!canvas.onTouchEvent(event)) throw new AssertionError("unhandled contact " + action);
-        if (event.liveCopies != 0) throw new AssertionError("retained sample");
-        event.recycle();
-    }
-
-    void owner(int action, int y) {
-        send(action, 7, y, -1, 0);
-    }
-
-    void expect(boolean ok, String message) {
-        if (!ok) throw new AssertionError(message + " scroll " + list.getScrollX() + "," + list.getScrollY()
-                + " moves " + moves + " reports " + reports + " edges " + context.edgeReleases);
-    }
-
-    void drag() {
-        // The first 16 px clear touch slop. The remaining 40 scroll the list.
-        owner(ACTION_DOWN, 316);
-        owner(ACTION_MOVE, 260);
-        expect(moves.equals(List.of(40f)) && reports.isEmpty(), "quiet drag");
-    }
-
-    private void freshTap() {
-        expect(presses.isEmpty(), "contact leaked a press");
-        owner(ACTION_DOWN, 300);
-        owner(ACTION_UP, 300);
-        expect(presses.size() == 1, "next tap");
-    }
-
-    private void sheetPress() {
-        presentSheetOverCoveredPage();
-        var viewport = new android.view.View(context);
-        viewport.setScreenLocForTest(7, 9);
-        canvas.setPressViewport$main(viewport);
-        canvas.setScreenLocForTest(47, 109);
-        list.setX(12);
-        list.setY(56);
-        freshTap();
-        owner(ACTION_DOWN, 300);
-        list.setParentId(4);
-        owner(ACTION_UP, 300);
-        expect(presses.equals(List.of("120.0,400.0,0,1,68.0,244.0", "120.0,400.0,0,2")),
-                "sheet and reparented press samples " + presses);
-    }
-
-    private void detachBreaksClickCount() {
-        list.setX(12);
-        list.setY(56);
-        freshTap();
-        owner(ACTION_DOWN, 300);
-        owner(ACTION_UP, 300);
-        canvas.detachForTest();
-        owner(ACTION_DOWN, 300);
-        owner(ACTION_UP, 300);
-        var ax = canvas.getAccessibilityNodeProvider();
-        expect(ax.performAction(3, AccessibilityNodeInfo.ACTION_CLICK, null), "accessible press");
-        owner(ACTION_DOWN, 300);
-        var up = MotionEvent.obtain(1, time += 20, ACTION_UP, 82, 302,
-                android.view.KeyEvent.META_SHIFT_ON | android.view.KeyEvent.META_ALT_ON);
-        up.setPointerIdForTest(7);
-        expect(canvas.onTouchEvent(up), "modified release");
-        up.recycle();
-        // An empty payload follows the ordinary press path, which supplies the zero record.
-        String first = "80.0,300.0,0,1,68.0,244.0";
-        expect(presses.equals(List.of(first, "80.0,300.0,0,2,68.0,244.0", first, "",
-                "82.0,302.0,5,1,70.0,246.0")), "press samples " + presses);
-    }
-
-    void settled(float at) {
-        expect(reports.equals(List.of(at)) && list.getReportOffset() == at
-                && context.edgeReleases == 4 && canvas.frameForTest == null, "settled once at " + at);
-        canvas.onScrollReportComplete(3, false, 0, 300);
-    }
-
-    private void swappedIndices() {
-        owner(ACTION_DOWN, 316);
-        send(ACTION_POINTER_DOWN | (1 << 8), 7, 316, 11, 200);
-        send(ACTION_MOVE, 11, 100, 7, 316);
-        expect(moves.isEmpty(), "stationary owner");
-        send(ACTION_MOVE, 11, 100, 7, 260);
-        send(ACTION_MOVE, 7, 250, 11, 120);
-        expect(moves.equals(List.of(40f, 50f)), "owner deltas");
-        send(ACTION_POINTER_UP | (1 << 8), 7, 250, 11, 120);
-        owner(ACTION_UP, 250);
-        settled(50);
-    }
-
-    private void secondaryChanges() {
-        drag();
-        send(ACTION_POINTER_DOWN, 11, 100, 7, 260);
-        send(ACTION_MOVE, 11, 90, 7, 293);
-        send(ACTION_POINTER_UP, 11, 90, 7, 293);
-        owner(ACTION_MOVE, 296);
-        expect(moves.equals(List.of(40f, 7f, 4f)) && reports.isEmpty()
-                && context.edgeReleases == 0, "drag survives second finger");
-        owner(ACTION_UP, 296);
-        settled(4);
-    }
-
-    private void retire() {
-        drag();
-        send(ACTION_POINTER_DOWN | (1 << 8), 7, 260, 11, 200);
-        send(ACTION_POINTER_UP | (1 << 8), 11, 100, 7, 260);
-    }
-
-    private void ownerLift() {
-        retire();
-        settled(40);
-        send(ACTION_MOVE, 11, 500, -1, 0);
-        send(ACTION_UP, 11, 300, -1, 0);
-        settled(40);
-        freshTap();
-    }
-
-    private void ownerMissing() {
-        drag();
-        VelocityTracker.yForTest.put(7, -400f);
-        send(ACTION_MOVE, 11, 100, -1, 0);
-        settled(40);
-        send(ACTION_CANCEL, 11, 100, -1, 0);
-        settled(40);
-        freshTap();
-    }
-
-    private void missingAtUp() {
-        drag();
-        VelocityTracker.yForTest.put(7, -400f);
-        send(ACTION_UP, 11, 300, -1, 0);
-        settled(40);
-        freshTap();
-    }
-
-    private void undecidedLift() {
-        owner(ACTION_DOWN, 300);
-        send(ACTION_POINTER_DOWN | (1 << 8), 7, 300, 11, 300);
-        send(ACTION_POINTER_UP, 7, 300, 11, 300);
-        send(ACTION_UP, 11, 300, -1, 0);
-        freshTap();
-    }
-
-    private void pullBottom() {
-        owner(ACTION_DOWN, 516);
-        owner(ACTION_MOVE, 200);
-        owner(ACTION_MOVE, 180);
-        expect(context.edgePulls == 1, "bottom pull");
-    }
-
-    private void listRemovedBeforeSheet() {
-        pullBottom();
-        scene.getNodes().remove(3);
-        canvas.onSceneUpdated();
-        expect(context.edgeReleases == 4 && reports.isEmpty(), "release lost scroll owner");
-        registerSheet(false);
-        owner(ACTION_UP, 180);
-        expect(context.edgeReleases == 4 && reports.isEmpty(), "skip obsolete offset");
-    }
-
-    private enum DragChange { FADE, NO_HEIGHT, NO_WIDTH, OTHER_DIALOG, DETACHED }
-
-    private void changedDuringDrag(DragChange change) {
-        registerSheet(false);
-        VelocityTracker.yForTest.put(7, -400f);
-        drag();
-        var parent = scene.getNodes().get(1);
-        switch (change) {
-            case FADE -> parent.setOpacity(0);
-            case NO_HEIGHT -> list.setHeight(0);
-            case NO_WIDTH -> list.setWidth(0);
-            case OTHER_DIALOG -> parent.setFlags(FLAG_DIALOG_ROOT);
-            case DETACHED -> scene.setRoots(new int[0]);
-        }
-        canvas.onSceneUpdated();
-        owner(ACTION_MOVE, 240);
-        expect(moves.equals(change == DragChange.FADE ? List.of(40f, 60f) : List.of(40f)),
-                "wrong capture after " + change);
-        owner(ACTION_UP, 240);
-        expect(canvas.frameForTest == null, "invisible list coasted after " + change);
-        if (change == DragChange.FADE) {
-            expect(reports.equals(List.of(60f)), "lost final offset through fade " + reports);
-            canvas.onScrollReportComplete(3, false, 0, 300);
-        } else expect(reports.isEmpty(), "retired list reported after " + change);
-        parent.setFlags(0);
-        parent.setOpacity(1);
-        list.setWidth(400);
-        list.setHeight(700);
-        scene.setRoots(new int[]{1});
-        canvas.onSceneUpdated();
-        freshTap();
-    }
-
-    private void fadeDuringDrag(boolean pending, boolean cancel) {
-        registerSheet(false);
-        if (pending) list.setQuietHi(30);
-        owner(ACTION_DOWN, 316);
-        owner(ACTION_MOVE, 260);
-        list.setOpacity(0);
-        canvas.syncGesturesFromScene$main();
-        canvas.applyAuthoredScroll$main();
-        canvas.onSceneUpdated();
-        if (pending) owner(ACTION_MOVE, 240);
-        owner(cancel ? ACTION_CANCEL : ACTION_UP, 240);
-        expect(canvas.frameForTest == null && reports.equals(List.of(40f)), "lost last visible move " + reports);
-        canvas.onSceneUpdated();
-        canvas.onScrollReportComplete(3, false, 0, 300);
-        expect(reports.equals(pending ? List.of(40f, 60f) : List.of(40f)), "lost queued offset on fade " + reports);
-        if (pending) canvas.onScrollReportComplete(3, false, 0, 300);
-        list.setOpacity(1);
-        canvas.onSceneUpdated();
-        freshTap();
-        expect(reports.size() == (pending ? 2 : 1), "replayed the same offset after fade");
-    }
-
-    private void hiddenBeforeSlop(BeforeSlop change, boolean sheet) {
-        if (sheet) canvas.gestureTransform$main(1).setTy(50);
-        else registerSheet(false);
-        owner(ACTION_DOWN, 316);
-        owner(ACTION_MOVE, 312);
-        change.interrupt(canvas, list, scene.getNodes().get(1));
-        owner(ACTION_MOVE, 260);
-        owner(ACTION_UP, 260);
-        if (change == BeforeSlop.VISIBLE) {
-            expect(list.getScrollY() == 40 && moves.equals(List.of(40f)) && reports.equals(List.of(40f)),
-                    "partial opacity cancelled a visible list");
-            return;
-        }
-        expect(list.getScrollY() == 0 && moves.isEmpty() && reports.isEmpty(),
-                "a hidden list resumed the old finger before slop " + change);
-        if (sheet) expect(Native.received.equals(List.of("7:0:-34", "7:1:-38", "7:1:-90", "7:2:-90")),
-                "the sheet lost its contact " + Native.received);
-        freshTap();
-        drag();
-        owner(ACTION_UP, 260);
-    }
-
-    private void topListRetiresBeforeSlop(boolean remove) {
-        owner(ACTION_DOWN, 300);
-        expect(Native.received.equals(List.of("7:0:-50")), "missing undecided sheet contact");
-        if (remove) scene.getNodes().remove(3);
-        else list.setInputToken$main(null);
-        canvas.onSceneUpdated();
-        var retired = List.copyOf(Native.received);
-        owner(ACTION_MOVE, 250);
-        owner(ACTION_MOVE, 370);
-        owner(ACTION_UP, 370);
-        expect(Native.received.equals(retired), "retired list restarted the sheet " + Native.received);
-        expect(retired.size() == 2 && retired.get(1).startsWith("7:3:"), "expected one cancellation " + retired);
-        expect(moves.isEmpty() && reports.isEmpty(), "obsolete list scrolled");
-        if (remove) scene.getNodes().put(3, list);
-        freshTap();
-    }
-
-    private void sheetKeepsClaimAfterRetirement() {
-        owner(ACTION_DOWN, 300);
-        owner(ACTION_MOVE, 340);
-        list.setInputToken$main(null);
-        canvas.onSceneUpdated();
-        owner(ACTION_MOVE, 365);
-        owner(ACTION_UP, 365);
-        expect(Native.received.equals(List.of("7:0:-50", "7:1:-10", "7:1:15", "7:2:15")),
-                "list renewal cancelled the claimed sheet " + Native.received);
-        freshTap();
-    }
-
-    private void listRenewedBeforeFirstMove() {
-        list.setScrollY(80);
-        owner(ACTION_DOWN, 316);
-        var sent = List.copyOf(Native.received);
-        list.setInputToken$main(null);
-        list.setScrollY(0);
-        canvas.onSceneUpdated();
-        owner(ACTION_MOVE, 430);
-        owner(ACTION_UP, 430);
-        expect(Native.received.equals(sent), "renewal before slop started a sheet drag");
-        expect(moves.isEmpty() && reports.isEmpty(), "renewal reported a drag before slop");
-        freshTap();
-    }
-
-    private void rejectedNativeRestart() {
-        registerSheet(false);
-        scene.setTrackNativeViews(true);
-        var child = new SceneNode(4);
-        child.setParentId(3);
-        child.setKind(KIND_NATIVE_VIEW);
-        child.setWidth(400);
-        child.setHeight(700);
-        scene.getNodes().put(4, child);
-        list.setChildren(new int[]{4});
-        var down = MotionEvent.obtain(1, 1, ACTION_DOWN, 80, 316, 0);
-        var move = MotionEvent.obtain(1, 21, ACTION_MOVE, 80, 260, 0);
-        try {
-            expect(canvas.dispatchNativeViewHandoffTouch$main(4, down), "first native contact");
-            expect(canvas.dispatchNativeViewHandoffTouch$main(4, move), "first native move");
-            expect(moves.equals(List.of(40f)) && reports.isEmpty(), "missing quiet native drag");
-            child.setY(400);
-            expect(!canvas.dispatchNativeViewHandoffTouch$main(4, down), "moved child accepted restart");
-        } finally {
-            move.recycle();
-            down.recycle();
-        }
-        settled(40);
-        freshTap();
-    }
-
-    private void retiredListDoesNotRestartSheet() {
-        pullBottom();
-        var sent = List.copyOf(Native.received);
-        // A renewed list can keep its numeric id and generation.
-        list.setInputToken$main(null);
-        list.setScrollY(0);
-        canvas.onSceneUpdated();
-        owner(ACTION_MOVE, 220);
-        owner(ACTION_CANCEL, 220);
-        expect(Native.received.equals(sent), "retired contact restarted sheet");
-        expect(context.edgeReleases == 4 && reports.isEmpty(), "retired drag settled twice");
-        freshTap();
-    }
-
-    private void edgeRelease() {
-        pullBottom();
-        send(ACTION_POINTER_DOWN | (1 << 8), 7, 180, 11, 200);
-        send(ACTION_POINTER_UP, 7, 180, 11, 100);
-        settled(300);
-        send(ACTION_CANCEL, 11, 100, -1, 0);
-        settled(300);
-        freshTap();
-    }
-
-    // One mandatory destination at 100 on the observed axis.
     void enableSnap() {
         boolean across = list.getReportsScrollX();
         scene.readSnap$main(3, 32, ByteBuffer.allocate(18).put((byte) (across ? 1 : 2)).put((byte) 1)
@@ -505,6 +114,247 @@ final class CanvasHandoffTest {
         rests.clear();
         write(list, 4, 0);
         expect(rests.equals(List.of("0.0/96.0")), "a written offset owes one end " + rests);
+    }
+
+    /** A row 48 high whose content is the element {@code 10 * id} and whose Delete the next one. */
+    private SceneNode swipeRow(int id, int y, boolean leftward) {
+        var row = new SceneNode(id);
+        row.setParentId(3);
+        row.setKind(KIND_SCROLL);
+        row.setFlags(FLAG_SCROLLS | FLAG_SWIPE_ROW | (leftward ? FLAG_LAYOUT_RTL : 0));
+        row.scrollFlags = 2 | 16;
+        row.setY(y);
+        row.setWidth(400);
+        row.setHeight(48);
+        row.setContentWidth(496);
+        row.setContentHeight(48);
+        row.setChildren(new int[]{10 * id, 10 * id + 1});
+        row.setLeftward(leftward);
+        row.setTravelX(96);
+        row.setScrollX(leftward ? 96 : 0);
+        scene.getNodes().put(id, row);
+        scene.readSnap$main(id, 32, ByteBuffer.allocate(18).put((byte) 1).put((byte) 1)
+                .putFloat(0).putFloat(0).putFloat(0).putFloat(0).flip());
+        for (int child : row.getChildren()) {
+            boolean delete = child != 10 * id;
+            var node = new SceneNode(child);
+            node.setParentId(id);
+            node.setFlags(FLAG_PRESSABLE);
+            node.setX(delete ? leftward ? 0 : 400 : leftward ? 96 : 0);
+            node.setWidth(delete ? 96 : 400);
+            node.setHeight(48);
+            if (delete) node.setBgColor(0xffff0000);
+            scene.getNodes().put(child, node);
+            scene.readSnap$main(child, 64, ByteBuffer.allocate(23).putInt(id).put((byte) 1).put((byte) 0).put((byte) 0)
+                    .putFloat(node.getX()).putFloat(0).putFloat(node.getWidth()).putFloat(48).flip());
+        }
+        return row;
+    }
+
+    private void tap(int x, int y) {
+        sendAt(ACTION_DOWN, 7, x, y, -1, 0, 0, 0);
+        sendAt(ACTION_UP, 7, x, y, -1, 0, 0, 0);
+    }
+
+    private void dragRow(int y, int from, int to) {
+        sendAt(ACTION_DOWN, 7, from, y, -1, 0, 0, 0);
+        sendAt(ACTION_MOVE, 7, to, y, -1, 0, 0, 0);
+    }
+
+    private void lift(int y, int x) {
+        sendAt(ACTION_UP, 7, x, y, -1, 0, 0, 0);
+        scrollFrame(false);
+    }
+
+    private void said(String step, String... expected) {
+        expect(said.equals(List.of(expected)), step + " " + said);
+        expect(canvas.frameForTest == null, step + " and still moves");
+        said.clear();
+    }
+
+    /** A row closes once when another one opens or a tap lands elsewhere (LLP 1263.004 D14). */
+    private void openRowCloses(boolean leftward) {
+        int closed = leftward ? 96 : 0, open = 96 - closed;
+        int left = leftward ? 200 : 300, right = leftward ? 296 : 204, button = leftward ? 40 : 360;
+        String opened = open + ".0/96.0", shut = closed + ".0/96.0";
+        list.setFlags(FLAG_SCROLLS);
+        list.setChildren(new int[]{5, 6});
+        var first = swipeRow(5, 0, leftward);
+        var second = swipeRow(6, 100, leftward);
+
+        tap(200, 400);
+        said("a tap with no open row moves none");
+        dragRow(20, left, right);
+        lift(20, right);
+        said("the first row opens", "5:" + opened);
+
+        // The first row closes while the finger still holds the second.
+        dragRow(120, left, right);
+        scrollFrame(true);
+        expect(said.isEmpty() && first.getScrollX() == 48, "the first row glides " + first.getScrollX());
+        scrollFrame(false);
+        said("the first row closes under the drag", "5:" + shut);
+        lift(120, right);
+        said("the second row stays open", "6:" + opened);
+        expect(first.getScrollX() == closed && second.getScrollX() == open, "one row is open");
+
+        // A page that scrolls keeps the row, as on iOS.
+        list.setContentHeight(1000);
+        dragRow(400, 80, 80);
+        sendAt(ACTION_MOVE, 7, 80, 360, -1, 0, 0, 0);
+        sendAt(ACTION_UP, 7, 80, 360, -1, 0, 0, 0);
+        said("a vertical drag closes no row");
+        list.setScrollY(0);
+
+        tap(200, 400);
+        scrollFrame(false);
+        said("a tap on the page closes the row", "6:" + shut);
+
+        // The tap still reaches what it hits, and only an open row's own Delete.
+        dragRow(20, left, right);
+        lift(20, right);
+        tap(button, 120);
+        scrollFrame(false);
+        said("a tap beside another row's hidden Delete", "5:" + opened, "press 60", "5:" + shut);
+        dragRow(20, left, right);
+        lift(20, right);
+        tap(button, 20);
+        said("Delete leaves its row to the app", "5:" + opened, "press 51");
+        tap(200, 20);
+        scrollFrame(false);
+        said("a tap on the row's own content closes it", "press 50", "5:" + shut);
+
+        // The app or the finger can take the closing row over. An offset counts from the closed end.
+        for (int offset : new int[]{0, 24}) {
+            dragRow(20, left, right);
+            lift(20, right);
+            tap(200, 400);
+            scrollFrame(true);
+            write(first, 4, leftward ? -offset : offset);
+            int at = leftward ? 96 - offset : offset;
+            expect(first.getScrollX() == at, "the glide moved a written offset " + first.getScrollX());
+            said("a written offset ends the glide", "5:" + opened, "5:" + at + ".0/96.0");
+            first.setScrollX(closed);
+        }
+        dragRow(20, left, right);
+        lift(20, right);
+        tap(200, 400);
+        scrollFrame(true);
+        said.clear();
+        dragRow(20, left, right);
+        expect(canvas.frameForTest == null, "the row left the finger");
+        // The drag went on from the halfway point and reached the end, so nothing is left to settle.
+        sendAt(ACTION_UP, 7, right, 20, -1, 0, 0, 0);
+        said("the finger opens it again", "5:" + opened);
+
+        // The row that leaves while it closes has no end of its own.
+        tap(200, 400);
+        list.setChildren(new int[]{6});
+        scene.getNodes().remove(5);
+        canvas.onSceneUpdated();
+        scrollFrame(false);
+        said("a row that is gone says nothing");
+    }
+
+    /** An open row also closes when what takes over is no touch on the canvas, or nothing may move. */
+    private void openRowClosesFromElsewhere() {
+        list.setFlags(FLAG_SCROLLS);
+        list.setChildren(new int[]{5, 6, 7, 8});
+        swipeRow(5, 0, false);
+        var second = swipeRow(6, 100, false);
+        for (int id : new int[]{7, 8}) {
+            var other = new SceneNode(id);
+            other.setParentId(3);
+            other.setKind(id == 7 ? KIND_FIELD : KIND_NATIVE_VIEW);
+            other.setY(id * 40);
+            other.setWidth(120);
+            other.setHeight(40);
+            scene.getNodes().put(id, other);
+        }
+        scene.getEditableIds().add(7);
+        scene.setTrackNativeViews(true);
+        String shut = "5:0.0/96.0";
+
+        openFirst();
+        var step = MotionEvent.obtain(1L, time, ACTION_SCROLL, 80, 120, 0);
+        step.sidewaysWheelForTest = 1;
+        expect(canvas.scrollByWheel$main(step, false) && second.getScrollX() > 0, "the wheel moves the second row");
+        scrollFrame(false);
+        said("a wheel on another row", shut);
+        canvas.stopScroll$main(true, false);
+        second.setScrollX(0);
+        said.clear();
+
+        openFirst();
+        expect(canvas.getAccessibilityNodeProvider().performAction(6, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null),
+                "the action moves the second row");
+        scrollFrame(false);
+        said("an accessibility action on another row", "6:96.0/96.0", shut);
+        second.setScrollX(0);
+
+        openFirst();
+        expect(TouchedField.takes(this), "the field takes its touch");
+        scrollFrame(false);
+        said("a touch on a field", shut);
+
+        openFirst();
+        var down = MotionEvent.obtain(1L, time, ACTION_DOWN, 30, 340, 0);
+        canvas.onTouchEvent(down);
+        scrollFrame(false);
+        said("a touch on a native view", shut);
+
+        openFirst();
+        android.animation.ValueAnimator.enabled = false;
+        tap(200, 400);
+        android.animation.ValueAnimator.enabled = true;
+        said("a tap with animations off", shut);
+
+        // A pending mutation turns Delete off, and a second tap on it is no tap elsewhere.
+        openFirst();
+        var delete = scene.getNodes().get(51);
+        delete.setFlags(FLAG_PRESSABLE | FLAG_DISABLED);
+        tap(360, 20);
+        said("a disabled Delete keeps its row");
+        delete.setFlags(FLAG_PRESSABLE);
+        tap(200, 400);
+        scrollFrame(false);
+        said("a tap on the page", shut);
+
+        // A row can still glide to its stop when something else closes it.
+        dragRow(20, 300, 220);
+        sendAt(ACTION_UP, 7, 220, 20, -1, 0, 0, 0);
+        scrollFrame(true);
+        tap(200, 400);
+        expect(said.isEmpty(), "a stopped glide is no rest " + said);
+        scrollFrame(false);
+        said("a tap during the glide", shut);
+        dragRow(20, 300, 220);
+        sendAt(ACTION_UP, 7, 220, 20, -1, 0, 0, 0);
+        expect(TouchedField.takes(this) && !canvas.isScrolling$main(), "the row leaves the finger's scroller");
+        scrollFrame(false);
+        said("a touch on a field during the glide", shut);
+    }
+
+    // A host without editors loads the class around this one.
+    private static final class TouchedField {
+        static boolean takes(CanvasHandoffTest test) {
+            var root = new FieldScrollLayout(test.context);
+            var host = new ExactFieldHost(test.context, "test", root, test.scene, test.canvas, () -> true, null,
+                    (i, r, g, v, s, done) -> {}, (i, r, g, v, s, done) -> {},
+                    (i, r, g, focus) -> Unit.INSTANCE, () -> false);
+            var edit = new GrowingEditText(test.context);
+            root.addView(edit);
+            edit.setPositionForTest(0, 280);
+            var field = host.new FieldBinding(7, edit, null);
+            host.bindings.put(7, field);
+            return field.acceptDown(MotionEvent.obtain(1L, test.time, ACTION_DOWN, 30, 15, 0));
+        }
+    }
+
+    private void openFirst() {
+        dragRow(20, 300, 204);
+        lift(20, 204);
+        said("the first row opens", "5:96.0/96.0");
     }
 
     private void write(SceneNode node, int axis, float offset) {
@@ -670,20 +520,6 @@ final class CanvasHandoffTest {
                 "the sheet must settle once at the remeasured row " + reports);
     }
 
-    private SceneNode presentSheetOverCoveredPage() {
-        registerSheet(false);
-        var page = new SceneNode(4);
-        page.setFlags(FLAG_COVERED);
-        page.setChildren(new int[]{1});
-        scene.getNodes().put(4, page);
-        scene.setRoots(new int[]{4});
-        var sheet = scene.getNodes().get(1);
-        sheet.setParentId(4);
-        sheet.setFlags(FLAG_DIALOG_ROOT);
-        canvas.setRenderRootOverride(1);
-        return sheet;
-    }
-
     private void sheetOverCoveredPage() {
         var sheet = presentSheetOverCoveredPage();
         drag();
@@ -698,13 +534,6 @@ final class CanvasHandoffTest {
     static CanvasContactTest contact() {
         var f = new CanvasHandoffTest(false);
         return new CanvasContactTest(f.canvas, f.scene, f.list, f.reports, f.commits);
-    }
-
-    private void registerSheet(boolean present) {
-        if (present) scene.getGestureNodeIds().add(1);
-        else scene.getGestureNodeIds().clear();
-        scene.setGesturesVersion(scene.getGesturesVersion() + 1);
-        canvas.syncGesturesFromScene$main();
     }
 
     private void sheetRemovedBeforeLift() {
@@ -1192,6 +1021,7 @@ final class CanvasHandoffTest {
             var lp = (android.widget.FrameLayout.LayoutParams) edit.getLayoutParams();
             test.expect(lp != null && lp.leftMargin == 40 && lp.topMargin == 20 && edit.getParent() == root
                     && edit.getScaleX() == 2 && edit.getScaleY() == 2, "editor missed the frame");
+            test.expect(lp.gravity == (Gravity.LEFT | Gravity.TOP), "a right-to-left window mirrors the editor's place");
             var draw = new android.graphics.Canvas();
             root.drawFields(draw, 3);
             test.expect(draw.ops.stream().anyMatch(op -> op.op.equals("scale") && op.l == .5f && op.t == .5f),
@@ -1456,6 +1286,8 @@ final class CanvasHandoffTest {
         new CanvasHandoffTest().horizontalSnap();
         new CanvasHandoffTest(false).interruptedHorizontalSnap();
         new CanvasHandoffTest(false).rowSwipe();
+        for (var leftward : List.of(false, true)) new CanvasHandoffTest(false).openRowCloses(leftward);
+        new CanvasHandoffTest(false).openRowClosesFromElsewhere();
         for (var wheel : List.of(false, true)) {
             new CanvasHandoffTest(false).writeDuringScroll(wheel);
             new CanvasHandoffTest(false).writeStopsItsOwnScroll(wheel);

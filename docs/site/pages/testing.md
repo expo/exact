@@ -847,6 +847,8 @@ On macOS or Linux, run `exact test web screen.test.contract` beside `app.contrac
 
 Exact publishes the app once for all of its files. Each test opens in a fresh browser context with its own history and storage. Interactive sessions stay open. An unqualified test and a test that lists `web` both run in the browser.
 
+As in `exact test`, a test goes on after an `expect` that does not match, and reports each one. A failed input or a lost browser ends the test. If the web build refuses the app, the report has each of its errors once, with the file and line, and every test is `unknown`.
+
 ```contract-test
 test "Add one in the browser" on web:
   size 390x844

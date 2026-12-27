@@ -1,4 +1,4 @@
-check = "cargo test -p exact-linux --features web-writes,event-streams --lib -- reads:: event_streams::"
+check = "cargo test -p exact-linux --features web-writes,socket-streams --lib -- reads:: event_streams::"
 
 gate = false
 

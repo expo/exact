@@ -2439,7 +2439,7 @@ flags = [
 args = [
   { name = "sdk", type = "string", required = false, help = "iOS SDK for dataActor." },
   { name = "profile", type = "string", required = false, help = "Distribution profile for dataActor." },
-  { name = "host-pack", type = "string", required = false, help = "Host pack for dataActor." },
+  { name = "host-pack", type = "string", required = false, help = "Host pack that has to hold the app." },
   { name = "stdin-as", type = "string", required = false, help = "Virtual path for relative imports." },
 ]
 side_effects = []

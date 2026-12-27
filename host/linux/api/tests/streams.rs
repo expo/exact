@@ -1,5 +1,5 @@
 //! What a window accepts of `event_streams` (LLP 1016.000 D11).
-use exact_linux_api::{decode, describe, encode, sends_headers, STREAMS_REPAIR};
+use exact_linux_api::{decode, describe, encode, sends_headers, SOCKETS_REPAIR, STREAMS_REPAIR};
 
 const APP: &str = r#"source edits() -> string:
   url "https://example.test/edits"
@@ -58,4 +58,31 @@ fn a_presenter_without_the_feature_refuses_a_stream() {
     app.streams.clear();
     let bytes = encode(&app, &plan("Bearer x", "")).unwrap();
     assert!(decode(&bytes).unwrap_err().contains("custom headers"));
+}
+
+#[test]
+fn a_presenter_opens_a_websocket_only_with_its_own_feature() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("app.json"), MANIFEST).unwrap();
+    let socket = APP.replace("https://", "wss://").replace(
+        "component App:",
+        "source say(text: string) -> bool:\n  socket edits\n  body json\ncomponent App:",
+    );
+    let send = "mutation said as shape bool\n  action speak:\n    send said = say(\"more\")";
+    let plan = contract::compile(&socket.replace("EXTRA", send)).unwrap();
+    let described = describe(root.path(), &plan, false);
+    if cfg!(not(feature = "socket-streams")) {
+        let repair = match cfg!(feature = "event-streams") {
+            true => SOCKETS_REPAIR,
+            false => STREAMS_REPAIR,
+        };
+        assert_eq!(described.unwrap_err(), repair);
+        return;
+    }
+    let mut app = described.unwrap();
+    app.streams = "event record - - 60000 0 socket".into();
+    assert!(decode(&encode(&app, &plan).unwrap()).is_ok());
+    // Nothing else opens the address or carries the message.
+    app.streams = ROW.into();
+    assert!(decode(&encode(&app, &plan).unwrap()).is_err());
 }

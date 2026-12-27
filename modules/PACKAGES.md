@@ -1682,8 +1682,10 @@ fails, and the sound plays on, if
 - on the web, the file comes from another site that does not allow the page to
   read it with [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 
-After a failure, run `retry level` in an action, for example when it changes
-the `src`. Other hosts refuse `playbackLevel`.
+On Android and the web the failure has the code `Unavailable`. On Android its
+`message` tells a file that cannot be read from a sound that does not end within
+10 minutes. After a failure, run `retry level` in an action, for example when it
+changes the `src`. Other hosts refuse `playbackLevel`.
 
 ### `@exact/notifications`
 
@@ -2025,7 +2027,12 @@ Gradle on `PATH` and downloads Firebase once. Only an app that calls
 `subscribePush()` asks for permission if needed and returns the registration
 token of this phone. Firebase can
 [replace it](https://firebase.google.com/docs/cloud-messaging/manage-tokens),
-and the next call returns the new one. `unsubscribePush()` deletes it.
+and the next call returns the new one. `unsubscribePush()` deletes it. If Firebase
+reports a failure while fetching or deleting a token, the call fails with
+`Unavailable`. For a known error, the message suggests what to do, such as
+trying again later or checking `google-services.json`. The `ExactPush` log
+shows the exception types and any recognized error code. It omits Firebase
+messages because they can contain credentials.
 
 Send messages with the [HTTP v1 API](https://firebase.google.com/docs/cloud-messaging/send/v1-api):
 
@@ -2528,7 +2535,15 @@ The Exact 2 docs name packages that are not in this list, such as
 `@exact/widgets`. `exact check` refuses an import from one of them with
 `contract-use-standard-unavailable`. To read one foreground position on
 iOS, Android or the web, use the [location package](#exactlocation). For
-push registration on iOS or Web Push, use the
+push registration on iOS or Android, or Web Push, use the
 [notifications package](#exactnotifications). Check each package's
-[native app limits](#where-packages-run). Build an [app-owned
-module](AUTHORING.md) for the other features.
+[native app limits](#where-packages-run).
+
+To put a component in a Home Screen or Lock Screen widget on an iPhone with
+iOS 17 or later, declare
+[`widgets` in `app.json`](../contract/reference/APP-JSON.md#iphone-widgets)
+and build a standalone iOS app from source. This needs no package. The widget
+gallery shows the `preview` values. A placed widget shows the values that
+`refresh` names, which the app saves for it.
+
+Build an [app-owned module](AUTHORING.md) for the other features.

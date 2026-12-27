@@ -1,7 +1,7 @@
 //! The text of a call to an app's Rust provider and of its answer (LLP 1172.008.003 D3). The build
 //! compiles this file into the provider's own crate, whose lock belongs to the app, so it uses
 //! only `std`.
-use super::module::{Fields, Json};
+use super::module::{base64, Fields, Json};
 use std::{fmt::Write, iter::Peekable, str::Chars};
 
 /// The arguments of a call, which are scalars and lists.
@@ -26,6 +26,7 @@ fn append(value: &Json, out: &mut String) -> Option<()> {
             let _ = write!(out, "{value}");
         }
         Json::String(value) => quote(value, out),
+        Json::Bytes(bytes, _) => quote(&base64(bytes), out),
         Json::List(items) => {
             out.push('[');
             for (index, item) in items.iter().enumerate() {

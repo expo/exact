@@ -402,6 +402,7 @@ internal class TextSelection(
         // A press between two words takes the nearer one.
         val word = SelectedText.word(text, under, atom)
             ?: SelectedText.word(text, if (under < gap) gap else gap - 1, atom) ?: return
+        if (POINTER_EVENTS) canvas.pointers.takeAway()
         select(word)
         dragging = true
         pressed = true
@@ -784,7 +785,7 @@ private fun SceneState.spokenCaret(node: SceneNode, text: String): SpokenCaret? 
 internal fun SceneState.describeSelection(info: AccessibilityNodeInfo, node: SceneNode) {
     val text = selectableText(node)
     // The offsets would differ where a run is hidden from the screen reader.
-    if (text.isEmpty() || text != info.text) return
+    if (text.isEmpty() || text != info.text?.toString()) return
     val at = spokenCaret(node, text)
     info.setTextSelection(at?.from ?: -1, at?.to ?: -1)
     if (Build.VERSION.SDK_INT >= 33) info.isTextSelectable = true

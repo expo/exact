@@ -80,7 +80,8 @@ pub struct Progress {
 }
 
 impl Progress {
-    pub(crate) fn begin(&self, total: u64) {
+    /// The part has `total` bytes.
+    pub fn begin(&self, total: u64) {
         self.total.store(total, Relaxed);
     }
 

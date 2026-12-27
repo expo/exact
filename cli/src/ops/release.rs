@@ -23,7 +23,9 @@ pub use setup::*;
 pub use store::publish;
 
 use super::check_admit::{self as admit, check_source_fix, source_finding};
-use exact_apple_stamp::classify::{classify_with_manifest, ClassifyRequest, DevelopmentHost};
+use exact_apple_stamp::classify::{
+    classify_with_manifest, ClassifyRequest, DevelopmentHost, NativeReason,
+};
 use exact_apple_stamp::host_manifest::{HostPackManifest, HostPartPin, HOST_MANIFEST_REL_PATH};
 use exact_apple_stamp::plist::{self, info_keys, BundleOverrides};
 use exact_apple_stamp::stamp::{assemble, LinkModules, PrepareSigner, StampRequest, Tools};
@@ -32,7 +34,7 @@ use exact_apple_tool::build::module_pack;
 use exact_apple_tool::developer_dir::{self, has_sdk};
 use exact_apple_tool::sign;
 use exact_delivery::{check_beta_ota_evolution, symbolicate as resolve_fault, EvolutionManifest};
-use exact_diag::{ids, Applicability, Diagnostic, Fix};
+use exact_diag::{ids, Applicability, Diagnostic, Fix, Id};
 use exact_op::{Outcome, Request, Verdict};
 use exact_toolchain_api::{
     plan_host_target, DistributionProfile, HostBuildMode, HostEnvironment, Refusal,
@@ -166,6 +168,42 @@ pub(super) fn installed_host_pack(
     ));
     let pin = host_pin(&core, part_name);
     Ok((entry.directory.clone(), Some(core.commit), pin))
+}
+
+/// The refusal of an app that no prebuilt iOS host can hold, with the command that links it whole.
+fn pack_refusal(id: Id, reasons: &[NativeReason], app: &Path, sdk: &str) -> Diagnostic {
+    let details: Vec<_> = reasons.iter().map(|r| r.detail.as_str()).collect();
+    let message = format!(
+        "The prebuilt iOS host cannot run this app: {}",
+        details.join(" ")
+    );
+    let command = if sdk.contains("sim") {
+        "cargo run --locked -p exact-apple-tool -- build simulator --app {}/app.contract core"
+    } else {
+        "python3 -B toolchain/mobile_worker.py ios-payload {} --version 1.0.0 --build-number 1 --out {}-ipa"
+    };
+    let app = app.to_string_lossy();
+    Diagnostic::new(id, message).fix(Fix::command(
+        "If `exact check ios` passes, link the app whole on a Mac with Xcode, from the root of the Exact checkout",
+        Applicability::None,
+        command.split(' ').map(|word| word.replace("{}", &app)),
+    ))
+}
+
+/// What the host pack that `exact check ios` names cannot hold of an app that iOS admits.
+pub(super) fn check_host_pack(request: &Request, app: &Path, pack: &str) -> Vec<Diagnostic> {
+    let sdk = request.string("sdk").unwrap_or("device");
+    let pack = request.cwd.join(pack).to_string_lossy().into_owned();
+    let argv = ["build", "ios", "--plan", "--sdk", sdk, "--host-pack", &pack].map(String::from);
+    let planned = crate::parse::parse(&crate::grammar(), &argv, app)
+        .map_or_else(Outcome::refused, |(op, plan)| (op.handler)(&plan));
+    match serde_json::from_value::<Vec<NativeReason>>(planned.result["native_reasons"].clone()) {
+        Ok(reasons) if reasons.is_empty() || planned.result["module_link"] == true => Vec::new(),
+        Ok(reasons) => vec![pack_refusal(ids::CHECK_FINDING, &reasons, app, sdk)],
+        Err(_) => (planned.findings.into_iter())
+            .map(|refused| Diagnostic::new(ids::CHECK_FINDING, refused.message))
+            .collect(),
+    }
 }
 
 fn build_ios(
@@ -311,17 +349,10 @@ fn build_ios(
     }
 
     if !classification.stampable && !module_link {
-        let detail = classification
-            .native_reasons
-            .iter()
-            .map(|r| format!("{}: {}", r.kind, r.detail))
-            .collect::<Vec<_>>()
-            .join("; ");
-        return refuse(
-            format!("app is not stampable onto prebuilt iOS development host: {detail}"),
-            "Inspect structured blockers with --plan --json",
-            &plan,
-        );
+        let (id, reasons) = (ids::BUILD_STAMP_REFUSED, &classification.native_reasons);
+        let refusal = pack_refusal(id, reasons, &request.cwd, sdk.as_str());
+        let lost = "No iOS development bundle was stamped.";
+        return Outcome::refused(vec![refusal.lost(lost)]);
     }
 
     if module_link && !cfg!(target_os = "macos") {
@@ -534,7 +565,7 @@ fn build_admitted(request: &Request) -> Outcome {
         }
     }
     let manifest = manifest.as_ref().ok().filter(|_| !standalone);
-    let mut warnings = super::check::build_name_warnings(request);
+    let mut warnings = super::check::build_source_warnings(request);
     warnings.extend(super::check::build_grant_warning(request));
     if request.flag("strict") && !warnings.is_empty() {
         return Outcome::refused(warnings);

@@ -395,8 +395,22 @@ fn an_app_with_collections_and_a_sign_in_can_take_shares() {
     let app = tempfile::tempdir().unwrap();
     let manifest = fs::read_to_string(club.join("app.json")).unwrap();
     let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    // A claim belongs to a view, and a sign-in replaces the view.
+    let (file, mut claimed) = (app.path().join("app.json"), manifest.clone());
+    let target = claimed["share_target"].as_object_mut().unwrap();
+    target.remove("handle");
+    target.insert("claim".into(), json!("acknowledged"));
+    fs::write(&file, claimed.to_string()).unwrap();
+    let errors = crate::admit::check_ios_plan(plan, app.path(), true, true).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.key.as_deref() == Some("share_target.claim")
+                && e.message.contains("account collection")),
+        "{errors:?}"
+    );
     manifest["worlds"] = json!({"world": "exact-game-plant-life"});
-    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::write(&file, manifest.to_string()).unwrap();
     let errors = crate::admit::check_ios_plan(plan, app.path(), true, true).unwrap_err();
     assert!(errors
         .iter()
@@ -598,8 +612,11 @@ fn unsigned_product_separates_app_and_extension_grants() {
             &info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"];
         assert_eq!(script, "Page");
     }
-    let link = |params| {
-        let manifest = json!({"share_target": {"action": "/inbox", "params": params}});
+    let link = |params, claim: bool| {
+        let mut manifest = json!({"share_target": {"action": "/inbox", "params": params}});
+        if claim {
+            manifest["share_target"]["claim"] = json!("acknowledged");
+        }
         let (mut registry, mut sources) = (String::new(), Vec::new());
         share_target::link(&manifest, id, &mut registry, &mut sources);
         let names: Vec<_> = (sources.iter().map(|path| path.file_stem().unwrap()))
@@ -608,18 +625,20 @@ fn unsigned_product_separates_app_and_extension_grants() {
         (registry, names)
     };
     let group = "let shareGroup = \"group.org.example.receiver.share\"\n";
-    let (registry, names) = link(json!({"text": "body"}));
+    let (registry, names) = link(json!({"text": "body"}), false);
     assert_eq!(names, ["Inbox", "Receive"]);
     assert_eq!(
         registry,
         format!("{group}let sharePrefix = \"/inbox?body=\"\n")
     );
-    let (registry, names) = link(json!({"text": "b", "url": "u"}));
+    let (registry, names) = link(json!({"text": "b", "url": "u"}), false);
     assert_eq!(names, ["Inbox", "Receive", "Query"]);
     assert_eq!(
         registry,
         format!("let shareNames = [\"u\", \"\", \"b\"]\n{group}let sharePrefix = \"/inbox\"\n")
     );
+    let (_, names) = link(json!({"url": "u"}), true);
+    assert_eq!(names, ["Inbox", "Receive", "Claim", "Query"]);
     let info = info(json!({"text": "body"}));
     assert!(info.get("ExactShareParts").is_none());
     assert_eq!(rule(&info), json!({text: true}));
