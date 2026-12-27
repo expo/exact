@@ -101,6 +101,56 @@ fn code_of_a_package_that_runs_as_it_loads_stays_refused() {
 }
 
 #[test]
+fn a_function_that_runs_as_the_package_loads_is_no_deferral() {
+    let check = |src: &str, refused: bool| {
+        let report = admit(src, ModuleOrigin::NodeModules);
+        assert_eq!(report.findings.len(), usize::from(refused), "{src}");
+        assert_eq!(report.admitted_traps.len(), usize::from(!refused), "{src}");
+    };
+    for src in [
+        "(() => READ)();",
+        "(() => { return READ; })();",
+        "const a = (() => READ)();",
+        "(function () { const a = 1; return READ; })();",
+        "!function () { READ; }();",
+        "(function () { READ; }).call(this);",
+        "(() => { (() => READ)(); })();",
+        "(() => { if (READ) return 1; })();",
+        "(() => { try { READ; } finally { a(); } })();",
+        "(() => { const f = () => { return 1; }; READ; })();",
+        "(() => { class A { static a = READ; } })();",
+        "new (function () { this.a = READ; })();",
+        "(() => READ)()?.a;",
+    ] {
+        for global in ["window.name", "Date.now()", "Math.random()"] {
+            check(&src.replace("READ", global), true);
+        }
+    }
+    for src in [
+        // The function is only kept, passed on or called by one that is.
+        "export const a = () => window.name;",
+        "export const a = { m() { return window.name; } };",
+        "a(() => window.name);",
+        "(() => () => window.name)();",
+        "export function f() { return (() => window.name)(); }",
+        "(() => { class A { a = window.name; } })();",
+        // Calling these starts no body, or rejects a promise.
+        "(function* () { yield window.name; })();",
+        "(async () => window.name)();",
+        // The package can hold the read behind a test, or recover from the throw.
+        "(() => { if (a) window.name; })();",
+        "(() => a ? window.name : 1)();",
+        "(() => a && window.name)();",
+        "(() => { try { return window.name; } catch { return 1; } })();",
+        "(() => { if (!a) return 1; return window.name; })();",
+        "(() => { for (const b of a) window.name; })();",
+        "(() => { a?.b(window.name); })();",
+    ] {
+        check(src, false);
+    }
+}
+
+#[test]
 fn a_trap_names_the_grant_that_admits_its_call() {
     let grants = |clock, crypto_random| GrantedCapabilities {
         clock,

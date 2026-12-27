@@ -849,10 +849,14 @@ fn inspect(
                 );
 
             // The scan above takes the body of a method for a block.
+            // A package gets no trap in a function that runs as the package loads, because the
+            // throw would stop the app before it starts.
             let in_function = || {
-                in_fn
-                    || origin == ModuleOrigin::NodeModules
-                        && bundle.locals().function_reads.contains(&(base + tok.start))
+                if origin == ModuleOrigin::AppAuthored {
+                    return in_fn;
+                }
+                let (at, locals) = (base + tok.start, bundle.locals());
+                (in_fn || locals.function_reads.contains(&at)) && !locals.load_reads.contains(&at)
             };
             let mut bridge = |symbol, byte_end, reason| {
                 report.bridged_e14.push(Finding {
