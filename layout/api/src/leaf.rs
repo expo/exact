@@ -200,7 +200,8 @@ pub(crate) fn apply_block_offer(
     let Available::Definite(width) = space.available[0] else {
         return Ok(());
     };
-    if space.fixed[0].is_some() || !tree.has_measured_leaf(node) {
+    // An orthogonal box fits its content instead of filling the offer.
+    if space.fixed[0].is_some() || space.orthogonal_flow || !tree.has_measured_leaf(node) {
         return Ok(());
     }
     let style = tree.style(node);
@@ -717,7 +718,10 @@ fn answer(
     // max-content inline size reads only the measured size.
     let reads_minimum = match query {
         Query::Intrinsic { max_content_only } => !max_content_only,
-        Query::Box => space.available.contains(&Available::MinContent),
+        Query::Box => {
+            space.available.contains(&Available::MinContent)
+                || space.orthogonal_flow && known[0].is_none()
+        }
     };
     let mut natural = None;
     if !reads_minimum
@@ -801,6 +805,13 @@ fn answer(
         [0, 1].map(|a| match space.available[a] {
             Available::MinContent => metrics.contributions[a].min_content,
             Available::MaxContent => metrics.contributions[a].max_content,
+            // An orthogonal parent leaves the fit to the box.
+            Available::Definite(room) if a == 0 && space.orthogonal_flow => {
+                let widths = metrics.contributions[0];
+                (room - edges[0])
+                    .min(widths.max_content)
+                    .max(widths.min_content)
+            }
             Available::Definite(_) => metrics.size[a],
         })
     };
@@ -1041,9 +1052,7 @@ fn answer_complex(
         let mut size = known;
         let mut grows = [false; 2];
         if size == [None; 2] && !space.ignore_own_size[0] {
-            if !style.min_size[1].is_auto() {
-                min[0] = clamp_bounds(0, min, max, transfer(1, min[1])?);
-            }
+            min[0] = clamp_bounds(0, min, max, transfer(1, min[1])?);
             if max[1] != U::MAX {
                 max[0] = max[0].min(transfer(1, max[1])?.max(min[0]));
             }
@@ -1071,7 +1080,7 @@ fn answer_complex(
                     + edges[0],
             }));
         }
-        let fits = space.auto_inline == AutoInline::FitContent;
+        let fits = space.auto_inline == AutoInline::FitContent || space.orthogonal_flow;
         let width = match (size[0], available_inline) {
             (None, Some(offer)) if !fits && fills_block(ctx.tree, ctx.node, style) => {
                 clamp(0, offer)
@@ -1168,7 +1177,11 @@ fn answer_complex(
             Available::MinContent => metrics.contributions[a].min_content,
             Available::MaxContent => metrics.contributions[a].max_content,
             Available::Definite(_) if a == 0 && fills_offer => available_inline.unwrap(),
-            Available::Definite(_) if a == 0 && space.auto_inline == AutoInline::FitContent => {
+            Available::Definite(_)
+                if a == 0
+                    && (space.auto_inline == AutoInline::FitContent
+                        || space.orthogonal_flow && !replaced) =>
+            {
                 available_inline
                     .unwrap()
                     .min(intrinsic.max_content)
