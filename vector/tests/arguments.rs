@@ -36,15 +36,15 @@ fn unresolved_conditions_name_the_site_and_operand_and_publish_nothing() {
         );
         let plan = contract::compile(&source).unwrap();
         let refusal = exact_vector::bake(&plan).unwrap_err();
-        assert!(refusal.contains("svg plan node 1"), "{refusal}");
-        assert!(refusal.contains("not a constant") && refusal.contains("choice"), "{refusal}");
+        assert!(refusal.contains("svg plan node 2"), "{refusal}");
+        assert!(refusal.contains("an `if` on `choice` inside an SVG"), "{refusal}");
         assert!(exact_vector::lower::lower_plan(&plan, None).0.is_empty());
         eprintln!("{refusal}");
     }
 }
 
 #[test]
-fn state_owning_arms_refuse_vector_baking_unless_an_argument_rules_them_out() {
+fn a_constant_condition_bakes_like_its_arm_written_alone() {
     let app = |arm: &str| {
         format!(
             "component App\n  view\n    Icon(name=\"cart\")\n\ncomponent Icon\n  props\n    name: string\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\"\n      rect x=1 y=1 width=3 height=3 fill=\"blue\"\n{arm}\ncomponent Dot\n  state ink = \"red\"\n  view\n    circle cx=12 cy=12 r=8 fill=ink\n"
@@ -62,21 +62,9 @@ fn state_owning_arms_refuse_vector_baking_unless_an_argument_rules_them_out() {
         assert_eq!(painted(&source), painted(&written_out), "if {condition}");
         assert_eq!(painted(&source).len(), 1 + usize::from(taken), "if {condition}");
         let plan = contract::compile(&source).unwrap();
-        let (records, refused) = exact_vector::lower::lower_plan(&plan, None);
-        // The literal argument rules this arm out at the call, so neither a region nor its state is left.
-        if condition == "name == \"search\"" {
-            assert_eq!((plan.regions.len(), records.len(), refused.len()), (0, 1, 0), "if {condition}");
-            assert!(plan.slots.is_empty(), "if {condition}");
-            let expected = exact_vector::bake(&contract::compile(&written_out).unwrap()).unwrap();
-            assert_eq!(exact_vector::bake(&plan).unwrap(), expected, "if {condition}");
-            continue;
-        }
-        assert_eq!((plan.regions.len(), records.len(), refused.len()), (1, 0, 1), "if {condition}");
-        assert!(plan.slots[0].owner.is_some(), "if {condition}");
-        assert_eq!(refused[0].site, 0, "if {condition}");
-        assert!(refused[0].what.contains("When condition"), "if {condition}: {refused:?}");
-        let refusal = exact_vector::bake(&plan).unwrap_err();
-        assert!(refusal.contains("svg plan node 0"), "if {condition}: {refusal}");
+        assert_eq!((plan.regions.len(), plan.slots.len()), (0, usize::from(taken)), "if {condition}");
+        let expected = exact_vector::bake(&contract::compile(&written_out).unwrap()).unwrap();
+        assert_eq!(exact_vector::bake(&plan).unwrap(), expected, "if {condition}");
     }
 }
 
@@ -510,9 +498,9 @@ fn unknown_conditions_are_distinct_from_named_budget_limits_and_runtime_reads() 
         calls += &format!("fn f{i}() -> bool = f{}()\n", i - 1);
     }
     for (functions, condition, reason) in [
-        ("", "\"a\" < \"b\"", "constancy unknown"),
+        ("", "\"a\" < \"b\"", "a value that the build does not know"),
         (calls.as_str(), "f17()", "spent depth"),
-        ("", "choice", "not a constant"),
+        ("", "choice", "an `if` on `choice`"),
     ] {
         let source = format!(
             "{functions}component App\n  state choice = true\n  view\n    svg\n      g\n        if {condition}\n          circle r=1\n"
@@ -549,7 +537,7 @@ fn row_operands_are_not_constants() {
     let grouped = source.replace("if i == 0\n            circle", "g\n            if i == 0\n              circle");
     let plan = contract::compile(&grouped).unwrap();
     let refusal = exact_vector::bake(&plan).unwrap_err();
-    assert!(refusal.contains("not a constant: LoadItem"), "{refusal}");
+    assert!(refusal.contains("a value that the build does not know"), "{refusal}");
 }
 
 #[test]
@@ -564,8 +552,8 @@ fn kept_svg_runtime_conditions_do_not_claim_constancy() {
         let plan = contract::compile(&app).unwrap();
         assert_eq!(plan.regions.len(), 1, "{condition}");
         let refusal = exact_vector::bake(&plan).unwrap_err();
-        if !refusal.contains("svg plan node 1")
-            || !(refusal.contains("constancy unknown") || refusal.contains("expression not folded"))
+        if !refusal.contains("svg plan node 2")
+            || !(refusal.contains("inside an SVG") || refusal.contains("expression not folded"))
             || refusal.contains("constant but not decided")
         {
             failures.push(format!("{condition}: {refusal}"));
@@ -580,12 +568,14 @@ fn drawing_a_shape_for_each_row_names_the_unsupported_loop() {
     let source =
         "component App:\n  view:\n    svg width=24 height=24:\n      for k in range(2) key=k:\n        circle r=4\n";
     let plan = contract::compile(source).unwrap();
-    let error = exact_vector::bake(&plan).unwrap_err();
-    assert!(error.contains("`for` loop inside an SVG"), "{error}");
+    for bake in [exact_vector::bake, exact_vector::bake_android] {
+        let error = bake(&plan).unwrap_err();
+        assert!(error.contains("`for` loop inside an SVG"), "{error}");
+    }
 }
 
 #[test]
-fn apple_catalogues_offer_an_overlay_for_an_independent_path() {
+fn a_host_without_loops_offers_an_overlay_for_an_independent_path() {
     let chart = r#"component App:
   view:
     svg width=24 height=24:
@@ -594,9 +584,8 @@ fn apple_catalogues_offer_an_overlay_for_an_independent_path() {
 "#;
     let plan = contract::compile(chart).unwrap();
     let hint = "stable series ID";
-    assert!(exact_vector::bake_uikit(&plan).unwrap_err().contains(hint));
-    assert!(exact_vector::bake_appkit(&plan).unwrap_err().contains(hint));
-    assert!(!exact_vector::bake(&plan).unwrap_err().contains(hint));
+    assert!(exact_vector::bake(&plan).unwrap_err().contains(hint));
+    assert!(exact_vector::bake_android(&plan).unwrap_err().contains(hint));
     for (before, after) in [
         ("svg ", "svg opacity=0.5 "),
         ("svg ", r#"svg clip-path="inset(2px)" "#),
@@ -607,7 +596,7 @@ fn apple_catalogues_offer_an_overlay_for_an_independent_path() {
         ("for ", "circle r=4\n      for "),
     ] {
         let plan = contract::compile(&chart.replace(before, after)).unwrap();
-        let error = exact_vector::bake_uikit(&plan).unwrap_err();
+        let error = exact_vector::bake(&plan).unwrap_err();
         assert!(error.contains("`for` loop inside an SVG") && !error.contains(hint), "{after}: {error}");
     }
 }

@@ -44,49 +44,65 @@ delivery_assets() {
             read -r name <&3
             name=${name#--}
             name=${name%%=*}
-            # The general engine has a layout pan and a viewport reader for every plan.
-            [ "$name" = has-pan ] || printf '%s=%s\n' "${name#has-}" "$answer"
+            # The general engine has a layout pan, a viewport reader, routed sheets and select options
+            # that change for all plans.
+            case $name in
+                has-live-options | has-pan | has-route-sheets) ;;
+                *) printf '%s=%s\n' "${name#has-}" "$answer" ;;
+            esac
         done 3< "$stage/plan-queries"
         # The build can add these to what the plan asked for.
         printf 'fonts=%s\ntier2-text=%s\n' "$has_fonts" "$has_tier2"
-        # The least API and the module count follow from the module sources.
-        grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' \
-            -e '^viewport_scheme=' "$stage/providers.meta"
+        [ -z "${EXACT_EVENT_STREAMS-}" ] || printf 'event-streams=%s\n' "$(printf '%s' "$EXACT_EVENT_STREAMS" | tr '\n' ';')"
+        # The least API and the module count follow from the module sources. The general engine
+        # encodes the outlines of all plans.
+        grep -v -e '^min_sdk=' -e '^staged_native_views=' -e '^text_root=' -e '^bound_outlines=' \
+            -e '^viewport_scheme=' -e '^shared_streams=' "$stage/providers.meta"
     } > "$stage/delivery.facts"
     host_tool exact-android-tool stage-delivery "$app_dir" "$stage" \
         "$stage/delivery.facts" "$nv_stage/src"
 }
 
-# The library is the same for every app: it holds no part of a plan.
-delivery_library() {
-    [ "$has_delivery" = 1 ] || return 0
-    echo "[2c/6] Building libexact_delivery.so for delivery.json..."
-    printf '{\n  global:\n    Java_exact_android_DeliveryNative_*;\n  local:\n    *;\n};\n' > "$stage/delivery.map"
-    delivery_map="$root/target/android/delivery.map"
-    if ! cmp -s "$stage/delivery.map" "$delivery_map"; then
+# Builds `libexact_$1.so`, which exports the native methods of the class $2. It holds no part of a
+# plan, so it is the same for every app.
+host_library() {
+    printf '{\n  global:\n    Java_exact_android_%s_*;\n  local:\n    *;\n};\n' "$2" > "$stage/$1.map"
+    library=$1
+    library_map="$root/target/android/$1.map"
+    if ! cmp -s "$stage/$1.map" "$library_map"; then
         # Another build can read the shared file meanwhile.
-        cp "$stage/delivery.map" "$delivery_map.$$"
-        mv "$delivery_map.$$" "$delivery_map"
+        cp "$stage/$1.map" "$library_map.$$"
+        mv "$library_map.$$" "$library_map"
     fi
     set --
-    delivery_flags="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
+    library_flags="-C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
     if [ "$profile" = web ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then
         set -- -Z build-std=std,panic_abort
-        delivery_flags="$delivery_flags -Zunstable-options -C panic=immediate-abort"
+        library_flags="$library_flags -Zunstable-options -C panic=immediate-abort"
         export RUSTC_BOOTSTRAP=1
     fi
     (
         export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
             CC_aarch64_linux_android="$clang" \
             AR_aarch64_linux_android="$ar_bin" \
-            RUSTFLAGS="$delivery_flags"
-        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_delivery.so" "" "$delivery_map" \
+            RUSTFLAGS="$library_flags"
+        run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_$library.so" "" "$library_map" \
             cargo build --manifest-path "$root/Cargo.toml" --profile "$profile" \
-            --config "profile.${profile}.strip=false" -p exact-android-delivery \
+            --config "profile.${profile}.strip=false" -p "exact-android-$library" \
             --target aarch64-linux-android --message-format=json-render-diagnostics "$@"
     )
     unset RUSTC_BOOTSTRAP
-    "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_delivery.so" "$stage/unstripped/libexact_delivery.so"
+    if [ -x "$strip_bin" ]; then
+        "$strip_bin" --strip-all -o "$stage/lib/arm64-v8a/libexact_$library.so" "$stage/unstripped/libexact_$library.so"
+    else
+        cp "$stage/unstripped/libexact_$library.so" "$stage/lib/arm64-v8a/libexact_$library.so"
+    fi
+}
+
+delivery_library() {
+    [ "$has_delivery" = 1 ] || return 0
+    echo "[2c/6] Building libexact_delivery.so for delivery.json..." >&3
+    host_library delivery DeliveryNative
 }
 
 # The application class owns the release that every window of the process runs.

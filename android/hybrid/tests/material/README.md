@@ -11,7 +11,17 @@ gradle -p android/hybrid/tests/material \
     --project-cache-dir "$PWD/target/android/gradle" testDebugUnitTest
 ```
 
-`MinContentTest` measures text here too, because it needs Android's own line breaker.
+The hourly unit `android-hybrid-jvm` runs the same command.
+
+After a change to how a field ends a composition, also run the command with `-PunlimitedFields`. It links
+`FieldLengthStub.kt`, as an app without `maxlength` does. The limit code also ends compositions, so only
+this build shows whether a field does so without it. No scheduled unit runs it.
+
+`MinContentTest` and `LanguageTest` measure text here too, because they need Android's own line
+breaker and fonts.
+`DocumentsTest` runs the installed `documents` module here, because it needs Android's own document contract
+and URI grants.
+`WindowEdgesTest` runs here on API 29 because the window's own decor decides which insets reach the page.
 
 `build.sh` always uses the stub. A host that selects the controls also needs
 these inputs:

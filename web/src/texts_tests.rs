@@ -34,6 +34,25 @@ fn unused_tables_leave_the_page_byte_identical() {
 }
 
 #[test]
+fn an_embedded_module_can_exclude_a_language_button() {
+    let source = r#"component App:
+  view:
+    Card(shown=false)
+component Card(shown: bool):
+  action choose:
+    setLocale("de")
+  view:
+    column:
+      if shown:
+        button "Deutsch" press=choose
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    install_tables(&request.app);
+    let result = crate::build_embed(&request, &Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+}
+
+#[test]
 fn only_a_live_standalone_document_can_save_a_language() {
     let source = r#"routes nav:
   home "/" render=build
@@ -84,7 +103,8 @@ fn localized_text_byte_row_and_separate_translation_assets() {
             assert!(failures.is_empty(), "{}", failures.join("\n"));
         }
         assert!(!html.contains("Dinge") && !html.contains("Sachen"));
-        assert!(!html.contains("localStorage") && !html.contains("setLocale"));
+        assert!(!html.contains("localStorage") && !html.contains("sessionStorage"));
+        assert!(!html.contains("setLocale"));
         let asset =
             |locale| fs::read_to_string(request.out.join(format!("exact-texts/{locale}.json")));
         assert_eq!(
@@ -165,7 +185,8 @@ fn the_document_states_the_base_tables_language() {
     }
 }
 
-/// A document that shows a translated text loads the reader's language, also if it has only links.
+/// A document that shows a translated text or a month loads the reader's language, also if it has
+/// only links.
 /// A page that gives the same component a fixed text has no script.
 #[test]
 fn a_translated_page_asks_for_the_readers_language() {
@@ -200,6 +221,7 @@ component Labels(items: string[]):
         r#"text t("add")"#,
         r#"Badge(label=t("add"))"#,
         r#"Labels(items=[t("add")])"#,
+        r#"text formatDate("2026-12-24", 0, "month")"#,
         press,
     ] {
         for mode in ["request", "build"] {
@@ -211,7 +233,7 @@ component Labels(items: string[]):
             let page = |file: &str| std::str::from_utf8(&site.files[file]).unwrap();
             let home = page("index.html");
             assert!(home.contains("fetch('/exact-texts/'"), "{mode} {shown}");
-            let about = page("about/index.html");
+            let about = page("about/index.html").replace(crate::native_route::RELOAD, "");
             assert!(!about.contains("<script"), "{mode} {shown}");
         }
     }

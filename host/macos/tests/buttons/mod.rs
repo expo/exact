@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) mod faces;
+
 #[test]
 #[ignore = "checks incremental placement in a native AppKit window"]
 fn repainting_a_mounted_container_leaves_its_children_in_place() {
@@ -722,6 +724,137 @@ fn a_button_keeps_the_width_of_the_longest_title_it_names() {
 }
 
 #[test]
+#[ignore = "measures the titles of narrow buttons in an AppKit window"]
+fn a_narrow_button_keeps_one_line_unless_it_asks_for_more() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"WrappedTitle","id":"org.example.wrapped-title"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/wrapped-title.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-wrapped-title"),
+        "WrappedTitle",
+        include_str!("WrappedTitle.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "shows and removes spinners in an AppKit window"]
+fn a_native_button_shows_a_spinner_and_takes_clicks_in_its_slop() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"ButtonStates","id":"org.example.button-states"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/button-states.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-button-states"),
+        "ButtonStates",
+        include_str!("ButtonStates.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "turns an AppKit page from left to right while a field has the focus"]
+fn a_changed_direction_keeps_the_focus_the_words_and_the_scroll_place() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Turned","id":"org.example.turned"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/turned.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-turned"),
+        "Turned",
+        include_str!("Turned.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "moves AppKit sliders and reads the pixels of controls in both directions"]
+fn controls_begin_at_the_side_at_which_lines_begin() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Mirrored","id":"org.example.mirrored"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/mirrored.contract"),
+    )
+    .unwrap();
+    let home = exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-mirrored"),
+        "Mirrored",
+        include_str!("Mirrored.swift"),
+        false,
+    );
+    // The Mac's own language turns no control that has a direction.
+    let arabic = [
+        "--exact-background",
+        "-AppleTextDirection",
+        "YES",
+        "-NSForceRightToLeftWritingDirection",
+        "YES",
+    ];
+    run_window(&home, "Mirrored", arabic);
+}
+
+#[test]
+#[ignore = "reads list rows whose source label is drawn above the title in an AppKit window"]
+fn a_row_reads_its_title_before_the_label_drawn_above_it() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"TitleFirst","id":"org.example.title-first"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    // An unnamed sheet exposes no group, so its window sorts these texts.
+    let rest = r#"      column aria-hidden=true height=0 overflow="hidden":
+        for i in range(3000) key=i:
+          text "Row"
+      button "Details" commandfor="details" command="show-modal"
+      dialog id="details":
+        column width=300 height=200:
+          text "Tide tables for June"
+          text "Harbour News, page 4" order=-1
+"#;
+    let screen = include_str!("../../../../apple/tool/tests/accessibility/title-first.contract");
+    fs::write(app.path().join("app.contract"), format!("{screen}{rest}")).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-title-first"),
+        "TitleFirst",
+        include_str!("TitleFirst.swift"),
+        true,
+    );
+}
+
+#[test]
 #[ignore = "checks offscreen cold-mount RGBA, accessibility, and focus parity in AppKit"]
 fn cold_mount_matches_reference_pixels_accessibility_and_focus() {
     let app = tempfile::tempdir().unwrap();
@@ -783,6 +916,41 @@ fn focus_rings_follow_the_shape_a_button_shows() {
         &workspace_root().join("target/macos-rings"),
         "Rings",
         include_str!("FocusRing.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "presses, clicks and tabs through text in an offscreen AppKit window"]
+fn text_with_a_press_works_without_an_address() {
+    exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/buttons/pressed_text"),
+        &workspace_root().join("target/macos-pressed-text"),
+        "PressedText",
+        include_str!("PressedText.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "hit-tests a rounded button in an offscreen AppKit window"]
+fn a_rounded_clip_shapes_where_a_button_is_pressed() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"HitShape","id":"org.example.hit-shape"},"host":{"macos":{"workerEngine":false}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        include_str!("../../../../apple/tool/tests/accessibility/hit-shape.contract"),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-hit-shape"),
+        "HitShape",
+        include_str!("HitShape.swift"),
         false,
     );
 }

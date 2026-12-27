@@ -24,6 +24,7 @@ pub(super) mod access;
 pub(crate) mod attention;
 #[cfg(feature = "before-unload")]
 mod closing;
+mod engine;
 #[cfg(feature = "global-shortcuts")]
 mod hotkey;
 mod keys;
@@ -33,7 +34,7 @@ mod screen;
 use crate::clipboard;
 #[cfg(feature = "text-drag")]
 pub(crate) mod lift;
-#[cfg(any(feature = "shortcut-menu", feature = "controls"))]
+#[cfg(any(feature = "shortcut-menu", feature = "controls", feature = "tray"))]
 mod menu;
 #[cfg(feature = "text-drag")]
 mod ole;
@@ -50,18 +51,32 @@ mod clock;
 pub(crate) mod entry;
 #[cfg(feature = "forms")]
 pub(crate) mod forms;
+#[cfg(feature = "web")]
+pub(crate) mod frames;
+#[cfg(feature = "hints")]
+pub(crate) mod hints;
 #[cfg(feature = "controls")]
 pub(crate) mod options;
 #[cfg(feature = "place")]
 pub use clock::place;
+#[cfg(feature = "tray")]
+pub(crate) mod bar;
 #[cfg(feature = "resident")]
 pub mod resident;
+#[cfg(feature = "modules")]
+mod shape;
+#[cfg(feature = "modules")]
+pub use shape::{app_window, hold_shape, shaped};
 #[cfg(feature = "shell")]
 pub mod shell;
 #[cfg(feature = "system-theme")]
 mod theme;
+#[cfg(feature = "tray")]
+pub(crate) mod tray;
 #[cfg(feature = "system-theme")]
 pub use theme::app_dark_mode;
+
+use engine::engine;
 
 const STOPPED: u32 = WM_APP + 1;
 const CAPTION: u32 = WM_APP + 4;
@@ -95,6 +110,23 @@ pub(crate) fn high_contrast() -> bool {
     read != 0 && state.dwFlags & HCF_HIGHCONTRASTON != 0
 }
 
+/// The window of `process` that shows its page. Its dialogs have other classes.
+#[cfg(any(feature = "modules", feature = "resident"))]
+fn window_of(process: u32) -> Option<HWND> {
+    let mut hwnd = null_mut();
+    loop {
+        hwnd = unsafe { FindWindowExW(null_mut(), hwnd, w!("ExactWindow"), null()) };
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut owner = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut owner) };
+        if owner == process {
+            return Some(hwnd);
+        }
+    }
+}
+
 fn error(operation: &str) -> String {
     format!("{operation}: {}", std::io::Error::last_os_error())
 }
@@ -104,6 +136,8 @@ mod composition;
 #[cfg(feature = "quads")]
 mod quads;
 mod retained;
+mod start;
+pub use start::*;
 
 #[cfg(feature = "warp")]
 mod alarm;
@@ -124,81 +158,6 @@ struct App<C: crate::Sources> {
     choice: Option<(&'static str, mpsc::SyncSender<String>)>,
     #[cfg(feature = "shell")]
     shell: Option<shell::Shell>,
-}
-
-pub fn run(plan: Plan) -> Result<(), String> {
-    run_program(Program::admit(plan, "/")?)
-}
-
-pub fn run_program(program: Program) -> Result<(), String> {
-    launch(product(program, ()))
-}
-
-/// Launch a loose plan. It can show one input when the `fields` feature is on.
-pub fn run_preview(bytes: &[u8], url: &str) -> Result<(), String> {
-    let program = Program::preview(bytes, url)?;
-    #[cfg(feature = "fields")]
-    if crate::preview::has_input(program.app().plan()) {
-        return launch(product(program, crate::Preview));
-    }
-    run_program(program)
-}
-
-/// Launch the plan built into a product with the provider for this window.
-pub fn run_with_calls<C: crate::Sources>(plan: Plan, calls: C) -> Result<(), String> {
-    let program = Program::checked(plan, "/", &calls)?;
-    launch(product(program, calls))
-}
-
-/// Launch a packaged app at one of its routes in a window of its own size.
-#[cfg(feature = "shell")]
-pub fn run_app<C: crate::Sources>(
-    plan: Plan,
-    url: &str,
-    calls: C,
-    shell: shell::Shell,
-) -> Result<(), String> {
-    let program = Program::checked(plan, url, &calls)?;
-    let mut app = product(program, calls);
-    app.shell = Some(shell);
-    launch(app)
-}
-
-fn product<C: crate::Sources>(program: Program, calls: C) -> App<C> {
-    #[cfg(feature = "directwrite")]
-    let program = program.with_directwrite();
-    App {
-        program,
-        calls,
-        animation: None,
-        #[cfg(feature = "picker-result")]
-        choice: None,
-        #[cfg(feature = "shell")]
-        shell: None,
-    }
-}
-
-/// A trusted picker sets an initially empty root string and calls close()
-/// in its accept action. The caller must validate the returned identifier
-/// against this window's choices. Dismissing the window returns no choice.
-#[cfg(feature = "picker-result")]
-pub fn run_picker<C: crate::Sources>(
-    plan: Plan,
-    calls: C,
-    slot: &'static str,
-) -> Result<Option<String>, String> {
-    let mut app = product(Program::checked(plan, "/", &calls)?, calls);
-    let (tx, rx) = mpsc::sync_channel(1);
-    app.choice = Some((slot, tx));
-    launch(app)?;
-    Ok(rx.try_recv().ok())
-}
-
-#[cfg(feature = "quads")]
-pub fn run_animated(plan: Plan, animation: Animation) -> Result<(), String> {
-    let mut app = product(Program::admit(plan, "/")?, ());
-    app.animation = Some(animation);
-    launch(app)
 }
 
 fn launch<C: crate::Sources>(app: App<C>) -> Result<(), String> {
@@ -345,11 +304,15 @@ pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
 struct Port {
     #[cfg(feature = "shell")]
-    minimum: Option<(f64, f64)>,
+    kind: Option<shell::WindowKind>,
     #[cfg(feature = "resident")]
     keep: bool,
+    #[cfg(feature = "tray")]
+    tray: Option<tray::Tray>,
+    #[cfg(feature = "tray")]
+    bar: Option<bar::Bar>,
     #[cfg(feature = "shell")]
-    moved: shell::Moved,
+    moved: shell::Moves,
     #[cfg(feature = "global-shortcuts")]
     hotkey: Option<hotkey::Hotkey>,
     #[cfg(feature = "full-screen")]
@@ -372,6 +335,10 @@ struct Port {
     find_keys: bool,
     #[cfg(feature = "fields")]
     children: entry::Children,
+    #[cfg(feature = "web")]
+    frames: frames::Frames,
+    #[cfg(feature = "hints")]
+    hint: hints::Tooltip,
     hwnd: HWND,
     targets: Targets,
     tx: Sender<Message>,
@@ -423,12 +390,22 @@ unsafe fn position(hwnd: HWND, r: RECT, flags: SET_WINDOW_POS_FLAGS) -> Result<(
 }
 
 unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String> {
+    // The window's size leaves room for the bar.
+    #[cfg(feature = "tray")]
+    let bar = app.program.bar.clone().filter(|_| app.framed());
+    #[cfg(feature = "tray")]
+    let bar = bar.map(|menus| bar::Bar::attach(hwnd, menus)).transpose()?;
     #[cfg(feature = "shell")]
     if let Some(shell) = &app.shell {
         shell.open(hwnd)?;
     }
     #[cfg(feature = "shell")]
-    let place = app.shell.as_ref().and_then(|s| s.place.clone());
+    let place = app.shell.as_ref().and_then(|s| s.kept());
+    #[cfg(feature = "resident")]
+    let framed =
+        matches!(&app.shell, Some(s) if matches!(s.kind, shell::WindowKind::Framed { .. }));
+    #[cfg(all(feature = "full-screen", not(feature = "resident")))]
+    let framed = false;
     let handle = hwnd as usize;
     let targets = Targets {
         #[cfg(feature = "picker-result")]
@@ -485,9 +462,17 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let mut app = app;
     let port = Box::new(Port {
         #[cfg(feature = "shell")]
-        minimum: app.shell.as_ref().map(|s| s.minimum),
+        kind: app.shell.as_ref().map(|s| s.kind),
         #[cfg(feature = "resident")]
         keep: app.shell.as_ref().is_some_and(|s| s.keep),
+        #[cfg(feature = "tray")]
+        tray: app
+            .program
+            .tray
+            .map(|exit| tray::Tray::open(&targets.tray, exit))
+            .transpose()?,
+        #[cfg(feature = "tray")]
+        bar,
         #[cfg(feature = "shell")]
         moved: Default::default(),
         #[cfg(feature = "global-shortcuts")]
@@ -499,7 +484,7 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             })
             .transpose()?,
         #[cfg(feature = "full-screen")]
-        screen: C::FULL_SCREEN.then(screen::Screen::default),
+        screen: (C::FULL_SCREEN || framed).then(|| screen::Screen::new(C::FULL_SCREEN)),
         #[cfg(feature = "text-drag")]
         outgoing: C::DRAG_TEXT.then(outgoing::Window::default),
         #[cfg(feature = "button-access")]
@@ -518,6 +503,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         find_keys: C::FIND_KEYS,
         #[cfg(feature = "fields")]
         children: entry::Children::new::<C>(),
+        #[cfg(feature = "web")]
+        frames: frames::Frames::new(app.calls.web().cloned(), tx.clone(), targets.clone()),
+        #[cfg(feature = "hints")]
+        hint: Default::default(),
         hwnd,
         targets: targets.clone(),
         tx,
@@ -526,6 +515,10 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*port as *const Port as isize);
     if GetLastError() != 0 {
         return Err(error("SetWindowLongPtrW"));
+    }
+    #[cfg(feature = "tray")]
+    if let Some(tray) = &port.tray {
+        tray.listen(&port);
     }
     #[cfg(feature = "folder-drop")]
     if port.folders.is_some() {
@@ -586,6 +579,12 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             _ if msg.hwnd == hwnd && msg.message == transport::UPDATE => {
                 transport::update(&mut panel, &port);
             }
+            // A field or a document can have the focus.
+            #[cfg(feature = "resident")]
+            _ if msg.message == WM_KEYDOWN
+                && msg.wParam == VK_ESCAPE as usize
+                && modifiers() == Held::default()
+                && resident::escape(&port.targets.look, hwnd, msg.lParam & (1 << 30) != 0) => {}
             _ => {
                 #[cfg(feature = "fields")]
                 match port.field_key(&msg) {
@@ -602,7 +601,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     drop(panel);
     #[cfg(feature = "shell")]
     if let Some(file) = &place {
-        shell::leave(hwnd, file);
+        #[cfg(feature = "resident")]
+        let before = port.screen.as_ref().and_then(|s| s.before());
+        #[cfg(not(feature = "resident"))]
+        let before = None;
+        shell::leave(hwnd, file, before);
     }
     drop(notifier);
     drop(port);
@@ -649,6 +652,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     let sender = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Port;
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+    #[cfg(feature = "hints")]
+    if hwnd == (*sender).hwnd {
+        hints::handle(&*sender, message);
     }
     #[cfg(feature = "shell")]
     if hwnd == (*sender).hwnd {
@@ -727,6 +734,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         return 0;
     }
+    #[cfg(feature = "web")]
+    if hwnd == (*sender).hwnd && (*sender).frames.handle(&*sender, message, wparam) {
+        return 0;
+    }
     #[cfg(feature = "fields")]
     if let Some(result) = (*sender).field_message(hwnd, message, wparam, lparam) {
         return result.unwrap_or_else(|e| {
@@ -734,6 +745,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             PostQuitMessage(1);
             0
         });
+    }
+    #[cfg(feature = "tray")]
+    if let Some(bar) = (*sender).bar.as_ref().filter(|_| hwnd == (*sender).hwnd) {
+        if let Some(result) = bar.handle(&*sender, message, wparam, lparam) {
+            return result;
+        }
     }
     let tx = (*sender).tx.clone();
     let targets = (*sender).targets.clone();
@@ -794,8 +811,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             return 0;
         }
         WRITE => {
-            let output = targets.copies.lock().unwrap().take();
-            match output.filter(|_| foreground()) {
+            let mut pending = targets.copies.lock().unwrap();
+            #[cfg(feature = "tray")]
+            let outside = pending.outside();
+            #[cfg(not(feature = "tray"))]
+            let outside = false;
+            let output = pending.take();
+            drop(pending);
+            match output.filter(|_| outside || foreground()) {
                 Some(copies::Output::Copy(text)) => {
                     let owner = windows::Win32::Foundation::HWND(hwnd);
                     let text = std::iter::once(text.as_str());
@@ -820,11 +843,15 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             if let (Input::Down(x, y), Some(window)) = (input, &(*sender).outgoing) {
                 event.lift = window.down(hwnd, x, y);
             }
-            if matches!(
+            #[cfg(feature = "tray")]
+            let typed = matches!(input, Input::Typed(_, _, false));
+            #[cfg(not(feature = "tray"))]
+            let typed = false;
+            let presses = matches!(
                 input,
                 Input::Up(..) | Input::MouseUp(..) | Input::Stroke(_, _, false)
-            ) && foreground()
-            {
+            );
+            if (typed || presses) && foreground() {
                 event.press = Some(targets.copies.lock().unwrap().interval());
             }
             event
@@ -850,7 +877,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(feature = "storage")]
             finish(hwnd);
         }
-        STOPPED => PostQuitMessage(0),
+        STOPPED => {
+            // The loop of an open menu does not end with the thread's own.
+            EndMenu();
+            PostQuitMessage(0);
+        }
         WM_NCDESTROY => {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -893,10 +924,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         WM_LBUTTONDOWN => {
             #[cfg(feature = "slider")]
             (*sender).drag.take();
+            #[cfg(feature = "pointers")]
+            post(Input::MouseDown(x, y, modifiers()));
+            #[cfg(not(feature = "pointers"))]
             post(Input::Down(x, y));
             SetCapture(hwnd);
         }
-        #[cfg(feature = "slider")]
+        // With `pointers`, a slider follows the moves that the elements hear.
+        #[cfg(all(feature = "slider", not(feature = "pointers")))]
         WM_MOUSEMOVE if GetCapture() == hwnd => {
             // One replaceable sample per capture. A release carries its own final position.
             let drag = (*sender).drag.borrow().clone();
@@ -977,10 +1012,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(feature = "full-screen")]
             if message == WM_KEYDOWN && held == Held::default() && hwnd == (*sender).hwnd {
                 if let Some(screen) = &(*sender).screen {
-                    if screen.key(hwnd, wparam as u16, repeat) {
+                    if screen.key(&*sender, wparam as u16, repeat) {
                         return 0;
                     }
                 }
+            }
+            #[cfg(feature = "tray")]
+            match keys::typed(hwnd, held) {
+                Some(keys::Typed::Character(typed)) => {
+                    post(Input::Typed(typed, held, repeat));
+                    return 0;
+                }
+                Some(keys::Typed::Accent) => return 0,
+                None => {}
             }
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -990,382 +1034,6 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         _ => return DefWindowProcW(hwnd, message, wparam, lparam),
     }
     0
-}
-
-fn engine<C: crate::Sources>(
-    handle: usize,
-    mut app: App<C>,
-    size: (u32, u32),
-    dpi: u32,
-    targets: Targets,
-    rx: Receiver<Message>,
-    sender: Option<std::sync::Weak<Sender<Message>>>,
-    #[cfg(feature = "before-unload")] decisions: Option<closing::Decisions>,
-    #[cfg(all(feature = "titlebar", not(feature = "warp")))] cutout: Option<
-        crate::titlebar::Cutout,
-    >,
-) -> Result<(), String> {
-    #[cfg(feature = "player")]
-    let audio = app.calls.media();
-    let window = targets.clone();
-    let wake = move || {
-        if let Some(tx) = sender.as_ref().and_then(std::sync::Weak::upgrade) {
-            // A full channel already has a turn waiting to drain the mailbox.
-            let _ = tx.try_send(window.capture(Input::Tick));
-        }
-    };
-    let mut display = Display::start(
-        &app.program,
-        app.calls,
-        size,
-        dpi,
-        targets.clone(),
-        wake.clone(),
-    )?;
-    #[cfg(feature = "picker-result")]
-    if let Some((slot, _)) = &app.choice {
-        if display.host.root_string(slot) != Some("") {
-            return Err(format!("Start the picker with an empty string in {slot}."));
-        }
-    }
-    #[cfg(feature = "quads")]
-    if app.animation.is_none() {
-        app.animation = Animation::from_contract(&mut display.host);
-    }
-    #[cfg(feature = "copy-text")]
-    let press = {
-        let current = std::rc::Rc::new(std::cell::Cell::new(None));
-        #[cfg(feature = "text-export")]
-        if C::TEXT_EXPORT {
-            let turn = current.clone();
-            let copies = targets.copies.clone();
-            display.host.on_text_export(move |name, text| {
-                copies
-                    .lock()
-                    .unwrap()
-                    .offer(turn.get(), name, text, || unsafe {
-                        PostMessageW(handle as HWND, save::PICK, 0, 0) != 0
-                    });
-            });
-        }
-        let turn = current.clone();
-        let copies = targets.copies.clone();
-        let queue = move |output| {
-            let queued = copies.lock().unwrap().queue(turn.get(), output, || unsafe {
-                PostMessageW(handle as HWND, WRITE, 0, 0) != 0
-            });
-            if !queued {
-                eprintln!("Windows declined a stale, invalid or excess clipboard write or link");
-            }
-        };
-        #[cfg(feature = "outside")]
-        if C::OUTSIDE {
-            let queue = queue.clone();
-            let open = move |address: &str| queue(copies::Output::Open(address.into()));
-            display.host.on_browse(open);
-        }
-        display
-            .host
-            .on_copy(move |text| queue(copies::Output::Copy(text.into())));
-        current
-    };
-    #[cfg(all(feature = "titlebar", not(feature = "warp")))]
-    let cutout = cutout.as_ref();
-    #[cfg(feature = "system-theme")]
-    let mut shade = None;
-    #[cfg(feature = "system-theme")]
-    let title_bar = |dark| unsafe {
-        #[cfg(all(feature = "titlebar", not(feature = "warp")))]
-        if let Some(cutout) = cutout {
-            return cutout.set_dark(handle as _, dark);
-        }
-        theme::title_bar(handle as _, dark);
-    };
-    let start = Instant::now();
-    #[cfg(feature = "place")]
-    let start = display.host.origin().unwrap_or(start);
-    let now = move || start.elapsed().as_secs_f64() * 1000.0;
-    display.host.lend_clock(Box::new(now))?;
-
-    #[cfg(feature = "warp")]
-    let premultiplied = cfg!(feature = "quads")
-        && retained::input_driven(&mut display.host, app.animation.as_ref());
-
-    // One frame in flight. Only the engine thread waits for the result.
-    let (frames, incoming) = mpsc::sync_channel::<(Frame, Vec<Quad>, (u32, u32), TextLayer)>(0);
-    let (results, done) = mpsc::sync_channel(0);
-    thread::scope(|scope| {
-        #[cfg(feature = "player")]
-        let playback = audio.map(|files| {
-            let slot = targets.playback.clone();
-            let publish = move |paused| transport::publish(handle, slot.as_deref(), paused);
-            let playback = playback::Playback::start(
-                scope,
-                files,
-                C::MEDIA_TIME,
-                C::MEDIA_SEEK,
-                wake,
-                publish,
-            );
-            if C::MEDIA_SEEK {
-                display.host.on_media_seek(playback.seeker());
-            }
-            if C::VIDEO {
-                display.host.pictures_with(playback.pictures());
-            }
-            playback
-        });
-        scope.spawn(move || {
-            let aware =
-                unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-            if aware.is_null() {
-                let failure = error("SetThreadDpiAwarenessContext");
-                if incoming.recv().is_ok() {
-                    let _ = results.send(Err(failure));
-                }
-                return;
-            }
-            #[cfg(feature = "warp")]
-            let mut present = composition::presenter(handle, premultiplied);
-            #[cfg(not(feature = "warp"))]
-            let present = |frame: &Frame, _: &[Quad], pixels, _: &TextLayer| {
-                blit(
-                    handle as HWND,
-                    frame,
-                    pixels,
-                    #[cfg(feature = "titlebar")]
-                    cutout,
-                )
-            };
-            for (frame, batch, pixels, text) in incoming {
-                if results
-                    .send(present(&frame, &batch, pixels, &text).map(|_| (frame, batch)))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-        let show = move |frame: Frame, batch: Vec<Quad>, pixels, text| {
-            frames
-                .send((frame, batch, pixels, text))
-                .map_err(|_| "presenter stopped")?;
-            done.recv().map_err(|_| "presenter stopped")?
-        };
-        let mut input = targets.capture(Input::Tick);
-        let mut pending = None;
-        let mut minimized = false;
-        #[cfg(feature = "post-attention")]
-        let mut minimized_at = 0;
-        let mut caption = String::new();
-        #[cfg(not(feature = "shell"))]
-        let untitled = "Exact".to_owned();
-        #[cfg(feature = "shell")]
-        let (untitled, mut opened) = match app.shell.take() {
-            Some(shell) => (shell.title, shell.opened),
-            None => ("Exact".to_owned(), None),
-        };
-        loop {
-            #[cfg(feature = "slider")]
-            if let Some(drag) = input.drag.take() {
-                if let Some(x) = drag.lock().unwrap().take() {
-                    input.input = Input::Drag(x);
-                }
-            }
-            #[cfg(feature = "shell")]
-            shell::latest(&mut input);
-            #[cfg(feature = "text-export")]
-            if let Some(job) = input.save.take() {
-                job.write(handle, &targets)?;
-            }
-            #[cfg(feature = "system-theme")]
-            display
-                .host
-                .set_dark(targets.dark.load(std::sync::atomic::Ordering::Acquire));
-            #[cfg(feature = "post-attention")]
-            if matches!(input.input, Input::Size(..) | Input::Resize(..)) {
-                minimized_at = input.minimized_at;
-            }
-            match input.input {
-                Input::Size(w, h) | Input::Resize((w, h), _) => minimized = w == 0 || h == 0,
-                _ => (),
-            }
-            // A hidden window draws nothing, as a minimized one.
-            #[cfg(feature = "resident")]
-            let minimized = minimized || targets.look.kept.now().0;
-            #[cfg(feature = "appearance")]
-            targets.look.apply(&mut display, minimized)?;
-            if app.animation.is_none() {
-                input = display.sample(input, &mut pending, || rx.try_recv().ok())?;
-            }
-            #[cfg(feature = "text-drag")]
-            let down = outgoing::receive(handle, &mut display, &mut input);
-            #[cfg(feature = "copy-text")]
-            press.set(input.press);
-            #[cfg(feature = "shortcut-menu")]
-            let request = shortcut::receive(&mut display, &mut input)?;
-            #[cfg(feature = "before-unload")]
-            let requested = matches!(input.input, Input::Close);
-            #[cfg(feature = "picker-result")]
-            let accepts = input.picker_acceptance();
-            let running = if cfg!(feature = "quads") {
-                let animation = app.animation.as_mut().map(|a| (a, start.elapsed()));
-                display.composed_text(input, animation, &show)?
-            } else {
-                display.deliver(input, |frame, pixels| {
-                    show(frame, Vec::new(), pixels, TextLayer::default()).map(|(f, _)| f)
-                })?
-            };
-            #[cfg(feature = "shell")]
-            {
-                shell::point(handle, &targets, display.host.cursor());
-                if let Some(opened) = opened.take() {
-                    opened(shell::Window::new(handle));
-                }
-            }
-            #[cfg(feature = "text-drag")]
-            if let Some(ticket) = down {
-                ticket.arm(targets.version.load(std::sync::atomic::Ordering::Acquire));
-            }
-            #[cfg(feature = "copy-text")]
-            press.set(None);
-            #[cfg(feature = "system-theme")]
-            if shade.replace(display.host.dark()) != Some(display.host.dark()) {
-                title_bar(display.host.dark());
-            }
-            if !running {
-                #[cfg(feature = "before-unload")]
-                if let Some(decisions) = &decisions {
-                    if !closing::commit(handle, decisions, &display)? {
-                        display.host.take_close();
-                        input = targets.capture(Input::Tick);
-                        continue;
-                    }
-                }
-                #[cfg(feature = "picker-result")]
-                if let Some((slot, tx)) = app.choice {
-                    if let Some(key) = display.host.root_string(slot).filter(|key| accepts(key)) {
-                        let _ = tx.send(key.to_owned());
-                    }
-                }
-                break;
-            }
-            #[cfg(feature = "resident")]
-            if let Some(show) = display.host.take_window() {
-                resident::ask(handle, show);
-            }
-            #[cfg(feature = "post-attention")]
-            if let Some(slot) = &targets.attention {
-                if display.host.take_post_attention()
-                    && minimized
-                    && slot.lock().unwrap().request(minimized_at)
-                {
-                    if unsafe { PostMessageW(handle as HWND, ATTENTION, 0, 0) } == 0 {
-                        slot.lock().unwrap().take(true);
-                    }
-                }
-            }
-            if let Some(slot) = &targets.caption {
-                let title = display
-                    .host
-                    .title()
-                    .filter(|s| !s.is_empty() && s.len() <= 4096 && !s.contains('\0'))
-                    .unwrap_or(&untitled);
-                if title != caption {
-                    title.clone_into(&mut caption);
-                    let wide = title.encode_utf16().chain([0]).collect();
-                    let notify = slot.lock().unwrap().replace(wide).is_none();
-                    if notify && unsafe { PostMessageW(handle as HWND, CAPTION, 0, 0) } == 0 {
-                        return Err(error("posting the window title"));
-                    }
-                }
-            }
-            #[cfg(feature = "fields")]
-            if !minimized {
-                entry::publish(handle, &mut display)?;
-            }
-            #[cfg(feature = "controls")]
-            if !minimized {
-                options::queue(handle, &mut display);
-            }
-            #[cfg(feature = "before-unload")]
-            if requested {
-                closing::notify(handle)?;
-            }
-            #[cfg(feature = "shortcut-menu")]
-            if let Some(at) = request {
-                shortcut::queue(handle, &display, at)?;
-            }
-            #[cfg(feature = "player")]
-            if let Some(player) = &playback {
-                let companion = display.host.companion();
-                let mut tracks = companion.audio.values();
-                let track = tracks.next();
-                if tracks.next().is_some() {
-                    return Err("Windows supports one active media element.".into());
-                }
-                let video = C::VIDEO
-                    && track.is_some_and(|t| {
-                        companion
-                            .nodes
-                            .get(&t.node)
-                            .is_some_and(|meta| meta.semantic_tag.as_deref() != Some("audio"))
-                    });
-                let timed = C::MEDIA_TIME || C::MEDIA_RATE;
-                let admission = targets.buttons.media().filter(|_| timed);
-                let pressed = display.host.pointer_pressed();
-                let idle = || {
-                    if timed && pending.is_none() {
-                        pending = rx.try_recv().ok();
-                    }
-                    timed && pending.is_none() && !pressed
-                };
-                let volume = track.and_then(|t| companion.audio_volume.get(&t.node).copied());
-                let rate = track
-                    .filter(|_| C::MEDIA_RATE)
-                    .map(|t| companion.audio_rate.get(&t.node).copied().unwrap_or(1.));
-                if let (Some(track), Some(event)) = (
-                    track,
-                    player.update(track, volume, rate, video, minimized, admission, idle),
-                ) {
-                    display.host.audio_event(&track.clone(), event)?;
-                    pending.get_or_insert_with(|| targets.capture(Input::Tick));
-                }
-            }
-            let clock = start.elapsed();
-            let deadline = display
-                .host
-                .deadline()
-                .map(|at| Duration::from_secs_f64(at / 1000.0));
-            let sample = app
-                .animation
-                .as_ref()
-                .filter(|_| !minimized)
-                .and_then(Animation::deadline);
-            input = if let Some(event) = pending.take() {
-                event
-            } else {
-                match deadline.into_iter().chain(sample).min() {
-                    Some(at) => {
-                        let wait = at.saturating_sub(clock);
-                        match rx.recv_timeout(wait) {
-                            Ok(event) => event,
-                            Err(RecvTimeoutError::Timeout) => targets.capture(Input::Tick),
-                            Err(RecvTimeoutError::Disconnected) => break,
-                        }
-                    }
-                    None => match rx.recv() {
-                        Ok(event) => event,
-                        Err(_) => break,
-                    },
-                }
-            };
-            // Neither a continuous input stream nor a timer faster than
-            // the display should starve the other.
-            display.host.wake(now())?;
-        }
-        Ok(())
-    })
 }
 
 #[cfg(not(feature = "warp"))]

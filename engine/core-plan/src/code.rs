@@ -36,22 +36,25 @@ pub(crate) use wheel::conditional_wheel_veto;
 pub use wheel::wheel_consumption;
 
 pub(crate) fn non_key_stop(plan: &exact_plan::Plan) -> bool {
-    use exact_plan::EventKind::{Key, Keycapture};
+    use exact_plan::EventKind::{Key, Keycapture, Keyup};
     plan.handlers.iter().any(|h| {
-        !matches!(h.event, Key | Keycapture)
+        !matches!(h.event, Key | Keycapture | Keyup)
             && action_command(plan, h.action, |name, _| name == "stopPropagation")
     })
 }
 
 /// A scalar shortcut owns the key unless its action controls event handling.
 /// A detailed handler can pass an unhandled key to its parent.
-#[cfg(any(exact_host_appkit, exact_key_routes))]
+#[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
 pub fn bubbling_keys(
     plan: &exact_plan::Plan,
 ) -> alloc::collections::BTreeSet<exact_plan::ActionsId> {
     plan.handlers
         .iter()
-        .filter(|h| h.event == exact_plan::EventKind::Key)
+        .filter(|h| {
+            use exact_plan::EventKind::{Key, Keyup};
+            matches!(h.event, Key | Keyup)
+        })
         .filter(|h| {
             let params = plan.action(h.action).params;
             params.len > h.args.len + 1
@@ -69,6 +72,8 @@ pub fn native_action_entries(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = exact_plan::ActionsId> + '_ {
     let mut seen = alloc::collections::BTreeSet::new();
+    let results = crate::REVEAL_RESULTS.then_some(plan).into_iter();
+    let results = results.map(exact_plan::Plan::result_actions);
     plan.handlers
         .iter()
         .map(|h| h.action)
@@ -79,6 +84,7 @@ pub fn native_action_entries(
         .chain(plan.sequences.iter().filter_map(|s| s.ended))
         .chain(plan.mutations.iter().filter_map(|m| m.then))
         .chain(plan.mutation_failures.iter().map(|m| m.action))
+        .chain(results.flatten())
         .filter(move |action| seen.insert(*action))
 }
 
@@ -131,10 +137,17 @@ pub fn clipboard_command(plan: &exact_plan::Plan, name: &str) -> bool {
     clipboard_command_for::<true>(plan, name)
 }
 
+const COPY_TEXT: &str = "copyText";
+
+/// A module alias can shadow the built-in command, even when it writes to the clipboard.
+pub fn builtin_clipboard_command(plan: &exact_plan::Plan) -> Option<&'static str> {
+    clipboard_command_for::<false>(plan, COPY_TEXT).then_some(COPY_TEXT)
+}
+
 fn clipboard_command_for<const PACKAGES: bool>(plan: &exact_plan::Plan, name: &str) -> bool {
     match plan.module_named(name) {
         Some(row) => PACKAGES && clipboard_module(plan, row),
-        None => name == "copyText",
+        None => name == COPY_TEXT,
     }
 }
 
@@ -144,7 +157,7 @@ pub fn clipboard_writer_required(plan: &exact_plan::Plan) -> bool {
 }
 
 fn clipboard_required_for<const PACKAGES: bool>(plan: &exact_plan::Plan) -> bool {
-    if plan.modules.is_empty() && !plan.strings.iter().any(|s| s == "copyText") {
+    if plan.modules.is_empty() && !plan.strings.iter().any(|s| s == COPY_TEXT) {
         return false;
     }
     native_action_entries(plan).any(|action| {
@@ -696,13 +709,12 @@ mod domain {
                     op,
                     Opcode::LoadSlot
                         | Opcode::LoadDerive
-                        | Opcode::PendingMutation
-                        | Opcode::FailedMutation
                         | Opcode::LoadItem
                         | Opcode::LoadIndex
                         | Opcode::LoadBound
                         | Opcode::LoadParam
-                ) || exact_core_eval::local_expression(op)
+                ) || (op.reads_mutation() && op != Opcode::FailureMutation)
+                    || exact_core_eval::local_expression(op)
                     || exact_core_eval::ResourcePart::from_opcode(op).is_some()
                     || (jump
                         && at < arg
@@ -887,7 +899,7 @@ mod domain {
     }
 
     // Persisted or host-supplied state can start outside the authored choices.
-    pub(crate) fn external_slot(p: &Plan, slot: SlotsId) -> bool {
+    pub fn external_slot(p: &Plan, slot: SlotsId) -> bool {
         p.surface == "terminal" || host_supplied(p, slot)
     }
 
@@ -920,12 +932,10 @@ mod domain {
 }
 
 pub use domain::{
-    display_toggles, literal_numbers, literal_values, optional_displays, plain_list_border,
-    result_has, result_literals,
+    display_toggles, external_slot, literal_numbers, literal_values, optional_displays,
+    plain_list_border, result_has, result_literals,
 };
-pub(crate) use domain::{
-    external_slot, local_display_guard, scheme_match, value_expr, values as binding_values,
-};
+pub(crate) use domain::{local_display_guard, scheme_match, value_expr, values as binding_values};
 
 pub(crate) use scalar::{boolean_choice, filter_choice};
 #[cfg(not(exact_core_no_std))]

@@ -1,4 +1,5 @@
 check = "cargo test -p exact-apple-tool --test simulator -- --ignored --test-threads=1 share::a_share"
+builds = "Build the sharing apps and their extensions with generated core links."
 
 exclusive = ["simulator", "cache:apple-session"]
 prebuilt = ["cache:apple-simulator"]

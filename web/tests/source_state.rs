@@ -872,20 +872,18 @@ fn seeded_a_login_generation_sent_to_another_origin_is_refused() {
         assert_eq!(asked(&html.replace(guard, "false")), json!([own]));
     }
 }
-/// P9: a plan with no component-owned resource under a region arm has no
-/// mount entry, so its resource rows keep their arrow gates and its pages
-/// their bytes.
+/// P9: a plan whose resources are all asked at once has no second gate entry, so its rows keep
+/// their arrow gates and its pages their bytes.
 #[test]
 fn apps_without_a_mount_entry_emit_no_stand_in_reset() {
-    for app in ["hello", "notes", "shop"] {
+    for app in ["hello", "shop"] {
         let plan = contract::compile_path(&root().join(format!("apps/{app}/app.contract")))
             .unwrap_or_else(|e| panic!("{app}: {e}"));
         let mounts = plan.resources.iter().filter(|r| r.gate.len == 2).count();
         assert_eq!(mounts, 0, "{app}");
     }
 }
-/// Resources with one gate entry or none: a root resource behind `when`,
-/// one without, and a component's own outside every arm.
+/// A root resource behind `when`, one without, and a component's own outside every arm.
 const ROOT_ONLY: &str = r#"source receive(id: string) as shape string
   url "https://cards.example/{id}"
 
@@ -909,8 +907,8 @@ component Card
   view
     text own testId="own"
 "#;
-/// P9: a page whose rows have one gate entry or none has no code for an unmounted instance.
-/// Seed: a page with a mount entry, with and without a keyed resource, has that code.
+/// P9: a page whose resources have no `when` and sit under no arm has no code to drop an answer.
+/// Seed: a page with either, with and without a keyed resource, has that code.
 #[test]
 fn seeded_pages_without_a_mount_entry_put_no_stand_in_back() {
     let anchor = "  state shown = true\n";
@@ -919,12 +917,15 @@ fn seeded_pages_without_a_mount_entry_put_no_stand_in_back() {
         let each = "  state keys = [\"k\"]\n  resource answers = receive(key) for key in keys as shape string\n";
         source.replace(anchor, &format!("{anchor}{each}"))
     };
+    let ungated = ROOT_ONLY.replace(" when shown", "");
     let auth = include_str!("auth-cookie/app.contract").to_owned();
     let auth_manifest = include_str!("auth-cookie/app.json");
     for (source, manifest, mounted) in [
-        (ROOT_ONLY.to_owned(), MOUNTED_APP, false),
-        (keyed(ROOT_ONLY), MOUNTED_APP, false),
-        (auth, auth_manifest, false),
+        (ungated.clone(), MOUNTED_APP, false),
+        (keyed(&ungated), MOUNTED_APP, false),
+        (ROOT_ONLY.to_owned(), MOUNTED_APP, true),
+        (keyed(ROOT_ONLY), MOUNTED_APP, true),
+        (auth, auth_manifest, true),
         (MOUNTED.to_owned(), MOUNTED_APP, true),
         (keyed(MOUNTED), MOUNTED_APP, true),
     ] {
@@ -1282,6 +1283,155 @@ component App:
     });
 }
 
+/// Each pointer has its own source on one page, and all of them answer like the engine.
+#[test]
+fn seeded_declared_http_failure_reason_follows_a_json_pointer() {
+    let cases = [
+        (
+            "/error/code",
+            r#"{"error":{"code":"not_available","message":"Gone."}}"#,
+            "not_available",
+        ),
+        (
+            "/error/code",
+            r#"{"error":{"code":"gone"},"reason":"duplicate"}"#,
+            "duplicate",
+        ),
+        (
+            "/error/code",
+            r#"{"error":{"code":"closed"},"reason":""}"#,
+            "closed",
+        ),
+        ("/error/code", "{}", ""),
+        ("/error/code", r#"{"code":"top"}"#, ""),
+        ("/error/code", r#"{"error":"gone"}"#, ""),
+        ("/error/code", r#"{"error":null}"#, ""),
+        ("/error/code", r#"{"error":[{"code":"gone"}]}"#, ""),
+        ("/error/code", r#"{"error":{"code":7}}"#, ""),
+        ("/error/code", r#"{"error":{"code":""}}"#, ""),
+        ("/error/code", r#"{"error":{"code":{"code":"deep"}}}"#, ""),
+        (
+            "/error/code",
+            r#"{"error":{"code":"first"},"error":{"code":"last"}}"#,
+            "last",
+        ),
+        (
+            "/error/code",
+            r#"{"error":{"code":"first"},"error":{}}"#,
+            "",
+        ),
+        ("/error/code", r#"{"error":{"code":"invalid"}}x"#, ""),
+        ("/error/code", "", ""),
+        ("/error", r#"{"error":"flat"}"#, "flat"),
+        ("/reason/code", r#"{"reason":{"code":"inside"}}"#, "inside"),
+        (
+            "/errors/0/code",
+            r#"{"errors":[{"code":"one"},{"code":"two"}]}"#,
+            "one",
+        ),
+        ("/errors/0/code", r#"{"errors":[]}"#, ""),
+        (
+            "/errors/0/code",
+            r#"{"errors":{"0":{"code":"member"}}}"#,
+            "member",
+        ),
+        ("/errors/00/code", r#"{"errors":[{"code":"one"}]}"#, ""),
+        ("/errors/length", r#"{"errors":["one"]}"#, ""),
+        ("/0/code", r#"[{"code":"listed"}]"#, "listed"),
+        (
+            "/a~1b/~0c/~01",
+            r#"{"a/b":{"~c":{"~1":"escaped"}}}"#,
+            "escaped",
+        ),
+        ("/a.b/échec", r#"{"a.b":{"échec":"dotted"}}"#, "dotted"),
+        // The publisher uses these texts as markers.
+        ("/*}else{*/x", r#"{"*}else{*":{"x":"mark"}}"#, "mark"),
+        (
+            "/*refusal-path{*/x",
+            r#"{"*refusal-path{*":{"x":"mark"}}"#,
+            "mark",
+        ),
+        ("/*}refusal*/x", r#"{"*}refusal*":{"x":"mark"}}"#, "mark"),
+        (
+            "/function snapshot(",
+            r#"{"function snapshot(":"mark"}"#,
+            "mark",
+        ),
+        (
+            "/data-exact-route-requests",
+            r#"{"data-exact-route-requests":"mark"}"#,
+            "mark",
+        ),
+        ("/</script>", r#"{"<":{"script>":"mark"}}"#, "mark"),
+    ];
+    let mut pointers = cases.map(|(pointer, ..)| pointer).to_vec();
+    pointers.dedup();
+    // The plain name on the `api` shares the page with the pointers that replace it.
+    let mut source = "api demo:\n  url \"https://posts.example\"\n  refusal \"error\"\n  source plain() -> string:\n    post \"/posts\"\n".to_owned();
+    let mut actions = "  action plain:\n    send result = demo.plain()\n".to_owned();
+    let mut buttons = "      button(\"Send\", press=plain, testId=\"plain\")\n".to_owned();
+    for (i, pointer) in pointers.iter().enumerate() {
+        source += &format!(
+            "  source s{i}() -> string:\n    post \"/posts\"\n    refusal {}\n",
+            json!(pointer)
+        );
+        actions += &format!("  action s{i}:\n    send result = demo.s{i}()\n");
+        buttons += &format!("      button(\"Send\", press=s{i}, testId=\"s{i}\")\n");
+    }
+    source += &format!("component App:\n  mutation result as shape string\n{actions}  view:\n    column:\n{buttons}      text(match failure(result) {{ case some(f) => `${{f.code}}|${{f.reason}}`, case none => \"none\" }}, testId=\"why\")\n");
+    let mut asked = cases
+        .map(|(pointer, body, reason)| {
+            let at = pointers.iter().position(|p| *p == pointer).unwrap();
+            (format!("s{at}"), body, reason)
+        })
+        .to_vec();
+    asked.push(("plain".into(), r#"{"error":"named"}"#, "named"));
+    asked.push(("plain".into(), r#"{"error":{"code":"nested"}}"#, ""));
+    let mut steps = Vec::new();
+    for (i, (button, body, _)) in asked.iter().enumerate() {
+        steps.push(json!({"press":button}));
+        steps.push(json!({"reply":i,"status":409,"rawBody":body,"pollute":*body=="{}"}));
+    }
+    let frames = failure_frames(&source, json!(steps));
+    for (i, (_, body, reason)) in asked.iter().enumerate() {
+        let code = if reason.is_empty() { "error" } else { reason };
+        assert_eq!(
+            frames[2 * i + 2]["why"],
+            format!("{code}|{reason}"),
+            "{body}"
+        );
+    }
+    let html = mounted_html(&source, MOUNTED_APP, true);
+    for (from, to) in [
+        ("field[0]==='/'?at(field):", ""),
+        (".replaceAll('~1','/').replaceAll('~0','~')", ""),
+        ("typeof value==='string'?value:''", "String(value)"),
+    ] {
+        assert!(html.contains(from), "{from}");
+        let page = json!({"html":html.replacen(from, to, 1), "steps":steps, "ids":["why"]});
+        assert_ne!(hostless(&page).unwrap()["frames"], frames, "{from}");
+    }
+
+    // One reader serves the answer and the error when a source has both pointers.
+    let read = REFUSAL_READ.replace("\"error\"", "\"/error/code\"");
+    let steps = json!([{"reply":0,"status":404,"body":{"error":{"code":"gone"},"data":"private"}},
+        {"press":"again"},{"reply":1,"body":{"error":{"code":"ignored"},"data":"accepted"}}]);
+    for (source, readers) in [
+        (read.clone(), 1),
+        (read.replace("  pointer \"/data\"\n", ""), 1),
+        (REFUSAL_READ.replace("  pointer \"/data\"\n", ""), 0),
+    ] {
+        let html = mounted_html(&source, MOUNTED_APP, false);
+        assert_eq!(html.matches("function $pointer(").count(), readers);
+        if readers == 1 {
+            assert_eq!(
+                failure_frames(&source, steps.clone())[1]["why"],
+                "gone|gone"
+            );
+        }
+    }
+}
+
 #[test]
 fn refusal_named_like_a_route_launch_keeps_the_initial_inventory_request() {
     let field = "data-exact-route-requests";
@@ -1317,3 +1467,6 @@ fn declared_http_failure_reason_preserves_template_hooks() {
 
 #[path = "support/reread.rs"]
 mod reread;
+
+#[path = "support/shared_answers.rs"]
+mod shared_answers;

@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod grants;
-pub use grants::{append_fetch_grants, StatelessGrants};
+pub use grants::{append_fetch_grants, StatelessGrants, Trailer};
 pub mod execution_mode;
 pub use execution_mode::{
     global_access, ExecutionMode, GlobalAccess, GlobalRule, SubtleCryptoGroup,
@@ -129,6 +129,11 @@ impl CompiledModule {
     /// Carry the app's `net.fetch` grant lines after the flags, for the HTTP capability.
     pub fn with_fetch_grants(mut self, lines: &[String]) -> Self {
         append_fetch_grants(lines, &mut self.bytes);
+        self
+    }
+
+    pub fn with_secret_grants(mut self, lines: &[String]) -> Self {
+        grants::append_lines(grants::SECRET_TAG, lines, &mut self.bytes);
         self
     }
 }

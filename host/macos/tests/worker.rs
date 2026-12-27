@@ -60,6 +60,44 @@ fn layout_pan_selects_captured_input_without_pointer_handlers() {
 }
 
 #[test]
+fn a_neutral_value_a_stepper_and_a_spoken_text_link_only_where_used() {
+    let config = MacosAppConfig::defaults_for("Cards");
+    for (attrs, neutral, stepper, spoken) in [
+        ("", false, false, false),
+        ("-exact-neutral-value=50", true, false, false),
+        ("appearance=\"-exact-stepper\"", false, true, false),
+        ("aria-valuetext=\"Half\"", false, false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    input type=\"range\" {attrs} aria-label=\"Cards\"\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("slider.neutralValue = "), neutral, "{attrs}");
+        assert_eq!(swift.contains("class SceneStepperView"), stepper, "{attrs}");
+        let speaks = swift.contains("cell.setAccessibilityValueDescription(");
+        assert_eq!(speaks, spoken, "{attrs}");
+        assert_eq!(selected.archive_plan.slider_text, spoken, "{attrs}");
+    }
+}
+
+#[test]
+fn a_color_well_links_only_with_a_color_input() {
+    let config = MacosAppConfig::defaults_for("Tint");
+    for kind in ["color", "date", "email"] {
+        let source =
+            format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Tint\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, swift) = emit_links(&selected);
+        for class in ["class SceneColorWellView", "struct ColorChoice"] {
+            assert_eq!(swift.contains(class), kind == "color", "{kind} {class}");
+        }
+    }
+}
+
+#[test]
 fn worker_windows_only_buffer_opening_keys_when_the_plan_can_use_them() {
     for (binding, child, needed, ordered) in [
         ("", "text \"No keys\"", false, false),
@@ -208,15 +246,38 @@ fn tab_ranks_link_only_for_plans_with_a_tab_index() {
 }
 
 #[test]
+fn the_focus_of_any_element_but_a_field_links_the_window_report() {
+    let config = MacosAppConfig::defaults_for("Focus");
+    for (element, linked) in [
+        ("button \"Go\" press=note", false),
+        ("input focus=note blur=note aria-label=\"Name\"", false),
+        ("column tabindex=0 focus=note", true),
+        ("button \"Go\" blur=note", true),
+        ("column focusin=note", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state count = 0\n  action note:\n    count = count + 1\n  view:\n    column:\n      {element}\n"
+        ))
+        .unwrap();
+        let (_, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        let report = format!("let macFocusEvents: Bool = {linked}");
+        assert!(swift.contains(&report), "{element}");
+    }
+}
+
+#[test]
 fn return_presses_links_the_default_only_for_a_marked_header() {
     let config = MacosAppConfig::defaults_for("Editor");
     let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract");
     let plain = editor.replace(r#" -exact-return-presses="default""#, "");
-    for (source, enabled) in [(editor, true), (plain.as_str(), false)] {
+    let default = r#" -exact-return-presses="default""#;
+    let role = editor.replace(default, r#" -exact-button-role="confirm""#);
+    for (source, enabled) in [(editor, true), (&role, true), (&plain, false)] {
         let plan = contract::compile(source).unwrap();
         let selected = select_for_plan(&plan, &config, true);
         let (_, swift) = emit_links(&selected);
         assert_eq!(selected.archive_plan.header_default, enabled);
+        assert_eq!(swift.contains("SwiftUI.framework"), enabled);
         assert!(!selected.return_presses && !selected.alert_default);
         assert_eq!(swift.contains("window.defaultButtonCell = cell"), enabled);
     }
@@ -378,7 +439,7 @@ fn element_reveal_only_links_with_a_scroll_command() {
         assert_eq!(selected.host_commands, enabled);
         assert_eq!(selected.reveal, enabled);
         let (_, swift) = emit_links(&selected);
-        assert_eq!(swift.contains("macRevealOrigin("), enabled);
+        assert_eq!(swift.contains("func revealOffset("), enabled);
         let product =
             exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission)
                 .unwrap();
@@ -393,6 +454,30 @@ fn element_reveal_only_links_with_a_scroll_command() {
             .unwrap();
         assert_eq!(mask & exact_core_plan::HOST_COMMANDS != 0, enabled);
         exact_core_link::admit_ios(&plan, false).unwrap();
+    }
+}
+
+#[test]
+fn a_reveal_that_names_an_action_is_answered_where_nothing_scrolls() {
+    for (then, observer) in [("", false), (", then=finished", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = "@then/finished"
+  action finished(outcome: string):
+    last = outcome
+  action run:
+    scrollIntoView("end"{then})
+  view:
+    column:
+      button "Run" press=run
+      text last id="end"
+"#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Reveal"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("final class RevealResults"), observer);
+        assert_eq!(swift.contains("func revealOffset("), observer);
     }
 }
 
@@ -424,6 +509,7 @@ fn window_commands_link_without_a_field_or_a_sibling() {
         ("focus()", true),
         ("hideWindow()", true),
         ("exitFullscreen()", true),
+        ("requestFullscreen()", true),
         ("setWindowOpacity(0.25)", true),
         (r#"focus("editor")"#, false),
         ("blur()", false),
@@ -1133,13 +1219,14 @@ fn worker_opens_only_a_literal_cover_root_before_the_first_frame() {
 }
 
 #[test]
-fn only_controlled_content_editors_link_mac_growth() {
+fn only_controlled_content_and_named_font_editors_link_mac_growth() {
     let config = MacosAppConfig::defaults_for("Compose");
     for (style, growing) in [
         ("", false),
         (r#"field-sizing="fixed""#, false),
         (r#"resize="none""#, false),
         (r#"markup="markdown""#, false),
+        (r#"font-family="Georgia, serif""#, true),
         (r#"field-sizing="content""#, true),
         (r#"field-sizing="content" markup="markdown""#, true),
         (r#"field-sizing="content" resize="none""#, true),

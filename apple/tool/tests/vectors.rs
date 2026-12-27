@@ -499,3 +499,15 @@ for flags in [8, 16, 32, 64, 128] as [UInt8] {
 
 #[path = "vectors/clips.rs"]
 mod clips;
+
+#[path = "vectors/gradients.rs"]
+mod gradients;
+
+#[path = "vectors/motion.rs"]
+mod motion;
+
+#[path = "vectors/dashes.rs"]
+mod dashes;
+
+#[path = "vectors/loops.rs"]
+mod loops;

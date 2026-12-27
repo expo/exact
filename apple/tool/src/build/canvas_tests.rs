@@ -16,21 +16,49 @@ fn unreadable_caltrain_fixture_is_internal() {
 
 #[test]
 fn canvas_button_hints_follow_the_plan_or_reload_capability() {
-    for (attribute, hints) in [("", false), (r#"aria-description="Sends a copy""#, true)] {
-        let plan = contract::compile(&format!(
-            "component App:\n  view:\n    button \"Share\" {attribute}\n"
-        ))
-        .unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    for (attribute, hints) in [
+        ("", false),
+        (r#"aria-description="Sends a copy""#, true),
+        (r#"aria-describedby="note""#, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      button "Share" {attribute}
+      text "Sends a copy" id="note"
+"#
+        );
+        fs::write(&entry, source).unwrap();
+        let compiled = contract::compile_path_ported_for_target(&entry, "ios").unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+            panic!("expected an ordinary plan");
+        };
         let config = Configuration::for_plan(&plan, false);
-        for (ibex_carrier, app_http) in [(false, false), (true, false), (true, true)] {
+        for [ibex_carrier, app_http, app_upload, app_download, app_secrets] in [
+            [false; 5],
+            [true, false, false, false, false],
+            [true, true, false, false, false],
+            [true, true, true, false, false],
+            [true, true, true, true, false],
+            [true, false, false, false, true],
+        ] {
             let fixed = Host::Standalone {
                 ibex_carrier,
                 app_http,
+                app_upload,
+                app_download,
+                app_secrets,
             };
             let flags = config.rust_flags(fixed, false);
             assert_eq!(flags.contains("exact_advisory"), hints);
-            assert!(!flags.contains("exact_popover_side"));
+            assert!(!flags.contains("exact_popover_"));
             assert_eq!(flags.contains("exact_app_http"), app_http);
+            assert_eq!(flags.contains("exact_app_upload"), app_upload);
+            assert_eq!(flags.contains("exact_app_download"), app_download);
+            assert_eq!(flags.contains("exact_app_secrets"), app_secrets);
         }
         let flags = Configuration::for_plan(&plan, true)
             .rust_flags(Host::Resident(ResidentKind::Canvas), true);
@@ -38,6 +66,34 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
         assert!(flags.contains("exact_popover_side"));
         assert!(!flags.contains("exact_app_http"));
     }
+}
+
+#[test]
+fn a_canvas_app_reads_languages_when_it_declares_one_and_the_shared_host_always() {
+    let source = "component App:\n  view:\n    column:\n      text \"One\"\n";
+    for (source, declared) in [
+        (source.to_owned(), false),
+        (source.replace("\"One\"", "\"One\" lang=\"ja\""), true),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let fixed = Host::Standalone {
+            ibex_carrier: false,
+            app_http: false,
+            app_upload: false,
+            app_download: false,
+            app_secrets: false,
+        };
+        for (host, reads) in [
+            (fixed, declared),
+            (Host::Resident(ResidentKind::Canvas), true),
+        ] {
+            let resident = matches!(host, Host::Resident(_));
+            let flags = Configuration::for_plan(&plan, resident).rust_flags(host, false);
+            assert_eq!(flags.contains("exact_text_language"), reads, "{flags}");
+        }
+    }
+    let shared = prebuilt::Recipe::new(ResidentKind::Core).rust_flags(true, None);
+    assert!(shared.contains("exact_text_language"));
 }
 
 #[test]
@@ -49,6 +105,9 @@ fn canvas_links_the_systems_distances_for_its_gap_or_an_edit() {
         let fixed = Host::Standalone {
             ibex_carrier: false,
             app_http: false,
+            app_upload: false,
+            app_download: false,
+            app_secrets: false,
         };
         let config = Configuration::for_plan(&plan, false);
         for (host, development, links) in [
@@ -75,6 +134,9 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
             Host::Standalone {
                 ibex_carrier: true,
                 app_http: false,
+                app_upload: false,
+                app_download: false,
+                app_secrets: false,
             },
             bundled,
             canvas,
@@ -83,14 +145,18 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
             Host::Standalone {
                 ibex_carrier: false,
                 app_http: false,
+                app_upload: false,
+                app_download: false,
+                app_secrets: false,
             },
             canvas,
             canvas,
         ),
         (resident, canvas, remote),
     ] {
-        let (path, _) = write_shim(&app, out.path(), host, false).unwrap();
-        let manifest: toml::Value = toml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let shim = Shim::write(&app, out.path(), host, false).unwrap();
+        let manifest: toml::Value =
+            toml::from_str(&fs::read_to_string(shim.manifest).unwrap()).unwrap();
         for (name, expected) in [
             ("exact-apple-session", session),
             ("exact-apple-development", development),
@@ -102,6 +168,76 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
             );
         }
     }
+}
+
+#[test]
+fn a_refused_data_crate_is_a_finding_about_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    fs::create_dir(app.path().join("data")).unwrap();
+    let manifest = app.path().join("data/Cargo.toml");
+    fs::write(manifest, "[package]\nname = \"empty-data\"\n").unwrap();
+    let plan = contract::compile(include_str!("../../tests/canvas/resident/app.contract")).unwrap();
+    let refusal = crate::selection::canvas(&plan, app.path()).unwrap_err();
+    assert!(matches!(refusal, Failure::Check(_)), "{refusal}");
+    assert!(refusal
+        .to_string()
+        .contains("implements DataSource 0 times"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_canvas_takes_the_apps_lock_configuration_and_state() {
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path().join("app");
+    resident::copy(&root().join("apple/tool/tests/canvas/workspace"), &app).unwrap();
+    // A path in a manifest is relative to it.
+    let edit = |file: &str, from: &str, to: &str| {
+        let text = fs::read_to_string(app.join(file)).unwrap();
+        assert!(text.contains(from), "{file}: {from}");
+        fs::write(app.join(file), text.replace(from, to)).unwrap();
+    };
+    edit("Cargo.toml", "../../../../..", root().to_str().unwrap());
+    let host = Host::Resident(ResidentKind::Canvas);
+    let target = scratch.path().join("target");
+    let command = || -> Result<_> {
+        let shim = Shim::write(&app, scratch.path(), host, false)?;
+        let flags = "['--cfg','exact_canvas_draw']";
+        let triple = catalogue::target(true);
+        let mut args = cargo_args(&["build"], triple, &target, &shim.manifest, flags)?;
+        let cargo = shim.cargo(&target, &mut args)?;
+        Ok((shim, cargo, args))
+    };
+
+    let (shim, cargo, args) = command().unwrap();
+    // A `--config` in `args` replaces each one before the subcommand.
+    assert_eq!(cargo.get_args().count(), 0);
+    let data = app.canonicalize().unwrap().join("data");
+    assert_eq!(cargo.get_current_dir(), Some(data.as_path()));
+    assert!(args.iter().any(|arg| arg == "--locked"), "{args:?}");
+    assert!(!args.iter().any(|arg| arg == "--offline"), "{args:?}");
+    let shim = shim.manifest.parent().unwrap();
+    let read = |file: &str| fs::read_to_string(shim.join(file)).unwrap();
+    assert!(read("Cargo.lock").contains("harbor.invalid"));
+    assert!(read("link.rs").contains("app_data::feeds::Feeds"));
+
+    // The app has a table for the target, so Cargo reads no `build.rustflags`.
+    assert!(
+        !args.iter().any(|arg| arg.starts_with("build.rustflags")),
+        "{args:?}"
+    );
+    assert!(!read("release.toml").contains("rustflags"));
+    let joined = args
+        .iter()
+        .filter_map(|arg| arg.strip_prefix("target."))
+        .collect::<String>();
+    for flag in ["--cfg harbor", "--cfg exact_canvas_draw", "=.=exact3"] {
+        assert!(joined.contains(flag), "{flag}: {joined}");
+    }
+
+    fs::remove_file(app.join("Cargo.lock")).unwrap();
+    let refusal = command().err().unwrap().to_string();
+    let expected = "does not use tides 1.2.0. Run cargo generate-lockfile --manifest-path";
+    assert!(refusal.contains(expected), "{refusal}");
 }
 
 #[test]
@@ -117,6 +253,9 @@ fn canvas_catalogs_select_the_reader_and_device_languages() {
             Host::Standalone {
                 ibex_carrier: false,
                 app_http: false,
+                app_upload: false,
+                app_download: false,
+                app_secrets: false,
             },
             Host::Resident(ResidentKind::Canvas),
         ] {
@@ -323,9 +462,8 @@ fn canvas_archives_use_the_snapshot_with_a_workspace_wrapper_configured() {
     fs::create_dir(&workspace).unwrap();
     let _cleanup = prebuilt::Building(workspace.clone());
     fs::create_dir_all(workspace.join("toolchain/device")).unwrap();
-    for input in [catalogue::RELEASE_CONFIG, catalogue::REMAP_WRAPPER] {
-        fs::copy(root().join(input), workspace.join(input)).unwrap();
-    }
+    let input = catalogue::REMAP_WRAPPER;
+    fs::copy(root().join(input), workspace.join(input)).unwrap();
     let manifest = workspace.join("Cargo.toml");
     fs::write(&manifest, "[package]\nname = 'canvas-probe'\nversion = '0.0.0'\n[lib]\npath = 'lib.rs'\ncrate-type = ['staticlib']\n").unwrap();
     let source = workspace.join("wrapper-source.rs");
@@ -391,6 +529,9 @@ fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
     let standalone = Host::Standalone {
         ibex_carrier: false,
         app_http: false,
+        app_upload: false,
+        app_download: false,
+        app_secrets: false,
     };
     for host in [
         standalone,
@@ -406,6 +547,35 @@ fn resident_canvas_captures_presses_without_a_reader_in_the_initial_plan() {
         assert_eq!(rust.contains("exact_press_detail"), resident);
         assert_eq!(rust.contains("exact_canvas_field_events"), resident);
         assert_eq!(swift, resident);
+    }
+}
+
+#[test]
+fn a_development_host_takes_the_keys_of_the_apps_canvas() {
+    for (attributes, chosen) in [
+        ("", (false, false)),
+        ("tabindex=0 keydown=hear", (true, false)),
+        ("tabindex=0 keydown=hear inputmode=\"text\"", (true, true)),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action hear(key: string):
+    last = key
+  view:
+    canvas surface=rectangle(2) width=12 height=12 {attributes}
+"#
+        ))
+        .unwrap();
+        for resident in [false, true] {
+            let config = Configuration::for_plan(&plan, resident);
+            assert_eq!(
+                (config.key_canvas, config.canvas_keyboard),
+                chosen,
+                "{attributes} {resident}"
+            );
+            assert_eq!(config.field_keys, chosen.0, "{attributes}");
+        }
     }
 }
 
@@ -437,7 +607,10 @@ fn canvas_composition_uses_the_shown_native_entry() {
             .rust_flags(
                 Host::Standalone {
                     ibex_carrier: false,
-                    app_http: false
+                    app_http: false,
+                    app_upload: false,
+                    app_download: false,
+                    app_secrets: false,
                 },
                 false
             )
@@ -447,11 +620,15 @@ fn canvas_composition_uses_the_shown_native_entry() {
 
 #[test]
 fn popover_side_matches_the_resident_and_canvas_archive() {
-    let plan = crate::build::scene_headers::panel(r#"position-area="right""#);
+    let plan = crate::build::scene_headers::panel(r#"position-anchor="--word""#);
     let fixed = Host::Standalone {
         ibex_carrier: false,
         app_http: false,
+        app_upload: false,
+        app_download: false,
+        app_secrets: false,
     };
     let flags = Configuration::for_plan(&plan, false).rust_flags(fixed, false);
     assert!(flags.contains("exact_popover_side"), "{flags}");
+    assert!(flags.contains("exact_popover_anchor"), "{flags}");
 }

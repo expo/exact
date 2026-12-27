@@ -22,118 +22,7 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
     let beside = |first: &str, second: &str| format!("{first}\n      {second}");
     let automatic = format!("{video} autoplay=true paused=true");
     let replaced = format!("video src={choice} paused=true");
-    // With the types it records, whether an element gets commands and whether its source changes.
-    for (element, types, commands, sources) in [
-        (image, r#""load""#, false, false),
-        (r#"image same alt="" load=hear"#, r#""load""#, false, false),
-        (
-            &format!(r#"image {choice} alt="" load=hear"#),
-            r#""load""#,
-            false,
-            true,
-        ),
-        (
-            &format!("{video} paused=true canplay=hear"),
-            r#""canplay", "pause", "play""#,
-            true,
-            false,
-        ),
-        (&format!("{video} play=hear"), r#""play""#, false, false),
-        (&plays, r#""pause", "play""#, true, false),
-        (
-            &format!("{video} error=fail timeupdate=move durationchange=move"),
-            r#""durationchange", "error", "timeupdate""#,
-            false,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=true paused=true play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=true paused=(heard > 0) play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=true paused=false play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=false paused=true play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=(heard == 0) paused=true play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &format!("{video} autoplay=(heard > 0) paused=true play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (&moves, r#""seeking", "timeupdate""#, true, false),
-        // An action can also control a player beside the element that reported the event.
-        (
-            &beside(&plays, &automatic),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
-        (&beside(&plays, &replaced), r#""pause", "play""#, true, true),
-        (
-            &beside(&moves, &format!("video src={moved} currentTime=at")),
-            r#""seeking", "timeupdate""#,
-            true,
-            true,
-        ),
-        (
-            &beside(image, &automatic),
-            r#""load", "pause", "play""#,
-            true,
-            false,
-        ),
-        (
-            &beside(image, &replaced),
-            r#""load", "pause", "play""#,
-            true,
-            true,
-        ),
-        // A row keeps its source when its list does, also behind a component's prop.
-        (
-            &row(r#"["https://example.com/a.svg"]"#),
-            r#""load""#,
-            false,
-            false,
-        ),
-        (&row(&format!("[{choice}]")), r#""load""#, false, true),
-        // A component keeps the source that it starts with.
-        (
-            &format!("if heard > 0:\n        {still}\n      {still}"),
-            r#""load""#,
-            false,
-            false,
-        ),
-        // The document has only the image.
-        (
-            &format!(
-                "{image}\n      if heard > 0:\n        {video} currentTime=at timeupdate=move"
-            ),
-            r#""load""#,
-            false,
-            false,
-        ),
-    ] {
+    let check = |element: &str, types: &str, commands: bool, sources: bool| {
         let (_dir, request) = crate::regressions_tests::fixture(&format!(
             r#"type Card = {{ image: string }}
 component App:
@@ -190,7 +79,56 @@ component Still(start: string, loaded: action()):
         for recorder in ["r._media", "e._media", "_early", "_load"] {
             assert!(!js.contains(recorder), "{element}: {recorder}");
         }
+    };
+    let playback = r#""pause", "play""#;
+    let video_events = |attrs: &str, types, commands| {
+        check(&format!("{video} {attrs}"), types, commands, false);
+    };
+    for attrs in [
+        "paused=true",
+        "autoplay=true paused=true",
+        "autoplay=true paused=(heard > 0)",
+        "autoplay=true paused=false",
+        "autoplay=false paused=true",
+        "autoplay=(heard == 0) paused=true",
+        "autoplay=(heard > 0) paused=true",
+    ] {
+        video_events(&format!("{attrs} play=hear"), playback, true);
     }
+    video_events("play=hear", r#""play""#, false);
+    video_events(
+        "paused=true canplay=hear",
+        r#""canplay", "pause", "play""#,
+        true,
+    );
+    video_events(
+        "error=fail timeupdate=move durationchange=move",
+        r#""durationchange", "error", "timeupdate""#,
+        false,
+    );
+    let seeking = r#""seeking", "timeupdate""#;
+    check(&moves, seeking, true, false);
+    let other = format!("video src={moved} currentTime=at");
+    check(&beside(&moves, &other), seeking, true, true);
+    // An action can also control a player beside the element that reported the event.
+    for (player, changes) in [(&automatic, false), (&replaced, true)] {
+        check(&beside(&plays, player), playback, true, changes);
+        let both = r#""load", "pause", "play""#;
+        check(&beside(image, player), both, true, changes);
+    }
+    // A row keeps its source when its list does, also behind a component's prop.
+    let load = |element: &str, changes| check(element, r#""load""#, false, changes);
+    load(image, false);
+    load(r#"image same alt="" load=hear"#, false);
+    load(&format!(r#"image {choice} alt="" load=hear"#), true);
+    load(&row(r#"["https://example.com/a.svg"]"#), false);
+    load(&row(&format!("[{choice}]")), true);
+    load(
+        &format!("if heard > 0:\n        {still}\n      {still}"),
+        false,
+    );
+    let later = format!("if heard > 0:\n        {moves}");
+    load(&beside(image, &later), false);
     // Their modules send the `load` of a native view and of a frame, and the `error` of a canvas.
     let (_dir, request) = crate::regressions_tests::fixture(
         r#"type Hud = { count: number }
@@ -229,4 +167,69 @@ component App:
         assert!(html.contains(sender), "{sender}");
     }
     assert!(!html.contains("r._media"));
+}
+
+/// A split page's script is in modules, so the preview script can mount a frame first.
+#[test]
+fn only_a_preview_with_a_message_action_keeps_messages() {
+    let publish = |attrs: &str, head: serde_json::Value, development| {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+  page "/page/:slug" render=build pages=["one", "two"]
+  notfound render=build
+component App:
+  state heard = ""
+  action loaded:
+    heard = "load"
+  action hear(value: string):
+    heard = value
+  view:
+    column:
+      iframe src="https://example.com/a" sandbox="allow-scripts allow-same-origin" title="A" {attrs}
+      text heard
+      button "Hear" press=loaded
+"#
+        );
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = development;
+        let manifest = serde_json::json!({
+            "app": {"id": "test.previews", "name": "Previews"},
+            "web_previews": {"origin": "https://example.com"},
+            "host": {"web": {"head": head}},
+        });
+        std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
+        let files = crate::prepare(&request).unwrap().files;
+        let text = |name: &str| {
+            let named = |(path, _): &(&String, &Vec<u8>)| path.starts_with(name);
+            let files = files.iter().filter(named);
+            files
+                .map(|(_, bytes)| String::from_utf8_lossy(bytes))
+                .collect::<String>()
+        };
+        (text("exact-preview."), text("index.html"), text("regions/"))
+    };
+    let none = || serde_json::json!([]);
+    let (preview, page, regions) = publish("load=loaded", none(), false);
+    assert!(!preview.contains("_hears") && !preview.contains("/*preview."));
+    assert!(!page.contains("_hears") && !regions.contains("_hears"));
+    let (preview, page, regions) = publish("load=loaded message=hear", none(), false);
+    assert!(preview.contains("_hears") && !preview.contains("/*preview."));
+    assert!(!preview.contains("console.warn"));
+    assert!(!page.contains("_hears") && regions.contains("n._hears?.()"));
+    let (preview, page, _) = publish("message=hear", none(), true);
+    assert!(preview.contains("console.warn") && page.contains("n._hears?.()"));
+
+    // Firefox refuses an import map that follows a module script.
+    let map = serde_json::json!([
+        {"meta": {"name": "first", "content": "1"}},
+        {"script": {"type": "importmap", "text": {"imports": {"lib": "/lib.js"}}}},
+    ]);
+    for (head, site) in [(none(), false), (map, true)] {
+        let (_, page, _) = publish("message=hear", head, false);
+        let maps: Vec<_> = page.match_indices(r#"type="importmap""#).collect();
+        assert_eq!(maps.len(), 1);
+        assert!(maps[0].0 < page.find("data-preview-origins").unwrap());
+        assert_eq!(page.contains(r#""lib":"/lib.js""#), site);
+    }
 }

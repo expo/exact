@@ -1,5 +1,11 @@
 import UIKit
 
+/// Puts the subtitle on a configuration that already holds the title. The flag says that the app
+/// styles the disabled button itself.
+typealias ButtonSubtitleShow = @MainActor (inout UIButton.Configuration, UIButton, Bool) -> Void
+/// Makes a finished configuration draw its texts in the colours that the app wrote.
+typealias ButtonInkKeep = @MainActor (inout UIButton.Configuration) -> Void
+
 final class SceneButton: SceneButtonBase {
   weak var host: SessionView?
   var slop = UIEdgeInsets.zero
@@ -7,6 +13,8 @@ final class SceneButton: SceneButtonBase {
     var symbolImage: UIImage?
     var symbolKey: AnyHashable?
     var symbolTint: UIColor?
+    /// The symbol draws colours of its own, such as a palette.
+    var symbolPainted = false
     var symbolConfig: UIImage.SymbolConfiguration?
     var reportedFace:
       (node: UInt32, generation: UInt32, source: String, width: Float, height: Float)?
@@ -17,11 +25,22 @@ final class SceneButton: SceneButtonBase {
         if host.views[id] === self { host.reportButtonFace(id, self) }
       }
     }
+    // UIKit does not tell the image view the direction, so a chevron would point the wrong way.
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard symbolImage != nil, let view = imageView else { return }
+      if view.semanticContentAttribute != semanticContentAttribute {
+        view.semanticContentAttribute = semanticContentAttribute
+      }
+    }
   #endif
   var faceSignature: ButtonFaceSignature?
   override func tintColorDidChange() {
     super.tintColorDidChange()
-    if configuration != nil { setNeedsUpdateConfiguration() }
+    if configuration != nil {
+      setNeedsUpdateConfiguration()
+      refreshButtonInk(self)
+    }
   }
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
     bounds.inset(by: slop).contains(point)
@@ -36,6 +55,7 @@ extension SessionView {
       button.symbolImage = nil
       button.symbolKey = nil
       button.symbolTint = nil
+      button.symbolPainted = false
       button.symbolConfig = nil
       button.reportedFace = nil
     #endif
@@ -59,9 +79,15 @@ extension SessionView {
     let (node, face) = (snapshot.node(id), sceneButtonFace(snapshot, id))
     let (style, size) = (face?.style ?? 0, face?.controlSize ?? 0)
     let caption = snapshot.buttonCaption(ids)
-    let (title, titleNode) = (caption.first != nil ? caption.title : nil, caption.first ?? id)
-    let explicitFont = snapshot.font(titleNode) != nil ? platformFont(titleNode) : nil
-    let ink = snapshot.buttonTitleInk(caption.first, button: id)
+    let subtitle = buttonSubtitle(self, snapshot, id, ids, face)
+    let title = subtitle?.title ?? (caption.first != nil ? caption.title : nil)
+    let titleNode = caption.first ?? id
+    let traits = traitCollection
+    let explicitFont =
+      snapshot.font(titleNode) != nil ? measuredTitleFont(platformFont(titleNode), traits) : nil
+    // Two lines of different colours paint themselves over the colour of the button.
+    let inkNode = subtitle?.sharesInk == false ? nil : caption.first
+    let ink = snapshot.buttonTitleInk(inkNode, button: id)
     let inkKey = ink.map { (UInt64($0.light) << 32) | UInt64($0.dark) }
     #if VISUAL_STYLE
       let disabledStyled =
@@ -78,6 +104,11 @@ extension SessionView {
       let isSelected = button.isSelected
     #endif
     let isRtl = (node?.flags ?? 0) & SceneFlag.layoutRtl != 0
+    let hasInk = ink != nil || subtitle?.sharesInk == false
+    let keepInk = hasInk ? buttonInkKeeper(button, style, node, disabledStyled) : nil
+    // UIKit places the caption, its image and its insets by the button's own direction.
+    let direction: UISemanticContentAttribute = isRtl ? .forceRightToLeft : .forceLeftToRight
+    if button.semanticContentAttribute != direction { button.semanticContentAttribute = direction }
     #if IMAGES
       let rawImage = button.symbolImage ?? button.image(for: .normal)
       let imageKey =
@@ -87,31 +118,33 @@ extension SessionView {
     #else
       let (imageKey, hasSymbolTint) = (ButtonImageKey.none, false)
     #endif
-    let traits = traitCollection
+    var signature = ButtonFaceSignature(
+      face: face, disabledStyled: disabledStyled, isSelected: isSelected, isRtl: isRtl,
+      title: title.map(ButtonText.init), titleFont: explicitFont, titleInk: inkKey,
+      contentSizeCategory: traits.preferredContentSizeCategory,
+      legibilityWeight: traits.legibilityWeight, image: imageKey)
+    signature.subtitle = captionKey(subtitle?.key, snapshot, titleNode)
+    signature.keepsInk = keepInk != nil
     #if TEXT_STYLES
       let textRow = textStyle(titleNode)
-      let signature = ButtonFaceSignature(
-        face: face, disabledStyled: disabledStyled, isSelected: isSelected, isRtl: isRtl,
-        title: title, titleFont: explicitFont, titleInk: inkKey,
-        contentSizeCategory: traits.preferredContentSizeCategory,
-        legibilityWeight: traits.legibilityWeight, image: imageKey, textStyle: textRow)
-    #else
-      let signature = ButtonFaceSignature(
-        face: face, disabledStyled: disabledStyled, isSelected: isSelected, isRtl: isRtl,
-        title: title, titleFont: explicitFont, titleInk: inkKey,
-        contentSizeCategory: traits.preferredContentSizeCategory,
-        legibilityWeight: traits.legibilityWeight, image: imageKey)
+      signature.textStyle = textRow
     #endif
     if button.configuration != nil, button.faceSignature == signature { return }
     button.faceSignature = signature
     var config = buttonConfiguration(style: style, size: size)
+    // The metrics of a control size are captured with UIKit's own font.
+    if size == 0 { applyMeasuredTitleFont(&config, traits) }
     applyButtonFaceOverrides(&config, on: button, face: face, isRtl: isRtl)
     if let title { config.title = title }
     let isGlassStyle = (9...12).contains(style)
+    let inkColour = ink.map { packedControlColour($0.light, $0.dark) }
     #if IMAGES
       applyButtonImage(
-        &config, rawImage: rawImage, symbolTint: button.symbolTint,
+        &config, rawImage: rawImage,
+        symbolTint: button.symbolTint
+          ?? (keepInk != nil && !button.symbolPainted ? inkColour : nil),
         symbolConfig: button.symbolConfig, isGlassStyle: isGlassStyle)
+      showButtonSpinner(self, &config, button)
     #endif
     #if TEXT_STYLES
       applyButtonTitleTextStyle(
@@ -119,14 +152,9 @@ extension SessionView {
         familyFont: { platformFont(titleNode) },
         styledFont: { [weak self] base in self?.styledFont(titleNode, base) ?? base })
     #else
-      applyButtonTitleAttributes(
-        &config, explicitFont: explicitFont, hasFontDelta: false, deco: 0, kern: 0,
-        fallbackFont: UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits),
-        customFamilyFont: nil, styledFont: nil)
+      applyButtonTitleAttributes(&config, explicitFont: explicitFont)
     #endif
-    if let ink {
-      config.baseForegroundColor = packedControlColour(ink.light, ink.dark)
-    }
+    if let inkColour { config.baseForegroundColor = inkColour }
     if let tint = face?.tintPair {
       config.baseBackgroundColor = packedControlColour(tint.light, tint.dark)
     }
@@ -137,6 +165,9 @@ extension SessionView {
           hasSymbolTint: hasSymbolTint)
       }
     #endif
+    subtitle?.show(&config, button, disabledStyled)
+    markLanguage(&config, snapshot, titleNode)
+    keepInk?(&config)
     button.applySceneConfiguration(config)
     #if IMAGES
       if button.window != nil { reportButtonFace(id, button) }
@@ -169,18 +200,13 @@ extension SessionView {
     }
 
     func reportButtonFace(_ id: UInt32, _ button: SceneButton) {
-      guard let (node, generation, source) = buttonSymbolIdentityHook(self, button),
-        let size = measuredButtonFace(id, button)
-      else {
-        if let previous = button.reportedFace {
-          queueButtonFaceSizeHook(self, previous.node, previous.generation, previous.source, nil)
-          button.reportedFace = nil
-        }
-        return
-      }
-      if let previous = button.reportedFace, previous.node != node {
+      let face = buttonSymbolIdentityHook(self, button)
+      let size = face.flatMap { _ in measuredButtonFace(id, button) }
+      if let previous = button.reportedFace, size == nil || previous.node != face?.0 {
         queueButtonFaceSizeHook(self, previous.node, previous.generation, previous.source, nil)
+        button.reportedFace = nil
       }
+      guard let (node, generation, source) = face, let size else { return }
       let measured = (node, generation, source, Float(size.width), Float(size.height))
       if let previous = button.reportedFace, previous == measured { return }
       button.reportedFace = measured
@@ -190,8 +216,19 @@ extension SessionView {
 }
 
 @inline(__always) private func sceneButtonFace<T>(_: T, _: UInt32) -> ButtonFaceOverride? { nil }
+/// The second of the two texts that a button stacks, as the button's subtitle.
+@MainActor @inline(__always) private func buttonSubtitle<T: UIView>(
+  _: T, _: Snapshot, _: UInt32, _: [UInt32], _: ButtonFaceOverride?
+) -> (title: String, sharesInk: Bool, key: AnyHashable, show: ButtonSubtitleShow)? { nil }
+@MainActor @inline(__always) private func buttonInkKeeper<T: UIView>(
+  _: T, _: UInt32, _: ExactSceneNode?, _: Bool
+) -> ButtonInkKeep? { nil }
+@MainActor @inline(__always) private func refreshButtonInk<T: UIView>(_: T) {}
 @MainActor @inline(__always) private func invalidateHatchFace<T: UIView>(_: T, _: UInt32) {}
 #if IMAGES
+  @MainActor @inline(__always) private func showButtonSpinner<T: UIView>(
+    _: T, _: inout UIButton.Configuration, _: SceneButton
+  ) {}
   @MainActor @inline(__always) private func buttonSymbolIdentityHook<T: UIView>(
     _: T, _: SceneButton
   ) -> (UInt32, UInt32, String)? { nil }
@@ -199,3 +236,6 @@ extension SessionView {
     _: T, _: UInt32, _: UInt32, _: String, _: CGSize?
   ) {}
 #endif
+// An app with `lang` links the concrete overloads.
+@inline(__always) private func captionKey<T>(_ key: T, _: Snapshot, _: UInt32) -> T { key }
+@inline(__always) private func markLanguage<T>(_: inout T, _: Snapshot, _: UInt32) {}

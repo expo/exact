@@ -2,17 +2,21 @@
 mod drawing;
 mod live;
 mod providers;
+mod surface;
 #[cfg(test)]
 mod tests;
 mod updates;
 use super::{dev::watch::InputWatch, stage};
 use exact_diag::{ids, Diagnostic};
+use exact_engine_carrier::others_of;
 use exact_js_ts_build::{calls, PublicEnv};
 use exact_linux_api as api;
+use exact_module_schema::local::rust::desktop::PREFIX as MODULE;
 use exact_op::{Outcome, Request};
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
 use serde_json::json;
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -26,8 +30,32 @@ fn platform() -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn probe(provider: api::Provider) -> Result<PathBuf, String> {
-    probe_runner(provider.runner(), &provider.protocol())
+/// Find a presenter, with the optional parts that the app needs.
+pub(super) fn probe(provider: api::Provider, needs: &[Part]) -> Result<PathBuf, String> {
+    let (path, answer) = stage::installed(provider.runner());
+    let protocol = provider.protocol();
+    let linked = answer.as_deref().and_then(|a| a.strip_prefix(&protocol));
+    let Some(linked) = linked.filter(|parts| parts.is_empty() || parts.starts_with('+')) else {
+        return Err(absent(&path));
+    };
+    match needs.iter().find(|(part, _)| !linked.contains(part)) {
+        Some((_, repair)) => Err(format!("{}: {repair}", path.display())),
+        None => Ok(path),
+    }
+}
+
+/// The end of a protocol that names an optional part, and how to get it.
+type Part = (&'static str, &'static str);
+
+fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
+    let tray = api::status_item(plan).then_some((api::TRAY, api::TRAY_REPAIR));
+    let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
+    let surface = app.surfaces.is_some();
+    let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
+    let streams = !app.streams.is_empty();
+    let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
+    let parts = tray.into_iter().chain(reader).chain(surface);
+    parts.chain(streams).collect()
 }
 
 fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
@@ -35,10 +63,14 @@ fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
     if answer.as_deref() == Some(protocol) {
         return Ok(path);
     }
-    Err(format!(
+    Err(absent(&path))
+}
+
+fn absent(path: &Path) -> String {
+    format!(
         "install the matching Linux toolchain and GTK 4 for {}",
         path.display()
-    ))
+    )
 }
 
 struct Product {
@@ -46,6 +78,8 @@ struct Product {
     package: Option<PathBuf>,
     provider: api::Provider,
     keeps: bool,
+    /// The files that only the build could tell are its inputs.
+    read: BTreeSet<PathBuf>,
 }
 impl Product {
     fn executable(&self) -> PathBuf {
@@ -60,7 +94,15 @@ pub(super) fn collection(
     dev: bool,
     release: bool,
 ) -> Result<(api::App, exact_plan::Plan), String> {
+    let declaration = plan.declaration();
+    if declaration.authority == exact_plan::collection::SERVED {
+        return Err(format!(
+            "Linux cannot load the served collection `{}`. Use a device-local `origin` collection or target macOS.",
+            declaration.name
+        ));
+    }
     let root = map.compiled_app_root();
+    contract::Manifest::read(root)?.native_streams(plan.plan(), false)?;
     if updates::setting(root, plan.plan())?.is_some() {
         return Err("Linux updates do not support collections.".into());
     }
@@ -97,9 +139,9 @@ pub(super) fn collection(
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
-    let auth = contract::Manifest::read(root)?
-        .auth()?
-        .ok_or("A Linux account partition needs an oauth2-pkce auth block in app.json")?;
+    let auth = contract::Manifest::read(root)?.auth()?.ok_or(
+        "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
+    )?;
     let kept = contract::kept_secret_names(root);
     if auth.user_info_endpoint.is_some()
         || root.join("app.ibc").exists()
@@ -108,6 +150,10 @@ pub(super) fn collection(
         return Err("Use only the declared sign-in secret and omit auth.userInfoEndpoint and bundled bytecode in a Linux account collection.".into());
     }
     let config = api::account::AuthConfig {
+        grant: match auth.password {
+            true => api::account::Grant::Password,
+            false => api::account::Grant::Code,
+        },
         issuer: auth.issuer,
         authorization_endpoint: auth.authorization_endpoint,
         token_endpoint: auth.token_endpoint,
@@ -133,10 +179,86 @@ pub(super) fn check(
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         return setting.prepare(map, plan, None).map(|(app, _)| app);
     }
-    ordinary(map, plan, false, None).map(|(app, _)| app)
+    let (app, _) = ordinary(map, plan, false, None)?;
+    surface::library(map, plan, &app)?;
+    Ok(app)
 }
 
 fn ordinary(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    dev: bool,
+    release: Option<api::delivery::Release<'_>>,
+) -> Result<(api::App, Option<exact_plan::Plan>), String> {
+    let manifest = contract::Manifest::read(map.compiled_app_root())?;
+    let streams = manifest.native_streams(plan, true)?;
+    let (mut app, folded) = described(map, plan, dev, release)?;
+    app.streams = streams;
+    app.drag_reads = drag_reads(map, plan, &app)?;
+    live::pin(map.compiled_app_root(), &mut app)?;
+    Ok((app, folded))
+}
+
+/// The `fs.read` lines that open the app files a link drags, or why a path in the source has none.
+fn drag_reads(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    app: &api::App,
+) -> Result<String, String> {
+    use exact_core_plan::{vocab::PropId, BindingKey};
+    use exact_grants::{Grant, GrantSet, Operation};
+    if !plan
+        .bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::TransferFiles))
+    {
+        return Ok(String::new());
+    }
+    let saves = app.provider(plan) == api::Provider::DataTransfer(api::DataWindow::ScriptHttp);
+    let lines = if saves {
+        let source = super::check_admit::read_entry(map.compiled_app_root());
+        let source = source.map_err(|e| format!("app.ts: {e}"))?;
+        let export = exact_js_ts_build::check_app_grants(&source).map_err(|e| e.message)?;
+        export.map_or(String::new(), |e| e.files.join("\n"))
+    } else {
+        String::new()
+    };
+    let grants = GrantSet::parse(&lines)?;
+    for path in map.drag_paths() {
+        let name = &path.text;
+        if !name.starts_with("app:") {
+            continue;
+        }
+        if !saves {
+            return Err(format!(
+                "Linux drags `{name}` only in an app whose app.ts uses `exact:http`, which can save a reply there."
+            ));
+        }
+        let granted = match path.whole {
+            true => grants.permits(&Operation::FsRead { path: name.clone() }),
+            // A line helps when it covers one of the paths below `app:/data/` that start so.
+            false => {
+                let data = "app:/data/";
+                let start = if data.starts_with(name) { data } else { name };
+                grants.iter().any(|grant| {
+                    let Grant::FsRead(prefix) = grant else {
+                        return false;
+                    };
+                    let folder = prefix.components().join("/") + "/";
+                    start.starts_with(&folder) || folder.starts_with(start)
+                })
+            }
+        };
+        if !granted {
+            return Err(format!(
+                "A link drags `{name}`, which app.ts does not let the app read. Add a line such as `fs.read app:/data` to its `grants`."
+            ));
+        }
+    }
+    Ok(lines)
+}
+
+fn described(
     map: &contract::SourceMap,
     plan: &exact_plan::Plan,
     dev: bool,
@@ -238,11 +360,18 @@ pub(super) fn compile_script(
     )
 }
 
+/// What a build adds to the presenter and the package.
+#[derive(Default)]
+struct Extras {
+    updates: Option<updates::Package>,
+    surfaces: Option<surface::Library>,
+}
+
 fn compile(
     root: &Path,
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
-) -> Result<(api::App, exact_plan::Plan, Option<updates::Package>), String> {
+) -> Result<(api::App, exact_plan::Plan, Extras), String> {
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root.join("app.contract"), "linux")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
@@ -254,14 +383,22 @@ fn compile(
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());
                 }
                 let (app, package) = setting.prepare(&map, &plan, release)?;
-                return Ok((app, plan, Some(package)));
+                let extras = Extras {
+                    updates: Some(package),
+                    ..Default::default()
+                };
+                return Ok((app, plan, extras));
             }
             let (app, folded) = ordinary(&map, &plan, dev, release)?;
-            Ok((app, folded.unwrap_or(plan), None))
+            let extras = Extras {
+                surfaces: surface::library(&map, &plan, &app)?,
+                ..Default::default()
+            };
+            Ok((app, folded.unwrap_or(plan), extras))
         }
         contract::PortCompiled::Collection(c) => {
             collection(&c.map, c.envelope, &c.plan, dev, release.is_some())
-                .map(|(app, plan)| (app, plan, None))
+                .map(|(app, plan)| (app, plan, Extras::default()))
         }
     }
 }
@@ -289,8 +426,9 @@ fn stamp(
     app: &api::App,
     plan: &exact_plan::Plan,
     release: Option<(&str, &str)>,
-    updates: Option<&mut updates::Package>,
+    Extras { updates, surfaces }: &mut Extras,
 ) -> Result<Product, String> {
+    let updates = updates.as_mut();
     let provider = app.provider(plan);
     let drawing = provider == api::Provider::DrawingActivities;
     let linked = drawing || provider == api::Provider::Providers;
@@ -301,13 +439,16 @@ fn stamp(
             &api::delivery::package::protocol(),
         )?)
     } else {
-        (!linked).then(|| probe(provider)).transpose()?
+        (!linked)
+            .then(|| probe(provider, &parts(app, plan)))
+            .transpose()?
     };
     let worker = if drawing {
         None
     } else {
-        live::build(root, app)?
+        live::build(root, app, release.is_some())?
     };
+    let mut read = worker.as_deref().map(others_of).unwrap_or_default();
     let dir = (|| -> std::io::Result<_> {
         fs::create_dir_all(output)?;
         let dir = tempfile::Builder::new().prefix("app-").tempdir_in(output)?;
@@ -317,6 +458,7 @@ fn stamp(
                     .zip(release)
                     .map(|(updates, (version, _))| (updates, version));
                 drawing::link(root, app, plan, release.is_some(), dir.path(), signed)
+                    .map(|others| read = others)
             } else {
                 providers::link(root, app, plan, release.is_some(), dir.path())
             }
@@ -349,6 +491,12 @@ fn stamp(
             bound = app.clone();
             api::live::seal(&mut bound, plan, &sibling).map_err(std::io::Error::other)?;
             &bound
+        } else if let Some(surfaces) = surfaces {
+            bound = app.clone();
+            read = surfaces
+                .build(root, dir.path(), &mut bound)
+                .map_err(std::io::Error::other)?;
+            &bound
         } else {
             app
         };
@@ -360,7 +508,14 @@ fn stamp(
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
     let keeps = plan.root_settings_required();
-    if signed || keeps || needs_verification(provider, extended_origin) || api::field_groups(plan) {
+    if signed
+        || keeps
+        || app.images.photos()
+        || app.surfaces.is_some()
+        || needs_verification(provider, extended_origin)
+        || api::field_groups(plan)
+        || plan.reads_focus_pairs()
+    {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
             .output()
@@ -373,18 +528,11 @@ fn stamp(
         }
     }
     let package = release
-        .map(|(version, depends)| {
-            debian(
-                dir.path(),
-                app,
-                version,
-                depends,
-                exact_module_schema::local::routed_reminders(plan),
-            )
-        })
+        .map(|(version, depends)| debian(dir.path(), app, version, depends, plan))
         .transpose()
         .map_err(|e| format!("Debian package: {e}"))?;
     Ok(Product {
+        read,
         dir,
         package,
         provider,
@@ -409,16 +557,19 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
         ]);
     }
     let world = app.world;
+    if app.provider(plan).app_http() {
+        packages.push("ca-certificates");
+    }
     if app.provider(plan).base() == api::Provider::Account {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
     }
-    if let Some((_, page)) = api::live::drawing(app) {
+    if api::live::drawing(app).is_some() {
         packages.extend(["libvulkan1", "libgl1"]);
-        if page {
-            packages.extend(["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"]);
-        }
     }
-    if world.is_some() {
+    if api::iframe(plan) {
+        packages.extend(["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"]);
+    }
+    if world.is_some() || app.surfaces.is_some() {
         packages.push("libvulkan1");
     }
     if world == Some(api::World::PlantLife) {
@@ -436,13 +587,23 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     packages.join(", ")
 }
 
+/// A photo's place stays empty without a decoder, so the app can go without one.
+fn recommends(images: &api::Images) -> &'static str {
+    if images.photos() {
+        "Recommends: heif-gdk-pixbuf, libheif-plugin-libde265\n"
+    } else {
+        ""
+    }
+}
+
 fn debian(
     dir: &Path,
     app: &api::App,
     version: &str,
     dependencies: &str,
-    routed: bool,
+    plan: &exact_plan::Plan,
 ) -> std::io::Result<PathBuf> {
+    let routed = exact_module_schema::local::routed_reminders(plan);
     let temp = tempfile::tempdir_in(dir)?;
     let root = temp.path();
     let id = &app.id;
@@ -461,11 +622,24 @@ fn debian(
     for file in ["app", "app.exact"].iter().chain(resources) {
         fs::copy(dir.join(file), lib.join(file))?;
     }
+    let mut modules = Vec::new();
+    for file in fs::read_dir(dir)? {
+        let name = file?.file_name();
+        if name.to_string_lossy().starts_with(MODULE) {
+            fs::copy(dir.join(&name), lib.join(&name))?;
+            modules.push((lib.join(name), 0o644));
+        }
+    }
     if dir.join("evolution.json").is_file() {
         fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
     }
     if api::live::receipt(app).is_some() {
         fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
+    }
+    if app.surfaces.is_some() {
+        let file = lib.join(api::surfaces::FILE);
+        fs::copy(dir.join(api::surfaces::FILE), &file)?;
+        modules.push((file, 0o644));
     }
     let (details, comment) = if let Some(profile) = app.regions {
         fs::copy(dir.join("regions.json"), lib.join("regions.json"))?;
@@ -474,7 +648,8 @@ fn debian(
     } else {
         Default::default()
     };
-    fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\nDescription: {name}{details}\n"))?;
+    let recommended = recommends(&app.images);
+    fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\n{recommended}Description: {name}{details}\n"))?;
     let handler = if routed {
         let services = root.join("usr/share/dbus-1/services");
         fs::create_dir_all(&services)?;
@@ -503,9 +678,15 @@ fn debian(
             (lib.join("app"), 0o755),
             (lib.join("app.exact"), 0o644),
             (menu.join(format!("{id}.desktop")), 0o644),
-        ] {
+        ]
+        .into_iter()
+        .chain(modules)
+        {
             fs::set_permissions(item, fs::Permissions::from_mode(mode))?;
         }
+    }
+    if api::iframe(plan) {
+        app_armor(root, id)?;
     }
     let dest = dir.join(format!("{id}_{version}_amd64.deb"));
     let result = Command::new("dpkg-deb")
@@ -519,6 +700,32 @@ fn debian(
         ));
     }
     Ok(dest)
+}
+
+/// Let the app start the sandbox of WebKitGTK where AppArmor keeps user namespaces from programs
+/// without a profile. The profile restricts nothing else (LLP 1231.000 D20).
+fn app_armor(root: &Path, id: &str) -> std::io::Result<()> {
+    let folder = root.join("etc/apparmor.d");
+    fs::create_dir_all(&folder)?;
+    let profile = format!(
+        "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile {id} /usr/lib/{id}/app flags=(unconfined) {{\n  userns,\n}}\n"
+    );
+    fs::write(folder.join(id), profile)?;
+    let control = root.join("DEBIAN");
+    fs::write(control.join("conffiles"), format!("/etc/apparmor.d/{id}\n"))?;
+    let load = control.join("postinst");
+    // A system without AppArmor needs no profile, and the app installs where one does not load.
+    let script = format!(
+        "#!/bin/sh\nset -e\nif [ \"$1\" = configure ] && aa-enabled --quiet 2>/dev/null; then\n  apparmor_parser -r -T -W /etc/apparmor.d/{id} || true\nfi\n"
+    );
+    fs::write(&load, script)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(folder.join(id), fs::Permissions::from_mode(0o644))?;
+        fs::set_permissions(load, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
 }
 
 pub(super) fn build(request: &Request) -> Outcome {
@@ -624,7 +831,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     }
     let build_number = r.string("build-number");
     platform()?;
-    let (mut app, plan, mut updates) = compile(
+    let (mut app, plan, mut extras) = compile(
         &r.cwd,
         false,
         release.then_some(api::delivery::Release {
@@ -632,6 +839,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
             build_number,
         }),
     )?;
+    let updates = &extras.updates;
     let installed = api::delivery::installed(&app);
     if build_number.is_some() && (!release || installed.and_then(|id| id.build_number()).is_none())
     {
@@ -652,7 +860,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         "target": "linux",
         "release": release,
         "profile": "direct",
-        "build_mode": if matches!(provider, api::Provider::Providers|api::Provider::DrawingActivities) {"local-cargo"} else {"local-stamp"},
+        "build_mode": if matches!(provider, api::Provider::Providers|api::Provider::DrawingActivities) || app.surfaces.is_some() {"local-cargo"} else {"local-stamp"},
         "signed": false,
         "permits_native_code_ota": false,
         "privacy_manifest": null,
@@ -668,7 +876,7 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
             "registration": if r.flag("plan") { "declared" } else { "verified" },
         });
     }
-    if let Some(package) = &updates {
+    if let Some(package) = updates {
         if provider != api::Provider::DrawingActivities {
             result["host"]["runner"] = json!(api::Provider::Live.runner());
             result["host"]["protocol"] = json!(api::delivery::package::protocol());
@@ -677,12 +885,18 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         }
         result["host"]["updates"] = package.report();
     }
+    if let Some(lock) = api::live::receipt(&app).and_then(|r| r.app_lock.as_ref()) {
+        result["host"]["app_lock"] = json!(lock);
+    }
     if let Some(identity) = installed {
         result["host"]["delivery"] = json!(identity);
     }
     let notice = if provider.base() == api::Provider::Account {
-        let requires = "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts.";
-        let callback = &api::account::get(&app)?.auth.callback_uri;
+        let auth = &api::account::get(&app)?.auth;
+        let (callback, requires) = match auth.grant {
+            api::account::Grant::Code => (Some(&auth.callback_uri), "Install the matching Debian package and select its handler for browser sign-in. Development and portable builds keep separate accounts."),
+            api::account::Grant::Password => (None, "The app asks for the user name and password. Development and portable builds keep separate accounts."),
+        };
         result["account"] = json!({"callback": callback, "requires": requires});
         Some(requires)
     } else if provider.has_activities() {
@@ -742,9 +956,9 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
         &app,
         &plan,
         release.then_some((version, depends.as_str())),
-        updates.as_mut(),
+        &mut extras,
     )?;
-    if let Some(package) = &updates {
+    if let Some(package) = &extras.updates {
         result["host"]["updates"] = package.report();
     }
     let executable = product.executable();
@@ -786,18 +1000,17 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
     platform()?;
     let root = &r.cwd;
     let build = || {
-        let (app, plan, mut updates) = compile(root, true, None)?;
+        let (app, plan, mut extras) = compile(root, true, None)?;
         stamp(
             root,
             &root.join("target/exact-linux/dev"),
             &app,
             &plan,
             None,
-            updates.as_mut(),
+            &mut extras,
         )
     };
-    let mut inputs = InputWatch::new(root);
-    inputs.watch_typescript();
+    let inputs = watch(root);
     let current = build()?;
     if r.flag("once") {
         return Ok((1, Some(current.dir.keep().join("app"))));
@@ -805,7 +1018,19 @@ fn develop(r: &Request) -> Result<(u64, Option<PathBuf>), String> {
     Ok((stage::develop(root, "Linux", inputs, current, build)?, None))
 }
 
+/// The files whose edits build the app again.
+fn watch(root: &Path) -> InputWatch {
+    let mut inputs = InputWatch::new(root);
+    inputs.watch_typescript();
+    inputs.watch_data(live::inputs);
+    inputs
+}
+
 impl stage::Product for Product {
+    fn read(&self) -> BTreeSet<PathBuf> {
+        self.read.clone()
+    }
+
     fn launch(&self, root: &Path) -> Result<Child, String> {
         let mut command = Command::new(self.executable());
         if self.provider.base() == api::Provider::Documents {

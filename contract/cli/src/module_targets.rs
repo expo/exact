@@ -6,13 +6,17 @@ use crate::{
     CompileError, Origin, SourceMap,
 };
 use contract_syntax::Span;
+use exact_core_plan::clipboard_identity::{PACKAGE_ID as CLIPBOARD, WRITE_TEXT};
+use exact_kernel_style::PropId;
 use exact_module_schema::local;
-use exact_plan::{Opcode, Plan, StrId};
+use exact_plan::{BindingKind, Opcode, Plan, StrId};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+mod refusals;
 mod web_provider;
+pub use refusals::*;
 use web_provider::select_web_provider;
 pub(crate) use web_provider::source_web_providers;
 
@@ -36,13 +40,13 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
                 "core",
                 extension
                     .strip_prefix(local::maps::CAMERA)
-                    .or_else(|| extension.strip_prefix(local::maps::OVERLAYS)),
+                    .or_else(|| extension.strip_prefix(local::maps::OVERLAYS))
+                    .or_else(|| extension.strip_prefix(local::maps::POINTS)),
             ),
-            local::BROWSER_PROVIDER => (
-                local::webview::BROWSER,
-                extension.strip_prefix(local::webview::BROWSER_SCHEMA),
-            ),
-            _ => return None,
+            _ => {
+                let view = local::standard_view(provider)?;
+                (view.slice, view.digest(extension))
+            }
         };
         Some((
             local::provider_interface(provider),
@@ -102,8 +106,13 @@ impl SourceMap {
 
 type Location = (PathBuf, [u32; 3]);
 
+/// Where the app imports the source of this name.
+pub(crate) fn import(sources: &Sources, name: &str) -> Option<Span> {
+    Some(sources.imports.iter().find(|i| i.name == name)?.span)
+}
+
 fn module_use(sources: &Sources, name: &str) -> Option<Location> {
-    let at = sources.imports.iter().find(|i| i.name == name)?.span;
+    let at = import(sources, name)?;
     Some((sources.path(at).into(), [at.line, at.col, at.end_col]))
 }
 
@@ -153,6 +162,23 @@ fn declaration(pkg: &str, digest: &str, sources: Option<&Sources>, input: &Path)
     (plan_digest(text.as_bytes()) == digest).then(|| serde_json::from_str(&text).ok())?
 }
 
+/// Refuse a plan that holds only what another platform shows. `chosen` is the platform whose
+/// files `use … by platform` lines selected.
+fn check_platform(
+    plan: &Plan,
+    chosen: Option<&str>,
+    target: &str,
+) -> Result<(), Vec<CompileError>> {
+    if plan.check_page_target(target).is_ok() && chosen.is_none_or(|known| known == target) {
+        return Ok(());
+    }
+    Err(vec![name_error(
+        "page-platform-target",
+        format!("This plan is for another platform. Rebuild it for {target}."),
+        Span::default(),
+    )])
+}
+
 /// Check the reached package declarations for the build's target.
 pub fn check_plan_target(
     plan: &Plan,
@@ -160,13 +186,7 @@ pub fn check_plan_target(
     map: Option<&SourceMap>,
     input: &Path,
 ) -> Result<(), Vec<CompileError>> {
-    if plan.check_page_target(target).is_err() {
-        return Err(vec![name_error(
-            "page-platform-target",
-            format!("Rebuild the plan for {target} to read exactPage().platform"),
-            Span::default(),
-        )]);
-    }
+    check_platform(plan, None, target)?;
     if map.is_none()
         && !matches!(target, "ios" | "macos")
         && exact_core_plan::native_tables::plan_uses_return_default(plan)
@@ -176,63 +196,36 @@ pub fn check_plan_target(
             Span::default(),
         )]);
     }
-    check_target(plan, target, map.map(|m| m.parts().1), input)
-}
-
-pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
-    (target != "linux" && local::routed_reminders(plan)).then(|| {
-        name_error(
-            "contract-module-target-unsupported",
-            format!(
-                "Remove tapUrl from scheduleLocal on {target}. Only Linux opens reminder paths."
-            ),
-            Span::default(),
-        )
-    })
-}
-
-pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
-        "route-sizing",
-        format!("`{target}` cannot set a form sheet’s preferred width. Omit `width` to use the platform size."),
-        span,
-    ))
-}
-
-pub(crate) fn list_action_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "ios" | "macos")).then(|| contract_lower::LowerError {
-        id: "lower-handler-type", span,
-        message: format!("`{target}` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`."),
-    }.into())
-}
-
-pub(crate) fn can_select_rows(target: &str) -> bool {
-    matches!(target, "ios" | "macos")
-}
-
-pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
-    contract_lower::LowerError {
-        id: "lower-attr-tag",
-        message: format!("List `bind` is unavailable on `{target}`. Remove `bind`, keep selected IDs in app state and use a button to toggle each row."),
-        span,
-    }.into()
-}
-
-pub(crate) fn can_read_split(target: &str) -> bool {
-    matches!(target, "ios" | "macos" | "linux" | "windows" | "web")
-}
-
-pub(crate) fn package_usage<'a>(package: &str, names: impl Iterator<Item = &'a str>) -> String {
-    let calls = names.collect::<Vec<_>>();
-    if calls.is_empty() {
-        format!("`{package}`")
-    } else {
-        format!("`{package}` ({})", calls.join(", "))
+    if map.is_none() {
+        let refused = APPLE_ONLY.iter().filter(|only| (only.used)(plan));
+        if let Some(error) = refused
+            .filter_map(|only| only.refusal(target, Span::default()))
+            .next()
+        {
+            return Err(vec![error]);
+        }
     }
-}
-
-pub(crate) fn browser_refusal(target: &str) -> String {
-    format!("`Browser` from `@exact/webview` is unavailable on `{target}`. Remove the view and its commands or build a standalone macOS app.")
+    if map.is_none() && exact_core_plan::access_actions(plan) {
+        if let Some(error) = access_actions_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
+    if map.is_none() && exact_core_plan::text_language(plan) {
+        if let Some(error) = text_language_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
+    if map.is_none() {
+        if let Some(error) = saved_suggestions_refusal(plan, target) {
+            return Err(vec![error]);
+        }
+    }
+    if map.is_none() && exact_core_plan::scroll_clip_margin(plan) {
+        if let Some(error) = scroll_clip_margin_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
+    check_target(plan, target, map.map(|m| m.parts().1), input)
 }
 
 pub(crate) fn check_target(
@@ -258,6 +251,21 @@ pub(crate) fn check_target(
     })
 }
 
+fn picks_map_type(plan: &Plan) -> bool {
+    let reads = |code, word: &str| {
+        exact_plan::bytecode::instructions(plan.code(code))
+            .flatten()
+            .any(|i| i.op == Opcode::Str && plan.str(StrId(i.args[0] as u32)) == word)
+    };
+    plan.nodes.iter().any(|node| {
+        let has = |prop: PropId, word| {
+            let mut props = node.bindings.iter().map(|id| plan.binding(id));
+            props.any(|b| b.kind == BindingKind::Prop && b.id == prop as u16 && reads(b.expr, word))
+        };
+        has(PropId::NativeViewModuleName, "exact-map") && has(PropId::NativeViewProps, "mapType")
+    })
+}
+
 fn check_target_with(
     plan: &Plan,
     target: &str,
@@ -265,11 +273,39 @@ fn check_target_with(
     input: &Path,
     declaration: impl Fn(&str, &str) -> Option<Value>,
 ) -> Result<(), Vec<CompileError>> {
-    if let Some(error) = reminder_refusal(plan, target) {
+    if let Some(error) =
+        reminder_refusal(plan, target).or_else(|| crate::shader::target_refusal(plan, target))
+    {
         return Err(vec![error]);
     }
     if !can_select_rows(target) && exact_core_plan::lists::uses_selection(plan) {
         return Err(vec![list_selection_refusal(target, Span::default())]);
+    }
+    if plan.pane_slots().next().is_some() {
+        let names = "`showPane`, `hidePane` and `paneHidden`";
+        if let Some(error) = pane_choice_refusal(target, names, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
+    if matches!(target, "android" | "web") && picks_map_type(plan) {
+        let message = "`mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.";
+        return Err(vec![name_error(
+            "contract-view-prop",
+            message.into(),
+            Span::default(),
+        )]);
+    }
+    let points = local::maps::Level::of(plan) == local::maps::Level::Points;
+    if points && matches!(target, "ios" | "macos") {
+        let message = "`map-points` needs Android or the web. On iOS and macOS, draw the places that `onregionchange` shows, up to about 200, with `map-marker`.";
+        return Err(vec![name_error(
+            "contract-view-prop",
+            message.into(),
+            Span::default(),
+        )]);
+    }
+    if sources.is_none() && !can_bind_dialog(target) && binds_dialog(plan) {
+        return Err(vec![dialog_bind_refusal(target, Span::default())]);
     }
     let mut seen = BTreeSet::new();
     let mut reported = BTreeSet::new();
@@ -278,6 +314,16 @@ fn check_target_with(
         errors.extend(list_action_refusal(target, Span::default()));
     }
     let saved = std::cell::LazyCell::new(|| encoded_use(plan, input).unwrap_or_default());
+    let at_use = |name: &str, id, message| {
+        let location = match sources {
+            Some(sources) => module_use(sources, name),
+            None => saved.get(name).cloned(),
+        };
+        let (file, [line, col, end]) = location.unwrap_or_else(|| (input.into(), [0; 3]));
+        let mut error = name_error(id, message, Span::at(line, col, end, 0));
+        error.file = Some(file.into());
+        error
+    };
     // Each reached slice is checked: a package can be admitted on a target while one of
     // its slices is refused there. A package-wide finding is reported once.
     for (pkg, name, slice, digest) in
@@ -292,6 +338,10 @@ fn check_target_with(
                 let Some(why) = package_reason.or(slice_reason) else {
                     continue;
                 };
+                // The loop below names each of its calls.
+                if pkg == CLIPBOARD && package_reason.is_none() {
+                    continue;
+                }
                 if package_reason.is_some() && !reported.insert((pkg, digest)) {
                     continue;
                 }
@@ -311,14 +361,18 @@ fn check_target_with(
             None if !reported.insert((pkg, digest)) => continue,
             None => ("contract-use-standard-unavailable", format!("cannot verify `{pkg}`'s compiled declaration; restore it or rebuild from source")),
         };
-        let location = match sources {
-            Some(sources) => module_use(sources, name),
-            None => saved.get(name).cloned(),
-        };
-        let (file, [line, col, end]) = location.unwrap_or_else(|| (input.into(), [0; 3]));
-        let mut error = name_error(id, message, Span::at(line, col, end, 0));
-        error.file = Some(file.into());
-        errors.push(error);
+        errors.push(at_use(name, id, message));
+    }
+    // Some of these share a slice with `writeText`, which these targets have.
+    for row in &plan.modules {
+        let package = local::provider_interface(plan.str(row.package));
+        if let Some(message) = clipboard_refusal(package, plan.str(row.declared), target) {
+            let name = plan.str(plan.source(row.source).name);
+            errors.push(at_use(name, "contract-module-target-unsupported", message));
+        }
+    }
+    for (name, message) in clipboard_option_refusals(plan, target) {
+        errors.push(at_use(name, "contract-module-target-unsupported", message));
     }
     errors.is_empty().then_some(()).ok_or(errors)
 }
@@ -402,6 +456,10 @@ struct SavedAdmission<T> {
     source_root: String,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     linked_locals: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    used_elsewhere: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    platform: Option<String>,
     packages: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     declarations: Option<String>,
@@ -435,18 +493,42 @@ pub(crate) fn saved_entry_admission(
 }
 
 /// A saved action keeps a built-in command's opcode even when it has no module row.
-fn uses_clipboard_writer(plan: &Plan) -> bool {
-    plan.module_named("copyText").is_none()
-        && plan.actions.iter().any(|action| {
-            let code = plan.read_code(plan.code(action.body)).0;
-            exact_plan::bytecode::instructions(code)
-                .flatten()
-                .any(|op| {
-                    op.op == Opcode::Command
-                        && plan.strings.get(op.args[0] as usize).is_some()
-                        && plan.str(StrId(op.args[0] as u32)) == "copyText"
-                })
-        })
+fn uses_clipboard_writer(plan: &Plan, package: &str) -> bool {
+    if package != CLIPBOARD {
+        return false;
+    }
+    let Some(command) = exact_core_plan::builtin_clipboard_command(plan) else {
+        return false;
+    };
+    plan.actions.iter().any(|action| {
+        let code = plan.read_code(plan.code(action.body)).0;
+        exact_plan::bytecode::instructions(code)
+            .flatten()
+            .any(|op| {
+                op.op == Opcode::Command
+                    && plan
+                        .strings
+                        .get(op.args[0] as usize)
+                        .is_some_and(|name| name == command)
+            })
+    })
+}
+
+#[test]
+fn a_saved_copy_action_without_a_handler_needs_no_native_writer() {
+    let mut plan = crate::compile(
+        r#"component App:
+  action copy:
+    copyText("tea")
+  view:
+    button "Copy" press=copy
+"#,
+    )
+    .unwrap();
+    assert!(exact_core_plan::clipboard_writer_required(&plan));
+    plan.handlers.clear();
+    assert!(!exact_core_plan::clipboard_writer_required(&plan));
+    assert!(uses_clipboard_writer(&plan, CLIPBOARD));
 }
 
 fn encode_admission(
@@ -486,9 +568,7 @@ fn encode_admission(
                                 && plan.str(view.tag)
                                     == exact_module_schema::local::view_tag(&row.name, name)
                         }))
-                    || (row.name == "@exact/clipboard"
-                        && name == "writeText"
-                        && uses_clipboard_writer(plan))
+                    || (name == WRITE_TEXT && uses_clipboard_writer(plan, &row.name))
             });
         }
     }
@@ -498,6 +578,8 @@ fn encode_admission(
         importer: portable_path(&sources.admission_importer),
         source_root: portable_path(&sources.admission_root),
         linked_locals: sources.linked_locals.clone(),
+        used_elsewhere: sources.used_elsewhere.clone(),
+        platform: sources.platform.clone(),
         packages,
         declarations,
         text_template,
@@ -781,6 +863,18 @@ pub fn admit_saved_web_plan(
                         .collect(),
                 })
         })
+        // A saved plan has no sources to say that another target uses a package.
+        .chain(
+            std::iter::once(&primary)
+                .chain(&entries)
+                .flat_map(|entry| &entry.record.used_elsewhere)
+                .filter(|name| crate::preflight::lists_package(&document.0, name))
+                .map(|name| crate::preflight::PackageUse {
+                    name,
+                    metadata: None,
+                    operations: BTreeMap::new(),
+                }),
+        )
         .collect();
     let carried_watch = carried
         .iter()
@@ -890,6 +984,7 @@ fn saved_requirements(
         })
         .collect();
     if role == "app" {
+        check_platform(plan, record.platform.as_deref(), "web")?;
         let target = check_target_with(plan, "web", None, input, |pkg, digest| {
             selected.iter().find_map(|(row, declaration)| {
                 let declaration = declaration.as_ref()?;
@@ -926,8 +1021,8 @@ fn saved_requirements(
         match admission_requirements(&mut declaration, row, &mut declarations) {
             Ok(requirements) => {
                 let mut operations = row.operations.clone();
-                if row.name == "@exact/clipboard" && uses_clipboard_writer(plan) {
-                    operations.insert("writeText".into());
+                if uses_clipboard_writer(plan, &row.name) {
+                    operations.insert(WRITE_TEXT.into());
                 }
                 let kind = declaration.json["kind"].as_str();
                 let interface = match kind {

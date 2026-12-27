@@ -78,6 +78,10 @@ impl ItemStore {
         self.dense.is_empty()
     }
 
+    pub(crate) fn at(&self, place: usize) -> Option<&Item> {
+        self.dense.get(place)
+    }
+
     #[inline]
     pub(crate) fn get(&self, id: &u32) -> Option<&Item> {
         self.index.get(id).map(|&idx| &self.dense[idx as usize])
@@ -215,6 +219,8 @@ pub struct Snapshot {
     pub(crate) covered: Ids,
     pub(crate) authored_inert: u32,
     pub(crate) modals: Ids,
+    #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+    pub(crate) modal_panels: Vec<(u32, u32)>,
     /// Navigation references, outlet order and sheet membership, allocated with the first entry.
     #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
     pub(crate) entry_index: Option<Box<crate::entry_index::EntryIndex>>,
@@ -322,8 +328,15 @@ impl Snapshot {
             #[cfg(test)]
             seed,
         );
-        if let (Err(_), Some(held)) = (&result, held) {
-            *self = held;
+        if let Some(held) = held {
+            if result.is_err() {
+                *self = held;
+            } else {
+                #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+                {
+                    self.modal_panels = held.modal_panels;
+                }
+            }
         }
         result?;
         if let Some(indices) = in_place {
@@ -879,7 +892,8 @@ impl Snapshot {
             } else {
                 top.get(&entry_partition(entry)) != Some(&order)
             };
-            let covered = covered || pending || (tabbed && entry.stack().is_none());
+            let covered =
+                covered || pending || (tabbed && entry.stack().is_none()) || entry.pane_hidden();
             if covered {
                 self.covered.insert(entry.node);
             } else if track_sheets
@@ -1101,7 +1115,7 @@ fn navigation_changes(
 }
 
 /// Fields that affect entry references or coverage. URL, route and Back guard can change alone.
-fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool, bool) {
+fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool, bool, bool) {
     (
         entry.stack_order(),
         entry.node,
@@ -1110,6 +1124,7 @@ fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool, bool) {
         entry.modal_group,
         entry.presentation == Presentation::Sheet as u32,
         entry.presenter_live(),
+        entry.pane_hidden(),
         entry.stack().is_some(),
     )
 }
@@ -1355,7 +1370,7 @@ mod tests {
         #[cfg(exact_native)]
         {
             sides.covered.insert(6, (Covered::new(6, 1), String::new()));
-            sides.tab_bars.insert(6, (TabBar::new(6, 1, 0, 0, 0, 1, 0), String::new()));
+            sides.tab_bars.insert(6, (TabBar::new(6, 1, 0, 0, 0, 1, 0, 0), String::new()));
             sides.tab_bar_items.insert(7, (TabBarItem::new(7, 6, 0, 0), "Home\0house\0".into()));
         }
         let rev1 = encode(header(1, 1), &[1], &refs, &sides, vec![]).unwrap();

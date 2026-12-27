@@ -10,6 +10,7 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 use serde_json::Value;
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -23,10 +24,13 @@ pub(super) struct Snapshot {
 
 #[derive(Debug, Default)]
 pub(super) struct CheckerWork {
-    pub(super) allow_ts_extensions: bool,
+    pub(super) package_condition: Cell<Option<&'static str>>,
     pub(super) env_reads: BTreeSet<String>,
     pub(super) storage: bool,
     pub(super) http: bool,
+    pub(super) secrets: bool,
+    /// Whether a file imports more than types from `exact:secrets`.
+    pub(super) keeps: bool,
     pub(super) mounts: SourceMounts,
     bytes: u64,
     expands_types: bool,
@@ -424,8 +428,12 @@ impl Stager<'_> {
             for types_pkg in refs.reference_types {
                 self.resolve_bare_specifier(dir, &types_pkg, true)?;
             }
+            let secrets = refs.specifiers.iter();
+            let secrets = secrets.filter(|spec| *spec == exact_js_admit::secrets::IMPORT);
+            self.work.keeps |= secrets.count() > refs.secret_types;
             for spec in refs.specifiers {
                 self.work.http |= spec == crate::HTTP_CAPABILITY;
+                self.work.secrets |= spec == exact_js_admit::secrets::IMPORT;
                 if spec.is_empty()
                     || spec.starts_with("node:")
                     || spec.starts_with("exact:")
@@ -1016,6 +1024,7 @@ struct ModuleRefs {
     env_reads: BTreeSet<String>,
     storage: bool,
     specifiers: Vec<String>,
+    secret_types: usize,
     runtime_locals: BTreeSet<String>,
     reference_paths: Vec<String>,
     reference_types: Vec<String>,
@@ -1086,6 +1095,8 @@ impl<'a> Visit<'a> for ModuleRefs {
             it.specifiers.iter().flatten().any(|s| !matches!(s,ImportDeclarationSpecifier::ImportSpecifier(row) if row.import_kind.is_type())) {
             self.runtime_locals.insert(id.clone());
         }
+        self.secret_types +=
+            usize::from(it.import_kind.is_type() && id == exact_js_admit::secrets::IMPORT);
         self.specifiers.push(id);
     }
 

@@ -213,7 +213,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         .find(prompt_anchor)
         .expect("prompt field restore hooks in Applier.swift");
     let prompt_end = applier_src[prompt_start..]
-        .find("\n#endif\nprivate func closeMaterialHost")
+        .find("\n#endif\n@inline(__always) func syncBoxShadowTransformHook")
         .expect("end of prompt field restore hooks in Applier.swift")
         + prompt_start
         + 8;
@@ -271,6 +271,12 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
 
     let real_test_ids = repo_root().join("apple/accessibility/TestIdentifiers.swift");
     let real_applier_take = repo_root().join("apple/swift/ApplierTake.swift");
+    let row_recycle = temp.path().join("RowRecycle.swift");
+    fs::copy(
+        repo_root().join("apple/swift/RowRecycle.swift"),
+        &row_recycle,
+    )
+    .unwrap();
     let compile_probe = |providers_swift: &Path,
                          hatch_host_swift: &Path,
                          test_ids_swift: &Path,
@@ -318,7 +324,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             .arg(hatch_host_swift)
             .arg(test_ids_swift)
             .arg(applier_take_swift)
-            .arg(repo_root().join("apple/swift/RowRecycle.swift"))
+            .arg(&row_recycle)
             .arg(repo_root().join("apple/tabs/TabBarHost.swift"))
             .arg(links_swift)
             .arg(&harness)
@@ -496,8 +502,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         ),
         (
             "take_own_refusal",
-            "        autofocus = try withHatchApply(self) { try apply(revision) }\n",
-            "        autofocus = try withHatchApply(self) { try apply(revision) }\n        clearFailure()\n",
+            "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }\n",
+            "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }\n        clearFailure()\n",
             "an applied frame must end the earlier refusal and keep its own",
         ),
         (
@@ -526,17 +532,29 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         ),
         (
             "take_rev_id_guard",
-            "    syncTestIdentifiers(session)\n    guard hatchSessionAlive(self, session) else { return }\n",
-            "    syncTestIdentifiers(session)\n",
+            "    guard hatchSessionAlive(self, session) else { return }\n",
+            "",
             "revision take must not synchronously register acknowledgement observer",
         ),
+        (
+            "take_whole_frame",
+            "      CATransaction.setDisableActions(CATransaction.disableActions())\n",
+            "",
+            "a part of the frame was shown before the rest",
+        ),
     ] {
-        assert!(
-            take_src.contains(needle),
-            "missing seeded anchor `{tag}` in ApplierTake.swift"
-        );
+        // The check that ends an accepted revision comes after a list of calls that grows.
+        let from = match tag {
+            "take_rev_id_guard" => "    observeLaunchCommit(self, revision.header.revision)\n",
+            _ => "",
+        };
+        let seeded = take_src
+            .split_once(from)
+            .filter(|(_, rest)| rest.contains(needle))
+            .map(|(head, rest)| format!("{head}{from}{}", rest.replacen(needle, replacement, 1)))
+            .unwrap_or_else(|| panic!("missing seeded anchor `{tag}` in ApplierTake.swift"));
         let seeded_take = temp.path().join(format!("SeededApplierTake_{tag}.swift"));
-        fs::write(&seeded_take, take_src.replacen(needle, replacement, 1)).unwrap();
+        fs::write(&seeded_take, seeded).unwrap();
         let seeded_bin = temp.path().join(format!("hatch_probe_seeded_{tag}"));
         let stb = compile_probe(
             &real_providers,
@@ -560,6 +578,39 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             String::from_utf8_lossy(&strun.stderr)
         );
     }
+
+    // Seeded check: a pooled view that clears its paint before it leaves the screen must fail.
+    let recycle_src = fs::read_to_string(&row_recycle).unwrap();
+    let detach = "    view.removeFromSuperview()\n    resetRecycledCommon(id, view)\n";
+    assert!(
+        recycle_src.contains(detach),
+        "missing seeded anchor in RowRecycle.swift"
+    );
+    let late = "    resetRecycledCommon(id, view)\n    view.removeFromSuperview()\n";
+    fs::write(&row_recycle, recycle_src.replacen(detach, late, 1)).unwrap();
+    let late_bin = temp.path().join("hatch_probe_seeded_late_detach");
+    let built = compile_probe(
+        &real_providers,
+        &real_hatch_host,
+        &real_test_ids,
+        &real_applier_take,
+        &links,
+        &late_bin,
+    );
+    assert!(
+        built.status.success(),
+        "seeded RowRecycle compile failed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    fs::write(&row_recycle, recycle_src).unwrap();
+    let late = Command::new(&late_bin).output().unwrap();
+    assert!(
+        !late.status.success()
+            && String::from_utf8_lossy(&late.stderr)
+                .contains("a pooled view must leave the screen before its paint is cleared"),
+        "a late detach must fail the pool check: {}",
+        String::from_utf8_lossy(&late.stderr)
+    );
 
     // Seeded failure checks for scoped (Applier.swift) and prompt accessibility regressions.
     let sched_needle = "      scheduleHatchAppearanceRefresh(self)\n";

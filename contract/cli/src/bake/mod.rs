@@ -1005,6 +1005,19 @@ impl BakedSession {
         layout::compute_layout(&self.tree, root, width, height, &mut self.frames)
     }
 
+    /// Whether `id` is as tall as its content at this viewport, however tall that is.
+    pub(crate) fn unbounded(&self, id: ViewId, width: f32, height: f32) -> Result<bool, String> {
+        let up = |&at: &ViewId| self.tree.node(at)?.parent;
+        let root = std::iter::successors(Some(id), up)
+            .find(|at| self.roots.contains(at))
+            .ok_or("a view has no root")?;
+        const TALL: f32 = 1_000_000.0;
+        let mut frames = HashMap::new();
+        let more = Some((id, TALL));
+        layout::lay_out(&self.tree, root, (width, height), None, more, &mut frames)?;
+        Ok(frames.get(&id).is_some_and(|now| now.height >= TALL))
+    }
+
     pub(crate) fn frame(&self, id: ViewId) -> Frame {
         self.frames.get(&id).copied().unwrap_or_default()
     }
@@ -1135,15 +1148,12 @@ fn check_finite_args(name: &str, args: &[Value]) -> Result<(), BakeRunError> {
 fn resource_reads_store_dep(plan: &Plan, index: usize, reads_store: &[bool]) -> bool {
     let mut visited_derives = BTreeSet::new();
     let row = &plan.resources[index];
-    let mut stack: Vec<Code> = match plan.pagination(exact_plan::ResourcesId(index as u32)) {
-        Some(page) => vec![page.query_key_expr],
-        None => row
-            .gate
-            .iter()
-            .chain(row.args.iter())
-            .map(|id| plan.arg(id).expr)
-            .collect(),
-    };
+    let page = plan.pagination(exact_plan::ResourcesId(index as u32));
+    let inputs = row.gate.iter().chain(row.args.iter());
+    let mut stack: Vec<Code> = inputs
+        .map(|id| plan.arg(id).expr)
+        .chain(page.map(|page| page.query_key_expr))
+        .collect();
     while let Some(code) = stack.pop() {
         for inst in exact_plan::bytecode::instructions(plan.code(code)).flatten() {
             match inst.op {
@@ -1221,7 +1231,7 @@ mod tests {
     use exact_kernel_style::PropId;
 
     #[test]
-    fn bake_dependencies_follow_the_complete_page_key() {
+    fn bake_dependencies_follow_the_page_key_and_the_gate() {
         for (next, gate) in [
             ("some(page)", "time.seed > 0"),
             ("some(time.seed.toString())", "true"),

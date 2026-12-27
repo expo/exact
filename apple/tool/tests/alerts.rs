@@ -20,6 +20,8 @@ fn alert_fixture_selects_native_presentation() {
         "apps/apple-alerts/app.contract",
         "apple/tool/tests/alerts/nested_sheet.contract",
         "apple/tool/tests/alerts/rename.contract",
+        "apple/tool/tests/alerts/live_update.contract",
+        "apple/tool/tests/alerts/outside.contract",
     ] {
         let plan = contract::compile_path(&root().join(source)).unwrap();
         assert!(exact_apple_tool::selection::alerts(&plan), "{source}");
@@ -181,7 +183,9 @@ fn run(development: bool) -> Result<()> {
             } else if seed == "alert-keeps-action-update" {
                 assert!(
                     failures.iter().any(|failure| failure.as_str()
-                        == Some("stage 14 live action update refused by name, got no refusal")),
+                        == Some(
+                            "stage 14 live action update shows [\"Cancel\", \"Keep\", \"Remove\"]"
+                        )),
                     "{seed} escaped: {row}"
                 );
             } else if seed == "retired-alert-handler" {
@@ -219,6 +223,229 @@ fn run(development: bool) -> Result<()> {
         }
         Ok(())
     })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+fn live_update(options: Options) -> Result<build::Product> {
+    build::build_app_core_from(
+        options,
+        "apple-alerts",
+        &root().join("apple/tool/tests/alerts/live_update.contract"),
+    )
+}
+
+#[test]
+#[ignore = "changes the actions of open alerts on a dedicated simulator"]
+fn an_open_alert_follows_its_actions() -> Result<()> {
+    let mut device = Simulator::named(&format!("alert-update-{}", std::process::id()))?;
+    let result = [true, false]
+        .into_iter()
+        .try_for_each(|development| run_live_update(&mut device, development));
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "taps outside a sheet of actions through XCTest"]
+fn a_tap_outside_a_sheet_of_actions_closes_it() -> Result<()> {
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let product = live_update(Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    })?;
+    let mut device =
+        Simulator::named_for_automation(&format!("alert-outside-{}", std::process::id()))?;
+    let result = device.install(&product).and_then(|()| {
+        observer::observe(
+            &device.id,
+            tmp.path(),
+            include_str!("alerts/OutsideTap.swift"),
+            "OutsideTap",
+        )
+    });
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+fn run_live_update(device: &mut Simulator, development: bool) -> Result<()> {
+    let options = Options {
+        simulator: true,
+        development,
+        reference: false,
+    };
+    let product = live_update(options)?;
+    device.install(&product)?;
+    for (seed, expected) in [
+        ("control", None),
+        ("alert-update-uncovered", Some("frames without the alert")),
+        ("alert-update-closes", Some("stage 3 authored state")),
+        (
+            "alert-update-forgets-opener",
+            Some("stage 8 the sheet lost its button"),
+        ),
+        (
+            "alert-update-replaces-prompt",
+            Some("stage 19 refusal: none"),
+        ),
+    ] {
+        if !development && expected.is_some() {
+            continue;
+        }
+        let _ = fs::remove_file(device.documents(&product)?.join("alerts.json"));
+        let args = ["--alerts-suite", "--live-update", "--applier-seed", seed];
+        let pid = device.start(&product, &args)?;
+        let row = device.tree(&product, "alerts.json", pid);
+        device.stop(pid)?;
+        let row = row?;
+        let failures = row["failures"].as_array().ok_or("missing failures")?;
+        let caught = |name: &str| {
+            failures
+                .iter()
+                .any(|failure| failure.as_str().unwrap().contains(name))
+        };
+        assert!(
+            expected.map_or(failures.is_empty(), caught),
+            "{seed}: {row}"
+        );
+        eprintln!("{seed}: {row}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "holds a finger on an alert action through XCTest while the app renames it"]
+fn a_held_alert_action_runs_before_the_alert_changes() -> Result<()> {
+    let product = live_update(Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    })?;
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut device =
+        Simulator::named_for_automation(&format!("alert-held-{}", std::process::id()))?;
+    device.install(&product)?;
+    observer::observe(
+        &device.id,
+        tmp.path(),
+        &include_str!("alerts/HeldUpdate.swift").replace("BUNDLE_ID", &product.identifier),
+        "Held",
+    )?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "taps beside an action sheet through XCTest on an iPhone and an iPad"]
+fn a_tap_beside_an_action_sheet_runs_close() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "apple-alerts",
+        &root().join("apple/tool/tests/alerts/outside.contract"),
+    )?;
+    let session = format!("alert-outside-{}", std::process::id());
+    for pad in [false, true] {
+        let mut device = if pad {
+            Simulator::pad(&format!("{session}-pad"))?
+        } else {
+            Simulator::named_for_automation(&session)?
+        };
+        let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let result = device.install(&product).and_then(|()| {
+            observer::observe(
+                &device.id,
+                tmp.path(),
+                &include_str!("alerts/Outside.swift").replace("BUNDLE_ID", &product.identifier),
+                "Outside",
+            )
+        });
+        let deleted = device.delete();
+        result?;
+        deleted?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "presses the buttons of alerts through XCTest"]
+fn every_alert_has_a_button_that_closes_it() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "apple-alerts",
+        &root().join("apple/tool/tests/alerts/outside.contract"),
+    )?;
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut device =
+        Simulator::named_for_automation(&format!("alert-closable-{}", std::process::id()))?;
+    let result = device.install(&product).and_then(|()| {
+        observer::observe(
+            &device.id,
+            tmp.path(),
+            &include_str!("alerts/Closable.swift").replace("BUNDLE_ID", &product.identifier),
+            "Closable",
+        )
+    });
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "answers a module's screen through XCTest after a press that opens or closes a dialog"]
+fn a_question_is_in_front_of_the_dialogs_of_its_press() -> Result<()> {
+    let tmp = tempfile::tempdir_in(root().join("target")).map_err(|e| e.to_string())?;
+    let (app, module) = (tmp.path(), tmp.path().join("modules/cropper"));
+    let badge = root().join("apps/badge");
+    let tests = root().join("apple/tool/tests");
+    fs::create_dir_all(module.join("ios")).map_err(|e| e.to_string())?;
+    for (from, to) in [
+        (badge.join("app.json"), app.join("app.json")),
+        (
+            badge.join("modules/cropper/module.contract"),
+            module.join("module.contract"),
+        ),
+        (
+            tests.join("navigation/Cropper.swift"),
+            module.join("ios/Cropper.swift"),
+        ),
+        (
+            tests.join("alerts/question.contract"),
+            app.join("app.contract"),
+        ),
+    ] {
+        fs::copy(from, to).map_err(|e| e.to_string())?;
+    }
+    let product = build::build_path(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "apple-alerts",
+        &app.join("app.contract"),
+        true,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("alert-question-{}", std::process::id()))?;
+    let result = device.install(&product).and_then(|()| {
+        observer::observe(
+            &device.id,
+            tmp.path(),
+            &include_str!("alerts/Question.swift").replace("BUNDLE_ID", &product.identifier),
+            "Question",
+        )
+    });
     let deleted = device.delete();
     result?;
     deleted
@@ -498,6 +725,7 @@ func takeDialogCommands(_ s: UnsafeMutableRawPointer, _ ack: UnsafePointer<Exact
     for (node, opens) in pending { recv(ctx, node, opens ? 1 : 2, 0, 0, 0) }
     return true
 }
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 func publishDialogStack(_ s: UnsafeMutableRawPointer, _ ptr: UnsafePointer<UInt32>?, _ count: Int) {
     if let ptr, count > 0 { reportedStacks.append(Array(UnsafeBufferPointer(start: ptr, count: count))) }
     else { reportedStacks.append([]) }
@@ -817,6 +1045,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 anim_path.display().to_string(),
                 root()
                     .join("apple/swift/Dialogs.swift")
+                    .display()
+                    .to_string(),
+                root()
+                    .join("apple/swift/AlertUpdate.swift")
                     .display()
                     .to_string(),
                 dir.join("ProbeApp.swift").display().to_string(),

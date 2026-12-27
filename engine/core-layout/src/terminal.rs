@@ -17,7 +17,7 @@ use exact_core::{
 };
 
 const COL_PX: f32 = 8.0;
-const ROW_PX: f32 = 16.0;
+pub(crate) const ROW_PX: f32 = 16.0;
 const COL_RAW: i32 = 8 * 64;
 const ROW_RAW: i32 = 16 * 64;
 
@@ -188,6 +188,8 @@ impl LayoutDriver for TerminalLayoutDriver {
         ) -> Result<DriverStats, CoreFault>;
         fn set_text_runs(&mut self, id: SlotId, runs: Option<Box<[OwnedTextRun]>>) -> Result<(), CoreFault>;
         fn set_intrinsic_size(&mut self, id: SlotId, size: Option<(f32, f32)>) -> Result<(), CoreFault>;
+        #[cfg(any(not(exact_core_product), exact_native))]
+        fn set_native_baseline(&mut self, id: SlotId, baseline: Option<f32>) -> Result<(), CoreFault>;
         fn set_table_span(&mut self, id: SlotId, row: bool, span: Option<u32>) -> Result<(), CoreFault>;
         fn set_text_reservation(&mut self, id: SlotId, reservation: Option<&str>) -> Result<(), CoreFault>;
         fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault>;

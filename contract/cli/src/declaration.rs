@@ -102,6 +102,7 @@ pub(crate) fn read(
                                 format!("{prefix}{}", crate::module_targets::portable_path(&relative))
                             })
                             .ok_or_else(|| refuse("implementation must be relative to its interface".into()))?,
+                        by_platform: false,
                         span,
                     });
                 }
@@ -448,6 +449,7 @@ fn module(
         data_only,
         imported: false,
         view_only: false,
+        command_view: None,
         substitute,
         span,
     })
@@ -545,6 +547,7 @@ fn member_decl(
         data_only: true,
         imported: false,
         view_only: false,
+        command_view: None,
         substitute: Value::Object(sub).to_string(),
         span,
     })

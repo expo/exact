@@ -8,6 +8,7 @@ extension TextReplacement {
       line.isEditable, !line.isHiddenOrHasHiddenAncestor, line.window === macInputWindow(host),
       let edit = ranges(in: line.stringValue, selected: saved)
     else { return true }
+    (line as? MacSingleLine)?.history.reset()
     line.stringValue = (line.stringValue as NSString).replacingCharacters(
       in: edit.target, with: text)
     publish(host, draft, edit.selection)
@@ -25,6 +26,7 @@ extension TextReplacement {
   }
 
   @MainActor private func publish(_ host: SessionView, _ draft: MacTextDraft, _ result: NSRange) {
+    macTextChanged(draft)
     draft.selectionWatch.selected(result, direction: "none")
     guard !draft.changeOnly, let scene = host.snapshot, let row = scene.node(node) else { return }
     var offsets = result

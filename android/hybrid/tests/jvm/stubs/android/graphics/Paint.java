@@ -19,7 +19,18 @@ public class Paint {
     public enum Cap { BUTT, ROUND, SQUARE }
 
     public void setStrokeCap(Cap cap) {}
-    public void setStrokeWidth(float width) {}
+
+    public enum Join { MITER, ROUND, BEVEL }
+
+    public void setStrokeJoin(Join join) {}
+
+    public void setStrokeMiter(float miter) {}
+
+    public PathEffect setPathEffect(PathEffect effect) { return effect; }
+
+    private float strokeWidth;
+    public void setStrokeWidth(float width) { strokeWidth = width; }
+    public float getStrokeWidth() { return strokeWidth; }
 
     public enum Style {
         FILL,
@@ -39,6 +50,19 @@ public class Paint {
     /** Every letter is 10 pixels wide. */
     public float measureText(String text) {
         return text.length() * 10f;
+    }
+
+    public float ascent() {
+        return -12f;
+    }
+
+    public float descent() {
+        return 4f;
+    }
+
+    /** A capital letter is 8 pixels tall. */
+    public void getTextBounds(String text, int start, int end, Rect bounds) {
+        bounds.set(0, -8, 10 * (end - start), 0);
     }
 
     /** The font has no line gap. */
@@ -74,6 +98,8 @@ public class Paint {
         strike = value;
     }
 
+    public void setTextSize(float size) {}
+
     public void setColor(int color) {
         this.color = color;
     }
@@ -93,6 +119,16 @@ public class Paint {
     public Xfermode setXfermode(Xfermode xfermode) {
         this.xfermode = xfermode;
         return xfermode;
+    }
+
+    private ColorFilter colorFilter;
+
+    public ColorFilter setColorFilter(ColorFilter filter) {
+        return colorFilter = filter;
+    }
+
+    public ColorFilter getColorFilter() {
+        return colorFilter;
     }
 
     public Xfermode getXfermode() {

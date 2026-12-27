@@ -145,6 +145,23 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
             }
         }
     }
+    for (i, name) in value["multiTouchWorlds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if let Some(name) = name
+            .as_str()
+            .filter(|name| value["worlds"].get(name).is_none())
+        {
+            issues.add(
+                "manifest-value",
+                format!("/multiTouchWorlds/{i}"),
+                format!("Declare `{name}` in `worlds` or remove it from `multiTouchWorlds`."),
+            );
+        }
+    }
     if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
         let world = value.pointer("/worlds/world").is_some();
         if let Err(why) = super::Manifest::android_minimum(value, world, None) {
@@ -227,7 +244,8 @@ fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
         } else {
             "manifest-type"
         };
-        issues.add(code, at, format!("Write a value of type {}.", node["type"]));
+        let message = format!("Write a value of type {}.", node["type"]);
+        issues.add(code, at, node["x-hint"].as_str().unwrap_or(&message));
         return;
     }
     if let Some(allowed) = node.get("enum") {
@@ -647,6 +665,47 @@ fn native_identifiers_reject_misspellings_and_invalid_labels_at_their_keys() {
 
 #[cfg(test)]
 #[test]
+fn seeded_only_macos_grants_a_local_mcp_listener() {
+    let errors = |host: &str, value: Value| {
+        let mut errors = Vec::new();
+        let manifest = serde_json::json!({
+            "app": {"id": "org.sample", "name": "Sample"},
+            "host": { (host): { "mcpHttp": value } }
+        });
+        let path = std::path::Path::new("app.json");
+        check(&manifest, &mut Issues::new(path, &mut errors));
+        errors
+    };
+    let url = |port: &str| Value::from(format!("http://localhost:{port}/mcp"));
+    for port in ["1024", "7391", "65535"] {
+        assert!(errors("macos", url(port)).is_empty(), "{port}");
+    }
+    let refused = ["80", "1023", "07391", "65536"].map(url);
+    let other = ["http://0.0.0.0:7391/mcp", "http://localhost:7391"].map(Value::from);
+    for value in refused.into_iter().chain(other).chain([true.into()]) {
+        let errors = errors("macos", value.clone());
+        assert_eq!(errors.len(), 1, "{value}: {errors:?}");
+        assert_eq!(errors[0].pointer, "/host/macos/mcpHttp");
+    }
+    for (host, works) in [
+        ("web", "with intents"),
+        ("ios", "no local MCP server"),
+        ("android", "no local MCP server"),
+        ("tvos", "no local MCP server"),
+        ("watchos", "no local MCP server"),
+        ("linux", "over stdio"),
+        ("windows", "over stdio"),
+    ] {
+        let errors = errors(host, url("7391"));
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        assert_eq!(errors[0].pointer, format!("/host/{host}/mcpHttp"));
+        assert!(errors[0].remedy.contains("host.macos.mcpHttp"));
+        assert!(errors[0].remedy.contains(works), "{host}: {errors:?}");
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn one_of_narrows_by_kind_for_field_level_auth_diagnostics() {
     let manifest = serde_json::json!({
         "name": "Account",
@@ -814,4 +873,42 @@ fn toolchain_receipts_written_by_the_updater_pass_and_malformed_ones_are_refused
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_permission_in_the_wrong_shape_names_the_other_key() {
+    let name = "android.permission.CAMERA";
+    let texts = serde_json::json!({ (name): "Scan a code." });
+    let named = serde_json::json!([name]);
+    let errors = |manifest: Value| {
+        let mut errors = Vec::new();
+        let path = std::path::Path::new("app.json");
+        check(&manifest, &mut Issues::new(path, &mut errors));
+        let found = errors.into_iter().map(|e| (e.pointer, e.remedy));
+        found.collect::<Vec<_>>()
+    };
+    let manifest = |permissions: &Value, android: &Value| {
+        serde_json::json!({
+            "app": {"id": "org.sample", "name": "Sample"},
+            "permissions": permissions,
+            "android": {"permissions": android}
+        })
+    };
+    assert_eq!(errors(manifest(&texts, &named)), []);
+    let [(android, says_top), (top, says_android)] = &errors(manifest(&named, &texts))[..] else {
+        panic!("each key has the other's shape");
+    };
+    assert_eq!(
+        (&**top, &**android),
+        ("/permissions", "/android/permissions")
+    );
+    assert!(
+        says_android.contains("`android.permissions`"),
+        "{says_android}"
+    );
+    assert!(says_top.contains("top-level `permissions`"), "{says_top}");
+    // The usage text is still required.
+    let blank = serde_json::json!({ (name): " " });
+    assert_eq!(errors(manifest(&blank, &named)).len(), 1);
 }

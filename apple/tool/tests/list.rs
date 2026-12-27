@@ -224,6 +224,7 @@ fn intersect_tracks_only_the_current_row_in_the_moving_clip() {
             "iphonesimulator",
             "swiftc",
             "-parse-as-library",
+            "-DCAPTURED_SHOWN",
             "-target",
             &format!("{arch}-apple-ios17.0-simulator"),
             "-import-objc-header",
@@ -259,18 +260,43 @@ mod ui;
 #[test]
 #[ignore = "drives the linked release app on the iOS simulator"]
 fn intersect_follows_scroll_and_sheet_viewports() -> Result<()> {
+    observes(
+        "intersections",
+        "testIntersections",
+        include_str!("list/Intersections.swift"),
+    )
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn resize_reports_the_content_box_at_mount_and_at_each_change() -> Result<()> {
+    observes("resizes", "testResizes", include_str!("list/Resizes.swift"))
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn a_smooth_reveal_ends_at_its_row() -> Result<()> {
+    observes("reveal", "testReveal", include_str!("list/Reveal.swift"))
+}
+
+#[test]
+#[ignore = "drives the linked release app on the iOS simulator"]
+fn pages_at_the_start_leave_the_reader_on_their_row() -> Result<()> {
+    observes("pages", "testPages", include_str!("list/Pages.swift"))
+}
+
+fn observes(app: &str, test: &str, source: &str) -> Result<()> {
     let product = build::build_app_core_from(
         Options {
             simulator: true,
             development: false,
             reference: false,
         },
-        "intersections",
-        &root().join("apple/tool/tests/list/intersections.contract"),
+        app,
+        &root().join(format!("apple/tool/tests/list/{app}.contract")),
     )?;
-    let test =
-        include_str!("list/Intersections.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
-    let device = Simulator::named_for_automation(&format!("intersections-{}", std::process::id()))?;
+    let source = source.replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
     device.install(&product)?;
-    ui::run_xctest(&device, "testIntersections", &test)
+    ui::run_xctest(&device, test, &source)
 }

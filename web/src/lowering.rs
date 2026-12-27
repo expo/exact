@@ -420,12 +420,16 @@ fn callable(f: Stdlib) -> bool {
                 | StartsWith
                 | EndsWith
                 | UtcOffsetAt
+                | TimestampAt
                 | ToString
                 | Trim
                 | EscapeHtml
                 | Length
                 | IndexOf
                 | Slice
+                | FirstGraphemes
+                | CanonicalLocale
+                | IsIdeographic
                 | Includes
         );
     (scalar || f.localized()) && matches!(expr::function(f), Disposition::Lowered(_))
@@ -437,7 +441,14 @@ fn live_call(f: Stdlib) -> bool {
     use Stdlib::*;
     matches!(
         f,
-        ToLowerCase | ToUpperCase | ReplaceAll | EncodeURIComponent | ToFixed
+        ToLowerCase
+            | ToUpperCase
+            | Normalize
+            | FoldAccents
+            | ReplaceAll
+            | EncodeURIComponent
+            | ToFixed
+            | FormatDecimal
     )
 }
 
@@ -606,9 +617,10 @@ fn fixed_args(plan: &Plan, args: &Args) -> Option<Vec<Value>> {
         .collect()
 }
 
-fn fixed_offset(plan: &Plan, args: &Args) -> Option<Expr> {
+/// A zone lookup whose arguments cannot change.
+fn fixed_lookup(plan: &Plan, f: Stdlib, args: &Args) -> Option<Expr> {
     let values = fixed_args(plan, args)?;
-    let Value::Option(value) = expr::fold_function(plan, Stdlib::UtcOffsetAt, &values)? else {
+    let Value::Option(value) = expr::fold_function(plan, f, &values)? else {
         return None;
     };
     Some(Expr::Option(match value {
@@ -788,11 +800,10 @@ fn lower_at(
             Opcode::Call => {
                 let f = Stdlib::from_wire(id as u8).ok_or("unknown standard function")?;
                 let args = operands(&mut frame.stack, f.arity())?;
-                if f == Stdlib::UtcOffsetAt {
-                    fixed_offset(plan, &args)
+                if matches!(f, Stdlib::UtcOffsetAt | Stdlib::TimestampAt) {
+                    fixed_lookup(plan, f, &args)
                         .ok_or("changing offset needs the script with turns")?
                 } else {
-                    expr::check_format(f, |i| args[i].text())?;
                     call(plan, f, args, checked)
                 }
             }

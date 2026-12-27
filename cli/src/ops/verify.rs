@@ -2,6 +2,7 @@
 use exact_diag::Applicability;
 use exact_op::{Outcome, Request};
 use serde_json::Value;
+use std::path::Path;
 
 pub fn test(request: &Request) -> Outcome {
     if request.host != Some("web") {
@@ -13,24 +14,18 @@ pub fn test(request: &Request) -> Outcome {
         Ok(hook) => hook,
         Err(e) => return Outcome::refused(vec![crate::internal(&e.to_string(), None)]),
     };
-    let parts = std::sync::OnceLock::new();
-    let launch = std::sync::Arc::new(move |app: &std::path::Path, dir: &std::path::Path| {
+    let launch = move |app: &std::path::Path, dir: &std::path::Path| {
         if let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT") {
-            let install =
-                || crate::install_parts(root.as_ref(), exact_toolchain::Use::Browser, app);
-            parts
-                .get_or_init(install)
-                .as_ref()
-                .map_err(ToString::to_string)?;
+            crate::install_parts(root.as_ref(), exact_toolchain::Use::Browser, app)
+                .map_err(|why| why.to_string())?;
         }
         Ok(Box::new(exact_session_web::Web::launch_test(
             app,
             dir,
             cancelled.clone(),
         )?) as _)
-    });
-    let hosts = exact_session::Hosts::default().carrier("web", launch);
-    let result = exact_session::cli::web_test(request, hosts);
+    };
+    let result = exact_session::cli::web_test(request, &launch);
     signal_hook::low_level::unregister(hook);
     result
 }
@@ -49,6 +44,10 @@ pub fn verify(given: &Request) -> Outcome {
     if let Some(folder) = &given.target {
         for next in &mut outcome.next {
             next.why += &format!(", from `{folder}`");
+        }
+        let ranges = outcome.findings.iter_mut().filter_map(|f| f.range.as_mut());
+        for range in ranges.filter(|range| !range.file.starts_with("exact:")) {
+            range.file = Path::new(folder).join(&range.file).display().to_string();
         }
     }
     outcome

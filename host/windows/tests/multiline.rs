@@ -3,7 +3,7 @@
 mod desktop;
 #[path = "field/geometry.rs"]
 mod geometry;
-use desktop::{show, window};
+use desktop::{isolated, show, window};
 use exact_windows_editor::{
     tsf::{Binding, Decoration, Line, Motion, Store},
     Document, Field,
@@ -25,6 +25,49 @@ const RECTANGLE: RECT = RECT {
     right: 420,
     bottom: 122,
 };
+
+#[test]
+#[ignore = "requires a private Windows desktop"]
+fn seeded_fractional_rows_release_the_wheel_at_each_edge() -> Result<()> {
+    let window = window()?;
+    let text = (0..40)
+        .map(|n| format!("row {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let store = Store::multiline(window.0, Document::new(FIELD, 0, &text).unwrap());
+    store.set_typeface(Some(exact_windows_editor::tsf::Typeface {
+        family: windows_core::w!("Segoe UI"),
+        size: 16.,
+        weight: 400,
+        italic: false,
+        rtl: false,
+        spacing: 0.,
+        tabular: false,
+        height: 22.4,
+        baseline: 16.8,
+        wrap: Some(200.),
+    }))?;
+    let line = Line::interactive(window.0)?;
+    let bounds = RECT {
+        right: 200,
+        bottom: 90,
+        ..Default::default()
+    };
+    store.scroll_to(Default::default())?;
+    line.draw(&store, bounds, 96, 0)?;
+    for (up, step) in [(false, 3), (true, -3)] {
+        assert!(store.scrolls(up));
+        // Fourteen three-row turns cover the document. Further turns must leave the edge stable.
+        for _ in 0..14 {
+            line.draw(&store, bounds, 96, step)?;
+        }
+        for _ in 0..3 {
+            assert!(!store.scrolls(up), "still taking wheel input with up={up}");
+            line.draw(&store, bounds, 96, step)?;
+        }
+    }
+    Ok(())
+}
 
 #[test]
 #[ignore = "needs an interactive Windows desktop with TSF"]
@@ -524,8 +567,6 @@ fn seeded_line_split_cannot_reuse_shifted_offsets_or_old_dpi() -> Result<()> {
 
 #[path = "multiline/bidi.rs"]
 mod bidi;
-#[path = "desktop/isolated.rs"]
-mod isolated;
 
 #[test]
 #[ignore = "run alone on a signed-in Windows desktop"]

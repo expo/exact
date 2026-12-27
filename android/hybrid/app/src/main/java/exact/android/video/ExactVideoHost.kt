@@ -57,6 +57,7 @@ internal class ExactVideoHost(
         val bundled: Boolean get() = (flags and (1 shl 4)) != 0
         val background: Boolean get() = BACKGROUND_PLAYBACK && flags and 64 != 0
         val controls: Boolean get() = (flags and FLAG_CONTROLS) != 0
+        val stacked: Boolean get() = VIDEO_ALPHA && (flags and (1 shl 9)) != 0
     }
 
     private class VideoBinding(
@@ -73,6 +74,9 @@ internal class ExactVideoHost(
         var completed: Boolean = false
         var videoWidth: Int = 0
         var videoHeight: Int = 0
+        /** The `object-fit` of a stacked video, which the canvas applies to each half. */
+        var fitX: Float = 1f
+        var fitY: Float = 1f
         var spec: VideoSpec = VideoSpec(1, 0, "")
         var appliedLoop: Boolean = false
         var appliedMuted: Boolean = false
@@ -91,6 +95,7 @@ internal class ExactVideoHost(
         var radiusPx: Float = -1f
         var alpha: Float = 1f
         var scale: Float = 1f
+        var scaleY: Float = 1f
         var rotation: Float = 0f
         var clipRect: Rect? = null
         var surfaceReady: Boolean = false
@@ -99,6 +104,8 @@ internal class ExactVideoHost(
     private val specs = HashMap<Int, VideoSpec>(4)
     private val bindings = HashMap<Int, VideoBinding>(4)
     private val savedPositions = VideoPositionStore()
+    /** Where `fastSeek` moves videos of this scene. They go there after a bound `currentTime`. */
+    private val seeks = if (MEDIA_SEEK) HashMap<Int, Int>(2) else null
     private val ancestors = HashSet<Int>(16)
     private var visibleAncestors: HashSet<Int>? = null
     private val paintOrder = ArrayList<Int>(4)
@@ -107,10 +114,13 @@ internal class ExactVideoHost(
     private var hardwareLayerInstalled = false
 
     init {
-        canvasView.edges.behind += { scroller -> bindings.keys.any { scene.isWithin(it, scroller) } }
+        canvasView.edges.behind += { scroller ->
+            bindings.keys.any { (!VIDEO_ALPHA || specs[it]?.stacked != true) && scene.isWithin(it, scroller) }
+        }
         if (EXACT_VIDEO_CONTROLS_ENABLED) {
             scene.videoControls = { id -> bindings[id]?.controls }
         }
+        if (VIDEO_ALPHA) canvasView.stackedVideo = ::drawStacked
     }
 
     fun clear() {
@@ -138,6 +148,7 @@ internal class ExactVideoHost(
         if (BACKGROUND_PLAYBACK) bindings.values.filter { owns(it.player) }.forEach { releasePlayer(it) }
         clear()
         savedPositions.clear()
+        if (MEDIA_SEEK) seeks?.clear()
     }
 
     fun isVideoAncestor(nodeId: Int): Boolean =
@@ -204,6 +215,7 @@ internal class ExactVideoHost(
             val removedId = buf.int
             if (specs.remove(removedId) != null) membershipChanged = true
             savedPositions.remove(removedId)
+            if (PLAYER_REPORTS) reports?.drop(removedId)
         }
         check(buf.remaining() >= 4) { "truncated EXVD upsert count" }
         val upsertCount = buf.int
@@ -227,7 +239,7 @@ internal class ExactVideoHost(
             savedPositions.reconcileSpec(nodeId, nextSpec)
             val binding = bindings[nodeId]
             val ready = binding?.prepared == true && binding.shows(nextSpec)
-            if (!ready) holdRequestedTime(nodeId, nextSpec)
+            if (!ready) nextSpec.positionMs?.let { holdRequestedTime(nodeId, nextSpec, it) }
         }
         if (EXACT_NATIVE_VIEWS_ENABLED && membershipChanged && scene.trackNativeViews) {
             scene.nativeViewLayoutSeq++
@@ -238,9 +250,8 @@ internal class ExactVideoHost(
     private fun VideoBinding.shows(next: VideoSpec) = spec.src == next.src && spec.bundled == next.bundled
 
     /** Until a player is ready, [savedPositions] has the requested time, also when the app clears it. */
-    private fun holdRequestedTime(nodeId: Int, spec: VideoSpec) {
+    private fun holdRequestedTime(nodeId: Int, spec: VideoSpec, requestedMs: Int) {
         val node = scene.nodes[nodeId] ?: return
-        val requestedMs = spec.positionMs ?: return
         if (savedPositions.peek(nodeId, node.generation, spec.src, spec.bundled) != null) return
         savedPositions.save(
             nodeId = nodeId,
@@ -253,6 +264,32 @@ internal class ExactVideoHost(
             authoredMuted = spec.muted,
             authoredPosition = spec.position,
         )
+    }
+
+    /** Moves the video at the end of the next [sync], and does not start it. */
+    fun seek(nodeId: Int, ms: Int) {
+        if (specs.containsKey(nodeId)) seeks?.put(nodeId, ms)
+    }
+
+    private fun move(nodeId: Int, ms: Int) {
+        val binding = bindings[nodeId]
+        val mp = binding?.player
+        if (mp != null && binding.prepared) {
+            try {
+                seek(binding, mp, ms)
+                binding.controls?.syncState()
+            } catch (_: Throwable) {
+            }
+            return
+        }
+        holdRequestedTime(nodeId, specs[nodeId] ?: return, ms)
+        savedPositions.at(nodeId)?.move(ms)
+    }
+
+    private fun seek(binding: VideoBinding, mp: MediaPlayer, ms: Int) {
+        binding.completed = !binding.started && atEnd(ms, mp.duration)
+        if (PLAYER_REPORTS) reports?.moves(binding.nodeId, ms)
+        mp.seekTo(ms.toLong(), MediaPlayer.SEEK_CLOSEST)
     }
 
     private fun rebuildAncestors() {
@@ -313,10 +350,10 @@ internal class ExactVideoHost(
             }
 
             live.add(id)
-            ensureHardwareLayer()
+            if (!spec.stacked) ensureHardwareLayer()
             val existing = bindings[id]
             val isNew: Boolean
-            val binding = if (existing != null && existing.generation == node.generation) {
+            val binding = if (existing != null && existing.generation == node.generation && existing.spec.stacked == spec.stacked) {
                 isNew = false
                 existing
             } else {
@@ -327,7 +364,7 @@ internal class ExactVideoHost(
                 }
                 isNew = true
                 visibilityChanged = true
-                createBinding(id, node.generation).also { bindings[id] = it }
+                createBinding(id, node.generation, spec.stacked).also { bindings[id] = it }
             }
             syncGeometry(
                 binding = binding,
@@ -335,6 +372,9 @@ internal class ExactVideoHost(
                 node = node,
                 density = density,
             )
+            if (PLAYER_REPORTS && binding.spec !== spec) {
+                reports?.watch(id, node.generation, spec.src, spec.flags) { playhead(id) }
+            }
             syncPlayback(binding, spec, forceRebuild = isNew)
             if (EXACT_VIDEO_CONTROLS_ENABLED) binding.controls?.setInteractive(isControlsInteractive(node))
         }
@@ -365,6 +405,11 @@ internal class ExactVideoHost(
                 liveSpec.src == saved.src &&
                 liveSpec.bundled == saved.bundled
         }
+        if (MEDIA_SEEK) seeks?.run {
+            for ((id, ms) in this) move(id, ms)
+            clear()
+        }
+        if (PLAYER_REPORTS) for (id in specs.keys) reportState(id)
         syncStackOrder(live)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             val nextVisibleAnc = computeVideoAncestors(scene, bindings.keys)
@@ -383,7 +428,7 @@ internal class ExactVideoHost(
                 visibleAncestors = nextVisibleAnc
             }
         }
-        if (bindings.isEmpty()) releaseHardwareLayerIfHeld()
+        if (if (VIDEO_ALPHA) bindings.values.all { it.spec.stacked } else bindings.isEmpty()) releaseHardwareLayerIfHeld()
         if (visibilityChanged) canvasView.invalidate()
     }
 
@@ -451,6 +496,17 @@ internal class ExactVideoHost(
         releaseHardwareLayerIfHeld()
     }
 
+    private fun drawStacked(node: SceneNode, canvas: Canvas?, wPx: Float, hPx: Float): Boolean {
+        if (VIDEO_ALPHA) {
+            val binding = bindings[node.id]
+            // Without a size there is no frame to show, but a TextureView makes its surface when it is first drawn.
+            if (binding != null && (binding.videoHeight > 0 || !binding.surfaceReady)) {
+                canvas?.drawStackedVideo(binding.view, binding.videoHeight * 0.5f, wPx, hPx, binding.fitX, binding.fitY)
+            }
+        }
+        return specs[node.id]?.stacked == true
+    }
+
     private fun releaseHardwareLayerIfHeld() {
         if (hardwareLayerInstalled) {
             hardwareLayerInstalled = false
@@ -467,7 +523,7 @@ internal class ExactVideoHost(
         }
     }
 
-    private fun createBinding(id: Int, generation: Int): VideoBinding {
+    private fun createBinding(id: Int, generation: Int, stacked: Boolean): VideoBinding {
         val tv = TextureView(context).apply {
             isClickable = false
             isFocusable = false
@@ -518,7 +574,7 @@ internal class ExactVideoHost(
         }
         // Insert behind canvasView so canvas overlays render above the playing video.
         val canvasIndex = rootLayout.indexOfChild(canvasView).coerceAtLeast(0)
-        rootLayout.addView(tv, canvasIndex)
+        rootLayout.addView(if (VIDEO_ALPHA && stacked) stackedVideoHolder(tv, canvasView) else tv, canvasIndex)
         return binding
     }
 
@@ -595,10 +651,11 @@ internal class ExactVideoHost(
             binding.alpha = projection.alpha
             binding.view.alpha = projection.alpha
         }
-        if (binding.scale != projection.scale) {
+        if (binding.scale != projection.scale || binding.scaleY != projection.scaleY) {
             binding.scale = projection.scale
+            binding.scaleY = projection.scaleY
             binding.view.scaleX = projection.scale
-            binding.view.scaleY = projection.scale
+            binding.view.scaleY = projection.scaleY
         }
         if (binding.rotation != projection.rotationDeg) {
             binding.rotation = projection.rotationDeg
@@ -635,6 +692,7 @@ internal class ExactVideoHost(
                 binding.ended = false
                 if (binding.completed) {
                     binding.completed = false
+                    if (PLAYER_REPORTS) reports?.moves(binding.nodeId, 0)
                     mp.seekTo(0)
                 }
                 if (!pausedByLifecycle || (BACKGROUND_PLAYBACK && owns(mp))) start(binding, mp)
@@ -649,6 +707,7 @@ internal class ExactVideoHost(
             val dur = mp.duration
             val clamped = if (dur > 0) targetMs.coerceIn(0, dur) else targetMs.coerceAtLeast(0)
             binding.completed = binding.ended && atEnd(clamped, dur)
+            if (PLAYER_REPORTS) reports?.moves(binding.nodeId, clamped)
             mp.seekTo(clamped)
         }
     }
@@ -708,10 +767,14 @@ internal class ExactVideoHost(
 
     private fun start(binding: VideoBinding, mp: MediaPlayer) {
         if (BACKGROUND_PLAYBACK && binding.spec.background && !effectiveMuted(binding) &&
-            binding.spec.volume > 0f && !claimStory(binding, mp)) return
+            binding.spec.volume > 0f && !claimStory(binding, mp)) {
+            if (PLAYER_REPORTS) reports?.refuses(binding.nodeId)
+            return
+        }
         mp.start()
         binding.started = true
         binding.ended = false
+        if (PLAYER_REPORTS) reportState(binding.nodeId)
         applyRate(binding, mp)
         if (BACKGROUND_PLAYBACK) syncStory(binding, mp)
     }
@@ -720,7 +783,22 @@ internal class ExactVideoHost(
         binding.started = false
         val player = binding.player ?: return
         player.pause()
+        if (PLAYER_REPORTS) reportState(binding.nodeId)
         if (BACKGROUND_PLAYBACK && owns(player)) syncStory(binding, player)
+    }
+
+    private fun reportState(id: Int) {
+        val spec = specs[id] ?: return
+        val binding = bindings[id]
+        val saved = savedPositions.at(id)
+        if (saved?.moved == true) reports?.moves(id, saved.positionMs)
+        val override = if (binding != null) binding.userPausedOverride else saved?.userPausedOverride
+        reports?.follow(id, runs = binding?.started == true, paused = override ?: spec.paused)
+    }
+
+    private fun playhead(id: Int): Int? {
+        val binding = bindings[id] ?: return savedPositions.at(id)?.positionMs
+        return binding.player?.takeIf { binding.prepared }?.currentPosition
     }
 
     private fun syncControlsAttachment(binding: VideoBinding, spec: VideoSpec) {
@@ -759,7 +837,7 @@ internal class ExactVideoHost(
         val explicitResume = prev.paused && !spec.paused
         val seekToMs = spec.positionMs?.takeIf { prev.position != spec.position }
         binding.spec = spec
-        if (forceRebuild) holdRequestedTime(binding.nodeId, spec)
+        if (forceRebuild) spec.positionMs?.let { holdRequestedTime(binding.nodeId, spec, it) }
         if ((BACKGROUND_PLAYBACK || EXACT_VIDEO_CONTROLS_ENABLED) && prev !== spec) {
             if (forceRebuild && (spec.background || spec.controls)) {
                 val saved = savedPositions.peek(binding.nodeId, binding.generation, spec.src, spec.bundled)
@@ -812,10 +890,7 @@ internal class ExactVideoHost(
                 applyVolume(binding, mp)
                 binding.appliedMuted = spec.muted
             }
-            if (seekToMs != null) {
-                binding.completed = binding.ended && atEnd(seekToMs, mp.duration)
-                mp.seekTo(seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
-            }
+            if (seekToMs != null) seek(binding, mp, seekToMs)
             if (pausedChanged || (loopChanged && spec.loop)) {
                 binding.appliedPaused = spec.paused
                 binding.appliedLifecyclePaused = pausedByLifecycle
@@ -838,6 +913,7 @@ internal class ExactVideoHost(
                 binding.ended = false
                 if (binding.completed) {
                     binding.completed = false
+                    if (PLAYER_REPORTS) reports?.moves(binding.nodeId, 0)
                     mp.seekTo(0)
                 }
             }
@@ -860,7 +936,7 @@ internal class ExactVideoHost(
         val durationMs: Int
         if (mp != null && binding.prepared) {
             posMs = try {
-                durationMs = if (ended) mp.duration else 0
+                durationMs = mp.duration
                 if (binding.completed && durationMs > 0) durationMs else mp.currentPosition
             } catch (_: Throwable) {
                 return
@@ -915,6 +991,7 @@ internal class ExactVideoHost(
             )
             if (!mp.open(context, spec.src, spec.bundled, ".mp4 .m4v", address)) {
                 mp.release()
+                if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
                 return
             }
             mp.setSurface(surface)
@@ -923,9 +1000,10 @@ internal class ExactVideoHost(
                 binding.videoHeight = h
                 updateTransform(binding)
             }
-            if (BACKGROUND_PLAYBACK) {
+            if (BACKGROUND_PLAYBACK || PLAYER_REPORTS) {
                 mp.setOnSeekCompleteListener { player ->
                     if (owns(player)) syncStory(binding, player)
+                    if (PLAYER_REPORTS && binding.player === player) reports?.arrives(binding.nodeId)
                 }
             }
             mp.setOnCompletionListener { player ->
@@ -936,6 +1014,7 @@ internal class ExactVideoHost(
                     binding.ended = true
                     binding.started = false
                     binding.userPausedOverride = null
+                    if (PLAYER_REPORTS) reports?.ends(binding.nodeId)
                     binding.controls?.onPlaybackCompleted()
                 }
             }
@@ -954,6 +1033,7 @@ internal class ExactVideoHost(
                     } catch (_: Throwable) {
                         -1
                     }
+                    if (PLAYER_REPORTS) reports?.loads(binding.nodeId, durationMs)
                     val plan = planPreparedPlayback(
                         paused = pausedByLifecycle || effectivePaused(binding),
                         loop = cur.loop,
@@ -969,8 +1049,10 @@ internal class ExactVideoHost(
                     binding.appliedLifecyclePaused = pausedByLifecycle
                     binding.hasAppliedPlayback = true
                     binding.ended = plan.completed
-                    binding.completed = plan.completed && saved?.completed == true
+                    binding.completed = !plan.shouldStart &&
+                        (saved?.completed == true || atEnd(plan.seekToMs ?: 0, durationMs))
                     if (plan.seekToMs != null) {
+                        if (PLAYER_REPORTS) reports?.moves(binding.nodeId, plan.seekToMs, back = true)
                         player.seekTo(plan.seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
                     }
                     if (plan.shouldStart) {
@@ -984,6 +1066,7 @@ internal class ExactVideoHost(
                 android.util.Log.w("Exact", formatVideoErrorLog(binding.nodeId, what, extra, spec.bundled))
                 if (binding.player === player) {
                     releasePlayer(binding)
+                    if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
                 }
                 true
             }
@@ -999,17 +1082,18 @@ internal class ExactVideoHost(
                 } catch (_: Throwable) {
                 }
             }
+            if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
         }
     }
 
     private fun updateTransform(binding: VideoBinding, measuredW: Int = 0, measuredH: Int = 0) {
         val vw = binding.videoWidth.toFloat()
-        val vh = binding.videoHeight.toFloat()
+        val stacked = VIDEO_ALPHA && binding.spec.stacked
+        val vh = if (stacked) binding.videoHeight * 0.5f else binding.videoHeight.toFloat()
         val tw = (if (measuredW > 0) measuredW else binding.view.width.takeIf { it > 0 } ?: binding.widthPx).toFloat()
         val th = (if (measuredH > 0) measuredH else binding.view.height.takeIf { it > 0 } ?: binding.heightPx).toFloat()
         if (vw <= 0f || vh <= 0f || tw <= 0f || th <= 0f) return
 
-        val matrix = Matrix()
         val sx: Float
         val sy: Float
         // Wire fit matches `SceneVideoMedia.fit`: 0 = platform default (contain),
@@ -1039,8 +1123,13 @@ internal class ExactVideoHost(
                 sy = (vh * scale) / th
             }
         }
-        matrix.setScale(sx, sy, tw * 0.5f, th * 0.5f)
-        binding.view.setTransform(matrix)
+        if (stacked) {
+            binding.fitX = sx
+            binding.fitY = sy
+            canvasView.invalidate()
+        } else {
+            binding.view.setTransform(Matrix().apply { setScale(sx, sy, tw * 0.5f, th * 0.5f) })
+        }
     }
 
     private fun releasePlayer(binding: VideoBinding) {
@@ -1050,6 +1139,12 @@ internal class ExactVideoHost(
         binding.hasAppliedPlayback = false
         binding.appliedRate = 1f
         binding.started = false
+        if (VIDEO_ALPHA && binding.spec.stacked) {
+            // The view keeps the last frame of this player, and the next file can have another size.
+            binding.videoHeight = 0
+            canvasView.invalidate()
+        }
+        if (PLAYER_REPORTS) reports?.follow(binding.nodeId, runs = false, paused = false)
         val mp = binding.player ?: return
         if (BACKGROUND_PLAYBACK) releaseStory(mp)
         binding.player = null
@@ -1075,7 +1170,8 @@ internal class ExactVideoHost(
         binding.view.surfaceTextureListener = null
         binding.surface?.release()
         binding.surface = null
-        rootLayout.removeView(binding.view)
+        val parent = binding.view.parent
+        rootLayout.removeView(if (VIDEO_ALPHA && parent !== rootLayout) parent as? View else binding.view)
     }
 
     internal data class PreparedPlaybackPlan(
@@ -1097,7 +1193,16 @@ internal class ExactVideoHost(
         var authoredPaused: Boolean = true,
         var authoredMuted: Boolean = false,
         var authoredPosition: Float = -1f,
-    )
+    ) {
+        /** The app moved the video while it had no player. The next one makes the move. */
+        var moved = false
+
+        fun move(ms: Int) {
+            moved = true
+            positionMs = ms
+            completed = atEnd(ms, durationMs)
+        }
+    }
 
     internal class VideoPositionStore {
         private val positions = HashMap<Int, SavedPlaybackPosition>(4)
@@ -1157,10 +1262,7 @@ internal class ExactVideoHost(
             }
             if ((!spec.background && !spec.controls) || saved.authoredPaused != spec.paused) saved.userPausedOverride = null
             if (!spec.controls || saved.authoredMuted != spec.muted) saved.userMutedOverride = null
-            if (saved.authoredPosition != spec.position) spec.positionMs?.let {
-                saved.positionMs = it
-                saved.completed = saved.ended && atEnd(it, saved.durationMs)
-            }
+            if (saved.authoredPosition != spec.position) spec.positionMs?.let(saved::move)
             // Play starts over only if the seek left the playhead at the end.
             if (saved.authoredPaused && !spec.paused) {
                 if (saved.completed) saved.positionMs = 0
@@ -1185,6 +1287,8 @@ internal class ExactVideoHost(
                 if (!predicate(e.key, e.value)) it.remove()
             }
         }
+
+        fun at(nodeId: Int) = positions[nodeId]
 
         fun remove(nodeId: Int) {
             positions.remove(nodeId)

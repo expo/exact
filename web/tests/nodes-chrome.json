@@ -1,5 +1,5 @@
 {
- "$runtime": "function patch(parent,rows){const old=new Map(rows.map(row=>[row.key,0]));for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;} for(const [name,value] of Object.entries(row.attrs))if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else if(node.getAttribute(name)!==String(value)){node.setAttribute(name,value);if(name==='muted')node.muted=true;}if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);} else patch(node,row.children);node.onclick=row.press||null;if(node===cursor||node===cursor?.nextElementSibling)cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);}/*head.patch-end*/}\n",
+ "$runtime": "function patch(parent,rows){const old=new Map(rows.map(row=>[row.key,0]));for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;}for(const [name,value] of Object.entries(row.attrs))if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else if(node.getAttribute(name)!==String(value)){node.setAttribute(name,value);if(name==='muted')node.muted=true;}if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);}else patch(node,row.children);node.onclick=row.press||null;if(node===cursor||node===cursor?.nextElementSibling)cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);}/*head.patch-end*/}\n",
  "$refused": [
   {
    "kind": "NativeView",
@@ -35,31 +35,27 @@
   },
   {
    "property": "draggable",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferText",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferHtml",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferType",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferData",
-   "reason": "link transfers require browser drag delivery"
-  },
-  {
-   "property": "dropAccept",
-   "reason": "local drops require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "dropReject",
-   "reason": "local drops require browser drag delivery"
+   "reason": "the web starts no drags inside the app, so no item can be refused"
   },
   {
    "property": "liftInset",
@@ -75,15 +71,15 @@
   },
   {
    "property": "transferPictures",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferFiles",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "transferNames",
-   "reason": "link transfers require browser drag delivery"
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   },
   {
    "property": "scrollInsetAdjustment",
@@ -187,7 +183,7 @@
   },
   {
    "property": "scrollFollowEnd",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a list's window or a scroll's own script reads it, and admission refuses it elsewhere"
   },
   {
    "property": "keyboardDismissMode",
@@ -239,7 +235,7 @@
   },
   {
    "property": "navigationSource",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a browser opens the page without growing it out of its source"
   },
   {
    "property": "toolbarPlacement",
@@ -259,7 +255,7 @@
   },
   {
    "property": "estimatedItemWidth",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "each row that the browser skips in a row list takes it as its width"
   },
   {
    "property": "initialItemCount",
@@ -287,7 +283,7 @@
   },
   {
    "property": "scrollStart",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a list's window or a scroll's own script reads it, and admission refuses it elsewhere"
   },
   {
    "property": "volume",
@@ -299,6 +295,14 @@
   },
   {
    "property": "currentTime",
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "startTime",
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "endTime",
    "reason": "the media controller synchronizes live playback properties"
   },
   {
@@ -415,7 +419,7 @@
   },
   {
    "property": "sharedElement",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the web does not move an element from the place of another one; keep one element mounted with `-exact-layout-transition`"
   },
   {
    "property": "headEdited",
@@ -431,19 +435,19 @@
   },
   {
    "property": "mediaTitle",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaArtist",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaAlbum",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "mediaArtwork",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "the media controller passes them to the system's controls"
   },
   {
    "property": "seekbackwardOffset",
@@ -483,7 +487,7 @@
   },
   {
    "property": "listRows",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a browser has no list cell; the rows are drawn as authored"
   },
   {
    "property": "disabledStyled",
@@ -519,11 +523,11 @@
   },
   {
    "property": "decorations",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "custom highlights paint the ranges of a field's text"
   },
   {
    "property": "decorationStyles",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "custom highlights paint the ranges of a field's text"
   },
   {
    "property": "alertPart",
@@ -555,15 +559,15 @@
   },
   {
    "property": "atoms",
-   "reason": "the editor projects atoms over source ranges"
+   "reason": "the editor projects atoms over source ranges, and read text draws them as labels"
   },
   {
    "property": "atomStyles",
-   "reason": "the editor projects atoms over source ranges"
+   "reason": "the editor projects atoms over source ranges, and read text draws them as labels"
   },
   {
    "property": "atomFaces",
-   "reason": "the editor projects atoms over source ranges"
+   "reason": "the editor projects atoms over source ranges, and read text draws them as labels"
   },
   {
    "property": "reachMargin",
@@ -647,7 +651,55 @@
   },
   {
    "property": "audiovisualBackgroundPlaybackPolicy",
-   "reason": "platform video player hints have no HTML attribute equivalent on the web"
+   "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "accessibilityDefaultFocus",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "buttonRole",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "neutralValue",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "searchScopeActivation",
+   "reason": "the page shows the authored control"
+  },
+  {
+   "property": "searchBarPlacement",
+   "reason": "the page shows the authored control"
+  },
+  {
+   "property": "messageOrigins",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "severity",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "scrollClipMargin",
+   "reason": "the page's own rule widens the clip of the scroll it names"
+  },
+  {
+   "property": "textAxis",
+   "reason": "only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"
+  },
+  {
+   "property": "accessibilityInputLabels",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "accessibilityActivationPoint",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "transferEffect",
+   "reason": "link transfers require browser drag delivery. Put a button beside the link, such as Move or Copy"
   }
  ],
  "View": {
@@ -663,9 +715,9 @@
   "same": true
  },
  "Image": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" title=\"sample\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{title:\"sample\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\" title=\"sample\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" title=\"sample\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{title:\"sample\",alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\" title=\"sample\"></div>",
   "same": true
  },
  "ScrollView": {
@@ -861,57 +913,69 @@
   "same": true
  },
  "decoding=\"sync\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"sync\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"sync\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img decoding=\"sync\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" src=\"/image.svg\" decoding=\"sync\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"sync\",alt:'',loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"sync\" alt=\"\" src=\"/image.svg\" loading=\"lazy\"></div>",
   "same": true
  },
  "decoding=\"async\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"async\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"async\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img decoding=\"async\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" src=\"/image.svg\" decoding=\"async\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"async\",alt:'',loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"async\" alt=\"\" src=\"/image.svg\" loading=\"lazy\"></div>",
   "same": true
  },
  "decoding=\"auto\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"auto\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"auto\",loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img decoding=\"auto\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" src=\"/image.svg\" decoding=\"auto\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{decoding:\"auto\",alt:'',loading:'lazy',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img decoding=\"auto\" alt=\"\" src=\"/image.svg\" loading=\"lazy\"></div>",
+  "same": true
+ },
+ "dropAccept=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-drop=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-drop':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-drop=\"sample\"></div></div>",
+  "same": true
+ },
+ "dropAccept=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-drop=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-drop':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-drop=\"a &amp; &lt; b\"></div></div>",
   "same": true
  },
  "loading=\"lazy\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"lazy\",decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img loading=\"lazy\" src=\"/image.svg\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img loading=\"lazy\" alt=\"\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"lazy\",alt:'',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img loading=\"lazy\" alt=\"\" src=\"/image.svg\" decoding=\"async\"></div>",
   "same": true
  },
  "loading=\"eager\"": {
-  "generated": "<div id=\"target\"><img loading=\"eager\" decoding=\"async\" src=\"/image.svg\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"eager\",decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img loading=\"eager\" src=\"/image.svg\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img loading=\"eager\" alt=\"\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:\"eager\",alt:'',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img loading=\"eager\" alt=\"\" src=\"/image.svg\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"high\"": {
-  "generated": "<div id=\"target\"><img loading=\"eager\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"high\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"high\",loading:'eager',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img fetchpriority=\"high\" src=\"/image.svg\" loading=\"eager\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"eager\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"high\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"high\",alt:'',loading:'eager',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img fetchpriority=\"high\" alt=\"\" src=\"/image.svg\" loading=\"eager\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"low\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"low\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"low\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img fetchpriority=\"low\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"low\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"low\",alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img fetchpriority=\"low\" alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "fetchpriority=\"auto\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"auto\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"auto\",loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img fetchpriority=\"auto\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\" fetchpriority=\"auto\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{fetchpriority:\"auto\",alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img fetchpriority=\"auto\" alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "imageSource=\"/image.svg\"": {
-  "generated": "<div id=\"target\"><img loading=\"lazy\" decoding=\"async\" src=\"/image.svg\"></div>",
-  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
-  "reference": "<div id=\"target\"><img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\"></div>",
+  "generated": "<div id=\"target\"><img alt=\"\" loading=\"lazy\" decoding=\"async\" src=\"/image.svg\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'img',key:'n1'+k,attrs:{alt:'',loading:'lazy',decoding:'async',src:\"/image.svg\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><img src=\"/image.svg\" alt=\"\" loading=\"lazy\" decoding=\"async\"></div>",
   "same": true
  },
  "placeholder=\"sample\"": {
@@ -3066,6 +3130,90 @@
   "generated": "<div id=\"target\"><div aria-roledescription=\"a &amp; &lt; b\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-roledescription':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-roledescription=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "anchorName=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-anchor=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-anchor':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-anchor=\"sample\"></div></div>",
+  "same": true
+ },
+ "anchorName=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-anchor=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-anchor':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-anchor=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "positionAnchor=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-position=\"sample\"></div></div><script>{const root = document.currentScript.parentElement, row = '[data-exact-anchor-row]', restore = new WeakMap();const native = CSS.supports('anchor-name: --field') && CSS.supports('position-area: bottom');root.addEventListener('beforetoggle', event => {const node = event.target, name = node.dataset?.exactPosition;if (!name || event.newState !== 'open') return;restore.get(node)?.();const anchors = [...root.querySelectorAll('[data-exact-anchor]')].filter(a => a.dataset.exactAnchor === name);const own = node.closest(row);let scope = own, anchor;while (true) {anchor = anchors.findLast(a => a.closest(row) === scope);if (anchor || !scope) break;scope = scope.parentElement?.closest(row) ?? null;}const box = anchor?.getBoundingClientRect();if (!box || box.right <= 0 || box.left >= innerWidth || box.bottom <= 0 || box.top >= innerHeight ||!anchor.getClientRects().length || getComputedStyle(anchor).visibility !== 'visible') {anchor = event.source ?? [...root.querySelectorAll('[popovertarget]')].find(button => button.popoverTargetElement === node);node.style.setProperty('position-anchor', 'auto');} else node.style.removeProperty('position-anchor');if (!anchor || (native && scope === own && (!own || CSS.supports('anchor-scope: all')))) return;requestAnimationFrame(() => {if (!node.matches(':popover-open')) return;const rect = anchor.getBoundingClientRect(), css = getComputedStyle(node);const rtl = getComputedStyle(document.documentElement).direction === 'rtl';const [side, cross = ''] = css.getPropertyValue('--exact-area').trim().replace('block-start', 'top').replace('block-end', 'bottom').replace('inline-start', rtl ? 'right' : 'left').replace('inline-end', rtl ? 'left' : 'right').split(' ');if (!side || side === 'none') return;const saved = ['position', 'position-area', 'top', 'right', 'bottom', 'left'].map(key => [key, node.style.getPropertyValue(key)]);restore.set(node, () => {for (const [key, value] of saved) node.style.setProperty(key, value);restore.delete(node);});Object.assign(node.style, {position:'fixed', positionArea:'none', inset:'auto'});const outer = (size, ...sides) => sides.reduce((sum, side) => sum + parseFloat(css.getPropertyValue('margin-' + side)), size);const axis = (start, end, size, before, after) => {if (side === before || cross === before) return start - size;if (side === after || cross === after) return end;if (cross === 'span-' + before) return end - size;if (cross === 'span-' + after) return start;return (start + end - size) / 2;};node.style.left = axis(rect.left, rect.right, outer(node.offsetWidth, 'left', 'right'), 'left', 'right') + 'px';node.style.top = axis(rect.top, rect.bottom, outer(node.offsetHeight, 'top', 'bottom'), 'top', 'bottom') + 'px';});}, true);}</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-position':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-position=\"sample\"></div></div>",
+  "same": true
+ },
+ "positionAnchor=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-position=\"a &amp; &lt; b\"></div></div><script>{const root = document.currentScript.parentElement, row = '[data-exact-anchor-row]', restore = new WeakMap();const native = CSS.supports('anchor-name: --field') && CSS.supports('position-area: bottom');root.addEventListener('beforetoggle', event => {const node = event.target, name = node.dataset?.exactPosition;if (!name || event.newState !== 'open') return;restore.get(node)?.();const anchors = [...root.querySelectorAll('[data-exact-anchor]')].filter(a => a.dataset.exactAnchor === name);const own = node.closest(row);let scope = own, anchor;while (true) {anchor = anchors.findLast(a => a.closest(row) === scope);if (anchor || !scope) break;scope = scope.parentElement?.closest(row) ?? null;}const box = anchor?.getBoundingClientRect();if (!box || box.right <= 0 || box.left >= innerWidth || box.bottom <= 0 || box.top >= innerHeight ||!anchor.getClientRects().length || getComputedStyle(anchor).visibility !== 'visible') {anchor = event.source ?? [...root.querySelectorAll('[popovertarget]')].find(button => button.popoverTargetElement === node);node.style.setProperty('position-anchor', 'auto');} else node.style.removeProperty('position-anchor');if (!anchor || (native && scope === own && (!own || CSS.supports('anchor-scope: all')))) return;requestAnimationFrame(() => {if (!node.matches(':popover-open')) return;const rect = anchor.getBoundingClientRect(), css = getComputedStyle(node);const rtl = getComputedStyle(document.documentElement).direction === 'rtl';const [side, cross = ''] = css.getPropertyValue('--exact-area').trim().replace('block-start', 'top').replace('block-end', 'bottom').replace('inline-start', rtl ? 'right' : 'left').replace('inline-end', rtl ? 'left' : 'right').split(' ');if (!side || side === 'none') return;const saved = ['position', 'position-area', 'top', 'right', 'bottom', 'left'].map(key => [key, node.style.getPropertyValue(key)]);restore.set(node, () => {for (const [key, value] of saved) node.style.setProperty(key, value);restore.delete(node);});Object.assign(node.style, {position:'fixed', positionArea:'none', inset:'auto'});const outer = (size, ...sides) => sides.reduce((sum, side) => sum + parseFloat(css.getPropertyValue('margin-' + side)), size);const axis = (start, end, size, before, after) => {if (side === before || cross === before) return start - size;if (side === after || cross === after) return end;if (cross === 'span-' + before) return end - size;if (cross === 'span-' + after) return start;return (start + end - size) / 2;};node.style.left = axis(rect.left, rect.right, outer(node.offsetWidth, 'left', 'right'), 'left', 'right') + 'px';node.style.top = axis(rect.top, rect.bottom, outer(node.offsetHeight, 'top', 'bottom'), 'top', 'bottom') + 'px';});}, true);}</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-position':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-position=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "accessibilityActions=\"target\"": {
+  "generated": "<div id=\"target\"><div aria-actions=\"target\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-actions':\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-actions=\"target\"></div></div>",
+  "same": true
+ },
+ "accessibilityActions=\"\"": {
+  "generated": "<div id=\"target\"><div aria-actions=\"\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-actions':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-actions=\"\"></div></div>",
+  "same": true
+ },
+ "writingSuggestions=\"sample\"": {
+  "generated": "<div id=\"target\"><input writingsuggestions=\"sample\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{writingsuggestions:\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input writingsuggestions=\"sample\"></div>",
+  "same": true
+ },
+ "writingSuggestions=\"a & < b\"": {
+  "generated": "<div id=\"target\"><input writingsuggestions=\"a &amp; &lt; b\"></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'input',key:'n1'+k,attrs:{writingsuggestions:\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><input writingsuggestions=\"a &amp; &lt; b\"></div>",
+  "same": true
+ },
+ "accessibilitySpeakAs=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-speak-as=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-speak-as':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-speak-as=\"sample\"></div></div>",
+  "same": true
+ },
+ "accessibilitySpeakAs=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-speak-as=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-speak-as':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-speak-as=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "accessibilityDetails=\"target\"": {
+  "generated": "<div id=\"target\"><div aria-details=\"target\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-details':\"target\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-details=\"target\"></div></div>",
+  "same": true
+ },
+ "accessibilityDetails=\"\"": {
+  "generated": "<div id=\"target\"><div aria-details=\"\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-details':\"\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div aria-details=\"\"></div></div>",
+  "same": true
+ },
+ "appRegion=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-app-region=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-app-region':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-app-region=\"sample\"></div></div>",
+  "same": true
+ },
+ "appRegion=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-app-region=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-app-region':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-app-region=\"a &amp; &lt; b\"></div></div>",
   "same": true
  }
 }

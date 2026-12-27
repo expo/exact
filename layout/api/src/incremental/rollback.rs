@@ -53,6 +53,10 @@ impl LayoutJob {
                         self.state.arena.release(f);
                     }
                 } else if let Some(item) = self.state.txn.undo.pop() {
+                    if let TxnUndo::Calculation(id, change) = item {
+                        self.end_use(id, change, true);
+                        continue;
+                    }
                     self.evict_stale(item.edited_nodes(), Ordering::Less, &mut last_evicted);
                     item.release(&self.state.arena);
                 } else if self.state.keep_resize_of_turn() {
@@ -99,6 +103,7 @@ impl LayoutJob {
                 state.caches_peak = state.caches_peak.max(state.caches.len());
                 self.cancel();
                 self.state.txn.retired.clear();
+                self.state.memos_from = Epoch(u64::MAX);
                 self.state.deferred.drop_turn(&self.state.arena);
                 if let Some(work) = &mut self.state.spare_work {
                     work.memos_of = Default::default();
@@ -291,6 +296,7 @@ impl LayoutJob {
                     }
                 }
             }
+            TxnUndo::Recorded(resize) => self.state.deferred.waiting.push(*resize),
             TxnUndo::Fields { key, snapshot } => {
                 let parent_epoch = snapshot.parent_epoch;
                 self.state.leaf_memos.remove(&key);
@@ -349,12 +355,13 @@ impl LayoutJob {
                 }
                 self.state.txn.pending_obs.remove(&key);
             }
-            TxnUndo::AcceptedRoot { key, old } => self.restore_root(key, old),
+            TxnUndo::AcceptedRoot { key, old } => self.restore_root(key, old.map(|old| *old)),
             TxnUndo::PatchedFragment(key, old) => {
                 let live = self.state.patched_live.get_mut(&key);
                 let now = core::mem::replace(&mut live.expect("a held boundary").0, old);
                 self.state.arena.release(now);
             }
+            TxnUndo::Calculation(id, change) => self.end_use(id, change, false),
             // Put back a part at a time before it is taken off the log.
             TxnUndo::PatchedLive { .. } | TxnUndo::PatchedChain(..) => {}
             TxnUndo::AcceptedLegacy(old) => {

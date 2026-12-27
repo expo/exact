@@ -256,7 +256,9 @@ component About(visitId: string):
                 inert,
                 "{file}\n{source}"
             );
-            assert!(html.contains("'data-route-frame':k"), "{file}\n{source}");
+            // The visit that owns a node is read from its frame, or from the pane that is one.
+            let frame = ["'data-route-frame':k", "node.matches('[data-route-pane]')"];
+            assert!(frame.iter().any(|f| html.contains(f)), "{file}\n{source}");
         }
     }
 }
@@ -390,6 +392,25 @@ fn a_direct_sibling_keeps_a_scalar_written_elsewhere_in_markup() {
 }
 
 #[test]
+fn a_route_repeats_a_scalar_written_elsewhere_without_a_script() {
+    let source = MIXED.replace(
+        "        text \"About\"",
+        "        for i in [1, 2] key=i:\n          text count.toString()",
+    );
+    assert_ne!(source, MIXED);
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["about/index.html"]).unwrap();
+    assert_eq!(html.matches(">0<").count(), 2, "{html}");
+    assert!(component_dom::extract_scripts(html).is_empty());
+    assert_eq!(
+        script(&source, "/counter/", false),
+        script(MIXED, "/counter/", false)
+    );
+}
+
+#[test]
 fn a_sibling_can_need_turns_for_its_label() {
     for (app, before, after) in [
         (
@@ -418,20 +439,21 @@ assert.deepEqual(walk(root), ['Add', '1', '{after}']);
 }
 
 #[test]
-fn direct_siblings_still_refuse_repeated_buttons() {
+fn a_route_with_repeated_buttons_gets_turns_alone() {
     let button = r#"button "Add" press=add"#;
-    let app = MIXED.replace(
+    let simple = MIXED.replace("if count < 3:\n      ", "");
+    let app = simple.replace(
         button,
         &format!("for i in [1, 2] key=i:\n          {button}"),
     );
-    let (_temp, mut request) = fixture(&app);
-    request.development = false;
-    let errors = crate::prepare(&request)
-        .err()
-        .expect("two buttons share one site");
-    assert_eq!(errors[0].id, "web.repeated-active-site");
-    let range = errors[0].range.as_ref().unwrap();
-    assert_eq!(&app[range.start..range.end], button);
+    component_dom::run(
+        &page(&app, "/counter/", false),
+        r#"
+buttons(root)[1].onclick(ev());
+require('node:assert/strict').deepEqual(walk(root), ['Add', 'Add', '1']);
+"#,
+    );
+    assert_eq!(script(&app, "/", false), script(&simple, "/", false));
 }
 
 #[test]
@@ -501,10 +523,10 @@ fn a_read_only_sibling_keeps_the_initial_value_in_markup() {
 
 #[test]
 fn an_unsupported_local_action_identifies_its_button() {
-    let app = MIXED.replacen("count + 1", "formatDecimal(count, 0).length", 1);
+    let app = MIXED.replacen("count + 1", r#"sharedFiles(top(nav), "a").files.length"#, 1);
     let (_temp, mut request) = fixture(&app);
     request.development = false;
-    let error = crate::regressions_tests::refused(&request, "FormatDecimal");
+    let error = crate::regressions_tests::refused(&request, "SharedFiles");
     let range = error.range.unwrap();
     assert_eq!(&app[range.start..range.end], r#"button "Run" press=run"#);
 }
@@ -629,12 +651,87 @@ component App:
             false,
             col == 0,
             None,
+            &[],
             &mut attrs,
         );
         let column = format!(r#"data-route-col="{col}""#);
         assert!(attrs.contains(&column), "{attrs}");
         assert_eq!(attrs.contains("data-route-list"), list, "{attrs}");
     }
+}
+
+/// The columns of a document before its scripts run, by visit: the number, and whether it is a
+/// list or a list that a fold hides.
+fn cold_columns(home: &str, list: &str) -> Vec<(usize, bool, bool)> {
+    let source = r#"routes nav:
+  home "/" split width=320 minWidth=600 render=build:
+    list "/list" split width=280 minWidth=600 render=build:
+      detail "/list/detail" render=build
+  notfound render=build
+component App:
+  state closed = true
+  derive folded = "collapsed"
+  derive pane = closed ? "collapsed" : "none"
+  action turn:
+    closed = !closed
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" position="relative" width="100%" height=400:
+      button "Sidebar" press=turn
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=HOME position="absolute" inset=0:
+            text "Home"
+        if visit.name == "list":
+          column navigationKey=`${visit.id}` navigationSplit=LIST position="absolute" inset=0:
+            text "List"
+        if visit.name == "detail":
+          column navigationKey=`${visit.id}` position="absolute" inset=0:
+            text "Detail"
+"#
+    .replace("HOME", home)
+    .replace("LIST", list);
+    let (_temp, request) = fixture(&source);
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["list/detail/index.html"]).unwrap();
+    let asks = |file: &Vec<u8>| String::from_utf8_lossy(file).contains(",ask:");
+    assert!(site.files.values().any(asks), "{home} {list}");
+    let pane = |visit: usize| {
+        let (_, tag) = html
+            .split_once(&format!("data-exact-visit=\"{visit}\""))
+            .unwrap();
+        let tag = tag.split_once('>').unwrap().0;
+        let (_, column) = tag.split_once("data-route-col=\"").unwrap();
+        let fold = tag.contains("data-route-split-fold-hide");
+        (
+            column[..1].parse().unwrap(),
+            tag.contains("data-route-list"),
+            fold,
+        )
+    };
+    (0..3).map(pane).collect()
+}
+
+#[test]
+fn a_cold_document_counts_no_column_for_a_collapsed_pane() {
+    let (open, folded, closed) = ((0, true, false), (0, true, true), (0, false, false));
+    let detail = |column| (column, false, false);
+    assert_eq!(cold_columns("pane", "pane")[2], detail(0));
+    for collapsed in ["pane", "folded", r#""collapsed""#] {
+        // Beside an open list, the detail is the second column.
+        assert_eq!(
+            cold_columns(collapsed, r#""none""#),
+            [closed, open, detail(1)]
+        );
+        assert_eq!(
+            cold_columns(r#""none""#, collapsed),
+            [open, detail(1), detail(1)]
+        );
+    }
+    // With nothing collapsed there are three columns, and a fold hides the first.
+    assert_eq!(
+        cold_columns(r#""none""#, r#""280""#),
+        [folded, (1, true, false), detail(2)]
+    );
 }
 
 #[test]
@@ -721,6 +818,52 @@ component Page
         assert!(
             page(shared, path, false) == page(&separate, path, false),
             "{path}"
+        );
+    }
+}
+
+// A component that a route names can also stand under a key, where it keeps a frame.
+#[test]
+fn a_page_component_reads_the_router_in_a_keyed_frame() {
+    let app = r#"routes nav
+  home "/" Place
+    render=build
+  far "/far" Place
+    render=build
+  notfound render=build
+component App
+  state selected = 1
+  action other
+    selected = selected + 1
+  view
+    column
+      button "Other" press=other
+      Place() key=selected
+      outlet
+component Place
+  state count = 0
+  action more
+    count = count + 1
+  view
+    column
+      button "More" press=more
+      text `${top(nav).name} ${count}`
+"#;
+    // The script also adds a style, which the check does not read.
+    let head = "(()=>{document.head={insertAdjacentHTML(){}};";
+    for dev in [false, true] {
+        component_dom::run(
+            &page(app, "/", dev).replacen("(()=>{", head, 1),
+            r#"
+const assert = require('node:assert/strict');
+const press = name => buttons(root).find(b => walk(b).includes(name)).onclick(ev());
+const lines = () => walk(root).filter(t => /\d$/.test(t));
+assert.deepEqual(lines(), ['home 0', 'home 0']);
+press('More');
+assert.deepEqual(lines(), ['home 1', 'home 0']);
+press('Other');
+assert.deepEqual(lines(), ['home 0', 'home 0']);
+"#,
         );
     }
 }

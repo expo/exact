@@ -408,6 +408,7 @@ fn single_archive_recipe_selector_matches_plan_capabilities_and_no_std_hello() {
         "ExactSceneScrollPosition",
         "NSWorkspace.shared.open(",
         "let macChoiceMask:",
+        "let macExpandedMask:",
         "MacDialogHost(",
         "MacMenuHost(",
         "MacToolbarHost(",
@@ -858,8 +859,9 @@ component Detail:
     assert!(scroll.contains("verticalScroller?.hitPart == .knob"));
     assert!(scroll.contains("axis == .horizontal && range.width > 0"));
     assert!(scroll.contains("axis == .vertical && range.height > 0"));
-    assert!(links_full.contains("th.sync(items: items, showBack: showBack, search: search)"));
-    assert!(links_full.contains("win.toolbar === th.toolbar"));
+    assert!(links_full
+        .contains("th.sync(items: items, showBack: showBack, search: search, segments: segments)"));
+    assert!(links_full.contains("win.toolbar === toolbar"));
     assert!(!links_full.contains("snapshot.all"));
     assert!(links_full.contains("activeRoutes.contains(action.route)"));
     assert!(transport.contains("Bundle.main.bundleIdentifier"));
@@ -1097,7 +1099,7 @@ fn macos_wave5_dogfood_regressions_hold() {
     assert!(scroll.contains(
         "let originClamped = abs(clamped.x - cur.x) > 0.5 || abs(clamped.y - cur.y) > 0.5"
     ));
-    assert!(scroll.contains("leaveHover { hovered in"));
+    assert!(read("swift/ScrollReports.swift").contains("leaveHover { hovered in"));
     assert!(applier.contains("appRowRecycleContainsOld(recyclePlan, hov)"));
 
     // 5. Preserve toolbar hit testing and the content size across toolbar changes.
@@ -1309,9 +1311,13 @@ fn llp_1258_002_dev_host_hardening_and_release_dsym_contracts_hold() {
     let k3 = exact_macos::build::dev_host_cache_key("14.0", &tmp).unwrap();
     assert_ne!(k1, k3, "Swift source change must invalidate .host-key");
 
-    // `app_has_worlds` detects declared Metal worlds in app.json and ignores absent worlds.
+    // An app without a manifest draws nothing in Rust; one with a declared world does.
     assert!(!exact_macos::build::app_has_worlds(&tmp).unwrap());
-    fs::write(tmp.join("app.json"), r#"{"worlds":{"stage":"demo"}}"#).unwrap();
+    fs::write(
+        tmp.join("app.json"),
+        r#"{"app":{"id":"org.example.stage","name":"Stage"},"worlds":{"stage":"demo"}}"#,
+    )
+    .unwrap();
     assert!(exact_macos::build::app_has_worlds(&tmp).unwrap());
     let _ = fs::remove_dir_all(&tmp);
 }

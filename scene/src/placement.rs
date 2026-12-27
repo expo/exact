@@ -13,14 +13,20 @@ impl crate::Tables {
         let mut placements = BTreeMap::new();
         let mut layout = Frames::new();
         let mut transformed = Frames::new();
-        for node in self.items.iter().map(|item| &item.node) {
+        for item in &self.items {
+            let node = &item.node;
             let Some((key, parent, name, [across, down])) = read(node) else { continue };
+            let name = name.filter(|id| !id.is_empty());
+            // Only a named node has a frame, and only a parent places others.
+            if name.is_none() && item.children.is_empty() {
+                continue;
+            }
             let [px, py] = parent.and_then(|p| origins.get(&p).copied()).unwrap_or_default();
             let [dx, dy, width, height] = [node.x, node.y, node.width, node.height].map(f64::from);
             let (x, y) = (px + dx, py + dy);
             let ancestor = parent.and_then(|p| placements.get(&p).copied());
             let placement = self.sides.placement(ancestor, node, [x, y]);
-            if let Some(id) = name.filter(|id| !id.is_empty()) {
+            if let Some(id) = name {
                 let rect = [x, y, width, height];
                 match placement.map(|map| map.frame(width, height)) {
                     Some(bounds) if bounds != rect => {
@@ -100,12 +106,11 @@ impl Placement {
         let tx = f64::from(row.tx) + f64::from(row.tx_pct) * 0.01 * width;
         let ty = f64::from(row.ty) + f64::from(row.ty_pct) * 0.01 * height;
         self.shift(tx, ty);
-        if row.angle == 0. && row.scale == 1. {
+        if row.angle == 0. && [row.scale, row.scale_y] == [1.; 2] {
             return;
         }
         // The published translation already includes any noncentral scale pivot.
         let half = self.vector(width / 2., height / 2.);
-        let scale = f64::from(row.scale);
         if row.angle != 0. {
             // Project the axis rotation onto the layer plane.
             let axis = [row.axis_x, row.axis_y, row.axis_z].map(f64::from);
@@ -117,7 +122,9 @@ impl Placement {
             let [c, d] = self.vector(k * x * y - sin * z, cos + k * y * y);
             self.axes = [a, b, c, d];
         }
-        self.axes = self.axes.map(|n| scale * n);
+        let [a, b, c, d] = self.axes;
+        let [x, y] = [row.scale, row.scale_y].map(f64::from);
+        self.axes = [x * a, x * b, y * c, y * d];
         let next = self.vector(width / 2., height / 2.);
         self.origin[0] += half[0] - next[0];
         self.origin[1] += half[1] - next[1];
@@ -157,7 +164,7 @@ impl crate::Sides {
         #[cfg(exact_native)]
         if let Some((transform, _)) = self.transforms.get(&u64::from(node.node)) {
             // A row can carry just the transition policy.
-            if transform.scale != 1.
+            if [transform.scale, transform.scale_y] != [1.; 2]
                 || transform.angle != 0.
                 || [transform.tx, transform.ty, transform.tx_pct, transform.ty_pct] != [0.; 4]
             {

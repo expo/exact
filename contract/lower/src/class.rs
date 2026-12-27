@@ -123,12 +123,22 @@ impl Lowerer<'_> {
         &self,
         attrs: &[Attr],
     ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
+        self.class_rows_over(attrs, &[])
+    }
+
+    /// [`Self::class_rows`] of a tag whose own styles are `unwritten`.
+    pub(crate) fn class_rows_over(
+        &self,
+        attrs: &[Attr],
+        unwritten: &[(StyleId, Expr)],
+    ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
         if !attrs.iter().any(|a| a.name == "class") {
             return Ok(None);
         }
         let omitted = self.without_inherited(attrs);
         let attrs = omitted.as_deref().unwrap_or(attrs);
-        rows(attrs, &|name| self.styles.get(name).map(Vec::as_slice), &[])
+        let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
+        rows(attrs, &style, unwritten)
     }
 }
 
@@ -142,7 +152,7 @@ pub fn rows<'s>(
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
     unwritten: &[(StyleId, Expr)],
 ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
-    rows_mapped(attrs, style, unwritten, None, None)
+    rows_mapped(attrs, &[], style, unwritten, &[], None, None)
 }
 
 // Keep automatic side clearance when no overflow policy is authored, when only y
@@ -175,15 +185,22 @@ pub(crate) fn scroll_sheet(attrs: &[Attr], class: &[Attr], span: Span) -> Vec<At
 
 pub(crate) fn rows_mapped<'s>(
     attrs: &[Attr],
+    children: &[Node],
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
     unwritten: &[(StyleId, Expr)],
+    optional: &[String],
     covering: Option<(&Lowerer<'_>, &str)>,
     mut choices: Option<&mut std::collections::BTreeMap<String, crate::selection::Choice>>,
 ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
     let Some(c) = attrs.iter().find(|a| a.name == "class") else {
         return Ok(None);
     };
-    let own = |name: &str| attrs.iter().any(|a| a.name == name);
+    // A media query or an optional declaration can leave the class visible.
+    let own = |name: &str| {
+        let mut rows = attrs.iter().filter(|a| a.name == name);
+        !optional.iter().any(|row| row == name)
+            && rows.any(|a| !contract_syntax::media::unset(&a.value))
+    };
     let style = |name: &str, span| -> Result<&'s [Attr], LowerError> {
         if name == NONE {
             return Ok(&[]);
@@ -235,11 +252,14 @@ pub(crate) fn rows_mapped<'s>(
     let defaults;
     let projection = if own("listStyle") { attrs } else { styles[0] };
     let unwritten = if projection.iter().any(|a| a.name == "listStyle") {
-        let style = crate::grouped::style("list", projection)?;
+        let look = crate::grouped::looks("list", projection)?;
         defaults = unwritten
             .iter()
             .cloned()
-            .chain(crate::grouped::list_bottom(style, span))
+            .chain(
+                look.into_iter()
+                    .flat_map(|look| crate::grouped::list_space(look, children, span)),
+            )
             .collect::<Vec<_>>();
         defaults.as_slice()
     } else {
@@ -412,7 +432,7 @@ fn by_row(style: &[Attr], all: &[&Attr], unwritten: &[(StyleId, Expr)]) -> Vec<A
             });
             let mixed = absent(a, unwritten, a.span).is_none();
             (shared || mixed)
-                .then(|| longhands(a))
+                .then(|| longhands(a, false))
                 .flatten()
                 .unwrap_or_else(|| vec![a.clone()])
         })
@@ -422,9 +442,9 @@ fn by_row(style: &[Attr], all: &[&Attr], unwritten: &[(StyleId, Expr)]) -> Vec<A
 /// `a` as one attribute per row it writes, each named by the row's own
 /// longhand and valued as `a`'s lowering projects it onto that row. `None`
 /// where a row has no longhand, for `font` (whose shorthand also marks the
-/// node), and for a computed value of a box shorthand, which only its own
-/// lowering splits (`shorthands::computed_list`).
-fn longhands(a: &Attr) -> Option<Vec<Attr>> {
+/// node), and for a computed box side unless its caller can keep the
+/// shorthand's checks.
+pub(crate) fn longhands(a: &Attr, computed_side: bool) -> Option<Vec<Attr>> {
     fn literal(e: &Expr) -> bool {
         match e {
             Expr::Str(..) | Expr::Number(..) | Expr::None(_) => true,
@@ -442,7 +462,7 @@ fn longhands(a: &Attr) -> Option<Vec<Attr>> {
         AttrTarget::Styles(rows) if crate::values::four_sided(rows) => {
             match crate::shorthands::sides(name, &a.value).ok()? {
                 Some(sides) => sides,
-                None if literal(&a.value) => vec![a.value.clone(); rows.len()],
+                None if computed_side || literal(&a.value) => vec![a.value.clone(); rows.len()],
                 None => return None,
             }
         }
@@ -583,58 +603,5 @@ pub(crate) fn dedup_bindings<O>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn attr(name: &str, value: Expr) -> Attr {
-        Attr {
-            name: name.into(),
-            value,
-            span: Span::default(),
-            written: true,
-        }
-    }
-
-    fn lit(value: &str) -> Expr {
-        Expr::Str(value.into(), Span::default())
-    }
-
-    #[test]
-    fn default_axes_follows_computed_vertical_overflow() {
-        let cond = Expr::Ident("wide".into(), Span::default());
-        let both_clipped = Expr::Ternary(
-            Box::new(cond.clone()),
-            Box::new(lit("hidden")),
-            Box::new(lit("clip")),
-            Span::default(),
-        );
-        let mixed = Expr::Ternary(
-            Box::new(cond),
-            Box::new(lit("hidden")),
-            Box::new(lit("auto")),
-            Span::default(),
-        );
-        assert!(default_axes(&[], &[]));
-        assert!(default_axes(&[attr("overflow-x", lit("hidden"))], &[]));
-        assert!(default_axes(&[attr("overflow-y", lit("auto"))], &[]));
-        assert!(default_axes(&[attr("overflow-x", both_clipped)], &[]));
-        assert!(default_axes(
-            &[
-                attr("overflow-x", lit("scroll")),
-                attr("overflow", lit("hidden auto")),
-            ],
-            &[]
-        ));
-        assert!(default_axes(
-            &[attr("overflow-x", lit("hidden"))],
-            &[attr("overflow", lit("auto"))],
-        ));
-        assert!(!default_axes(&[attr("overflow-y", lit("hidden"))], &[]));
-        assert!(!default_axes(&[attr("overflow", lit("hidden"))], &[]));
-        assert!(!default_axes(&[attr("overflow-x", mixed)], &[]));
-        assert!(!default_axes(
-            &[attr("overflow-x", lit("auto"))],
-            &[attr("overflow", lit("hidden auto"))],
-        ));
-    }
-}
+#[path = "class_tests.rs"]
+mod tests;

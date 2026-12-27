@@ -1,7 +1,9 @@
 //! When a drag takes the press under it (`LLP 1215.003`).
 
 use super::observe_val;
-use exact_motion::gesture::{GestureRuntime, PointerPhase, PointerSample, PressClaim};
+use exact_motion::gesture::{
+    GestureProgramEvent, GestureRuntime, PointerPhase, PointerSample, PressClaim,
+};
 use exact_motion::{Engine, Property, Value};
 use PointerPhase::{Cancel, Down, Move, Up};
 
@@ -99,6 +101,75 @@ fn a_short_flick_takes_the_press_when_it_settles_the_element_elsewhere() {
     assert_eq!(diagonal("swipe(both, knee=64)", &flick), [false; 4]);
 }
 
+/// Drags one finger sideways, and says whether each step takes the press or commits a swipe.
+fn across(host: &mut Host, xs: &[f64]) -> Vec<(bool, bool)> {
+    let start = host.runtime.arena().now() + 1.;
+    let last = xs.len() - 1;
+    let step = |(i, &x)| {
+        let phase = match i {
+            0 => Down,
+            _ if i == last => Up,
+            _ => Move,
+        };
+        let sample = PointerSample::new(1, phase, x, 0., start + i as f64);
+        let events = host.runtime.step_host(sample, &[1], &mut host.engine);
+        let events = events.unwrap();
+        let commits = |e: &_| matches!(e, GestureProgramEvent::Commit(_));
+        let taken = host.press.step(&sample, &events, &host.runtime);
+        (taken, events.iter().any(commits))
+    };
+    xs.iter().enumerate().map(step).collect()
+}
+
+#[test]
+fn a_swipe_that_cancels_at_its_knee_takes_the_press_there_and_decides_on_release() {
+    const NONE: (bool, bool) = (false, false);
+    const TAKES: (bool, bool) = (true, false);
+    const COMMITS: (bool, bool) = (false, true);
+    // The drag counts from its first sample past the slop, here at 10 on either side.
+    for (dsl, side) in [
+        ("swipe(both, knee=64, cancel-press=knee)", 1.),
+        ("swipe(both, cancel-press=knee, commit=200)", -1.),
+        ("swipe(left, knee=25%, cancel-press = knee)", -1.),
+        ("swipe(cancel-press=knee, resistance=0.5)", 1.),
+    ] {
+        let run = |xs: &[f64]| {
+            let mut host = Host::new(&[dsl]);
+            host.runtime.measure(1, 256.);
+            across(&mut host, &xs.iter().map(|x| x * side).collect::<Vec<_>>())
+        };
+        assert_eq!(run(&[0., 0.]), [NONE; 2], "{dsl}");
+        assert_eq!(run(&[0., 10., 73., 20., 20.]), [NONE; 5], "{dsl}");
+        let back = [NONE, NONE, TAKES, NONE, NONE];
+        assert_eq!(run(&[0., 10., 74., 20., 20.]), back, "{dsl}");
+        let released = [NONE, NONE, TAKES, COMMITS];
+        assert_eq!(run(&[0., 10., 100., 100.]), released, "{dsl}");
+    }
+    // Without the option, or towards a side that cannot commit, the press stays.
+    for dsl in ["swipe(left)", "swipe(left, cancel-press=knee)"] {
+        let mut host = Host::new(&[dsl]);
+        assert_eq!(across(&mut host, &[0., 10., 100., 100.]), [NONE; 4]);
+    }
+}
+
+#[test]
+fn a_swipe_that_catches_its_element_past_the_knee_takes_the_press_at_once() {
+    let mut host = Host::new(&["swipe(both, commit=110, cancel-press=knee)"]);
+    observe_val(
+        &mut host.engine,
+        1,
+        Property::Translate,
+        Value::new(110., 0.),
+        0.,
+    );
+    assert_eq!(across(&mut host, &[0., 0.]), [(false, false); 2]);
+    let taken = across(&mut host, &[0., -10., -110., -110.]);
+    assert_eq!(
+        taken.iter().map(|t| t.0).collect::<Vec<_>>(),
+        [false, true, false, false]
+    );
+}
+
 #[test]
 fn a_moved_photo_keeps_an_unsteady_tap() {
     let mut host = Host::new(&[DRAGS[2]]);
@@ -148,4 +219,16 @@ fn each_finger_and_each_drag_is_measured_on_its_own() {
     assert!(!host.step(2, 2, Move, [200., 206.], 0.0015));
     assert!(!host.step(1, 1, Move, [0., 9.], 0.002));
     assert!(host.step(1, 1, Up, [0., 9.], 0.002));
+}
+
+#[test]
+fn a_gesture_removed_during_its_drag_leaves_nothing_behind() {
+    let mut host = Host::new(&[DRAGS[0], DRAGS[0]]);
+    assert!(!host.step(1, 1, Down, [0., 0.], 0.));
+    assert!(!host.step(1, 1, Move, [0., 6.], 0.1));
+    assert!(!format!("{:?}", host.press).contains("caught: []"));
+    host.runtime.detach_node(1, &mut host.engine);
+    assert!(!host.step(1, 1, Cancel, [0., 6.], 0.2));
+    assert!(!host.step(2, 2, Down, [0., 0.], 0.3));
+    assert!(format!("{:?}", host.press).contains("caught: []"));
 }

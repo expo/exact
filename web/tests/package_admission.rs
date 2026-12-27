@@ -63,7 +63,7 @@ fn static_publication_preserves_manifest_admission_issues() {
 }
 
 #[test]
-fn a_rostered_clipboard_writer_ships_only_when_the_page_can_call_it() {
+fn copy_text_ships_its_line_and_no_rostered_package() {
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.json"),
@@ -97,16 +97,9 @@ component App:
             fragment: None,
         });
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let adapter = include_bytes!("../../modules/packages/clipboard/web/clipboard.mjs");
         let html = fs::read_to_string(out.join("index.html")).unwrap();
-        assert_eq!(html.contains("import(\"./exact-modules."), active);
-        let published = html
-            .split_once("import(\"./exact-pkg/clipboard/")
-            .map(|(_, rest)| {
-                let name = rest.split('"').next().unwrap();
-                fs::read(out.join("exact-pkg/clipboard").join(name)).unwrap()
-            });
-        assert_eq!(published.as_deref(), active.then_some(adapter.as_slice()));
+        assert_eq!(html.contains("clipboard.writeText("), active);
+        assert!(!out.join("exact-pkg").exists());
     }
 }
 
@@ -185,4 +178,54 @@ fn an_installed_package_keeps_its_provider_when_it_shares_a_standard_name() {
         .find(|f| f.to_string_lossy().contains("/exact-modules."))
         .unwrap();
     assert!(!text(&host).contains("extension === \"location\""));
+}
+
+#[test]
+fn a_package_of_another_platforms_file_adds_no_byte_to_the_site() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let browser = exact_module_schema::local::browser::PACKAGE_ID;
+    let write = |file: &str, text: &str| fs::write(app.join(file), text).unwrap();
+    write(
+        "app.contract",
+        "use { ExtLink } from \"./links.contract\" by platform\ncomponent App:\n  view:\n    column:\n      ExtLink(url=\"https://example.com\")\n",
+    );
+    write(
+        "links.contract",
+        "component ExtLink(url: string):\n  view:\n    link href=url target=\"_blank\":\n      text \"Open\"\n",
+    );
+    write(
+        "links.ios.contract",
+        &format!("use openBrowser from \"{browser}\"\ncomponent ExtLink(url: string):\n  action go:\n    openBrowser(url=url)\n  view:\n    button \"Open\" press=go\n"),
+    );
+    let site = |packages: &[&str]| {
+        let manifest = serde_json::json!({
+            "app": {"id": "example.platformpkg", "name": "PlatformPkg"}, "packages": packages
+        });
+        write("app.json", &manifest.to_string());
+        let out = root.path().join(format!("site-{}", packages.len()));
+        let result = build(&Build {
+            app: app.clone(),
+            out: out.clone(),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let mut files: Vec<_> = fs::read_dir(out)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                (
+                    path.file_name().unwrap().to_owned(),
+                    fs::read(path).unwrap(),
+                )
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let without = site(&[]);
+    assert!(!without.is_empty());
+    assert!(site(&[browser]) == without);
 }

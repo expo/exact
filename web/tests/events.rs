@@ -17,6 +17,12 @@ mod control_emission;
 #[allow(dead_code)]
 #[path = "../src/events.rs"]
 mod events;
+/// No plan here scrolls its page.
+mod page_scroll {
+    pub(crate) fn events(_: &exact_plan::Plan) -> String {
+        String::new()
+    }
+}
 #[allow(dead_code)]
 #[path = "support/records.rs"]
 mod recorded;
@@ -25,6 +31,9 @@ use exact_plan::EventKind as E;
 
 #[path = "support/activation.rs"]
 mod activation;
+
+#[path = "events/transfers.rs"]
+mod transfers;
 
 #[test]
 fn every_generated_event_has_one_disposition() {
@@ -41,8 +50,12 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 93);
+    assert_eq!(kinds.len(), 97);
+    assert_eq!(admit(E::Scrollsnapchange).unwrap().dom, "scrollsnapchange");
     assert_eq!(admit(E::Compositionend).unwrap().dom, "compositionend");
+    assert_eq!(admit(E::Compositionstart).unwrap().dom, "compositionstart");
+    assert_eq!(admit(E::Pointercancel).unwrap().dom, "pointercancel");
+    assert!(admit(E::Delete).is_err());
     assert!(admit(E::Dragstart).is_err());
     assert!(admit(E::Dragend).is_err());
     assert!(admit(E::Dragover).is_err());
@@ -183,50 +196,28 @@ fn seeded_picture_in_picture_requires_a_video_and_no_window_options() {
 }
 
 #[test]
-fn event_payloads_only_require_a_picker_for_a_drop_that_takes_files() {
+fn a_rows_toggle_is_refused_where_it_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.rows","name":"Rows"}}"#,
+    )
+    .unwrap();
     let source = r#"component App:
-  state count = 0
-  action receive(e: DragEvent):
-    count = count + e.files.length
+  state shown = false
+  action remove:
+    shown = false
+  action swiped(event: ToggleEvent):
+    shown = event.newState == "open"
   view:
-    column drop=receive:
-      text count.toString()
+    column:
+      row delete=remove toggle=swiped:
+        text `${shown}`
 "#;
-    let (temp, result) = build_source(source);
-    assert_ne!(result.exit_code, 0);
-    assert!(
-        result
-            .findings
-            .iter()
-            .any(|d| d.message.contains("pickFiles")),
-        "{:?}",
-        result.findings
-    );
-    let app = temp.path().join("app");
-    std::fs::write(
-        app.join("app.contract"),
-        source
-            .replace("(e: DragEvent)", "")
-            .replace("e.files.length", "1"),
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"dev.example.drop","name":"Drop"},"modules":["app-sources"]}"#,
-    )
-    .unwrap();
-    std::fs::write(app.join("app.ts"), "export const unused = 1").unwrap();
-    let out = temp.path().join("plain");
-    let result = exact_static_web::build_unmeasured(&exact_static_web::Build {
-        app,
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
-    assert!(html.contains("dragover"));
-    assert!(!html.contains("exact-modules."));
+    let findings = exact_static_web::check_source(&dir.path().join("app.contract"), source);
+    let refused =
+        |d: &exact_diag::Diagnostic| d.message.contains("reports no `toggle`") && d.range.is_some();
+    assert!(findings.iter().any(refused), "{findings:?}");
 }
 
 #[test]
@@ -312,6 +303,20 @@ fn browser_test_servers_use_matching_loopback_addresses() {
         .status()
         .expect("run the test loopback address check with Bun");
     assert!(status.success(), "fix the test loopback findings above");
+}
+
+fn copy_source(attributes: &str) -> String {
+    format!(
+        r#"component App:
+  state copies = 0
+  action copied(e: ClipboardEvent):
+    preventDefault()
+    copies = copies + 1
+  view:
+    column{attributes} copy=copied:
+      text copies.toString()
+"#
+    )
 }
 
 fn build_source(source: &str) -> (tempfile::TempDir, exact_op::Envelope) {
@@ -639,6 +644,9 @@ fn cases() -> serde_json::Value {
         include_str!("fixtures/gestures-extra.contract"),
         include_str!("fixtures/pointer-rows.contract"),
         include_str!("fixtures/selection-popover.contract"),
+        include_str!("fixtures/atom-press.contract"),
+        include_str!("fixtures/snap-change.contract"),
+        &copy_source(" tabindex=0"),
     ] {
         let (_, result) = build_source(source);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);

@@ -234,6 +234,57 @@ component NotFound
     );
 }
 
+/// An `inspector` route is a sheet that also asks to attach beside its parent (LLP 1263.001 D1).
+#[test]
+fn an_inspector_route_is_a_sheet_that_can_attach_beside_its_parent() {
+    let source = r#"routes nav:
+  home "/" Home:
+    details "/details" inspector Details detents="large"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Details:
+  view:
+    text "Details"
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.routes[1].presentation, RoutePresentation::Sheet);
+    assert_eq!(plan.str(plan.routes[1].detents), "large");
+    let inspectors: Vec<_> = plan.route_inspectors.iter().map(|i| i.route.0).collect();
+    assert_eq!(inspectors, [1]);
+
+    let fragment = source.replace(
+        "    details \"/details\"",
+        "    Extra()\n  fragment Extra():\n    details \"details\"",
+    );
+    let mounted = contract::compile(&fragment).unwrap();
+    assert_eq!(mounted.route_inspectors.len(), 1);
+
+    let modal = source.replace("inspector", "modal");
+    let lean = |source: &str| contract::lean::lean(source, "Routes").unwrap();
+    assert_eq!(lean(source), lean(&modal));
+    let modal = contract::compile(&modal).unwrap();
+    assert!(modal.route_inspectors.is_empty());
+    for (from, to, id) in [
+        ("inspector", "inspector modal", "syntax-route-presentation"),
+        ("inspector", "modal inspector", "syntax-route-presentation"),
+        (
+            "\"/\" Home",
+            "\"/\" inspector Home",
+            "syntax-route-presentation",
+        ),
+        ("inspector", "split inspector", "route-split-modal"),
+        ("inspector", "inspector sizing=\"form\"", "route-sizing"),
+    ] {
+        let error = contract::compile(&source.replace(from, to)).unwrap_err();
+        assert_eq!(error.id, id, "{to}");
+    }
+}
+
 /// Only a component added by the outlet can read the motion preference
 /// through Still (LLP 1223.001 D2).
 #[test]
@@ -509,7 +560,6 @@ fn route_fragments_locate_declarations_and_mounts() {
         ("EditorSteps()", "syntax-fragment-cycle"),
         ("sentence \"picker\" Picker", "route-duplicate"),
         ("picker \"sentence\" Picker", "route-shadowed"),
-        ("picker \":step\" Picker", "route-pattern"),
         ("picker \":id\" Picker", "route-pattern"),
         ("picker \"picker\" ?id: string Picker", "route-pattern"),
     ] {
@@ -519,6 +569,8 @@ fn route_fragments_locate_declarations_and_mounts() {
         assert_eq!(err.span.line, 5, "{bad}: {err}");
         assert!(err.message.contains("8:7"), "{bad}: {err}");
     }
+    let literal_first = EDITORS.replace("\"picker\" modal Picker", "\":step\" Picker");
+    contract::compile(&literal_first).unwrap();
     let overlap = EDITORS.replace(
         "  notfound Cards",
         "  clash \"/cards/7/edit/sentence\" Cards\n  notfound Cards",
@@ -580,23 +632,25 @@ fn relative_paths_require_a_child_at_every_use_of_the_caller() {
 
 #[test]
 fn route_fragments_compare_decoded_literals_before_reporting_an_overlap() {
-    let source = r#"routes nav:
+    let special = "  special \"/caf%C3%A9/new\"\n";
+    let home = "  home \"/\":\n    Steps()\n";
+    let source = |rows: &str| {
+        format!(
+            r#"routes nav:
   fragment Steps():
     step "café/:id"
-  special "/caf%C3%A9/new"
-  home "/":
-    Steps()
-component App:
+{rows}component App:
   view:
     text top(nav).name
-"#;
-    let e = contract::compile(source).unwrap_err();
-    assert_eq!(e.id, "route-pattern");
-    assert_eq!(e.span.line, 3);
-    assert!(
-        e.message.contains("6:5") && e.message.contains("/caf%C3%A9/new"),
-        "{e}"
-    );
+"#
+        )
+    };
+    contract::compile(&source(&format!("{special}{home}"))).unwrap();
+    let e = contract::compile(&source(&format!("{home}{special}"))).unwrap_err();
+    assert_eq!((e.id.as_str(), e.span.line), ("route-shadowed", 6));
+    for expected in ["5:5", "/caf%C3%A9/new", "Declare special first"] {
+        assert!(e.message.contains(expected), "{e}");
+    }
 }
 
 #[test]

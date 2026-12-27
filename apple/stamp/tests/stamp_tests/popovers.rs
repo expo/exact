@@ -19,6 +19,7 @@ fn inspect_app(sdk: SdkTarget) -> impl Fn(&str) -> exact_apple_stamp::classify::
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         })
         .unwrap()
     }
@@ -52,17 +53,16 @@ component App:
 "#;
     for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
         let inspect = inspect_app(sdk);
-        for source in [menu, panel] {
+        let body = menu.replace("header:", "column:");
+        for source in [menu, panel, &body] {
             let valid = inspect(source);
             assert!(valid.stampable, "{sdk:?} {:?}", valid.native_reasons);
         }
-        let body = menu.replace("header:", "column:");
         for invalid in [
             body.replace(
                 "button \"Add\" popovertarget",
                 "button \"Add\" press=pick contextmenu=pick contextPopover",
             ),
-            body,
             menu.replace("action=\"hide\"", "action=\"show\""),
         ] {
             let result = inspect(&invalid);
@@ -102,17 +102,16 @@ fn a_page_button_with_its_own_face_opens_a_menu() {
         "backgroundMaterial=\"glass\"",
     ] {
         let source = page.replace("FACE", face);
-        let valid = inspect(&source);
-        assert!(valid.stampable, "{face} {:?}", valid.native_reasons);
-        for invalid in [
-            source.replace("button \"Add\"", "button \"Add\" press=pick"),
-            source.replace(
-                "        column id=",
-                "        button \"More\" popovertarget=\"picker\"\n        column id=",
-            ),
-        ] {
-            assert!(!inspect(&invalid).stampable, "{invalid}");
+        let another = source.replace(
+            "        column id=",
+            "        button \"More\" popovertarget=\"picker\"\n        column id=",
+        );
+        for source in [&source, &another] {
+            let valid = inspect(source);
+            assert!(valid.stampable, "{source} {:?}", valid.native_reasons);
         }
+        let invalid = source.replace("button \"Add\"", "button \"Add\" press=pick");
+        assert!(!inspect(&invalid).stampable, "{invalid}");
     }
 }
 

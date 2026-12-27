@@ -15,7 +15,21 @@ use exact_plan::{ActionsId, Opcode};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-const EFFECTS: &str = "@local/effects";
+/// The mutation that receives each operation of a local module called as a statement. No
+/// source can name it.
+pub const EFFECTS: &str = "@local/effects";
+
+/// The mutation that receives `name`, a local module's operation called as a statement.
+pub fn local_effect(plan: &exact_plan::Plan, name: &str) -> Option<exact_plan::MutationsId> {
+    let module = plan.module_named(name)?;
+    if !plan.str(module.package).starts_with("local/") {
+        return None;
+    }
+    let receiver = |m: &exact_plan::MutationsRow| plan.str(m.name) == EFFECTS;
+    let index = plan.mutations.iter().position(receiver);
+    let index = index.expect("the action declared its effect receiver");
+    Some(exact_plan::MutationsId(index as u32))
+}
 
 /// Combine self-updates after analysis has proved their fields disjoint (LLP 1249 D3).
 /// Both the Plan and Lean consume this block.
@@ -268,6 +282,65 @@ impl Lowerer<'_> {
         })
     }
 
+    /// The slot that holds the person's choice to hide this split's pane.
+    pub(super) fn pane_slot(
+        &mut self,
+        call: &str,
+        split: &Expr,
+        span: Span,
+    ) -> Result<exact_plan::SlotsId, LowerError> {
+        let index = match split {
+            Expr::Str(route, _) => self.types.shapes.route_splits.get(route).copied(),
+            _ => None,
+        };
+        let Some(index) = index else {
+            let message = format!("{call} needs the literal name of a declared split");
+            return crate::error::err("type-argument", message, span);
+        };
+        if let Some(sites) = &mut self.sites {
+            sites.pane_choice.get_or_insert_with(|| (call.into(), span));
+        }
+        // The system's own controls hide any list, so one call gives every split its choice.
+        if self.b.plan().pane_slots().next().is_none() {
+            let boolean = self.ty_id(&Ty::Bool)?;
+            let shown = self.b.constant(&exact_plan::Value::Bool(false));
+            for row in 0..self.types.shapes.route_splits.len() {
+                let name = format!("{}{row}", exact_plan::Plan::PANE_HIDDEN);
+                self.b.slot(&name, boolean, shown);
+                if let Some(sites) = &mut self.sites {
+                    sites.slots.push(crate::Declared {
+                        name,
+                        span,
+                        instance: 0,
+                        component: None,
+                    });
+                }
+            }
+        }
+        let mut slots = self.b.plan().pane_slots();
+        let slot = slots.find(|(row, _)| *row == index).unwrap().1;
+        Ok(slot)
+    }
+
+    /// The panes that an action shows or hides are among its writes.
+    pub(super) fn pane_writes(
+        &mut self,
+        body: &[Stmt],
+        writes: &mut Vec<exact_plan::SlotsId>,
+    ) -> Result<(), LowerError> {
+        let calls = std::cell::RefCell::new(Vec::new());
+        contract_syntax::inline::any_command(body, &|name, args| {
+            if let ("showPane" | "hidePane", [split]) = (name, args) {
+                calls.borrow_mut().push((name.to_owned(), split.clone()));
+            }
+            false
+        });
+        for (name, split) in calls.into_inner() {
+            writes.push(self.pane_slot(&name, &split, split.span())?);
+        }
+        Ok(())
+    }
+
     /// Unit effects share a private receiver. Parallel mode preserves
     /// multiple sends in one turn, even to the same operation.
     pub(crate) fn local_write(
@@ -314,23 +387,71 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         let argc = arguments(argc, span)?;
         self.record_host_call(action, asm, span);
-        let plan = self.b.plan();
-        if plan
-            .module_named(name)
-            .is_some_and(|m| plan.str(m.package).starts_with("local/"))
-        {
-            let index = plan
-                .mutations
-                .iter()
-                .position(|m| plan.str(m.name) == EFFECTS)
-                .expect("the action declared its effect receiver");
-            let mutation = exact_plan::MutationsId(index as u32);
+        if let Some(mutation) = local_effect(self.b.plan(), name) {
             asm.send(mutation, self.b.str(name), argc);
             return Ok(());
         }
         self.sets_locale |= name == "setLocale";
         asm.command(self.b.str(name), argc);
         Ok(())
+    }
+
+    /// The command that names the action which the result of `command` runs, with the held values.
+    fn command_then(
+        &mut self,
+        command: &str,
+        action: ActionsId,
+        asm: &mut Asm,
+        (name, held, span): (&str, &[Expr], Span),
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        let selects = command == "setSelectionRange";
+        let moves = command == "motion";
+        let refuse = |name: &str| {
+            let (id, message) = if moves {
+                ("type-motion", format!("`then=` runs an action with the values it is given: declare `action {name}()`, or one parameter for each value"))
+            } else if selects {
+                ("type-set-selection-range", format!("`then=` runs an action with the values it is given, then the outcome and the range that the field has selected: declare `action {name}(…, outcome: string, start: number, end: number)` with one parameter for each value"))
+            } else {
+                ("type-scroll-into-view", format!("`then=` runs an action with the values it is given and then how the scroll ended: declare `action {name}(…, outcome: string)` with one parameter for each value"))
+            };
+            crate::error::err(id, message, span)
+        };
+        let (prefix, result): (_, &[Ty]) = if moves {
+            (exact_plan::MOTION_THEN, &[])
+        } else if selects {
+            (
+                exact_plan::SELECTION_THEN,
+                &[Ty::String, Ty::Number, Ty::Number],
+            )
+        } else {
+            (exact_plan::REVEAL_THEN, &[Ty::String])
+        };
+        let shown = contract_syntax::inline::calls::shown(name);
+        let types = &self.types.components[self.components.active_component];
+        let at = self.action_names.get(name).copied();
+        let Some((at, params)) = at.and_then(|at| Some((at, types.actions.get(at)?.clone())))
+        else {
+            return refuse(shown);
+        };
+        let Some(wants) = params.strip_suffix(result) else {
+            return refuse(shown);
+        };
+        if wants.len() != held.len() {
+            return refuse(shown);
+        }
+        for (arg, want) in held.iter().zip(wants) {
+            let given = expr::compile(self, asm, arg, scope, locals)?;
+            if contract_types::fits(want, &given, arg, scope, &self.types.shapes).is_none() {
+                return refuse(shown);
+            }
+            crate::tagged_enums::coerce_id(asm, &given, want);
+        }
+        let plan = self.b.plan();
+        let target = plan.str(plan.action(self.actions[at]).name);
+        let command = format!("{prefix}{target}");
+        self.emit_command(asm, action, &command, held.len() + usize::from(moves), span)
     }
 
     fn stmt(
@@ -367,14 +488,35 @@ impl Lowerer<'_> {
                 span,
                 ..
             } => {
+                if crate::native::is_command(self.b.plan(), source) {
+                    crate::native::check_command(
+                        self.b.plan(),
+                        self.reveal_view,
+                        source,
+                        args,
+                        *span,
+                    )?;
+                }
                 let activity = matches!(
                     source.as_str(),
                     "startActivity" | "updateActivity" | "endActivity"
                 );
                 let declared_params = self.source_params.get(source.as_str()).cloned();
+                let shares = source == exact_plan::SHARE_SEND;
+                let args = if shares {
+                    expr::command_args(source, args)
+                } else {
+                    args.iter().map(Some).collect()
+                };
+                if let (true, Some(Some(Expr::List(files, _)))) = (shares, args.get(3)) {
+                    share_pictures(&root.view, files)?;
+                }
                 let mut types = Vec::new();
                 for (i, arg) in args.iter().enumerate() {
-                    let ty = expr::compile(self, asm, arg, scope, locals)?;
+                    let ty = expr::compile_or_none(self, asm, *arg, scope, locals)?;
+                    if shares && arg.is_some() {
+                        asm.simple(Opcode::Some);
+                    }
                     if let Some(want) = declared_params.as_ref().and_then(|ps| ps.get(i)) {
                         crate::tagged_enums::coerce_id(asm, &ty, want);
                     }
@@ -390,6 +532,10 @@ impl Lowerer<'_> {
                 let m = self.mutations[self.mutation_names[target.as_str()]];
                 let source = self.b.str(source);
                 let count = args.len() + usize::from(activity);
+                if let Some(key) = stmt.send_key() {
+                    expr::compile(self, asm, key, scope, locals)?;
+                    asm.op(Opcode::SendKey, &[exact_plan::asm::Arg::Idx(m.0)]);
+                }
                 self.record_host_call(action, asm, *span);
                 asm.send(m, source, arguments(count, *span)?);
             }
@@ -460,6 +606,12 @@ impl Lowerer<'_> {
                 }
                 self.emit_command(asm, action, name, flat.len(), *span)?;
             }
+            Stmt::Command { name, args, span }
+                if matches!(name.as_str(), "showPane" | "hidePane") =>
+            {
+                let slot = self.pane_slot(name, &args[0], *span)?;
+                asm.bool(name == "hidePane").store_slot(slot);
+            }
             Stmt::Command { name, args, span } if name == "sendGameMessage" => {
                 let [surface, topic, payload, rest @ ..] = args.as_slice() else {
                     return crate::error::err(
@@ -503,13 +655,14 @@ impl Lowerer<'_> {
                 }
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
+                let then = expr::command_then(args);
                 let args = expr::command_args(name, args);
                 let files = match (name.as_str(), args.as_slice()) {
                     ("share", [_, _, _, files, ..]) => *files,
                     _ => None,
                 };
                 if let Some(Expr::List(files, _)) = files {
-                    share_files(&self.root.view, files, self.sites.as_mut())?;
+                    share_pictures(&self.root.view, files)?;
                 }
                 if name == "scrollIntoView" {
                     crate::collection::check_reveal(self.reveal_view, &args)?;
@@ -529,9 +682,17 @@ impl Lowerer<'_> {
                 }
                 if let (Some(files), Some(sites)) = (files, &mut self.sites) {
                     let call = (action, asm.position() as usize);
-                    sites.share_files.insert(call, files.span());
+                    let found = (files.span(), share_paths(files));
+                    sites.share_files.insert(call, found);
                 }
-                self.emit_command(asm, action, name, args.len() + usize::from(iframe), *span)?;
+                // A motion and its action are one command, with the element's `id` first.
+                if name != "motion" || then.is_none() {
+                    let argc = args.len() + usize::from(iframe);
+                    self.emit_command(asm, action, name, argc, *span)?;
+                }
+                if let Some(then) = then {
+                    self.command_then(name, action, asm, then, scope, locals)?;
+                }
             }
             Stmt::If {
                 cond,
@@ -665,34 +826,29 @@ impl Lowerer<'_> {
     }
 }
 
+/// The literal file paths in `files`.
+fn share_paths(files: &Expr) -> Vec<Span> {
+    let Expr::List(files, _) = files else {
+        return Vec::new();
+    };
+    let path = |file: &&Expr| match file {
+        Expr::Str(s, _) => s.starts_with("app:/"),
+        Expr::Template(parts, _) => {
+            matches!(&parts[..], [TemplatePart::Text(s)] if s.starts_with("app:/"))
+        }
+        _ => false,
+    };
+    files.iter().filter(path).map(Expr::span).collect()
+}
+
 /// Check literal picture ids only when the expanded view has a closed set
 /// of ids. Even then, only the host can tell which pictures are mounted.
-fn share_files(
-    view: &[Node],
-    files: &[Expr],
-    mut sites: Option<&mut crate::Sites>,
-) -> Result<(), LowerError> {
-    let mut wanted = Vec::new();
-    for file in files {
-        let value = match file {
-            Expr::Str(s, span) => {
-                if let Some(id) = s.strip_prefix('#') {
-                    wanted.push((id, *span));
-                }
-                s
-            }
-            Expr::Template(parts, _) => match parts.as_slice() {
-                [TemplatePart::Text(s)] => s,
-                _ => continue,
-            },
-            _ => continue,
-        };
-        if value.starts_with("app:/") {
-            if let Some(sites) = &mut sites {
-                sites.share_paths.insert(file.span());
-            }
-        }
-    }
+fn share_pictures(view: &[Node], files: &[Expr]) -> Result<(), LowerError> {
+    let pictures = files.iter().filter_map(|file| match file {
+        Expr::Str(s, span) => Some((s.strip_prefix('#')?, *span)),
+        _ => None,
+    });
+    let wanted: Vec<_> = pictures.collect();
     if wanted.is_empty() {
         return Ok(());
     }
@@ -776,7 +932,9 @@ fn uses_write_id(stmts: &[Stmt], site: Span, shapes: &Shapes) -> bool {
     };
     stmts.iter().any(|stmt| match stmt {
         Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => expr_uses(expr),
-        Stmt::Command { args, .. } | Stmt::Send { args, .. } => args.iter().any(expr_uses),
+        Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+            args.iter().chain(stmt.send_key()).any(expr_uses)
+        }
         Stmt::Call { args, body, .. } => {
             args.iter().any(expr_uses) || uses_write_id(body, site, shapes)
         }

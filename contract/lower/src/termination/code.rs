@@ -9,6 +9,8 @@ use exact_plan::{
 use std::collections::HashMap;
 
 pub(super) const MAX_SNAPSHOT: usize = 256;
+/// More characters than a printed number or boolean has.
+const PRINTED_SCALAR: u64 = 32;
 
 #[derive(Clone, Copy)]
 pub(super) struct Frame {
@@ -88,6 +90,35 @@ impl State {
 
     fn size(&self) -> usize {
         self.stack.len() + self.locals.len()
+    }
+}
+
+/// How much of `offset, offset + width` the last instructions pushed. They read
+/// one slot twice in a row with no jump between, so both offsets are equal.
+#[derive(Clone, Copy)]
+enum Page {
+    None,
+    Start(u32),
+    Repeated(u32),
+    Width(u64),
+    End(u64),
+}
+
+impl Page {
+    fn advance(self, ins: &Instruction) -> Self {
+        match (self, ins.op) {
+            (Self::Start(id) | Self::Repeated(id), Opcode::LoadSlot) if id == ins.args[0] => {
+                Self::Repeated(id)
+            }
+            (_, Opcode::LoadSlot) => Self::Start(ins.args[0]),
+            (Self::Repeated(_), Opcode::Number)
+                if (0.0..=u32::MAX as f64).contains(&ins.number) =>
+            {
+                Self::Width(ins.number.ceil() as u64)
+            }
+            (Self::Width(n), Opcode::Add) => Self::End(n),
+            _ => Self::None,
+        }
     }
 }
 
@@ -303,8 +334,12 @@ impl Pass<'_> {
         let mut targets: Vec<(usize, State)> = Vec::new();
         let mut returned: Option<Value> = None;
         let mut returned_steps = ZERO;
+        let mut page = Page::None;
         while reader.position() < end {
             let pc = reader.position();
+            if targets.last().is_some_and(|(target, _)| *target == pc) {
+                page = Page::None;
+            }
             self.join_at(&mut targets, pc, &mut state)?;
             self.graph.count(1);
             #[cfg(test)]
@@ -316,6 +351,8 @@ impl Pass<'_> {
                 }
             }
             let ins = Instruction::read(reader)?;
+            let previous = page;
+            page = page.advance(&ins);
             let Some(work) = state.as_mut() else { continue };
             let [a, b, c] = ins.args;
             let value = match ins.op {
@@ -421,9 +458,11 @@ impl Pass<'_> {
                 Opcode::LoadDerive => {
                     let id = DerivesId(a);
                     if self.plan.derive(id).unsettled {
-                        work.steps =
-                            self.graph
-                                .pair(Op::Sum, work.steps, self.derives[a as usize].steps);
+                        let mut steps = self.derives[a as usize].steps;
+                        if depth > 0 {
+                            steps = self.graph.repeat(steps, id);
+                        }
+                        work.steps = self.graph.pair(Op::Sum, work.steps, steps);
                     }
                     self.derives[a as usize].value
                 }
@@ -506,7 +545,7 @@ impl Pass<'_> {
                 Opcode::Call => {
                     let f = Stdlib::from_wire(a as u8)?;
                     let args = work.take(f.arity())?;
-                    let (result, iterates) = self.call(f, &args);
+                    let (result, iterates) = self.call(f, &args, previous);
                     if iterates {
                         self.note_iteration(scope, pc);
                     }
@@ -527,7 +566,11 @@ impl Pass<'_> {
                     })?;
                     continue;
                 }
-                Opcode::Pop => {
+                Opcode::PendingKey => {
+                    work.stack.pop()?;
+                    self.other()
+                }
+                Opcode::SendKey | Opcode::Pop => {
                     work.stack.pop()?;
                     continue;
                 }
@@ -634,7 +677,7 @@ impl Pass<'_> {
         Value::measured(size, form, fallback)
     }
 
-    fn call(&mut self, f: Stdlib, args: &[Value]) -> (Evaluation, bool) {
+    fn call(&mut self, f: Stdlib, args: &[Value], page: Page) -> (Evaluation, bool) {
         use Stdlib::*;
         let first = args.first().copied().unwrap_or_else(|| self.other());
         let second = args.get(1).copied().unwrap_or_else(|| self.other());
@@ -677,13 +720,22 @@ impl Pass<'_> {
                 let item = Value::measured(first.size, Form::Text, input);
                 self.list(count, item, input)
             }
+            // At most one cluster for each UTF-16 unit, and all of the text in one.
+            Graphemes => {
+                let count = self.graph.split_text(first.size);
+                steps = Some(count);
+                let segment = Value::measured(count, Form::Text, input);
+                let index = Value::measured(count, Form::Nonnegative, input);
+                let item = self.record(vec![segment, index]);
+                self.list(count, item, input)
+            }
             Join => {
                 steps = Some(first.size);
                 let item = self.element(first);
                 let text = if self.kind(item) == Some(exact_plan::TypeKind::String) {
                     item.size
                 } else {
-                    let printed_scalar = self.graph.number(32);
+                    let printed_scalar = self.graph.number(PRINTED_SCALAR);
                     self.graph.pair(Op::Maximum, item.size, printed_scalar)
                 };
                 let per_item = self.graph.pair(Op::Sum, text, second.size);
@@ -698,6 +750,14 @@ impl Pass<'_> {
                     .filter(|n| n.is_finite())
                     .map(f64::trunc);
                 let mut size = first.size;
+                if let Page::End(width) = page {
+                    // One more than the width: adding it to a fractional offset
+                    // can round up to the next integer. An offset below zero
+                    // counts from the tail, so an end at or above zero only
+                    // shortens the slice.
+                    let cap = self.graph.number(width + 1);
+                    size = self.graph.pair(Op::Minimum, size, cap);
+                }
                 // The end is absolute if nonnegative. A negative start
                 // leaves at most its distance from the tail.
                 if let Some(end) = exact_end.filter(|n| *n >= 0.0) {
@@ -824,12 +884,44 @@ impl Pass<'_> {
                 _ => self.unknown_call(Form::Number, args, input),
             },
             Sin | Cos => Value::measured(ONE, Form::Number, input),
-            Trim => Value::measured(first.size, Form::Text, input),
-            Stack => {
-                let size = self.graph.input(Input::RouteStack);
-                let entry = self.opaque(Input::Route);
-                self.list(size, entry, Input::RouteStack)
+            Trim | FirstGraphemes | CanonicalLocale => {
+                Value::measured(first.size, Form::Text, input)
             }
+            // One UTF-16 unit becomes at most three, as `ΐ` does in uppercase.
+            // The accent fold keeps at most three for each of U+1D160's two.
+            ToLowerCase | ToUpperCase | FoldAccents => {
+                let three = self.graph.number(3);
+                let size = self.graph.pair(Op::Product, first.size, three);
+                Value::measured(size, Form::Text, input)
+            }
+            // UAX #15's largest expansions in UTF-16: `U+1F82` in NFD, `U+FDFA` in NFKC.
+            Normalize => {
+                let growth = match second.literal {
+                    Literal::Text(form) if !self.plan.str(form).contains('K') => 4,
+                    _ => 18,
+                };
+                let growth = self.graph.number(growth);
+                let size = self.graph.pair(Op::Product, first.size, growth);
+                Value::measured(size, Form::Text, input)
+            }
+            ReplaceAll => {
+                let with = args.get(2).copied().unwrap_or_else(|| self.other());
+                let units = |id| self.plan.str(id).encode_utf16().count() as u64;
+                let size = match (second.literal, with.literal) {
+                    (Literal::Text(old), Literal::Text(new)) if units(old) > 0 => {
+                        let growth = self.graph.number(units(new).div_ceil(units(old)).max(1));
+                        self.graph.pair(Op::Product, first.size, growth)
+                    }
+                    // An empty pattern matches at both ends and between any two units.
+                    _ => {
+                        let gaps = self.graph.pair(Op::Sum, first.size, ONE);
+                        let each = self.graph.pair(Op::Sum, with.size, ONE);
+                        self.graph.pair(Op::Product, gaps, each)
+                    }
+                };
+                Value::measured(size, Form::Text, input)
+            }
+            Stack => self.visits(),
             Top | Open | Push | Replace | Back | Select | Go | Reset | Depth => {
                 self.opaque(Input::Route)
             }
@@ -849,21 +941,27 @@ impl Pass<'_> {
             }
             Fragment => self.unknown(Form::Text, Input::Route),
             PerformanceNow => self.unknown(Form::Number, Input::Clock),
-            IsEmpty | StartsWith | EndsWith => self.other(),
+            IsEmpty | StartsWith | EndsWith | IsIdeographic => self.other(),
             ToString if self.kind(first) == Some(exact_plan::TypeKind::String) => first,
-            ToString | FormatTime | FormatDate | FormatNumber | FormatDecimal | FormatDay
-            | ToFixed | T | EncodeURIComponent | EncodeRouteSegment | ReplaceAll | EscapeHtml
-            | ToLowerCase | ToUpperCase => self.unknown_call(Form::Text, args, input),
+            ToString if self.kind(first) == Some(exact_plan::TypeKind::Number) => {
+                Value::measured(self.graph.number(PRINTED_SCALAR), Form::Text, input)
+            }
+            ToString | FormatTime | FormatDate | FormatDateRange | FormatDuration
+            | RelativeTime | FormatNumber | FormatDecimal | FormatDay | FormatShortcut
+            | ToFixed | T | EncodeURIComponent | EncodeRouteSegment | EscapeHtml => {
+                self.unknown_call(Form::Text, args, input)
+            }
             Frame | Measure | RangeFrame | QuerySelectorAll | ElementsFromPoint
-            | ElementFromPoint => self.opaque(Input::Geometry),
+            | ElementFromPoint | ScrollMetrics => self.opaque(Input::Geometry),
+            LangOf => self.unknown(Form::Text, Input::Geometry),
             SharedFiles => self.opaque(Input::SharedFiles),
-            Map | Filter | CalendarDiff | CalendarAdd | UtcOffsetAt | ParseNumber => {
+            Map | Filter | CalendarDiff | CalendarAdd | UtcOffsetAt | TimestampAt | ParseNumber => {
                 self.unknown_call(Form::Unknown, args, input)
             }
         };
         let remedy = match f {
             Range => Remedy::Range,
-            Split => Remedy::Split,
+            Split | Graphemes => Remedy::Split,
             Flat => Remedy::Flat,
             _ => Remedy::List,
         };

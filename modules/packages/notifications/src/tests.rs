@@ -511,7 +511,7 @@ fn queued_calls_resume_once_cancel_cleanly_and_push_is_refused_in_real_host() {
         request_id: cancelled
     }));
 
-    // The push slice is deferred to 1.0 GA: the Real host refuses it loudly.
+    // The native host serves local notifications only.
     for op in ["subscribePush", "unsubscribePush"] {
         let refused = host.call_through_door(
             &mut door,
@@ -523,7 +523,7 @@ fn queued_calls_resume_once_cancel_cleanly_and_push_is_refused_in_real_host() {
         );
         assert!(
             matches!(&refused, Err(DoorError::Custom { code, message })
-                if code == "DeferredToGa" && message.contains("1.0 GA")),
+                if code == "UnsupportedOperation" && message.contains(op)),
             "{op}: {refused:?}"
         );
     }
@@ -1158,7 +1158,7 @@ fn android_destroy_cancels_every_posted_tag_and_fences_in_flight_alarms() {
 fn ios_router_join_leave_and_delegate_install_run_on_the_main_actor() {
     let swift = include_str!("../swift/ExactNotifications.swift");
     let attach = body_of(swift, "  @MainActor\n  static func attach(", "  ");
-    let detach = body_of(swift, "  @MainActor\n  func detach(_ proxy:", "  ");
+    let detach = body_of(swift, "  @MainActor\n  func detach(\n", "  ");
     assert!(attach.contains("center.delegate as? ExactNotificationsCenterRouter"));
     assert!(attach.contains("center.delegate = router"));
     assert!(detach.contains("center.delegate = prior"));

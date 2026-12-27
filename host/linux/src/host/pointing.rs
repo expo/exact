@@ -29,8 +29,6 @@ pub enum Cursor {
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
     /// The pointer moved, with or without a button held.
     pub fn pointer_move(&mut self, x: f32, y: f32) -> Result<(), String> {
@@ -104,10 +102,17 @@ where
         }
     }
 
-    fn bar_at(&self, x: f32, y: f32) -> Option<(u32, Axis, crate::bars::Bar)> {
+    /// The button or link under the pointer.
+    #[cfg(feature = "hints")]
+    pub fn pointed(&self) -> Option<u32> {
+        let (x, y) = self.pointing.at.filter(|_| self.pointing.grip.is_none())?;
+        let free = self.bar_at(x, y).is_none();
+        self.hit(x, y).filter(|_| free)
+    }
+
+    pub(super) fn bar_at(&self, x: f32, y: f32) -> Option<(u32, Axis, crate::bars::Bar)> {
         let (px, py) = (x.floor() as i32, y.floor() as i32);
-        let ports = self.presented()?.scrollers.iter();
-        let under = ports.filter(|s| s.port.contains(px, py));
+        let under = self.ports_at(px, py);
         let top = under.clone().next_back()?.node;
         // A scroller's bar is painted over the scrollers inside it.
         let around = under.filter(|s| s.node == top || self.inside(top, s.node));
@@ -148,17 +153,33 @@ where
         true
     }
 
+    /// Whether the pointer holds a scroll bar.
+    #[cfg(feature = "pointer-events")]
+    pub(super) fn gripping(&self) -> bool {
+        self.pointing.grip.is_some()
+    }
+
     /// A released bar rests on a snap position, when its scroller has some.
     pub(super) fn release_bar(&mut self) -> bool {
-        let Some((node, axis, _)) = self.pointing.grip.take() else {
-            return false;
-        };
+        let held = self.pointing.grip.take();
+        held.map(|(node, axis, _)| self.rest(node, axis)).is_some()
+    }
+
+    /// Move a pane to a place, and rest on the nearest snap position as a released bar does.
+    pub fn seek(&mut self, node: u32, axis: Axis, wanted: f32) {
+        self.place(node, axis, wanted);
+        // A list mounts the rows around another place later, and their stops with them.
+        if !self.engine.holds_window(node) {
+            self.rest(node, axis);
+        }
+    }
+
+    fn rest(&mut self, node: u32, axis: Axis) {
         let stops = &stops(&self.snapshot, &self.companion, node)[axis as usize];
         if let Some((from, most, page)) = self.extent(node, axis).filter(|_| !stops.is_empty()) {
             let rest = stops.destination(from.into(), page.into(), (most + page).into());
             self.place(node, axis, rest as f32);
         }
-        true
     }
 
     fn drag_bar(&mut self, node: u32, axis: Axis, (x, y): (f32, f32), grip: f32) {
@@ -191,9 +212,8 @@ where
         }
     }
 
-    /// The offset, the furthest offset and the length of the port on one axis. The offset can
-    /// be past the furthest one since the content or the port changed.
-    fn extent(&self, node: u32, axis: Axis) -> Option<(f32, f32, f32)> {
+    /// The displayed offset, maximum offset and length of the port on one axis.
+    pub fn extent(&self, node: u32, axis: Axis) -> Option<(f32, f32, f32)> {
         let (clip, most) = self.port(node)?;
         Some(match axis {
             Axis::Down => (self.offset(node).min(most), most, clip.height),
@@ -213,13 +233,16 @@ where
             return None;
         }
         let stops = &stops(&self.snapshot, &self.companion, node)[axis as usize];
-        match stops.is_empty() {
-            true => Some(wanted),
-            false => stops.step(from, wanted, page.into(), (most + page).into()),
+        if stops.is_empty() {
+            return Some(wanted);
         }
+        let next = stops.step(from, wanted, page.into(), (most + page).into());
+        // A list that holds only the rows near its port may not know the next stop.
+        next.or_else(|| self.engine.holds_window(node).then_some(wanted))
     }
 
-    fn travel(&mut self, node: u32, axis: Axis, by: f32) {
+    /// Move one pane by a distance, respecting its snap positions.
+    pub fn travel(&mut self, node: u32, axis: Axis, by: f32) {
         if let Some(wanted) = self.destination(node, axis, by) {
             self.place(node, axis, wanted);
         }
@@ -241,7 +264,7 @@ where
         let moves = |port: &crate::paint::Scroller| {
             let n = port.node;
             let owns = focus.is_none_or(|f| f == n || self.inside(f, n));
-            let live = owns && !port.port.is_empty() && !self.snapshot.inert(n);
+            let live = owns && !port.port.is_empty() && !self.inert(n);
             let wanted = live.then(|| self.destination(n, Axis::Across, by))?;
             Some((n, wanted?))
         };
@@ -257,9 +280,7 @@ where
     /// Turn the wheel over a point, or swipe a touchpad, in either axis.
     pub fn wheel_turn(&mut self, x: f32, y: f32, axis: Axis, by: f32) -> Result<(), String> {
         let (px, py) = (x.floor() as i32, y.floor() as i32);
-        let ports = self.presented().map(|p| p.scrollers.as_slice());
-        let hits = ports.unwrap_or_default().iter().rev();
-        let mut hits = hits.filter(|s| s.port.contains(px, py)).map(|s| s.node);
+        let mut hits = self.ports_at(px, py).rev().map(|s| s.node);
         let Some(top) = hits.next() else {
             return Ok(());
         };

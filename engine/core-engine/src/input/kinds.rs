@@ -67,18 +67,28 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Load => EventKind::Load,
         NativeEvent::ImageError => EventKind::Error,
         NativeEvent::Message => EventKind::Message,
-        NativeEvent::IntrinsicSize => return None,
+        NativeEvent::IntrinsicSize | NativeEvent::RevealEnd | NativeEvent::RangeCommit => {
+            return None
+        }
         NativeEvent::Submit => EventKind::Submit,
         NativeEvent::Paste => EventKind::Paste,
         NativeEvent::Refresh => EventKind::Refresh,
+        NativeEvent::CompositionStart => EventKind::Compositionstart,
         NativeEvent::CompositionEnd => EventKind::Compositionend,
+        NativeEvent::AtomPress => EventKind::Atompress,
         NativeEvent::Play => EventKind::Play,
         NativeEvent::Pause => EventKind::Pause,
         NativeEvent::Ended => EventKind::Ended,
         NativeEvent::MediaError => EventKind::Error,
         NativeEvent::TimeUpdate => EventKind::Timeupdate,
         NativeEvent::DurationChange => EventKind::Durationchange,
+        NativeEvent::PictureEnter => EventKind::Enterpictureinpicture,
+        NativeEvent::PictureLeave => EventKind::Leavepictureinpicture,
+        NativeEvent::PictureError => EventKind::Pictureinpictureerror,
         NativeEvent::ScrollDragStart => EventKind::Scrolldragstart,
+        NativeEvent::ScrollDragEnd => EventKind::Scrolldragend,
+        NativeEvent::DocumentScroll => EventKind::Scroll,
+        NativeEvent::ScrollSnapChange => EventKind::Scrollsnapchange,
         #[cfg(exact_geometry_observers)]
         NativeEvent::Resize => EventKind::Resize,
         #[cfg(exact_geometry_observers)]

@@ -16,9 +16,7 @@ final class LayoutPan: PanSelection {
   init(deliver: @escaping (Sample) -> Void) {
     self.deliver = deliver
     super.init(target: nil, action: nil)
-    #if !os(tvOS)
-      maximumNumberOfTouches = 1
-    #endif
+    maximumNumberOfTouches = 1
     addTarget(self, action: #selector(changed))
   }
 

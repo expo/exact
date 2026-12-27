@@ -10,10 +10,19 @@ use std::collections::BTreeMap;
 
 const DIR: &str = "exact-texts";
 
-// The compiler bakes only keys used by runtime calls. A clock alone can
-// select locale names without contributing any messages.
+// A language change updates formats and translations together.
+// A single format locale never needs a language change.
+pub(crate) fn writes(plan: &Plan) -> impl Iterator<Item = u32> {
+    let read = !plan.texts.is_empty() || crate::commands::selected(plan).lang;
+    let locale = plan.locale.filter(|_| read);
+    let format = plan
+        .format
+        .filter(|_| plan.locales.len() > 1 && !crate::formats::used(plan).is_empty());
+    locale.into_iter().chain(format).map(|id| id.0)
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    !plan.texts.is_empty()
+    writes(plan).next().is_some()
 }
 
 pub(crate) fn document<'a>(plan: &'a Plan, declared: Option<&'a str>) -> (&'a str, bool) {
@@ -22,18 +31,22 @@ pub(crate) fn document<'a>(plan: &'a Plan, declared: Option<&'a str>) -> (&'a st
     (tag, base.is_some_and(|row| row.rtl))
 }
 
-/// Whether the page can need the table of a language other than its base.
+/// Whether the page can change to a language other than its base.
 pub(crate) fn loads(plan: &Plan) -> bool {
     plan.locales.len() > 1 && slot(plan).is_some()
 }
 
-/// Whether one of these expressions shows a text of the reader's language, also as an argument
-/// of a component.
+fn slots<'a>(plan: &'a Plan) -> impl Iterator<Item = usize> + 'a {
+    writes(plan).filter_map(|id| crate::resource::slots(plan).iter().position(|&s| s == id))
+}
+
+/// Whether one of these expressions shows a text or a date in the reader's language, also as an
+/// argument of a component.
 pub(crate) fn translated(plan: &Plan, shown: impl Iterator<Item = Code>) -> bool {
     let mut found = false;
     if loads(plan) {
         crate::active::view_inputs(plan, shown.collect(), false, |op, id| {
-            found |= op == Opcode::LoadSlot && plan.locale.is_some_and(|slot| slot.0 == id);
+            found |= op == Opcode::LoadSlot && writes(plan).any(|slot| slot == id);
         });
     }
     found
@@ -55,14 +68,33 @@ pub(crate) fn redraws(plan: &Plan, url: &str, page: &DevStyleSnapshot) -> bool {
 }
 
 fn slot(plan: &Plan) -> Option<usize> {
-    let locale = plan.locale.filter(|_| enabled(plan))?;
-    crate::resource::slots(plan)
-        .iter()
-        .position(|&id| id == locale.0)
+    slots(plan).next()
 }
 
 fn reads_locale(plan: &Plan) -> bool {
-    crate::wall_time::reads(plan).contains("resolvedLocale")
+    crate::wall_time::reads(plan).contains("resolvedLocale") || turns(plan)
+}
+
+/// Whether `exactTime().direction` can change while the page is open. A page whose tables all
+/// read the same way has one answer.
+pub(crate) fn turns(plan: &Plan) -> bool {
+    let base = document(plan, None).1;
+    crate::wall_time::reads(plan).contains("direction")
+        && plan.locales.iter().any(|row| row.rtl != base)
+}
+
+/// The direction of `locale`, a JavaScript expression that names the table in use.
+pub(crate) fn direction(plan: &Plan, locale: &str) -> String {
+    if turns(plan) {
+        format!("([{}].includes({locale})?'rtl':'ltr')", right_to_left(plan))
+    } else {
+        choose(document(plan, None).1, "'rtl'", "'ltr'").into()
+    }
+}
+
+fn right_to_left(plan: &Plan) -> String {
+    let rows = plan.locales.iter().filter(|row| row.rtl);
+    comma(rows.map(|row| quote(plan.str(row.name))))
 }
 
 pub(crate) fn clock_slot(plan: &Plan) -> Option<usize> {
@@ -118,6 +150,13 @@ pub(crate) fn lookup(plan: &Plan) -> String {
     )
 }
 
+/// The element that carries the app's `lang` and `dir`, and whether it is inside another page.
+fn root(census: &Census) -> (&'static str, bool) {
+    let inside = census.fragment.is_some() || census.embed.is_some();
+    let mount = "r instanceof ShadowRoot?r.host:r";
+    (choose(inside, mount, "document.documentElement"), inside)
+}
+
 fn shown(plan: &Plan, census: &Census, picker: bool) -> String {
     let base = plan.str(plan.locales[0].name);
     let (lang, _) = document(plan, census.lang.as_deref().filter(|_| !picker));
@@ -126,12 +165,9 @@ fn shown(plan: &Plan, census: &Census, picker: bool) -> String {
     } else {
         format!("l==={}?{}:l", quote(base), quote(lang))
     };
-    let inside = census.fragment.is_some() || census.embed.is_some();
-    let mount = "r instanceof ShadowRoot?r.host:r";
-    let node = choose(inside, mount, "document.documentElement");
+    let (node, inside) = root(census);
     let mut js = format!("function $textsShown(l){{const n={node};n.lang={tag};");
-    let rtl = plan.locales.iter().filter(|row| row.rtl);
-    let tags = comma(rtl.map(|row| quote(plan.str(row.name))));
+    let tags = right_to_left(plan);
     if !tags.is_empty() {
         js.push_str(&format!("n.dir=[{tags}].includes(l)?'rtl':'ltr';"));
     } else if inside {
@@ -154,7 +190,7 @@ fn table(plan: &Plan, row: &LocalesRow) -> String {
 }
 
 pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
-    if !enabled(plan) {
+    if plan.texts.is_empty() {
         return;
     }
     for row in plan.locales.iter().skip(1) {
@@ -222,9 +258,9 @@ fn clock_gate(plan: &Plan) -> String {
 }
 
 pub(crate) fn prepare(plan: &Plan, runtime: &mut String) -> Result<(), String> {
-    let Some(i) = clock_slot(plan) else {
+    if clock_slot(plan).is_none() {
         return Ok(());
-    };
+    }
     // Route guards can read t(). Only a gated clock needs to wait for
     // the resource sweep to know whether it has opened in this turn.
     let gate = clock_gate(plan);
@@ -233,7 +269,8 @@ pub(crate) fn prepare(plan: &Plan, runtime: &mut String) -> Result<(), String> {
     } else {
         "/*clock.prepare*/"
     };
-    runtime.before(at, &format!("{gate}s{i}=$textsReady;"))
+    let assign: String = slots(plan).map(|i| format!("s{i}=")).collect();
+    runtime.before(at, &format!("{gate}{assign}$textsReady;"))
 }
 
 // A routed turn can wait for a view module and run again. Publish the
@@ -256,7 +293,10 @@ pub(crate) fn publish(plan: &Plan, turn: &mut String) -> Result<(), String> {
     if !clock {
         // Retry a refused table after the next successful action. Keep that
         // action independent so a bad translation cannot block other input.
-        accept.push_str(&format!("if({shown}!==$wanted&&$texts[$wanted]&&!commands.some(([f])=>f===$textsKeep))$textsSelect();"));
+        let ready = choose(plan.texts.is_empty(), "$wanted", "$texts[$wanted]");
+        accept.push_str(&format!(
+            "if({shown}!==$wanted&&{ready}&&!commands.some(([f])=>f===$textsKeep))$textsSelect();"
+        ));
     }
     turn.after("if(result==='Accepted'){", &accept)
 }
@@ -269,16 +309,27 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
             return Ok(String::new());
         }
         // All enabled clocks share a sample. With none, keep the base language.
-        let mut js = shown(plan, census, picker);
+        let named = crate::wall_time::reads(plan).contains("resolvedLocale");
+        let (mut js, name, base) = if named {
+            let base = quote(plan.str(plan.locales[0].name));
+            (shown(plan, census, picker), "resolvedLocale", base)
+        } else {
+            // No text comes from a table, so only the layout turns and `lang` stays.
+            let base = choose(document(plan, None).1, "'rtl'", "'ltr'");
+            let (node, inside) = root(census);
+            let mut js = format!("function $textsShown(d){{const n={node};n.dir=d;}}");
+            js.push_if(inside, &format!("$textsShown({base});"));
+            (js, "direction", base.into())
+        };
         js.push_str("const $textsLocale=rows=>");
         for (i, row) in plan.resources.iter().enumerate() {
             if plan.str(row.source) == crate::wall_time::SOURCE {
-                if let Some(field) = plan.field_index(row.ty, "resolvedLocale") {
+                if let Some(field) = plan.field_index(row.ty, name) {
                     js.push_str(&format!("rows[{i}].enabled&&rows[{i}].value[{field}]||"));
                 }
             }
         }
-        js.push_str(&quote(plan.str(plan.locales[0].name)));
+        js.push_str(&base);
         js.push(';');
         return Ok(js);
     }
@@ -293,7 +344,7 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
         js.push_str(&format!("const $textsKey={key};"));
         js.push_str(include_str!("locale.js"));
     }
-    if slot.is_some() {
+    if slot.is_some() && !plan.texts.is_empty() {
         messages(plan, &mut js);
     }
     let clock = reads_locale(plan);
@@ -306,37 +357,52 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     }
     js.push_str(&shown(plan, census, picker));
     let lookup = lookup(plan);
-    if let Some(slot) = slot.filter(|_| plan.locales.len() > 1) {
-        let (current, apply) = if clock {
+    if loads(plan) {
+        let mut write = comma(slots(plan).map(|i| format!("write({i},l)")));
+        if slots(plan).count() > 1 {
+            write = format!("({write})");
+        }
+        // A continuation can start with only the text slot in the reader's language.
+        let mut stale = slots(plan)
+            .map(|i| format!("s{i}!==l"))
+            .collect::<Vec<_>>()
+            .join("||");
+        if slots(plan).count() > 1 {
+            stale = format!("({stale})");
+        }
+        // A browser test installs the language before the opening turn.
+        let staged = if plan.facts.test_hooks {
+            let set: String = slots(plan).map(|i| format!("s{i}=l;")).collect();
+            format!("if(globalThis.__exactTest?.staging){{{set}}}else ")
+        } else {
+            String::new()
+        };
+        let (stale, apply) = if clock {
             (
-                "$textsReady".to_owned(),
+                "$textsReady!==l".to_owned(),
                 "$textsReady=l;platformSample(true);".to_owned(),
             )
         } else if picker {
             (
-                format!("s{slot}"),
-                format!("turn(()=>{{if($wanted===l)write({slot},l);}});"),
+                stale,
+                format!("{staged}turn(()=>{{if($wanted===l){write};}});"),
             )
         } else {
-            (format!("s{slot}"), format!("turn(()=>write({slot},l));"))
+            (stale, format!("{staged}turn(()=>{write});"))
         };
         // A catalog is always an object. A null entry marks its pending
         // fetch until it completes or a failure makes the tag retryable.
-        js.push_str(&format!(
-            concat!(
-                "let $wanted;",
-                "async function $textsSelect(){{if(hidden||!r.isConnected)return;",
-                "{lookup}const l=$wanted=resolved;",
+        js.push_str(&format!("let $wanted;async function $textsSelect(){{if(hidden||!r.isConnected)return;{lookup}const l=$wanted=resolved;"));
+        if !plan.texts.is_empty() {
+            js.push_str(&format!(concat!(
                 "if($texts[l]===null)return;if(!$texts[l]){{$texts[l]=null;",
                 "try{{const res=await fetch('/{dir}/'+l+'.json');",
                 "if(!res.ok)throw Error(res.status);$texts[l]=await res.json();}}",
-                "catch(error){{delete $texts[l];console.error('Exact texts did not load',l,error);return;}}}}",
-                "if($wanted===l&&!hidden&&r.isConnected&&{current}!==l){{{apply}}}"
-            ),
-            lookup = lookup,
-            dir = DIR,
-            current = current,
-            apply = apply
+                "catch(error){{delete $texts[l];console.error('Exact texts did not load',l,error);return;}}}}"
+            ), dir = DIR));
+        }
+        js.push_str(&format!(
+            "if($wanted===l&&!hidden&&r.isConnected&&{stale}){{{apply}}}"
         ));
     } else {
         js.push_str(&format!(
@@ -364,7 +430,7 @@ const FIRST_SELECT: &str = "queueMicrotask($textsSelect);";
 /// The edits of a continuation to this `runtime`, which starts at `start` in the script. Its first
 /// view reads the language that the document has loaded. It requests a table that the document still
 /// waits for, but only once it runs, since a continuation can be replaced before.
-pub(crate) fn continued(runtime: &str, start: usize) -> impl Iterator<Item = Edit> {
+pub(crate) fn continued(plan: &Plan, runtime: &str, start: usize) -> impl Iterator<Item = Edit> {
     let select = runtime.find(FIRST_SELECT).map(|at| {
         let later = format!(
             "regionSetup.push(()=>{});",
@@ -374,7 +440,8 @@ pub(crate) fn continued(runtime: &str, start: usize) -> impl Iterator<Item = Edi
     });
     let loaded = "for(const l in regionState.texts)$texts[l]=regionState.texts[l]||undefined;";
     let end = start + runtime.len();
-    select.into_iter().chain([Edit::at(end, "", loaded.into())])
+    let texts = (!plan.texts.is_empty()).then(|| Edit::at(end, "", loaded.into()));
+    select.into_iter().chain(texts)
 }
 
 #[cfg(test)]

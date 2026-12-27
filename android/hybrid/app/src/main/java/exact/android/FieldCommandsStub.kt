@@ -5,7 +5,7 @@ import java.nio.ByteBuffer
 
 internal const val FIELD_COMMANDS = false
 
-internal typealias FieldCommandHost = Any
+internal typealias FieldCommandHost = DisclosureHost
 internal const val focusCommand = 0L
 internal fun FieldCommandHost.applyFieldCommand(id: Int, blur: Boolean) {}
 

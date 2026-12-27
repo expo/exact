@@ -31,6 +31,7 @@ public class MediaPlayer {
     private PlaybackParams params = new PlaybackParams();
     private OnPreparedListener prepared;
     private OnCompletionListener completion;
+    private OnErrorListener error;
     private OnSeekCompleteListener seek;
     public void setOnSeekCompleteListener(OnSeekCompleteListener l) { seek = l; }
     public void finishSeek(int landed) {
@@ -45,6 +46,7 @@ public class MediaPlayer {
         position = getDuration();
         completion.onCompletion(this);
     }
+    public void fail() { error.onError(this, 1, 0); }
     /** The calls since the last one, joined with spaces. */
     public String take() {
         String taken = String.join(" ", calls);
@@ -61,12 +63,14 @@ public class MediaPlayer {
     public void setSurface(Surface surface) {}
     public void setOnPreparedListener(OnPreparedListener l) { prepared = l; }
     public void setOnCompletionListener(OnCompletionListener l) { completion = l; }
-    public void setOnErrorListener(OnErrorListener l) {}
+    public void setOnErrorListener(OnErrorListener l) { error = l; }
     public void setOnVideoSizeChangedListener(OnVideoSizeChangedListener l) {}
     public void prepareAsync() {}
     public void release() { released = true; }
-    public int getVideoWidth() { return 0; }
-    public int getVideoHeight() { return 0; }
+    public int width;
+    public int height;
+    public int getVideoWidth() { return width; }
+    public int getVideoHeight() { return height; }
     public int getDuration() { return 60_000; }
     public int getCurrentPosition() { return position; }
     public boolean isPlaying() { return playing; }

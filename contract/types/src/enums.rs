@@ -102,6 +102,10 @@ fn accepts(
             {
                 accepts(inner, v, None, scope, shapes, writer)
             }
+            (Ty::Option(inner), Expr::Call(name, args, _), _) if name == super::BUILTIN_SOME => {
+                let held = |v| accepts(inner, v, None, scope, shapes, writer);
+                args.iter().all(|v| held(v) || child(v, scope))
+            }
             (Ty::BoundedList(_, n), Expr::List(xs, _), _) if xs.len() > *n as usize => false,
             (Ty::List(t) | Ty::BoundedList(t, _), Expr::List(xs, _), _) => {
                 xs.iter().all(|x| accepts(t, x, None, scope, shapes, false))
@@ -169,7 +173,7 @@ pub(super) fn operand(
         }
         _ => {
             let ty = infer(e, scope, shapes)?;
-            compare_literal(&ty, opposite, shapes)?;
+            compare_literal(&ty, opposite, scope, shapes)?;
             return Ok(ty);
         }
     };
@@ -180,13 +184,18 @@ pub(super) fn operand(
 /// A string literal compared with a value of `ty` is one of its enum's
 /// members. A comparison with a value that is not a literal is not judged:
 /// a dynamic string may be wider than the enum.
-pub(super) fn compare_literal(ty: &Ty, expr: &Expr, shapes: &Shapes) -> Result<(), TypeError> {
+pub(super) fn compare_literal(
+    ty: &Ty,
+    expr: &Expr,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<(), TypeError> {
     match (ty, expr) {
-        (Ty::Option(item), Expr::Some(value, _)) => compare_literal(item, value, shapes),
+        (Ty::Option(item), Expr::Some(value, _)) => compare_literal(item, value, scope, shapes),
         (Ty::List(item) | Ty::BoundedList(item, _), Expr::List(values, _))
             if item.contains_enum() =>
         {
-            (values.iter()).try_for_each(|value| compare_literal(item, value, shapes))
+            (values.iter()).try_for_each(|value| compare_literal(item, value, scope, shapes))
         }
         (Ty::Enum(members), Expr::Str(value, span))
             if !members.contains(value) && !shapes.defaulted_inputs.contains_key(span) =>
@@ -201,7 +210,11 @@ pub(super) fn compare_literal(ty: &Ty, expr: &Expr, shapes: &Shapes) -> Result<(
                 "type-enum-comparison",
                 format!(
                     "{value:?} is not a declared member of `{ty}`{}",
-                    meant(value, members)
+                    if scope.probing {
+                        String::new()
+                    } else {
+                        meant(value, members)
+                    }
                 ),
                 *span,
             )
@@ -290,11 +303,11 @@ pub(super) fn assignment_error(target: &str, want: &Ty, expr: &Expr, have: &Ty) 
         }
         if have.list_maximum().is_some_and(|n| n > *max) {
             message.push_str(&format!(
-                "; cap the result to at most {max} items with `.slice(0, {max})` (or `.prepend(item, {max})` / `.toggle(item, {max})`), or raise the declared bound on `{target}`"
+                "; cap the result to at most {max} items with `.slice(0, {max})` for the first or `.slice(-{max})` for the last (or `.prepend(item, {max})` / `.toggle(item, {max})`), or raise the declared bound on `{target}`"
             ));
         } else if matches!(have, Ty::List(_)) {
             message.push_str(&format!(
-                "; cap the list to at most {max} items with `.slice(0, {max})` so it fits `{want}`"
+                "; cap the list to at most {max} items with `.slice(0, {max})` for the first or `.slice(-{max})` for the last, so it fits `{want}`"
             ));
         }
     }

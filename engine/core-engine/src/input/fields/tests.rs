@@ -102,6 +102,19 @@ impl Fields {
     pub fn edit(&mut self, id: &str, text: &str) -> Verdict {
         self.shown(id, |t| ShownInput::text(t.node, text.into(), false))
     }
+
+    /// The text that a person leaves in a field with an `input` and a `change` handler.
+    #[cfg(exact_native)]
+    fn settle(&mut self, id: &str, text: &str, hidden: bool) -> Verdict {
+        self.shown(id, |target| {
+            ShownInput::from(Event::Native {
+                target,
+                kind: exact_scene::NativeEvent::ControlChange,
+                request: u64::from(hidden),
+                value: text.into(),
+            })
+        })
+    }
 }
 
 #[cfg(exact_native)]
@@ -261,6 +274,61 @@ fn a_password_that_looks_like_punctuation_leaves_the_record_whole() {
     }
 }
 
+#[cfg(exact_native)]
+#[test]
+fn a_settled_password_reaches_its_reader_and_stays_out_of_the_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state draft = ""
+  state saved = ""
+  action edit(value: string):
+    draft = value
+  action save(value: string):
+    saved = value
+  view:
+    input type="password" value=draft input=edit change=save aria-label="Password" testId="field"
+"#,
+    );
+    assert_eq!(fields.edit("field", "sample secret"), Verdict::Accepted);
+    fields.present();
+    assert_eq!(
+        fields.settle("field", "sample secret", false),
+        Verdict::Accepted
+    );
+    assert_eq!(fields.state("saved"), "sample secret");
+    let record = format!("{:?}", fields.engine.turns(0));
+    assert!(!record.contains("secret"), "{record}");
+}
+
+/// A person can leave a password just before the app reveals the field.
+#[cfg(exact_native)]
+#[test]
+fn a_password_that_was_hidden_when_it_was_left_stays_out_of_the_record() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state revealed = false
+  state saved = ""
+  action save(value: string):
+    saved = value
+  action reveal:
+    revealed = true
+  view:
+    column:
+      input type=(revealed ? "text" : "password") change=save aria-label="Password" testId="field"
+      button "Reveal" press=reveal testId="reveal"
+"#,
+    );
+    fields.press("reveal");
+    fields.present();
+    assert_eq!(
+        fields.settle("field", "sample secret", true),
+        Verdict::Accepted
+    );
+    assert_eq!(fields.state("saved"), "sample secret");
+    let record = format!("{:?}", fields.engine.turns(0));
+    assert!(!record.contains("secret"), "{record}");
+}
+
 /// The app shows the text on screen, so the record of it is ordinary too.
 #[cfg(exact_native)]
 #[test]
@@ -325,6 +393,7 @@ fn an_edit_for_a_field_that_became_read_only_is_dropped() {
         })
     });
     assert_eq!(marked, Verdict::Dropped);
+    assert_eq!(fields.settle("note", "late", false), Verdict::Dropped);
     let node = fields.node("note");
     let settled = exact_scene::Observation {
         session: 7,
@@ -603,4 +672,71 @@ component App:
     assert_eq!(old[0].as_deref(), Some("[\"updated\",\"•••\"]"));
     assert_eq!(old[1].as_deref(), Some("\"•••\""));
     assert_eq!(turn.writes[0].value, "[\"updated\",\"\"]");
+}
+
+/// A desktop window posts what it shows. Its dialog takes input while the page is inert.
+#[cfg(not(exact_native))]
+#[test]
+fn a_field_in_an_open_dialog_takes_input_while_its_page_is_inert() {
+    let mut fields = Fields::open(
+        r#"component App:
+  state note = ""
+  action write(value: string):
+    note = value
+  action mark(word: string):
+    note = note + word
+  action open:
+    showModal("editor")
+  view:
+    column:
+      button "Open" press=open testId="open"
+      column inert=true:
+        input value=note change=write aria-label="Page" testId="page"
+        button "Behind" press=mark("behind") testId="behind"
+        dialog id="editor" testId="editor" close=mark(" closed"):
+          button "Add" press=mark(" added") testId="add"
+          input value=note change=write aria-label="Note" testId="note"
+          input value=note change=write inert=true aria-label="Off" testId="off"
+"#,
+    );
+    let write = |fields: &mut Fields, id: &str| {
+        fields.shown(id, |t| {
+            let action = exact_engine_api::FieldAction::Change(id.into());
+            let node = t.node;
+            Event::Field { node, action }.into()
+        })
+    };
+    assert_eq!(write(&mut fields, "note"), Verdict::Dropped);
+    fields.press("open");
+    fields.present();
+    assert_eq!(write(&mut fields, "page"), Verdict::Dropped);
+    assert_eq!(write(&mut fields, "off"), Verdict::Dropped);
+    assert_eq!(write(&mut fields, "note"), Verdict::Accepted);
+    fields.present();
+    let press =
+        |fields: &mut Fields, id: &str| fields.shown(id, |t| Event::Press { node: t.node }.into());
+    assert_eq!(press(&mut fields, "behind"), Verdict::Dropped);
+    assert_eq!(press(&mut fields, "add"), Verdict::Accepted);
+    fields.present();
+    assert_eq!(fields.state("note"), "note added");
+    #[cfg(feature = "form-controls")]
+    {
+        // The window takes the `showModal` call when it shows the dialog.
+        assert!(fields.engine.take_terminal_dialog_change());
+        let dismissed = fields.shown("editor", |t| {
+            let input = exact_engine_api::DialogInput {
+                release: None,
+                command: None,
+                name: "editor".into(),
+                dialog: t.node,
+                generation: t.generation,
+                top: Some("editor".into()),
+            };
+            let action = exact_engine_api::FieldAction::Dialog(Box::new(input));
+            let node = t.node;
+            Event::Field { node, action }.into()
+        });
+        assert_eq!(dismissed, Verdict::Accepted);
+        assert_eq!(fields.state("note"), "note added closed");
+    }
 }

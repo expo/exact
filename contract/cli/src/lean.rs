@@ -13,6 +13,7 @@ use contract_syntax::{
     BinOp, Component, Expr, File, Node, Span, Stmt, TaskKind, TemplatePart, UnOp,
 };
 use contract_types::{Checked, Ty};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -110,8 +111,16 @@ fn emit_file(
     ascribed: bool,
 ) -> Result<String, CompileError> {
     contract_syntax::scope::qualify_data(&mut file)?;
-    let checked = contract_types::check_all(&file, false, contract_lower::tags::style, strings)
-        .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
+    // The compiler can share a call that it cannot expand. The semantics run every call expanded.
+    let style = contract_lower::tags::style;
+    let checked =
+        contract_types::check_all_expanded(&file, false, style, strings).map_err(|mut all| {
+            let e = all.swap_remove(0);
+            refuse(
+                format!("This page compiles with a component shared, and the semantics expand it. `contract lean --components` embeds it as written. Expanding it is refused: {}", e.message),
+                e.span,
+            )
+        })?;
     if ascribed {
         emit_checked(&checked, name)
     } else {
@@ -654,6 +663,17 @@ impl Emitter<'_> {
                 *span,
             ));
         }
+        let takes = |name: &str| {
+            let action = self.root.actions.iter().find(|a| a.name == name);
+            action.is_some_and(|a| !a.params.is_empty())
+        };
+        let mut thens = self.root.mutations.iter().filter_map(|m| m.then.as_ref());
+        if let Some((_, span)) = thens.find(|(name, _)| takes(name)) {
+            return Err(refuse(
+                "Lean cannot represent a `then` action that takes the answer. Check the handler with a hostless test",
+                *span,
+            ));
+        }
         Ok(())
     }
 
@@ -721,6 +741,15 @@ impl Emitter<'_> {
     fn tasks_list(&self, root: &Component) -> Result<String, CompileError> {
         let mut tasks = Vec::new();
         for t in &root.tasks {
+            let mount = t.gate.is_none() && t.key.is_none();
+            let delay = &t.timer.0;
+            let computed = !matches!(delay, Expr::Number(..));
+            if computed && (t.kind == TaskKind::Every || t.kind == TaskKind::After && mount) {
+                return Err(refuse(
+                    "Lean represents a computed delay only in `after` on a task with `when` or `key=`. Check this task with a hostless test",
+                    delay.span(),
+                ));
+            }
             let kind = match t.kind {
                 TaskKind::Every => ".every",
                 TaskKind::After => ".after",
@@ -790,7 +819,7 @@ impl Emitter<'_> {
                 let pres = row_decl
                     .and_then(|row| row.presentation.as_deref())
                     .map(|p| match p {
-                        "modal" | "sheet" => "sheet",
+                        "modal" | "sheet" | "inspector" => "sheet",
                         "fullscreen" => "fullscreen",
                         "modal-on-compact" | "modalOnCompact" => "modalOnCompact",
                         _ => "push",
@@ -949,6 +978,23 @@ impl Emitter<'_> {
                 )
             }
             Expr::Call(name, args, _) if self.is_text_call(name, args) => {
+                let chooses = |table: &BTreeMap<String, String>| {
+                    let Expr::Str(key, _) = &args[0] else {
+                        return false;
+                    };
+                    let text = table.get(key).map_or("", |text| text.trim_start());
+                    text.starts_with('.')
+                };
+                if shapes
+                    .strings
+                    .iter()
+                    .any(|s| s.tables.values().any(chooses))
+                {
+                    return Err(refuse(
+                        "a plural message is outside the model",
+                        args[0].span(),
+                    ));
+                }
                 // `t("key", name=value, …)` as the compiler lowers it: the
                 // locale slot, the key, then each placeholder's name and its
                 // value as `toString` prints it.
@@ -961,6 +1007,9 @@ impl Emitter<'_> {
                     parts.push(format!("(.call \"toString\" [{}])", self.expr(v)?));
                 }
                 format!("(.call \"t\" [{}])", parts.join(", "))
+            }
+            Expr::Call(name, args, span) if name == "pending" && args.len() == 2 => {
+                return Err(refuse("keyed pending reads are outside the model", *span))
             }
             // `pending(x)`/`failed(x)` name a resource or a mutation: a
             // prop's ascription around the name is not an expression here.
@@ -979,7 +1028,7 @@ impl Emitter<'_> {
             {
                 format!("(.member {} {})", self.expr(&args[0])?, string(name))
             }
-            Expr::Call(name, args, _) => {
+            Expr::Call(name, args, span) => {
                 let mut parts = args
                     .iter()
                     .map(|a| self.expr(a))
@@ -999,6 +1048,18 @@ impl Emitter<'_> {
                             }
                             exact_plan::StdlibDefault::Str(s) => format!("(.str {})", string(s)),
                         });
+                    }
+                    if f.paged() {
+                        return Err(refuse(
+                            "a read of the mounted tree is outside the model",
+                            *span,
+                        ));
+                    }
+                    if f.platform() {
+                        parts.push(format!(
+                            "(.str {})",
+                            string(exact_plan::page::HOST_PLATFORM)
+                        ));
                     }
                     // The format locale, last, as lowering passes it.
                     if f.localized() {
@@ -1229,6 +1290,12 @@ impl Emitter<'_> {
             Stmt::Assign { target, expr, .. } => {
                 format!("(.assign {} {})", string(target), self.expr(expr)?)
             }
+            Stmt::Command { args, .. } if contract_lower::expr::command_then(args).is_some() => {
+                return Err(refuse(
+                    "the result of a command is outside the model",
+                    s.span(),
+                ))
+            }
             Stmt::Command { name, args, .. } => {
                 // The arguments in the order the runner receives them, `none`
                 // where a named one is left to its default.
@@ -1241,6 +1308,12 @@ impl Emitter<'_> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 format!("(.command {} [{}])", string(name), parts.join(", "))
+            }
+            Stmt::Send { key: Some(key), .. } => {
+                return Err(refuse("keyed sends are outside the model", key.span()))
+            }
+            Stmt::Send { source, span, .. } if source == exact_plan::SHARE_SEND => {
+                return Err(refuse("the outcome of a share is outside the model", *span))
             }
             Stmt::Send {
                 target,

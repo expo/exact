@@ -179,7 +179,11 @@ impl StyleSite {
                     } else if let StyleValue::Rem(bits) = v {
                         style.named = column.tracks_body();
                         let resolved = range::em_length(body.points(), f32::from_bits(bits))?;
-                        StyleValue::Points(resolved.to_bits())
+                        if prop.border_width_side().is_some() {
+                            StyleValue::Factor(resolved.to_bits())
+                        } else {
+                            StyleValue::Points(resolved.to_bits())
+                        }
                     } else if let StyleValue::Inset(inset) = v {
                         if style.inset_hidden {
                             continue;
@@ -293,22 +297,29 @@ impl StyleSite {
             style.apply(StylePropId::TEXT_ALIGN, StyleValue::Keyword(2), 0.)?;
             implied |= ALIGN;
         }
-        style.finish_typography(parent)?;
+        style.finish_typography(parent, kind)?;
         if parent.and_then(ComputedStyle::interactive) == Some(false)
             && style.interactive().is_none()
         {
             style.set_extension(StylePropId::POINTER_EVENTS, StyleValue::Keyword(0))?;
         }
+        // A style that is not computed again when the body changes cannot rely on having its size.
+        let at_body = style.named && style.text.size(style.font_size) == body.points();
         style.text.author(
             implied,
             style.written,
             kind,
             style.appearance,
+            at_body,
             &mut style.inherits,
         );
         if let Some(p) = parent.filter(|_| style.inherits & INHERITS_COLOR != 0) {
             style.color = p.color;
             style.dark = p.dark;
+            #[cfg(exact_theme_modes)]
+            {
+                style.ink = p.ink;
+            }
         }
         if super::ANDROID_IMAGE_SIZES && !kind.is_top_layer() {
             let definite = style
@@ -364,10 +375,29 @@ impl ComputedStyle {
         }
     }
 
+    /// Whether a scroll container starts at the right edge of its content and continues to the
+    /// left (CSS Overflow 3 §2.2). Of the reversed containers, only the ones that can scroll count.
+    /// Content that is hidden at the left stays there.
+    pub fn scrolls_left(&self) -> bool {
+        use super::{Direction, FlexDirection};
+        let wraps_back = self.display == Display::Flex
+            && self.flex_direction == FlexDirection::Column
+            && self.wrap == 2;
+        !matches!(self.overflow[0], 1 | 4) && (self.direction == Direction::Rtl) != wraps_back
+    }
+
     pub fn justify_items(&self) -> Option<u16> {
         match self.extension(StylePropId::JUSTIFY_ITEMS) {
             Some(StyleValue::Keyword(code)) => Some(code),
             _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn order(&self) -> i32 {
+        match self.extension(StylePropId::ORDER) {
+            Some(StyleValue::Integer(bits)) if cfg!(exact_item_order) => bits as i32,
+            _ => 0,
         }
     }
 

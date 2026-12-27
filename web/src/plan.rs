@@ -22,7 +22,8 @@ use std::{
 };
 
 mod routing;
-pub(crate) use routing::RouterCache;
+mod tree;
+pub(crate) use routing::{RouteArms, RouterCache};
 
 /// Hash a declared type independently of its plan table indices.
 pub(crate) fn type_key<T: serde::Serialize>(
@@ -187,7 +188,10 @@ pub(crate) fn style_literal(plan: &RawPlan, code: Code) -> Option<Value> {
 pub(crate) struct Plan<'p> {
     plan: &'p exact_plan::Plan,
     pub(crate) idref_sources: Option<&'p contract::SourceMap>,
+    /// The source map and the app's directory, for the places that a refusal names.
+    pub(crate) places: Option<(&'p contract::SourceMap, &'p std::path::Path)>,
     pub(crate) event_fields: Option<&'p contract_lower::EventFields>,
+    pub(crate) expansions: Option<&'p contract_lower::Expansions>,
     pub(crate) router_cache: Option<&'p RouterCache>,
     pub(crate) timers: Timers<'p>,
     pub(crate) locations: Option<&'p dyn crate::routes::LocationLookup>,
@@ -213,6 +217,10 @@ impl<'p> Timers<'p> {
         self.indices().map(|i| &self.rows[self.original(i)])
     }
 
+    pub(crate) fn is_whole(&self) -> bool {
+        self.selected.is_none()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.indices().is_empty()
     }
@@ -229,6 +237,29 @@ impl std::ops::Index<usize> for Timers<'_> {
 type Children = (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>);
 type ChildrenIndex = BTreeMap<(Option<exact_plan::NodesId>, Option<ArmsId>), Children>;
 
+/// What the places of the rows alone decide. The plan of one page keeps every row in its place, so
+/// all pages share it.
+#[derive(Default)]
+struct Places {
+    route_table: OnceLock<exact_route::Table>,
+    route_index: OnceLock<exact_route::PatternIndex>,
+    children: OnceLock<ChildrenIndex>,
+    slot_callers: OnceLock<HashMap<ArmsId, ComponentUsesId>>,
+    /// The arms that no loop repeats.
+    single_arms: OnceLock<Vec<bool>>,
+    keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
+}
+
+impl ViewIndex {
+    /// The index of a page's own plan (`page_data`).
+    pub(crate) fn of_page(&self) -> Arc<Self> {
+        Arc::new(Self {
+            places: self.places.clone(),
+            ..Self::default()
+        })
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ViewIndex {
     pub(crate) url_prelude: [OnceLock<String>; 2],
@@ -239,13 +270,14 @@ pub(crate) struct ViewIndex {
     pub(crate) route_hash: OnceLock<String>,
     pub(crate) unowned_scope: OnceLock<String>,
     pub(crate) native_route: OnceLock<crate::native_route::Invariants>,
-    route_table: OnceLock<exact_route::Table>,
-    route_index: OnceLock<exact_route::PatternIndex>,
-    children: OnceLock<ChildrenIndex>,
-    slot_callers: OnceLock<HashMap<ArmsId, ComponentUsesId>>,
-    keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
+    places: Arc<Places>,
+    pub(crate) failures: OnceLock<crate::resource::sources::Failures>,
+    pub(crate) changing_regions: OnceLock<bool>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
+    pub(crate) fns: OnceLock<crate::expr::fns::Bodies>,
     pub(crate) every_page_lists: OnceLock<bool>,
+    /// What each page reaches when none has a validator of its own.
+    pub(crate) reached: OnceLock<Arc<crate::active::Reached>>,
     session_fieldset: OnceLock<bool>,
     /// Whether the window scrolls a page of the app, and whether one has a header.
     pub(crate) page_scroll: OnceLock<(bool, bool)>,
@@ -257,9 +289,11 @@ pub(crate) struct ViewIndex {
 
 #[derive(Default)]
 pub(crate) struct Facts {
+    pub(crate) anchor_rows: OnceCell<Option<BTreeSet<ArmsId>>>,
     pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
     pub(crate) early_input: OnceCell<std::rc::Rc<crate::control::admission::Admission>>,
+    pub(crate) early_presses: OnceCell<crate::control::large_presses::Presses>,
     pub(crate) drawings: crate::drawing::Drawings,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) tooltips: contract::TooltipSettings,
@@ -270,6 +304,7 @@ pub(crate) struct Facts {
     pub(crate) app_module: crate::app_data::esm::AppModule,
     pub(crate) motion: crate::motion::Motion,
     pub(crate) media: crate::media::Media,
+    pub(crate) web_tools: OnceCell<Result<crate::webmcp::Offered, String>>,
     pub(crate) development: bool,
     pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
@@ -280,6 +315,7 @@ pub(crate) struct Facts {
     pub(crate) custom_properties: OnceCell<bool>,
     pub(crate) split_custom_writer: OnceCell<bool>,
     pub(crate) slider_css: OnceCell<String>,
+    pub(crate) dims_alike: OnceCell<bool>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
@@ -289,6 +325,8 @@ pub(crate) struct Facts {
     pub(crate) action_clock: OnceCell<bool>,
     focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
+    pub(crate) option_lines: OnceCell<BTreeSet<usize>>,
+    pub(crate) formats: OnceCell<BTreeSet<crate::formats::Form>>,
     pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,
@@ -341,6 +379,9 @@ pub(crate) struct Facts {
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,
     pub(crate) derive_functions: RefCell<BTreeMap<u32, String>>,
+    /// The place among the page's functions of each `fn` body it prints once and calls.
+    pub(crate) shared_fns: OnceCell<Vec<Option<usize>>>,
+    pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
     pub(crate) route_index_work: Cell<u64>,
@@ -353,7 +394,7 @@ pub(crate) struct Facts {
     pub(crate) route_handlers: OnceCell<usize>,
     pub(crate) excluded_def_arms: OnceCell<BTreeSet<ArmsId>>,
     /// A route-name-only guard's selected arm; URL parameters stay live.
-    pub(crate) route_arms: Option<std::collections::BTreeMap<u32, usize>>,
+    pub(crate) route_arms: RouteArms,
     /// The routes whose views this page leaves out. A link to one loads its document.
     pub(crate) undrawn_routes: BTreeSet<String>,
     /// The route-name arms that each route selects, for a live page beside documents.
@@ -365,7 +406,7 @@ pub(crate) struct Facts {
     pub(crate) route_encode: Cell<bool>,
     pub(crate) embed_non_doc: Cell<bool>,
     pub(crate) href_writes: OnceCell<BTreeMap<u32, Vec<exact_plan::Code>>>,
-    pub(crate) reached: OnceCell<crate::active::Reached>,
+    pub(crate) reached: OnceCell<Arc<crate::active::Reached>>,
     local_slots: OnceCell<HashMap<exact_plan::ArmsId, Vec<(usize, u32)>>>,
     conditional_mutations: OnceCell<BTreeMap<u32, usize>>,
     /// Slots a handler's action writes (`active::writable`).
@@ -378,7 +419,6 @@ pub(crate) struct Facts {
     pub(crate) slot_reads: RefCell<BTreeMap<(u32, u32), BTreeSet<u32>>>,
     pub(crate) derive_checks: OnceCell<Vec<crate::derive::BodyChecks>>,
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
-    pub(crate) failures: OnceCell<crate::resource::sources::Failures>,
     /// Whether any reachable code does arithmetic (`resource::guarded`).
     pub(crate) guarded: OnceCell<bool>,
     pub(crate) finite_writes: OnceCell<Option<HashSet<crate::visit_writes::finite_writes::Site>>>,
@@ -422,6 +462,7 @@ pub(crate) struct Facts {
     pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
     pub(crate) page_in_flow: OnceCell<bool>,
+    pub(crate) pane_frames: OnceCell<bool>,
     pub(crate) covering_css: OnceCell<String>,
     pub(crate) route_ops: OnceCell<crate::routes::Operations>,
     pub(crate) scroll_retention: OnceCell<bool>,
@@ -434,6 +475,8 @@ pub(crate) struct Facts {
     pub(crate) tx_split: bool,
     /// The opening address can select a different view from the published one.
     pub(crate) variable_address: bool,
+    /// Mounted views whose scroll paths must resolve before the first patch.
+    pub(crate) scroll_keys: BTreeSet<exact_core_engine::SsrViewId>,
     /// Whether the document's patch can read a row that only says "leave this subtree alone".
     pub(crate) keeps_static: Cell<bool>,
     /// Unified release single-session optimization predicate.
@@ -444,6 +487,9 @@ pub(crate) struct Facts {
     pub(crate) asset_dims: Arc<BTreeMap<String, (u32, u32)>>,
     /// Build-time content-hashed URLs for collected local `assets/*` files (`LLP 1240.006` D1).
     pub(crate) asset_urls: Arc<BTreeMap<String, String>>,
+    pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
+    /// Whether the app's data names a symbol.
+    pub(crate) data_symbols: bool,
 }
 
 /// Content-hashed, reference-counted map of folded constant root derives (`O(1)` clone and key).
@@ -485,7 +531,7 @@ impl Deref for ConstantDerives {
 }
 
 impl Facts {
-    pub(crate) fn worker(&self) -> impl Fn() -> Self + Copy + Send + '_ {
+    pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
         crate::route_documents::worker_inputs!(
             self,
             replies,
@@ -507,6 +553,8 @@ impl Facts {
             release_single_session,
             asset_dims,
             asset_urls,
+            templates,
+            data_symbols,
             view,
         )
     }
@@ -515,9 +563,12 @@ impl Facts {
         target.replies.clone_from(&self.replies);
         target.asset_dims.clone_from(&self.asset_dims);
         target.asset_urls.clone_from(&self.asset_urls);
+        target.templates.clone_from(&self.templates);
+        target.data_symbols = self.data_symbols;
         target.app_module.clone_from(&self.app_module);
         target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
+        target.app_id.clone_from(&self.app_id);
         target.dead_length_arms.clone_from(&self.dead_length_arms);
         #[cfg(test)]
         if self.publication_work.rebuild_view_index {
@@ -537,7 +588,7 @@ impl Facts {
         target.media = self.media.clone();
         target.mounted_turn = self.mounted_turn;
         target.viewport_bake = self.viewport_bake.clone();
-        target.route_arms = self.route_arms.clone();
+        target.route_arms = (*self.route_arms).clone().into();
         target.undrawn_routes = self.undrawn_routes.clone();
         target.tab_keys = self.tab_keys.clone();
         target.cold_region = self.cold_region.clone();
@@ -598,7 +649,7 @@ impl<'p> Plan<'p> {
             | O::MoreResource
             | O::RetryResource
             | O::Return => (0, false),
-            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot => (1, false),
+            O::JumpIfFalse | O::Pop | O::BindLocal | O::StoreSlot | O::SendKey => (1, false),
             O::Command | O::CallActionProp => (ins.args[1] as usize, false),
             O::Send => (ins.args[2] as usize, false),
             O::Call => (exact_plan::Stdlib::from_wire(id as u8)?.arity(), true),
@@ -614,6 +665,7 @@ impl<'p> Plan<'p> {
             | O::LoadIndex
             | O::LoadBound
             | O::LoadLocal => (0, true),
+            O::PendingKey => (1, true),
             op if crate::active::reads_request_state(op) => (0, true),
             O::Field | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
             O::List => (id, true),
@@ -632,7 +684,9 @@ impl<'p> Plan<'p> {
         Plan {
             plan,
             idref_sources: None,
+            places: None,
             event_fields: None,
+            expansions: None,
             router_cache: None,
             timers: Timers {
                 rows: &plan.timers,
@@ -665,6 +719,8 @@ impl<'p> Plan<'p> {
         plan.facts.effects.clone_from(&self.facts.effects);
         plan.facts.indexed.clone_from(&self.facts.indexed);
         plan.facts.url_input.clone_from(&self.facts.url_input);
+        plan.facts.templates.clone_from(&self.facts.templates);
+        plan.facts.data_symbols = self.facts.data_symbols;
         plan.facts
             .viewport_reads
             .clone_from(&self.facts.viewport_reads);
@@ -676,6 +732,8 @@ impl<'p> Plan<'p> {
         self.facts.share_view_with(&mut plan.facts);
         plan.router_cache = self.router_cache;
         plan.event_fields = self.event_fields;
+        plan.expansions = self.expansions;
+        plan.places = self.places;
         plan.timers = self.timers;
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
@@ -709,6 +767,8 @@ impl<'p> Plan<'p> {
         out.facts
             .tx_constant_derives
             .clone_from(&source.facts.tx_constant_derives);
+        out.expansions = source.expansions;
+        out.places = source.places;
         out.locations = source.locations;
         out
     }
@@ -726,11 +786,15 @@ impl<'p> Plan<'p> {
             .chain(self.sequences.iter().filter_map(|s| s.ended))
     }
 
-    pub(crate) fn mutation_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
+    /// The actions that a turn runs without an event of the page or a timer: those of the
+    /// mutations' replies, of the commands' results and of the tools that the page offers.
+    pub(crate) fn eventless_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
         self.mutations
             .iter()
             .filter_map(|m| m.then)
             .chain(self.mutation_failures.iter().map(|row| row.action))
+            .chain(self.result_actions())
+            .chain(crate::webmcp::actions(self))
     }
 
     pub(crate) fn mutation_arms(&self, index: usize) -> impl Iterator<Item = ActionsId> {
@@ -910,11 +974,10 @@ impl<'p> Plan<'p> {
         url: &str,
         locale: &exact_plan::LocalesRow,
     ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
-        let slot = self
-            .locale
-            .map(|id| self.str(self.slots[id.0 as usize].name));
         let locale = exact_plan::Value::str(self.str(locale.name));
-        let slots: Vec<_> = slot.map(|name| (name, locale)).into_iter().collect();
+        let slots: Vec<_> = crate::texts::writes(self)
+            .map(|id| (self.str(self.slots[id as usize].name), locale.clone()))
+            .collect();
         self.settle(url, &slots, false)
     }
 
@@ -962,177 +1025,6 @@ impl<'p> Plan<'p> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         Rc::new(PlanIndex::new(Arc::new(self.plan.clone())))
-    }
-
-    pub(crate) fn baked_arms(&self) -> &BTreeMap<exact_plan::RegionsId, usize> {
-        self.facts.view.baked_arms.get_or_init(|| {
-            self.regions
-                .iter()
-                .enumerate()
-                .filter(|(_, region)| region.kind == exact_plan::RegionKind::When)
-                .filter_map(|(id, region)| {
-                    crate::baked_arms::browser_branch(self, region.subject)
-                        .map(|branch| (exact_plan::RegionsId(id as u32), branch))
-                })
-                .collect()
-        })
-    }
-
-    /// The arm a settled route selection takes in a region: its recorded arm, or the false
-    /// arm of an indexed route-name guard that a sparse selection leaves out. Baked app-data
-    /// arms stay separate, so a selection never changes which sites the plan reaches.
-    pub(crate) fn route_arm(&self, region: u32) -> Option<usize> {
-        let arms = self.facts.route_arms.as_ref()?;
-        arms.get(&region)
-            .copied()
-            .or_else(|| crate::regions::unmatched_name_guard(self, region).then_some(1))
-    }
-
-    pub(crate) fn baked_arm(&self, arm: exact_plan::ArmsId) -> bool {
-        let region = self.arm(arm).region;
-        self.baked_arms()
-            .get(&region)
-            .is_none_or(|&index| self.region(region).arms.iter().nth(index) == Some(arm))
-    }
-
-    pub(crate) fn caller_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {
-        site.arm
-            .or_else(|| site.parent.and_then(|id| self.node(id).arm))
-    }
-
-    /// The caller's arm for a fill that shows once. The state of a fill that shows more often
-    /// belongs to each place, not to the caller's visit.
-    pub(crate) fn single_fill_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {
-        (!self.keyed_fills().contains(&site.def))
-            .then(|| self.caller_arm(site))
-            .flatten()
-    }
-
-    // Plan validation requires a node or region to share its parent's arm.
-    // Follow only region edges to visit each enclosing arm once, innermost first.
-    pub(crate) fn arm_path(
-        &self,
-        mut arm: Option<ArmsId>,
-    ) -> impl Iterator<Item = (ArmsId, RegionsId)> + '_ {
-        std::iter::from_fn(move || {
-            let id = arm?;
-            let region = self.arm(id).region;
-            arm = self.region(region).arm;
-            Some((id, region))
-        })
-    }
-
-    /// A slot fill runs in its caller's scope. Replace its root carrier with
-    /// the caller's path so row and match operands keep their original depths.
-    pub(crate) fn lexical_arms(&self, arm: Option<ArmsId>) -> Vec<(ArmsId, RegionsId)> {
-        let mut arms: Vec<_> = self.arm_path(arm).collect();
-        if arms.is_empty() || self.component_use_frames.is_empty() {
-            return arms;
-        }
-        while let Some(call) = arms.last().and_then(|(arm, _)| self.fill_call(*arm)) {
-            arms.pop();
-            arms.extend(self.arm_path(self.caller_arm(call)));
-        }
-        arms
-    }
-
-    /// The call whose children `arm` holds.
-    pub(crate) fn fill_call(&self, arm: ArmsId) -> Option<&exact_plan::ComponentUsesRow> {
-        let callers = self.facts.view.slot_callers.get_or_init(|| {
-            self.component_use_frames
-                .iter()
-                .filter_map(|frame| Some((frame.slot_arm?, frame.use_id)))
-                .collect()
-        });
-        callers.get(&arm).map(|id| self.component_use(*id))
-    }
-
-    /// Children need an occurrence key when a component shows them in a loop, at several
-    /// outlets, or through another component that repeats them.
-    pub(crate) fn keyed_fills(&self) -> &BTreeSet<ComponentDefsId> {
-        self.facts.view.keyed_fills.get_or_init(|| {
-            let mut seen = BTreeSet::new();
-            let mut repeated = BTreeSet::new();
-            let mut forwarded = HashMap::<_, Vec<_>>::new();
-            for slot in &self.component_slots {
-                if !seen.insert(slot.def) {
-                    repeated.insert(slot.def);
-                    continue;
-                }
-                let mut arm = slot.arm;
-                while let Some(id) = arm {
-                    let region = self.region(self.arm(id).region);
-                    if region.kind == RegionKind::Each {
-                        repeated.insert(slot.def);
-                        break;
-                    }
-                    arm = if let Some(call) = self.fill_call(id) {
-                        forwarded.entry(call.def).or_default().push(slot.def);
-                        self.caller_arm(call)
-                    } else {
-                        region.arm
-                    };
-                }
-            }
-            let mut pending: Vec<_> = repeated.iter().copied().collect();
-            while let Some(def) = pending.pop() {
-                for caller in forwarded.remove(&def).unwrap_or_default() {
-                    if repeated.insert(caller) {
-                        pending.push(caller);
-                    }
-                }
-            }
-            repeated
-        })
-    }
-
-    /// Every arm around children that a component shows more than once.
-    pub(crate) fn keyed_fill_arms(&self) -> impl Iterator<Item = ArmsId> + '_ {
-        self.component_use_frames
-            .iter()
-            .filter_map(|frame| self.fill_call(frame.slot_arm?))
-            .filter(|u| self.keyed_fills().contains(&u.def))
-            .flat_map(|u| self.lexical_arms(self.caller_arm(u)))
-            .map(|(arm, _)| arm)
-    }
-
-    pub(crate) fn repeat_regions(
-        &self,
-        arm: Option<ArmsId>,
-    ) -> impl Iterator<Item = RegionsId> + '_ {
-        self.arm_path(arm)
-            .filter_map(|(_, id)| (self.region(id).kind == RegionKind::Each).then_some(id))
-    }
-
-    // A loop may enclose ordinary nodes and conditional regions before the active site.
-    pub(crate) fn repeated(&self, arm: Option<ArmsId>) -> bool {
-        self.repeat_regions(arm).next().is_some()
-    }
-
-    /// Whether the view emits a list whose rows extend an outer key. It must count every such list
-    /// that `view_arms::regions` emits, or that list's rows lose the outer key.
-    fn has_nested_rows(&self) -> bool {
-        self.regions.iter().enumerate().any(|(id, region)| {
-            crate::viewport_list::nested_each(self, id)
-                && crate::regions::included(self, region.parent, region.arm)
-                && self
-                    .arm_path(region.arm)
-                    .all(|(arm, _)| !crate::bindings::dead_length_arms(self).contains(&arm))
-        })
-    }
-
-    /// Rows inside rows need their parent's key in front, unless the whole key is written already.
-    pub(crate) fn note_nested_rows(&self, qualified: bool) {
-        let prefix = !self.facts.flat_view.get() && !qualified && self.has_nested_rows();
-        self.facts.each_prefix.set(prefix);
-    }
-
-    pub(crate) fn baked_site(&self, node: &exact_plan::NodesRow) -> bool {
-        self.baked_path(node.arm)
-    }
-
-    pub(crate) fn baked_path(&self, arm: Option<ArmsId>) -> bool {
-        self.baked_arms().is_empty() || self.arm_path(arm).all(|(id, _)| self.baked_arm(id))
     }
 
     pub(crate) fn view_nodes(&self) -> impl Iterator<Item = (usize, exact_plan::NodesRow)> + '_ {
@@ -1200,7 +1092,8 @@ impl<'p> Plan<'p> {
     }
 
     // An action prop has an empty body. Its callers supply the actions that run,
-    // possibly through another component's prop at the same use site.
+    // possibly through another component's prop at the same use site. A component's
+    // own action can call an action prop too.
     pub(crate) fn action_targets(&self, mut pending: Vec<ActionsId>) -> Vec<ActionsId> {
         let mut seen = BTreeSet::new();
         let mut targets = Vec::new();
@@ -1218,6 +1111,12 @@ impl<'p> Plan<'p> {
                 );
             } else {
                 targets.push(action);
+                pending.extend(
+                    crate::active::walk(self, vec![self.action(action).body])
+                        .into_iter()
+                        .filter(|op| op.op == Opcode::CallActionProp)
+                        .map(|op| ActionsId(op.args[0] as u32)),
+                );
             }
         }
         targets
@@ -1228,87 +1127,6 @@ impl<'p> Plan<'p> {
     ) -> impl Iterator<Item = std::borrow::Cow<'_, HandlersRow>> + '_ {
         self.view_nodes()
             .flat_map(move |(_, node)| node.handlers.iter().map(move |id| self.handler(id)))
-    }
-    fn children_all(&self, parent: Option<exact_plan::NodesId>, arm: Option<ArmsId>) -> &Children {
-        static EMPTY: Children = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        if arm.is_some_and(|id| !self.baked_arm(id)) {
-            return &EMPTY;
-        }
-        let children = self.facts.view.children.get_or_init(|| {
-            let mut index = ChildrenIndex::new();
-            for (i, row) in self.nodes.iter().enumerate() {
-                index.entry((row.parent, row.arm)).or_default().0.push(i);
-            }
-            let components = self.component_regions();
-            for (i, row) in self.regions.iter().enumerate() {
-                if !components[i] {
-                    index.entry((row.parent, row.arm)).or_default().1.push(i);
-                }
-            }
-            for (i, row) in self.component_uses.iter().enumerate() {
-                index.entry((row.parent, row.arm)).or_default().2.push(i);
-            }
-            for (i, row) in self.component_slots.iter().enumerate() {
-                index.entry((row.parent, row.arm)).or_default().3.push(i);
-            }
-            index
-        });
-        children.get(&(parent, arm)).unwrap_or(&EMPTY)
-    }
-    pub(crate) fn children(
-        &self,
-        parent: Option<exact_plan::NodesId>,
-        arm: Option<exact_plan::ArmsId>,
-    ) -> (&[usize], &[usize]) {
-        let (nodes, regions, _, _) = self.children_all(parent, arm);
-        (nodes, regions)
-    }
-
-    /// The nodes and regions under a parent, if they are all that it draws. A component use or a
-    /// slot beside them draws rows too.
-    pub(crate) fn sole_children(
-        &self,
-        parent: Option<exact_plan::NodesId>,
-        arm: Option<exact_plan::ArmsId>,
-    ) -> Option<(&[usize], &[usize])> {
-        let (nodes, regions, uses, slots) = self.children_all(parent, arm);
-        (uses.is_empty() && slots.is_empty()).then_some((nodes, regions))
-    }
-
-    /// Whether a region, component, slot or head outside any arm comes before `order` in a parent.
-    /// The markup leaves a head out, and the first update puts its place holder in.
-    pub(crate) fn rows_before(&self, parent: Option<exact_plan::NodesId>, order: u32) -> bool {
-        let (nodes, regions, uses, slots) = self.children_all(parent, None);
-        let head = |node: exact_plan::NodesRow| {
-            node.node_type == exact_kernel_style::NodeType::Head as u8 && node.order < order
-        };
-        nodes
-            .iter()
-            .any(|i| head(self.node(exact_plan::NodesId(*i as u32))))
-            || regions.iter().any(|i| self.regions[*i].order < order)
-            || uses.iter().any(|i| self.component_uses[*i].order < order)
-            || slots.iter().any(|i| self.component_slots[*i].order < order)
-    }
-
-    /// Whether an element of the root view holds this region and nothing else.
-    pub(crate) fn only_region(&self, parent: exact_plan::NodesId, id: usize) -> bool {
-        self.sole_children(Some(parent), None) == Some((&[], &[id]))
-    }
-
-    pub(crate) fn empty_arm(&self, arm: ArmsId) -> bool {
-        let (nodes, regions, uses, slots) = self.children_all(None, Some(arm));
-        nodes.is_empty() && regions.is_empty() && uses.is_empty() && slots.is_empty()
-    }
-
-    pub(crate) fn uses_at(
-        &self,
-        parent: Option<exact_plan::NodesId>,
-        arm: Option<exact_plan::ArmsId>,
-    ) -> impl Iterator<Item = (usize, &exact_plan::ComponentUsesRow)> {
-        self.children_all(parent, arm)
-            .2
-            .iter()
-            .map(|i| (*i, &self.component_uses[*i]))
     }
     pub(crate) fn conditional_mutations(&self) -> &BTreeMap<u32, usize> {
         self.facts.conditional_mutations.get_or_init(|| {
@@ -1324,7 +1142,18 @@ impl<'p> Plan<'p> {
     // An arm owns the observer. The mutation table already supplies the single
     // value for its lifetime, including assignment and reply rollback.
     pub(crate) fn instance_value(&self, id: u32) -> bool {
-        self.slots[id as usize].owner.is_some() && !self.conditional_mutations().contains_key(&id)
+        self.slots[id as usize].owner.is_some()
+            && self
+                .conditional_mutations()
+                .get(&id)
+                .is_none_or(|&i| self.mutation_status(i).is_some())
+    }
+
+    /// Whether any mutation keeps a result for each instance of its component.
+    pub(crate) fn repeated_mutations(&self) -> bool {
+        self.conditional_mutations()
+            .values()
+            .any(|&i| self.mutation_status(i).is_some())
     }
 
     /// Reached slots in declaration order, with their runtime index and plan id.
@@ -1339,36 +1168,6 @@ impl<'p> Plan<'p> {
             by_arm
         });
         by_arm.get(&owner).map_or(&[], Vec::as_slice)
-    }
-    pub(crate) fn slots_at(
-        &self,
-        parent: Option<exact_plan::NodesId>,
-        arm: Option<exact_plan::ArmsId>,
-    ) -> impl Iterator<Item = (usize, &exact_plan::ComponentSlotsRow)> {
-        self.children_all(parent, arm)
-            .3
-            .iter()
-            .map(|i| (*i, &self.component_slots[*i]))
-    }
-    pub(crate) fn nodes_at(
-        &self,
-        parent: Option<exact_plan::NodesId>,
-        arm: Option<exact_plan::ArmsId>,
-    ) -> impl Iterator<Item = (usize, exact_plan::NodesRow)> + '_ {
-        self.children(parent, arm)
-            .0
-            .iter()
-            .map(|i| (*i, self.node(exact_plan::NodesId(*i as u32))))
-    }
-    pub(crate) fn regions_at(
-        &self,
-        parent: Option<exact_plan::NodesId>,
-        arm: Option<exact_plan::ArmsId>,
-    ) -> impl Iterator<Item = (usize, &exact_plan::RegionsRow)> {
-        self.children(parent, arm)
-            .1
-            .iter()
-            .map(|i| (*i, &self.regions[*i]))
     }
 }
 

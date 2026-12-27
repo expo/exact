@@ -51,6 +51,36 @@ pub fn rect_fits_in_box(ov: LayoutRect, off: LayoutPoint, size: LayoutSize) -> b
             <= i64::from(size.height.raw())
 }
 
+impl ColdContext<'_> {
+    /// Tells `changed` the index of each child that no longer stands as `parent`, an earlier
+    /// layout, placed it. `None` if `changed` gives up, or a place there is another box's.
+    #[inline]
+    pub fn each_changed_child(
+        &self,
+        ctx: &StepContext<'_>,
+        parent: FragmentId,
+        kids: &[NodeKey],
+        mut changed: impl FnMut(usize) -> Option<()>,
+    ) -> Option<()> {
+        let tree = ctx.tree;
+        ctx.arena
+            .with_children(parent, kids, |i, id, child, laid_out| {
+                let node = kids[i];
+                if child.node != node || child.provisional.is_some() {
+                    return None;
+                }
+                // `stands`, with the cheaper questions first.
+                if child.key.1 != tree.epoch(node)
+                    || tree.style_epoch(node) > laid_out
+                    || self.outdated(node, id)
+                {
+                    changed(i)?;
+                }
+                Some(())
+            })
+    }
+}
+
 fn has_tracks(s: &BoxStyle) -> [bool; 2] {
     let grid = matches!(s.display, Display::Grid | Display::GridLanes);
     let repeats = &s.grid_container.auto_repeat;
@@ -138,7 +168,7 @@ impl FragmentArena {
     ) -> FragmentId {
         let style = info.style;
         let scroll = if style.is_scroll_container() {
-            ScrollContent::default().finish(style, size, [false; 2])
+            scrollport_alone(style, size)
         } else {
             None
         };
@@ -157,6 +187,14 @@ impl FragmentArena {
             proof,
         )
     }
+}
+
+/// The scroll geometry of a box whose scrollport is its whole content. Out of line, so the
+/// layout of the many boxes that do not scroll reads less code.
+#[cold]
+#[inline(never)]
+fn scrollport_alone(style: &BoxStyle, size: LayoutSize) -> Option<alloc::rc::Rc<ScrollGeometry>> {
+    ScrollContent::default().finish(style, size, [false; 2])
 }
 
 impl ColdObs {
@@ -178,8 +216,10 @@ impl ColdObs {
             fragment,
             ineligible: false,
             measure_unconstrained_block: false,
+            content_kept: false,
             intrinsic_sizes: None,
             max_content_only: false,
+            allows: false,
             held: false,
         }
     }
@@ -188,7 +228,8 @@ impl ColdObs {
 impl ColdContext<'_> {
     /// The serial of `node`'s run, 0 when nothing is recorded, and whether it is the run
     /// that made `prev`. That run's observations stand for each child reused in its slot.
-    /// `children` counts the boxes the run lays out.
+    /// `children` counts the boxes the run lays out. As many can be others only where a
+    /// positioned box left: `prev_serial` knows. Any other box shown again has its parent run.
     #[inline(always)]
     pub fn start_run(
         &mut self,
@@ -353,12 +394,18 @@ impl ColdContext<'_> {
         if self.recording_obs() || self.answers_generally() {
             self.keep_layout(child.0, child.1.style.display.child_solver(), first);
         }
+        // The layout in `slot` can be an earlier turn's.
+        if let Ok((id, in_slot)) = self.reuse_child(ctx, slot, child, &space) {
+            self.answers_taken += u32::from(!in_slot || self.prev_holds_taken);
+            return Some((id, 0, in_slot));
+        }
         let outer = (self.prev_holds_taken, self.prev_of_this_run);
         self.prev_holds_taken = taken;
         self.prev_of_this_run = true;
-        let answer = self.layout_child(ctx, child, space, slot, Some(first), budget);
+        let solved = self.ask_child(ctx, child, space, Some(first), 0, budget);
+        let answer = self.or_general(child, &space, solved, 0, budget);
         (self.prev_holds_taken, self.prev_of_this_run) = outer;
-        answer
+        answer.map(|(id, run)| (id, run, false))
     }
 }
 
@@ -396,32 +443,5 @@ pub fn leaf_baseline(
         height
     } else {
         line
-    }
-}
-
-/// The intrinsic widths of a child in a cold run, from the general solver where the child's
-/// own declines. The question is not recorded: the container that sizes an item by them
-/// records that it reads more of the item than its layout.
-pub fn cold_child_intrinsic(
-    ctx: &StepContext<'_>,
-    node: NodeKey,
-    display: Display,
-    input: IntrinsicInput,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-) -> Option<MinMaxSizes> {
-    let solver = display.child_solver();
-    if !cold.has_builtin(solver) {
-        return None;
-    }
-    let q = QuestionKind::Intrinsic(input);
-    let child = ctx.cold_child(node);
-    match cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, 0, budget)) {
-        Some(Ok(FrameAnswer::Intrinsic(sizes))) => Some(sizes),
-        Some(_) => None,
-        // Widths that read a height are asked for again when a row or a line gives one. Only the
-        // general solver of the box around does that.
-        None if ctx.tree.hints(node).intrinsic_depends_on_block != 0 => None,
-        None => cold.general_widths(node, solver, input, budget),
     }
 }

@@ -12,6 +12,7 @@ extension ExactSDKHost: ModuleServiceLifetime {}
 extension SessionView {
   @MainActor func pumpAppModules(activated: Bool = false) {
     guard let session else { return }
+    startAppModules { _ = AppModuleHost.owned(by: self).module($0) }
     exact_app_modules_take(
       session, Unmanaged.passUnretained(self).toOpaque(), activated,
       {
@@ -67,10 +68,14 @@ extension SessionView {
       return exact_app_modules_live(session, id)
     }
     #if os(macOS)
-      services.begin(context, live: live)
+      let define = { [weak self] term in
+        self.map { macDefine($0, term, node, mount) } ?? false
+      }
+      services.begin(context, define: define, live: live)
     #else
       let resolve = context.userActivation ? presentationOrigin(node, mount) : nil
-      services.begin(context, resolve: resolve, live: live)
+      let wait = context.userActivation ? dialogWait(self) : nil
+      services.begin(context, wait: wait, resolve: resolve, live: live)
     #endif
     host.requests[id] = Task { @MainActor [weak self, weak host] in
       defer { services.retire(id) }
@@ -98,12 +103,14 @@ extension SessionView {
         success = true
       } catch {
         success = false
+        host.noteRefusal(session, context, target, error, live: live)
         // Only the adapter can supply a public message. Provider errors carry a category at most.
         switch error {
         case let refusal as _ExactUnsafeInteger:
           result = Data("unsafeInteger\0\(refusal.message)".utf8)
         case ModuleCallError.busy: result = Data("busy".utf8)
         case ModuleCallError.invalidArgument: result = Data("invalidArgument".utf8)
+        case ModuleCallError.permissionDenied: result = Data("PermissionDenied".utf8)
         default: result = Data()
         }
       }

@@ -6,6 +6,8 @@ use crate::css::Item;
 use crate::fold::{color_item, fail, per_side, FoldError, Folded, Half, Named, Names};
 use exact_color::{hue_arc, Interpolation, MixSpace, Parsed, Space, Wide};
 
+mod dial;
+
 /// A typed calc value (CSS Values 4 §10.9): a number, an angle in degrees,
 /// or a percentage not yet resolved.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -390,6 +392,12 @@ pub(crate) fn absolute(
     names: &mut dyn Names,
 ) -> Result<Folded, FoldError> {
     let not = || fail("forma-kind", format!("`{text}` is not a colour"));
+    if name == "oklch" {
+        let mut items = args.iter().flatten();
+        if let Some(dial) = items.find_map(|i| dial::named(i, names)) {
+            return dial::oklch(dial, args, text, names);
+        }
+    }
     let (space, slots, main_items, alpha, color_id): (
         MixSpace,
         [Slot; 3],
@@ -540,6 +548,7 @@ pub(crate) fn relative(
     let bytes = matches!(name, "rgb" | "rgba");
     let (main, alpha) = channels(rest, text)?;
     let source = color_item(source, names)?;
+    source.fixed(names)?;
     per_side(&[&source], text, |s| {
         let src = s[0].wide();
         let mut values = components(src, space);
@@ -608,6 +617,7 @@ fn relative_hdr(
 ) -> Result<Folded, FoldError> {
     let (main, alpha) = channels(rest, text)?;
     let source = color_item(source, names)?;
+    source.fixed(names)?;
     per_side(&[&source], text, |s| {
         let src = s[0].wide();
         let values = if src.space == space {
@@ -706,6 +716,9 @@ pub(crate) fn mix(
         given.push(pct);
     }
     let (weights, multiplier) = normalise(&given);
+    if let Some(dial) = folded.iter().find_map(|f| f.follows().next()) {
+        return Err(names.runtime_use(dial, true));
+    }
     let fold_sides = |s: &[Half]| {
         // One colour after another: the running mix toward the next, by its
         // share of the weight so far (CSS Color 5's n-ary mix). Exact in a

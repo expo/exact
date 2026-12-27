@@ -3,7 +3,7 @@
 `transition` handles changes; `keyframes` and `animation` handle entrances or loops;
 `-exact-exit-animation` for removal, `-exact-layout-transition` for layout.
 
-**Targets** Web, iOS. The web skips exit and layout animations.
+**Targets** Web, iOS
 
 ```contract
 keyframes rise:
@@ -53,6 +53,10 @@ component App:
 - On the web, use `transition="filter 200ms ease"` to animate a change from
   `blur(2px)` to `blur(6px)`. For a list, keep the functions in the same order
   at both ends. Native hosts do not animate filters.
+- On the web, `transform` animates a list of 2D functions, such as a shear:
+  `transform="skewX(-3deg) scaleY(1.06)"` in `keyframes`, or
+  `transition="transform 300ms ease"`. Each stop names the same functions in the
+  same order, or `none`. Other hosts refuse it; use `translate`, `rotate` and `scale`.
 - **Spring:** `-exact-spring(stiffness, damping, mass)` is transition timing without
   duration; `animation` refuses it.
 - **Hover/focus scale:** `:hover` and `:focus-visible` accept `scale=1.08`. Set
@@ -60,12 +64,20 @@ component App:
   Leaving restores it.
 - **Keyframes:** literals or app `fn` on constants.
 - **Exit:** an `if` arm or `for` row leaves layout at once, inert; siblings use their layout
-  transitions. The exit must end. Unsupported in a screen being popped, and on Linux.
-- **Layout:** moves/resizes the surface; children jump, unscaled.
-  Matching `sharedElement` names pass validation on iOS, macOS and Android, but the hosts do not animate the handoff.
+  transitions. The exit must end. An element in a screen being popped plays none.
+- **Layout:** moves/resizes the surface; children take their final layout and ride with it, unscaled.
+  Give the style to each neighbour that moves too.
+- **Shared element:** one `sharedElement` name on an element of each screen, or of each `if` arm.
+  Android flies it from the old box to the new one. A `text` with `-exact-layout-transition`
+  moves without scaling; put the style in both arms. iOS and macOS show the new box at once, and check warns.
+  The web, Linux and Windows refuse it.
+  Put the row id in the name: a name that two visible elements share does not fly.
 - **Expand/collapse:** keep content mounted in a clipped wrapper; toggle `height` between `"0px"` and `"auto"`. An `if` row appears at full size; siblings slide over it.
 - **JS target:** bound exit/layout values must be binding literals.
-- **Stagger:** use delays. After motion, use gated `after(ms, action)`.
+- **Stagger:** use delays. 
+- **After a motion:** `motion("card", then=advance)` in the action that starts it runs `advance`
+  once, also when nothing plays, and never after another action turns the motion around. Web only.
+  On another host use gated `after(ms, action)`.
 - **Reduced motion:** gate on `exactViewport()`; drive `prefer prefers-reduced-motion reduce`.
 - **Check:** `clock settle` ends it; `screenshot .exact/m.png over 600 every 50` films it.
 
@@ -101,7 +113,7 @@ component App:
 When both sizes belong to one screen, keep the box mounted. This version
 animates the same box in both directions.
 
-**Targets** Web, iOS, Android. The web changes the size without animating it.
+**Targets** Web, iOS, Android
 
 ```contract
 style Resize:

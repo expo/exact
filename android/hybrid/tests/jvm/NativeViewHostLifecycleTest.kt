@@ -172,11 +172,18 @@ internal object NativeViewHostLifecycleTest {
         testContainerTouchHandoffClipAndBlocking()
         NativeHandoffTest.runAll()
         NativeStretchTest.runAll()
+        NativeHoleTest.runAll()
+        testToggleState()
+        testElementActions()
+        testAccessSets()
+        testSpinbutton()
         testDisabledDynamicDescendantAndBypassProviderAccessibility()
         testOrdinaryDisabledHideCleanupInertAndFastExitAccessibility()
         testSvgAccessibleName()
         testCanvasAccessibilityVisibleIndexAndHoverOverflowAndLiftedReorder()
         testZeroHeightWrapperOcclusionScaleZeroAndPlainAppParity()
+        testNamedGroupIsOneStopWhileItsContentsAreSilent()
+        testElementNamedByItsContentsIsOneStop()
         testFadingParent500SiblingsLinearBackdropScalingAndFailLoudApi()
         testNestedOpacityPixelBlendingRoundedAxOcclusionViewportClipAndOverflowCull()
     }
@@ -547,30 +554,6 @@ internal object NativeViewHostLifecycleTest {
         host.onDestroy()
     }
 
-    private fun testSvgAccessibleName() {
-        val view = ExactCanvasView(Context()).apply { setSizeForTest(100, 100) }
-        val scene = SceneState().apply { roots = intArrayOf(1) }
-        val svg = addNode(scene, 1, kind = KIND_SVG)
-        val ax = CanvasAccessibility(view, scene, GestureController(), { _, _, _ -> }, { _, _ -> })
-        fun readImage(): AccessibilityNodeInfo? {
-            scene.revision++
-            return ax.createAccessibilityNodeInfo(svg.id)
-        }
-        svg.role = ROLE_IMAGE
-        for (name in listOf("Food", "Lunch")) {
-            svg.label = name
-            val info = requireNotNull(readImage()) { "Named SVG missing" }
-            requireEquals("android.widget.ImageView", info.className, "SVG class")
-            requireEquals(name, info.contentDescription, "SVG name")
-        }
-        svg.flags = FLAG_AX_HIDDEN
-        requireEquals(null, readImage(), "Hidden SVG")
-        svg.flags = 0
-        svg.label = ""
-        svg.role = ROLE_NONE
-        requireEquals(null, readImage(), "Decorative SVG")
-    }
-
     private fun testCanvasAccessibilityVisibleIndexAndHoverOverflowAndLiftedReorder() {
         val ctx = Context().apply { resources.displayMetrics.density = 1f }
         val am = ctx.getAccessibilityManagerForTest()
@@ -800,18 +783,33 @@ internal object NativeViewHostLifecycleTest {
         )
         apiHost.applyTail(encodeExnvTail(true, upserts = listOf(Triple(2, "test-box", "{}"))), deltaWhole = true)
         apiHost.sync(failClosed = true)
-        val sizes = mutableListOf<Pair<Float, Float>>()
-        apiHost.shared.onIntrinsicSize = { rev, id, gen, w, h ->
+        val sizes = mutableListOf<Triple<Float, Float, Float?>>()
+        apiHost.shared.onIntrinsicSize = { rev, id, gen, w, h, baseline ->
             check(rev == sApi.revision && id == 2 && gen == sApi.nodes[2]?.generation)
-            sizes.add(w to h)
+            sizes.add(Triple(w, h, baseline))
         }
         val sink = requireNotNull(mod.lastEvents)
         sink.intrinsicSize(100f, 50f)
         sink.intrinsicSize(100f, 50f)
+        sink.intrinsicSize(100f, 50f, 25.08f)
+        sink.intrinsicSize(100f, 50f, 25.08f)
+        sink.intrinsicSize(100f, 50f, 30.36f)
+        sink.intrinsicSize(100f, 50f)
+        for (edge in listOf(0f, 50f)) sink.intrinsicSize(100f, 50f, edge)
         requireTrue(runCatching { sink.intrinsicSize(Float.NaN, 50f) }.isFailure) { "invalid size" }
+        for (outside in listOf(Float.NaN, Float.POSITIVE_INFINITY, -1f, 50.5f)) {
+            requireTrue(runCatching { sink.intrinsicSize(100f, 50f, outside) }.isFailure) {
+                "a baseline outside the view: $outside"
+            }
+        }
         apiHost.onDestroy()
         sink.intrinsicSize(20f, 20f)
-        requireEquals(listOf(100f to 50f), sizes, "ignore duplicate sizes and retired mounts")
+        sink.intrinsicSize(100f, 50f, 12f)
+        requireEquals(
+            listOf(null, 25.08f, 30.36f, null, 0f, 50f).map { Triple(100f, 50f, it) },
+            sizes,
+            "report each new size or baseline once, and none from a retired mount",
+        )
     }
 
     private fun testTransparentNativeOverEarlierUnderlaysAndTranslucentSiblingGroups() {
@@ -1067,9 +1065,9 @@ internal object NativeViewHostLifecycleTest {
             "collectAx hides button fully covered by overflowing opaque child of zero-height wrapper: ${ax1.exposedVirtualIds()}"
         }
 
-        // 2. gt.scale <= 0f (0f and -1f) rejected consistently across hitTest, collectAx, hitVirtualAt,
+        // 2. A zero factor rejected consistently across hitTest, collectAx, hitVirtualAt,
         // NativeViewGeometry, and resolveNativeBackdropPlan.
-        for (badScale in listOf(0f, -1f)) {
+        for (badScale in listOf(0f to 1f, 1f to 0f)) {
             val s2 = SceneState()
             val g2 = GestureController()
             addNode(s2, 1, w = 200f, h = 200f, children = intArrayOf(2, 3))
@@ -1078,7 +1076,7 @@ internal object NativeViewHostLifecycleTest {
             val nv = addNode(s2, 3, parentId = 1, kind = KIND_NATIVE_VIEW, x = 10f, y = 60f, w = 80f, h = 40f)
             s2.roots = intArrayOf(1)
             val tf: (Int) -> GestureController.TransformState? = { id ->
-                if (id == 2 || id == 3) GestureController.TransformState().apply { scale = badScale } else null
+                if (id == 2 || id == 3) GestureController.TransformState().apply { scale = badScale.first; scaleY = badScale.second } else null
             }
             g2.testTransforms = mapOf(2 to tf(2)!!, 3 to tf(3)!!)
             requireEquals(0, hitTestScene(s2, 0, tf, 50f, 30f).pressableId, "hitTest rejects scale=$badScale")
@@ -1190,7 +1188,7 @@ internal object NativeViewHostLifecycleTest {
         nvUpper.bgColor = 0
         requireEquals(0, resolveNativeBackdropPlan(sOvl, 2, cache = OcclusionSyncCache()).finalCutouts.size, "transparent upper native view never cuts out lower native view")
 
-        // 6. canCull parity (overflow-aware), scale<=0 punch-hole skip, and flush right/bottom rounded fullCoverage.
+        // 6. canCull parity (overflow-aware), zero-factor punch-hole skip, and flush right/bottom rounded fullCoverage.
         val sCull = SceneState()
         val nonClipWrapper = addNode(sCull, 1, w = 100f, h = 100f, children = intArrayOf(2))
         val leafChild = addNode(sCull, 2, parentId = 1, w = 50f, h = 50f)
@@ -1220,10 +1218,10 @@ internal object NativeViewHostLifecycleTest {
             hiddenReorderRowId = 0,
             ancestorCheck = { it == 1 },
             isVisible = { true },
-            transformFor = { id -> if (id == 2) GestureController.TransformState().apply { scale = -1f } else null },
+            transformFor = { id -> if (id == 2) GestureController.TransformState().apply { scaleY = 0f } else null },
             punchLeaf = { _, _, _, _ -> punched++ },
         )
-        requireEquals(0, punched, "punchNativeViewDescendantsGeometry skips gt.scale <= 0f native views")
+        requireEquals(0, punched, "punchNativeViewDescendantsGeometry skips native views of no height")
 
         val sFlush = SceneState()
         val ancFlush = addNode(sFlush, 1, w = 100f, h = 100f, children = intArrayOf(2))
@@ -1286,6 +1284,10 @@ internal object NativeViewHostLifecycleTest {
         val fade = GestureController.TransformState().apply { opacityOverride = 0.5f }
         val fading = resolveNativeBackdropPlan(sNest, 4, cache = OcclusionSyncCache()) { if (it == 5) fade else null }
         check(fading.finalCutouts.isEmpty() && fading.canvasPunchExclusions.isEmpty()) { "Translucent card cut out native content" }
+        fade.opacityOverride = 0f
+        val unseen = resolveNativeBackdropPlan(sNest, 4) { if (it == 3) fade else null }
+        check(unseen.containerAlpha == 1f && unseen.layers.isNotEmpty()) { "A fade from zero opened a hole in the page" }
+        fade.opacityOverride = 0.5f
         val nestPlan = resolveNativeBackdropPlan(sNest, 4, cache = OcclusionSyncCache())
         requireEquals(true, nestPlan.needsRootSaveLayer, "nested opacity group cutout requires rootSave")
         requireEquals(1, nestPlan.finalCutouts.size, "nested opacity group emits finalCutout for RED")

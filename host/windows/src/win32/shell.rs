@@ -20,19 +20,48 @@ use windows_sys::Win32::{
     },
 };
 
+mod overlay;
+#[cfg(feature = "resident")]
+pub(super) use overlay::cover;
+
+#[derive(Clone, Copy)]
+pub enum WindowKind {
+    /// A frame that the person can move and resize, around content of a first and a
+    /// smallest size in layout units.
+    Framed {
+        size: (f64, f64),
+        minimum: (f64, f64),
+    },
+    /// No frame, above every other window and over all displays. The desktop shows where
+    /// the page paints nothing.
+    Overlay,
+}
+
+type Opened = Box<dyn FnOnce(Window) + Send + UnwindSafe>;
+
 pub struct Shell {
     /// Shown until the page's head names a title.
     pub title: String,
-    /// The content's first size and smallest size in layout units.
-    pub size: (f64, f64),
-    pub minimum: (f64, f64),
-    /// Where the window's last place is kept.
+    pub kind: WindowKind,
+    /// Where the last place of a framed window is kept.
     pub place: Option<std::path::PathBuf>,
     /// Hide the window where another app's would close.
     #[cfg(feature = "resident")]
     pub keep: bool,
+    /// How many milliseconds the pointer and the focus rest on a button before its hint opens.
+    #[cfg(feature = "hints")]
+    pub hints: [Option<u16>; 2],
     /// Runs on the engine thread after the first frame is on the display.
-    pub opened: Option<Box<dyn FnOnce(Window) + Send + UnwindSafe>>,
+    pub opened: Option<Opened>,
+}
+
+#[cfg(feature = "tray")]
+impl<C: crate::Sources> super::App<C> {
+    /// Whether the window has an edge for a menu bar.
+    pub(super) fn framed(&self) -> bool {
+        let kind = self.shell.as_ref().map(|shell| shell.kind);
+        !matches!(kind, Some(WindowKind::Overlay))
+    }
 }
 
 /// Names the window from another thread. A closed window ignores each request.
@@ -94,14 +123,16 @@ pub(super) fn browse(address: String) {
         .spawn(open);
 }
 
-fn outer((w, h): (f64, f64), dpi: u32) -> Option<(i32, i32)> {
+unsafe fn outer(hwnd: HWND, (w, h): (f64, f64)) -> Option<(i32, i32)> {
+    let dpi = GetDpiForWindow(hwnd);
+    let bar = i32::from(!GetMenu(hwnd).is_null());
     let physical = |n: f64| (n * f64::from(dpi) / f64::from(USER_DEFAULT_SCREEN_DPI)).round();
     let mut rect = RECT {
         right: physical(w) as i32,
         bottom: physical(h) as i32,
         ..Default::default()
     };
-    (unsafe { AdjustWindowRectExForDpi(&mut rect, WS_OVERLAPPEDWINDOW, 0, 0, dpi) } != 0)
+    (AdjustWindowRectExForDpi(&mut rect, WS_OVERLAPPEDWINDOW, bar, 0, dpi) != 0)
         .then_some((rect.right - rect.left, rect.bottom - rect.top))
 }
 
@@ -131,13 +162,13 @@ fn placement(text: &str) -> Option<(RECT, bool)> {
     usable.then_some((bounds, maximized == 1))
 }
 
-/// Remember the place of a window that is about to close.
-pub(super) unsafe fn leave(hwnd: HWND, file: &std::path::Path) {
-    let mut now = WINDOWPLACEMENT {
+/// Remember the place of a window that is about to close: `before` while it fills its monitor.
+pub(super) unsafe fn leave(hwnd: HWND, file: &std::path::Path, before: Option<WINDOWPLACEMENT>) {
+    let mut now = before.unwrap_or(WINDOWPLACEMENT {
         length: size_of::<WINDOWPLACEMENT>() as u32,
         ..Default::default()
-    };
-    if GetWindowPlacement(hwnd, &mut now) == 0 {
+    });
+    if before.is_none() && GetWindowPlacement(hwnd, &mut now) == 0 {
         return;
     }
     let r = now.rcNormalPosition;
@@ -154,6 +185,25 @@ pub(super) unsafe fn leave(hwnd: HWND, file: &std::path::Path) {
 }
 
 impl Shell {
+    /// Prepare the engine's display for its first frame, and leave what the engine needs.
+    pub(super) fn start<C: crate::Sources>(
+        self,
+        display: &mut crate::Display<C>,
+    ) -> (String, Option<Opened>) {
+        if matches!(self.kind, WindowKind::Overlay) {
+            display.host.clear_ground();
+        }
+        #[cfg(feature = "hints")]
+        display.delay_hints(self.hints);
+        (self.title, self.opened)
+    }
+
+    /// Where to write the window's last place. Nobody moves an overlay.
+    pub(super) fn kept(&self) -> Option<std::path::PathBuf> {
+        let framed = matches!(self.kind, WindowKind::Framed { .. });
+        self.place.clone().filter(|_| framed)
+    }
+
     /// Put the window where the person left it, if a monitor still shows that.
     unsafe fn restore(&self, hwnd: HWND) -> Option<()> {
         let text = std::fs::read_to_string(self.place.as_ref()?).ok()?;
@@ -182,11 +232,13 @@ impl Shell {
         if SetWindowTextW(hwnd, title.as_ptr()) == 0 {
             return Err(error("SetWindowTextW"));
         }
+        let WindowKind::Framed { size, .. } = self.kind else {
+            return overlay::open(hwnd);
+        };
         if self.restore(hwnd).is_some() {
             return Ok(());
         }
-        let size =
-            outer(self.size, GetDpiForWindow(hwnd)).ok_or_else(|| error("window frame size"))?;
+        let size = outer(hwnd, size).ok_or_else(|| error("window frame size"))?;
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -213,16 +265,80 @@ impl Shell {
     }
 }
 
-/// The newest place of the pointer that the engine has not read.
-pub type Moved = Arc<Mutex<Option<(i32, i32)>>>;
+/// Where the pointer moved.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    at: (i32, i32),
+    #[cfg(feature = "pointers")]
+    held: crate::Held,
+    #[cfg(feature = "pointers")]
+    button: crate::Button,
+}
+
+impl From<Motion> for Input {
+    fn from(motion: Motion) -> Self {
+        let (x, y) = motion.at;
+        #[cfg(feature = "pointers")]
+        return Input::MouseMove(x, y, motion.held, motion.button);
+        #[cfg(not(feature = "pointers"))]
+        Input::Move(x, y)
+    }
+}
+
+/// The newest motion that the engine has not read.
+pub type Moved = Arc<Mutex<Option<Motion>>>;
+
+/// The slot that a queued message shares with the moves after it.
+#[derive(Default)]
+pub(super) struct Moves {
+    slot: std::cell::RefCell<Moved>,
+    #[cfg(feature = "pointers")]
+    press: std::cell::Cell<Press>,
+}
+
+/// Where the primary button went down, and whether the pointer has dragged since. The window
+/// keeps this, because the engine reads only the newest of several moves.
+#[cfg(feature = "pointers")]
+#[derive(Clone, Copy, Default)]
+struct Press {
+    at: (i32, i32),
+    dragged: bool,
+}
+
+#[cfg(feature = "pointers")]
+impl Press {
+    /// Follow the pointer in a page of this DPI while the button is down.
+    fn travel(&mut self, (x, y): (i32, i32), dpi: u32) -> crate::Button {
+        let (across, down) = ((x - self.at.0) as f32, (y - self.at.1) as f32);
+        self.dragged |= across.hypot(down) * 96. > display::host::DRAG * dpi as f32;
+        match self.dragged {
+            true => crate::Button::Dragged,
+            false => crate::Button::Down,
+        }
+    }
+}
+
+impl Moves {
+    /// Keep `motion`, and give the slot when no queued message has it yet.
+    fn keep(&self, motion: Motion) -> Option<Moved> {
+        let slot = self.slot.borrow();
+        let first = slot.lock().unwrap().replace(motion).is_none();
+        first.then(|| slot.clone())
+    }
+
+    /// Start a new slot, so that a later move cannot overtake the message queued next.
+    fn part(&self) {
+        self.slot.take();
+    }
+}
 
 const CURSOR: u32 = WM_APP + 41;
 
 /// Read the pointer's place now, not when its message was sent.
 pub(super) fn latest(message: &mut crate::Message) {
     if let Some(moved) = message.moved.take() {
-        if let Some((x, y)) = moved.lock().unwrap().take() {
-            message.input = Input::Move(x, y);
+        if let Some(motion) = moved.lock().unwrap().take() {
+            message.input = motion.into();
         }
     }
 }
@@ -254,7 +370,7 @@ unsafe fn within(hwnd: HWND) -> bool {
 }
 
 pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<isize> {
-    let minimum = port.minimum?;
+    let kind = port.kind?;
     let hwnd = port.hwnd;
     let post = |input| {
         // A full queue drops a move or a turn. The next one carries on from there.
@@ -265,19 +381,60 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
     if let Some(answer) = super::resident::handle(port, message, w) {
         return Some(answer);
     }
+    #[cfg(feature = "resident")]
+    if let Some(screen) = &port.screen {
+        match message {
+            // SAFETY: Windows lends this structure for the duration of the message.
+            WM_WINDOWPOSCHANGING => screen.hold(port, &mut *(l as *mut WINDOWPOS)),
+            WM_DISPLAYCHANGE => screen.follow(hwnd),
+            _ => (),
+        }
+    }
+    let minimum = match kind {
+        WindowKind::Framed { minimum, .. } => Some(minimum),
+        WindowKind::Overlay => {
+            if let Some(answer) = overlay::handle(hwnd, message, w, l) {
+                return Some(answer);
+            }
+            None
+        }
+    };
     match message {
         WM_GETMINMAXINFO => {
-            let (w, h) = outer(minimum, GetDpiForWindow(hwnd))?;
+            let (w, h) = outer(hwnd, minimum?)?;
             // SAFETY: Windows lends this structure for the duration of the message.
             let info = &mut *(l as *mut MINMAXINFO);
             info.ptMinTrackSize = POINT { x: w, y: h };
         }
+        #[cfg(feature = "modules")]
+        WM_SIZING => return super::shape::sizing(hwnd, w, l, outer(hwnd, minimum?)?),
+        #[cfg(feature = "modules")]
+        WM_NCDESTROY => {
+            super::hold_shape(hwnd, 0.);
+            return None;
+        }
         WM_MOUSEMOVE => {
-            if port.moved.lock().unwrap().replace((x, y)).is_none() {
+            #[cfg(feature = "pointers")]
+            const MK_LBUTTON: usize = 0x0001;
+            let motion = Motion {
+                at: (x, y),
+                #[cfg(feature = "pointers")]
+                held: super::modifiers(),
+                #[cfg(feature = "pointers")]
+                button: if w & MK_LBUTTON != 0 {
+                    let mut press = port.moved.press.get();
+                    let button = press.travel((x, y), port.targets.look.dpi(hwnd));
+                    port.moved.press.set(press);
+                    button
+                } else {
+                    crate::Button::Up
+                },
+            };
+            if let Some(slot) = port.moved.keep(motion) {
                 let mut event = port.targets.capture(Input::Tick);
-                event.moved = Some(port.moved.clone());
+                event.moved = Some(slot.clone());
                 if port.tx.try_send(event).is_err() {
-                    port.moved.lock().unwrap().take();
+                    slot.lock().unwrap().take();
                 }
             }
             let mut track = TRACKMOUSEEVENT {
@@ -288,7 +445,30 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
             };
             TrackMouseEvent(&mut track);
         }
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_CAPTURECHANGED | WM_KILLFOCUS | WM_CANCELMODE => {
+            port.moved.part();
+            #[cfg(feature = "pointers")]
+            match message {
+                WM_LBUTTONDOWN => port.moved.press.set(Press {
+                    at: (x, y),
+                    dragged: false,
+                }),
+                WM_LBUTTONUP => {
+                    let mut press = port.moved.press.get();
+                    let before = press.dragged;
+                    let button = press.travel((x, y), port.targets.look.dpi(hwnd));
+                    port.moved.press.set(press);
+                    // The release can be the first message from its place.
+                    if press.dragged && !before {
+                        post(Input::MouseMove(x, y, super::modifiers(), button));
+                    }
+                }
+                _ => (),
+            }
+            return None;
+        }
         WM_MOUSELEAVE => {
+            port.moved.part();
             post(Input::Leave);
         }
         WM_MOUSEHWHEEL | WM_MOUSEWHEEL => {
@@ -324,6 +504,51 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seeded_a_move_after_a_press_stays_behind_it() {
+        let moves = Moves::default();
+        let keep = |x| {
+            moves.keep(Motion {
+                at: (x, 0),
+                #[cfg(feature = "pointers")]
+                held: Default::default(),
+                #[cfg(feature = "pointers")]
+                button: crate::Button::Up,
+            })
+        };
+        let read = |slot: &Moved| slot.lock().unwrap().take().map(|motion| motion.at.0);
+        let before = keep(1).unwrap();
+        assert!(keep(2).is_none());
+        // The press goes into the queue here, while the engine has read neither move.
+        moves.part();
+        let after = keep(3).expect("a move after the press takes its own turn");
+        assert_eq!((read(&before), read(&after)), (Some(2), Some(3)));
+    }
+
+    #[cfg(feature = "pointers")]
+    #[test]
+    fn seeded_a_press_that_became_a_drag_stays_one() {
+        use crate::Button::{Down, Dragged};
+        for (dpi, places) in [
+            (
+                96,
+                [((64, 40), Down), ((63, 43), Dragged), ((60, 40), Dragged)],
+            ),
+            (
+                192,
+                [((68, 40), Down), ((68, 42), Dragged), ((60, 40), Dragged)],
+            ),
+        ] {
+            let mut press = Press {
+                at: (60, 40),
+                dragged: false,
+            };
+            for (place, button) in places {
+                assert_eq!(press.travel(place, dpi), button, "{place:?} at {dpi}");
+            }
+        }
+    }
 
     #[test]
     fn seeded_a_window_never_opens_off_its_monitor() {

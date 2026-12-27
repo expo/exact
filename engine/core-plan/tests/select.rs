@@ -35,32 +35,33 @@ fn select_checks_the_child_in_an_inactive_arm() {
                 && n.node_type == NodeType::Text as u8
         })
         .unwrap();
-    for host in [AppKit, AndroidCanvas, Gtk] {
-        let result = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
-        assert_eq!(
-            result.missing.get("select.options"),
-            Some(&1),
-            "{:?}",
-            result.missing
-        );
+    let result = DYNAMIC.admit_on(Gtk, &plan, |_, _| {}).unwrap();
+    let refused = result.missing.get("select.options");
+    assert_eq!(refused, Some(&1), "{:?}", result.missing);
+    for host in [UIKit, AppKit, AndroidCanvas] {
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        if FIXED_ONLY {
+            assert_eq!(report.missing.get("select.options"), Some(&1));
+        } else {
+            assert!(report.missing.is_empty(), "{:?}", report.missing);
+        }
     }
-    let report = DYNAMIC.admit_on(UIKit, &plan, |_, _| {}).unwrap();
     if FIXED_ONLY {
-        assert_eq!(report.missing.get("select.options"), Some(&1));
         return;
     }
-    assert!(report.missing.is_empty(), "{:?}", report.missing);
     plan.regions[1].parent = Some(select);
-    let mut sites = Vec::new();
-    let admission = DYNAMIC
-        .admit_on(UIKit, &plan, |at, key| {
-            if key == "select.child" {
-                sites.push(at);
-            }
-        })
-        .unwrap();
-    assert_eq!(admission.missing.get("select.child"), Some(&1));
-    assert_eq!(sites, [AdmissionSite::Node(NodesId(outside as u32))]);
+    for host in [UIKit, AppKit, AndroidCanvas] {
+        let mut sites = Vec::new();
+        let admission = DYNAMIC
+            .admit_on(host, &plan, |at, key| {
+                if key == "select.child" {
+                    sites.push(at);
+                }
+            })
+            .unwrap();
+        assert_eq!(admission.missing.get("select.child"), Some(&1));
+        assert_eq!(sites, [AdmissionSite::Node(NodesId(outside as u32))]);
+    }
 }
 
 #[test]
@@ -102,12 +103,15 @@ component Panel:
     };
     let select = bindings(control);
     let option = bindings(text);
-    for parent in [call, outlet] {
+    for (parent, host) in [call, outlet]
+        .map(|p| [(p, UIKit), (p, AppKit), (p, AndroidCanvas)])
+        .concat()
+    {
         let mut probe = plan.clone();
         let n = &mut probe.nodes.to_mut()[parent.0 as usize];
         n.node_type = control;
         n.bindings = select;
-        let result = DYNAMIC.admit_on(UIKit, &probe, |_, _| {}).unwrap();
+        let result = DYNAMIC.admit_on(host, &probe, |_, _| {}).unwrap();
         if FIXED_ONLY {
             assert_eq!(result.missing.get("select.options"), Some(&1));
             continue;
@@ -121,7 +125,52 @@ component Panel:
         {
             n.bindings = option;
         }
-        let result = DYNAMIC.admit_on(UIKit, &probe, |_, _| {}).unwrap();
+        let result = DYNAMIC.admit_on(host, &probe, |_, _| {}).unwrap();
         assert!(result.missing.is_empty(), "{:?}", result.missing);
     }
+}
+
+#[test]
+fn every_host_takes_headings_and_second_lines() {
+    use exact_core_plan::AdmissionHost::Portable;
+    let plan = compile(
+        r#"component App:
+  state names = ["basic"]
+  view:
+    select aria-label="Type":
+      option "None" value=""
+      optgroup label="Installed":
+        for name in names key=name:
+          option value=name:
+            text name
+            text `A plain ${name}`
+"#,
+    );
+    let refused = |host| {
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        report.missing.keys().cloned().collect::<Vec<_>>()
+    };
+    assert!(refused(Portable).is_empty(), "{:?}", refused(Portable));
+    if FIXED_ONLY {
+        return;
+    }
+    for host in [UIKit, AppKit, AndroidCanvas] {
+        assert!(refused(host).is_empty(), "{:?}", refused(host));
+    }
+    assert_eq!(refused(Gtk), ["select.options"]);
+    // The iOS and Android builds admit their plans here.
+    let fixed = compile(
+        r#"component App:
+  view:
+    select aria-label="Type":
+      optgroup label="Installed":
+        option value="basic":
+          text "Basic"
+          text "Two sides"
+"#,
+    );
+    exact_core_link::admit_ios(&fixed, false).unwrap();
+    exact_core_link::emit_android(&fixed).unwrap();
+    let report = DYNAMIC.admit_on(Gtk, &fixed, |_, _| {}).unwrap();
+    assert!(report.missing.is_empty(), "{:?}", report.missing);
 }

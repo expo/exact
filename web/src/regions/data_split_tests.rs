@@ -1,7 +1,7 @@
 //! The data split's acceptance check (LLP 1191 D2.3), run on `apps/notes`, the routed fixture
 //! and a routed app that only reads data, with the seeds it refuses.
 use crate::census::{Census, PublicationWork};
-use crate::{build_for, drawing, Build, ColdEntries, Envelope};
+use crate::{ColdEntries, Envelope, Measure};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,13 +15,15 @@ const ROUTED: &str = "apps/web-fixture/routes";
 const READ: &str = "web/tests/route-loading/read-routes";
 const STACK_ROUTES: &str = "web/tests/route-loading/stack-routes";
 
+#[path = "data_split_tests/client_shell_tests.rs"]
+mod client_shell;
 #[path = "data_split_tests/drawn_routes_tests.rs"]
 mod drawn_routes;
 #[path = "data_split_tests/fixture_tests.rs"]
 mod fixtures;
 #[path = "data_split_tests/publication_tests.rs"]
 mod publication;
-use fixtures::{IMPORTED, IMPORTING, SINGLE, STACK};
+use fixtures::{IMPORTED, SINGLE, STACK};
 
 #[test]
 fn the_activation_range_must_include_both_script_boundaries() {
@@ -82,24 +84,9 @@ fn publish_at(
     work: PublicationWork,
 ) -> (Envelope, tempfile::TempDir) {
     let temp = tempfile::tempdir().unwrap();
-    let mut census = Census::default();
-    census.publication_work = std::rc::Rc::new(work);
-    let app = app.display().to_string();
-    let build = Build {
-        app: PathBuf::from(&app),
-        out: temp.path().join("site"),
-        development: false,
-        fragment: None,
-    };
-    let result = build_for(
-        &build,
-        None,
-        cold,
-        drawing::Transport::Worker,
-        crate::Measure::RawOnly,
-        &mut census,
-    );
-    assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
+    let build = crate::tests::options(app, &temp.path().join("site"));
+    let result = crate::tests::build_with_work(&build, cold, Measure::RawOnly, work);
+    assert_eq!(result.exit_code, 0, "{app:?}: {:?}", result.findings);
     (result, temp)
 }
 
@@ -438,19 +425,22 @@ fn the_views_check_refuses_views_left_in_the_runtime() {
 }
 
 #[test]
-fn fullscreen_entry_keeps_the_press_synchronous_but_exit_can_split() {
+fn a_command_that_needs_the_press_keeps_the_page_whole() {
     let pages: String = (1..8)
         .map(|n| format!("  page{n} \"/p{n}\" render=build\n"))
         .collect();
     for (command, split) in [
         ("requestFullscreen(\"player\")", false),
         ("exitFullscreen()", true),
+        ("share(url=\"/a\")", false),
+        ("send outcome = share(url=\"/a\")", false),
     ] {
         let source = format!(
             r#"routes nav:
   home "/" render=build
 {pages}
 component App:
+  mutation outcome as shape string
   action change:
     {command}
   action next:
@@ -538,6 +528,9 @@ fn a_read_the_route_does_not_address_keeps_every_byte() {
 #[test]
 fn one_authored_route_keeps_every_byte() {
     let temp = tempfile::tempdir().unwrap();
+    let screen = STACK.replace(r#"text query testId="query""#, "HomeScreen(query=query)");
+    assert_ne!(screen, STACK);
+    let importing = format!("use HomeScreen from \"./ui.contract\"\n\n{screen}");
     for (name, files, seed) in [
         (
             "single",
@@ -551,7 +544,7 @@ fn one_authored_route_keeps_every_byte() {
         ),
         (
             "imported",
-            &[("app.contract", IMPORTING), ("ui.contract", IMPORTED)],
+            &[("app.contract", &importing), ("ui.contract", IMPORTED)],
             "count_written_notfound",
         ),
     ] {
@@ -760,14 +753,65 @@ fn assert_cached_session(app: &Path) {
     }
 }
 
+/// A shell with no large route view is prepared again without the split.
 #[test]
-fn client_shell_with_an_extra_document_keeps_each_activation() {
+fn the_second_preparation_of_a_shell_keeps_the_session_selection() {
+    let app = local_routes(true, 1);
+    let path = app.path().join("app.contract");
+    let source = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, source.replace("count = 0\n", "count = 0 persist\n")).unwrap();
+    let mut census = crate::census::Census::default();
+    census.test_hooks = true;
+    census.session_selection = true;
+    let built = crate::build_for(
+        &crate::Build {
+            app: app.path().into(),
+            out: app.path().join("site"),
+            development: false,
+            fragment: None,
+        },
+        None,
+        ColdEntries::Automatic,
+        crate::drawing::Transport::Worker,
+        crate::Measure::RawOnly,
+        &mut census,
+    );
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert!(census.test_plan.is_some());
+}
+
+#[test]
+fn a_client_shell_shares_one_runtime_with_its_extra_documents() {
     let app = local_routes(true, 48);
+    // A class for this style would save bytes only in the document that draws the view.
+    let source = app.path().join("app.contract");
+    let text = std::fs::read_to_string(&source).unwrap();
+    let styled = r#"" font-size=19 padding=7 margin=5 text-align="center""#;
+    let text = text.replace("Screen 1 row 0\"", &format!("Screen 1 row 0{styled}"));
+    std::fs::write(source, text).unwrap();
     let path = app.path().join("app.json");
     let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     manifest["web_entries"] = serde_json::json!(["/page1"]);
     std::fs::write(path, manifest.to_string()).unwrap();
-    assert_cached_session(app.path());
+    let (regions, files) = published(app.path(), Default::default());
+    assert_eq!(regions["templates"].as_object().unwrap().len(), 8);
+    let entries = regions["entries"].as_object().unwrap();
+    let routes: BTreeMap<_, _> = entries
+        .iter()
+        .map(|(file, row)| (row["route"].as_str().unwrap(), file))
+        .collect();
+    assert_eq!(
+        routes.keys().copied().collect::<Vec<_>>(),
+        ["home", "page1"]
+    );
+    let html = |route| std::str::from_utf8(&files[Path::new(routes[route])]).unwrap();
+    assert!(!html("home").contains("Screen ") && html("page1").contains("Screen 1 row 0"));
+    let runtime = regions["continuation"].as_str().unwrap();
+    assert!(html("home").contains(runtime) && html("page1").contains(runtime));
+    // Without a view worth a fetch of its own, each document keeps the one cached script.
+    let small = local_routes(true, 1);
+    std::fs::write(small.path().join("app.json"), manifest.to_string()).unwrap();
+    assert_cached_session(small.path());
 }
 
 #[test]
@@ -832,6 +876,9 @@ fn unwrapped(library: Vec<String>) -> Vec<String> {
         "addEventListener('popstate',",
         "const regionArms=",
         "function regionArm(name){",
+        "let regionShown",
+        "function regionSeen(){",
+        "function regionFailed(",
     ];
     library
         .into_iter()
@@ -889,7 +936,14 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .strip_prefix("export default function(r,regionLibrary){")
                 .and_then(|rest| rest.strip_suffix('}'))
                 .unwrap();
-            let mut route = statements(route_body);
+            // Only a runtime that loads as a module can start after a traversal.
+            let mut route_body = unhandled(route_body);
+            let (before, after) = crate::routes::requests::EARLY_TRAVERSAL;
+            for added in [before, after] {
+                assert_eq!(route_body.matches(added).count(), 1, "{app} {file}");
+                route_body = route_body.replacen(added, "", 1);
+            }
+            let mut route = statements(&route_body);
             assert!(
                 route[0].contains("regionLibrary({"),
                 "{app} {file}: {}",
@@ -909,6 +963,19 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
             // The runtime performs these operations once for all routes.
             joined.push("const r=document.currentScript.parentElement".into());
             joined.push("document.currentScript.remove()".into());
+            // Outside admission only a page with a script of its own keeps early presses.
+            let drains = |s: &String| s.starts_with("drain(") || s.starts_with("function drain(");
+            if !joined.iter().any(drains) {
+                monolithic.retain(|s| !drains(s));
+                for statement in &mut monolithic {
+                    let activation = statement
+                        .strip_prefix("{const refused=verdict!=='Accepted';")
+                        .and_then(|rest| rest.strip_suffix(";drain(refused);}"));
+                    if let Some(activation) = activation {
+                        *statement = activation.to_owned();
+                    }
+                }
+            }
             joined.sort();
             monolithic.sort();
             assert_eq!(joined, monolithic, "{app} {file}");

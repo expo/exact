@@ -1,6 +1,7 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
+mod disclosure;
 #[cfg(feature = "documents")]
 mod documents;
 #[cfg(any(feature = "script", all(feature = "notifications", feature = "origin")))]
@@ -18,6 +19,8 @@ pub mod camera;
 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
 #[path = "../trials/gtk/canvas.rs"]
 pub mod canvas;
+#[cfg(feature = "clipboard-read")]
+mod clipboard_read;
 #[cfg(feature = "commands")]
 mod commands;
 #[cfg(all(feature = "commands", any(feature = "local", feature = "reads")))]
@@ -36,22 +39,30 @@ mod forms;
 mod reminders;
 #[cfg(feature = "facts")]
 pub use facts::run_facts;
+#[cfg(all(test, feature = "origin"))]
+mod close_tests;
 mod gesture;
 mod ground;
+mod heif;
 mod height;
+mod hint;
 mod layers;
 #[cfg(feature = "commands")]
 mod markdown;
+mod motion;
 mod native;
 mod photo;
 mod raster;
-#[cfg(feature = "reader-trial")]
+#[cfg(feature = "reader")]
 pub mod reader;
 #[cfg(feature = "showcase")]
 pub mod regions;
 mod reorder;
+mod screen;
 mod scroll;
 mod text;
+#[cfg(feature = "tray")]
+mod tray;
 #[cfg(feature = "signed-updates")]
 pub mod updates;
 mod vector;
@@ -116,6 +127,25 @@ fn drawing_area(widget: &Widget) -> DrawingArea {
     }
 }
 
+/// Ask the screen reader to say `message`. A window that no screen reader can reach says nothing.
+fn announce(
+    from: &impl IsA<gtk4::Accessible>,
+    message: &str,
+    priority: gtk4::AccessibleAnnouncementPriority,
+) {
+    use glib::translate::{from_glib_full, ToGlibPtr};
+    // `at_context` does not allow for the null that GTK returns with `GTK_A11Y=none`.
+    let context: Option<gtk4::ATContext> = unsafe {
+        let from = from.as_ref().to_glib_none();
+        from_glib_full(gtk4::ffi::gtk_accessible_get_at_context(from.0))
+    };
+    // Without an accessibility bus GTK uses its test context, whose class has no `announce`.
+    // GTK calls the missing function (4.14 to 4.20).
+    if context.is_some_and(|context| context.type_().name() != "GtkTestATContext") {
+        from.announce(message, priority);
+    }
+}
+
 type Gesture = fn(
     &Control,
     &Widget,
@@ -146,7 +176,10 @@ struct WindowState {
     commands: Option<commands::Menus>,
     #[cfg(feature = "commands")]
     workspace: Option<workspace::Workspace>,
+    #[cfg(feature = "tray")]
+    tray: Option<tray::Tray>,
     gesture: Option<Gesture>,
+    motion: Option<Box<dyn motion::Play>>,
     reorder: Option<reorder::Update>,
     receipt: Rc<Cell<Receipt>>,
     name: String,
@@ -168,6 +201,8 @@ struct WindowState {
     serial: Rc<Cell<u64>>,
     widgets: Widgets,
     spare: Option<Widgets>,
+    /// The editors in closed disclosures, with their selection and undo.
+    parked: Widgets,
     sources: raster::Sources,
     #[cfg(feature = "providers")]
     views: views::Registry,
@@ -205,6 +240,61 @@ impl WindowState {
         let node = Ground::background(pixels, size);
         self.ground.imp().node.replace(Some(node));
         Ok(())
+    }
+
+    /// Hand over the boxes that play an exit: the outermost ones gone from a page still shown.
+    fn leave(&self, old: &mut Widgets, visits: [u64; 2], folded: &HashMap<u32, u32>) {
+        let Some(motion) = &self.motion else { return };
+        let gone = |t: &Target| {
+            visits.contains(&t.visit)
+                && !folded.contains_key(&t.node)
+                && !self.widgets.contains_key(t)
+        };
+        // A list also drops the rows that scroll away.
+        let seen = |w: &Widget| {
+            let port = w.ancestor(gtk4::ScrolledWindow::static_type());
+            port.is_none_or(|port| {
+                let (wide, high) = (port.width() as f32, port.height() as f32);
+                let view = gtk4::graphene::Rect::new(0., 0., wide, high);
+                let bounds = w.compute_bounds(&port);
+                bounds.is_some_and(|b| b.intersection(&view).is_some())
+            })
+        };
+        // A list has an item of its own around each row, and it goes with the row.
+        let item = |row: &Widget| {
+            let item = row.parent().filter(|w| {
+                w.accessible_role() == gtk4::AccessibleRole::ListItem
+                    && w.first_child() == w.last_child()
+            })?;
+            old.values().any(|n| n.widget == item).then_some(item)
+        };
+        let mut roots: Vec<_> = old
+            .iter()
+            .filter(|(t, n)| {
+                gone(t) && motion.exits(**t) && n.widget.is_mapped() && seen(&n.widget)
+            })
+            .map(|(t, n)| (*t, item(&n.widget).unwrap_or(n.widget.clone())))
+            .collect();
+        roots.retain(|(_, root)| {
+            root.parent().is_some_and(|w| w.is::<Fixed>())
+                && !old.values().any(|n| root.is_ancestor(&n.widget))
+        });
+        for (target, root) in roots {
+            let inside = |w: &Widget| *w == root || w.is_ancestor(&root);
+            let focus = || gtk4::prelude::GtkWindowExt::focus(&self.window).filter(inside);
+            if let Some((w, parent)) = focus().zip(root.parent().and_downcast()) {
+                scroll::retire_press(&w, &parent);
+            }
+            if focus().is_some() {
+                gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+            }
+            let parts = old.extract_if(|_, n| inside(&n.widget)).map(|(_, n)| n);
+            let parts: Vec<_> = parts.collect();
+            for part in &parts {
+                self.editors.forget(&part.widget);
+            }
+            motion.leave(target, root, parts);
+        }
     }
 
     fn present(&mut self, frame: Frame) -> Result<(), String> {
@@ -285,6 +375,7 @@ impl WindowState {
                 old.extend(from_layer);
             }
         }
+        old.extend(self.parked.drain());
         let focused = old
             .iter()
             .find_map(|(t, n)| n.widget.has_focus().then_some(*t));
@@ -358,8 +449,11 @@ impl WindowState {
                         self.receipt.clone(),
                     )?);
                 }
+                if c.meta.interest.is_some() {
+                    self.layers.watch_hint(&new.widget, target);
+                }
                 if popup {
-                    self.layers.root.add_overlay(&new.widget);
+                    self.layers.mount(&frame.layers, &new.widget, target);
                 } else if ready.is_none() {
                     if new.widget.is::<Button>() {
                         attach_button = true;
@@ -371,6 +465,11 @@ impl WindowState {
                 }
                 new
             };
+            if reuse && native.widget.parent().is_none() {
+                self.editors.keep(&native);
+                self.container(c.parent, c.modal)
+                    .put(&native.widget, 0., 0.);
+            }
             native.apply(&c, frame.edit, &mut self.sources);
             // GTK exposes buttons, including pickers, when they acquire a parent.
             if attach_button {
@@ -403,7 +502,7 @@ impl WindowState {
                 workspace.observe(&c, &native.widget);
             }
             #[cfg(feature = "commands")]
-            if let (Some(select), Some(choices)) = (&native.select, &c.choices) {
+            if let (Some(forms::Kept::Select(select)), Some(choices)) = (&native.kept, &c.choices) {
                 select.update(choices.clone(), frame.receipt.id, &c.name);
             }
             #[cfg(feature = "transfers")]
@@ -432,7 +531,7 @@ impl WindowState {
                     widget: native.widget.clone(),
                     rect: c.rect,
                     name: c.name.clone(),
-                    opacity: f64::from(c.meta.opacity.clamp(0., 1.)),
+                    opacity: native::hover::widget_opacity(&c),
                     part,
                 });
             }
@@ -446,7 +545,13 @@ impl WindowState {
             } else if pending.is_none() {
                 place(container, &native.widget, c.rect);
             }
+            if let Some(motion) = &self.motion {
+                motion.place(&c, &native.widget);
+            }
             native::record(&mut siblings, container, &native.widget);
+            if !reuse && c.parent.is_some() {
+                disclosure::yield_clicks(&native.widget, c.kind);
+            }
             if let Some(sticky) = c.sticky {
                 if let Some(port) = self
                     .widgets
@@ -505,17 +610,42 @@ impl WindowState {
         }
         #[cfg(feature = "providers")]
         if self.window.is_active() && frame.dialog.is_none() {
-            for command in frame.view_commands {
+            for mut command in frame.view_commands {
                 for child in self.widgets.values_mut().filter_map(|n| n.child.as_mut()) {
-                    if child.dispatch(&command) {
+                    if child.dispatch(&mut command) {
                         break;
                     }
                 }
             }
         }
-        let retiring = old.values().map(|n| &n.widget);
+        let folded = frame.folded;
+        // The focus in content that closes goes to the button that opens it again.
+        let opener = gtk4::prelude::GtkWindowExt::focus(&self.window)
+            .filter(|_| !folded.is_empty())
+            .and_then(|w| {
+                let holds = |n: &Native| w == n.widget || w.is_ancestor(&n.widget);
+                // A box around the section can leave with it, and holds the focus too.
+                let node = old
+                    .iter()
+                    .find_map(|(t, n)| folded.get(&t.node).filter(|_| holds(n)))?;
+                let opener = self.widgets.iter().find(|(t, _)| t.node == *node)?;
+                Some(opener.1.widget.clone()).filter(|w| w.is_sensitive())
+            });
+        self.parked = old
+            .extract_if(|t, n| n.holds_text() && folded.contains_key(&t.node))
+            .collect();
+        self.leave(&mut old, frame.visits, &folded);
+        let kept = self.parked.values().map(|n| &n.widget);
+        let selections: Vec<_> = kept.clone().map(disclosure::selection).collect();
+        let retiring = old.values().map(|n| &n.widget).chain(kept);
         native::restack(siblings, retiring, &self.layers.root, &self.editors);
+        for restore in selections {
+            restore();
+        }
         self.mounts.retire(&old, &self.widgets);
+        if let Some(motion) = &self.motion {
+            motion.commit();
+        }
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
         for header in headers {
@@ -527,7 +657,9 @@ impl WindowState {
             gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
         }
         let menu_focus = self.layers.update(frame.layers, &self.widgets);
-        if let Some(widget) = menu_focus.or(autofocus).or(focus) {
+        if let Some(widget) = menu_focus {
+            layers::refocus(&widget);
+        } else if let Some(widget) = autofocus.or(focus).or(opener) {
             widget.grab_focus();
         } else if modal_changed && frame.dialog.is_none() {
             if let Some(widget) = self
@@ -536,11 +668,7 @@ impl WindowState {
                 .and_then(|weak| weak.upgrade())
                 .filter(|w| w.is_ancestor(&self.body) && w.is_visible() && w.is_sensitive())
             {
-                if let Some(field) = widget.downcast_ref::<gtk4::Text>() {
-                    field.grab_focus_without_selecting();
-                } else {
-                    widget.grab_focus();
-                }
+                layers::refocus(&widget);
             }
         } else if frame.dialog.is_none()
             && focused.is_some_and(|old| !self.widgets.contains_key(&old))
@@ -549,12 +677,17 @@ impl WindowState {
                 back.grab_focus();
             }
         }
+        #[cfg(feature = "reader")]
+        for (node, ask) in frame.asks {
+            let mut shown = self.widgets.iter_mut();
+            if let Some((_, native)) = shown.find(|(target, _)| target.node == node) {
+                native.ask(ask);
+            }
+        }
         for (target, urgent, message) in frame.live {
             use gtk4::AccessibleAnnouncementPriority::{High, Medium};
             if let Some(native) = self.widgets.get(&target) {
-                native
-                    .widget
-                    .announce(&message, if urgent { High } else { Medium });
+                announce(&native.widget, &message, if urgent { High } else { Medium });
             }
         }
         ground.aim.replace(native::aim::mount(
@@ -573,6 +706,10 @@ impl WindowState {
         let receipt = receipt.filter(|_| ground.can_present());
         ground.pending.set(receipt);
         self.ground.queue_draw();
+        #[cfg(feature = "tray")]
+        if let Some(tray) = &mut self.tray {
+            tray.update(frame.status, frame.receipt.id);
+        }
         if frame.expedite {
             native::draw_input(self.window.upcast_ref());
         }
@@ -590,246 +727,16 @@ pub use origin::run_product as run_origin;
 #[cfg(all(feature = "origin", feature = "script"))]
 pub use origin::run_script_product as run_origin_script;
 
-#[cfg(feature = "sends")]
-pub fn run_sends() -> Result<(), String> {
-    let provider = api::Provider::Sends;
-    let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
-        return Ok(());
-    };
-    let (app, plan) = bundle.decode(api::decode_for::<false>)?;
-    entry.check(&plan)?;
-    if provider != app.provider(&plan) || (dev && !app.dev) {
-        return Err("wrong Linux host or launch mode".into());
-    }
-    let catalogue = vector::decode(&app)?;
-    let options = Options::single(&app, &plan, entry, dev);
-    with_sends(app, plan, (), catalogue, options)
-}
-
-#[cfg(feature = "sends")]
-fn with_sends(
-    app: api::App,
-    plan: exact_plan::Plan,
-    calls: impl crate::Calls + Send + 'static,
-    catalogue: vector::Catalogue,
-    mut options: Options,
-) -> Result<(), String> {
-    let (sender, notices) = unbounded();
-    options.drain_on_close = true;
-    options.notices = Some(notices);
-    let name = app.name.clone();
-    let start = worker::work::<false, _, _>(plan, false, catalogue, move |plan| {
-        let path = data_dir(&app)?.join("submissions");
-        let http = crate::sends::Service::open(&path, plan)?.window(
-            1,
-            move |notice| {
-                let _ = sender.unbounded_send(notice);
-            },
-            std::sync::Arc::default(),
-            || {},
-        )?;
-        Ok((app.images, calls, http))
-    });
-    window(name, options, start)
-}
-
-#[cfg(feature = "queries")]
-pub fn run_queries(provider: api::Provider) -> Result<(), String> {
-    let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
-        return Ok(());
-    };
-    let file = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name(api::live::FILE);
-    let (app, plan) = bundle.decode(|data| api::live::decode(data, &file, provider))?;
-    entry.check(&plan)?;
-    if dev && !app.dev {
-        return Err("wrong Linux query launch mode".into());
-    }
-    let catalogue = vector::decode(&app)?;
-    let (calls, supervisor) = crate::live::Queries::start(file)?;
-    let result = facts::resource_window(app, plan, entry, dev, catalogue, calls);
-    supervisor
-        .join()
-        .map_err(|_| "Linux query supervisor failed")?;
-    result
-}
-
+mod start;
+#[cfg(feature = "surfaces")]
+mod surface;
 #[cfg(feature = "providers")]
-pub fn run_providers(
-    identity: [u8; 32],
-    release: &[u8],
-    packages: Vec<crate::providers::Package>,
-    factories: &[views::Bindings],
-) -> Result<(), String> {
-    let provider = api::Provider::Providers;
-    let Some((bundle, dev, entry)) = package_for::<false>(provider)? else {
-        return Ok(());
-    };
-    let (app, plan) = bundle.decode(|data| api::providers::decode(data, identity))?;
-    entry.check(&plan)?;
-    if dev && !app.dev {
-        return Err("wrong Linux module launch mode".into());
-    }
-    let catalogue = vector::decode(&app)?;
-    let release: exact_module_schema::local::Release =
-        serde_json::from_slice(release).map_err(|e| e.to_string())?;
-    if release.surface.artifact_id != app.id {
-        return Err("Linux module application identity changed".into());
-    }
-    let schemas = packages.iter().map(|p| &p.schema).collect::<Vec<_>>();
-    let grants = exact_module_door::SessionGrants {
-        capabilities: release.linux_capabilities(&schemas)?,
-        ..Default::default()
-    };
-    let mut calls = crate::providers::Services::start(
-        &plan,
-        packages,
-        grants,
-        data_dir(&app).ok().as_deref(),
-        exact_module_schema::Target::Linux,
-    )?;
-    let views = views::Registry::bind(&plan, &calls, factories)?;
-    if cfg!(feature = "clipboard") != exact_core_plan::clipboard_writer_required(&plan) {
-        return Err("Linux clipboard writer and application disagree".into());
-    }
-    let editors = editor::Inbox::connect(&mut calls, factories, &views)?;
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--verify")) {
-        return Ok(());
-    }
-    #[cfg(feature = "notifications")]
-    let (receiver, entry) = {
-        let mut entry = entry;
-        let service = std::env::args_os().nth(1).is_some_and(|s| s == "--dbus");
-        let receiver = if exact_module_schema::local::routed_reminders(&plan) {
-            let Some(receiver) = reminders::Receiver::register(&app, &plan, &mut entry, service)?
-            else {
-                return Ok(());
-            };
-            Some(receiver)
-        } else if service {
-            return Err("D-Bus activation requires a reminder with tapUrl.".into());
-        } else {
-            None
-        };
-        (receiver, entry)
-    };
-    #[cfg(all(
-        feature = "notifications",
-        any(feature = "origin", feature = "commands")
-    ))]
-    let commands =
-        api::providers::ReminderLinks::for_app(&app, &plan).is_some_and(|row| row.commands());
-    #[cfg(all(feature = "notifications", any(feature = "origin", feature = "script")))]
-    if let Some(api::Payload::Providers(data)) = &app.payload {
-        #[cfg(feature = "script")]
-        if let Some(code) = &data.module {
-            calls.application = Some(script::Worker::open(plan.clone(), code.clone(), None)?);
-        }
-        #[cfg(feature = "origin")]
-        if let Some(envelope) = data.envelope()? {
-            let mut options = Options::collection(commands, &plan, dev);
-            options.entry = entry;
-            options.editors = editors;
-            options.reminders = receiver;
-            return window(app.name.clone(), options, move |font, channels| {
-                origin::run(
-                    data_dir(&app)?,
-                    app,
-                    envelope,
-                    catalogue,
-                    font,
-                    channels,
-                    dev,
-                    Some(calls),
-                )
-            });
-        }
-    }
-    use api::providers::Transport;
-    let options = Options {
-        settings: settings::open(&plan, || data_dir(&app)),
-        #[cfg(feature = "notifications")]
-        reminders: receiver,
-        #[cfg(all(feature = "notifications", feature = "commands"))]
-        commands: commands.then(|| commands::Policy::read(&plan)),
-        views,
-        editors,
-        entry,
-        dev,
-        ..Default::default()
-    };
-    match api::providers::transport(&app, &plan) {
-        Transport::Offline => {
-            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
-                Ok((app.images, calls, ()))
-            });
-            window(app.name, options, start)
-        }
-        #[cfg(feature = "reads")]
-        Transport::Reads => {
-            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
-                let reads = crate::reads::Reads::open()?;
-                Ok((app.images, calls, reads))
-            });
-            window(app.name, options, start)
-        }
-        #[cfg(feature = "sends")]
-        Transport::Sends => with_sends(app, plan, calls, catalogue, options),
-        #[cfg(not(feature = "sends"))]
-        _ => Err("Linux module presenter lacks the required HTTP transport".into()),
-    }
-}
-
-pub fn run<const MOTION: bool, H: Http + 'static>(
-    provider: api::Provider,
-    open: impl FnOnce(&api::App) -> Result<H, String> + Send + 'static,
-) -> Result<(), String> {
-    let Some((bundle, dev, entry)) = package_for::<MOTION>(provider)? else {
-        return Ok(());
-    };
-    let (app, plan) = bundle.open::<MOTION>(provider, dev, &entry)?;
-    #[cfg(feature = "commands")]
-    if provider.base() == api::Provider::Commands {
-        return windows::run::<MOTION, _>(app, plan, entry, dev, |_| Ok(()));
-    }
-    show::<MOTION, H>(app, plan, entry, dev, open)
-}
-
-/// Embed the presenter around an in-process application and its own
-/// provider. Installed executables enter through `run` and validate the package.
-pub fn present<H: Http + 'static>(
-    app: api::App,
-    plan: exact_plan::Plan,
-    dev: bool,
-    open: impl FnOnce(&api::App) -> Result<H, String> + Send + 'static,
-) -> Result<(), String> {
-    show::<false, H>(app, plan, LaunchUrl::default(), dev, open)
-}
-
-fn show<const MOTION: bool, H: Http + 'static>(
-    app: api::App,
-    plan: exact_plan::Plan,
-    entry: LaunchUrl,
-    dev: bool,
-    open: impl FnOnce(&api::App) -> Result<H, String> + Send + 'static,
-) -> Result<(), String> {
-    let catalogue = vector::decode(&app)?;
-    let mut options = Options::single(&app, &plan, entry, dev);
-    options.motion::<MOTION>(&plan);
-    #[cfg(feature = "wayland-desktop")]
-    if direct::try_root::<MOTION>(&options.entry, dev) {
-        options.prepare_direct(&plan, &app.id);
-        let id = options.direct_id.as_ref();
-        options.first = id.and_then(|_| direct::First::lower(&plan));
-    }
-    let name = app.name.clone();
-    let start = worker::work::<MOTION, _, H>(plan, options.reorder, catalogue, move |_| {
-        let http = open(&app)?;
-        Ok((app.images, (), http))
-    });
-    window(name, options, start)
-}
+pub use start::run_providers;
+#[cfg(feature = "queries")]
+pub use start::run_queries;
+#[cfg(feature = "sends")]
+pub use start::run_sends;
+pub use start::{present, run};
 
 #[derive(Default)]
 struct Options {
@@ -842,7 +749,7 @@ struct Options {
     #[cfg(feature = "wayland-desktop")]
     text_input: bool,
     #[cfg(feature = "transfers")]
-    photos: api::photos::Photos,
+    drag: drag::Store,
     entry: LaunchUrl,
     system_titlebar: bool,
     skip_theme_row: bool,
@@ -870,10 +777,19 @@ struct Options {
     member: Option<windows::Member>,
     #[cfg(feature = "origin")]
     collection: Option<opening::Collection>,
+    #[cfg(feature = "reader")]
+    pages: Rc<reader::App>,
+    #[cfg(feature = "surfaces")]
+    surfaces: surface::App,
     dev: bool,
+    /// The app's hover and focus delays for `interestfor`, in milliseconds.
+    hint_delays: [Option<u16>; 2],
     gesture: Option<Gesture>,
+    motion: Option<fn(&Window) -> Box<dyn motion::Play>>,
     reorder: bool,
     drain_on_close: bool,
+    #[cfg(feature = "event-streams")]
+    streams: String,
     settings: Option<settings::Store>,
     #[cfg(feature = "showcase")]
     sample_failure: Option<futures_channel::oneshot::Receiver<()>>,
@@ -883,6 +799,8 @@ struct Options {
     game: Option<(world::Transport, Sender<world::Prompt>)>,
     #[cfg(feature = "commands")]
     commands: Option<commands::Policy>,
+    #[cfg(feature = "tray")]
+    tray: Option<tray::Spec>,
 }
 
 impl Options {
@@ -904,6 +822,7 @@ impl Options {
     fn motion<const MOTION: bool>(&mut self, plan: &exact_plan::Plan) {
         if MOTION {
             self.gesture = Some(gesture::attach);
+            self.motion = Some(motion::install);
             self.reorder = plan.bindings.iter().any(|b| {
                 b.kind == exact_plan::BindingKind::Prop
                     && b.id == exact_core_plan::vocab::PropId::ReorderFor as u16
@@ -929,9 +848,16 @@ impl Options {
         Self {
             entry,
             dev,
+            hint_delays: app.hint_delays,
             #[cfg(feature = "transfers")]
-            photos: app.images.photos.clone(),
+            drag: drag::Store::new(app),
             settings: settings::open(plan, || data_dir(app)),
+            #[cfg(feature = "event-streams")]
+            streams: app.streams.clone(),
+            #[cfg(feature = "reader")]
+            pages: reader::App::shared(app),
+            #[cfg(feature = "surfaces")]
+            surfaces: surface::App::new(app),
             system_titlebar: entry::system_titlebar(plan),
             skip_theme_row: plan.nodes.iter().all(visual),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
@@ -971,17 +897,15 @@ async fn session(
     #[cfg(feature = "world-trial")]
     let game = options.game;
     #[cfg(feature = "commands")]
-    let (window, input, events, port) = match options.member {
-        Some(group) => (group.window, group.input, group.events, Some(group.port)),
+    let (window, input, events, port, kept) = match options.member {
+        Some(m) => (m.window, m.input, m.events, Some(m.port), m.kept),
         None => {
             let (input, events) = mpsc::channel();
-            (new_window(&name), input, events, None)
+            (new_window(&name), input, events, None, Rc::default())
         }
     };
     #[cfg(not(feature = "commands"))]
     let window = new_window(&name);
-    #[cfg(feature = "reader-trial")]
-    reader::traversal(&window);
     let ground: Ground = glib::Object::new();
     ground.set_size_request(320, 360);
     let fixed = Fixed::new();
@@ -1107,6 +1031,21 @@ async fn session(
             let _ = tx.send(Action::Active(w.is_active()));
         });
     }
+    #[cfg(all(feature = "commands", not(feature = "tray")))]
+    drop(kept);
+    // Before the handler that closes the window, so that this one can hide it.
+    #[cfg(feature = "tray")]
+    let tray = options.tray.map(|spec| {
+        let close = close.clone();
+        let quit: Box<dyn Fn()> = Box::new(move || {
+            let _ = close.unbounded_send(Ok(()));
+        });
+        #[cfg(feature = "commands")]
+        let quit = port.as_ref().map_or(quit, |port| Box::new(port.quit()));
+        #[cfg(not(feature = "commands"))]
+        let kept = Rc::default();
+        tray::Tray::new(&window, &ground, input.clone(), spec, kept, quit)
+    });
     // A pending kinetic scroll can still ask for its frame clock in the
     // same main-loop iteration. Keep the window mapped until the loop exits.
     window.connect_close_request(move |_| {
@@ -1132,11 +1071,13 @@ async fn session(
     let channels = worker::Channels {
         opening: None,
         open_web: Box::new(|url| {
-            glib::idle_add_once(move || entry::launch(&url, None));
+            glib::idle_add_once(move || entry::launch(&url));
         }),
         scale: window.scale_factor(),
         whole: false,
         drain_on_close,
+        #[cfg(feature = "event-streams")]
+        streams: options.streams,
         settings: options.settings,
         system,
         entry: options.entry,
@@ -1154,16 +1095,29 @@ async fn session(
         }
     });
     let mounted = ground.downgrade();
+    #[cfg_attr(not(any(feature = "reader", feature = "surfaces")), allow(unused_mut))]
+    let mut mounts = native::Mounts::default();
+    #[cfg(feature = "surfaces")]
+    {
+        mounts.surfaces = options.surfaces;
+    }
+    #[cfg(feature = "reader")]
+    {
+        mounts.pages = options.pages;
+    }
     let mut state = WindowState {
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected,
         #[cfg(feature = "commands")]
         workspace,
+        #[cfg(feature = "tray")]
+        tray,
         #[cfg(feature = "transfers")]
-        transfers: drag::Controller::new(&root, input.clone(), options.photos),
+        transfers: drag::Controller::new(&root, input.clone(), options.drag),
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,
+        motion: options.motion.map(|install| install(&window)),
         reorder: options
             .reorder
             .then(|| reorder::install(&root, input.clone())),
@@ -1175,18 +1129,19 @@ async fn session(
         #[cfg(feature = "world-trial")]
         game_output,
         fixed,
-        layers: layers::Display::new(&root, &window, input.clone()),
+        layers: layers::Display::new(&root, &window, input.clone(), options.hint_delays),
         editors,
         body: scroll,
         card,
         card_background: native::Background::default(),
-        mounts: Default::default(),
+        mounts,
         return_to: None,
         back,
         visit,
         serial: Rc::default(),
         widgets: HashMap::new(),
         spare: None,
+        parked: Widgets::new(),
         sources: raster::Sources::default(),
         #[cfg(feature = "providers")]
         views: options.views,
@@ -1219,6 +1174,8 @@ async fn session(
                     .detail(notice.detail)
                     .buttons(["I understand"])
                     .build();
+                #[cfg(feature = "tray")]
+                parent.set_visible(true);
                 if alert.choose_future(Some(&parent)).await == Ok(0) {
                     let _ = notice.acknowledge.send(());
                 }
@@ -1293,6 +1250,8 @@ async fn session(
             closing,
         )) = event
         {
+            #[cfg(feature = "tray")]
+            window.set_visible(true);
             let choice = prompt.retry(&window, closing);
             if !state.ground.imp().retry_opening(choice).await {
                 dismissed = Some(prompt.message);
@@ -1301,13 +1260,49 @@ async fn session(
             let _ = state.input.send(Action::Retry(prompt.id));
             continue;
         }
+        #[cfg(feature = "tray")]
+        if let Either::Right((
+            Some(Ok(Frame {
+                asked: Some(ask), ..
+            })),
+            _,
+        )) = &event
+        {
+            tray::ask(state.tray.as_ref(), *ask);
+            continue;
+        }
+        if matches!(&event, Either::Right((Some(Ok(frame)), _)) if frame.closes) {
+            #[cfg(feature = "tray")]
+            if let Some(tray) = &state.tray {
+                tray.release();
+            }
+            window.close();
+            continue;
+        }
+        #[cfg(feature = "surfaces")]
+        let event = match event {
+            Either::Right((Some(Ok(Frame { drawn, .. })), _)) if !drawn.is_empty() => {
+                state.mounts.surfaces.pass(drawn);
+                continue;
+            }
+            event => event,
+        };
         // The worker needs its viewport before it can accept preference changes.
-        if matches!(&event, Either::Right((Some(Ok(_)), _))) {
+        if let Either::Right((Some(Ok(frame)), _)) = &event {
             #[cfg(feature = "notifications")]
             if let Some(receiver) = reminders.take() {
                 listener = Some(receiver.listen(&window, state.input.clone()));
             }
-            observer.get_or_init(|| appearance::Watch::start(&window, &state.input, system));
+            let (_, screen) = observer.get_or_init(|| {
+                let watch = appearance::Watch::start(&window, &state.input, system);
+                let editors = state.editors.clone();
+                let screen = screen::Screen::follow(&window, editors, state.input.clone());
+                (watch, screen)
+            });
+            if let Some(full) = frame.fill {
+                screen.fill(full);
+                continue;
+            }
         }
         match event {
             Either::Left((reason, _)) => break reason.unwrap_or(Ok(())),
@@ -1377,6 +1372,8 @@ async fn session(
         if let Err(error) = &result {
             if !retired && (!dev || state.ground.imp().first.get()) {
                 window.set_sensitive(true);
+                #[cfg(feature = "tray")]
+                window.set_visible(true);
                 let alert = gtk4::AlertDialog::builder()
                     .message(failure_title)
                     .detail(error)

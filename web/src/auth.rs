@@ -6,7 +6,9 @@ use crate::control_emission::choose;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::resource::{quote, sources};
+use contract_syntax::scope::DIAL_SLOT;
 use exact_plan::{FetchPartsRange, FetchPartsRow, FetchesRow, StrId};
+use std::borrow::Cow;
 
 /// The account sources, each with its method and the `auth.web` endpoint it asks.
 const SOURCES: [(&str, &str); 3] = [
@@ -15,6 +17,18 @@ const SOURCES: [(&str, &str); 3] = [
     ("exactSignOut", "POST"),
 ];
 
+/// The name, method and URL of each account source.
+pub(crate) fn operations(web: &contract::WebAuth) -> [(&'static str, &'static str, &str); 3] {
+    SOURCES.map(|(name, method)| {
+        let url = match name {
+            "exactAccount" => &web.session,
+            "exactSignIn" => &web.sign_in,
+            _ => &web.sign_out,
+        };
+        (name, method, &**url)
+    })
+}
+
 /// Answer `plan`'s account sources from `manifest`'s `auth.web`, after lowering: each becomes
 /// a declared request to the account origin. A plan that names no account source, or a
 /// manifest without `auth.web`, is left as it was.
@@ -22,12 +36,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
     let Ok(Some(web)) = contract::web_auth(manifest) else {
         return;
     };
-    for (name, method) in SOURCES {
-        let url = match name {
-            "exactAccount" => &web.session,
-            "exactSignIn" => &web.sign_in,
-            _ => &web.sign_out,
-        };
+    for (name, method, url) in operations(&web) {
         let Some(source) = plan.sources.iter().position(|s| plan.str(s.name) == name) else {
             continue;
         };
@@ -86,27 +95,39 @@ pub(crate) fn refusal(
     plan: &Plan,
     census: &crate::census::Census,
     live: bool,
-) -> Option<&'static str> {
+) -> Option<Cow<'static, str>> {
     if !declared(plan) {
         return None;
     }
     if census.split_regions || census.tx_split {
-        return Some("account sign-in requires a whole document. Publish without split regions");
+        return Some(
+            "account sign-in requires a whole document. Publish without split regions".into(),
+        );
     }
     if census.fragment.is_some() || census.embed.is_some() {
         return Some(
-            "account sign-in requires a whole document. Build without a fragment or embedding",
+            "account sign-in requires a whole document. Build without a fragment or embedding"
+                .into(),
         );
     }
     if plan.resources.iter().any(|r| r.keep) {
-        return Some("account sign-in cannot keep answers across launches. Remove `keep`");
+        return Some("account sign-in cannot keep answers across launches. Remove `keep`".into());
     }
     if plan.router.is_some() && crate::web_persist::has_persisted_slots(plan) {
-        return Some("routed account sign-in cannot share state between logins. Remove `persist`");
+        let mut why = String::from(
+            "routed account sign-in cannot share state between logins. Remove `persist`",
+        );
+        // An app's own states come before its dials.
+        let first = plan.slots.iter().find(|s| s.persist);
+        let dial = first.and_then(|s| plan.str(s.name).strip_prefix(DIAL_SLOT));
+        if let Some(dial) = dial {
+            why += &format!(" from the line of the dial `{dial}` in the design");
+        }
+        return Some(why.into());
     }
     if !live {
         return Some(
-            "account sign-in on the web requires a live document. Publish without snapshots",
+            "account sign-in on the web requires a live document. Publish without snapshots".into(),
         );
     }
     None
@@ -188,8 +209,10 @@ pub(crate) fn runtime(
         ("development", plan.facts.development),
         ("routed", plan.router.is_some()),
         ("observers", !plan.conditional_mutations().is_empty()),
+        ("instances", plan.repeated_mutations()),
         ("handlers", handlers),
         ("current", !sources::failures(plan).current.is_empty()),
+        ("answers", sources::drops_answers(plan)),
     ] {
         script = crate::routes::select_template(&script, feature, enabled);
     }
@@ -207,7 +230,11 @@ pub(crate) fn runtime(
     if handlers || sources::queued(plan) {
         // A request can fail during preparation, before it reaches accountSend.
         template.after(
-            "function send(index,source,args){",
+            crate::control_emission::choose(
+                plan.has_send_keys(),
+                "function send(index,source,args,key){",
+                "function send(index,source,args){",
+            ),
             "if(accountHold)throw Error('login changed');",
         )?;
     }
@@ -233,16 +260,9 @@ pub(crate) fn runtime(
     // The action can copy a private reply before it asks to change the login.
     // Discard that turn's buffered writes while keeping later navigation live.
     if plan.fetch_named("exactSignIn").is_some() || plan.fetch_named("exactSignOut").is_some() {
-        template.before(
-            "for(const [i,v]of edits)applyWrite(i,v);",
-            "if(!accountLeaving(true))",
-        )?;
+        template.before("for(const [i,v]of edits)", "if(!accountLeaving(true))")?;
     }
     template.patch("credentials:'omit'", "credentials:'same-origin'")?;
-    template.patch(
-        "const session=crypto.randomUUID()",
-        "const session=accountId()",
-    )?;
     if !plan.resources.is_empty() {
         template.patch(
             "options.cache=forced?'reload':'default';",

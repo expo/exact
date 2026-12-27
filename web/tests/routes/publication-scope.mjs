@@ -35,7 +35,7 @@ function workspaceTests(test, afterAll) {
     fixtures.push(dir);
     const out = join(dir, 'site');
     writeFileSync(join(dir, 'app.json'), JSON.stringify({app:{id:'dev.exact.workspace',name:'Workspace'},
-      web_routes:{reserved_literals:true,client_shell}}));
+      web_routes:{client_shell}}));
     writeFileSync(join(dir, 'app.contract'), source);
     for (const args of [['check','web','app.contract'],['--static-web','build','.','--out',out]]) {
       const run = Bun.spawnSync([compiler,...args,'--json'], {cwd:dir});
@@ -268,6 +268,8 @@ export function publicationScopeTests({ test, tab, afterAll }) {
     }});
   }
   async function at(page, path) {
+    // A second tab can hide this one and suspend its animation frames.
+    if (await page.evaluate('document.hidden')) await page.call('Page.bringToFront');
     await fixtureReady(page, 'route view and URL settle at '+path,
       `location.pathname===${JSON.stringify(path)}&&${button('route')}?.textContent===location.pathname`);
     await frames(page);

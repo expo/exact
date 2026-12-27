@@ -351,11 +351,8 @@ fn reads_nothing(inst: &Instruction) -> bool {
     match inst.op {
         Op::LoadItem | Op::LoadIndex | Op::LoadBound | Op::LoadParam => false,
         op if exact_core_eval::reads_resource(op) => false,
-        Op::PendingMutation
-        | Op::FailedMutation
-        | Op::FailureMutation
-        | Op::Command
-        | Op::NativeProps => false,
+        op if op.reads_mutation() => false,
+        Op::Command | Op::NativeProps => false,
         Op::Call => inst.args[0] as u32 != Stdlib::PerformanceNow as u32,
         _ => true,
     }

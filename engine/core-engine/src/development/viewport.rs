@@ -1,6 +1,10 @@
 //! The presentation work owed by an authored test without a native view.
 use super::*;
-use exact_core_plan::native_tables::scroll_edges;
+use core::cmp::Ordering;
+use exact_core::style_ir::{literal::scroll_snap_type_axes, StylePropId};
+use exact_core_plan::{
+    native_tables::scroll_edges, presentation::may_drag_along, range_input, BindingKey,
+};
 use exact_engine_api::{Touch, TouchPhase};
 use exact_plan::Value;
 
@@ -45,8 +49,6 @@ fn aligned(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// An authored engine leaves editor and window focus requests in action
     /// order. Window opens, including links, have already become intents.
@@ -55,6 +57,7 @@ where
         for (name, args) in session.commands() {
             match name.as_str() {
                 "focus" if args.is_empty() => return Some("focus()"),
+                "format" => return Some("format"),
                 method if exact_core_plan::text_method(method).is_some() => return Some(method),
                 _ => {}
             }
@@ -63,6 +66,14 @@ where
             WindowIntent::Open { .. } => Some("openWindow"),
             WindowIntent::Close { .. } => None,
         })
+    }
+
+    /// The last text that an authored test's actions put on the clipboard. No host takes it.
+    pub fn copied_text(&self) -> Option<&str> {
+        let session = self.session.as_ref().filter(|_| self.authored_test())?;
+        let copy = |name: &str| exact_core_plan::clipboard_command(&self.plan, name);
+        let (name, args) = session.commands().iter().rfind(|(name, _)| copy(name))?;
+        crate::data::clipboard_text(&self.plan, name, args)
     }
 
     /// Resize, scroll and focus handlers can mount more listeners. Settle their
@@ -81,11 +92,15 @@ where
 
     fn settle_authored(&mut self, writes: &mut Vec<Write>) -> Result<(), Verdict> {
         let mut image_rounds = 0;
+        let mut followed = Vec::new();
         // Allow even a chain that mounts one listener at each level. A cyclic
         // size binding must fail the test instead of hanging the test worker.
         for _ in 0..=exact_core::layout_seam::MAX_LAYOUT_DEPTH {
+            if self.run_close_actions(writes) {
+                continue;
+            }
             self.settle_offline_images(writes, &mut image_rounds)?;
-            self.apply_authored_offsets();
+            self.reveal_rows(&mut followed);
             if let Some(mut sizes) = self.inspect.dev.as_mut().unwrap().sizes.take() {
                 let resized = self.resize_listeners(&mut sizes, writes);
                 self.inspect.dev.as_mut().unwrap().sizes = Some(sizes);
@@ -94,18 +109,21 @@ where
                 }
             }
             let session = self.session.as_mut().expect("open test");
-            let commands =
-                session.drain_command_overloads(|name, n| name == "scrollIntoView" && n == 4);
-            if commands.is_empty() && !self.settle_focus(writes)? {
+            let commands = session.drain_command_overloads(|name, n| {
+                name == "scrollIntoView" && n == 4 || name.starts_with(exact_plan::REVEAL_THEN)
+            });
+            if commands.is_empty()
+                && followed.is_empty()
+                && !self.settle_popovers(writes)?
+                && !self.settle_focus(writes)?
+            {
                 return Ok(());
             }
-            for (_, args) in commands {
-                self.reveal_element(&args, writes)?;
-            }
+            self.reveal_elements(commands, &mut followed, writes)?;
         }
         self.log.refused.push((
             self.recorded(),
-            refusal::Reason::Named("resize, scroll and focus handlers did not settle"),
+            refusal::Reason::Named("resize, scroll, focus and close handlers did not settle"),
         ));
         Err(Verdict::AppRefused)
     }
@@ -181,7 +199,12 @@ where
         Ok(changed)
     }
 
-    fn reveal_element(&mut self, args: &[Value], writes: &mut Vec<Write>) -> Result<(), Verdict> {
+    /// The scrollers that a reveal moved, or `None` for a target that is not shown.
+    pub(super) fn reveal_element(
+        &mut self,
+        args: &[Value],
+        writes: &mut Vec<Write>,
+    ) -> Result<Option<Vec<SlotId>>, Verdict> {
         let [name, block, inline, _] = args else {
             return Err(Verdict::AppRefused);
         };
@@ -200,9 +223,9 @@ where
                     && self.shown_mount(&reader, &shown, row.id).is_some()
             });
         let Some((row, _)) = target else {
-            return Ok(());
+            return Ok(None);
         };
-        self.reveal_mount(row.id, block, inline, writes)
+        self.reveal_mount(row.id, block, inline, writes).map(Some)
     }
 
     /// A synthetic touch needs pointer handlers or a complete view fixture.
@@ -219,6 +242,109 @@ where
             .any(|phase| session.handler(id, pointer_kind(phase)).is_some());
         let mapped = self.view_binding(id, EventKind::Pointerdown).is_some();
         Ok((bound || mapped).then_some(mount))
+    }
+
+    /// The axis along which a plain drag scrolls this box, or `None` if a finger does not scroll it.
+    pub fn test_scroll_horizontal(&self, node: u32) -> Option<bool> {
+        let (session, id) = self.mounted_node(node).filter(|_| self.authored_test())?;
+        let (Kind::Scroll, _) = self.view.sites.site(session.core(), id)? else {
+            return None;
+        };
+        let style = session.core().computed_style(id)?;
+        // Windowed lists take vertical input even when their rows scroll horizontally.
+        let windowed = SELECT & exact_core_plan::WINDOWS != 0
+            && session.observed_window_position(id).is_some();
+        let horizontal = !windowed && style.horizontal_scroll();
+        // Unless written, `overflow-y` of a scroll box is auto (3).
+        let [x, mut y] = style.overflow;
+        if !style.written(StylePropId::OVERFLOW_Y) {
+            y = 3;
+        }
+        let (along, across) = if horizontal { (x, y) } else { (y, x) };
+        // A finger scrolls auto and scroll (2). Visible (0) computes to auto unless the other
+        // axis is visible or clip (4).
+        let open = matches!(along, 2 | 3) || along == 0 && matches!(across, 1..=3);
+        open.then_some(horizontal)
+    }
+
+    /// Whether a finger on this node touches it, and not what lies behind.
+    pub fn test_takes_finger(&self, node: u32) -> bool {
+        let Some((session, id)) = self.mounted_node(node) else {
+            return false;
+        };
+        let reader = session.reader();
+        let mut passes = false;
+        reader.ancestor(id, |slot| {
+            let style = session.core().computed_style(slot);
+            let own = style.and_then(|style| style.interactive());
+            passes = own == Some(false);
+            own.is_some()
+        });
+        !passes && self.visible_mount(id).is_some() && !self.slot_inert(&reader, id)
+    }
+
+    /// Whether this node answers a drag that crosses it. `depth` orders it against the box to
+    /// scroll: a node outside the box only hears events.
+    pub fn test_answers_drag(&self, node: u32, horizontal: bool, depth: Ordering) -> bool {
+        use exact_core_plan::vocab::{NodeType, StyleId};
+        let Some((session, id)) = self.mounted_node(node) else {
+            return true;
+        };
+        let hears = |events: &[EventKind]| events.iter().any(|&e| session.handler(id, e).is_some());
+        if hears(&[
+            EventKind::Pointerdown,
+            EventKind::Pointermove,
+            EventKind::Pointerup,
+            EventKind::Pointercancel,
+            EventKind::Pan,
+            EventKind::Panrelease,
+            EventKind::Pancancel,
+            EventKind::Refresh,
+            EventKind::Scrolldragstart,
+            EventKind::Scrolldragend,
+            EventKind::Scrollsnapchange,
+        ]) || horizontal
+            && hears(&[
+                EventKind::Swipeleft,
+                EventKind::Swiperight,
+                EventKind::Historyswipe,
+            ])
+        {
+            return true;
+        }
+        if depth == Ordering::Less {
+            return false;
+        }
+        // A windowed list also mounts nodes of its own, which the plan does not have.
+        let site = session.node_site(id);
+        let Some(site) = site.and_then(|site| self.plan.nodes.get(site.0 as usize)) else {
+            return false;
+        };
+        let bound = site.bindings.iter().any(|binding| {
+            let binding = self.plan.binding(binding);
+            binding.is_style(StyleId::TouchAction)
+                || [
+                    PropId::KeyboardDismissMode,
+                    PropId::ReorderFor,
+                    PropId::HeightDragFor,
+                    PropId::TransformDragFor,
+                ]
+                .iter()
+                .any(|&prop| binding.is_prop(prop))
+        });
+        let kind = NodeType::from_wire(site.node_type);
+        let takes_all = matches!(
+            kind,
+            Some(NodeType::NativeView | NodeType::Canvas | NodeType::WebView)
+        ) || horizontal && range_input(&self.plan, &site);
+        let moves = if depth == Ordering::Equal {
+            let snap = session.core().computed_style(id).map_or(0, |s| s.snap());
+            let (x, y, _) = scroll_snap_type_axes(snap);
+            x || y
+        } else {
+            self.test_scroll_horizontal(node) == Some(horizontal)
+        };
+        bound || takes_all || moves || may_drag_along(&self.plan, &site, horizontal)
     }
 
     pub(crate) fn authored_touch(&mut self, touch: Touch, writes: &mut Vec<Write>) -> Verdict {
@@ -240,8 +366,8 @@ where
         }
         let button = if phase == TouchPhase::Move { -1. } else { 0. };
         let buttons = if phase == TouchPhase::Up { 0. } else { 1. };
-        let character = self.plan.names_character();
-        let character = character.then_some(Value::Option(None));
+        let primary = self.plan.names_primary().then_some(Value::Bool(true));
+        let character = self.plan.names_character().then_some(Value::Option(None));
         let record = crate::input::pointer_record(
             "touch",
             local,
@@ -250,7 +376,7 @@ where
             buttons,
             buttons / 2.,
             0,
-            character,
+            [primary, character],
         );
         self.deliver_action_args(id, kind, &[record], writes)
     }
@@ -277,7 +403,8 @@ where
         block: u8,
         inline: u8,
         writes: &mut Vec<Write>,
-    ) -> Result<(), Verdict> {
+    ) -> Result<Vec<SlotId>, Verdict> {
+        let mut moved = Vec::new();
         let session = self.session.as_ref().unwrap();
         let reader = session.reader();
         let row = reader.get(id).ok_or(Verdict::Dropped)?;
@@ -313,6 +440,9 @@ where
                 else {
                     break;
                 };
+                if pos.offset != if horizontal { left } else { top } {
+                    moved.push(id);
+                }
                 // The frame is local to the document. Only the actual clamped movement
                 // of this clip changes the rectangle its parent must reveal.
                 if horizontal {
@@ -324,6 +454,6 @@ where
             x += f64::from(layout.rect.x) / 64.;
             y += f64::from(layout.rect.y) / 64.;
         }
-        Ok(())
+        Ok(moved)
     }
 }

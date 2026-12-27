@@ -107,7 +107,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         };
         let place = edit.place();
         let range = [place.start as u32, place.end as u32];
-        let graph = self.authored.as_ref().and_then(|sources| {
+        let sources = self.authored.get().and_then(Option::as_ref);
+        let graph = sources.and_then(|sources| {
             let before = sources.as_ref().ok()?;
             if before.text("app.contract")? != edit.before {
                 return None;
@@ -151,7 +152,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             _ => None,
         };
-        let mut session = contract::CompileSession::new();
+        let mut session = contract::CompileSession::for_target(None);
         session.set_contract_overlays(texts);
         let replay_design = saved_design.is_some();
         if let Some((path, text)) = saved_design {

@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { engine } from '../src/motion-runtime.js';
 import { publishGestures } from './support/browser.mjs';
 
@@ -305,6 +306,48 @@ test('reduced motion skips swipe returns without changing tracking, commits or a
   }
 });
 
+test('a percent knee takes the layout width that each contact begins with', async () => {
+  const saved = globalThis.__files;
+  globalThis.__files = () => wasmBytes;
+  const el = makeFakeElement(1), views = new Map([[1, el]]), commits = [];
+  el.$swipe = () => commits.push(el.offsetWidth);
+  let now = 0, mo;
+  try {
+    mo = await engine({views, viewId: () => 1, wall: () => now, controller: {animate() {}}});
+    for (const dsl of ['swipe(both, knee=25%)', 'swipe(both, knee=64)']) {
+      mo.gesture(el, dsl);
+      for (const [width, distance] of [[320, 75], [320, 85], [600, 145], [600, 155], [undefined, 145]]) {
+        el.offsetWidth = width;
+        const send = (type, x) => el.dispatch({type, clientX: 112 + x, clientY: 20, timeStamp: now += 200});
+        send('pointerdown', -12);
+        send('pointermove', 0);
+        el.offsetWidth = 40;
+        send('pointermove', distance);
+        el.offsetWidth = width;
+        send('pointerup', distance);
+        now += 5000;
+        mo.observe(1, ['0px 0px', 1, 0, 1, null]);
+      }
+      expect(commits.splice(0)).toEqual(dsl.includes('%') ? [320, 600] : [320, 320, 600, 600, undefined]);
+    }
+    // A second finger lands before the first one has moved. The knee stays at 80.
+    mo.gesture(el, 'swipe(both, knee=25%)');
+    const send = (type, pointerId, x) => el.dispatch({type, pointerId, clientX: 100 + x, clientY: 20, timeStamp: now += 200});
+    el.offsetWidth = 320;
+    send('pointerdown', 1, 0);
+    el.offsetWidth = 600;
+    send('pointerdown', 2, 50);
+    for (const x of [12, 112]) send('pointermove', 1, x);
+    send('pointerup', 1, 112);
+    send('pointerup', 2, 50);
+    expect(commits.splice(0)).toEqual([600]);
+    for (const percent of ['0%', '101%', '-5%', 'x%']) expect(mo.gesture(el, `swipe(both, knee=${percent})`)).toBeNull();
+  } finally {
+    mo?.close();
+    globalThis.__files = saved;
+  }
+});
+
 test('motion can open and close with a static media query or an empty module', async () => {
   const {matchMedia, __files} = globalThis;
   try {
@@ -317,5 +360,106 @@ test('motion can open and close with a static media query or an empty module', a
   } finally {
     globalThis.matchMedia = matchMedia;
     globalThis.__files = __files;
+  }
+});
+
+test('a page plays the cues of a swipe as the motion crate does', async () => {
+  const table = readFileSync(new URL('../../motion/tests/it/gesture/swipe-cues.txt', import.meta.url), 'utf8')
+    .split('\n').filter(line => line && !line.startsWith('#'));
+  expect(table.length).toBeGreaterThan(10);
+  const saved = {files: globalThis.__files, vibrate: navigator.vibrate};
+  globalThis.__files = () => wasmBytes;
+  let now = 0, shown;
+  const pulses = [];
+  navigator.vibrate = pattern => pulses.push(pattern);
+  try {
+    for (const knee of ['64', '25%']) for (const line of table) {
+      const [side, first, ...steps] = line.split(' ');
+      const swipe = choice => `swipe(${side}, haptic=${choice}, knee=${knee})`;
+      const el = makeFakeElement(1);
+      el.offsetWidth = 256;
+      el.$swipe = () => shown.push('right');
+      el.$swipeleft = () => shown.push('left');
+      const mo = await engine({views: new Map([[1, el]]), viewId: () => 1, wall: () => now, controller: {animate() {}}});
+      mo.observe(1, ['0px 0px', 1, 0, 1, null]);
+      mo.gesture(el, swipe(first), {onHaptic: ({kind}) => { shown[shown.length - 1] += {'impact-light': '!', commit: '*'}[kind]; }});
+      const send = (type, x) => el.dispatch({type, clientX: 105 + x, clientY: 20, timeStamp: now += 100});
+      let x = 0;
+      send('pointerdown', -5);
+      send('pointermove', 0);
+      shown = [side, first];
+      for (const step of steps.slice(0, -1)) {
+        if (step[0] === '=') {
+          expect(mo.retune(el, swipe(step.slice(1)))).toBe(true);
+          shown.push(step);
+          continue;
+        }
+        shown.push(String(x = parseFloat(step)));
+        send('pointermove', x);
+      }
+      const sent = shown.length;
+      send('pointerup', x);
+      if (shown.length === sent) shown.push('none');
+      expect(shown.join(' '), knee).toBe(line);
+      const cues = line.match(/[!*]/g) ?? [];
+      expect(pulses.splice(0)).toEqual(cues.map(cue => cue === '!' ? 12 : [12, 60, 12]));
+      for (const other of [`swipe(${side}, knee=65)`, `swipe(${side}, haptic=loud, knee=${knee})`, null]) {
+        expect(mo.retune(el, other)).toBe(false);
+      }
+      expect(mo.gesture(el, `swipe(${side}, haptic=loud, knee=${knee})`)).toBeNull();
+      mo.close();
+    }
+  } finally {
+    globalThis.__files = saved.files;
+    navigator.vibrate = saved.vibrate;
+  }
+});
+
+test('each swipe of a node plays its own cues, and only a swipe takes the option', async () => {
+  const saved = {files: globalThis.__files, vibrate: navigator.vibrate};
+  globalThis.__files = () => wasmBytes;
+  let now = 0;
+  const pulses = [];
+  navigator.vibrate = pattern => pulses.push(pattern);
+  const el = makeFakeElement(1);
+  el.offsetWidth = 256;
+  const mo = await engine({views: new Map([[1, el]]), viewId: () => 1, wall: () => now, controller: {animate() {}}});
+  const send = (type, x) => el.dispatch({type, clientX: 100 + x, clientY: 20, timeStamp: now += 100});
+  try {
+    mo.observe(1, ['0px 0px', 1, 0, 1, null]);
+    for (const [first, second, expected] of [
+      ['none', 'outward', []],
+      ['both', 'outward', [12]],
+      ['outward', 'none', [[12, 60, 12]]],
+    ]) {
+      mo.gesture(el, `swipe(right, haptic=${first}); swipe(left, haptic=${second})`);
+      send('pointerdown', 0);
+      send('pointermove', 5);
+      send('pointermove', 95);
+      send('pointerup', 95);
+      expect(pulses.splice(0), `${first} ${second}`).toEqual(expected);
+    }
+    mo.gesture(el, 'swipe(haptic=both, knee=25%)');
+    for (const [same, expected] of [
+      ['swipe(knee=25%)', []],
+      ['swipe( knee = 25% , haptic = none )', []],
+      ['swipe(haptic=both,knee=25%)', [12, 12]],
+    ]) {
+      send('pointerdown', 0);
+      send('pointerup', 0);
+      expect(mo.retune(el, same), same).toBe(true);
+      for (const x of [0, 5, 95, 35]) send(x ? 'pointermove' : 'pointerdown', x);
+      send('pointerup', 35);
+      expect(pulses.splice(0), same).toEqual(expected);
+    }
+    mo.gesture(el, 'swipe(right); detents(height, 1 20)');
+    expect(mo.retune(el, 'swipe(right, haptic=both); detents(height, 120)')).toBe(false);
+    for (const refused of ['pan(x, haptic=both)', 'swipe(right); detents(translate, 0, 300, haptic=none)']) {
+      expect(mo.gesture(el, refused), refused).toBeNull();
+    }
+  } finally {
+    mo.close();
+    globalThis.__files = saved.files;
+    navigator.vibrate = saved.vibrate;
   }
 });

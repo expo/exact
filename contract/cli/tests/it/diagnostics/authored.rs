@@ -25,6 +25,22 @@ fn authored_refusals_name_the_fix() {
         "type-initializer-scope",
         "The initializers for `a` and `b` depend on each other, directly or through other states. Start one from a value and write it in an action",
     );
+    for (mode, fix) in [
+        (
+            "",
+            "Write its answer into `busy` from the mutation's `then` action",
+        ),
+        (
+            " parallel",
+            "Read `saved` in the view, or make `busy` a derive",
+        ),
+    ] {
+        says(
+            &format!("component App:\n  mutation saved as shape number{mode}\n  state busy = pending(saved)\n  view:\n    text \"a\"\n"),
+            "type-initializer-scope",
+            &format!("`saved` is a mutation. {reads}. {fix}"),
+        );
+    }
     // A row's state is held to the same scope in its component.
     says(
         "component App\n  view\n    Row(n=1)\ncomponent Row\n  props\n    n: number\n  derive twice = n * 2\n  state x = twice\n  view\n    text \"a\"\n",

@@ -95,6 +95,49 @@ fn seeded_a_disabled_box_fades_unless_its_author_drew_that_state() {
 }
 
 #[test]
+fn a_plain_button_draws_the_same_caption_in_both_directions() {
+    let drawn = |button: &str, direction: &str| {
+        let source = format!(
+            r#"component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column direction="{direction}":
+      {button}
+"#
+        );
+        let frame = painted(&source, (120, 40));
+        let row = |y| (0..120).map(move |x| (x, y));
+        let pixels = (0..40).flat_map(row).map(|(x, y)| frame.pixel(x, y));
+        pixels.collect::<Vec<_>>()
+    };
+    let plain = r#"button "Save" press=save width=120"#;
+    assert_eq!(drawn(plain, "rtl"), drawn(plain, "ltr"));
+    let start = r#"button "Save" press=save width=120 text-align="start" appearance="none""#;
+    assert_ne!(drawn(start, "rtl"), drawn(start, "ltr"));
+}
+
+#[test]
+fn a_right_to_left_progress_bar_fills_from_the_right() {
+    let bar = |direction: &str| {
+        let page = format!(
+            r#"component App:
+  view:
+    column direction="{direction}":
+      progress value=0.25 aria-label="Load" width=100 height=20
+"#
+        );
+        let frame = painted(&page, (100, 20));
+        (0..100).map(|x| frame.pixel(x, 10)).collect::<Vec<_>>()
+    };
+    let (mut left, right) = (bar("ltr"), bar("rtl"));
+    assert_ne!(left[10], left[90], "a quarter is filled");
+    left.reverse();
+    assert_eq!(left, right);
+}
+
+#[test]
 fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
     let width = exact_linux::font::width("wwwww");
     let render = |text, space, policy| {
@@ -120,6 +163,23 @@ fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
             assert!(render(word, space, policy) == wrapped, "{policy}, {space}");
         }
     }
+}
+
+#[test]
+fn a_line_shrinks_to_its_box_and_no_further_than_its_limit() {
+    let text = "Wednesday";
+    let width = exact_linux::font::width(text);
+    let render = |styles: &str| {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      text \"{text}\" width={width} height=40 line-height=\"40px\" white-space=\"nowrap\" overflow=\"hidden\" {styles}\n"
+        );
+        painted(&source, (160, 48))
+    };
+    // The line is as wide as its box at 16 px.
+    let fits = render("font-size=16");
+    assert!(render("font-size=32") != fits);
+    assert!(render("font-size=32 text-fit=\"shrink 50%\"") == fits);
+    assert!(render("font-size=32 text-fit=\"shrink 100%\"") == render("font-size=32"));
 }
 
 #[test]

@@ -54,6 +54,16 @@ pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
                 Some(PropId::AlertPart) if MASK & super::DIALOG_PART != 0 => {
                     |s| part_value(s).is_ok()
                 }
+                Some(PropId::InputMode)
+                    if MASK & super::FIELD != 0 && node.node_type == NodeType::Canvas as u8 =>
+                {
+                    |s| matches!(&*s.to_ascii_lowercase(), "text" | "none")
+                }
+                Some(PropId::InputMode)
+                    if MASK & super::FIELD != 0 && node.node_type == NodeType::View as u8 =>
+                {
+                    |_| false
+                }
                 _ if MASK & super::FIELD == 0 || node.node_type != NodeType::TextInput as u8 => {
                     continue;
                 }
@@ -135,7 +145,7 @@ pub type Effect = fn(u32, Option<f32>, Option<bool>, bool, &mut Sides);
 pub type Dialog = fn(&Properties) -> Result<(u32, String, u32), String>;
 pub type Part = fn(&Properties) -> Result<(Option<u32>, bool), String>;
 pub type Snap =
-    fn(&CoreSession, SlotId, u32, u8, [f32; 4], Option<(u32, u8, [f32; 2])>, &mut Sides);
+    fn(&CoreSession, SlotId, u32, u8, [f32; 4], Option<(u32, u8, bool, [f32; 2])>, &mut Sides);
 
 pub(super) fn dialog(props: &Properties) -> Result<(u32, String, u32), String> {
     let closes = closedby_value(
@@ -207,8 +217,8 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
     }
     row.markdown = if read(PropId::Markup)?.as_deref() == Some("markdown") {
         let data = read(PropId::Dataset)?.unwrap_or_default();
-        let paragraphs = string_property(&data, "markdown-paragraphs");
-        1 + u32::from(paragraphs.as_deref() == Some("true"))
+        let on = |key| u32::from(string_property(&data, key).as_deref() == Some("true"));
+        1 + on("markdown-paragraphs") + 4 * on("exact-block-handles")
     } else {
         0
     };
@@ -229,10 +239,17 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
     }
     row.correction_off |= u32::from(read(PropId::Autocorrect)?.as_deref() == Some("off"));
     row.spelling_off |= u32::from(read(PropId::Spellcheck)?.as_deref() == Some("false"));
-    let off = |prop: PropId| u32::from(props.flag(prop as u16) == Some(false));
-    row.substitutions_off = off(PropId::SmartQuotes)
-        | off(PropId::SmartDashes) << 1
-        | off(PropId::TextReplacement) << 2;
+    // Markdown is source: three hyphens are a divider, and a long dash is not.
+    let typed = row.markdown == 0;
+    let off = |prop: PropId, on| u32::from(!props.flag(prop as u16).unwrap_or(on));
+    row.substitutions_off = off(PropId::SmartQuotes, typed)
+        | off(PropId::SmartDashes, typed) << 1
+        | off(PropId::TextReplacement, true) << 2;
+    if crate::support::WRITING_SUGGESTIONS
+        && read(PropId::WritingSuggestions)?.as_deref() == Some("false")
+    {
+        row.substitutions_off |= 8;
+    }
     Ok(())
 }
 
@@ -435,7 +452,7 @@ pub(super) fn snap(
     node: u32,
     snap: u8,
     frame: [f32; 4],
-    port: Option<(u32, u8, [f32; 2])>,
+    port: Option<(u32, u8, bool, [f32; 2])>,
     sides: &mut Sides,
 ) {
     let (x, y, mandatory) = literal::scroll_snap_type_axes(snap);
@@ -457,7 +474,7 @@ pub(super) fn snap(
     if align == 0 {
         return;
     }
-    let Some((owner, owner_type, [dx, dy])) = port else {
+    let Some((owner, owner_type, rtl, [dx, dy])) = port else {
         return;
     };
     let (px, py, _) = literal::scroll_snap_type_axes(owner_type);
@@ -468,7 +485,12 @@ pub(super) fn snap(
             0
         }
     };
-    let (x_align, y_align) = (axis(px, false), axis(py, true));
+    // The scroller's direction says which side is the start (CSS Scroll Snap 1 §6.1).
+    let x_align = match axis(px, false) {
+        side @ (1 | 2) if rtl => 3 - side,
+        align => align,
+    };
+    let y_align = axis(py, true);
     if x_align != 0 || y_align != 0 {
         let [top, right, bottom, left] =
             super::scroll_edges(core, slot, true).map(|v| v as f32 / 64.);

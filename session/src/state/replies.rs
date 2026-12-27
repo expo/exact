@@ -1,6 +1,6 @@
 //! Authorize, deliver and report a reply from its own turn.
 use super::*;
-use crate::test_faults::{Faults, Hit, Release, Table};
+use crate::test_faults::{Faults, Held, Hit, Ready, Release, Table};
 
 #[derive(Default)]
 pub(super) struct Deferred {
@@ -9,9 +9,56 @@ pub(super) struct Deferred {
     replies: Vec<Pending>,
 }
 
+/// A request from `app.ts` that waits for `exact answer`.
+pub(super) struct Asking {
+    id: u64,
+    work: Seen,
+    /// Whether a command has reported it.
+    reported: bool,
+}
+
 enum Pending {
     Carrier(CapabilityInfo, Reply),
     Fixture(CapabilityInfo, Reply),
+    /// The reply to a numbered request from `app.ts`.
+    Request(Seen, Reply, u64),
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for State<E> {
+    fn live(&self, ticket: Ticket) -> bool {
+        self.test_live(ticket)
+    }
+
+    fn epoch(&self) -> u64 {
+        self.engine.read_engine().navigation_epoch()
+    }
+
+    fn request(&mut self, work: Seen, id: u64, faults: Option<&Faults>) -> Option<Reply> {
+        let Some(faults) = faults else {
+            self.asking = Some(Asking {
+                id,
+                work,
+                reported: false,
+            });
+            return None;
+        };
+        let reply = faults.lock().send(&work);
+        self.work.push(work.clone());
+        let reply = match reply {
+            Ok(reply) => reply,
+            // The function fails as it would on a lost connection.
+            Err(message) => {
+                let kind = exact_engine_api::FailureKind::Network;
+                return Some(Reply::Failed { kind, message });
+            }
+        };
+        if let Some(held) = &mut self.deferred {
+            held.replies.push(Pending::Request(work, reply, id));
+            return None;
+        }
+        self.held_replies.hold(&work, reply, Some(id)).err()
+    }
 }
 
 impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
@@ -49,16 +96,37 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
     }
 
     pub(super) fn land(&mut self, ticket: Ticket, held: E::Capability, reply: Reply) -> Verdict {
+        if matches!(reply, Reply::Response { .. } | Reply::Failed { .. }) {
+            let of_call = |asking: &mut Asking| asking.work.capability.ticket == ticket;
+            if let Some(Asking { id, work, .. }) = self.asking.take_if(of_call) {
+                self.released.push_back(Ready {
+                    capability: work.capability,
+                    reply,
+                    request: Some(id),
+                });
+                return Verdict::Accepted;
+            }
+        }
         if self.test_work.is_some() && self.test_live(ticket) {
             let work = &self.books.held[&ticket].1;
             if let Some(ready) = self.sends.replies(&work.target) {
-                if ready.iter().any(|(cap, _)| cap.ticket == ticket) {
+                if ready.iter().any(|r| r.capability.ticket == ticket) {
                     return Verdict::Consumed;
                 }
-                ready.push((work.capability.clone(), reply));
+                ready.push(Ready {
+                    capability: work.capability.clone(),
+                    reply,
+                    request: None,
+                });
                 return Verdict::Delayed;
             }
         }
+        let epoch = self.engine.read_engine().navigation_epoch();
+        let reply = match self.actor_calls.remove(&ticket) {
+            // A reset can overtake an answer of the actor, and it fails the call.
+            Some((asked, source)) if asked != epoch => crate::carried::retired(&source),
+            _ => reply,
+        };
         let mut saved = None;
         let landed = self
             .engine
@@ -82,8 +150,13 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     pub fn enable_test_work(&mut self, table: &Table) {
         self.deferred = table.before_data.then(Deferred::default);
-        self.pending_failures = table.watch_failures.then(|| Ok(Vec::new()));
+        self.pending_failures = Some(Ok(Vec::new()));
         self.test_work = Some(std::mem::take(&mut self.work));
+    }
+
+    /// Tell the test which deferrals have held a reply.
+    pub fn record_met(&mut self, faults: &Faults) {
+        faults.lock().held_replies(self.held_replies.take_met());
     }
 
     /// Observe each release once, independently of when its reply lands.
@@ -92,32 +165,59 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         for mut work in std::mem::take(self.test_work.as_mut().expect("test session")) {
             let mut table = faults.lock();
             let ticket = work.capability.ticket;
-            if !self.test_live(ticket) {
-                table.observe_fetch(&work);
-            } else if self.subscribe(ticket, &table) {
-                work.headers
-                    .push(("Accept".into(), "text/event-stream".into()));
-                table.observe_fetch(&work);
-            } else {
+            if work.headers.iter().any(|(_, v)| v.contains('\u{1}')) {
+                let seal = self.engine.read_engine().account_seal().unwrap_or_default();
+                match table.secrets.sign(&work.headers, seal) {
+                    Ok(labels) => {
+                        table.secret_headers.insert(ticket, labels);
+                    }
+                    Err(unsigned) => {
+                        if unsigned.absent {
+                            table.unsigned.insert(ticket);
+                        }
+                        if self.test_live(ticket) {
+                            let reply = Reply::Failed {
+                                kind: exact_engine_api::FailureKind::Refused,
+                                message: unsigned.why,
+                            };
+                            if let Err(why) = self.test_delivery(ticket, reply, false) {
+                                table.error(why);
+                            }
+                            served = true;
+                        }
+                        continue;
+                    }
+                }
+            }
+            let live = self.test_live(ticket);
+            if live && !self.subscribe(ticket, &mut table) {
                 served |= table.deliver(Release::Fetch(&work), |reply, fixture| {
                     self.test_delivery(ticket, reply, fixture)
                 });
+            } else {
+                if live {
+                    self.streams[&ticket].ask(&mut work.headers);
+                }
+                table.observe_fetch(&work);
             }
             self.work.push(work);
         }
-        if self.asked.is_empty() && self.streams.is_empty() {
-            return served;
-        }
+        self.subscribe_asked(faults);
+        served | self.serve_stream(&mut faults.lock())
+    }
+
+    /// Start the schedules of the streams that the engine asked for, and leave other calls. An
+    /// event or a released reply can open another stream, and no carrier answers one.
+    pub fn subscribe_asked(&mut self, faults: &Faults) {
         let mut table = faults.lock();
         if !table.streams.is_empty() {
             for ticket in std::mem::take(&mut self.asked) {
-                if self.test_live(ticket) && !self.subscribe(ticket, &table) {
+                if self.test_live(ticket) && !self.subscribe(ticket, &mut table) {
                     self.asked.push(ticket);
                 }
             }
-            served |= self.serve_stream(&mut table);
+            self.check_joined(&mut table);
         }
-        served
     }
 
     pub fn test_live(&self, ticket: Ticket) -> bool {
@@ -126,13 +226,20 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
 
     /// A second delivery can clear this failure before the driver reads the next step.
     pub(super) fn record_test_failure(&mut self, ticket: Ticket, verdict: Verdict) {
+        if matches!(verdict, Verdict::Accepted | Verdict::ReplyRefused) {
+            let target = self.books.held[&ticket].1.target.clone();
+            self.record_stream_failure(ticket, target);
+        }
+    }
+
+    /// Record the failure of `target`, one of the resources that read the call `ticket`.
+    pub(super) fn record_stream_failure(&mut self, ticket: Ticket, target: String) {
         let Some(Ok(events)) = &mut self.pending_failures else {
             return;
         };
-        if !matches!(verdict, Verdict::Accepted | Verdict::ReplyRefused) {
-            return;
-        }
-        match self.engine.test_failure(&self.books.held[&ticket].1) {
+        let mut work = self.books.held[&ticket].1.clone();
+        work.target = target;
+        match self.engine.test_failure(&work) {
             Ok(Some(failure)) => events.push(failure),
             Ok(None) => {}
             Err(why) => self.pending_failures = Some(Err(why)),
@@ -147,21 +254,45 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
     }
 
-    /// Keep what a TypeScript call requested in the batch it was made in.
-    pub fn sent(&mut self, requests: &mut Vec<Seen>) {
-        self.work.append(requests);
-    }
-
     /// Leave a call pending because its HTTP reply is withheld.
     pub fn withhold(&mut self, ticket: Ticket) {
         self.withheld.insert(ticket);
+    }
+
+    /// Remember a call of the session actor, which a reset of navigation ends.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn ask_actor(&mut self, ticket: Ticket, source: &str) {
+        let epoch = self.engine.read_engine().navigation_epoch();
+        self.actor_calls.insert(ticket, (epoch, source.into()));
+    }
+
+    /// Leave the `calls` that `app.ts` has not answered pending, and forget all but the
+    /// `requests` it waits for, with their held replies.
+    pub fn wait_for_scripts(&mut self, calls: BTreeSet<Ticket>, requests: BTreeSet<u64>) {
+        let waits = |id| requests.contains(&id);
+        let outstanding = &self.books.outstanding;
+        (self.actor_calls).retain(|ticket, _| outstanding.contains(ticket));
+        self.waited.extend(&calls);
+        self.scripted = calls;
+        self.asking.take_if(|asking| !waits(asking.id));
+        self.held_replies.retain_requests(waits);
+        self.requests = requests;
+    }
+
+    /// The request that `app.ts` waits for, if no command has reported it yet.
+    pub(super) fn new_asking(&mut self) -> Option<Seen> {
+        let asking = self.asking.as_mut().filter(|asking| !asking.reported)?;
+        asking.reported = true;
+        Some(asking.work.clone())
     }
 
     /// Withheld calls wait for HTTP, so a replay reads them as outstanding too.
     pub(super) fn outstanding(&self) -> Vec<Seen> {
         let calls = self.withheld.intersection(&self.books.outstanding);
         let calls = calls.map(|ticket| self.books.held[ticket].1.clone());
-        self.books.outstanding().into_iter().chain(calls).collect()
+        let work = self.books.outstanding().into_iter();
+        let asking = self.asking.iter().map(|asking| asking.work.clone());
+        work.chain(calls).chain(asking).collect()
     }
 
     pub fn hold_browser(&mut self, ticket: Ticket) -> bool {
@@ -178,23 +309,66 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         })
     }
 
-    pub(super) fn test_send(&mut self, slot: String, defer: bool) -> Result<(), String> {
-        let plan = self.engine.read_engine().plan();
-        let declares = |name: &str| name.split('#').next() == Some(&slot);
-        if !(plan.mutations.iter()).any(|m| declares(plan.str(m.name))) {
-            return Err(format!(
-                "No component has a mutation `{slot}`. In `send saved = save()`, the name is `saved`."
-            ));
+    pub(super) fn drop_cancelled_replies(&mut self) {
+        let live = &self.books.outstanding;
+        self.streams.retain(|ticket, _| live.contains(ticket));
+        let mut retire = |ticket, reply| {
+            if self.books.is_call(&ticket) {
+                self.saved_calls.insert(ticket, reply);
+            }
+        };
+        self.held_replies.retain_live(live, &mut retire);
+        self.sends.retain_live(live, retire);
+    }
+
+    /// Defer or release the replies that a test step names.
+    pub(super) fn hold_replies(&mut self, op: Op) -> Result<Answer, Refused> {
+        if self.require_test().is_err() {
+            return Ok(Answer::Verdict(Verdict::AppRefused));
         }
+        match op {
+            Op::TestSend { slot, defer } => self.test_send(slot, defer),
+            Op::TestDefer(selector) => self.held_replies.defer(selector),
+            // A reply to a mutation whose send is also deferred waits for `release send`.
+            Op::TestRelease { selector, times } => self
+                .held_replies
+                .release(&selector, times)
+                .map(|held| self.released.extend(held)),
+            _ => unreachable!("only a deferral or a release holds replies"),
+        }
+        .map_err(|why| Refused::new(Code::Malformed, why))?;
+        Ok(Answer::Verdict(Verdict::Accepted))
+    }
+
+    pub(super) fn test_send(&mut self, slot: String, defer: bool) -> Result<(), String> {
+        crate::test_faults::sends(self.engine.read_engine().plan(), &slot)?;
         if defer {
             return self.sends.defer(slot);
         }
+        let held = self.sends.release(&slot)?;
+        self.land_held(held)
+    }
+
+    pub fn next_released(&mut self) -> Option<Ready> {
+        self.released.pop_front()
+    }
+
+    pub fn land_released(&mut self, ready: Ready, faults: Option<&Faults>) {
+        if let (Err(why), Some(faults)) = (self.land_held(vec![ready]), faults) {
+            faults.lock().error(why);
+        }
+    }
+
+    fn land_held(&mut self, held: Held) -> Result<(), String> {
         // A continuation can cancel another reply or start a queued send.
-        for (capability, reply) in self.sends.release(&slot)? {
-            if self.test_live(capability.ticket) {
-                let verdict = self.answer(capability, reply);
-                if !verdict.delivered() {
-                    return Err(format!("Could not release send {slot} ({verdict:?})"));
+        for ready in held {
+            if self.test_live(ready.capability.ticket) {
+                let target = ready.capability.ticket;
+                let verdict = self.answer(ready.capability, ready.reply);
+                if !verdict.delivered() && verdict != Verdict::Delayed {
+                    return Err(format!(
+                        "Could not release the reply to request {target} ({verdict:?})"
+                    ));
                 }
             }
         }
@@ -211,10 +385,12 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         }
         self.browsers.remove(&ticket);
         let value = exact_plan::Value::record(vec![exact_plan::Value::str("dismissed")]);
-        self.answer(
-            self.books.held[&ticket].1.capability.clone(),
-            Reply::Called(Ok(value.to_bytes())),
-        )
+        let reply = Reply::Called(Ok(value.to_bytes()));
+        let work = &self.books.held[&ticket].1;
+        match self.held_replies.hold(work, reply, None) {
+            Ok(()) => Verdict::Delayed,
+            Err(reply) => self.answer(work.capability.clone(), reply),
+        }
     }
 
     pub fn waiting_for_calls(&self) -> bool {
@@ -224,7 +400,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                     && !self.streams.contains_key(t)
                     && !self.browsers.contains(t)
                     && !self.withheld.contains(t)
+                    && !self.scripted.contains(t)
                     && !self.sends.holds(&self.books.held[t].1)
+                    && !self.held_replies.holds(t)
             })
     }
 
@@ -256,7 +434,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 .push(Pending::Carrier(seen.capability.clone(), reply));
             return false;
         }
-        self.land(ticket, capability.clone(), reply) != Verdict::Delayed
+        match self.held_replies.hold(seen, reply, None) {
+            Ok(()) => false,
+            Err(reply) => self.land(ticket, capability.clone(), reply) != Verdict::Delayed,
+        }
     }
 
     pub fn release_data(&mut self, until: &Until, faults: &Faults) {
@@ -270,8 +451,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         };
         for pending in held.replies {
             match pending {
-                Pending::Carrier(cap, reply) => {
+                Pending::Carrier(cap, reply) if self.books.is_call(&cap.ticket) => {
                     self.called(cap.generation, cap.ticket, reply);
+                }
+                // A request the case could not sign has a refusal and no fixture.
+                Pending::Carrier(cap, reply) if self.test_live(cap.ticket) => {
+                    if let Err(why) = self.inject(cap, reply) {
+                        faults.lock().error(why);
+                    }
                 }
                 Pending::Fixture(cap, reply) if self.test_live(cap.ticket) => {
                     let mut table = faults.lock();
@@ -280,7 +467,16 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         Err(why) => table.error(why),
                     }
                 }
-                Pending::Fixture(..) => {}
+                Pending::Request(work, reply, id) if self.requests.contains(&id) => {
+                    if let Err(reply) = self.held_replies.hold(&work, reply, Some(id)) {
+                        self.released.push_back(Ready {
+                            capability: work.capability,
+                            reply,
+                            request: Some(id),
+                        });
+                    }
+                }
+                Pending::Carrier(..) | Pending::Fixture(..) | Pending::Request(..) => {}
             }
         }
         if held.collected {
@@ -295,12 +491,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         fixture: bool,
     ) -> Result<Option<Seen>, String> {
         let capability = self.books.held[&ticket].1.capability.clone();
-        // Only a burst holds explicit faults and synchronous module replies.
-        if let Some(held) = self
-            .deferred
-            .as_mut()
-            .filter(|d| d.burst || matches!(reply, Reply::Response { .. }))
-        {
+        if let Some(held) = self.holding(&reply, fixture) {
             held.replies.push(if fixture {
                 Pending::Fixture(capability, reply)
             } else {
@@ -311,8 +502,23 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.inject(capability, reply).map(Some)
     }
 
+    /// `before data` holds what the test answers, and a burst every reply.
+    fn holding(&mut self, reply: &Reply, fixture: bool) -> Option<&mut Deferred> {
+        let answer = match reply {
+            Reply::Response { .. } => true,
+            Reply::Called(_) => fixture,
+            _ => false,
+        };
+        self.deferred.as_mut().filter(|d| d.burst || answer)
+    }
+
     fn inject(&mut self, capability: CapabilityInfo, reply: Reply) -> Result<Seen, String> {
         let ticket = capability.ticket;
+        let work = &self.books.held[&ticket].1;
+        let reply = match self.held_replies.hold(work, reply, None) {
+            Ok(()) => return Ok(work.clone()),
+            Err(reply) => reply,
+        };
         let verdict = self.answer(capability, reply);
         if verdict.delivered() || verdict == Verdict::Delayed {
             Ok(self.books.held[&ticket].1.clone())

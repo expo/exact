@@ -170,7 +170,7 @@ final class NativeMount {
   func configure(
     owner: AnyObject, parent: ExactNativeView, node: UInt32, generation: UInt32,
     payload: String, accepted: Bool = false, deferMount: (() -> Void)? = nil,
-    measure: @escaping (CGSize) -> Void = { _ in },
+    measure: @escaping (CGSize, CGFloat?) -> Void = { _, _ in },
     deliver: @escaping (SceneNativeEvent, String) -> Void
   ) throws {
     let sep = payload.utf8.firstIndex(of: 0)
@@ -190,6 +190,20 @@ final class NativeMount {
     if let instance, unchanged, self.identifier == identifier {
       if !accepted { stage(host) }
       do {
+        // Applying a scene turns animations off, but a mounted view can start its own.
+        CATransaction.begin()
+        defer { CATransaction.commit() }
+        #if os(macOS)
+          // An animation group around the apply would animate every change of the update.
+          let animates = !NSAnimationContext.current.allowsImplicitAnimation
+        #else
+          let animates = host.animatesUpdates
+          let enabled = UIView.areAnimationsEnabled
+          if animates { UIView.setAnimationsEnabled(true) }
+          defer { UIView.setAnimationsEnabled(enabled) }
+        #endif
+        // UIKit starts no animation while layer actions are off, as they are beside a canvas.
+        if animates { CATransaction.setDisableActions(false) }
         try instance.setProps(props)
         #if !os(macOS)
           syncContainerMask(parent, instance.containerAutoresizingMask)
@@ -234,9 +248,9 @@ final class NativeMount {
           self.pendingEvents?.append { deliver(kind.scene, value) }
         }
       },
-      onIntrinsicSize: { [weak self] size in
+      onIntrinsicSize: { [weak self] size, firstBaseline in
         guard let self, self.nonce == mine else { return }
-        measure(size)
+        measure(size, firstBaseline)
       })
     #if DEVELOPMENT
       let result = Result { try factory.create(module: module, props: props, events: events) }

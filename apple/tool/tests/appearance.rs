@@ -7,6 +7,8 @@ mod hourly;
 mod progressive_blur;
 #[path = "appearance/solid_direct_corner_radius.rs"]
 mod solid_direct_corner_radius;
+#[path = "appearance/system_background.rs"]
+mod system_background;
 use exact_apple_tool::{
     build::{self, Options},
     root,
@@ -221,6 +223,7 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
 
 // Gesture input
 private func gestureMotionVisual(_: SessionView?, _: UInt64, _: GestureProbe.Sample) -> (CATransform3D, CGFloat)? { nil }
+private func followDragTimeline(_: SessionView?, _: UInt64, _: CGPoint) {}
 
 typealias SceneScrollBase = SceneTapScroll
 typealias SceneContentBase = UIView
@@ -399,6 +402,8 @@ final class SessionView: UIView {
     let dialogues = DialogStub()
     let modals = ProbeSheets()
     var controllers = [UInt64: UIViewController]()
+    var contentRect: CGRect { bounds }
+    var viewport: CGSize { bounds.size }
     var entryByNode: [UInt32: ExactSceneEntry] { snapshot?.mounts ?? [:] }
     func finishSheetDismissal(_ group: UInt32, _ owner: (UInt64, UInt32, UInt32)) {
         fatalError("unexpected sheet dismissal")
@@ -696,6 +701,7 @@ final class SessionView: UIView {
             var row = ExactSceneTransform()
             row.node = id
             row.scale = 1
+            row.scale_y = 1
             row.tx = x
             row.ty = y
             row.tz = z
@@ -736,6 +742,7 @@ final class SessionView: UIView {
         let presenter = TransformHost.ensure(on: self)
         func present(_ scale: Float) {
             row.scale = scale
+            row.scale_y = scale
             row.tx = -Float(box.bounds.width) * 0.5 * (1 - scale)
             s.transform = row
             presenter.sync(id, on: self)
@@ -819,6 +826,7 @@ final class SessionView: UIView {
         row.tx = 0
         for value: Float in [1, 0.5] {
             row.scale = value
+            row.scale_y = value
             s.transform = row
             presenter.sync(id, on: self)
         }
@@ -826,6 +834,51 @@ final class SessionView: UIView {
         check((rotated?.fromValue as? NSNumber)?.doubleValue == 1 &&
               (rotated?.toValue as? NSNumber)?.doubleValue == 0.5,
               "rotation changed the scale endpoints")
+
+        // Each axis has its own factor, and the two are one property.
+        row.angle = 0
+        row.scale_timing.duration = 1
+        box.layer.removeAllAnimations()
+        box.layer.speed = 0
+        func scale(_ x: Float, _ y: Float) {
+            row.scale = x
+            row.scale_y = y
+            s.transform = row
+            presenter.sync(id, on: self)
+            CATransaction.flush()
+            box.layer.timeOffset += 0.5
+            CATransaction.flush()
+        }
+        func expect(_ x: [Double], _ y: [Double]?, _ message: String) {
+            let tracks = ["x", "y"].map { axis -> [Double]? in
+                let key = "exact.transform.scale." + axis
+                guard let track = box.layer.animation(forKey: key) as? CABasicAnimation else { return nil }
+                return ([track.fromValue, track.toValue].map { ($0 as! NSNumber).doubleValue } + [track.duration])
+                    .map { ($0 * 100).rounded() / 100 }
+            }
+            check(tracks == [x, y], message + ": \(tracks)")
+        }
+        scale(0, 1)
+        box.layer.removeAllAnimations()
+        scale(1, 1)
+        expect([0, 1, 1], nil, "the height moved with the width")
+        let half = box.layer.presentation()!.affineTransform()
+        check(abs(half.a - 0.5) < 0.01 && half.d == 1, "half way changed more than the width")
+        scale(1, 0.5)
+        expect([0.5, 1, 1], [1, 0.5, 1], "a new height left the width on its old clock")
+        scale(0.5, 2)
+        expect([0.75, 0.5, 1], [0.75, 2, 1], "one axis turned back on its own clock")
+        scale(1, 0.5)
+        box.layer.removeAllAnimations()
+        for (y, hits) in [(CGFloat(19), true), (21, false)] {
+            let point = box.convert(CGPoint(x: box.center.x, y: box.center.y + y), from: self)
+            check((box.hitTest(point, with: nil) != nil) == hits, "a press \(y) points below the centre")
+        }
+        box.layer.speed = 1
+        box.layer.timeOffset = 0
+        row.angle = 90
+        scale(0.5, 0.5)
+        box.layer.timeOffset = 0
 
         // A gesture takes the layer before the transform removal arrives.
         let outgoing = box.layer.transform
@@ -935,6 +988,51 @@ final class SessionView: UIView {
         _ = presenter.release(id)
         check(hidden && shown && follows && outer.allSatisfy { $0.animation(forKey: fadeKey) == nil },
               "the outer shadows did not follow the highlight opacity")
+
+        // A box that moves and grows, turns back halfway and then takes one more shadow.
+        row.transitions = 4 | 8
+        (row.angle, row.scale, row.scale_y) = (0, 1, 1)
+        (row.translate_timing.duration, row.height_timing.duration) = (0.8, 0.8)
+        func grow(_ height: CGFloat, _ x: Float) {
+            row.tx = x
+            s.transform = row
+            presenter.sync(id, on: self)
+            (box.bounds.size.height, box.center.y) = (height, height / 2)
+            presenter.finish(in: self)
+        }
+        func copies(_ count: Int) -> Bool {
+            ["transform.translation.x", "bounds.size.height", "position.y"].allSatisfy { key in
+                let tracks = ([box.layer] + (shadows[id] ?? [])).map { layer -> [Double] in
+                    guard let track = layer.animation(forKey: "exact." + key) as? CABasicAnimation else { return [] }
+                    return [track.beginTime, track.duration]
+                        + [track.fromValue, track.toValue].map { ($0 as! NSNumber).doubleValue }
+                }
+                return tracks.count == count + 1 && tracks.allSatisfy { !$0.isEmpty && $0 == tracks[0] }
+            }
+        }
+        // Core Animation keeps a track on a layer in the tree until the clock of the layer ends it.
+        let late = CALayer()
+        for shadow in outer + [late] { layer.addSublayer(shadow) }
+        func hold(_ speed: Float, _ time: Double) {
+            for l in [box.layer, late] + outer { (l.speed, l.timeOffset) = (speed, time) }
+            CATransaction.flush()
+        }
+        hold(0, 2)
+        grow(80, 0)
+        grow(160, 40)
+        let started = copies(2)
+        hold(0, 2.4)
+        grow(80, 0)
+        let turned = copies(2)
+        shadows[id] = outer + [late]
+        presenter.finish(in: self)
+        let joined = copies(3)
+        _ = presenter.release(id)
+        let left = shadows[id]!.flatMap { $0.animationKeys() ?? [] }
+        check(started && turned && joined && left.isEmpty,
+              "the outer shadows did not follow the moving box")
+        hold(1, 0)
+        for shadow in outer + [late] { shadow.removeFromSuperlayer() }
         shadows.removeValue(forKey: id)
         s.effects.removeValue(forKey: id)
         applyNativeAppearance(id)
@@ -979,7 +1077,7 @@ final class SessionView: UIView {
             let rect = CGRect(x: 0, y: 0, width: 8, height: 8)
             let host = SessionView(frame: rect, identity: 1, exactApp: nil, isPrimary: true, rooted: true)
             GestureInput().checkLift(in: host, check)
-            checkVoice(s, check)
+            checkTransitions(s, check)
         }
         checkScalePivot(s, check)
         checkScrollHits(window, s, check)
@@ -1328,7 +1426,7 @@ final class SessionView: UIView {
             source("gradient/NativeGradient.swift"),
             source("gradient/UIKitGradient.swift"),
             source("swift/NativeAppearance.swift"),
-            source("swift/Hover.swift"),
+            source("hover/Hover.swift"),
             source("swift/ButtonCaption.swift"),
             source("glass/ButtonConfiguration.swift"),
             source("swift/Button.swift"),
@@ -1376,7 +1474,7 @@ final class SessionView: UIView {
             "only-top-sheet": ["the inner sheet bypassed the outer sheet"],
             "stale-gradient": ["the gradient reversed or missed the box"],
             "flush-gesture": ["gesture drew before the rest of the frame"],
-            "omit-fade-shadow": ["the outer shadows did not follow the highlight opacity"],
+            "omit-fade-shadow": ["the outer shadows did not follow the highlight opacity", "the outer shadows did not follow the moving box"],
             "omit-translation-shadow": ["translation missed the shadow"],
             "omit-gesture-shadow": ["outer shadow missed the first gesture sample"],
             "scroll-surface-occludes": ["front scroller hides overflowing control behind it"],

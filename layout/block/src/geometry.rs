@@ -40,11 +40,11 @@ pub(crate) fn block_margins(
 /// margin, or its automatic margins' share of the room it leaves (CSS 2 §10.3.3).
 #[inline]
 pub(super) fn margin_start(s: &BoxStyle, m: LayoutSides, inner: U, width: U) -> U {
-    if s.margin[3] != LengthValue::Auto {
+    if !s.margin[3].is_auto() {
         return m.left;
     }
     let spare = ((inner - m.right).max(Z) - width).max(Z);
-    if s.margin[1] == LengthValue::Auto {
+    if s.margin[1].is_auto() {
         U::from_raw(spare.raw() / 2)
     } else {
         spare
@@ -284,7 +284,7 @@ impl Metrics {
                 self.grows[0] = s.automatic_content_minimum(0);
             }
         } else if self.size == [None; 2] && !sp.ignore_own_size[0] {
-            if s.min_size[1] != LengthValue::Auto {
+            if !s.min_size[1].is_auto() {
                 self.min[0] = self.clamp(0, raw(self.min[1], 0));
             }
             if self.max[1] != U::MAX {
@@ -344,15 +344,13 @@ impl Metrics {
             grows: [false; 2],
         };
         for a in 0..2 {
-            if !sp.ignore_own_bounds[a]
-                && (s.min_size[a] != LengthValue::Auto || s.max_size[a] != LengthValue::Auto)
-            {
+            if !sp.ignore_own_bounds[a] && (!s.min_size[a].is_auto() || !s.max_size[a].is_auto()) {
                 [metrics.min[a], metrics.max[a]] = sp.border_limits(s, a, edges[a], calc)?;
             }
             if let Some((fixed, definite)) = sp.fixed[a] {
                 metrics.size[a] = Some(fixed);
                 metrics.definite[a] = definite.0;
-            } else if !sp.ignore_own_size[a] && s.size[a] != LengthValue::Auto {
+            } else if !sp.ignore_own_size[a] && !s.size[a].is_auto() {
                 let mut specified = sp.border_size(s, a, s.size[a], edges[a], calc)?;
                 if a == 0 && specified.is_none() && s.size[a].is_stretch() {
                     if let Available::Definite(w) = sp.available[0] {
@@ -600,7 +598,8 @@ impl crate::MeasuredBlockFrame {
         let dir = ctx.tree.style(ctx.node).writing.direction;
         self.clear_float_run(style.clear, dir);
         let side = usize::from(!left(style.float, dir));
-        self.float_run[side] = self.float_run[side] + outer.max_content;
+        // A float pulled out by its margin leaves the boxes beside it their width.
+        self.float_run[side] = self.float_run[side] + outer.max_content.max(Z);
         let sum = self.float_run[0] + self.float_run[1];
         self.intrinsics.max_content = self.intrinsics.max_content.max(sum);
         self.float_run_peak = self.float_run_peak.max(sum);

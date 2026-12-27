@@ -38,6 +38,7 @@ let ExactOriginLater = ExactOriginRetry(raw: 1)
 let ExactOriginBusy = ExactOriginRetry(raw: 2)
 
 func measureStyledText() {}
+func attachRangeReader(_: SessionView, _: UnsafeMutableRawPointer) {}
 
 @MainActor
 final class StubState {

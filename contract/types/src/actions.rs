@@ -25,6 +25,29 @@ pub(super) struct Names<'c> {
 }
 
 impl<'c> Names<'c> {
+    /// A match arm may be unreachable to the type probe until a handler types its subject.
+    pub(super) fn discover_keys(&self, ct: &mut ComponentTypes) {
+        if !self
+            .c
+            .mutations
+            .iter()
+            .any(|m| m.mode == contract_syntax::MutationMode::Parallel)
+        {
+            return;
+        }
+        for effect in self
+            .c
+            .actions
+            .iter()
+            .flat_map(|a| a.effects())
+            .filter(|e| e.keyed)
+        {
+            if let Some(&i) = self.mutations.get(effect.target) {
+                std::sync::Arc::make_mut(&mut ct.send_keys).insert(i, Ty::Unknown);
+            }
+        }
+    }
+
     pub(super) fn new(c: &'c Component) -> Self {
         let first = |it: &mut dyn Iterator<Item = &'c str>| {
             let mut m = std::collections::HashMap::new();
@@ -63,7 +86,30 @@ pub(super) fn check_body(
         bindings,
         written: Vec::new(),
     };
-    cx.block(&action.body, scope, &Lets::default());
+    if let Some((assignment, value, path)) = shapes
+        .route_slot
+        .as_deref()
+        .and_then(|slot| contract_syntax::inline::routes::result_call(&action.body, slot))
+    {
+        if path.is_none() {
+            if let Some(want) = shapes.route_returns.get(&action.span) {
+                match infer(value, scope, shapes) {
+                    Err(e) => cx.sink.push(e),
+                    Ok(have) if !checks::accepts_expr(want, value, &have, scope, shapes) => {
+                        cx.sink.push(TypeError::new(
+                            "route-result",
+                            format!("The result has type `{have}`. Return `{want}` to match the receiving action."),
+                            value.span(),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        cx.block(&[assignment], scope, &Lets::default());
+    } else {
+        cx.block(&action.body, scope, &Lets::default());
+    }
     cx.written
 }
 
@@ -366,6 +412,7 @@ impl Cx<'_, '_> {
                         *span,
                     );
                 };
+                super::mutations::send_key(&c.mutations[mi], mi, stmt, self.ct, scope, shapes)?;
                 if matches!(
                     source.as_str(),
                     "startActivity" | "updateActivity" | "endActivity"
@@ -379,14 +426,21 @@ impl Cx<'_, '_> {
                         *span,
                     )?;
                 }
-                let mut params = Vec::with_capacity(args.len());
-                for (i, arg) in args.iter().enumerate() {
+                let result = self.ct.mutations[mi].clone();
+                let own = match source.as_str() {
+                    exact_plan::SHARE_SEND => Some(checks::commands::share_send(
+                        args, scope, shapes, &result, *span,
+                    )?),
+                    _ => crate::text_ranges::send(source, args, scope, shapes, &result, *span)?,
+                };
+                let built_in = own.is_some();
+                let mut params = own.unwrap_or_default();
+                for (i, arg) in args.iter().enumerate().filter(|_| !built_in) {
                     params.push(match crate::activity_option_type(source, i) {
                         Some(ty) => ty,
                         None => crate::source_argument(arg, i, source, scope, shapes)?,
                     });
                 }
-                let result = self.ct.mutations[mi].clone();
                 if args.is_empty() && matches!(source.as_str(), "exactSignIn" | "exactSignOut") {
                     crate::account::fields(source, &result, shapes, *span)?;
                 } else {
@@ -531,7 +585,7 @@ fn read_too_early(stmt: &Stmt, scope: &Scope, lets: &Lets<'_>) -> Option<TypeErr
             names(expr, &mut Vec::new(), &mut reads)
         }
         Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
-            for a in args {
+            for a in args.iter().chain(stmt.send_key()) {
                 names(a, &mut Vec::new(), &mut reads);
             }
         }

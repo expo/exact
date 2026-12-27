@@ -133,6 +133,11 @@ fn declaration(
     (names.is_empty() && !styles::root_value(&patch) && !styles::paired_shadow(&patch))
         .then_some(())?;
     let text = styles::declaration(&patch, style, plan).ok()?;
+    let mut text = crate::native_caption::place(plan, site as usize, style, text);
+    if style == StyleId::Display {
+        // The rule for every viewport places the content, also while the box is hidden.
+        text.truncate(text.find(';')? + 1);
+    }
     let text = if style == StyleId::Display
         && crate::preview::pointer_grid(plan, &plan.node(NodesId(site)))
     {
@@ -155,7 +160,8 @@ fn declaration(
 impl Sheet {
     /// CSS selects the initial styles even if another expression needs the
     /// viewport at activation. Only a presentation-only plan retires the reads.
-    pub fn lower_media_styles(&mut self, plan: &mut exact_plan::Plan) {
+    /// `templates` keeps tints live, as in `lower`.
+    pub fn lower_media_styles(&mut self, plan: &mut exact_plan::Plan, templates: bool) {
         use std::fmt::Write;
 
         if !plan
@@ -182,6 +188,7 @@ impl Sheet {
                 if exact_plan::bytecode::is_literal(plan, plan.code(binding.expr))
                     || style == StyleId::Direction
                     || (style == StyleId::TextColor && !plan.axes.is_empty())
+                    || style == StyleId::TintColor && templates
                     || !styles::STYLES.iter().any(|(id, ..)| *id == style)
                     || size && (node.node_type != NodeType::View as u8 || node.arm.is_some())
                 {
@@ -246,16 +253,24 @@ impl Sheet {
                 self.bindings.insert(id.0);
                 "!important"
             };
-            let accent = if style == StyleId::ColorScheme
-                && crate::tint::enabled(&view)
-                && crate::mode::style(&view, &view.node(NodesId(site)), StyleId::AccentColor)
-                    .is_none()
-            {
-                crate::tint::AGAIN
-            } else {
-                ""
+            let first = match style {
+                StyleId::ColorScheme
+                    if crate::tint::enabled(&view)
+                        && crate::mode::style(
+                            &view,
+                            &view.node(NodesId(site)),
+                            StyleId::AccentColor,
+                        )
+                        .is_none() =>
+                {
+                    crate::tint::AGAIN.into()
+                }
+                StyleId::Display => {
+                    crate::native_caption::place(&view, site as usize, style, String::new())
+                }
+                _ => String::new(),
             };
-            write!(self.css, "{selector}{{{accent}{off}{priority}}}").unwrap();
+            write!(self.css, "{selector}{{{first}{off}{priority}}}").unwrap();
             for (query, on) in rules {
                 write!(self.css, "@media {query}{{{selector}{{{on}{priority}}}}}").unwrap();
             }
@@ -421,7 +436,7 @@ impl<'a> Inputs<'a> {
     }
 }
 
-fn literal(plan: &mut exact_plan::Plan, value: &Value) -> Code {
+pub(crate) fn literal(plan: &mut exact_plan::Plan, value: &Value) -> Code {
     let mut asm = Asm::new();
     match value {
         Value::Number(n) => asm.number(*n),
@@ -449,7 +464,8 @@ fn literal(plan: &mut exact_plan::Plan, value: &Value) -> Code {
     }
 }
 
-pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
+/// `templates` keeps tints live, because a tinted template needs more than a color.
+pub(crate) fn lower(plan: &mut exact_plan::Plan, templates: bool) -> Sheet {
     let mut sheet = Sheet::default();
     if !declared(plan) {
         return sheet;
@@ -476,6 +492,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan) -> Sheet {
             };
             if !styles::STYLES.iter().any(|(id, ..)| *id == style)
                 || style == StyleId::TextColor && !plan.axes.is_empty()
+                || style == StyleId::TintColor && templates
             {
                 continue;
             }
@@ -590,7 +607,8 @@ fn passive(
         }
     }
     for (_, region) in plan.regions_at(parent, Some(arm)) {
-        let constant = exact_plan::bytecode::is_literal(plan, plan.code(region.subject));
+        let constant = exact_plan::bytecode::is_literal(plan, plan.code(region.subject))
+            || crate::baked_arms::branch(plan, region.subject).is_some();
         if region.kind != RegionKind::When || !(constant || inputs.read(region.subject).is_some()) {
             return false;
         }
@@ -716,7 +734,7 @@ mod sizes {
     fn sheet(source: &str) -> Sheet {
         let mut plan = contract::compile(source).unwrap();
         let mut sheet = Sheet::default();
-        sheet.lower_media_styles(&mut plan);
+        sheet.lower_media_styles(&mut plan, false);
         sheet
     }
 

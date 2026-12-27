@@ -56,6 +56,76 @@ fn source(style: &str, cardless: bool) -> String {
     source
 }
 
+/// Rows with artwork before the title, and rows that hide one line, in both directions.
+fn titles() -> String {
+    let mut source = String::from(
+        r#"component App:
+  state wide = false
+  state open = false
+  action widen:
+    wide = !wide
+  action edit:
+    open = !open
+  view:
+    column:
+      button "Widen" press=widen testId="widen"
+      button "Edit" press=edit testId="edit"
+"#,
+    );
+    for dir in ["ltr", "rtl"] {
+        writeln!(
+            source,
+            r#"      list listStyle="inset-grouped" direction="{dir}" testId="{dir}":"#
+        )
+        .unwrap();
+        source.push_str(
+            r#"        section:
+          row testId="deck" border-bottom-width=(open ? 0 : none):
+            view width=(wide ? 40 : 24) height=36 background-color="AccentColor"
+            text "Vocabulary"
+          if open:
+            row testId="editor":
+              text "Name"
+          row testId="lines":
+            view width=(wide ? 40 : 24) height=36:
+              image "/cover.png" alt="" width=20 height=20
+            column:
+              text "Grammar"
+              text "12 cards"
+          button press=edit testId="valued":
+            view width=(wide ? 40 : 24) height=36 border-radius=18:
+              text "A"
+            text "Verbs" white-space="nowrap" overflow="hidden"
+            text "8"
+          row testId="padded" border-bottom-width=none:
+            view width=(wide ? 40 : 24) height=36 background-color="AccentColor"
+            column padding-left=20 align-items="center" flex=1 min-width=0:
+              text "Adverbs"
+          row testId="wrapped":
+            view width=(wide ? 40 : 24) height=36 background-color="AccentColor"
+            text "Adjectives that stand after their noun and need more than one line in this row, whatever the width of the page around the list" padding=12 text-align="center" overflow="hidden" flex=1 min-width=0
+          row testId="placed" position="relative":
+            view width=(wide ? 40 : 24) height=36 background-color="AccentColor"
+            text "Pronouns"
+          row testId="badged":
+            view width=(wide ? 40 : 24) height=36 position="relative" background-color="AccentColor":
+              text "1" position="absolute" top=0 right=0
+            text "Prefixes"
+          row testId="hung":
+            view width=(wide ? 40 : 24) height=36 background-color="AccentColor"
+            text "Particles"
+            text "3" position="absolute" top=0 right=0
+          row testId="above":
+            view width=36 height=36 background-color="AccentColor"
+            text "Above"
+          row testId="below" border-top-width=0:
+            text "Below"
+"#,
+        );
+    }
+    source
+}
+
 fn edges(hidden: usize) -> String {
     let mut source = String::from(
         r#"component App:
@@ -209,6 +279,94 @@ fn grouped_list_browser_products() {
                 text `Item ${s}.${i}`
 "#;
         emit(format!("window-{development}"), window.into());
+        for kind in ["whole", "window"] {
+            // Only a virtualized list scrolls to a row by key.
+            let (window, jump) = if kind == "window" {
+                (
+                    " virtualized=true estimated-item-height=120",
+                    r#"scrollIntoView("list", day, block="start")"#,
+                )
+            } else {
+                ("", "selected = day")
+            };
+            let days = |head: &str, label: &str, component: &str| {
+                format!(
+                    r#"component App:
+  state selected = 0
+  state days = 60
+  action choose(day: number):
+    selected = day
+  action jump(day: number):
+    {jump}
+  action count(n: number):
+    days = n
+  view:
+    column width=400:
+      button "Jump" press=jump(45) testId="jump"
+      button "Fewer" press=count(20) testId="fewer"
+      button "More" press=count(70) testId="more"
+      list id="list" listStyle="inset-grouped"{window} height=500 testId="list":
+        for day in range(days) key=day:
+          section testId=`day-${{day}}`:
+{head}            row:
+              button `Day ${{day + 1}}` press=choose(day) testId=`choose-${{day}}`
+{label}            footer:
+              if selected == day:
+                text "Includes new cards"
+{component}"#
+                )
+            };
+            emit(format!("optional-{kind}-{development}"), days("", "", ""));
+            emit(
+                format!("optional-headed-{kind}-{development}"),
+                // A row whose component has a state is built before it comes into view.
+                days(
+                    "            header:\n              text `Week ${day}`\n",
+                    "            row:\n              Visits()\n",
+                    "component Visits:\n  state visits = 0\n  view:\n    text `${visits} visits`\n",
+                ),
+            );
+        }
+        for word in ["", " compact"] {
+            let days = r#"
+        section:
+          header testId="heading":
+            strong "This week and the weeks before it"
+          row testId="card-0":
+            text "One"
+          footer:
+            text "Note"
+        section:
+          row testId="card-1":
+            text "Two"
+        section:
+          row testId="card-2":
+            text "Three"
+        section:
+          header testId="ordinary":
+            text "Data source"
+          row testId="card-3":
+            text "Four"
+"#;
+            let looped = r#":
+        for s in range(20) key=s:
+          section:
+            row min-height=60 testId=`loop-${s}`:
+              text `Item ${s}`
+"#;
+            let name = word.trim();
+            emit(
+                format!("look-days{name}-{development}"),
+                format!("component App:\n  view:\n    column width=260:\n      list listStyle=\"inset-grouped{word}\" testId=\"list\":{days}"),
+            );
+            for window in ["", " virtualized=true estimated-item-height=84"] {
+                let kind = if window.is_empty() { "whole" } else { "window" };
+                emit(
+                    format!("look-{kind}{name}-{development}"),
+                    format!("component App:\n  view:\n    column width=400:\n      list listStyle=\"inset-grouped{word}\"{window} height=400 testId=\"list\"{looped}"),
+                );
+            }
+        }
         emit(
             format!("window-route-{development}"),
             r#"routes nav:
@@ -231,6 +389,35 @@ component App:
             section:
               row min-height=120:
                 text `Item ${i}`
+"#
+            .into(),
+        );
+        emit(
+            format!("counts-{development}"),
+            r#"use Badge, Count from "exact:content"
+routes nav:
+  home "/"
+  notes "/notes"
+component App:
+  state unread = 128
+  state open = 0
+  action change:
+    unread = 0
+    open = 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button "Change" press=change
+      list listStyle="inset-grouped":
+        section:
+          link href="/notes" testId="notes":
+            text "Notes about the garden and all that grows in it"
+            Count(value=unread)
+          link href="/notes" testId="tasks":
+            text "Tasks"
+            Count(value=open)
+          link href="/notes" testId="badge":
+            text "Drafts" flex=1 min-width=0
+            Badge(label="0", tint=none)
 "#
             .into(),
         );
@@ -505,6 +692,47 @@ component App:
             .into(),
         );
         emit(
+            format!("footer-role-{development}"),
+            r#"component App:
+  state listed = true
+  state hint = false
+  action toggle:
+    listed = !listed
+  action help:
+    hint = !hint
+  view:
+    main:
+      button "Toggle" press=toggle testId="toggle"
+      button "Help" press=help testId="help"
+      list listStyle="inset-grouped" role=(listed ? "list" : "group"):
+        section:
+          row:
+            text "Name"
+          footer:
+            if hint:
+              text "Enter a name"
+"#
+            .into(),
+        );
+        emit(
+            format!("footer-{development}"),
+            r#"component App:
+  state name = ""
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row testId="named":
+          input bind=name aria-label="Deck name" testId="field"
+        footer:
+          if name == "":
+            text "Enter a deck name"
+      section:
+        row testId="next":
+          text "Review settings"
+"#
+            .into(),
+        );
+        emit(
             format!("symbols-{development}"),
             r#"component App:
   state presses = 0
@@ -527,6 +755,7 @@ component App:
 "#
             .into(),
         );
+        emit(format!("titles-{development}"), titles());
         emit(
             format!("bound-gap-{development}"),
             with_resource(

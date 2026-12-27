@@ -145,26 +145,6 @@ private final class MacMaterialView: NSView {
   }
 }
 
-// AppKit merges only descendants of the container's contentView. Keep the
-// same flipped coordinates as the scene, including when a toolbar wraps.
-private final class MacGlassContent: NSView {
-  weak var owner: SceneBoxView?
-  override var isFlipped: Bool { true }
-}
-
-func macGlassContent(_ view: NSView) -> NSView? {
-  if #available(macOS 26.0, *), view is SceneBoxView,
-    let group = view.subviews.first as? NSGlassEffectContainerView
-  {
-    return group.contentView
-  }
-  return nil
-}
-
-func macGlassOwner(_ view: NSView) -> UInt32? {
-  (view as? MacGlassContent)?.owner?.nodeId
-}
-
 func isAppBackdropSubview(_ view: NSView) -> Bool {
   if #available(macOS 26.0, *), view is NSGlassEffectContainerView { return true }
   return (view as? MacMaterialView)?.behindField == false
@@ -216,6 +196,7 @@ extension SessionView {
 
 @MainActor func removeAppMaterialFromBox(_ box: SceneBoxView, savingFor host: SessionView? = nil) {
   guard let backdrop = box.subviews.first, isAppBackdropSubview(backdrop) else { return }
+  if #available(macOS 26.0, *), backdrop is NSGlassEffectContainerView { box.childContainer = nil }
   backdrop.removeFromSuperview()
   guard #available(macOS 26.0, *), let host, let background = backdrop as? MacMaterialView,
     let glass = background.effect as? NSGlassEffectView
@@ -253,9 +234,8 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       removeAppMaterialFromBox(box)
       group = NSGlassEffectContainerView(frame: box.bounds)
       group.autoresizingMask = [.width, .height]
-      let content = MacGlassContent(frame: box.bounds)
-      content.owner = box
-      content.autoresizingMask = [.width, .height]
+      let content = box.makeContent()
+      content.translatesAutoresizingMaskIntoConstraints = true
       group.contentView = content
       box.addSubview(group, positioned: .below, relativeTo: box.subviews.first)
     }
@@ -303,9 +283,11 @@ func macHasMaterial(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       fixed
       ? CGFloat(face.corner_radius)
       : paintRadius > 0 ? paintRadius : CGFloat([2: 4, 3: 8, 4: 12][face.corner_style] ?? 8)
+    var tint = (face.flags & (1 << 6)) != 0 ? (face.tint_light, face.tint_dark) : nil
+    if tint == nil, case .glass(_, true) = material { tint = macButtonAccent(snapshot, id) }
     background.configure(
-      material, tinted: (face.flags & (1 << 6)) != 0, tintLight: face.tint_light,
-      tintDark: face.tint_dark, interactive: 0, radius: background.corners == nil ? radius : 0,
+      material, tinted: tint != nil, tintLight: tint?.0 ?? 0, tintDark: tint?.1 ?? 0,
+      interactive: 0, radius: background.corners == nil ? radius : 0,
       capsule: background.corners == nil && !fixed && face.corner_style == 5, active: active)
   }
 }

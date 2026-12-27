@@ -1,11 +1,12 @@
 //! Plan predicates for AppKit products, independent of host and archive configuration.
-use super::{has_prop, node_props, node_styles};
+use super::{has_prop, node_props};
+pub use exact_core_plan::inline_pills;
 pub use exact_core_plan::native_tables::{
     node_has, plan_uses_menu_placement, plan_uses_window_links,
 };
 use exact_core_plan::BindingKey;
 use exact_core_plan::{literal_value, presentation};
-use exact_plan::{Plan, Value};
+use exact_plan::{EventKind, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
 
 pub fn single_list_reorder(plan: &Plan) -> bool {
@@ -18,42 +19,44 @@ pub fn single_list_reorder(plan: &Plan) -> bool {
         })
 }
 
-pub fn titled_links(plan: &Plan) -> bool {
-    plan.nodes
-        .iter()
-        .any(|n| has_prop(plan, &n, PropId::Href) && has_prop(plan, &n, PropId::Title))
+/// Whether text can be a link, by its address or by its role and press, or a paragraph has to find
+/// the press on one of its elements.
+pub fn links(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| is_link(plan, &node))
+        || exact_core_link::plan_uses_inline_controls(plan)
+        || hovered_runs(plan)
+        || exact_core_plan::symbol_runs(plan)
 }
 
-pub fn plan_uses_form_controls(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|n| {
-        n.node_type == NodeType::Control as u8
-            && !matches!(
-                crate::admit::last_prop(plan, &n, PropId::Type)
-                    .and_then(|b| super::literal_string(plan, b.expr)),
-                Some("button" | "progress")
-            )
+/// Whether an element inside a paragraph hears the pointer.
+pub fn hovered_runs(plan: &Plan) -> bool {
+    exact_core_plan::any_run(plan, |node| {
+        exact_core_plan::handles(plan, node, EventKind::Hover)
     })
 }
 
-// The scene carries the role and selection, but no per-node appearance override.
-// A custom face excludes only its own family, so custom radios can coexist with plain tabs.
-pub fn plan_uses_segments(plan: &Plan, group: &str, item: &str, state: PropId) -> bool {
-    return_if!(!super::native_property(plan, &[state]) => false);
-    let mut has_group = false;
-    for node in plan.nodes.iter() {
-        for role in node_props(plan, &node).filter(|b| b.id == PropId::AccessibilityRole as u16) {
-            let name = super::literal_string(plan, role.expr);
-            if name.is_none_or(|r| r == group || r == item) {
-                let custom = node_styles(plan, &node).any(|b| {
-                    b.id == StyleId::Appearance as u16
-                        && super::literal_string(plan, b.expr) != Some("auto")
-                });
-                return_if!(custom => false);
-                has_group |= name != Some(item);
-            }
-        }
-    }
-    has_group
+pub fn titled_links(plan: &Plan) -> bool {
+    (plan.nodes.iter()).any(|node| is_link(plan, &node) && has_prop(plan, &node, PropId::Title))
+}
+
+fn is_link(plan: &Plan, node: &NodesRow) -> bool {
+    has_prop(plan, node, PropId::Href)
+        || node.node_type == NodeType::Text as u8
+            && exact_core_plan::handles(plan, node, EventKind::Press)
+            && crate::admit::last_prop(plan, node, PropId::AccessibilityRole)
+                .is_some_and(|role| super::names_role(plan, role.expr, &["link"]))
+}
+
+pub fn plan_uses_form_controls(plan: &Plan) -> bool {
+    exact_core_plan::needs_color_well(plan)
+        || plan.nodes.iter().any(|n| {
+            n.node_type == NodeType::Control as u8
+                && !matches!(
+                    crate::admit::last_prop(plan, &n, PropId::Type)
+                        .and_then(|b| super::literal_string(plan, b.expr)),
+                    Some("button" | "progress")
+                )
+        })
 }
 
 pub fn motion(plan: &Plan) -> (bool, bool, bool) {
@@ -64,7 +67,8 @@ pub fn motion(plan: &Plan) -> (bool, bool, bool) {
                     .is_some_and(|v| v.as_str().is_some_and(|s| s.trim() == "none"))
         })
     };
-    let layout = uses_timing(StyleId::LayoutTransition);
+    let layout =
+        uses_timing(StyleId::LayoutTransition) || presentation::uses_height_transition(plan);
     let transitions = layout || uses_timing(StyleId::Transition);
     let transform = transitions
         || exact_core_link::plan_uses_translate(plan)

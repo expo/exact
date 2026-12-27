@@ -20,22 +20,30 @@ pub fn host_viewport(width: f32, height: f32, font: f32) -> Viewport {
 }
 
 impl<E: Engine> SessionState<E> {
-    /// An idle measurement can still drain a queued input before its callback.
+    /// A measurement can drain a queued input before its callback, even when it changes
+    /// nothing or its controller has left the scene.
     #[doc(hidden)]
-    pub fn report_layout(
-        &mut self,
-        _: Option<ContentOwnerId>,
-        report: impl FnOnce(&mut E) -> Verdict,
-    ) -> i32 {
-        let error = match self.run_recorded(|loaded| report(&mut loaded.engine)) {
-            Ok((Verdict::Idle, false)) => return 0,
-            Ok((Verdict::Accepted | Verdict::Idle, _)) => {
+    pub fn report_layout(&mut self, report: impl FnOnce(&mut E) -> Verdict) -> i32 {
+        let error = match self.run_recorded(|loaded| {
+            // An earlier refusal must not explain this one.
+            loaded.engine.take_measure_error();
+            report(&mut loaded.engine)
+        }) {
+            Ok((Verdict::Idle | Verdict::StaleGeneration, false)) => return 0,
+            Ok((Verdict::Accepted | Verdict::Idle | Verdict::StaleGeneration, _)) => {
                 self.record(Ok(()));
                 return 1;
             }
-            Ok((verdict, _)) => format!(
-                "viewport update {verdict:?}; supply finite dimensions and insets and check viewport resources"
-            ),
+            Ok((verdict, _)) => {
+                let why = self
+                    .engine()
+                    .ok()
+                    .and_then(|e| e.engine.take_measure_error());
+                let why = why
+                    .as_deref()
+                    .unwrap_or("supply finite dimensions and insets and check viewport resources");
+                format!("viewport update {verdict:?}; {why}")
+            }
             Err(error) => error,
         };
         self.record(Err(error));
@@ -120,7 +128,7 @@ macro_rules! appkit_inset_entry {
                 return -1;
             };
             let s = &mut *raw.cast::<$session>();
-            s.report_layout(None, |engine| engine.$method(owner, $($arg),+))
+            s.report_layout(|engine| engine.$method(owner, $($arg),+))
         }
     )+};
     ($prefix:literal, $session:ty) => {
@@ -167,7 +175,7 @@ macro_rules! appkit_inset_entry {
             window: exact_engine_api::WindowInsets,
         ) -> i32 {
             let s = &mut *raw.cast::<$session>();
-            s.report_layout(None, |engine| engine.resize_with_window_insets(viewport, insets, window))
+            s.report_layout(|engine| engine.resize_with_window_insets(viewport, insets, window))
         }
     };
 }
@@ -178,15 +186,18 @@ macro_rules! appkit_window_entries {
     ($prefix:literal, $insets:ident, $sample:ident, $submit:ident) => {
         $crate::appkit_window_entries!(
             $prefix, "resize_with_window_insets", $insets, $submit,
-            () => (None, None)
+            () => (None, None, None, None)
         );
         $crate::appkit_window_entries!(
             $prefix, "resize_with_window_insets_and_preferences", $sample, $submit,
-            (has_scheme, dark, has_reader, reader) => (has_scheme.then_some(dark), has_reader.then_some(reader))
+            (has_scheme: bool, dark: bool, has_reader: bool, reader: bool, fullscreen: bool,
+                display: u32) =>
+                (has_scheme.then_some(dark), has_reader.then_some(reader), Some(fullscreen),
+                    Some(display))
         );
     };
     ($prefix:literal, $suffix:literal, $entry:ident, $submit:ident,
-        ($($flag:ident),*) => $scheme:expr) => {
+        ($($flag:ident: $ty:ty),*) => $scheme:expr) => {
         /// # Safety
         /// The session is live and exclusive. Non-null frames are readable.
         #[export_name = concat!($prefix, $suffix)]
@@ -201,15 +212,17 @@ macro_rules! appkit_window_entries {
             has_screen: bool,
             screen: SafeAreaInsets,
             frames: *const exact_engine_api::WindowFrames,
-            $($flag: bool,)*
+            $($flag: $ty,)*
         ) -> i32 {
-            let (system_dark, screen_reader) = $scheme;
+            let (system_dark, screen_reader, fullscreen, display) = $scheme;
             let window = exact_engine_api::WindowInsets {
                 content: has_content.then_some(content),
                 screen: has_screen.then_some(screen),
                 frames: frames.as_ref().copied(),
                 system_dark,
                 screen_reader,
+                fullscreen,
+                display,
             };
             let viewport = $crate::host_viewport(width, height, font);
             $submit(raw, viewport, insets, window)
@@ -322,6 +335,15 @@ scroll_geometry_entries!(
     cfg_attr(not(feature = "captured-archive"), no_mangle)
 );
 
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+crate::range_entries!(
+    Session,
+    cfg_attr(
+        any(not(feature = "captured-archive"), exact_apple_canvas),
+        no_mangle
+    )
+);
+
 #[repr(C)]
 pub struct ReservedRegions {
     rows: *const exact_core_plan::ReservedRegion,
@@ -390,7 +412,7 @@ macro_rules! document_chain_entry {
                 ));
                 return -1;
             };
-            s.report_layout(None, |engine| engine.resize_native(*sample, gap, bands))
+            s.report_layout(|engine| engine.resize_native(*sample, gap, bands))
         }
     };
 }
@@ -469,7 +491,7 @@ macro_rules! viewport_entries {
         #[$export]
         pub unsafe extern "C" fn $name(raw: *mut c_void, $($arg: $ty),+) -> i32 {
             let s = &mut *raw.cast::<$session>();
-            s.report_layout(None, |engine| engine.$method($($value),+))
+            s.report_layout(|engine| engine.$method($($value),+))
         }
     };
     ($prefix:literal, $engine:ty) => {
@@ -485,6 +507,11 @@ macro_rules! viewport_entries {
         );
         #[cfg(exact_host_appkit)]
         $crate::appkit_inset_entry!($prefix, $crate::captured_session::Session<$engine>);
+        #[cfg(any(exact_range_frames, not(exact_core_product)))]
+        $crate::range_entries!(
+            $crate::captured_session::Session<$engine>,
+            export_name = concat!($prefix, "read_ranges")
+        );
 
         $crate::viewport_entries!(@shared $prefix, $crate::captured_session::Session<$engine>, all());
 
@@ -536,7 +563,7 @@ macro_rules! viewport_entries {
                 ));
                 return -1;
             };
-            s.report_layout(None, |engine| engine.resize_placed(*sample, gap))
+            s.report_layout(|engine| engine.resize_placed(*sample, gap))
         }
 
         $crate::viewport_entries!(@update $session,

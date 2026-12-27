@@ -123,11 +123,30 @@ fn appkit_cold_boot_launch_order_and_initial_appearance() {
         }
         run(&args, true, &format!("{opened}{closed}"));
     }
+    for args in [
+        &["--exact-background", "--exact-script", "press:save"][..],
+        &["--exact-settings-dir", "settings"],
+        &["--exact-snapshot-png", "page.png", "--exact-probe"],
+        &["--exact-probe", "--exact-background"],
+    ] {
+        let error = run(args, false, "");
+        assert!(
+            error.contains("Provide --exact-probe <report.json>"),
+            "{error}"
+        );
+    }
+    let refused = "launch2.stop\nlaunch1.stop\ndelivery.refused\n";
+    let error = run(
+        &["--exact-background", "--fail-app"],
+        false,
+        &format!("launch1.start\nlaunch2.start\nmenu\nplan.read\nplan.load\n{refused}"),
+    );
+    assert!(error.contains("cannot open Resources/plan.bin"), "{error}");
     fs::remove_file(&plan).unwrap();
     let error = run(
         &["--exact-background"],
         false,
-        "launch1.start\nlaunch2.start\nmenu\nlaunch2.stop\nlaunch1.stop\n",
+        &format!("launch1.start\nlaunch2.start\nmenu\n{refused}"),
     );
     assert!(error.contains("cannot read Resources/plan.bin"), "{error}");
 }
@@ -195,6 +214,7 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
         ("", &[][..]),
         ("CFBundleURLTypes", &["--waits"]),
         ("CFBundleDocumentTypes", &["--waits"]),
+        ("UTExportedTypeDeclarations", &["--waits"]),
         ("", &["--delays", "0.75", "0.25", "0.75"]),
         ("", &["--delays", "0.25", "1.5", "1"]),
         ("", &["--delays", "inf", "0.25", "0.25"]),

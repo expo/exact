@@ -13,8 +13,6 @@ use alloc::rc::Rc;
 use exact_layout::*;
 use patch::try_patch_prev_block;
 
-const MAX_BLOCK_INLINE_DEPTH: u8 = 12;
-
 #[inline]
 pub(super) fn zero_gutter_overflow(s: &BoxStyle) -> bool {
     !s.has_gutter()
@@ -59,7 +57,6 @@ fn simple_child<'a>(
     tree: &'a dyn LayoutTree,
     ch: NodeKey,
     info: &NodeInfo<'_>,
-    depth: u8,
     cold: &mut ColdContext<'_>,
 ) -> Option<Source<'a>> {
     let cs = info.style;
@@ -75,8 +72,7 @@ fn simple_child<'a>(
                 return None;
             }
             if !info.children.is_empty() {
-                let simple = depth < MAX_BLOCK_INLINE_DEPTH
-                    && !info.has_leaf
+                let simple = !info.has_leaf
                     && plain_justify_items(cs)
                     && !content_alignment::Alignment::new(cs).is_active();
                 return simple.then_some(None);
@@ -84,14 +80,13 @@ fn simple_child<'a>(
             if !info.has_leaf {
                 return Some(None);
             }
-            if !cold.has_builtin_leaf()
-                || cs.leaf_sizing.is_replaced()
-                || matches!(cs.leaf_sizing, LeafSizing::Block { .. })
-            {
+            if !cold.has_builtin_leaf() {
                 return None;
             }
             let source = tree.leaf_source(ch).flatten();
-            return source.filter(|src| src.natural_block_is_final()).map(Some);
+            return source
+                .filter(|src| is_simple_leaf(cs, src.as_ref()))
+                .map(Some);
         }
         Display::Flex => zero_gutter_overflow(cs) && cold.has_builtin(Solver::Flex),
         Display::Grid | Display::GridLanes => {
@@ -99,11 +94,7 @@ fn simple_child<'a>(
         }
         _ => false,
     };
-    let simple = supported
-        && depth < MAX_BLOCK_INLINE_DEPTH
-        && !info.has_leaf
-        && !info.children.is_empty()
-        && !cs.uses_ratio();
+    let simple = supported && !info.has_leaf && !info.children.is_empty() && !cs.uses_ratio();
     simple.then_some(None)
 }
 
@@ -121,11 +112,13 @@ pub(crate) fn try_answer_cold_block(
         if cold.recording_obs() {
             return None;
         }
-        let sizes =
-            intrinsic::try_answer_cold_block_intrinsic(ctx.node, inp, ctx, cold, budget, 0)?;
+        let enough = cold.take_enough(inp);
+        let sizes = intrinsic::try_answer_cold_block_intrinsic(
+            ctx.node, inp, enough, ctx, cold, budget, 0,
+        )?;
         return Some(Ok(FrameAnswer::Intrinsic(sizes)));
     }
-    if cold.is_declined(ctx.node) {
+    if cold.is_declined(ctx.node, || gives_height(kind)) {
         return None;
     }
     let (QuestionKind::Layout(sp) | QuestionKind::Measure(sp)) = kind else {
@@ -180,16 +173,20 @@ fn try_answer_cold_block_inner(
     if depth == 0 && !simple() || s.is_scroll_container() && cold.has_patched(node) {
         return None;
     }
+    if s.is_scroll_container() && cold.keeps_rows(tree, (node, info), sp) {
+        cold.mark_transient_decline();
+        return None;
+    }
     let shrink_to_fit = s.position == Position::Static
         && sp.fixed[0].is_none()
         && sp.available[0] == Available::MaxContent
-        && s.size[0] == LengthValue::Auto
+        && s.size[0].is_auto()
         && info.deps.percentage[0] == 0
         && info.deps.calc[0] == 0;
     if s.position == Position::Static
         && sp.fixed[0].is_none()
         && !matches!(sp.available[0], Available::Definite(_))
-        && s.size[0] == LengthValue::Auto
+        && s.size[0].is_auto()
         && !shrink_to_fit
     {
         return None;
@@ -230,8 +227,15 @@ fn try_answer_cold_block_inner(
                 max_content_only: true,
                 ..Default::default()
             };
-            let sz =
-                intrinsic::try_answer_cold_block_intrinsic(node, &inp, ctx, cold, budget, depth)?;
+            let sz = intrinsic::try_answer_cold_block_intrinsic(
+                node,
+                &inp,
+                LayoutUnit::MAX,
+                ctx,
+                cold,
+                budget,
+                depth,
+            )?;
             metrics.size[0] = Some(sz.max_content);
             metrics.definite[0] = false;
         } else {
@@ -251,7 +255,7 @@ fn try_answer_cold_block_inner(
                 if cs.display != Display::Block
                     || !cinfo.children.is_empty()
                     || sidx == shrink_intrinsics.len()
-                    || simple_child(tree, ch, &cinfo, depth, cold).is_none()
+                    || simple_child(tree, ch, &cinfo, cold).is_none()
                 {
                     return None;
                 }
@@ -298,7 +302,8 @@ fn try_answer_cold_block_inner(
     let mut can_bookmark = kids.len() > 1
         && rec_obs
         && !shrink_to_fit
-        && super::resume::container(&metrics, s, sp, separate);
+        && (super::resume::container(&metrics, s, sp, separate)
+            || super::resume::scroll_container(tree, node, &metrics, s, sp));
 
     let mut leading = sp.margin_strut;
     let mut resolved_leading = sum(leading);
@@ -387,19 +392,22 @@ fn try_answer_cold_block_inner(
         }
         let solved = match reused {
             Ok((id, _))
-                if prev.is_none() && simple_child(tree, ch, cinfo, depth, cold).is_none()
+                if prev.is_none() && simple_child(tree, ch, cinfo, cold).is_none()
                     || !reusable_child_style_ok(cs, cinfo) =>
             {
                 ctx.arena.release(id);
                 None
             }
             Ok((id, _)) => ctx.arena.read_child(id, cs).map(|child| (id, 0, child)),
-            Err(earlier) => match simple_child(tree, ch, cinfo, depth, cold) {
+            Err(earlier) => match simple_child(tree, ch, cinfo, cold) {
                 Some(source) => {
                     let child = (ch, cinfo, source);
                     solve_simple_child(child, &child_space, earlier, ctx, cold, budget, depth)
                 }
-                None => None,
+                None => {
+                    cold.note_misfit(node);
+                    None
+                }
             },
         };
         let Some((child_id, child_run, child)) = solved else {
@@ -433,7 +441,9 @@ fn try_answer_cold_block_inner(
             flow_offset
         };
         if can_bookmark {
-            can_bookmark = super::resume::child_style_ok(cs)
+            let scrolls = scroll_port.is_some();
+            can_bookmark = super::resume::reusable_row(cs, scrolls)
+                && (!scrolls || super::resume::independent_height(tree, ch, cs, false))
                 && super::resume::child_fits(&child, m, flow_offset.x, inner_w, metrics.start.x);
         }
         if rec_obs && !(keeps_run && reused.is_ok_and(|(_, in_slot)| in_slot)) {
@@ -544,6 +554,7 @@ fn try_answer_cold_block_inner(
     if scroll_port.is_some() {
         budget.layout_work.scroll_rectangles += content.visits();
     }
+    let rows = (can_bookmark && scroll_port.is_some()).then_some((content, baselines));
     let (scroll, overflow) = content.finish_box(s, size, [false, false]);
 
     budget.charge((total_kids as u32) * 3 + 3);
@@ -572,7 +583,9 @@ fn try_answer_cold_block_inner(
     let id = ctx.arena.insert_box(key, sp, info, frag);
     if rec_obs {
         cold.set_last_serial(my_serial);
-        if can_bookmark {
+        if let Some((content, baselines)) = rows {
+            cold.record_scroll_bookmark(node, id, my_serial, content, baselines);
+        } else if can_bookmark {
             cold.record_bookmark(node, id, my_serial);
         }
     }
@@ -694,15 +707,22 @@ fn solve_container(
     let (ch, cinfo) = child;
     let solved = match cinfo.style.display {
         _ if cinfo.children.is_empty() => None,
-        Display::Block if !cold.is_declined(ch) => {
+        Display::Block
+            if depth + 1 < cold.depth()
+                && !cold.is_declined(ch, || child_space.fixed[1].is_some()) =>
+        {
             let saved = core::mem::replace(&mut cold.prev, child_prev);
+            let mark = cold.obs_mark();
             let res =
                 try_answer_cold_block_inner(child, child_space, None, ctx, cold, budget, depth + 1);
             cold.prev = saved;
+            if res.is_none() {
+                // The run that it recorded its children in does not end.
+                cold.truncate_obs(mark);
+            }
             let transient = cold.take_transient_decline();
             if res.is_none()
                 && !transient
-                && depth + 1 < MAX_BLOCK_INLINE_DEPTH
                 && child_space.available[0] != Available::MinContent
                 && child_space.available[1] != Available::MinContent
             {

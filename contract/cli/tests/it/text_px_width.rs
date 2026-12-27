@@ -2,10 +2,10 @@ use super::warnings::warned;
 
 #[test]
 fn plain_pixels_and_calculations_name_the_same_width_bound() {
-    // Both lengths reach the kernel's upper limit, so width wins the tie.
-    for width in ["50000000px", "calc(50000000px)"] {
+    // Both lengths are 48 in the kernel's precision, so width wins the tie.
+    for width in ["48.00000001px", "calc(48.00000001px)"] {
         let src = format!(
-            "component App:\n  view:\n    text \"Scale\" width=\"{width}\" max-width=\"40000000px\"\n"
+            "component App:\n  view:\n    text \"Scale\" width=\"{width}\" max-width=\"48px\"\n"
         );
         let (plan, warnings) = contract::compile_warned(&src);
         plan.unwrap();
@@ -81,7 +81,7 @@ fn text_px_width_leaves_fixed_fonts_and_unknown_values_alone() {
         "text \"Mon\" width=\"50%\" font-size=\"-exact-body\"",
         "text \"Mon\" width=0 font-size=\"-exact-body\"",
         "column width=48 display=\"none\"\n  text \"Mon\" font-size=\"-exact-body\"",
-        "column width=48\n  image \"symbol:heart\" font-size=\"-exact-body\"",
+        "column width=48\n  image \"symbol:heart\" alt=\"\" font-size=\"-exact-body\"",
     ] {
         let src = format!(
             "component App\n  view\n    column\n{}",
@@ -104,6 +104,24 @@ fn cases(views: &[(&str, bool)]) {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn text_width_leaves_a_phones_width_and_hidden_text_alone() {
+    cases(&[
+        // Text has to fit a phone at every size, so a box as wide as one holds it.
+        (
+            "column width=\"100%\" max-width=1072\n  text \"Mon\"",
+            false,
+        ),
+        ("column width=\"100%\" max-width=320\n  text \"Mon\"", false),
+        ("column width=\"100%\" max-width=319\n  text \"Mon\"", true),
+        // Only a screen reader reads it.
+        (
+            "text \"Mon\" position=\"absolute\" width=1 height=1 overflow=\"hidden\" opacity=0",
+            false,
+        ),
+    ]);
 }
 
 #[test]

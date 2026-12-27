@@ -1,4 +1,8 @@
 import AppKit
+import ExactAppModules
+
+import struct ExactModules.CallContext
+import enum ExactModules.ModuleCallError
 
 @MainActor final class SessionView: NSView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
@@ -57,6 +61,32 @@ func exact_app_modules_reply(
   return false
 }
 
+func exact_app_modules_issuer(
+  _ session: UnsafeMutableRawPointer, _ id: UInt64, _ length: inout Int
+) -> UnsafePointer<UInt8>? {
+  let name: StaticString = "save"
+  length = name.utf8CodeUnitCount
+  return id == 43 ? name.utf8Start : nil
+}
+
+/// The test reads the lines that these refusals log.
+@MainActor func refusePresentations() {
+  let view = SessionView()
+  let host = AppModuleHost.owned(by: view)
+  func refuse(_ id: UInt64, _ target: String, pressed: Bool = false, live: Bool = true) {
+    let context = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: id, origin: .app, userActivation: pressed,
+      foreground: true)
+    host.noteRefusal(view.session!, context, target, ModuleCallError.presentationRefused) { live }
+  }
+  refuse(43, "local/one.pick")
+  refuse(43, "local/one.pick")
+  refuse(42, "local/one.pick")
+  refuse(43, "local/one.pressed", pressed: true)
+  refuse(43, "local/one.retired", live: false)
+  AppModuleHost.detach(from: view)
+}
+
 @MainActor func verifyRequestRetirement() async {
   let view = SessionView()
   view.pumpAppModules()
@@ -80,4 +110,26 @@ func exact_app_modules_reply(
   precondition(
     view.refused == 1 && view.taken == (timerRan ? 1 : 0), "\(view.refused) \(view.taken)")
   AppModuleHost.detach(from: view)
+}
+
+/// A call waits for the dialogs of its press. A second call in that time is refused.
+@MainActor func verifyScreenWait() async {
+  let view = NSView()
+  let sdk = ExactSDKHost(anchor: view)
+  let module = ExactModuleContext()
+  func present(_ id: UInt64, wait: @escaping () async -> Void) async -> ModuleCallError? {
+    let call = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: id, origin: .userGesture,
+      userActivation: true, foreground: true)
+    sdk.begin(call, wait: wait, live: { true })
+    sdk.bind(module, call, grants: [])
+    do {
+      let _: Int = try await module.present(call) { _, _ in fatalError("no window") }
+      return nil
+    } catch { return error as? ModuleCallError }
+  }
+  var second: ModuleCallError?
+  let first = await present(1) { second = await present(2) { fatalError("a second call waited") } }
+  precondition(second == .busy(resource: "presentation"), "the first call did not wait")
+  precondition(first == .presentationRefused, "the wait lost its call")
 }

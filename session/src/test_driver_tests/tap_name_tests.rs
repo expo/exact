@@ -271,6 +271,29 @@ fn a_control_display_none_hides_does_not_share_a_name() {
 }
 
 #[test]
+fn a_command_that_only_a_menu_shows_is_tapped_by_its_test_id() {
+    let app = r#"component App:
+  state log = ""
+  action look:
+    log = log + "look "
+  view:
+    column:
+      input id="word" aria-label="Word"
+      button "Look Up" aria-controls="word" -exact-menu="selection only" press=look testId="look"
+"#;
+    assert_eq!(pressed(app, "  tap \"look\"\n"), "look ");
+    let hidden = app.replace("column:", "column display=\"none\":");
+    let (failures, log) = tapped(&hidden, "  tap \"look\"\n");
+    assert_eq!(failures, ["the Contract test's Tap was refused"]);
+    assert_eq!(log, "");
+    let (failures, log) = tapped(app, "  tap \"Look Up\"\n");
+    assert_eq!(
+        (failures, log),
+        (missing("Look Up").to_vec(), String::new())
+    );
+}
+
+#[test]
 fn a_name_is_read_on_the_dialog_and_menu_a_person_sees() {
     // Closed, the dialog and the menu hold no control.
     assert_eq!(pressed(SURFACES, "  tap \"Save\"\n"), "page ");
@@ -342,7 +365,7 @@ fn a_dialog_button_runs_its_press_before_its_command() {
 "#;
     assert_eq!(
         pressed(app, steps),
-        "yes close stay reopen leave cancel close open yes close "
+        "yes close stay reopen close leave cancel close open yes close "
     );
 }
 
@@ -411,6 +434,27 @@ fn back_targets_the_open_alert_even_when_a_label_shares_its_id() {
 }
 
 #[test]
+fn a_close_call_ends_the_open_alert_even_when_a_label_shares_its_id() {
+    let app = r#"component App:
+  state log = ""
+  action ask:
+    showModal("ask")
+  action leave:
+    close("ask")
+  action finish:
+    log = log + "finish "
+  view:
+    column:
+      text "Delete" id="ask"
+      button "Ask" press=ask
+      column id="ask" role="alertdialog" popover="manual" aria-label="Delete?" close=finish:
+        text "Delete this item?"
+        button "Leave" press=leave popovertarget="ask" popovertargetaction="hide"
+"#;
+    assert_eq!(pressed(app, "  tap \"Ask\"\n  tap \"Leave\"\n"), "finish ");
+}
+
+#[test]
 fn back_dismisses_the_first_dialog_with_the_open_id() {
     // The first dialog in the document is the last to mount.
     let app = r#"component App:
@@ -463,7 +507,7 @@ fn seeded_local_view_fixtures_bind_live_gestures_and_check_the_payload() {
     for (binding, why) in [
         (
             r#"{"event":"activated","args":["yes"]}"#,
-            r#"Action `activate` refused because Event(ControlPayload("invalid typed view event"))"#,
+            r#"Action `activate` refused because Event(ViewPayload("event activated does not match its declaration"))"#,
         ),
         (
             r#"{"event":"activate","args":[true]}"#,
@@ -596,12 +640,23 @@ fn seeded_local_view_fixtures_check_the_file_and_its_declarations() {
     fs::write(&file, valid).unwrap();
     load().unwrap();
     #[cfg(unix)]
-    for path in [file, module, dir.0.join("modules")] {
-        let saved = dir.0.join("saved");
-        fs::rename(&path, &saved).unwrap();
-        std::os::unix::fs::symlink(&saved, &path).unwrap();
-        refused("regular file");
-        fs::remove_file(&path).unwrap();
-        fs::rename(saved, path).unwrap();
+    {
+        use std::os::unix::fs::symlink;
+        let outside = Dir::fresh().unwrap();
+        for (path, saved, why) in [
+            (file, dir.0.join("saved"), "regular file"),
+            (dir.0.join("modules"), dir.0.join("saved"), "regular file"),
+            (module.clone(), outside.0.join("saved"), "npm workspace"),
+        ] {
+            fs::rename(&path, &saved).unwrap();
+            symlink(&saved, &path).unwrap();
+            refused(why);
+            fs::remove_file(&path).unwrap();
+            fs::rename(saved, path).unwrap();
+        }
+        // The folder of a module can be a link to a shared one.
+        fs::rename(&module, dir.0.join("shared")).unwrap();
+        symlink("../shared", &module).unwrap();
+        load().unwrap();
     }
 }

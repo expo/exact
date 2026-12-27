@@ -6,14 +6,14 @@ use contract_syntax::RouteParamKindAst;
 #[path = "routes_reserved.rs"]
 mod reserved;
 use reserved::Pattern;
-pub use reserved::{
-    check_mounts, check_reserved_paths, conflict, overlapping_captures, reservations, Reservation,
-};
+pub use reserved::{check_reserved_paths, conflict, reservations, shared_urls, Reservation};
 #[path = "routes_guards.rs"]
 mod guards;
+#[path = "routes_results.rs"]
+pub(crate) mod results;
 #[path = "routes_sheets.rs"]
 mod sheets;
-pub(super) use guards::check_route_guards;
+pub(super) use guards::{check_link_attrs, check_route_guards};
 pub use guards::{external_conflict, external_link, host_serves, under_prefix};
 #[path = "routes_params.rs"]
 mod params;
@@ -124,7 +124,7 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
         };
         let row = routes.rows.get(e.route);
         let pair = (id == "route-shadowed")
-            .then(|| conflict(file, table, Some(&table.routes[e.route].name), false))
+            .then(|| conflict(file, table, &table.routes[e.route].name))
             .flatten();
         let message = pair.unwrap_or_else(|| match row.and_then(|r| r.mount) {
             Some(at) => format!("{}. Check the fragment mounted at {at}", e.message),
@@ -292,7 +292,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                 return err(
                     "route-split-modal",
                     format!(
-                        "`split` on route `{}` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, or `notfound`",
+                        "`split` on route `{}` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, `inspector`, or `notfound`",
                         row.name
                     ),
                     row.span,
@@ -376,6 +376,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                             &format!("split route `{}`", row.name),
                             field,
                         )?;
+                        if let contract_syntax::Expr::Ident(name, _) = &field.value {
+                            shapes.route_empties.insert(name.clone());
+                        }
                     }
                     _ => {}
                 }
@@ -1179,13 +1182,15 @@ fn path_parts<'a>(
         .iter()
         .find(|r| r.name == name)
         .expect("Table::path checked the name");
+    // A route can hold raw text, such as a space. The link is an address.
+    let pattern = exact_route::canonical(&route.pattern);
     // Keep a static path as one literal so the runner never joins its segments.
     if args.len() == 1 {
-        return Ok(vec![PathPart::Text(route.pattern.clone())]);
+        return Ok(vec![PathPart::Text(pattern)]);
     }
     let mut values = positional.into_iter();
     let mut parts = Vec::new();
-    for (i, segment) in route.pattern.split('/').enumerate() {
+    for (i, segment) in pattern.split('/').enumerate() {
         if i > 0 {
             parts.push(PathPart::Text("/".into()));
         }
@@ -1301,7 +1306,9 @@ pub fn component_expressions<'a>(
         for stmt in body {
             match stmt {
                 Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => roots.push(expr),
-                Stmt::Command { args, .. } | Stmt::Send { args, .. } => roots.extend(args),
+                Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+                    roots.extend(args.iter().chain(stmt.send_key()))
+                }
                 Stmt::If {
                     cond,
                     then,

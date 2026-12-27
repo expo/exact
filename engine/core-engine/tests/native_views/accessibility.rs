@@ -43,18 +43,232 @@ fn advisory_updates_use_the_selected_property() {
             apply_next(&mut engine, &mut scene);
         }
         for (&node, name) in nodes.iter().zip(names) {
-            let expected = match name {
-                "decoration" => None,
-                _ if cfg!(exact_advisory) => hint,
+            let title = match name {
                 "button" => Some(if step == 0 { "Share" } else { "Send" }),
                 "field" => Some("Editor"),
                 _ => None,
             };
+            let expected = if !cfg!(exact_advisory) {
+                title.map(str::to_owned)
+            } else if cfg!(exact_host_appkit) {
+                let both = hint.map(|hint| format!("{}\0{hint}", title.unwrap_or_default()));
+                both.or(title.map(str::to_owned))
+            } else {
+                hint.filter(|_| name != "decoration").map(str::to_owned)
+            };
             let actual = scene
                 .row::<exact_scene::AdvisoryTitle>(node)
                 .map(|r| r.1.as_str());
-            assert_eq!(actual, expected, "{name} at step {step}");
+            assert_eq!(actual, expected.as_deref(), "{name} at step {step}");
         }
+    }
+}
+
+#[cfg(exact_access_options)]
+#[test]
+fn the_other_names_of_a_button_follow_its_description() {
+    let plan = contract::compile(include_str!(
+        "../../../../apple/tool/tests/accessibility/input-labels.contract"
+    ))
+    .unwrap();
+    let names = ["play", "clear", "next"];
+    let (mut engine, mut scene, nodes) = mount(plan, &names);
+    let hint = if cfg!(exact_host_appkit) {
+        "\0Word audio"
+    } else {
+        "Word audio"
+    };
+    let first = "\u{1}Play%20pronunciation\nListen%2C%20now%3A%20100%25\n\
+        %E3%82%82%E3%81%86%E4%B8%80%E5%BA%A6\n";
+    for (press, labels) in [(None, first), (Some(0), "\u{1}Stop\n"), (Some(1), "")] {
+        if let Some(button) = press {
+            let press = Event::Press {
+                node: nodes[button],
+            };
+            assert_eq!(engine.post(press), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+        let row = |node| {
+            let row = scene.row::<exact_scene::AdvisoryTitle>(node);
+            row.map(|r| r.1.to_string())
+        };
+        assert_eq!(row(nodes[0]), Some(format!("{hint}{labels}")));
+        assert_eq!(row(nodes[1]).as_deref(), Some("\u{1}Plain%20names\n"));
+        assert_eq!(row(nodes[2]), None);
+    }
+}
+
+#[cfg(all(exact_access_options, not(exact_host_appkit)))]
+#[test]
+fn the_start_of_a_touch_follows_the_page() {
+    let plan = contract::compile(include_str!(
+        "../../../../apple/tool/tests/accessibility/activation-point.contract"
+    ))
+    .unwrap();
+    let (mut engine, mut scene, nodes) = mount(plan, &["wave", "marker", "back", "take"]);
+    for share in ["0.8", "0.25"] {
+        let row = |node| {
+            let row = scene.row::<exact_scene::AdvisoryTitle>(node);
+            row.map(|r| r.1.to_string())
+        };
+        let wave = format!("\u{1}\u{1}{share} 0 0.4 0");
+        assert_eq!(row(nodes[0]), Some(wave));
+        assert_eq!(row(nodes[1]).as_deref(), Some("\u{1}\u{1}1 0 0 8"));
+        assert_eq!(row(nodes[2]), None);
+        // A plain text has its own access row, and a place that is no point leaves the middle.
+        let take = (share == "0.8").then_some("\u{1}\u{1}0 0 1 0");
+        assert_eq!(row(nodes[3]).as_deref(), take);
+        assert!(scene.row::<exact_scene::Authored>(nodes[3]).is_some());
+        if share == "0.8" {
+            let press = Event::Press { node: nodes[2] };
+            assert_eq!(engine.post(press), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+    }
+}
+
+#[test]
+fn a_stepper_moves_by_whole_steps_and_stops_at_the_last() {
+    use exact_scene::{FormControl, Text};
+    let plan = contract::compile(
+        r#"component Deck:
+  state perDay = 10
+  state log = ""
+  action choose(n: number):
+    perDay = n
+  action commit(n: number):
+    log = `${log}${n} `
+  view:
+    column:
+      input type="range" appearance="-exact-stepper" min=5 max=32 step=5 value=perDay input=choose change=commit aria-label="New cards" aria-valuetext=`${perDay} cards` testId="deck"
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["deck", "log"]);
+    let deck = scene.item(ids[0]).unwrap().node;
+    assert_eq!(Kind::of(deck.kind), Some(Kind::Stepper));
+    for (sent, kept, spoken) in [("15", 15., "15 cards"), ("32", 30., "30 cards")] {
+        for kind in [NativeEvent::ControlInput, NativeEvent::ControlChange] {
+            let event = Event::Native {
+                target: Target::new(scene.header.revision, deck.node, deck.generation),
+                kind,
+                request: 0,
+                value: sent.into(),
+            };
+            assert_eq!(engine.post(event), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+        let row = scene.row::<FormControl>(deck.node).unwrap().0;
+        assert_eq!((row.value, row.min, row.max, row.step), (kept, 5., 32., 5.));
+        assert_eq!(scene.row::<Text>(deck.node).unwrap().1, spoken);
+    }
+    assert_eq!(scene.row::<Text>(ids[1]).unwrap().1, "15 30 ");
+}
+
+/// A host has no native control to read the number of a spinbutton that the app draws.
+#[test]
+fn an_own_spinbutton_speaks_its_text_or_its_number() {
+    use exact_scene::Text;
+    let plan = contract::compile(
+        r#"component Order:
+  state quantity = 1
+  action adjust(key: string):
+    quantity = key == "ArrowUp" ? quantity + 1 : quantity - 1
+  view:
+    column:
+      column role="spinbutton" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=quantity aria-valuetext=(quantity == 1 ? "1 box" : "") testId="boxes":
+        text "Boxes"
+      column role="group" aria-valuetext="Other" testId="group":
+        text "Other"
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["boxes", "group"]);
+    engine.install_key_receiver();
+    let boxes = scene.item(ids[0]).unwrap().node;
+    assert_eq!(scene.row::<Text>(boxes.node).unwrap().1, "1 box");
+    assert!(scene.row::<Text>(ids[1]).is_none());
+    for (key, spoken) in [("ArrowUp", "2"), ("ArrowUp", "3"), ("ArrowDown", "2")] {
+        let event = Event::Native {
+            target: Target::new(scene.header.revision, boxes.node, boxes.generation),
+            kind: NativeEvent::Key,
+            request: 0,
+            value: format!("{key}\n{key}\nfalse\nfalse"),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(scene.row::<Text>(boxes.node).unwrap().1, spoken);
+    }
+}
+
+#[test]
+fn only_an_alert_that_asks_for_it_is_critical() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      dialog id="plain" role="alertdialog" aria-label="Delete?" testId="plain":
+        text "The row goes."
+        button "Cancel" commandfor="plain" command="close"
+      dialog id="lost" role="alertdialog" -exact-severity="critical" aria-label="Quit?" testId="lost":
+        text "The last save failed."
+        button "Cancel" commandfor="lost" command="close"
+"#,
+    )
+    .unwrap();
+    let (_, scene, nodes) = mount(plan, &["plain", "lost"]);
+    let critical = |node: u32| {
+        let row = scene.row::<exact_scene::Authored>(node).unwrap().0;
+        row.state & exact_scene::state::CRITICAL != 0
+    };
+    assert_eq!([0, 1].map(|i| critical(nodes[i])), [false, true]);
+}
+
+/// Bit 9 says that there is a neutral value, and bits 10 to 31 say where on the track it is.
+#[test]
+fn slider_neutral_value_follows_its_bounds_and_clears_without_moving_the_thumb() {
+    use exact_scene::FormControl;
+    let plan = contract::compile(
+        r#"component Player:
+  state slowest = 0.5
+  state anchor = "1"
+  action widen:
+    slowest = 0
+  action leave:
+    anchor = "5"
+  action clear:
+    anchor = ""
+  view:
+    column:
+      input type="range" min=slowest max=2 step=0.25 value=1.25 -exact-neutral-value=anchor aria-label="Speed" testId="speed"
+      button "Widen" press=widen testId="widen"
+      button "Leave" press=leave testId="leave"
+      button "Clear" press=clear testId="clear"
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene, ids) = mount(plan, &["speed", "widen", "leave", "clear"]);
+    let neutral = |scene: &Snapshot| {
+        let row = scene.row::<FormControl>(ids[0]).unwrap().0;
+        assert_eq!((row.value, row.max, row.step), (1.25, 2., 0.25));
+        assert_eq!(row.flags & 511, 4);
+        let part = f64::from(row.flags >> 10) / f64::from(u32::MAX >> 10);
+        (row.flags & (1 << 9) != 0).then_some((part * 1e6).round())
+    };
+    assert_eq!(neutral(&scene), Some(333_333.));
+    for (button, expected) in [(1, Some(500_000.)), (2, Some(1_000_000.)), (3, None)] {
+        assert_eq!(
+            engine.post(Event::Press { node: ids[button] }),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut scene);
+        assert_eq!(neutral(&scene), expected);
     }
 }
 

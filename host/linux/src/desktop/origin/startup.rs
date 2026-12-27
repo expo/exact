@@ -98,11 +98,12 @@ impl<'a> Startup<'a> {
                 LIMIT,
                 move || notify.wake(),
                 move |launch, selection| {
+                    let links = api::window_links(selection.plan().plan());
                     open_collecting(
                         selection,
                         &font,
                         size,
-                        api::desktop_links(),
+                        links,
                         launch,
                         #[cfg(test)]
                         |_| {},

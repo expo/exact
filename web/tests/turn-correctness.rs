@@ -76,10 +76,22 @@ fn publish_files(
         {
             std::fs::rename(&out, dest.join(name)).unwrap();
         } else if regions.is_dir() {
-            // A stand-alone document still needs its external scripts.
-            let site = dest.join(name);
-            std::fs::create_dir(&site).unwrap();
-            std::fs::rename(regions, site.join("regions")).unwrap();
+            // A stand-alone document still needs the external scripts that it names. The other
+            // documents of its site, which stay behind, can name more.
+            let html = std::fs::read_to_string(out.join("index.html")).unwrap();
+            let own: Vec<_> = (std::fs::read_dir(regions).unwrap())
+                .map(|file| file.unwrap())
+                .filter(|file| html.contains(file.file_name().to_str().unwrap()))
+                .collect();
+            if !own.is_empty() {
+                let site = dest.join(name);
+                std::fs::create_dir(&site).unwrap();
+                std::fs::create_dir(site.join("regions")).unwrap();
+                for file in own {
+                    std::fs::rename(file.path(), site.join("regions").join(file.file_name()))
+                        .unwrap();
+                }
+            }
         }
     }
     result
@@ -233,12 +245,16 @@ fn literal_regions_survive_css_expansion() {
 #[test]
 fn a_page_with_its_own_scroll_box_has_no_literal_regions() {
     let source = include_str!("commit-windows/handoff-literal/app.contract");
-    for (own, split) in [
-        ("", true),
-        (" overflow-y=\"auto\" scroll-restoration=\"manual\"", false),
+    for (name, own, split) in [
+        ("literal-page-box", "", true),
+        (
+            "literal-own-box",
+            " overflow-y=\"auto\" scroll-restoration=\"manual\"",
+            false,
+        ),
     ] {
         let source = format!("{source}      column height=40{own}:\n        text \"Own\"\n");
-        let site = publish_with("literal-own-box", &source, false, |_| ());
+        let site = publish_with(name, &source, false, |_| ());
         let detail = &site.result["regions"]["templates"]["detail"];
         assert_eq!(detail.is_string(), split, "{detail}");
     }
@@ -984,16 +1000,18 @@ fn covered_members_fixture_publishes() {
         }
         // Brotli document ceilings include mount admission and refusal settlement, and
         // the single control writer the bound search field links (LLP 1172.011.000 §7).
+        // The queue for early presses (§9) adds 317, 306, 301 and 288 release bytes to `member-shared`,
+        // `-window`, `-scroller` and `member-routed`.
         for (name, source, release, dev) in [
-            ("member-shared", shared, 13448, 21321),
-            ("member-shared-window", &shared_window, 15367, 23390),
-            ("member-shared-scroller", &shared_scroller, 14453, 22303), // Task placement adds 12 Brotli bytes.
+            ("member-shared", shared, 13765, 21321),
+            ("member-shared-window", &shared_window, 15868, 23390),
+            ("member-shared-scroller", &shared_scroller, 14779, 22303), // Task placement adds 12 Brotli bytes.
             // Only the held field listens for its release: +5 development.
-            ("member-shared-equal", &shared_equal, 13443, 21327),
+            ("member-shared-equal", &shared_equal, 13511, 21327),
             (
                 "member-routed",
                 routed,
-                13530, // Visit slots retain their accepted values and roll back edited cells.
+                13818, // Visit slots retain their accepted values and roll back edited cells.
                 21404,
             ),
             ("member-selector-3", &small_selector, 10367, 17753),
@@ -1075,11 +1093,14 @@ fn covered_members_fixture_publishes() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The document with a fixed name for each module, in the order of its import map. A name is a
-/// digest of the module, whose letters alone move the Brotli size of the scripts that list it.
+/// The document with a fixed name for each module. A name is a digest of the module: its letters,
+/// and the place they give it in the import map, move the Brotli size of the scripts that list it.
+/// The fixed names follow the order in which the document uses the modules outside that map.
 fn with_fixed_module_names(root: &Path, file: &str) -> String {
     let mut html = script_bytes::activation::document(root, file);
-    let map = html.find("importmap").unwrap_or(0);
+    let map = html.find("importmap").unwrap_or(html.len());
+    let end = map + html[map..].find("</script>").unwrap_or(0);
+    let scripts = format!("{}{}", &html[..map], &html[end..]);
     let mut modules: Vec<_> = std::fs::read_dir(root.join("regions"))
         .into_iter()
         .flatten()
@@ -1090,13 +1111,25 @@ fn with_fixed_module_names(root: &Path, file: &str) -> String {
             let integrity = name.replace('-', "+").replace('_', "/");
             let place = |text: &str| text.find(&name).or_else(|| text.find(&integrity));
             place(&html)?;
-            Some((place(&html[map..]), name, integrity))
+            let used = place(&scripts).unwrap_or(usize::MAX);
+            Some((used, name, integrity))
         })
         .collect();
     modules.sort();
     for (index, (_, name, integrity)) in modules.iter().enumerate() {
         let fixed = fixed_name(index, name.len());
         html = html.replace(name, &fixed).replace(integrity, &fixed);
+    }
+    with_sorted_integrity(html)
+}
+
+fn with_sorted_integrity(mut html: String) -> String {
+    const START: &str = "\"integrity\":{";
+    if let Some(start) = html.find(START).map(|at| at + START.len()) {
+        let end = start + html[start..].find('}').unwrap();
+        let mut entries: Vec<_> = html[start..end].split(',').collect();
+        entries.sort_unstable();
+        html.replace_range(start..end, &entries.join(","));
     }
     html
 }
@@ -1115,20 +1148,35 @@ fn fixed_name(index: usize, len: usize) -> String {
 fn seeded_module_costs_its_name_in_a_documents_scripts() {
     let site = tempfile::tempdir().unwrap();
     std::fs::create_dir(site.path().join("regions")).unwrap();
-    let sizes = |modules: &[char]| {
-        let mut map = String::new();
-        for letter in modules {
-            let name = letter.to_string().repeat(43);
+    // The script uses the modules in the order given; the map lists them by name, as a build does.
+    let document = |modules: &[char], script_first: bool| {
+        let names: Vec<_> = modules.iter().map(|m| m.to_string().repeat(43)).collect();
+        for name in &names {
             std::fs::write(site.path().join(format!("regions/{name}.js")), "").unwrap();
-            map += &format!("\"/regions/{name}.js\":\"sha256-{name}=\",");
         }
-        let html = format!("<script type=\"importmap\">{map}</script>");
-        std::fs::write(site.path().join("index.html"), html).unwrap();
-        script_sizes(&with_fixed_module_names(site.path(), "index.html"))
+        let entry = |name: &String| format!("\"/regions/{name}.js\":\"sha256-{name}=\"");
+        let mut map: Vec<_> = names.iter().map(entry).collect();
+        map.sort();
+        let map = format!(
+            "<script type=\"importmap\">{{\"integrity\":{{{}}}}}</script>",
+            map.join(",")
+        );
+        let script = format!("<script>{}</script>", names.join(";first;"));
+        let html = if script_first {
+            [script, map]
+        } else {
+            [map, script]
+        };
+        std::fs::write(site.path().join("index.html"), html.concat()).unwrap();
+        with_fixed_module_names(site.path(), "index.html")
     };
-    let two = sizes(&['a', 'b']);
-    assert_eq!(two, sizes(&['c', 'd']));
-    assert!(sizes(&['a', 'b', 'e'])[0] > two[0] + 20);
+    for script_first in [false, true] {
+        let two = document(&['a', 'b'], script_first);
+        assert_eq!(two, document(&['c', 'd'], script_first));
+        assert_eq!(two, document(&['b', 'a'], script_first));
+        let three = document(&['a', 'b', 'e'], script_first);
+        assert!(script_sizes(&three)[0] > script_sizes(&two)[0] + 20);
+    }
 }
 
 #[derive(serde::Deserialize)]

@@ -5,6 +5,22 @@ import QuartzCore
   import AppKit
   public typealias ExactNativeView = NSView
 
+  /// Read the encoded bytes of a displayed app file or data URL on an export gesture.
+  /// Returns nil for a replaced file, a bundled asset, a symbol or a remote image.
+  @MainActor
+  public protocol ExactImageSource: AnyObject {
+    func originalImageData() -> Data?
+  }
+
+  /// A module can highlight selectable text without changing the user's selection or Copy.
+  @MainActor
+  public protocol ExactTextMark: AnyObject {
+    /// Count UTF-16 offsets in the visible text, which the view reports as its accessibility value.
+    /// An empty range removes the mark, also the one that a search without a match returns.
+    /// A range outside the text leaves the mark unchanged.
+    func markText(_ range: NSRange)
+  }
+
   /// Offer a context menu or selection popup to a loaded module in this window.
   /// Return false to leave tracking to AppKit. On acceptance, finish once
   /// with an original leaf item or nil on dismissal. Leave the menu intact.
@@ -94,6 +110,8 @@ public final class ExactModuleContext {
   private var closed = false
   public var isLive: (@Sendable () -> Bool)?
   private var active: Bool { !closed && (isLive?() ?? true) }
+  /// The iOS host's side of `runBackgroundTask`, for a module that ran at launch.
+  public var backgroundTask: (@MainActor (String) async -> Bool)?
 
   public init() {}
 
@@ -131,6 +149,13 @@ public final class ExactModuleContext {
       }
     }
     return ticket
+  }
+
+  /// Run the `app.ts` handler of a `background_tasks` entry with `"kind": "module"`, also while no
+  /// window is open. Return whether the handler finished in time. It is false in a module that
+  /// did not run at launch.
+  public func runBackgroundTask(_ id: String) async -> Bool {
+    await backgroundTask?(id) ?? false
   }
 
   public func close() {
@@ -223,14 +248,22 @@ public final class ExactReply {
 @MainActor
 public final class ExactNativeEvents {
   private let emit: (ExactNativeAction, String) -> Void
-  private let onIntrinsicSize: (CGSize) -> Void
+  private let onIntrinsicSize: (CGSize, CGFloat?) -> Void
 
   public init(
     emit: @escaping (ExactNativeAction, String) -> Void,
-    onIntrinsicSize: @escaping (CGSize) -> Void
+    onIntrinsicSize: @escaping (_ size: CGSize, _ firstBaseline: CGFloat?) -> Void
   ) {
     self.emit = emit
     self.onIntrinsicSize = onIntrinsicSize
+  }
+
+  /// Receives the size of each report and leaves out its first baseline.
+  public convenience init(
+    emit: @escaping (ExactNativeAction, String) -> Void,
+    onIntrinsicSize: @escaping (CGSize) -> Void
+  ) {
+    self.init(emit: emit, onIntrinsicSize: { size, _ in onIntrinsicSize(size) })
   }
 
   public func press() { emit(.activate, "") }
@@ -251,7 +284,15 @@ public final class ExactNativeEvents {
     try event(name, [JSONSerialization.jsonObject(with: payload, options: [.fragmentsAllowed])])
   }
 
-  public func intrinsicSize(_ size: CGSize) { onIntrinsicSize(size) }
+  /// The natural size of the view in points. It clears a first baseline that an earlier call gave.
+  public func intrinsicSize(_ size: CGSize) { onIntrinsicSize(size, nil) }
+
+  /// The natural size of the view and the distance in points from its top to the baseline of its
+  /// first line of text. A row with `align-items="baseline"` puts that baseline on the one of its
+  /// other text. The host ignores a report whose baseline is outside the size.
+  public func intrinsicSize(_ size: CGSize, firstBaseline: CGFloat?) {
+    onIntrinsicSize(size, firstBaseline)
+  }
 }
 
 /// Base class for an app-owned native view instance.
@@ -267,7 +308,11 @@ open class ExactNativeInstance {
     fatalError("ExactNativeInstance subclasses must override var view")
   }
 
-  #if !os(macOS)
+  #if os(macOS)
+    /// The mounted view or its descendant to visit on Tab. Return nil to skip this instance.
+    /// The host reads this again on traversal, so a module can replace its document in place.
+    open var keyView: NSView? { nil }
+  #else
     /// UIKit can resize the container with its parent between scene layouts.
     /// The native view itself always fills the container.
     open var containerAutoresizingMask: UIView.AutoresizingMask { [] }

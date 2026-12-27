@@ -1,3 +1,4 @@
+import Accessibility
 import UIKit
 
 // The product screen's accessibility acceptance (apple/tool/tests/accessibility.rs): after
@@ -72,7 +73,10 @@ final class AccessibilityChecks {
     if visibilityWork { return measureVisibility(host, snapshot) }
     if CommandLine.arguments.contains("--inline-controls") { return checkInline(host, snapshot) }
     if CommandLine.arguments.contains("--editor-hints") { return checkEditors(host, snapshot) }
+    if CommandLine.arguments.contains("--input-labels") { return checkNames(host, snapshot) }
+    if CommandLine.arguments.contains("--activation-point") { return checkPoints(host, snapshot) }
     if CommandLine.arguments.contains("--tab-hints") { return checkTabHints(host, snapshot) }
+    if CommandLine.arguments.contains("--disclosure") { return checkDisclosure(host, snapshot) }
     if reference == nil, let parent = host.superview {
       let screen = ReferenceScreen(frame: host.frame)
       parent.insertSubview(screen, belowSubview: host)
@@ -154,6 +158,109 @@ final class AccessibilityChecks {
     record(field)
     finish()
   }
+  /// The names that Voice Control and VoiceOver get, before and after a press and a removal.
+  private func checkNames(_ host: SessionView, _ snapshot: Snapshot) {
+    func view(_ name: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == name }
+    }
+    guard let play = view("play") as? UIControl, let clear = view("clear") as? UIControl,
+      let next = view("next"),
+      let presses = snapshot.order.first(where: { snapshot.text($0).hasSuffix(" presses") })
+    else {
+      failures.append("missing a control")
+      return finish()
+    }
+    records.append([
+      "names": [play, clear, next].map { $0.accessibilityUserInputLabels ?? [] },
+      "voice": play.accessibilityLabel ?? "", "hint": play.accessibilityHint ?? "",
+      "bare": clear.accessibilityHint == nil, "text": snapshot.text(presses),
+    ])
+    guard step < 2 else { return finish() }
+    waitingFor = snapshot.header.revision
+    step += 1
+    (step == 1 ? play : clear).sendActions(for: .touchUpInside)
+    poll()
+  }
+  /// Where a touch of VoiceOver starts: a percentage of the width, and points from the top.
+  private func checkPoints(_ host: SessionView, _ snapshot: Snapshot) {
+    func view(_ name: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == name }
+    }
+    guard let page = view("page") as? UIScrollView, let wave = view("wave"),
+      let marker = view("marker"), let take = view("take"), let back = view("back"),
+      let narrow = view("narrow"),
+      let screen = host.window?.screen,
+      let presses = snapshot.order.first(where: { snapshot.text($0).contains(" presses") })
+    else {
+      failures.append("missing a control")
+      return finish()
+    }
+    host.layoutIfNeeded()
+    func points() -> [[Double]] {
+      [wave, marker, take, back].map { view in
+        let point = view.accessibilityActivationPoint
+        let frame = view.convert(view.bounds, to: screen.coordinateSpace)
+        let share = (point.x - frame.minX) / frame.width * 100
+        return [share, point.y - frame.minY].map { Double(($0 * 10).rounded() / 10) }
+      }
+    }
+    let before = points()
+    let top = wave.accessibilityActivationPoint.y
+    page.contentOffset.y += 20
+    if points() != before || abs(wave.accessibilityActivationPoint.y - top + 20) > 0.1 {
+      failures.append("a scroll at step \(step) leaves the point behind")
+    }
+    records.append([
+      "points": before, "width": Double(wave.bounds.width), "text": snapshot.text(presses),
+    ])
+    guard step < 3 else { return finish() }
+    let control = [wave, back, narrow][step]
+    waitingFor = snapshot.header.revision
+    step += 1
+    if !control.accessibilityActivate() { failures.append("no press at step \(step)") }
+    poll()
+  }
+  /// The state that VoiceOver reads, the side of the chevron, and the lines in the card.
+  private func checkDisclosure(_ host: SessionView, _ snapshot: Snapshot) {
+    func view(_ name: String) -> UIView? {
+      host.views.values.first { $0.accessibilityIdentifier == name }
+    }
+    guard #available(iOS 18.0, *), let label = view("label") as? UIControl,
+      let terms = view("terms"), let plain = view("plain"), let flip = view("flip"),
+      let note = UInt32(exactly: snapshot.parent(UInt32(label.tag))),
+      let card = UInt32(exactly: snapshot.parent(note)),
+      let title = snapshot.node(snapshot.children(UInt32(label.tag))[0])
+    else {
+      failures.append("missing a control")
+      return finish()
+    }
+    host.layoutIfNeeded()
+    let status = { (view: UIView) in view.accessibilityExpandedStatus.rawValue }
+    func chevron(_ view: UIView) -> UIView {
+      host.views[snapshot.children(UInt32(view.tag)).last!]!
+    }
+    let mirrored = [label, terms].map {
+      chevron($0).effectiveUserInterfaceLayoutDirection == .rightToLeft
+    }
+    let layer = host.layers[card] ?? host.views[card]?.layer
+    let lines = layer?.sublayers?.compactMap { ($0 as? CAShapeLayer)?.path?.boundingBoxOfPath }
+    let inset = lines?.first?.minX == title.frame.minX
+    records.append([
+      "states": [label, terms, plain, flip].map(status),
+      "traits": label.accessibilityTraits.contains(.button),
+      "trails": [
+        chevron(label).frame.midX > label.bounds.midX,
+        chevron(terms).frame.midX < terms.bounds.midX,
+      ],
+      "mirrored": mirrored,
+      "inset": inset,
+    ])
+    guard step == 0 else { return finish() }
+    waitingFor = snapshot.header.revision
+    step += 1
+    label.sendActions(for: .touchUpInside)
+    poll()
+  }
   private func checkTabHints(_ host: SessionView, _ snapshot: Snapshot) {
     guard
       let controller = host.window?.rootViewController?.children.compactMap({
@@ -209,9 +316,144 @@ final class AccessibilityChecks {
     poll()
   }
   private var plot: UIAccessibilityElement?
+  private var groups: [NSObject] = []
+  /// A group whose texts are its name is one item. A control inside makes it a container.
+  private func checkGroups(_ objects: [NSObject]) {
+    let found = ["Today, \(step + 2) tasks", "Errands"].compactMap { name in
+      objects.first { $0.accessibilityLabel?.hasPrefix(name) == true }
+    }
+    guard found.count == 2, found[0] is UIAccessibilityElement, found[1] is UIView else {
+      return failures.append("missing merged group at step \(step)")
+    }
+    if step == 0 { groups = found }
+    for (group, holdsButton) in zip(found, [false, step == 1]) {
+      let name = "\(group.accessibilityLabel!) at step \(step)"
+      let inside = (group.accessibilityElements ?? []).compactMap {
+        ($0 as? NSObject)?.accessibilityLabel
+      }
+      if group.isAccessibilityElement == holdsButton
+        || group.accessibilityTraits.contains(.staticText) == holdsButton
+        || (group.accessibilityContainerType == .semanticGroup) != holdsButton
+        || inside != (holdsButton ? ["Open"] : [])
+      {
+        failures.append("\(name): element \(group.isAccessibilityElement), holds \(inside)")
+      }
+      if !groups.contains(where: { $0 === group }) { failures.append("replaced \(name)") }
+    }
+  }
+  /// UIKit looks inside a listed view that is no element, so nothing in it may be listed too.
+  private func checkOnce(_ objects: [NSObject]) {
+    for case let view as UIView in objects where !view.isAccessibilityElement {
+      let inside = objects.compactMap { $0 as? UIView }
+        .filter { $0 !== view && $0.isDescendant(of: view) }
+      if let first = inside.first {
+        let name = first.accessibilityLabel ?? "row"
+        failures.append("\(type(of: view)) and its \(name) are listed at step \(step)")
+      }
+    }
+  }
+  private var listen: UIAccessibilityCustomAction?
+  /// The sentence and the viewless link offer the button's press until it is disabled, and
+  /// again from the button that replaces it. Returns whether the press has been published.
+  private func checkActions(_ host: SessionView, _ snapshot: Snapshot) -> Bool {
+    let objects = (host.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+    checkOnce(objects)
+    let owners = ["Example sentence", "Speed"].compactMap { name in
+      objects.first { $0.accessibilityLabel == name }
+    }
+    let player = objects.compactMap(\.accessibilityLabel).first {
+      ["Playing", "Paused"].contains($0)
+    }
+    let expected = [["Listen"], [], ["Listen again"]][step]
+    func names(_ element: NSObject) -> [String] {
+      (element.accessibilityCustomActions ?? []).map(\.name)
+    }
+    // A swipe row and a reorder handle keep their own actions after the named ones.
+    for (label, own) in [("Message", step == 0 ? "Pin" : "Unpin"), ("Move a", "Move down")] {
+      let found = objects.first { $0.accessibilityLabel == label }.map(names)
+      if found != expected + [own] {
+        failures.append("\(label) offers \(found ?? []) at step \(step)")
+      }
+    }
+    let offered = owners.map(names)
+    if offered != [expected, expected] || owners.last is UIView {
+      failures.append("actions \(offered) at step \(step)")
+    }
+    if step == 0, listen == nil, let action = owners.first?.accessibilityCustomActions?.first {
+      checkSpinbutton(objects, offering: expected)
+      listen = action
+      waitingFor = host.snapshot?.header.revision ?? snapshot.header.revision
+      if player != "Paused" || action.actionHandler?(action) != true {
+        failures.append("Listen refused while \(player ?? "-")")
+      }
+      return false
+    }
+    if player != "Playing" { failures.append("\(player ?? "-") at step \(step)") }
+    if step > 0, let listen, listen.actionHandler?(listen) != false {
+      failures.append("a stale action pressed at step \(step)")
+    }
+    return true
+  }
+  /// VoiceOver reads the value again as soon as an adjustment returns.
+  private func checkSpinbutton(_ objects: [NSObject], offering actions: [String]) {
+    guard let boxes = objects.first(where: { $0.accessibilityLabel == "Boxes" }),
+      boxes.isAccessibilityElement, boxes.accessibilityTraits.contains(.adjustable)
+    else { return failures.append("Boxes is not adjustable") }
+    var values = [boxes.accessibilityValue]
+    boxes.accessibilityIncrement()
+    values.append(boxes.accessibilityValue)
+    let named = (boxes.accessibilityCustomActions ?? []).map(\.name)
+    if values != ["2 boxes", "3"] || named != actions
+      || objects.contains(where: { $0.accessibilityLabel == "Quantity" })
+    {
+      failures.append("Boxes reads \(values) and offers \(named)")
+    }
+  }
+  /// A name with `<>` around the letters that VoiceOver spells and `{}` around the punctuation
+  /// that it says.
+  private func speech(_ element: NSObject) -> String {
+    guard let label = element.accessibilityAttributedLabel else { return "" }
+    var said = ""
+    let all = NSRange(location: 0, length: label.length)
+    label.enumerateAttributes(in: all) { attributes, range, _ in
+      let words = (label.string as NSString).substring(with: range)
+      if attributes[.accessibilitySpeechSpellOut] != nil {
+        said += "<\(words)>"
+      } else if attributes[.accessibilitySpeechPunctuation] != nil {
+        said += "{\(words)}"
+      } else {
+        said += words
+      }
+    }
+    return said
+  }
+  /// The list reuses the view of the spelled word for the sentence of the next step. The card
+  /// loses its history in the last step.
+  private func checkSpeech(_ objects: [NSObject]) {
+    let said = objects.map(speech)
+    let word = step == 1 ? "A cat sat" : "<cat>"
+    for name in [word, "Let’s eat, {Grandma!}"] where !said.contains(name) {
+      failures.append("\(name) is not said at step \(step)")
+    }
+    let card = objects.first { $0.accessibilityLabel == "猫, Cat" }
+    let content = (card as? AXCustomContentProvider)?.accessibilityCustomContent ?? []
+    let details = content.map { "\($0.label): \($0.value)" }
+    if card.map(speech) != (step == 1 ? "猫, Cat" : "猫, <Cat>")
+      || details != [["Seen: 12 times"], ["Seen: 13 times"], []][step]
+      || objects.contains(where: { $0.accessibilityLabel == "Seen" })
+    {
+      failures.append("the card reads \(card.map(speech) ?? "-") with \(details) at step \(step)")
+    }
+    // Only the speech of this box changes. It stays in its place, so its name is not written again.
+    let box = objects.first { $0.accessibilityLabel == "Say cat" }.map(speech)
+    if box != (step == 1 ? "Say cat" : "<Say cat>") {
+      failures.append("the box reads \(box ?? "-") at step \(step)")
+    }
+  }
   private func checkInline(_ host: SessionView, _ snapshot: Snapshot) {
     guard let window = host.window else { return poll() }
     window.layoutIfNeeded()
+    guard checkActions(host, snapshot) else { return poll() }
     let description: String? = ["Uses the default time", "Uses your chosen time", nil][step]
     let first = records.first?["identities"] as? [NSObject] ?? []
     for case let element as UIAccessibilityElement in first
@@ -221,6 +463,7 @@ final class AccessibilityChecks {
     }
     if step == 2 && plot?.accessibilityHint != nil { failures.append("held plot has stale hint") }
     let objects = (host.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+    checkSpeech(objects)
     let charts = objects.filter { $0.accessibilityLabel == "Chart" }
     if charts.count != 1 || !charts[0].isAccessibilityElement
       || !charts[0].accessibilityTraits.contains(.image)
@@ -284,11 +527,12 @@ final class AccessibilityChecks {
       failures.append("wrong hint on recycled label at step \(step)")
     }
     if !toggle.isOn || field.text != "Draft" { failures.append("switch or editor value changed") }
+    checkGroups(objects)
     if step == 0 { plot = graph as? UIAccessibilityElement }
     if forecast.accessibilityHint != (step == 0 ? "Details" : nil) {
       failures.append("wrong hint on retained forecast at step \(step)")
     }
-    if group.isAccessibilityElement != (step == 0)
+    if !group.isAccessibilityElement
       || group.accessibilityHint != (step == 0 ? "Read" : nil)
     {
       failures.append("wrong retained container at step \(step)")

@@ -35,14 +35,69 @@
           "name": "notifications.deliver"
         }
       ],
+      "name": "clearAppBadge",
+      "options": {},
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "badge"
+    },
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
       "name": "scheduleLocal",
       "options": {
+        "at": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          }
+        },
         "body": {
           "optional": true,
           "type": "option<string>",
           "wire": {
             "kind": "string",
             "max_bytes": 4096
+          }
+        },
+        "channelId": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 128
+          }
+        },
+        "daily": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 16
+          }
+        },
+        "group": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 128
+          }
+        },
+        "groupSummary": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
           }
         },
         "id": {
@@ -81,6 +136,31 @@
         "kind": "unit"
       },
       "slice": "local"
+    },
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "name": "setAppBadge",
+      "options": {
+        "count": {
+          "optional": false,
+          "type": "number",
+          "wire": {
+            "kind": "int",
+            "max": 2147483647,
+            "min": 0
+          }
+        }
+      },
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "badge"
     },
     {
       "answers": "PushSubscription",
@@ -187,6 +267,17 @@
           "kind": "option"
         }
       },
+      "provider": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "inner": {
+            "kind": "string",
+            "max_bytes": 16
+          },
+          "kind": "option"
+        }
+      },
       "token": {
         "optional": false,
         "type": "string",
@@ -198,6 +289,19 @@
     }
   },
   "slices": {
+    "badge": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_badge",
+      "targetRefusals": {
+        "android": "Remove pushEvents(), setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
+        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web."
+      }
+    },
     "dismiss": {
       "grants": [
         {
@@ -207,10 +311,7 @@
       ],
       "linkUnit": "exact_pkg_notifications_dismiss",
       "targetRefusals": {
-        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
-        "ios": "Remove pushEvents() and cancelLocal() on iOS. Use pushEvents() on the web.",
-        "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
-        "web": "Remove cancelLocal(). It requires Linux."
+        "web": "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it."
       }
     },
     "events": {
@@ -222,10 +323,10 @@
       ],
       "linkUnit": "exact_pkg_notifications_events",
       "targetRefusals": {
-        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
-        "ios": "Remove pushEvents() and cancelLocal() on iOS. Use pushEvents() on the web.",
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
-        "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal()."
+        "android": "Remove pushEvents(), setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
+        "ios": "Remove pushEvents() on iOS. Use it on the web.",
+        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
+        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents()."
       }
     },
     "local": {
@@ -244,6 +345,9 @@
       "linkUnit": "exact_pkg_notifications_local"
     },
     "push": {
+      "androidPermissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ],
       "grants": [
         {
           "kind": "capability",
@@ -255,9 +359,8 @@
         "web.vapidPublicKey"
       ],
       "targetRefusals": {
-        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
-        "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal()."
+        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
+        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents()."
       }
     }
   },

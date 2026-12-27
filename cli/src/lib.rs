@@ -12,6 +12,7 @@ pub mod parse;
 pub mod render;
 pub mod schema;
 pub mod spec;
+pub mod web_surfaces;
 
 mod ops;
 
@@ -73,9 +74,31 @@ pub const APP_BUILDER: exact_session::cli::AppBuilder = exact_session::cli::AppB
     typescript: |input| {
         use exact_js_ts_build::{calls, PublicEnv};
         let env = PublicEnv::for_app(input.settings, input.api_bases.keys().cloned());
-        calls::compile(input.app, input.declarations, input.sources, false, &env)
+        // A session built here has no host, whether a person or a test drives it. An app on a
+        // host gets its bytecode from that host's build.
+        let kept = input.secrets.map(|names| calls::Reservations {
+            auth: names.auth,
+            headers: names.headers,
+        });
+        calls::compile_hostless(
+            input.app,
+            input.declarations,
+            input.sources,
+            &env,
+            kept.as_ref(),
+            input.actor,
+        )
     },
     rust: rust_answers,
+    // Without the tools, the web check leaves out the types.
+    web: |app| {
+        if exact_js_ts_build::Tools::resolve().is_err() {
+            return false;
+        }
+        let mut session = contract::CompileSession::for_target(Some("web"));
+        let findings = exact_static_web::check_session(&app.join("app.contract"), &mut session);
+        (findings.iter()).all(|finding| finding.severity != exact_diag::Severity::Error)
+    },
 };
 
 #[cfg(unix)]

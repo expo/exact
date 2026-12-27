@@ -5,7 +5,7 @@ import { join, posix, win32 } from 'node:path';
 import { describe, test } from 'bun:test';
 import { assertTierLinks, CEILING, EMBED, games, pageSeams, readPage } from '../pages.mjs';
 import { NIGHTLY, countsTowardRuntimeBudget, declaredAsset, readSource, stripRingFixture, refusalSources, selectGame, selectToolchain } from '../build.mjs';
-import { appended, localName } from '../../dev/place.mjs';
+import { appended, assetName, localName } from '../../dev/place.mjs';
 import { deviceSeams } from '../device-seams.mjs';
 import { BUILDS as IDENTITY_BUILDS, differences, main as identityMain } from './identity.mjs';
 import { pageBuild } from './page.mjs';
@@ -54,6 +54,7 @@ describe('the build reads every game from its description', () => {
       for (const name of [null, '', '.', '..', '../outside', 'web/../page.mjs', '/page.mjs', 'web//page.mjs'])
         assert.equal(declaredAsset(root, name, paths), null, String(name));
     }
+    assert.deepEqual(['./web/page.mjs', '././a.css', 'web/a.css', './../a.css', null].map(assetName), ['web/page.mjs', 'a.css', 'web/a.css', '../a.css', null]);
     assert.equal(localName('C:\\dist', 'D:\\file.mjs', win32), null);
     assert.equal(declaredAsset('C:\\dist', 'web\\page.mjs', win32), null);
   });
@@ -109,6 +110,8 @@ describe('a description is refused before anything compiles', () => {
         ['good', good, null],
         ['frame rate', good.replace('  keys:', '  frameRate: true, keys:'), null],
         ['rate disabled', good.replace('  keys:', '  frameRate: false, keys:'), null],
+        ['multi-touch', good.replace('  keys:', '  multiTouch: true, keys:'), null],
+        ['a count of fingers', good.replace('  keys:', '  multiTouch: 5, keys:'), /multiTouch is invalid; fix: write multiTouch: true/],
         ['rate as text', good.replace('  keys:', "  frameRate: 'false', keys:"), /frameRate.*boolean/],
         ['devices with a whole-game embed', good.replace("'simple'", "'whole'").replace("keys: { Space: 'gust' }", "devices: true, embed: { html: 'hud.html', command: 'control' }"), null],
         ['read-only embed', good.replace('  keys:', "  embed: { html: 'web/embed.html' },\n  keys:"), null],

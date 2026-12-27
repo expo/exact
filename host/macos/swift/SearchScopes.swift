@@ -17,10 +17,11 @@ final class MacSearchScopes: NSSegmentedControl, MacFormControl {
     self.host = host
     nodeId = id
     generation = scene.node(id)?.generation ?? 0
-    let (titles, selected) = scene.searchOptions(id)
+    let (titles, enabled, selected) = scene.searchOptions(id)
     if segmentCount != titles.count { segmentCount = titles.count }
     for (index, title) in titles.enumerated() {
       setLabel(title, forSegment: index)
+      setEnabled(enabled[index], forSegment: index)
     }
     selectedSegment = selected
     setAccessibilityLabel(label)
@@ -38,6 +39,8 @@ final class MacSearchScopes: NSSegmentedControl, MacFormControl {
     else { return }
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: nodeId, generation: generation)
-    if postAppText(session, target, value, scene) { host.take() }
+    guard postAppText(session, target, value, scene) else { return }
+    activateNativeModules(host)
+    host.take()
   }
 }

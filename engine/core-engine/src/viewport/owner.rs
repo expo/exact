@@ -3,12 +3,19 @@ use exact_engine_api::{
     ControllerMargins, ScrollMeasurement, SegmentRect, SheetGeometry, WindowFrames,
 };
 
+fn measurement([edges, frame, content]: [[f32; 4]; 3]) -> ScrollMeasurement {
+    let rect = |[x, y, w, h]: [f32; 4]| SegmentRect::new(x, y, w, h);
+    ScrollMeasurement {
+        adjusted: insets(edges),
+        frame: rect(frame),
+        content: rect(content),
+    }
+}
+
 const NO_BANDS: NativeReport<'static> = NativeReport::chain(&[]);
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// Requested UIKit view measurements. Bit zero selects layout regions,
     /// bit one selects the readable content guide. Bits two through five
@@ -53,7 +60,7 @@ where
         } else {
             None
         };
-        self.report_geometry(revision, owner, 0, |session, slot| {
+        self.report_geometry(revision, owner, 0, |_, session, slot| {
             session.set_view_geometry(slot, owner.generation, bands, guide)
         })
     }
@@ -80,6 +87,10 @@ where
         &self,
         cursor: &mut usize,
     ) -> Option<(ContentOwnerId, u8, Option<ScrollMeasurement>)> {
+        #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+        if self.reads_scroll_metrics() {
+            return self.next_measured_scroller(cursor);
+        }
         if !DATA {
             return None;
         }
@@ -96,18 +107,50 @@ where
             if item.node.flags & exact_scene::flag::SCROLLS != 0
                 && session.shown_target(&self.view.numbers, node, generation) == Some(slot)
             {
-                let prior = measured.filter(|(stamp, _)| *stamp == generation).map(
-                    |(_, [edges, frame, content])| {
-                        let rect = |[x, y, w, h]: [f32; 4]| SegmentRect::new(x, y, w, h);
-                        ScrollMeasurement {
-                            adjusted: insets(edges),
-                            frame: rect(frame),
-                            content: rect(content),
-                        }
-                    },
-                );
+                let prior = measured.filter(|(stamp, _)| *stamp == generation);
+                let prior = prior.map(|(_, values)| measurement(values));
                 return Some((ContentOwnerId { node, generation }, fields, prior));
             }
+        }
+        None
+    }
+
+    pub(crate) fn reads_scroll_metrics(&self) -> bool {
+        exact_core_plan::SCROLL_METRICS && self.admitted.used().contains_key("stdlib.scrollMetrics")
+    }
+
+    /// `scrollMetrics` can name any scroller when an action runs, so the host reports the
+    /// insets of each, with the fields that a resource reads of the same one.
+    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    fn next_measured_scroller(
+        &self,
+        cursor: &mut usize,
+    ) -> Option<(ContentOwnerId, u8, Option<ScrollMeasurement>)> {
+        const ADJUSTED: u8 = 1;
+        let session = self.session.as_ref()?;
+        let reader = session.reader();
+        let snapshot = self.view.scene.snapshot();
+        while let Some(item) = snapshot.item_at(*cursor) {
+            *cursor += 1;
+            let (node, generation) = (item.node.node, item.node.generation);
+            if item.node.flags & exact_scene::flag::SCROLLS == 0 {
+                continue;
+            }
+            let Some(slot) = self.view.numbers.resolve(&reader, node) else {
+                continue;
+            };
+            let current = |stamp: &u32| *stamp == generation;
+            let edges = self.view.measured.as_ref();
+            let edges = edges.and_then(|measured| measured.insets.get(&slot));
+            let edges = edges.filter(|(stamp, _)| current(stamp));
+            let (fields, measured) = session.scroll_request(slot).unwrap_or_default();
+            let prior = edges.map(|(_, edges)| {
+                let values = measured.filter(|(stamp, _)| current(stamp));
+                let [_, frame, content] = values.map(|(_, values)| values).unwrap_or_default();
+                measurement([*edges, frame, content])
+            });
+            let owner = ContentOwnerId { node, generation };
+            return Some((owner, fields | ADJUSTED, prior));
         }
         None
     }
@@ -119,9 +162,6 @@ where
         owner: ContentOwnerId,
         sample: Option<ScrollMeasurement>,
     ) -> Verdict {
-        if !DATA {
-            return Verdict::Idle;
-        }
         let values = if let Some(sample) = sample {
             let edges = inset_edges(sample.adjusted);
             if !edges.into_iter().all(f32::is_finite)
@@ -139,7 +179,27 @@ where
             revision,
             owner,
             exact_scene::flag::SCROLLS,
-            |session, slot| session.set_scroll_geometry(slot, owner.generation, values),
+            |view, session, slot| {
+                #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+                {
+                    // A scroller that left its window has no bars around it.
+                    let edges = values.map(|[edges, ..]| (owner.generation, edges));
+                    if view.measured.is_some() || edges.is_some() {
+                        let insets = &mut view.measured.get_or_insert_default().insets;
+                        let old = match edges {
+                            Some(edges) => insets.insert(slot, edges),
+                            None => insets.remove(&slot),
+                        };
+                        if old != edges {
+                            insets.retain(|slot, _| view.numbers.held(*slot).is_some());
+                            view.forget_frames();
+                        }
+                    }
+                }
+                #[cfg(all(exact_core_product, not(exact_scroll_metrics)))]
+                let _ = view;
+                DATA && session.set_scroll_geometry(slot, owner.generation, values)
+            },
         )
     }
 
@@ -148,7 +208,11 @@ where
         revision: u64,
         owner: ContentOwnerId,
         flags: u32,
-        apply: impl FnOnce(&mut exact_core_plan::Session<DATA, SELECT>, exact_core::SlotId) -> bool,
+        apply: impl FnOnce(
+            &mut PublicationState<SELECT>,
+            &mut exact_core_plan::Session<DATA, SELECT>,
+            exact_core::SlotId,
+        ) -> bool,
     ) -> Verdict {
         if revision == 0 || self.view.status.in_flight() || self.view.status.recovering() {
             return Verdict::Idle;
@@ -161,6 +225,7 @@ where
         {
             return Verdict::StaleGeneration;
         }
+        drop(snapshot);
         let Some(session) = self.session.as_mut() else {
             return Verdict::Idle;
         };
@@ -168,7 +233,7 @@ where
         else {
             return Verdict::StaleGeneration;
         };
-        if !apply(session, slot) {
+        if !apply(&mut self.view, session, slot) {
             return Verdict::Idle;
         }
         self.view.status.changed(false);
@@ -388,13 +453,14 @@ where
         let Some(session) = &mut self.session else {
             return Verdict::Idle;
         };
-        let Some(slot) = session.shown_target(&self.view.numbers, owner.node, owner.generation)
-        else {
-            return Verdict::AppRefused;
-        };
         let reader = session.reader();
-        let Some(row) = reader.get(slot) else {
-            return Verdict::AppRefused;
+        // The host still shows a mount until it takes the revision that retires it. A turn that
+        // retired it may have run before this report, or in the drain above.
+        let Some((slot, row)) = session
+            .shown_target(&self.view.numbers, owner.node, owner.generation)
+            .and_then(|slot| Some((slot, reader.get(slot)?)))
+        else {
+            return Verdict::StaleGeneration;
         };
         let snapshot = self.view.scene.snapshot();
         let mounted = row
@@ -414,6 +480,13 @@ where
             || (next.is_none() && session.has_content_owner(slot))
             || crate::carried::controller_child(snapshot, owner.node);
         if !mounted || row.layout.and_then(|l| l.parent).is_none() {
+            #[cfg(exact_names_issuers)]
+            {
+                self.log.measure_error = Some(format!(
+                    "node {} is not a mounted route, dialog or pane; report its controller",
+                    owner.node
+                ));
+            }
             return Verdict::AppRefused;
         }
         let epoch = reader.epoch();
@@ -433,11 +506,15 @@ where
         );
         #[cfg(not(exact_native))]
         let binding = (None, None);
-        let Ok(changed) =
-            session.update_owner(slot, next, modal_route, resize_content, binding, dialog)
-        else {
-            return Verdict::CommitRefused;
-        };
+        drop(snapshot);
+        let changed =
+            match session.update_owner(slot, next, modal_route, resize_content, binding, dialog) {
+                Ok(changed) => changed,
+                Err(error) => {
+                    self.explain_measure(ActionError::Core(error));
+                    return Verdict::CommitRefused;
+                }
+            };
         let chain_changed = session.reads_native_chain() && session.set_native_chain(slot, chain);
         if chain_changed
             || (changed && (session.reader().epoch() != epoch || session.reads_geometry()))

@@ -161,7 +161,7 @@ impl Parser<'_> {
         self.after_else("if")?;
         self.required_view(span, "else")
     }
-    fn view_key(&mut self) -> R<Option<Expr>> {
+    pub(super) fn view_key(&mut self) -> R<Option<Expr>> {
         if !self.at_ident(crate::grammar_table::VIEW_KEY) {
             return Ok(None);
         }
@@ -443,6 +443,12 @@ impl Parser<'_> {
                     continue;
                 }
                 self.attr_line(&mut positional, &mut attrs, true, Some((word, span)))?;
+                if self.at_punct(":") {
+                    return self.err(
+                        "syntax-expected-newline",
+                        format!("expected end of line, found `:`; {ATTRIBUTE_LINES}"),
+                    );
+                }
                 self.newline()?;
             }
         }

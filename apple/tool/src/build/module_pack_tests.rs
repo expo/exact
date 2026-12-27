@@ -37,6 +37,43 @@ fn the_installed_kit_binds_sdk_target_revision_and_each_input() {
     }
     fs::write(dir.join("LocalPrevious.swiftmodule"), "stale").unwrap();
     assert!(verify(&host).is_err());
+    fs::remove_file(dir.join("LocalPrevious.swiftmodule")).unwrap();
+
+    // A kept pack also needs the executable that its manifest names.
+    let mut kept = host.clone();
+    kept.hosts[0].executable_sha256 = sha256_hex(b"linked");
+    let app = temp.path().join(&kept.hosts[0].bundle_dir);
+    fs::create_dir_all(&app).unwrap();
+    let path = temp.path().join("apple/manifest.json");
+    fs::write(path, serde_json::to_vec(&kept).unwrap()).unwrap();
+    for (executable, usable) in [("linked", true), ("changed", false)] {
+        fs::write(app.join(&kept.hosts[0].executable_name), executable).unwrap();
+        assert_eq!(super::verify(temp.path()).is_ok(), usable);
+    }
+}
+
+/// The error names the app's own file, and needs no packed module SDK.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mistake_in_a_provider_is_found_from_the_sources_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = strings(&[
+        "-R",
+        &root().join("apps/stocktake").display().to_string(),
+        &dir.path().display().to_string(),
+    ]);
+    crate::run("cp", &copy).unwrap();
+    let app = dir.path().join("stocktake");
+    check_sources(&app).unwrap();
+    let provider = app.join("modules/labels/apple/Labels.swift");
+    let source = fs::read_to_string(&provider).unwrap();
+    fs::write(&provider, format!("{source}\nlet wrong: Int = \"one\"\n")).unwrap();
+    let line = source.lines().count() + 2;
+    let refused = check_sources(&app).unwrap_err().to_string();
+    assert!(
+        refused.contains(&format!("modules/labels/apple/Labels.swift:{line}:")),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -80,6 +117,10 @@ component App:
         let plan = contract::compile_path(&entry).unwrap();
         let mut packages = native_views::local::ios(&plan, app).unwrap();
         let work = tempfile::tempdir().unwrap();
+        // The build of a whole app keeps its link for the same app folders.
+        assert!(!packages.reads_only(&[work.path()]));
+        let shaded = module.join("ios/Wave.metal").exists();
+        assert_ne!(packages.reads_only(&[app]), shaded);
         (
             plan.encode(),
             packages.simulator_inputs(app, work.path()).unwrap(),
@@ -89,18 +130,53 @@ component App:
     let (after, second) = inputs("second");
     assert_ne!(before, after);
     let cache = SimulatorLink::default();
-    cache
-        .previous
-        .replace(Some((first.unwrap(), b"original".to_vec())));
-    let executable = app.join("test");
+    cache.previous.replace(Some(Linked {
+        inputs: first.unwrap(),
+        executable: b"original".to_vec(),
+        resources: BTreeMap::new(),
+    }));
     let second = second.unwrap();
-    assert!(cache.restore(&second, &executable).unwrap());
-    assert_eq!(fs::read(&executable).unwrap(), b"original");
+    assert!(cache.restore(&second, app, "test").unwrap());
+    assert_eq!(fs::read(app.join("test")).unwrap(), b"original");
     fs::write(&provider, "let value = 2").unwrap();
     let edited = inputs("second").1.unwrap();
-    assert!(!cache.restore(&edited, &executable).unwrap());
+    assert!(!cache.restore(&edited, app, "test").unwrap());
+    let shader = module.join("ios/Wave.metal");
+    fs::write(&shader, "").unwrap();
+    let why = |named: &str| assert_eq!(inputs("second").1.unwrap_err(), named);
+    why("modules/item-entry/ios/Wave.metal is a Metal shader");
+    fs::remove_file(shader).unwrap();
+    assert!(inputs("second").1.is_ok());
+    let notes = module.join("ios/Resources/Words.bundle/notes.md");
+    fs::create_dir_all(notes.parent().unwrap()).unwrap();
+    fs::write(&notes, "first").unwrap();
+    let named = inputs("second").1;
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    // Each build copies the files of the providers' bundles into an app.
+    let copy = || {
+        let packages = native_views::local::ios(&plan, app).unwrap();
+        let bundle = tempfile::tempdir().unwrap();
+        packages.copy_bundles(bundle.path()).unwrap();
+        let text = fs::read_to_string(bundle.path().join("Words.bundle/notes.md"));
+        let kept = package_resources(bundle.path(), &packages.bundle_names()).unwrap();
+        assert!(kept.is_empty(), "{kept:?}");
+        (text.unwrap(), packages.receipt.unwrap())
+    };
+    let (old, first) = copy();
+    fs::write(&notes, "second").unwrap();
+    let (new, second) = copy();
+    assert_eq!((old.as_str(), new.as_str()), ("first", "second"));
+    assert_ne!(first, second);
+    assert_eq!(receipt_key(&first).unwrap(), receipt_key(&second).unwrap());
+    assert_eq!(named, inputs("second").1);
+    fs::remove_dir_all(notes.parent().unwrap()).unwrap();
+    let removed = inputs("second").1.unwrap();
+    assert_eq!(
+        changed_input(&named.unwrap(), &removed),
+        Some("resource bundles")
+    );
     fs::create_dir(module.join("ios/Frameworks")).unwrap();
-    assert!(inputs("second").1.is_none());
+    why("modules/item-entry/ios has frameworks");
 }
 
 #[test]
@@ -110,11 +186,52 @@ fn toolchain_providers_take_the_full_link_without_copying_into_the_app() {
     let mut packages = native_views::local::ios(&plan, &app).unwrap();
     assert!(packages.can_reuse_host());
     let work = tempfile::tempdir().unwrap();
-    assert!(packages
-        .simulator_inputs(&app, work.path())
-        .unwrap()
-        .is_none());
+    let why = packages.simulator_inputs(&app, work.path()).unwrap();
+    let why = why.unwrap_err();
+    assert!(why.ends_with("/maps are outside the app"), "{why}");
     assert!(!work.path().join("inputs").exists());
+}
+
+#[test]
+fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
+    let app = tempfile::tempdir().unwrap();
+    let privacy = Path::new("Records_Records.bundle/PrivacyInfo.xcprivacy");
+    let nested = Path::new("Words_Words.bundle/en.lproj/Localizable.strings");
+    for (path, text) in [
+        (privacy, "privacy"),
+        (nested, "words"),
+        (Path::new("Assets/Info.plist"), "the app's own"),
+    ] {
+        let path = app.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let own = app.path().join("Ink.bundle");
+    fs::create_dir(&own).unwrap();
+    fs::write(own.join("version.txt"), "1").unwrap();
+    let own = BTreeSet::from([OsStr::new("Ink.bundle")]);
+    let resources = package_resources(app.path(), &own).unwrap();
+    assert_eq!(resources.keys().collect::<Vec<_>>(), [privacy, nested]);
+
+    let key = |lock: &str| vec![("modules/Package.resolved".to_owned(), lock.to_owned())];
+    let link = SimulatorLink::default();
+    let next = tempfile::tempdir().unwrap();
+    assert!(!link.restore(&key("a1"), next.path(), "Meter").unwrap());
+    link.previous.replace(Some(Linked {
+        inputs: key("a1"),
+        executable: b"linked".to_vec(),
+        resources,
+    }));
+    assert!(!link.restore(&key("b2"), next.path(), "Meter").unwrap());
+    assert_eq!(fs::read_dir(next.path()).unwrap().count(), 0);
+    assert!(link.restore(&key("a1"), next.path(), "Meter").unwrap());
+    for (path, text) in [
+        (Path::new("Meter"), "linked"),
+        (privacy, "privacy"),
+        (nested, "words"),
+    ] {
+        assert_eq!(fs::read_to_string(next.path().join(path)).unwrap(), text);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -167,6 +284,7 @@ component App:
         .unwrap();
         let plan = contract::compile_path(&entry).unwrap();
         let mut packages = native_views::local::ios(&plan, app).unwrap();
+        assert!(!packages.reads_only(&[app]));
         let work = tempfile::tempdir().unwrap();
         let build = work.path().join("build");
         fs::create_dir(&build).unwrap();
@@ -177,7 +295,7 @@ component App:
     };
     let (initial, work, packages) = inputs("Read");
     let first = initial.expect("a self-contained Swift library can reuse the executable");
-    let again = || inputs("Read again").0;
+    let again = || inputs("Read again").0.ok();
     assert_eq!(first, again().unwrap());
     fs::write(&source, "public let reading = 2").unwrap();
 
@@ -200,12 +318,10 @@ component App:
         has_exact_modules: false,
     };
     let error = packages.attach_installed(&ctx, work.path()).unwrap_err();
-    let error = source_paths(error, &out, app);
+    let place = "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/Reading.swift:1:8";
+    assert!(error.starts_with(place), "{error}");
     assert!(error.contains("staged reading"), "{error}");
-    assert!(
-        error.contains(&format!("{}:1:", source.display())),
-        "{error}"
-    );
+    assert_eq!(error.lines().count(), 1, "{error}");
 
     let changed = again().unwrap();
     let name = "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/Reading.swift";
@@ -223,33 +339,124 @@ component App:
         changed_input(&changed, &again().unwrap()),
         Some("modules/Package.resolved")
     );
-    fs::write(
-        &manifest,
-        library.replace(
-            "  targets:",
-            r#"  dependencies: [.package(path: "../Other")], targets:"#,
+
+    // The lock names each source of a pinned dependency. A package at a path can change.
+    let depends = |on: &str| {
+        let on = format!("  dependencies: [.package({on})], targets:");
+        fs::write(&manifest, library.replace("  targets:", &on)).unwrap();
+    };
+    let pin = |state: &str| {
+        let pin = format!(r#"{{"identity":"records","state":{{{state}}}}}"#);
+        fs::write(&lock, format!(r#"{{"pins":[{pin}],"version":2}}"#)).unwrap();
+    };
+    depends(r#"url: "https://example.org/records", from: "1.0.0""#);
+    pin(r#""revision":"a1","version":"1.0.0""#);
+    let pinned = again().expect("the lock names every source of the dependency");
+    assert_eq!(pinned, inputs("Read").0.unwrap());
+    pin(r#""revision":"b2","version":"1.0.0""#);
+    assert_eq!(
+        changed_input(&pinned, &again().unwrap()),
+        Some("modules/Package.resolved")
+    );
+    fs::write(&source, "public let reading = 3").unwrap();
+    pin(r#""revision":"a1","version":"1.0.0""#);
+    assert_eq!(changed_input(&pinned, &again().unwrap()), Some(name));
+    let refused = |why: &str| {
+        let (key, work, _) = inputs("Read again");
+        assert_eq!(key.unwrap_err(), format!("modules/meter/ios/{why}"));
+        assert!(!work.path().join("build/swift/inputs").exists(), "{why}");
+    };
+    let unpinned =
+        "SDK/MeterKit/Package.swift: modules/Package.resolved does not pin every package";
+    pin(r#""version":"1.0.0""#);
+    refused(unpinned);
+    fs::remove_file(&lock).unwrap();
+    refused(unpinned);
+    pin(r#""revision":"a1","version":"1.0.0""#);
+    depends(r#"path: "/usr/lib""#);
+    refused("SDK/MeterKit/Package.swift: the package /usr/lib is not in the app");
+
+    let lexicon = module.join("ios/Packages/Lexicon");
+    let words = lexicon.join("Sources/Lexicon/Words.swift");
+    fs::create_dir_all(words.parent().unwrap()).unwrap();
+    let other = library.replace("MeterKit", "Lexicon").replacen(
+        "name: \"Lexicon\", targets",
+        "name: \"Words\", targets",
+        1,
+    );
+    fs::write(lexicon.join("Package.swift"), &other).unwrap();
+    fs::write(&words, "public let word = 1").unwrap();
+    fs::remove_file(&lock).unwrap();
+    depends(r#"path: "../../Packages/Lexicon""#);
+    let (local, work, _) = inputs("Read");
+    let local = local.expect("a package in the app can move with the library");
+    let copy = "build/swift/inputs/modules/meter/ios/Packages/Lexicon/Sources/Lexicon";
+    assert!(work.path().join(copy).join("Words.swift").exists());
+    assert_eq!(local, again().unwrap());
+    fs::write(&words, "public let word = 2").unwrap();
+    assert_eq!(
+        changed_input(&local, &again().unwrap()),
+        Some("modules/meter/ios/Packages/Lexicon/Sources/Lexicon/Words.swift")
+    );
+    fs::write(&words, "public let word = 1").unwrap();
+    assert_eq!(local, again().unwrap());
+    let dynamic = other.replace(
+        "targets: [\"Lexicon\"])]",
+        "type: .dynamic, targets: [\"Lexicon\"])]",
+    );
+    assert_ne!(dynamic, other);
+    fs::write(lexicon.join("Package.swift"), dynamic).unwrap();
+    let manifest_of = "Packages/Lexicon/Package.swift: product";
+    refused(&format!(
+        "{manifest_of} \"Words\" is not a plain static library"
+    ));
+    fs::write(lexicon.join("Package.swift"), &other).unwrap();
+    fs::write(&words, "public let path = #filePath").unwrap();
+    refused("Packages/Lexicon/Sources/Lexicon/Words.swift uses its own location");
+
+    let mixed = library.replace(
+        "[.target(name: \"MeterKit\")]",
+        r#"[.target(name: "MeterKit", dependencies: ["CScore"]), .target(name: "CScore")]"#,
+    );
+    fs::write(&manifest, mixed).unwrap();
+    let score = package.join("Sources/CScore/Score.cpp");
+    let header = package.join("Sources/CScore/include/Score.h");
+    fs::create_dir_all(header.parent().unwrap()).unwrap();
+    fs::write(&header, "#define SCALE 2\n").unwrap();
+    fs::write(&score, "#include \"Score.h\"\nint score = SCALE;\n").unwrap();
+    let mut last = inputs("Read").0.unwrap();
+    assert_eq!(last, again().unwrap());
+    for (path, text, name) in [
+        (&header, "#define SCALE 3\n", "include/Score.h"),
+        (
+            &score,
+            "#include \"Score.h\"\nint score = SCALE + 1;\n",
+            "Score.cpp",
         ),
-    )
-    .unwrap();
-    let (key, work, _) = inputs("Read again");
-    assert!(key.is_none());
-    assert!(!work.path().join("build/swift").exists());
+    ] {
+        fs::write(path, text).unwrap();
+        let next = again().unwrap();
+        let name = format!("modules/meter/ios/SDK/MeterKit/Sources/CScore/{name}");
+        assert_eq!(changed_input(&last, &next), Some(name.as_str()));
+        last = next;
+    }
+    fs::write(&score, "#include \"../../../../Other.h\"\n").unwrap();
+    refused("SDK/MeterKit/Sources/CScore/Score.cpp includes ../../../../Other.h from outside the package");
+    fs::write(&score, "").unwrap();
     let relocated = library.replacen(
         r#"Package(name: "MeterKit""#,
         r##"Package(name: #filePath.contains("/inputs/") ? "Other" : "MeterKit""##,
         1,
     );
     fs::write(&manifest, relocated).unwrap();
-    let (key, work, _) = inputs("Read again");
-    assert!(key.is_none());
-    assert!(!work.path().join("build/swift/inputs").exists());
+    refused("SDK/MeterKit/Package.swift depends on its location");
     fs::write(&manifest, library).unwrap();
     fs::write(&source, "public let path = #filePath").unwrap();
-    assert!(again().is_none());
+    refused("SDK/MeterKit/Sources/MeterKit/Reading.swift uses its own location");
 }
 
 #[test]
-fn module_sdk_links_the_live_hosts_readers_without_simulator_checks() {
+fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
     use core_product::{Own, Selected};
     let app = root().join("apple/development");
     let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
@@ -308,7 +515,8 @@ fn module_sdk_links_the_live_hosts_readers_without_simulator_checks() {
         hooks.configure_window_hosts(&plan, true, false, true, options.development, dynamic);
         let mut links = String::new();
         hooks.emit(&mut links);
-        let shared = live || own.module_host;
+        let every = own.links_every_reader(live);
+        let dialogs = captured_inputs::DialogEntries::for_plan(&plan, false, every, false);
         for (reader, present) in [
             ("images", images && hits && events.load && events.error),
             (
@@ -319,7 +527,7 @@ fn module_sdk_links_the_live_hosts_readers_without_simulator_checks() {
                     && hooks.symbol_paint,
             ),
             ("video", hooks.video == live),
-            ("native tabs", hooks.native_tab_bar == live),
+            ("native tabs", hooks.native_tab_bar),
             ("motion", hooks.motion && hooks.scroll_timelines),
             (
                 "controls",
@@ -352,22 +560,27 @@ fn module_sdk_links_the_live_hosts_readers_without_simulator_checks() {
             ),
             ("scrollend", links.contains("= CompletionScroll")),
             (
+                "right-to-left scrolling",
+                links.contains("scroll.contentOffset.x = x"),
+            ),
+            (
                 "links",
-                !shared
-                    || hooks.hrefs && hooks.spring_links && hooks.drag_links && hooks.local_drops,
+                hooks.hrefs && hooks.spring_links && hooks.drag_links && hooks.local_drops,
             ),
             (
                 "appearance",
-                !shared || hooks.visual_effects && hooks.colour_scopes && hooks.group_opacity,
+                hooks.visual_effects && hooks.colour_scopes && hooks.group_opacity,
             ),
-            ("snap", !shared || hooks.snap),
-            ("head", !shared || hooks.document_head),
-            ("alerts", !shared || hooks.alerts),
+            ("snap", hooks.snap),
+            ("head", hooks.document_head),
+            ("alerts", hooks.alerts),
             (
-                "keyboard",
-                !shared || hooks.field_keys && hooks.keyboard_geometry,
+                "dialog commands and back guards",
+                dialogs.is_some_and(|d| d.commands && d.guards),
             ),
-            ("hover", !shared || hooks.hover),
+            ("keyboard", hooks.field_keys && hooks.keyboard_geometry),
+            ("hover", hooks.hover),
+            ("context clicks", hooks.context_events),
             ("acceptance", hooks.has_acceptance() == live),
             (
                 "turn retention",

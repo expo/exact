@@ -829,7 +829,7 @@ fn a_delivered_list_is_selected_by_a_plan_that_has_one() {
         ),
         (
             "a region whose rows are not kept",
-            app("", list, &format!("{rows}      for n in [1, 2] key=n\n        text `${{n}}`\n")),
+            app("", list, "      for n in [1, 2] key=n\n        column\n          for m in [1, 2] key=m\n            text `${m}`\n          for item in list key=item.id\n            text item.title\n"),
         ),
     ];
     let given = "type Row = {\n  id: number,\n  title: string,\n}\ncomponent App:\n  resource list = rows() as shape Row[] else empty()\n  view:\n    column:\n      for item in list key=item.id:\n        text item.title\n";
@@ -868,6 +868,12 @@ fn a_delivered_list_is_selected_by_a_plan_that_has_one() {
     let panels = "routes nav\n  tab t0 \"/\"\n  tab t1 \"/t1\"\n  notfound\n";
     let plain = app("", list, rows);
     assert_eq!(selected(&plain), chosen("0", "0 => Some(0), ", false));
+    // The root keeps a list beside another one of its node, on either side.
+    let other = "      for n in [1, 2] key=n\n        text `${n}`\n";
+    let first = app("", list, &format!("{rows}{other}"));
+    assert_eq!(selected(&first), chosen("0", "0 => Some(0), ", false));
+    let second = app("", list, &format!("{other}{rows}"));
+    assert_eq!(selected(&second), chosen("0", "1 => Some(0), ", false));
     let window = app(
         "",
         &format!("  state shown = true\n{list}"),
@@ -1205,6 +1211,7 @@ fn only_measurement_typography_selects_the_layout_payload() {
         (" text-decoration-line=\"underline\"", false),
         (r#" text-transform="uppercase""#, false),
         (" letter-spacing=2", true),
+        (r#" white-space="nowrap""#, true),
         (" letter-spacing=\"0.125rem\"", true),
     ] {
         let plan = contract::compile(&format!(
@@ -1230,29 +1237,21 @@ fn only_measurement_typography_selects_the_layout_payload() {
 }
 
 #[test]
-fn review_standalone_translation_refuses_session_layout_operands() {
-    for (style, operand) in [
-        ("grid-template-columns=\"1fr 1fr\"", "grid template"),
-        (
-            "padding-top=\"env(safe-area-inset-top)\"",
-            "safe-area inset",
-        ),
-        ("line-clamp=1", "measurement typography"),
-        ("letter-spacing=2", "measurement typography"),
-        (r#"text-transform="uppercase""#, "measurement typography"),
-        ("white-space=\"nowrap\"", "measurement typography"),
-        ("text-overflow=\"ellipsis\"", "measurement typography"),
+fn session_layout_operands_boot() {
+    for style in [
+        "grid-template-columns=\"1fr 1fr\"",
+        "padding-top=\"env(safe-area-inset-top)\"",
+        "line-clamp=1",
+        "letter-spacing=2",
+        r#"text-transform="uppercase""#,
+        "white-space=\"nowrap\"",
+        "text-overflow=\"ellipsis\"",
     ] {
         let source = format!("component App\n  view\n    view {style}\n      text \"abc\"\n");
         let plan = contract::compile(&source).unwrap();
         assert!(
             exact_core_link::admit(&plan).unwrap().missing.is_empty(),
             "{style}"
-        );
-        let error = exact_core_link::translate(&plan, Default::default()).unwrap_err();
-        assert!(
-            error.contains(operand) && error.contains("use boot"),
-            "{error}"
         );
         exact_core_link::boot(
             &plan,

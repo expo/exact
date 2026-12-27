@@ -55,12 +55,13 @@ func takeDialogCommands(
   _ ctx: UnsafeMutableRawPointer?,
   _ recv: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32) -> Void
 ) -> Bool { true }
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 func publishDialogStack(
   _ session: UnsafeMutableRawPointer, _ ptr: UnsafePointer<UInt32>?, _ count: Int
 ) {}
 
 @MainActor @inline(__always)
-func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView, layout: Bool = false) {
+func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {
   if let c = content as? SceneContent { view.sceneContentDidLayout(c) }
 }
 @MainActor @inline(__always)
@@ -101,7 +102,9 @@ final class Snapshot {
   }
 }
 
+func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
 final class SessionView: UIView {
+  var viewport: CGSize { bounds.size }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]

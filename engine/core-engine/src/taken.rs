@@ -3,8 +3,6 @@ use super::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(crate) fn take_revision_observing_edits(
         &mut self,
@@ -23,7 +21,7 @@ where
         let Some(session) = &mut self.session else {
             return Ok(None);
         };
-        session.prepare_geometry(&mut self.view.status, || self.window.geometry())?;
+        Self::settle_geometry(session, &mut self.view, &self.window)?;
         #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
         let offer_end = self.window.reveals_element();
         #[cfg(all(exact_native, any(not(exact_host_appkit), exact_core_no_std)))]
@@ -49,15 +47,16 @@ where
                 let wake = self.wake_change();
                 self.refresh_wake(wake);
             }
+            #[cfg(exact_later_rows)]
+            return self.later_rows();
+            #[cfg(not(exact_later_rows))]
             return Ok(None);
         }
         if ROUTES {
             self.expire_placements();
         }
         #[cfg(exact_native)]
-        let moved = self
-            .place_lists(offer_end)
-            .map_err(|v| format!("list viewport measurement refused: {v:?}"))?;
+        let moved = self.place_and_read_lists(offer_end)?;
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.refresh_orientation();
         // Include rows prepared by list placement before the walk consumes them.
@@ -66,6 +65,8 @@ where
         let wake = self.wake_change();
         #[cfg(exact_native)]
         let next = self.walk_native(!moved)?;
+        #[cfg(exact_later_rows)]
+        let next = next.map(|revision| self.without_later_rows(revision));
         #[cfg(not(exact_native))]
         let next = {
             let next = self.delta(true)?;
@@ -80,23 +81,60 @@ where
         }
         Ok(next)
     }
-}
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
-    for CoreEngine<true, EDITS, ROUTES, SELECT>
-{
-    fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
-        self.map_calls(|_, call, _| call)
+    fn settle_geometry(
+        session: &mut Session<DATA, SELECT>,
+        view: &mut PublicationState<SELECT>,
+        window: &WindowState,
+    ) -> Result<(), String> {
+        let numbers = &view.numbers;
+        #[cfg(exact_core_no_std)]
+        let _ = numbers;
+        session.prepare_geometry(
+            &mut view.status,
+            || window.geometry(),
+            |_session, _id| {
+                #[cfg(not(exact_core_no_std))]
+                return Self::travel(_session, numbers, _id);
+                #[cfg(exact_core_no_std)]
+                [0.; 2]
+            },
+        )
     }
-}
 
-impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
-    CoreEngine<true, EDITS, ROUTES, SELECT>
-{
+    /// Place the lists. The rows that show are known once the placed rows are measured, and an
+    /// answer about them can change the rows again.
+    #[cfg(exact_native)]
+    fn place_and_read_lists(&mut self, offer_end: bool) -> Result<bool, String> {
+        let mut moved = false;
+        for _ in 0..3 {
+            moved |= self
+                .place_lists(offer_end)
+                .map_err(|v| format!("list viewport measurement refused: {v:?}"))?;
+            let Some(session) = self.session.as_mut().filter(|s| s.reads_visible_rows()) else {
+                break;
+            };
+            let before = session.reader().epoch();
+            Self::settle_geometry(session, &mut self.view, &self.window)?;
+            if session.reader().epoch() == before {
+                break;
+            }
+        }
+        Ok(moved)
+    }
+
     pub(crate) fn map_calls<T>(
         &mut self,
         project: impl Fn(&Self, Call<Capability>, bool) -> T,
     ) -> Vec<T> {
+        if !DATA {
+            return Vec::new();
+        }
+        #[cfg(all(
+            not(exact_core_no_std),
+            any(not(exact_core_product), exact_text_ranges)
+        ))]
+        self.collect_range_commits();
         let calls = self
             .session
             .as_mut()
@@ -119,10 +157,16 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 }
 
+impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> Calls
+    for CoreEngine<true, EDITS, ROUTES, SELECT>
+{
+    fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
+        self.map_calls(|_, call, _| call)
+    }
+}
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32> Deadlines
     for CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn live_clock(&mut self, clock: Box<dyn FnMut() -> f64>) -> Verdict {
         if self.retired {
@@ -137,6 +181,18 @@ where
             self.timing.clock = Some(clock);
             Verdict::Accepted
         }
+    }
+
+    fn present_frames(&mut self, interval_ms: f64) -> Verdict {
+        #[cfg(not(exact_core_no_std))]
+        if interval_ms.is_finite() && interval_ms >= 0. {
+            if interval_ms != self.log.frame_ms() {
+                self.log.frames.get_or_insert_default().interval_ms = interval_ms;
+            }
+            return Verdict::Accepted;
+        }
+        let _ = interval_ms;
+        Verdict::AppRefused
     }
 
     fn deadline(&self) -> Option<Deadline> {

@@ -254,12 +254,13 @@ fn seeded_data_actor_admission() {
         json!({"sources":["count"]}),
         json!({"scope":"session-reset","sources":[]}),
         json!({"scope":"session-reset","sources":["count","other"]}),
-        json!({"scope":"session-reset","sources":["count","count"]}),
         json!({"scope":"session-reset","sources":["missing"]}),
     ] {
         manifest(bad);
         refused(dir, "ios", "dataActor");
     }
+    manifest(json!({"scope":"session-reset","sources":["count","count"]}));
+    refused(dir, "ios", "duplicate");
     manifest(actor.clone());
     for host in ["android", "web", "linux"] {
         refused(dir, host, "standalone");
@@ -301,19 +302,60 @@ fn seeded_data_actor_admission() {
     write("app.ibc", "stale");
     refused(dir, "ios", "app.ts");
     write("app.ts", "export function count() { return 1 }");
+    manifest(json!({"scope":"session-reset","sources":["count","other"]}));
+    write(
+        "app.contract",
+        &APP.replace(
+            "  view:",
+            "  resource b = other() as shape number else empty()\n  view:",
+        ),
+    );
+    refused(dir, "ios", "other");
+    write(
+        "app.ts",
+        "let n = 0; export function count() { return ++n } export function other() { return ++n }",
+    );
+    for host in ["ios", "macos"] {
+        assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
+        assert_eq!(
+            findings(dir, &["build", host, "--plan"]),
+            Vec::<String>::new()
+        );
+    }
+    manifest(actor.clone());
+    write("app.contract", APP);
+    write("app.ts", "export function count() { return 1 }");
     let resident =
         exact_apple_tool::build::resident::Resident::preflight("actor", dir).unwrap_err();
     assert!(resident.outcome().findings[0]
         .message
         .contains("standalone"));
-    write("app.json", &json!({
-        "name":"Counter", "app":{"id":"com.example.counter","name":"Counter"},
-        "dataActor":actor, "background_tasks":[{"id":"counter","kind":"refresh","handler":"count"}]
-    }).to_string());
-    write("app.contract", &APP.replace("shape number", "shape string"));
-    write("app.ts", "export function count() { return 'ready' }");
-    for host in ["ios", "macos"] {
-        refused(dir, host, "separate background handler");
+    write(
+        "app.ts",
+        "export function count() { return 'ready' } export function other() { return 'ready' }",
+    );
+    let strings = APP.replace("shape number", "shape string");
+    let both = strings.replace(
+        "  view:",
+        "  resource b = other() as shape string else empty()\n  view:",
+    );
+    for (sources, app) in [
+        (json!(["count"]), &strings),
+        (json!(["other", "count"]), &both),
+    ] {
+        write(
+            "app.json",
+            &json!({
+                "name":"Counter", "app":{"id":"com.example.counter","name":"Counter"},
+                "dataActor":{"scope":"session-reset","sources":sources},
+                "background_tasks":[{"id":"counter","kind":"refresh","handler":"count"}]
+            })
+            .to_string(),
+        );
+        write("app.contract", app);
+        for host in ["ios", "macos"] {
+            refused(dir, host, "separate background handler");
+        }
     }
     write("app.ts", "export function count() { return 1 }");
     let account = include_str!("../../../contract/tests/fixtures/account/app.contract");
@@ -346,7 +388,7 @@ fn seeded_data_actor_admission() {
             let check = findings(dir, &[&["check", host][..], mode].concat());
             let build = findings(dir, &[&["build", host, "--plan"][..], mode].concat());
             assert!(
-                check.iter().any(|s| s.contains("physical iPhone")
+                check.iter().any(|s| s.contains("Release builds refuse it")
                     && s.contains("exact build ios --sdk simulator")
                     && build.contains(s)),
                 "{check:?} {build:?}"
@@ -427,7 +469,7 @@ fn seeded_data_actor_admission() {
 }
 
 #[test]
-fn seeded_data_actor_hostless_rejects_stateless_execution() {
+fn seeded_data_actor_keeps_its_module_in_a_test() {
     let root = TempDir::new().unwrap();
     let dir = root.path();
     fs::write(
@@ -468,11 +510,23 @@ component App:
         "dataActor":{"scope":"session-reset","sources":["count"]}
     });
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
-    let reasons = findings(dir, &["test"]);
-    assert!(
-        reasons.iter().any(|s| s.contains("dataActor")),
-        "{reasons:?}"
-    );
+    let again = "clock settle\n  expect text \"answer\" == \"Count 1\"\n";
+    let test = fs::read_to_string(dir.join("app.test.contract")).unwrap();
+    let (first, _) = test.rsplit_once(again).unwrap();
+    let kept = format!("{first}{}", again.replace("Count 1", "Count 2"));
+    fs::write(dir.join("app.test.contract"), kept).unwrap();
+    assert!(findings(dir, &["test"]).is_empty());
+    let run = |args: &[&str]| {
+        let mut command = Command::new(exact_bin());
+        command.args(args).current_dir(dir).output().unwrap()
+    };
+    let verify = run(&["verify", ".", "--json"]);
+    // The session that `verify` starts outlives the command and its refusal.
+    assert!(run(&["close"]).status.success());
+    let said = String::from_utf8_lossy(&verify.stdout);
+    let refusal =
+        "app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`";
+    assert!(said.contains(refusal), "{said}");
 }
 
 #[test]
@@ -500,6 +554,7 @@ fn seeded_data_actor_product_admission() {
         host_target: Target::parse(TARGET).unwrap(),
         host_env: Default::default(),
         development_host: None,
+        keeps_secrets: false,
     })
     .unwrap_err();
     assert!(stamp.message.contains("dataActor"), "{stamp:?}");

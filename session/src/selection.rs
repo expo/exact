@@ -125,7 +125,7 @@ impl<E: Carries + Resolved + Provenance> State<E> {
             .as_deref()
             .ok_or_else(|| no_selection("The session holds no app"))?;
         let held = self.mounted_identity(&selected).map_err(no_selection)?;
-        let (label, mut site) = selected_site(app, selected, file, &site, None)?;
+        let (label, mut site) = selected_site(app, None, selected, file, &site, None)?;
         site.held = Some(held);
         Ok((label, site))
     }
@@ -300,6 +300,7 @@ impl<E: Carries + Resolved + Provenance> State<E> {
 
     fn authored(&self) -> Result<&crate::authored::Sources, String> {
         self.authored
+            .get_or_init(|| crate::authored::Sources::preview(self.app.as_deref()))
             .as_ref()
             .ok_or("the engine has no app source; open in an app directory")?
             .as_ref()

@@ -55,12 +55,13 @@ internal fun testCanvasMotion() {
     clip.children = intArrayOf(2)
     photo.children = intArrayOf(3)
     fun apply(id: Int, kind: Int = 0, depth: Int = 0, touch: Int = 0, scale: Float = 1f,
-              bezier: List<Float>? = null, tx: Float = 0f, timed: Int = 1, truncate: Boolean = false) {
+              bezier: List<Float>? = null, tx: Float = 0f, timed: Int = 1, truncate: Boolean = false, angle: Float = 0f,
+              scaleY: Float = scale) {
         val buf = ByteBuffer.allocate(200).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(1).putInt(1).put(0.toByte()).put(ByteArray(16))
         buf.putInt(0x4e544f4d).putInt(1)
         buf.putInt(id).putInt(kind).putInt(depth).putInt(touch)
-        buf.putFloat(tx).putFloat(0f).putFloat(scale)
+        buf.putFloat(tx).putFloat(0f).putFloat(scale).putFloat(scaleY)
         buf.putInt(if (bezier == null) 0 else timed)
         if (bezier == null) buf.put(ByteArray(24)) else repeat(timed.countOneBits()) {
             buf.putInt(6).putFloat(1f).putFloat(0f)
@@ -68,6 +69,7 @@ internal fun testCanvasMotion() {
         }
         if (!truncate) {
             if (timed and 8 != 0) buf.putFloat(25f).putFloat(-10f)
+            if (timed and 64 != 0) buf.putFloat(angle)
             repeat(4) { buf.putInt(0) }
         }
         scene.applyDelta(buf.array().copyOf(buf.position()))
@@ -93,7 +95,12 @@ internal fun testCanvasMotion() {
         requireThrows("invalid pan policy $policy") { apply(3, touch = policy) }
     }
     requireThrows("layout pan on a named handle") { apply(3, 12, 1, 7) }
-    requireThrows("bad scale") { apply(3, scale = Float.NaN) }
+    requireThrows("bad scale") { apply(3, scale = Float.NaN, scaleY = 1f) }
+    requireThrows("bad height scale") { apply(3, scaleY = Float.NaN) }
+    apply(3, scaleY = 0.5f)
+    check(handle.motion!!.run { scale == 1f && scaleY == 0.5f && hasScale })
+    apply(3)
+    check(handle.motion == null) { "A box at its own size needs no motion record" }
     val cubic = listOf(0.25f, -1f, 0.75f, 2f)
     requireThrows("missing translate percentages") {
         apply(3, bezier = cubic, timed = 1 or 8, truncate = true)
@@ -104,6 +111,14 @@ internal fun testCanvasMotion() {
     }
     check(handle.motion!!.run { listOf(timing, opacityTiming, translateTiming) }.all { it?.curve == 6 })
     check(handle.motion!!.run { txPct == 25f && tyPct == -10f })
+    // A full turn ends at the same place, but it plays.
+    for (angle in listOf(0f, 360f)) {
+        apply(3, bezier = cubic, timed = 1 or 64, angle = angle)
+        check(scene.gesturesChanged && handle.motion!!.rotate == angle && handle.motion!!.rotateTiming?.curve == 6)
+        apply(3, bezier = cubic, timed = 1 or 64, angle = angle)
+        check(!scene.gesturesChanged) { "An unchanged angle must not reach the motion engine" }
+    }
+    requireThrows("nonfinite angle") { apply(3, bezier = cubic, timed = 1 or 64, angle = Float.NaN) }
     requireThrows("cubic x out of range") { apply(3, bezier = listOf(-1f, 0f, 1f, 0f)) }
     requireThrows("nonfinite cubic y") { apply(3, bezier = listOf(0f, 0f, 1f, Float.NaN)) }
     apply(3, 24, 1)
@@ -147,7 +162,7 @@ internal fun testCanvasMotion() {
     photo.flags = FLAG_PRESSABLE
     clip.width = photo.width
     apply(2, scale = 1.25f)
-    val sample = GestureController.TransformState().apply { scale = 1.25f }
+    val sample = GestureController.TransformState().apply { scale = 1.25f; scaleY = 1.25f }
     fun outer() = hitTestScene(scene, clip.id, { if (it == 2) sample else null }, 246f, 10f)
     check(outer().pressableId == 2)
     clip.clipEnabled = true

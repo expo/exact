@@ -8,6 +8,7 @@ use super::{
 };
 use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
 use crate::normalize_vnext::sizing;
+use crate::scope::local_ids;
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,6 +84,7 @@ pub(super) fn inline_non_compiled_body_uses(
     let mut instances = BTreeMap::new();
     // Expand each body as the root without injecting the app's router slot.
     let routes = called.routes.take();
+    let folds = !flags.1.owning();
     let needs_expansion = |view: &[Node]| {
         let mut expand = false;
         let mut pending = vec![(view, false)];
@@ -94,6 +96,10 @@ pub(super) fn inline_non_compiled_body_uses(
                     Node::Use { name, span, .. } => {
                         expand |= !compiled.contains(name)
                             || sites.is_some_and(|keep| !keep(name, *span, popover));
+                        popover
+                    }
+                    Node::When { cond, .. } => {
+                        expand |= folds && super::arms::settled(cond).is_some();
                         popover
                     }
                     _ => popover,
@@ -137,6 +143,16 @@ pub fn is_popover(attrs: &[Attr]) -> bool {
     attrs.iter().any(|a| a.name == "popover")
 }
 
+/// The attributes of an element at one use, and what they say about it.
+struct ElementAttrs {
+    attrs: Vec<Attr>,
+    nav_key: bool,
+    tabpanel: bool,
+    virtualized: bool,
+}
+
+/// Inline an element. The stack holds this frame under every view site below
+/// it, so the work before and after its children is in functions of its own.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn inline_element(
@@ -149,10 +165,58 @@ pub(super) fn inline_element(
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
-    let mut out_attrs = Vec::with_capacity(attrs.len());
-    let mut has_nav_key = false;
-    let mut has_tabpanel_role = false;
-    let mut has_virtualized = false;
+    let check_panel = ctx.tabs && !children.is_empty();
+    let made = element_attrs(attrs, check_panel, subst);
+    // A virtualized list that is a panel waits whole
+    // (`exact_runner::instance::panel_sites`); its one `for`
+    // already owns its rows' state, and must stay its one child.
+    let panel = check_panel && made.tabpanel && !made.virtualized;
+    let tabs = ctx.tabs;
+    // Lowering supplies the root's Back binding even when it names no control.
+    if std::mem::take(&mut ctx.first_root) {
+        ctx.tabs = made.nav_key || ctx.declared_router.is_some();
+    } else if made.nav_key {
+        ctx.tabs = false;
+    }
+    let popover = ctx.popover_child;
+    ctx.popover_child = ctx.compiled_sites.is_some() && is_popover(attrs);
+    let blocked = ctx.row_blocked;
+    ctx.row_blocked |= made.virtualized;
+    let virtual_panel = ctx.virtual_panel;
+    ctx.virtual_panel |= made.tabpanel && made.virtualized;
+    // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
+    // when its tab is first selected: they are one arm, which
+    // owns the state of the children used in it, as an `if`'s
+    // arm does, so that state starts when the tab is built.
+    let children = if panel {
+        let tag = ctx.tag();
+        let then = ctx.in_arm(tag, 0, super::Gate::Local, |ctx| {
+            inline_nodes(children, subst, ctx)
+        });
+        then.map(|then| panel_arm(tag, then, span))
+    } else {
+        let in_element = std::mem::replace(&mut ctx.in_element, true);
+        let children = inline_nodes(children, subst, ctx);
+        ctx.in_element = in_element;
+        children
+    };
+    let children = children?;
+    ctx.virtual_panel = virtual_panel;
+    ctx.row_blocked = blocked;
+    ctx.popover_child = popover;
+    ctx.tabs = tabs;
+    push_element(tag, positional, made, children, span, subst, ctx, out);
+    Ok(())
+}
+
+#[inline(never)]
+fn element_attrs(attrs: &[Attr], check_panel: bool, subst: &mut Subst<'_, Expr>) -> ElementAttrs {
+    let mut made = ElementAttrs {
+        attrs: Vec::with_capacity(attrs.len()),
+        nav_key: false,
+        tabpanel: false,
+        virtualized: false,
+    };
     // A literal through the type ascriptions typed expansion
     // puts on a prop's argument (`expand_typed`), so both
     // expansions make the same arm.
@@ -180,7 +244,6 @@ pub(super) fn inline_element(
             _ => None,
         }
     }
-    let check_panel = ctx.tabs && !children.is_empty();
     for a in attrs {
         let mut value = map_attr_value(a, |e| subst_expr(e, subst));
         if matches!(value, Expr::None(_)) && sizing::is_choice(&a.value) {
@@ -193,61 +256,48 @@ pub(super) fn inline_element(
             value = Expr::Ternary(Box::new(Expr::Bool(true, a.span)), cleared, own, a.span);
         }
         if a.name == "navigationKey" {
-            has_nav_key = true;
+            made.nav_key = true;
         } else if a.name == "virtualized" && !matches!(literal(&value), Expr::Bool(false, _)) {
-            has_virtualized = true;
+            made.virtualized = true;
         } else if check_panel && a.name == "role" && strip_literal(&value, "tabpanel") == Some("") {
-            has_tabpanel_role = true;
+            made.tabpanel = true;
         }
-        out_attrs.push(Attr {
+        made.attrs.push(Attr {
             name: a.name.clone(),
             value,
             span: a.span,
             written: a.written,
         });
     }
-    // A virtualized list that is a panel waits whole
-    // (`exact_runner::instance::panel_sites`); its one `for`
-    // already owns its rows' state, and must stay its one child.
-    let panel = check_panel && has_tabpanel_role && !has_virtualized;
-    let tabs = ctx.tabs;
-    // Lowering supplies the root's Back binding even when it names no control.
-    if std::mem::take(&mut ctx.first_root) {
-        ctx.tabs = has_nav_key || ctx.declared_router.is_some();
-    } else if has_nav_key {
-        ctx.tabs = false;
-    }
-    let popover = ctx.popover_child;
-    ctx.popover_child = ctx.compiled_sites.is_some() && is_popover(attrs);
-    let blocked = ctx.row_blocked;
-    ctx.row_blocked |= has_virtualized;
-    let virtual_panel = ctx.virtual_panel;
-    ctx.virtual_panel |= has_tabpanel_role && has_virtualized;
-    // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
-    // when its tab is first selected: they are one arm, which
-    // owns the state of the children used in it, as an `if`'s
-    // arm does, so that state starts when the tab is built.
-    let children = if panel {
-        let tag = ctx.tag();
-        let then = ctx.in_arm(tag, 0, super::Gate::Local, |ctx| {
-            inline_nodes(children, subst, ctx)
-        });
-        then.map(|then| {
-            vec![Node::When {
-                tag,
-                cond: Expr::Bool(true, span),
-                then,
-                otherwise: Vec::new(),
-                span,
-            }]
-        })
-    } else {
-        inline_nodes(children, subst, ctx)
-    };
-    let mut children = children?;
+    made
+}
+
+#[inline(never)]
+fn panel_arm(tag: u32, then: Vec<Node>, span: Span) -> Vec<Node> {
+    vec![Node::When {
+        tag,
+        cond: Expr::Bool(true, span),
+        then,
+        otherwise: Vec::new(),
+        span,
+    }]
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn push_element(
+    tag: &str,
+    positional: &[Expr],
+    made: ElementAttrs,
+    mut children: Vec<Node>,
+    span: Span,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &Ctx<'_>,
+    out: &mut Vec<Node>,
+) {
     // The list measures one flow element. A retained component call has no element
     // of its own until its factory runs.
-    if has_virtualized {
+    if made.virtualized {
         if let [Node::Each { body, .. }] = children.as_mut_slice() {
             if matches!(body.as_slice(), [Node::Use { name, .. }] if !ctx.file.components[ctx.component_index[name.as_str()]].tasks.is_empty())
             {
@@ -262,10 +312,6 @@ pub(super) fn inline_element(
             }
         }
     }
-    ctx.virtual_panel = virtual_panel;
-    ctx.row_blocked = blocked;
-    ctx.popover_child = popover;
-    ctx.tabs = tabs;
     let positional = if positional.is_empty() {
         Vec::new()
     } else {
@@ -277,11 +323,65 @@ pub(super) fn inline_element(
     out.push(Node::Element {
         tag: tag.to_owned(),
         positional,
-        attrs: out_attrs,
+        attrs: made.attrs,
         children,
         span,
         instance: ctx.instance,
     });
+}
+
+/// Inline a default `children` or named `@slot` fill in its own stack frame so
+/// `inline_nodes` stays well within the 2 MiB debug stack budget.
+#[inline(never)]
+pub(super) fn inline_fill(
+    slot_name: Option<&str>,
+    span: crate::Span,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) -> Result<(), SyntaxError> {
+    let Some(fill) = ctx.fill.clone() else {
+        let msg = match slot_name {
+            None => "`children` belongs in a component that declares `slot`".to_string(),
+            Some(name) => format!("`@{name}` belongs in a component that declares `slot {name}`"),
+        };
+        ctx.refuse("syntax-children-without-slot", msg, span);
+        return Ok(());
+    };
+    if fill.unknown {
+        out.push(Node::Children { span });
+        return Ok(());
+    }
+    let Some(nodes) = slot_name.map_or(Some(&fill.nodes), |name| fill.named.get(name)) else {
+        return Ok(());
+    };
+    if ctx.overdrawn(fill.instance, nodes) {
+        return Ok(());
+    }
+    let hidden = ctx.provides.split_off(fill.provider_depth);
+    if slot_name.is_none() {
+        ctx.provides.extend_from_slice(&fill.exposes);
+    }
+    let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
+    let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
+    let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
+    let mut site = Subst::new(&fill.subst, ctx.records)
+        .with_value_only(&fill.value_only)
+        .with_resources(&fill.resources);
+    let mut copy;
+    let nodes = if fill.local_ids {
+        copy = nodes.clone();
+        local_ids::qualify_fill(&mut copy, ctx.instances.len(), &ctx.slot_keys);
+        &copy
+    } else {
+        nodes
+    };
+    let body = inline_nodes(nodes, &mut site, ctx);
+    ctx.provides.truncate(fill.provider_depth);
+    ctx.provides.extend(hidden);
+    ctx.fill = outer_fill;
+    ctx.instance = outer_instance;
+    ctx.path = outer_path;
+    out.extend(body?);
     Ok(())
 }
 
@@ -300,8 +400,10 @@ pub(super) fn inline_compiled_use(
     ctx.instances.push(Instance {
         component: name.to_owned(),
         parent: Some(ctx.instance),
+        call: span,
         span: ctx.capture_callers.then_some(span),
     });
+    let written = args;
     let mut args: Vec<Attr> = args
         .iter()
         .map(|a| Attr {
@@ -333,7 +435,8 @@ pub(super) fn inline_compiled_use(
             });
         });
     }
-    let children = if children.is_empty() {
+    // A body that draws no `children` needs no fill, as in the inlined form.
+    let mut children = if children.is_empty() || ctx.discarded_slots.contains(name) {
         Vec::new()
     } else {
         let before = ctx.lifted_work();
@@ -341,6 +444,17 @@ pub(super) fn inline_compiled_use(
         ctx.check_fill(name, span, before);
         fill
     };
+    if ctx.shows(name, true) {
+        // The fill stands beside the copy, and `children` in it, as this call mounts the fill.
+        let copy = Node::Use {
+            name: name.to_owned(),
+            args: written.to_vec(),
+            children: Vec::new(),
+            span,
+        };
+        ctx.copied = true;
+        children.extend(super::use_node::inline_use(&copy, subst, ctx)?);
+    }
     out.push(Node::Use {
         name: name.to_owned(),
         args,
@@ -363,8 +477,10 @@ pub(super) fn inline_let(
 ) -> Result<(), SyntaxError> {
     let value = subst_expr(value, subst);
     ctx.binders.push(name.to_owned());
+    ctx.lets.push((name.to_owned(), value));
     let body = inline_nodes(body, subst, ctx);
     ctx.binders.pop();
+    let (_, value) = ctx.lets.pop().expect("pushed above");
     let body = body?;
     out.push(Node::Let {
         name: name.to_owned(),
@@ -543,6 +659,15 @@ fn arm_gate(
     }
 }
 
+/// The fresh name of a loop's or a `match` arm's binder. One that shadows a name of its view
+/// differs from it, since a state can take the outer `let` with it ([`super::use_node`]).
+pub(super) fn view_binder(name: &str, map: &BTreeMap<String, String>, n: u32) -> String {
+    match map.get(name) {
+        Some(outer) => format!("{outer}'"),
+        None => format!("{name}#view{n}"),
+    }
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rename_match_arms(
@@ -555,7 +680,7 @@ pub(super) fn rename_match_arms(
     n: u32,
     discarded_slots: &BTreeSet<String>,
 ) -> Node {
-    let binder = |name: &str| format!("{name}#view{n}");
+    let binder = |name: &str| view_binder(name, map, n);
     Node::MatchArms {
         tag,
         subject: renamed_locals(subject, map),

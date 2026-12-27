@@ -71,16 +71,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         target: SlotId,
         mouse: impl FnOnce() -> Option<Value>,
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
-        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        #[cfg(exact_list_selection)]
         if const { SELECT & crate::WINDOWS != 0 } {
-            if let Some(selection) = self.row_selection(target).filter(|row| row.editing()) {
-                let (action, args) = selection.press(mouse());
-                return Ok((action, args, Context::default()));
+            if let Some(row) = self.row_selection(target).filter(|row| row.editing()) {
+                return Ok(self.press_row(&row, mouse()));
             }
         }
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;
-        if args.len() < self.plan.action(action).params.len as usize {
-            args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0., [0.; 2])));
+        let params = self.plan.action(action).params;
+        if args.len() < params.len as usize {
+            let last = params.iter().last();
+            let ranges = crate::TEXT_RANGES
+                && last.is_some_and(|p| self.plan.is_text_range(self.plan.param(p).ty));
+            args.push(if ranges {
+                // Only the host of an editor has a range to give.
+                (mouse().filter(|v| matches!(v, Value::Record(fields) if fields.len() == 3)))
+                    .unwrap_or_else(|| {
+                        let zero = || Value::Number(0.);
+                        Value::record(vec![zero(), zero(), Value::str("")])
+                    })
+            } else {
+                mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0., [0.; 2]))
+            });
         }
         Ok((action, args, context))
     }
@@ -262,6 +274,26 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
             };
             state.running_action.set(caller);
             result.map_err(ActionError::Trap)?;
+        }
+        #[cfg(exact_route_results)]
+        if let Ok(index) = plan
+            .route_results
+            .binary_search_by_key(&id.0, |row| row.action.0)
+        {
+            let row = &plan.route_results[index];
+            self.turn.result = Some(match row.receiver {
+                Some(action) => results::Intent::Push(action),
+                None => {
+                    let arg = row.args.iter().next().ok_or(ActionError::RouterRefused)?;
+                    let code = state
+                        .bodies
+                        .resolve(plan, plan.arg(arg).expr)
+                        .map_err(|_| ActionError::RouterRefused)?;
+                    results::Intent::Back(
+                        eval(state.run, &code, plan, self).map_err(ActionError::Trap)?,
+                    )
+                }
+            });
         }
         Ok(())
     }

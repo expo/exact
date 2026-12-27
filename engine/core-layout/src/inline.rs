@@ -24,7 +24,14 @@ impl Shaper for LateShaper {
         self.with_shaper(|s| s.borrow_mut().shape(req))
     }
     fn metrics(&mut self, font: FontId) -> FontMetrics {
-        self.with_shaper(|s| s.borrow_mut().metrics(font))
+        let mut m = self.with_shaper(|s| s.borrow_mut().metrics(font));
+        // As a browser does. On a 1x display a fractional height can round down and cut a descender.
+        if cfg!(exact_host_appkit) {
+            for extent in [&mut m.ascent, &mut m.descent, &mut m.line_gap] {
+                *extent = (*extent + 0.5) as u32 as f32;
+            }
+        }
+        m
     }
     fn fallback(
         &mut self,
@@ -109,7 +116,7 @@ pub(super) fn finish_tier2<const BUTTONS: bool>(mut reg: SolverRegistry) -> Box<
                         Solver::Grid => grid(node, k),
                         _ => Ok(tier2_block_frame(k, &slot)),
                     });
-                return Some(Ok(Box::new(frame.with_clamped_labels())));
+                return Some(Ok(Box::new(frame.with_inline_labels())));
             }
             (q.solver == Solver::Block).then(|| Ok(tier2_block_frame(&q.kind, &shaper)))
         });
@@ -224,7 +231,7 @@ fn overflow_wrap(code: u8) -> OverflowWrap {
 }
 
 /// Convert a core `ComputedStyle` into a Tier-2 `exact_layout::TextStyle`.
-pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle) -> TextStyle {
+pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle, lang: Lang) -> TextStyle {
     let size = font_size(kind, style).points();
     let weight = match (style.text.weight, style.text.start.weight) {
         (0, 0) => 400,
@@ -265,13 +272,14 @@ pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle) -> TextStyle {
         text_align,
         letter_spacing: letter_spacing(f32::from_bits(typo.spacing)),
         line_height,
+        lang,
         ..TextStyle::default()
     }
 }
 
 /// Build a `TextStyle` for one styled span inside a multi-run Tier-2 paragraph. The core has
 /// given the run what it inherits, so an unset property here is its initial value.
-fn run_text_style(base: &TextStyle, run: &OwnedTextRun) -> TextStyle {
+fn run_text_style(base: &TextStyle, run: &OwnedTextRun, lang: Lang) -> TextStyle {
     let size = run.size;
     let font = if run.face.family != 0 || run.face.slant != 0 {
         face_font_id(run.face, size)
@@ -293,6 +301,7 @@ fn run_text_style(base: &TextStyle, run: &OwnedTextRun) -> TextStyle {
         overflow_wrap: overflow_wrap(run.overflow_wrap),
         letter_spacing: letter_spacing(run.letter_spacing),
         line_height,
+        lang,
         ..base.clone()
     }
 }
@@ -313,8 +322,8 @@ pub(crate) struct ClampedEllipsis {
     advance: f32,
     x_offset: f32,
     y_offset: f32,
-    // The content edge, present when either horizontal inset is nonzero.
-    inset_left: Option<f32>,
+    // The left content edge. A left-to-right line without insets has none and keeps its position.
+    content_left: Option<f32>,
     width: f32,
 }
 
@@ -364,22 +373,25 @@ pub(crate) fn encode_glyph_lines(
         let mut visible = line.glyphs.as_slice();
         let mut shift = 0.;
         let marker = ellipsis.filter(|_| line_idx == last_line_index);
-        let inset = marker.and_then(|el| el.inset_left);
-        let prepend = rtl && inset.is_some();
-        if let (Some(el), Some(left)) = (marker, inset) {
-            // Keep the first glyph even when it and the marker need clipping.
+        let content_left = marker.and_then(|el| el.content_left);
+        if let (Some(el), Some(left)) = (marker, content_left) {
+            // Keep the glyph at the start edge even when it and the marker need clipping.
+            // Positions, unlike advances, include the spacing between glyphs.
             let start = if rtl { origin_x + used } else { origin_x };
             while visible.len() > 1 && used + el.advance > el.width {
-                let edge = if rtl {
-                    visible.split_off_first()
+                used = if rtl {
+                    visible = &visible[1..];
+                    start - visible[0].position.x.raw() as f32 / 64.0
                 } else {
-                    visible.split_off_last()
-                };
-                used = (used - edge.unwrap().glyph.advance).max(0.);
+                    let edge = visible.split_off_last().unwrap();
+                    edge.position.x.raw() as f32 / 64.0 - start
+                }
+                .max(0.);
             }
             let width = used + el.advance;
             let x = if rtl { start - width } else { start };
-            origin_x = x.clamp(left, left + (el.width - width).max(0.));
+            let end = left + (el.width - width).max(if rtl { f32::MIN } else { 0. });
+            origin_x = x.clamp(end.min(left), end);
             shift = origin_x - x;
         }
         let mut exgl_runs = Vec::with_capacity(usize::from(!visible.is_empty()));
@@ -421,11 +433,11 @@ pub(crate) fn encode_glyph_lines(
             i = end;
         }
         if let Some(el) = marker {
-            if inset.is_none() && el.width > 0. && used + el.advance > el.width {
-                // Without insets the marker inherits the last trimmed run's style.
+            if content_left.is_none() && el.width > 0. && used + el.advance > el.width {
                 'trim: while let Some(run) = exgl_runs.last_mut() {
-                    while let Some(glyph) = run.glyphs.pop() {
-                        used = (used - glyph.advance).max(0.);
+                    while run.glyphs.pop().is_some() {
+                        let edge = visible.split_off_last().unwrap();
+                        used = (edge.position.x.raw() as f32 / 64.0 - origin_x).max(0.);
                         if used + el.advance <= el.width {
                             break 'trim;
                         }
@@ -433,20 +445,13 @@ pub(crate) fn encode_glyph_lines(
                     exgl_runs.pop();
                 }
             }
-            used += el.advance;
             if shift != 0. {
                 for g in exgl_runs.iter_mut().flat_map(|r| &mut r.glyphs) {
                     g.x += shift;
                 }
             }
-            let el_x = if prepend {
-                origin_x
-            } else {
-                exgl_runs
-                    .last()
-                    .and_then(|r| r.glyphs.last())
-                    .map_or(origin_x, |g| g.x + g.advance)
-            };
+            let el_x = if rtl { origin_x } else { origin_x + used };
+            used += el.advance;
             let el_src = line.source.end.min(source_text.len()) as u32;
             let glyph = ExglGlyph {
                 gid: el.gid,
@@ -456,14 +461,16 @@ pub(crate) fn encode_glyph_lines(
                 source_start: el_src,
                 source_end: el_src,
             };
-            let edge = if prepend {
+            let edge = if rtl {
                 exgl_runs.first_mut()
             } else {
                 exgl_runs.last_mut()
             };
-            if let Some(run) = edge.filter(|r| r.face_index == el.face) {
+            if let Some(run) =
+                edge.filter(|r| r.face_index == el.face && r.size_bits == default_size_bits)
+            {
                 run.glyphs
-                    .insert(if prepend { 0 } else { run.glyphs.len() }, glyph);
+                    .insert(if rtl { 0 } else { run.glyphs.len() }, glyph);
             } else {
                 let run = ExglRun {
                     face_index: el.face,
@@ -472,7 +479,7 @@ pub(crate) fn encode_glyph_lines(
                     decorations: default_decorations,
                     glyphs: vec![glyph],
                 };
-                exgl_runs.insert(if prepend { 0 } else { exgl_runs.len() }, run);
+                exgl_runs.insert(if rtl { 0 } else { exgl_runs.len() }, run);
             }
         }
         lines.push(ExglLine {
@@ -494,16 +501,31 @@ pub(crate) fn encode_glyph_lines(
 }
 
 impl CoreLayoutDriver {
+    fn language(&self, language: exact_core::style_ir::Language) -> Lang {
+        match &self.inline {
+            Some(inline) if exact_core::style_ir::TEXT_LANGUAGE => {
+                let language = exact_schema::Language::from_bytes(language.bytes());
+                inline.shaper.borrow_mut().language(language.tag())
+            }
+            _ => Lang::default(),
+        }
+    }
+
     pub(crate) fn is_tier2_text(&self, kind: LayoutKind, style: &ComputedStyle) -> bool {
         use exact_core::style_ir::{StylePropId, StyleValue};
         let Some(inline) = &self.inline else {
             return false;
         };
         matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+            // The measured leaf shrinks a text to its box, and the host draws it.
+            && style.text_fit().is_none()
             && !(cfg!(any(exact_tier2_text, test))
                 && inline.native_hyphens.is_some_and(|value| {
                     style.extension(StylePropId::HYPHENS) == Some(StyleValue::Keyword(value))
                 }))
+            // The host's paragraph opens the lines of a font.
+            && !(cfg!(any(exact_tier2_text, test))
+                && style.text.start.line_height(1.).is_some_and(|height| height < 0.))
     }
 
     // A style change can move a live paragraph between the two solvers.
@@ -549,7 +571,9 @@ impl CoreLayoutDriver {
             return;
         }
         if kind == LayoutKind::Text {
-            self.job.txn_set_text_style(key, text_style(kind, style));
+            let lang = self.language(style.typography().language);
+            self.job
+                .txn_set_text_style(key, text_style(kind, style, lang));
             self.job
                 .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
             Self::set_transformed_text(&mut self.job, key, text, style.text_transform());
@@ -592,7 +616,7 @@ impl CoreLayoutDriver {
         if !self.is_tier2_text(kind, style) {
             return;
         }
-        let base_ts = text_style(kind, style);
+        let base_ts = text_style(kind, style, self.language(style.typography().language));
         self.job
             .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
         if let Some((runs, children)) = self
@@ -601,8 +625,9 @@ impl CoreLayoutDriver {
             .zip(self.inline.as_ref().and_then(|i| i.run_children.get(&id)))
         {
             for (&child, run) in children.iter().zip(runs.iter()) {
+                let lang = self.language(run.language);
                 self.job
-                    .txn_set_text_style(child, run_text_style(&base_ts, run));
+                    .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
             }
         }
         self.job.txn_set_text_style(key, base_ts);
@@ -622,7 +647,7 @@ impl CoreLayoutDriver {
         if !self.is_tier2_text(kind, style) {
             return;
         }
-        let base_ts = text_style(kind, style);
+        let base_ts = text_style(kind, style, self.language(style.typography().language));
         self.job.txn_set_text_style(key, base_ts.clone());
         self.job
             .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
@@ -643,6 +668,7 @@ impl CoreLayoutDriver {
         if !self.job.tree().text(key).is_empty() {
             self.job.txn_set_text(key, String::new());
         }
+        let langs: Vec<_> = runs.iter().map(|run| self.language(run.language)).collect();
         let inline = self.inline.as_mut().unwrap();
         let previous = inline.run_children.get(&id);
         if self.txn_active && previous.map_or(0, Vec::len) != runs.len() {
@@ -661,9 +687,9 @@ impl CoreLayoutDriver {
                     .txn_insert_shared(Some(key), inline.inline_box.clone()),
             );
         }
-        for (&child, run) in children.iter().zip(runs.iter()) {
+        for ((&child, run), lang) in children.iter().zip(runs.iter()).zip(langs) {
             self.job
-                .txn_set_text_style(child, run_text_style(&base_ts, run));
+                .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
             if self.job.tree().text(child) != run.text {
                 self.job.txn_set_text(child, run.text.clone());
             }
@@ -764,7 +790,8 @@ impl CoreLayoutDriver {
         } else {
             Direction::Ltr
         };
-        let style = text_style(meta.kind, &meta.style);
+        let lang = self.language(meta.style.typography().language);
+        let style = text_style(meta.kind, &meta.style, lang);
         let mut shaper = inline.shaper.borrow_mut();
         let items = exact_text::items::Items::plain(&meta.text);
         let settings = exact_text::lines::Settings {
@@ -821,6 +848,10 @@ impl CoreLayoutDriver {
             exact_core::style_ir::apply_text_transform(&meta.text, transform).into_owned()
         };
         let typo = meta.style.typography();
+        // The host cuts a line in its middle, and needs the whole text for that.
+        if typo.overflow == 2 {
+            return None;
+        }
         let clamp_limit = typo.clamp as usize;
         let single_line_ellipsis = clamp_limit == 0
             && typo.whitespace == 2
@@ -845,7 +876,8 @@ impl CoreLayoutDriver {
                 && records.len() == 1
                 && records[0].used.raw() as f32 / 64. > width;
             let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
-                let style = text_style(meta.kind, &meta.style);
+                let lang = self.language(meta.style.typography().language);
+                let style = text_style(meta.kind, &meta.style, lang);
                 let input = exact_text::shaping::block_ellipsis(&style, env_rev);
                 let run = shaper_rc.borrow_mut().shape(&input.request());
                 run.glyphs.first().map(|g| ClampedEllipsis {
@@ -854,7 +886,7 @@ impl CoreLayoutDriver {
                     advance: g.advance,
                     x_offset: g.x_offset,
                     y_offset: g.y_offset,
-                    inset_left: (insets > 0).then_some(left as f32 / 64.),
+                    content_left: (rtl || insets > 0).then_some(left as f32 / 64.),
                     width,
                 })
             });

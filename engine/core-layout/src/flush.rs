@@ -2,31 +2,42 @@
 //! to stay under the 1,500-line source cap).
 use super::*;
 
+/// UIKit draws the buttons. A test without a host has its rules.
+pub(super) const UIKIT: bool = cfg!(any(target_os = "ios", all(test, not(exact_host_appkit))));
+
+/// The distances on both sides of a button's title, in 1/64 px. AppKit's push cell and UIKit add
+/// 24 points to the title's width. From the first accessibility text size on, UIKit adds more,
+/// also around a title with a size of its own. `body` is the reader's text size.
+pub(super) fn title_insets(body: f32) -> i32 {
+    let accessibility = [28., 33., 40., 47., 53.];
+    let steps = accessibility.iter().filter(|&&size| body >= size).count() as i32;
+    (24 + 4 * steps) * 64
+}
+
 // The box already adds authored padding. A UIKit title needs the fallback
 // allowance only along axes whose insets the button still owns.
 #[derive(Clone, Copy)]
 pub(super) struct ButtonChrome {
     pub(super) standard: bool,
-    horizontal: bool,
+    /// The distances beside the title, or 0 where the box adds them.
+    horizontal: i32,
+    /// The box adds the distance on one side, and `horizontal` still counts both.
+    pub(super) one_side: bool,
     vertical: bool,
     pub(super) column: bool,
     pub(super) gap: i32,
     pub(super) symbol_extent: i32,
+    /// The host draws a title that is too wide on more lines, so the button grows with them.
+    pub(super) wraps: bool,
 }
 
 impl ButtonChrome {
-    fn for_title(style: &ComputedStyle, symbol_extent: i32) -> Self {
-        use exact_core::style_ir::{FlexDirection, StylePropId as P, StyleValue};
-        let owns = |a, b| {
-            !cfg!(target_os = "ios")
-                || !(style.written(P::PADDING) || (style.written(a) && style.written(b)))
-        };
-        let column = matches!(
-            style.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        );
-        let gap_val = if column { style.gap[0] } else { style.gap[1] };
-        let gap = match gap_val {
+    pub(super) fn for_title(style: &ComputedStyle, symbol_extent: i32, insets: i32) -> Self {
+        use exact_core::style_ir::{StylePropId as P, StyleValue};
+        let owns =
+            |a, b| !UIKIT || !(style.written(P::PADDING) || (style.written(a) && style.written(b)));
+        let (column, gap) = style.caption_axis();
+        let gap = match gap {
             StyleValue::Length(units) => units.max(0),
             StyleValue::Points(bits) => {
                 let px = f32::from_bits(bits);
@@ -40,22 +51,23 @@ impl ButtonChrome {
         };
         Self {
             standard: style.appearance != 2,
-            horizontal: owns(P::PAD_LEFT, P::PAD_RIGHT),
+            horizontal: if owns(P::PAD_LEFT, P::PAD_RIGHT) {
+                insets
+            } else {
+                0
+            },
+            one_side: UIKIT && style.written(P::PAD_LEFT) != style.written(P::PAD_RIGHT),
             vertical: owns(P::PAD_TOP, P::PAD_BOTTOM),
             column,
             gap,
             symbol_extent,
+            wraps: false,
         }
     }
 
     pub(super) fn dimensions(self, height: i32) -> [i32; 3] {
-        // AppKit's push cell adds 24 points to the rounded title width.
         [
-            if self.standard && self.horizontal {
-                24 * 64
-            } else {
-                0
-            },
+            if self.standard { self.horizontal } else { 0 },
             if self.standard && self.vertical {
                 12 * 64
             } else {
@@ -67,6 +79,50 @@ impl ButtonChrome {
 }
 
 impl CoreLayoutDriver {
+    /// Take new distances beside the title of each button. Returns whether a button has them.
+    #[cfg(any(target_os = "ios", test))]
+    pub(super) fn set_title_insets(&mut self, insets: i32) -> bool {
+        if self.title_insets == insets {
+            return false;
+        }
+        if self.txn_active {
+            self.undo.push(DriverUndo::TitleInsets(self.title_insets));
+        }
+        self.title_insets = insets;
+        let buttons: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|(_, meta)| meta.kind == LayoutKind::Button)
+            .filter_map(|(_, meta)| self.key_to_slot.find(&meta.key?).copied())
+            .collect();
+        for id in buttons {
+            self.mark_button_dirty(id);
+        }
+        !self.dirty_buttons.is_empty()
+    }
+
+    /// `UIButton.Configuration` wraps a title unless the button asks for one line. An AppKit push
+    /// button wraps one only on request, and the other hosts draw one line.
+    fn wraps_title(&self, button: &NodeMeta) -> bool {
+        if !UIKIT && !cfg!(exact_host_appkit) {
+            return false;
+        }
+        // The text whose style the host's face takes: the first of its own that shows words.
+        let captions = button.captions.iter().flat_map(|ids| ids.iter());
+        let caption = captions
+            .filter_map(|&id| self.nodes.find(&slot_key(id)))
+            .find(|meta| {
+                matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText)
+                    && meta.style.display != exact_core::style_ir::Display::None
+                    && !meta.text.trim().is_empty()
+            });
+        let caption = caption.map(|meta| &*meta.style);
+        match ComputedStyle::title_line_break(caption, Some(&button.style)) {
+            0 => UIKIT,
+            line_break => line_break == 2,
+        }
+    }
+
     /// Rebuild dirty native buttons and pop-ups once per flush after installing
     /// the session's `TextSource` (`LLP 1258.003` D1).
     fn flush_dirty_buttons(&mut self) {
@@ -100,7 +156,12 @@ impl CoreLayoutDriver {
                 &mut symbol,
                 &mut custom_caption,
             );
-            let face = symbol.and_then(|child| self.intrinsic.get(&child).copied());
+            let subtitle = if BUTTON_SUBTITLES {
+                self.split_subtitle(button, &mut joined, &mut caption_font)
+            } else {
+                None
+            };
+            let mut face = symbol.and_then(|child| self.intrinsic.get(&child).copied());
             let mut titles = None;
             if self.looks_for_titles() {
                 let mut captions = button.captions.iter().flat_map(|c| c.iter());
@@ -137,6 +198,16 @@ impl CoreLayoutDriver {
                     Err(title) => joined = title,
                 }
             }
+            let mut kept = None;
+            if let (Some((width, _)), Some(id), Some(titles)) = (&mut face, symbol, &titles) {
+                let old = self.face_rooms.first().and_then(|rooms| rooms.get(&id));
+                let shown = [joined.as_str(), titles];
+                let fit = self.fit_face(*width, old.copied(), shown, effective_font, style);
+                if let Some((largest, room)) = fit {
+                    kept = Some((id, (*width, room)));
+                    *width = largest;
+                }
+            }
             // Keep the last cell measurement across source edits. The worker can
             // coalesce them and AppKit need not report an unchanged face again.
             #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_canvas_images)))]
@@ -145,21 +216,30 @@ impl CoreLayoutDriver {
                 .and_then(|child| self.nodes.find(&slot_key(child)))
                 .filter(|meta| meta.text.starts_with("symbol:"))
                 .map_or(0, |meta| font_size(meta.kind, &meta.style).units.max(0));
-            let leaf = leaf::CoreLeaf::with_natural(
+            let mut leaf = leaf::CoreLeaf::with_natural(
                 LayoutKind::Button,
                 DriverText::from_owned(joined),
                 titles,
                 effective_font,
                 face,
-                Some(ButtonChrome::for_title(style, symbol_extent)),
+                Some(ButtonChrome {
+                    wraps: self.wraps_title(button),
+                    ..ButtonChrome::for_title(style, symbol_extent, self.title_insets)
+                }),
                 self.measurer.clone(),
                 self.asked.clone(),
             );
+            if let Some(subtitle) = subtitle {
+                leaf.set_subtitle(subtitle);
+            }
             let leaf: Rc<dyn MeasureLeaf> = match self.typography {
                 Some(attach) => attach(leaf, style),
                 None => Rc::new(leaf),
             };
             self.install_button_leaf(id, key, leaf);
+            if let Some((symbol, room)) = kept {
+                self.set_face_room(symbol, Some(room));
+            }
         }
     }
 
@@ -187,7 +267,7 @@ impl CoreLayoutDriver {
         *self.measurer.borrow_mut() = text.clone();
         self.flush_dirty_buttons();
         self.summarize_measured_text(slices).await?;
-        self.asked.set(0);
+        self.asked.host.set(0);
         let mut root_specs = core::mem::take(&mut self.root_specs);
         for &slot in &self.roots {
             slices.charge().await;
@@ -219,12 +299,11 @@ impl CoreLayoutDriver {
         const MAX_PASSES: usize = 8;
         let mut released = BTreeMap::new();
         for pass in 1..=MAX_PASSES {
-            let mut res = self
+            let res = self
                 .job
                 .txn_revalidate_roots(&root_specs, slices)
                 .await
                 .map_err(refused)?;
-            let receipts = Receipts(core::mem::take(&mut res.receipts), self.job.arena().clone());
 
             for index in 0..dirty_emit.len() {
                 if index % 32 == 0 {
@@ -246,7 +325,7 @@ impl CoreLayoutDriver {
                 }
             }
             let mut any_moved = false;
-            let removals = receipts.0.iter().flat_map(|(_, _, receipt)| &receipt.ops);
+            let removals = res.receipts.iter().flat_map(|(_, _, receipt)| &receipt.ops);
             let removals = removals.map(|op| match *op {
                 ReceiptOp::Remove { key } => Some(key),
                 _ => None,
@@ -273,7 +352,7 @@ impl CoreLayoutDriver {
                 self.set_abs(slot, false);
                 dirty_seen.push(&mut dirty_emit, slot);
             }
-            for (receipt_root, is_layout_root, receipt) in &receipts.0 {
+            for (receipt_root, is_layout_root, receipt) in res.receipts.iter() {
                 let (receipt_root, is_layout_root) = (*receipt_root, *is_layout_root);
                 // Removals are applied first. Where one took the boundary away, a box above it was
                 // hidden in the turn, and what changed inside is hidden too.
@@ -329,16 +408,23 @@ impl CoreLayoutDriver {
                 return Err(LayoutRefusalKey::UNSTABLE_INSETS);
             }
         }
-        for (i, &slot) in dirty_emit.iter().enumerate() {
+        let mut i = 0;
+        while let Some(&slot) = dirty_emit.get(i) {
             if i % 32 == 0 {
                 slices.charge().await;
             }
-            let key = slot_key(slot);
+            let (at, key) = (i, slot_key(slot));
+            i += 1;
             let Some(meta) = self.nodes.find(&key) else {
                 continue;
             };
+            let left = meta.travel_left().is_some();
             let delta = if meta.participates {
                 let offset = self.placed_box_offset(slot, meta);
+                let first_line = meta.first_baseline;
+                #[cfg(exact_text_fit)]
+                let [shrunk, first_line] =
+                    crate::leaf::fit::settled(self, meta).unwrap_or([0, first_line]);
                 PublishedDelta {
                     rect: Rect {
                         x: offset.x.raw(),
@@ -347,16 +433,28 @@ impl CoreLayoutDriver {
                         height: meta.size.height.raw(),
                     },
                     baseline: meta.baseline.raw().clamp(0, meta.size.height.raw()),
-                    first_line: meta.first_baseline,
+                    first_line,
+                    #[cfg(exact_text_fit)]
+                    shrunk,
                     participates: true,
                     interior: meta.interior.clone(),
+                    left,
                 }
             } else {
                 PublishedDelta::default()
             };
             if meta.last_delta.as_ref() != Some(&delta) {
+                // The children of such a scroll container move with the end of its content.
+                if left || meta.last_delta.as_ref().is_some_and(|last| last.left) {
+                    let boxes = meta.key.map(|key| self.job.tree().children(key));
+                    for child in boxes.into_iter().flatten() {
+                        if let Some(child) = self.scene_slot((*child, 0)) {
+                            dirty_seen.push(&mut dirty_emit, child);
+                        }
+                    }
+                }
                 let output = delta.to_delta(slot);
-                if !saved.contains(&i) {
+                if !saved.contains(&at) {
                     self.save_meta(slot);
                 }
                 self.nodes.find_mut(&key).unwrap().last_delta = Some(delta);
@@ -372,7 +470,7 @@ impl CoreLayoutDriver {
         self.releafed = dirty_emit;
         root_specs.clear();
         self.root_specs = root_specs;
-        stats.host_measurements = self.asked.get();
+        stats.host_measurements = self.asked.host.get();
         Ok(stats)
     }
 }

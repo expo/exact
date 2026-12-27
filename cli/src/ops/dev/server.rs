@@ -35,7 +35,8 @@ fn shutdown_pair() -> std::io::Result<(Stop, Wake)> {
     Ok((stop, wake))
 }
 
-const MAX_CONNECTIONS: usize = 32;
+// Each visible page holds one for its reload poll, and WebKit opens a spare one for a page that loads.
+const MAX_CONNECTIONS: usize = 64;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_HEADER_LINE: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 32 * 1024;
@@ -85,6 +86,8 @@ pub struct DevServer {
     session: exact_static_web::DevSession,
     state: Arc<Publication>,
     warnings: Vec<String>,
+    /// The last build, if it matched the shown one. The next build links its assets from here.
+    unshown: Option<PathBuf>,
     worker: Option<(Wake, JoinHandle<()>)>,
 }
 
@@ -130,9 +133,10 @@ impl DevServer {
             run_root,
             bound,
             generation: 0,
-            session: Default::default(),
+            session: exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile),
             state,
             warnings: Vec::new(),
+            unshown: None,
             worker: Some((wake, worker)),
         })
     }
@@ -174,6 +178,9 @@ impl DevServer {
         });
         let passed = envelope.verdict == Verdict::Pass;
         let mut warnings: Vec<_> = envelope.findings.iter().map(exact_diag::render).collect();
+        let compiler = envelope.result["layout_warnings"].as_array();
+        let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
+        warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
         let mut summary = envelope.text;
         let active = Arc::clone(&self.state.active.lock().unwrap());
         let mut next = ActiveState {
@@ -196,8 +203,13 @@ impl DevServer {
         };
         let repeated = same && !force && warnings == self.warnings;
         self.warnings.clone_from(&warnings);
+        // A refused build leaves the assets of the last good one in use.
+        if passed {
+            let unshown = (same && !force).then(|| out.clone());
+            let old = std::mem::replace(&mut self.unshown, unshown);
+            let _ = old.map(fs::remove_dir_all);
+        }
         if same && !force {
-            let _ = fs::remove_dir_all(&out);
             revision.clone_from(&active.revision);
         } else {
             if passed {
@@ -323,17 +335,18 @@ fn serve_loop(listener: TcpListener, bound: SocketAddr, state: Arc<Publication>,
         if !fds[1].revents().is_empty() {
             break;
         }
+        // A browser would show a refusal as the page, so it waits in the listener's queue.
+        // An idle connection gives up its place within seconds.
+        let Some(guard) = try_acquire_slot(&active) else {
+            thread::sleep(Duration::from_millis(5));
+            continue;
+        };
         match listener.accept() {
-            Ok((mut stream, peer)) => {
+            Ok((stream, peer)) => {
                 if !accepts_peer(bound, peer.ip()) {
                     continue;
                 }
                 let _ = stream.set_nonblocking(false);
-                let Some(guard) = try_acquire_slot(&active) else {
-                    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
-                    write_text(&mut stream, 503, "Too many concurrent connections", false);
-                    continue;
-                };
                 let state = Arc::clone(&state);
                 let _ = thread::Builder::new().spawn(move || {
                     let _guard = guard;

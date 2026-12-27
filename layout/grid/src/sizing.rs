@@ -109,9 +109,16 @@ impl FindFr {
             let track = &mut tracks[track_index];
             let weight = track.weight();
             let base = i64::from(track.base.raw());
-            if !track.fr_frozen
-                && i128::from(base) * fraction.denominator > i128::from(fraction.numerator) * weight
-            {
+            let Fraction {
+                numerator,
+                denominator,
+            } = fraction;
+            let exceeds = if definite {
+                exceeds_fr_share(base, weight, numerator, denominator)
+            } else {
+                i128::from(base) * denominator > i128::from(numerator) * weight
+            };
+            if !track.fr_frozen && exceeds {
                 track.fr_frozen = true;
                 self.remaining -= base;
                 self.add_weight(-weight, definite);
@@ -387,6 +394,19 @@ impl AxisSizing {
     pub fn depends_on_resolved_size(&self) -> bool {
         self.fit.basis.is_none()
             && (self.cyclic_percentages || self.counts[self.count].flexible > 0)
+    }
+
+    /// Whether the only track of `span` grows to its items' max-content widths from a length.
+    /// It never reads a min-content width (CSS Grid 2 §12.5).
+    pub fn grows_from_length(&self, span: &Range<usize>) -> bool {
+        matches!(
+            &self.tracks[span.clone()],
+            [Track {
+                min: Breadth::Fixed(_),
+                max: Breadth::Auto | Breadth::MaxContent | Breadth::Flex(_),
+                ..
+            }]
+        )
     }
 
     pub fn contribution_need(&self, span: &Range<usize>) -> ContributionNeed {

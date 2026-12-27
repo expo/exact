@@ -106,6 +106,7 @@ pub struct TypographyRows {
     pub text_box: u8,
     /// `0` = `none`, `1` = `uppercase`, `2` = `lowercase`, `3` = `capitalize`.
     pub text_transform: u8,
+    pub language: super::Language,
 }
 
 impl TypographyRows {
@@ -188,10 +189,30 @@ impl ComputedStyle {
                 (P::TEXT_BOX_TRIM, Some(V::Keyword(n))) => rows.text_box |= n as u8,
                 (P::TEXT_BOX_EDGE, Some(V::Keyword(n))) => rows.text_box |= (n as u8) << 2,
                 (P::TEXT_TRANSFORM, Some(V::Keyword(n))) => rows.text_transform = n as u8,
+                (P::LANGUAGE, Some(V::Language(n))) => rows.language = n,
                 _ => continue,
             }
         }
         (rows != TypographyRows::default()).then_some(rows)
+    }
+
+    /// The smallest percentage of its font size that this text shrinks to (`text-fit`), where it
+    /// shrinks at all.
+    pub fn text_fit(&self) -> Option<f32> {
+        match self.extension(P::TEXT_FIT) {
+            Some(V::Factor(limit)) if cfg!(exact_text_fit) => {
+                Some(f32::from_bits(limit)).filter(|limit| *limit < 100.)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether both styles measure a text of the same font alike.
+    pub fn measures_text_as(&self, other: &Self) -> bool {
+        self.measurement_typography() == other.measurement_typography()
+            && self.text_fit() == other.text_fit()
+            // Two line heights that agree at the authored size can differ at a smaller one.
+            && (self.text_fit().is_none() || self.text.start == other.text.start)
     }
 
     fn decoration(&self) -> u8 {
@@ -227,12 +248,19 @@ impl ComputedStyle {
             P::WRITING_MODE,
             P::TEXT_TRANSFORM,
             P::TEXT_BOX_EDGE,
+            P::LANGUAGE,
         ]
         .iter()
         .any(|&p| self.extension(p) != other.extension(p))
     }
 
-    pub(super) fn finish_typography(&mut self, parent: Option<&Self>) -> Result<(), CoreFault> {
+    pub(super) fn finish_typography(
+        &mut self,
+        parent: Option<&Self>,
+        kind: crate::layout_seam::LayoutKind,
+    ) -> Result<(), CoreFault> {
+        use crate::layout_seam::LayoutKind::{Field, TextArea};
+
         const _: () = assert!(
             P::WHITE_SPACE.0 >= P::LETTER_SPACING.0
                 && P::TEXT_DECORATION.0 >= P::LETTER_SPACING.0
@@ -242,6 +270,7 @@ impl ComputedStyle {
                 && P::WRITING_MODE.0 >= P::LETTER_SPACING.0
                 && P::TEXT_TRANSFORM.0 >= P::LETTER_SPACING.0
                 && P::TEXT_BOX_EDGE.0 >= P::LETTER_SPACING.0
+                && P::LANGUAGE.0 >= P::LETTER_SPACING.0
         );
         let Some(parent) = parent else { return Ok(()) };
         if !parent.may_have_typography() {
@@ -255,6 +284,8 @@ impl ComputedStyle {
         for &(id, value) in &parent.tokens[start..] {
             let prop = P(id & 0x7fff);
             match (prop, value) {
+                // Browsers start each text control with `letter-spacing: normal`.
+                (P::LETTER_SPACING, _) if matches!(kind, Field | TextArea) => {}
                 (
                     P::LETTER_SPACING
                     | P::WHITE_SPACE
@@ -263,7 +294,8 @@ impl ComputedStyle {
                     | P::TEXT_WRAP_STYLE
                     | P::WRITING_MODE
                     | P::TEXT_TRANSFORM
-                    | P::TEXT_BOX_EDGE,
+                    | P::TEXT_BOX_EDGE
+                    | P::LANGUAGE,
                     Some(v),
                 ) => {
                     if self.extension(prop).is_none() {

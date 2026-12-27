@@ -128,7 +128,9 @@ column navigationKey=`${e.id}` navigationScroll="note-list" position="absolute" 
 ```
 
 The sheet: `navigationPresentation="modal"`; its Cancel's `id` is the root's `navigationBack`,
-which a swipe down presses. On the web it is a dialog with the same header row.
+which a swipe down presses. On the web it is a dialog with the same header row. The
+native hosts present the page this way only inside a navigation root (`navigationKey` on
+the app's outer root element, or `navigationBack` on an enclosing element).
 
 <!-- check: route add -->
 ```contract

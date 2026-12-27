@@ -9,7 +9,8 @@ fn seeded_collection_calls_settle_once_even_if_the_worker_stops() {
             worker: Destination::Script(Worker {
                 send: Some(send),
                 thread: None,
-                _owner: Arc::new(()),
+                owner: Arc::default(),
+                files: (),
             }),
             replies: Arc::default(),
             pending: HashMap::new(),

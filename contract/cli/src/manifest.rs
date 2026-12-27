@@ -3,6 +3,7 @@
 //! compiler checks a plan's app identity against it. The compatibility id
 //! and the embedded receipt that also read it are the bake's (`exact-bake`).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub(crate) mod auth;
@@ -11,11 +12,12 @@ mod schema;
 mod web_routes;
 mod widgets;
 pub use web_routes::{
-    admit_external_paths, external_paths, reserved_literals_refusal, separate_routes,
+    admit_external_paths, external_paths, separate_routes, shared_urls_refusal,
     WEB_OUTPUT_DIRECTORIES,
 };
 pub use widgets::{Configuration, Parameter, Widget};
 mod activities;
+mod channels;
 pub use activities::Activity;
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
@@ -94,6 +96,9 @@ pub struct EventStream {
     pub on_end: Option<String>,
     /// Maximum interval between incoming bytes.
     pub idle_ms: Option<u64>,
+    /// Open another connection when one drops, after a growing delay.
+    #[serde(default)]
+    pub reconnect: bool,
 }
 
 /// A stream bound to the plan that issues the request.
@@ -101,7 +106,7 @@ pub struct EventStream {
 pub struct ResolvedStream {
     /// Declared resource name.
     pub resource: exact_plan::StrId,
-    /// Fixed URL when this resource receives WebSocket messages.
+    /// URL template when this resource receives WebSocket messages.
     pub socket_url: Option<exact_plan::StrId>,
     /// Action that receives each decoded value.
     pub on_event: exact_plan::ActionsId,
@@ -111,6 +116,24 @@ pub struct ResolvedStream {
     pub on_end: Option<exact_plan::ActionsId>,
     /// Transport idle deadline in milliseconds.
     pub idle: u64,
+    /// Whether a dropped connection opens again.
+    pub reconnect: bool,
+    /// Whether each line is a value, as the source's `Accept` header asks.
+    pub ndjson: bool,
+}
+
+/// The `Accept` header that makes a stream read a value from each line (LLP 1016.000 D10).
+const NDJSON: &str = "application/x-ndjson";
+
+impl ResolvedStream {
+    /// The media type that the request accepts and the answer must have.
+    pub fn media(&self) -> &'static str {
+        if self.ndjson {
+            NDJSON
+        } else {
+            "text/event-stream"
+        }
+    }
 }
 
 impl EventStream {
@@ -131,22 +154,28 @@ impl EventStream {
         if plan.pagination(ResourcesId(i as u32)).is_some() {
             return Err(format!("{name} is paginated and needs one reply per page"));
         }
+        if !row.each.is_empty() {
+            return Err(format!("Remove `for` from {name}. Each row would hold a connection, and a browser allows six to a host over HTTP/1.1. Read one stream that carries every row"));
+        }
+        if row.keep {
+            return Err(format!(
+                "Remove `keep` from {name}. An event from an earlier visit would be shown as if it were live"
+            ));
+        }
         let fetch = plan
             .fetch_named(plan.str(row.source))
             .ok_or_else(|| format!("{name} needs a declared source with a URL"))?;
-        if !row.each.is_empty()
-            || row.keep
-            || row.args.len != 0
-            || plan.str(fetch.method) != "GET"
-            || !plan.str(fetch.body).is_empty()
-            || fetch.params.len != 0
-            || !plan.str(fetch.pointer).is_empty()
-            || plan
-                .fetch_parts(fetch.headers)
-                .any(|(n, _)| n.eq_ignore_ascii_case("accept"))
-        {
+        let origin = plan.str(fetch.origin);
+        let socket = origin.starts_with("wss://") || origin.starts_with("ws://");
+        let accept = (plan.fetch_parts(fetch.headers))
+            .find_map(|(n, value)| n.eq_ignore_ascii_case("accept").then_some(value));
+        let ndjson = accept.is_some_and(|value| value.trim().eq_ignore_ascii_case(NDJSON));
+        if plan.str(fetch.method) != "GET" || !plan.str(fetch.body).is_empty() {
+            return Err(format!("{name} needs a GET without a body"));
+        }
+        if accept.is_some() && (!ndjson || socket) {
             return Err(format!(
-                "{name} needs a fixed GET without keep, pointer or an Accept override"
+                "Remove the Accept header from the source of {name} to read server-sent events, or set it to `{NDJSON}` over HTTP to read a JSON value from each line"
             ));
         }
         let callback = |name: &str| -> Result<ActionsId, String> {
@@ -171,15 +200,15 @@ impl EventStream {
         if !(100..=3600000).contains(&idle) {
             return Err(format!("{name} idle_ms must be between 100 and 3600000"));
         }
-        let origin = plan.str(fetch.origin);
         Ok(ResolvedStream {
             resource: row.name,
-            socket_url: (origin.starts_with("wss://") || origin.starts_with("ws://"))
-                .then_some(fetch.url),
+            socket_url: socket.then_some(fetch.url),
             on_event: callback(&self.on_event)?,
             on_open: self.on_open.as_deref().map(callback).transpose()?,
             on_end: self.on_end.as_deref().map(callback).transpose()?,
             idle,
+            reconnect: self.reconnect,
+            ndjson,
         })
     }
 }
@@ -218,6 +247,14 @@ impl Manifest {
         self.json["frame_health"]["mode"] == "core"
     }
 
+    /// Whether the app lets a module run at each start of the process.
+    pub fn runs_at_launch(&self) -> bool {
+        let grants = self.json["grants"].as_array();
+        grants.is_some_and(|grants| {
+            (grants.iter()).any(|grant| grant == exact_module_schema::local::LAUNCH)
+        })
+    }
+
     /// Check standalone features before dispatch to a linker or desktop packager.
     pub fn needs_standalone_build(
         manifest: &Result<Self, Vec<crate::PreflightDiagnostic>>,
@@ -228,8 +265,16 @@ impl Manifest {
         match manifest {
             Ok(m) => {
                 m.json.get("controls").is_some()
-                    || m.data_actor().is_some()
-                    || (ios_development && m.frame_health_core())
+                    || !m.data_actor().is_empty()
+                    // The prebuilt iOS hosts link no sign-in, account collection, widget, watch app or launch hook.
+                    || (ios_development
+                        && (m.frame_health_core()
+                            || m.json.get("auth").is_some()
+                            || m.json.get("event_streams").is_some()
+                            || m.json.get("watch").is_some()
+                            || m.json["widgets"].get(0).is_some()
+                            || m.json.pointer("/host/ios/widgetBundle").is_some()
+                            || m.runs_at_launch()))
                     || ((ios_development || matches!(host, "macos" | "linux" | "windows"))
                         && m.json.get("share_target").is_some())
             }
@@ -250,9 +295,27 @@ impl Manifest {
         Ok(())
     }
 
-    /// The manifest schema fixes the lifetime and admits exactly one name.
-    pub fn data_actor(&self) -> Option<&str> {
-        self.json["dataActor"]["sources"][0].as_str()
+    /// Sources that share one retained realm. The manifest schema fixes its lifetime.
+    pub fn data_actor(&self) -> Vec<String> {
+        let sources = self.json["dataActor"]["sources"].as_array();
+        sources
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// Whether a `canvas` can hold the app's own Rust, a game world or a surface.
+    pub fn draws_in_rust(&self) -> bool {
+        self.rust_drawing_keys().next().is_some()
+    }
+
+    /// Nonempty app.json tables that select a Rust renderer.
+    pub fn rust_drawing_keys(&self) -> impl Iterator<Item = &'static str> + '_ {
+        ["worlds", "surfaces"].into_iter().filter(|key| {
+            let rows = self.json[*key].as_object();
+            rows.is_some_and(|rows| !rows.is_empty())
+        })
     }
 
     /// Restrict retained realms to standalone development hosts (LLP 1192 D1).
@@ -261,10 +324,42 @@ impl Manifest {
         standalone_apple: bool,
         development: bool,
     ) -> Result<(), String> {
-        if self.data_actor().is_some() && !(standalone_apple && development) {
-            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release awaits owner ratification and verification on a physical iPhone. Remove dataActor for other products.".into());
+        if !self.data_actor().is_empty() && !(standalone_apple && development) {
+            return Err("app.json/dataActor requires a standalone development build. Use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds refuse it. Remove dataActor for other products.".into());
         }
         Ok(())
+    }
+
+    /// The declared streams as a native build gives them to its engine. One row for each:
+    /// the resource, `on_event`, `on_open`, `on_end`, `idle_ms`, `reconnect` and whether it reads
+    /// NDJSON, with `-` for an action it does not name.
+    pub fn native_streams(
+        &self,
+        plan: &exact_plan::Plan,
+        standalone: bool,
+    ) -> Result<String, String> {
+        let Some(streams) = self.json["event_streams"].as_object() else {
+            return Ok(String::new());
+        };
+        if !standalone || self.draws_in_rust() || self.json.get("auth").is_some() {
+            return Err("event_streams needs a standalone app with no canvas, world, collection, sign-in or host pack. Remove those from this target, or read a separate source that answers once.".into());
+        }
+        let rows = streams.iter().map(|(name, options)| {
+            let stream = <EventStream as serde::Deserialize>::deserialize(options)
+                .map_err(|error| format!("event_streams.{name}: {error}"))?;
+            let bound = stream.resolve(plan, name)?;
+            Ok(format!(
+                "{name} {} {} {} {} {} {}",
+                stream.on_event,
+                stream.on_open.as_deref().unwrap_or("-"),
+                stream.on_end.as_deref().unwrap_or("-"),
+                bound.idle,
+                u8::from(bound.reconnect),
+                u8::from(bound.ndjson),
+            ))
+        });
+        rows.collect::<Result<Vec<_>, String>>()
+            .map(|rows| rows.join("\n"))
     }
 
     /// App-owned packages linked ahead of use in the primary executable.
@@ -296,13 +391,7 @@ impl Manifest {
                 return Err(fail(format!("WebSocket source `{name}` requires the web publisher. Use a separate HTTP source on this target.")));
             }
             let resources = file.components.iter().flat_map(|c| &c.resources);
-            let one_shot = resources
-                .clone()
-                .any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
-                || file
-                    .collections()
-                    .iter()
-                    .any(|c| c.served.as_ref().is_some_and(|s| s.source == *name));
+            let one_shot = previews(file, name);
             let mut owners = resources.filter(|r| r.source == *name);
             if let Some(target) = source.socket_target() {
                 if !file
@@ -337,6 +426,16 @@ impl Manifest {
             }
         }
         Ok(())
+    }
+
+    /// The actions of the root component that app.json starts.
+    pub(crate) fn started_actions(&self) -> Vec<&str> {
+        let streams = self.json["event_streams"].as_object();
+        let streams = streams.into_iter().flat_map(|streams| streams.values());
+        streams
+            .flat_map(|stream| ["on_event", "on_open", "on_end"].map(|on| stream[on].as_str()))
+            .flatten()
+            .collect()
     }
 
     pub(crate) fn event_streams(
@@ -431,6 +530,21 @@ impl Manifest {
         }
     }
 
+    /// Whether `host.<platform>.updates` asks for every expression in the release, so that a
+    /// signed update can use one that the build's own plan lacks (LLP 1172.014 E2).
+    pub fn updates_use_any_expression(&self, platform: &str) -> Result<bool, String> {
+        let path = format!("/host/{platform}/updates");
+        let Some(updates) = self.json.pointer(&path) else {
+            return Ok(false);
+        };
+        if *updates == serde_json::json!({"expressions": "any"}) {
+            return Ok(true);
+        }
+        Err(format!(
+            "host.{platform}.updates takes {{\"expressions\": \"any\"}}. Omit it to link only the expressions of the app."
+        ))
+    }
+
     /// Where a language's module runs on `platform` (LLP 1027.002 D1, §6):
     /// `typescript.placement` or `rust.placement`, overridden by
     /// `platforms.<platform>.placement`; `main` unless declared. The
@@ -477,6 +591,96 @@ impl Manifest {
 
     /// The largest PNG in `icons`, taking one drawn for `purpose` (`any` or `maskable`) first.
     pub fn png_icon(&self, app_dir: &Path, purpose: &str) -> Result<Option<Vec<u8>>, String> {
+        let icon = self.largest_png(app_dir, purpose)?;
+        Ok(icon.map(|(_, bytes)| bytes))
+    }
+
+    /// Read the sounds and decode each PNG in `icons` that a build for `host` packages. Apple's
+    /// reader draws what it can of a damaged one and reports nothing.
+    pub fn check_files(&self, app_dir: &Path, host: &str) -> Result<(), String> {
+        self.assets(app_dir)?;
+        let packaged = match host {
+            "android" => {
+                self.notification_channels(app_dir)?;
+                Vec::from_iter(self.largest_png(app_dir, "maskable")?)
+            }
+            "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
+            // A stamped app and a site take every listed PNG that is there.
+            "ios" | "web" => {
+                let alternates = self.json["alternate_icons"]
+                    .as_array()
+                    .into_iter()
+                    .flatten();
+                let sets = std::iter::once(&self.json).chain(alternates);
+                let icons = sets.flat_map(|set| set["icons"].as_array().into_iter().flatten());
+                let listed = icons.filter_map(|icon| icon["src"].as_str());
+                let pngs = listed.filter(|src| src.to_ascii_lowercase().ends_with(".png"));
+                let read = |src: &str| {
+                    let bytes = std::fs::read(app_dir.join(src.trim_start_matches('/'))).ok()?;
+                    Some((src.to_owned(), bytes))
+                };
+                pngs.filter_map(read).collect()
+            }
+            _ => Vec::new(),
+        };
+        let decode = |bytes: &[u8]| -> Result<(), png::DecodingError> {
+            let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
+            while image.next_row()?.is_some() {}
+            Ok(())
+        };
+        packaged.iter().try_for_each(|(src, bytes)| {
+            decode(bytes).map_err(|e| format!("app.json: the icon {src:?} cannot be decoded: {e}"))
+        })
+    }
+
+    /// The files that `assets` lists, such as `assets/word.wav`, with those of each listed folder.
+    pub fn assets(&self, app_dir: &Path) -> Result<BTreeSet<String>, String> {
+        fn walk(app: &Path, path: &str, files: &mut BTreeSet<String>) -> std::io::Result<()> {
+            let file = app.join(path);
+            let kind = file.symlink_metadata()?;
+            if kind.is_symlink() {
+                return Err(std::io::Error::other("it is a link"));
+            }
+            if !kind.is_dir() {
+                std::fs::File::open(file)?;
+                files.insert(path.into());
+                return Ok(());
+            }
+            for entry in std::fs::read_dir(file)? {
+                let name = entry?.file_name();
+                let name = name.to_string_lossy();
+                if !name.starts_with('.') {
+                    walk(app, &format!("{path}/{name}"), files)?;
+                }
+            }
+            Ok(())
+        }
+        let mut files = BTreeSet::new();
+        let listed = self.json["assets"].as_array().into_iter().flatten();
+        for path in listed.filter_map(|path| path.as_str()) {
+            walk(app_dir, path, &mut files).map_err(|e| {
+                format!("app.json: `assets` lists {path:?}, which cannot be read: {e}")
+            })?;
+        }
+        Ok(files)
+    }
+
+    /// Read a file that `app.json` names inside the app's folder.
+    fn read_app_file(app_dir: &Path, path: &str) -> Result<Vec<u8>, String> {
+        let unread = |e: std::io::Error| format!("cannot be read: {e}");
+        let file = app_dir.join(path).canonicalize().map_err(unread)?;
+        let root = app_dir.canonicalize().map_err(|e| e.to_string())?;
+        if !file.starts_with(root) {
+            return Err("is outside the app's folder".into());
+        }
+        std::fs::read(file).map_err(unread)
+    }
+
+    fn largest_png(
+        &self,
+        app_dir: &Path,
+        purpose: &str,
+    ) -> Result<Option<(String, Vec<u8>)>, String> {
         let mut best = None;
         for icon in self.json["icons"].as_array().into_iter().flatten() {
             let src = icon["src"].as_str().unwrap_or_default();
@@ -489,13 +693,7 @@ impl Manifest {
                 continue;
             }
             let refuse = |why: &str| format!("app.json: the icon {src:?} {why}");
-            let file = app_dir.join(path).canonicalize();
-            let file = file.map_err(|e| refuse(&format!("cannot be read: {e}")))?;
-            let root = app_dir.canonicalize().map_err(|e| e.to_string())?;
-            if !file.starts_with(root) {
-                return Err(refuse("is outside the app's folder"));
-            }
-            let bytes = std::fs::read(file).map_err(|e| refuse(&format!("cannot be read: {e}")))?;
+            let bytes = Self::read_app_file(app_dir, path).map_err(|why| refuse(&why))?;
             // A PNG starts with its signature and an IHDR chunk, whose first field is the width.
             let width = bytes
                 .get(16..20)
@@ -503,10 +701,10 @@ impl Manifest {
                 .ok_or_else(|| refuse("is not a PNG"))?;
             let rank = (serves(purpose), width.to_vec());
             if best.as_ref().is_none_or(|(other, _)| rank > *other) {
-                best = Some((rank, bytes));
+                best = Some((rank, (src.to_owned(), bytes)));
             }
         }
-        Ok(best.map(|(_, bytes)| bytes))
+        Ok(best.map(|(_, icon)| icon))
     }
 
     /// `app.json` in `app_dir`, or the derived defaults: `com.exact.<name>`
@@ -664,6 +862,7 @@ impl Manifest {
             ("/widgets", manifest.widgets().map(|_| ())),
             ("/live_activities", manifest.live_activities().map(|_| ())),
             ("/watch", manifest.watch().map(|_| ())),
+            ("/host/ios/mailClient", manifest.check_mail_client()),
         ] {
             if let Err(message) = result {
                 if !issues
@@ -684,6 +883,35 @@ impl Manifest {
             diagnostics,
             input.ok().flatten().unwrap_or_default(),
         )
+    }
+
+    /// The system opens the default mail app with `mailto` URLs, so it has to register the scheme.
+    fn check_mail_client(&self) -> Result<(), String> {
+        let ios = &self.json["host"]["ios"];
+        if ios["mailClient"] != true {
+            return Ok(());
+        }
+        let handlers = self.json["protocol_handlers"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        let schemes = handlers
+            .filter(|handler| handler["distribution_only"] != true)
+            .map(|handler| &handler["protocol"]);
+        let registered = ios["urlSchemes"].as_array().into_iter().flatten();
+        let mailto = schemes
+            .chain(registered)
+            .filter_map(serde_json::Value::as_str)
+            .any(|scheme| scheme.eq_ignore_ascii_case("mailto"));
+        if !mailto {
+            return Err(
+                "host.ios.mailClient needs the mailto scheme in every build. \
+                 Remove distribution_only or add { \"protocol\": \"mailto\", \
+                 \"url\": \"/compose?to=%s\" } to protocol_handlers, with a route of your app."
+                    .into(),
+            );
+        }
+        Ok(())
     }
 
     /// Whether a generated manifest was resolved from another authored manifest.
@@ -890,6 +1118,13 @@ impl Manifest {
             .unwrap_or(if platform == "web" { "0" } else { "A" })
             .to_string()
     }
+}
+
+/// Whether a placeholder or a served collection reads one answer from the source `name`.
+pub(crate) fn previews(file: &contract_syntax::File, name: &str) -> bool {
+    let mut resources = file.components.iter().flat_map(|c| &c.resources);
+    resources.any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
+        || (file.collections().iter()).any(|c| c.served.as_ref().is_some_and(|s| s.source == *name))
 }
 
 /// Standard base64 with padding, as `keys` validated it.

@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -167,10 +168,7 @@ internal fun FrameLayout.applySheetBars(window: Window, bars: SheetBars) {
     window.applySystemBarAppearance(bars.lightStatusIcons)
     val lightIcons = bars.lightNavigationIcons
     if (Build.VERSION.SDK_INT < 30) {
-        val decor = window.decorView
-        val flags = decor.systemUiVisibility or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        val navigation = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        decor.systemUiVisibility = if (lightIcons) flags and navigation.inv() else flags or navigation
+        window.decorView.showDarkIcons(!lightIcons, View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
     } else if (lightIcons != bars.lightStatusIcons) {
         val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (lightIcons) 0 else navigation, navigation)
@@ -446,6 +444,10 @@ internal class SheetDetentState {
     private var reportedWidth = 0
     private var reportedHeight = 0
     private var routed = false
+    // As the route lists them. [detents] then follow their heights.
+    private var declared: List<SheetDetent> = emptyList()
+    private var askedStop = 0
+    private var askedRequest = 0
     var detents: List<SheetDetent> = listOf(SheetDetent.FitContent)
         private set
     var implicitDefault: Boolean = true
@@ -486,17 +488,22 @@ internal class SheetDetentState {
         selectedIndex = detents.indexOf(shown)
     }
 
+    private val reservesHandleSpace get() = implicitDefault && grabberVisible
+
+    // A true result interrupts an active drag or settling animation. An overlay alone leaves both running.
     fun sync(detentsRaw: String, grabber: Int, canDismiss: Boolean = true, routed: Boolean = false): Boolean {
+        val couldDrag = canDrag
+        val hadInset = reservesHandleSpace
         this.routed = routed
-        val mode = grabber.coerceIn(GRABBER_AUTO, GRABBER_HIDDEN)
-        var changed = mode != grabberMode || this.canDismiss != canDismiss
-        grabberMode = mode
+        var changed = this.canDismiss != canDismiss
+        grabberMode = grabber.coerceIn(GRABBER_AUTO, GRABBER_HIDDEN)
         this.canDismiss = canDismiss
         if (appliedRaw != detentsRaw) {
             val prevSelected = detents.getOrNull(selectedIndex)
             val parsed = parseSheetDetents(detentsRaw, ordered = !routed)
             implicitDefault = detentsRaw.isBlank()
             detents = parsed
+            declared = parsed
             val preservedIdx = if (appliedRaw != null && prevSelected != null) {
                 parsed.indexOf(prevSelected)
             } else {
@@ -509,12 +516,24 @@ internal class SheetDetentState {
             selectedIndex = 0
             changed = true
         }
-        return changed
+        return changed || canDrag != couldDrag || reservesHandleSpace != hadInset
+    }
+
+    /**
+     * Select the height that a route asks for, counted from one as it lists them. Only a change of [stop] or
+     * [request] asks, so a height that the person dragged to outlives other writes.
+     */
+    fun follow(stop: Int, request: Int): Boolean {
+        if (stop == askedStop && request == askedRequest) return false
+        askedStop = stop
+        askedRequest = request
+        val asked = declared.getOrNull(stop - 1) ?: return false
+        return selectIndex(detents.indexOf(asked))
     }
 
     // Give the default handle its own space without pushing content below the window.
     fun handleInsetPx(contentHeightDp: Float, availHeightPx: Int, density: Float): Int {
-        if (!implicitDefault || !grabberVisible || contentHeightDp <= 0f || !contentHeightDp.isFinite()) return 0
+        if (!reservesHandleSpace || contentHeightDp <= 0f || !contentHeightDp.isFinite()) return 0
         val room = availHeightPx - ceil(contentHeightDp * density).toInt()
         return min((GRABBER_HEIGHT_DP * density).roundToInt(), room.coerceAtLeast(0))
     }
@@ -623,10 +642,12 @@ internal class SheetCardLayout(
     private val availableHeightPx: () -> Int,
     private val onApplyHeightPx: (Int) -> Unit,
     private val onDragDismiss: () -> Unit,
+    private val gradients: ExactGradients? = null,
 ) : FrameLayout(context) {
     // Intercept a header drag before a field can hand the same move to the canvas.
     val content = FieldScrollLayout(context)
     private var openingCanvas: ExactCanvasView? = null
+    private var gradientPage: SceneNode? = null
     private val density: Float = context.resources.displayMetrics.density
     private val touchSlop: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val topDragBandPx: Float = 36f * density
@@ -684,6 +705,23 @@ internal class SheetCardLayout(
                 Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             ),
         )
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        val page = gradientPage
+        if (EXACT_GRADIENTS_ENABLED && page != null) {
+            canvas.save()
+            canvas.translate(content.left.toFloat(), content.top.toFloat())
+            gradients?.drawBeyond(canvas, page, density, content.top, height - content.top)
+            canvas.restore()
+        }
+        super.dispatchDraw(canvas)
+    }
+
+    /** The card shows more than [page]: the handle above it, and the strip behind the navigation bar. */
+    fun syncGradient(page: SceneNode?) {
+        if (page != null || gradientPage != null) invalidate()
+        gradientPage = page
     }
 
     fun mountCanvas(canvas: ExactCanvasView, restoring: Boolean) {

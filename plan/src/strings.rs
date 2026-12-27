@@ -46,6 +46,13 @@ pub fn fill<'v>(
     Some(out)
 }
 
+pub(crate) fn is_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
 enum Piece<'a> {
     Text(&'a str),
     Name { name: &'a str, raw: &'a str },
@@ -53,21 +60,11 @@ enum Piece<'a> {
 
 fn pieces(text: &str) -> impl Iterator<Item = Result<Piece<'_>, String>> {
     let mut rest = text;
-    let mut first = true;
     core::iter::from_fn(move || {
         if rest.is_empty() {
             return None;
         }
         let result = (|| {
-            if first {
-                first = false;
-                if rest.trim_start().starts_with('.') {
-                    let keyword = rest.split_whitespace().next().unwrap();
-                    return Err(format!(
-                        "MF2 `{keyword}` declarations/matching are not implemented"
-                    ));
-                }
-            }
             let end = rest.find(['{', '}', '\\', '\0']).unwrap_or(rest.len());
             if end > 0 {
                 let text = &rest[..end];
@@ -104,11 +101,7 @@ fn pieces(text: &str) -> impl Iterator<Item = Result<Piece<'_>, String>> {
                 return Err("MF2 attributes are not implemented".into());
             }
             let name = expression.strip_prefix('$').unwrap_or(expression);
-            if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                || !name
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-            {
+            if !is_name(name) {
                 return Err(
                     "MF2 literal or expression is not implemented; use {$name} or {name}".into(),
                 );
@@ -141,6 +134,67 @@ pub fn hour_cycle(extension: &str) -> Option<&str> {
     None
 }
 
+// Two letters a code: regions in capitals, and the languages whose tags often name no region.
+// CLDR 48 weekData; every other region starts on Monday.
+const FRIDAY: &str = "MVdv";
+const SATURDAY: &str = "AFBHDJEGIQIRKWLYOMQASDSYarfaps";
+const SUNDAY: &str = "AGASBDBRBSBTBWBZCACNCODMDOETGTGUHKHNIDILINISJMJOJPKEKHKRLAMHMMMOMTMXMZNI\
+NPPAPEPHPKPRPTPYSASGSVTHTTTWUMUSVEVIWSYEZAZWafamasbnbocrdzengnguhehiidiiisiujajvkikmknkokslomlmr\
+mtmyndnenrnvomorpaptqusasdsmsnssstsutatethtitntsugurvexhzazhzu";
+/// The same for the languages of three letters.
+const SATURDAY_3: &str = "ckblrcmidmznsyr";
+const SUNDAY_3: &str =
+    "ainapwbgcbhoblabrxccpcebchochrciccomcrjcrkcrlcrmcstcswcwddavdoiebufilflaguz\
+hawhchhmnisckamkgpkioklnkokkxvlktluolutluymaimasmermghmicmnimohmusneznnpnsoosapqmrajrejrhgsaqsatseh\
+shnshpsrstrvvmwwalxnryrlyue";
+const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+
+/// The first day of the week where `tag` is from: 1 for Monday to 7 for Sunday, as
+/// `Temporal.PlainDate`'s `dayOfWeek` counts. The extension `-u-fw-mon` names a person's own.
+pub fn first_day_of_week(tag: &str) -> u8 {
+    let (name, extension) = tag.split_once("-u-").unwrap_or((tag, ""));
+    let mut keys = extension
+        .split('-')
+        .skip_while(|k| !k.eq_ignore_ascii_case("fw"));
+    let chosen = keys.nth(1).unwrap_or("");
+    if let Some(i) = DAYS.iter().position(|day| day.eq_ignore_ascii_case(chosen)) {
+        return i as u8 + 1;
+    }
+    let mut parts = name.split('-');
+    let language = parts.next().unwrap_or("").to_ascii_lowercase();
+    let region = (parts.take_while(|p| p.len() > 1))
+        .find(|p| p.len() == 2 || p.len() == 3 && p.as_bytes()[0].is_ascii_digit())
+        .map(str::to_ascii_uppercase);
+    let code = region.unwrap_or(language);
+    let lists = if code.len() == 2 {
+        [FRIDAY, SATURDAY, SUNDAY]
+    } else {
+        ["", SATURDAY_3, SUNDAY_3]
+    };
+    let width = code.len().max(1);
+    let listed = |list: &str| list.as_bytes().chunks(width).any(|c| c == code.as_bytes());
+    (5..8)
+        .zip(lists)
+        .find_map(|(day, list)| listed(list).then_some(day))
+        .unwrap_or(1)
+}
+
+/// The regional format `tag` with a person's first day of the week, 1 to 7, where the region
+/// starts on another: `en-US-u-fw-mon`.
+pub fn with_first_day(tag: &str, day: u8) -> String {
+    match DAYS.get(usize::from(day).wrapping_sub(1)) {
+        Some(name) if first_day_of_week(tag) != day => match tag.split_once("-u-") {
+            // A tag's keys are in alphabetical order.
+            Some((region, keys)) if keys.starts_with("hc-") => {
+                format!("{region}-u-fw-{name}-{keys}")
+            }
+            None => format!("{tag}-u-fw-{name}"),
+            _ => tag.into(),
+        },
+        _ => tag.into(),
+    }
+}
+
 /// Literal and computed `setLocale` arguments share this bound and tag shape.
 /// The empty string restores the host language.
 pub fn valid_preference(tag: &str) -> bool {
@@ -149,6 +203,16 @@ pub fn valid_preference(tag: &str) -> bool {
             && tag
                 .split('-')
                 .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric())))
+}
+
+/// `language(-subtag)*`, the shape of a language that an app declares (LLP 1027.000.000).
+pub fn is_language_tag(tag: &str) -> bool {
+    let mut subtags = tag.split('-');
+    let language = subtags.next().unwrap_or_default();
+    (2..=8).contains(&language.len())
+        && language.bytes().all(|b| b.is_ascii_alphabetic())
+        && subtags
+            .all(|s| (1..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// The hour cycle `tag`'s Unicode extension forces (`en-US-u-hc-h23`).
@@ -177,6 +241,24 @@ impl Plan {
         self.resolve_languages(&[requested]).map(|id| self.str(id))
     }
 
+    /// Whether an action can choose the language with `setLocale`. The host keeps such a choice.
+    pub fn chooses_locale(&self) -> bool {
+        const COMMAND: &str = "setLocale";
+        let mut chooses = false;
+        // A host asks at launch. Without the name there is no code to read.
+        if self.locale.is_some() && self.strings.iter().any(|name| name == COMMAND) {
+            self.each_code(&mut |code| {
+                let (bytes, _) = self.read_code(self.code(code));
+                chooses = chooses
+                    || crate::bytecode::instructions(&bytes).flatten().any(|step| {
+                        step.op == crate::Opcode::Command
+                            && self.str(crate::StrId(step.args[0] as u32)) == COMMAND
+                    });
+            });
+        }
+        chooses
+    }
+
     /// Try every subtag prefix of each preferred language before moving to
     /// the next. A match for the base language also ends the search.
     pub fn resolve_languages(&self, languages: &[impl AsRef<str>]) -> Option<crate::StrId> {
@@ -201,6 +283,17 @@ impl Plan {
             }
         }
         Some(base.name)
+    }
+
+    /// The writing direction of the table named `locale`, which the document is laid out in:
+    /// `ltr` or `rtl`. An app without tables is laid out from left to right.
+    pub fn direction_in(&self, locale: &str) -> &'static str {
+        let row = self.locales.iter().find(|row| self.str(row.name) == locale);
+        if row.is_some_and(|row| row.rtl) {
+            "rtl"
+        } else {
+            "ltr"
+        }
     }
 
     /// `key`'s text in the table named `locale`, or in the base when that
@@ -246,6 +339,12 @@ impl Plan {
             row: row as u32,
             field,
         };
+        #[cfg(exact_date_styles)]
+        if !self.date_styles.is_empty()
+            && !matches!(&self.date_styles[..], [row] if row.mask > 0 && row.mask < 1 << crate::DATE_STYLES.len())
+        {
+            return Err(bad("date_styles", 0, "mask"));
+        }
         match self.locale {
             Some(id) => {
                 let slot = self.slot(id);

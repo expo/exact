@@ -51,6 +51,17 @@ fn server(source: &str) -> Server {
     prepare(dir.path()).unwrap_or_else(|errors| panic!("{errors:?}"))
 }
 
+fn open_detail(server: &Server) -> CoreEngine {
+    let mut engine = server
+        .request
+        .as_ref()
+        .unwrap()
+        .engine(snapshot::host())
+        .unwrap();
+    engine.open(DETAIL).unwrap();
+    engine
+}
+
 fn serve(
     server: &Server,
     url: &str,
@@ -97,11 +108,12 @@ fn body_text(html: &str) -> String {
 
 fn document(answer: Answer) -> (u16, String) {
     assert!(answer.refusal.is_none(), "{answer:?}");
+    let html = answer.html.replace(crate::native_route::RELOAD, "");
     assert!(
-        !answer.html.contains("<script"),
+        !html.contains("<script"),
         "activation would repeat the GETs"
     );
-    (answer.status, body_text(&answer.html))
+    (answer.status, body_text(&html))
 }
 
 #[test]
@@ -201,18 +213,17 @@ fn web_entry_filters_unrelated_parameters_and_refuses_duplicate_values() {
 #[test]
 fn refused_delivery_is_a_server_error() {
     let server = server(FIXTURE);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     engine
         .test_identifiers(None, |_, _, name| panic!("mounted {name}"))
         .unwrap();
     let work = engine.take_work();
-    assert!(server.request.as_ref().unwrap().project(&engine).is_err());
+    assert!(server
+        .request
+        .as_ref()
+        .unwrap()
+        .project(&engine, &BTreeSet::new())
+        .is_err());
     let error = deliver(&mut engine, &work[0], Reply::Called(Ok(vec![]))).unwrap_err();
     assert_eq!(error.status, 500);
     assert!(error.refusal.unwrap().contains("ReplyRefused"));
@@ -268,6 +279,22 @@ fn a_rendered_page_takes_the_accent_of_its_design() {
     }
 }
 
+/// Back after a reload changes the address of a page that a link opened in place, and loads nothing.
+#[test]
+fn a_rendered_page_that_another_page_opens_in_place_loads_the_page_that_back_leads_to() {
+    let rendered = edit(
+        "        button press=increment testId=\"increment\":\n          text `${count}`\n",
+        "",
+    )
+    .replace("render=build", "render=request");
+    for (source, opened) in [(FIXTURE, true), (&rendered, false)] {
+        let (answer, _) = serve(&server(source), DETAIL, LIMITS, answers);
+        let reloads = answer.html.matches(crate::native_route::RELOAD).count();
+        assert_eq!(reloads, usize::from(opened), "{source}\n{}", answer.html);
+        document(answer);
+    }
+}
+
 #[test]
 fn a_rendered_page_measures_its_own_header() {
     let source = edit("    main navigationKey", "    main height=\"100%\" navigationKey").replace(
@@ -276,8 +303,9 @@ fn a_rendered_page_measures_its_own_header() {
     );
     let (answer, _) = serve(&server(&source), DETAIL, LIMITS, answers);
     assert!(answer.refusal.is_none(), "{answer:?}");
-    assert_eq!(answer.html.matches("<script").count(), 1);
-    assert!(answer.html.contains("--exact-page-bar"), "{}", answer.html);
+    let html = answer.html.replace(crate::native_route::RELOAD, "");
+    assert_eq!(html.matches("<script").count(), 1);
+    assert!(html.contains("--exact-page-bar"), "{html}");
     // The session places a bound offset, so the published shell serves that page.
     let placed = source.replace("scroll document", "scroll document scrollTop=300");
     let placed = render_compiled(&server(&placed), DETAIL, LIMITS, |get| answers(get.url));
@@ -457,7 +485,7 @@ fn a_redirect_follows_the_target_row_even_for_a_closed_pattern() {
     let article = exact_plan::RoutesId(routes.table.index_named("article").unwrap() as u32);
     raw.route_guards[0].redirect_to = article;
     raw.route_guards[1].route = article;
-    let Policy::Render(inputs) = policy(&Plan::new(&raw), routes.tables(), DETAIL) else {
+    let Policy::Render(inputs) = policy(&Plan::new(&raw), routes.tables(), DETAIL, false) else {
         panic!("walk the guard on the destination row");
     };
     assert_eq!(inputs, BTreeSet::from(["session".to_owned()]));
@@ -496,22 +524,21 @@ fn held_guard_must_decide_before_the_item_is_fetched() {
         );
     }
     assert_guard_allows_detail(&server);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     let _unanswered = engine.take_work();
     let budget = &mut Budget::new(LIMITS, &Instant::now);
-    assert!(
-        settle(&mut engine, DETAIL, &BTreeSet::new(), budget, &never)
-            .unwrap_err()
-            .refusal
-            .unwrap()
-            .contains("guard")
-    );
+    assert!(settle(
+        &mut engine,
+        DETAIL,
+        &BTreeSet::new(),
+        budget,
+        &never,
+        &mut None
+    )
+    .unwrap_err()
+    .refusal
+    .unwrap()
+    .contains("guard"));
 }
 
 #[test]
@@ -565,7 +592,7 @@ fn guard_inputs_include_prerequisites_in_the_plan() {
         // Contract admits only ungated guard roots. Seed the prerequisite in the plan.
         raw.resources[session].gate = raw.resources[excluded].gate;
         let routes = Routes::new(&raw).unwrap();
-        match policy(&Plan::new(&raw), routes.tables(), DETAIL) {
+        match policy(&Plan::new(&raw), routes.tables(), DETAIL, false) {
             Policy::Render(inputs) => {
                 assert_eq!(source, http);
                 assert_eq!(
@@ -804,6 +831,7 @@ fn browser_inputs_refuse_before_work() {
                 &BTreeSet::new(),
                 &mut Budget::new(LIMITS, &Instant::now),
                 &never,
+                &mut None,
             )
             .unwrap_err();
             assert!(error.refusal.unwrap().contains("app calls"));
@@ -843,7 +871,7 @@ theme
 
 #[test]
 fn published_assets_and_metadata_survive_removing_the_sources() {
-    let source = edit("          text id", "          image \"assets/picture.svg\" alt=\"Picture\" width=16 height=16\n          text id font-family=\"Book\" color=\"#123456\"");
+    let source = edit("          text id", "          image \"assets/picture.svg\" alt=\"Picture\" width=16 height=16\n          image \"badge\" alt=\"Badge\" width=16 height=16 -exact-tint-color=\"#654321\"\n          text id font-family=\"Book\" color=\"#123456\"");
     let source = source.replace(
         "main navigationKey",
         r##"main background-color="#102a43" navigationKey"##,
@@ -863,7 +891,7 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
         dir.path().join("app.json"),
         MANIFEST.replace(
             "{\"name\"",
-            "{\"lang\":\"fr\",\"userInterfaceStyle\":\"dark\",\"name\"",
+            "{\"lang\":\"fr\",\"userInterfaceStyle\":\"dark\",\"web_image_templates\":{\"badge\":\"assets/picture.svg\"},\"name\"",
         ),
     )
     .unwrap();
@@ -908,6 +936,8 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
         "body{background-color:#102a43ff",
         "#345678",
         "#abcdef",
+        "--exact-template:#654321",
+        "<image href=",
         &assets[0],
         &assets[1],
     ] {
@@ -940,13 +970,7 @@ fn independent_gets_overlap() {
 #[test]
 fn changing_destinations_cannot_reset_limits() {
     let server = server(FIXTURE);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     let mut request = engine.take_work().remove(0);
     for (waves, requests, limit) in [(2, 3, "wave"), (3, 2, "request")] {
         let mut budget = Budget::new(
@@ -1022,6 +1046,7 @@ fn the_page_can_handle_a_fetch_timeout_before_the_render_deadline() {
                     _ => never(get),
                 },
                 || *clock.lock().unwrap(),
+                false,
             )
             .unwrap();
         assert_eq!(
@@ -1085,6 +1110,7 @@ fn the_earlier_deadline_stops_a_stream_before_the_next_read() {
                     })
                 },
                 || start + Duration::from_secs(seconds.load(Relaxed)),
+                false,
             )
             .unwrap();
         assert_eq!(answer.status, status, "{answer:?}");
@@ -1106,13 +1132,7 @@ fn the_earlier_deadline_stops_a_stream_before_the_next_read() {
 #[test]
 fn only_encoded_single_hop_destinations_reach_transport() {
     let server = server(FIXTURE);
-    let mut engine = server
-        .request
-        .as_ref()
-        .unwrap()
-        .engine(snapshot::host())
-        .unwrap();
-    engine.open(DETAIL).unwrap();
+    let mut engine = open_detail(&server);
     let mut work = engine.take_work();
     // A label change must leave the capability's declared origin intact.
     work[0].target = "member[a]".into();

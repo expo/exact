@@ -1,0 +1,53 @@
+#[path = "../navigation_forms/observer.rs"]
+pub mod observer;
+
+use exact_apple_tool::{build, root, simulator::simctl, Result};
+use std::path::Path;
+
+pub struct Device(pub String);
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        let _ = simctl(&["shutdown", &self.0]);
+        let _ = simctl(&["delete", &self.0]);
+    }
+}
+
+#[test]
+#[ignore = "opens a drawer over tabs on owned simulators"]
+fn a_drawer_covers_the_pages_of_tabs() -> Result<()> {
+    let source = root().join("apple/tool/tests/navigation/drawer/app.contract");
+    observe_on(
+        "drawer",
+        &source,
+        include_str!("drawer/Observe.swift"),
+        &["iPhone 17"],
+    )
+}
+
+#[test]
+#[ignore = "turns the tab bar into a sidebar on owned simulators"]
+fn a_person_turns_the_tab_bar_into_a_sidebar() -> Result<()> {
+    let source = root().join("apple/tool/tests/navigation/sidebar/app.contract");
+    let kinds = ["iPhone 17", "iPad Pro 11-inch (M5)"];
+    observe_on(
+        "sidebar",
+        &source,
+        include_str!("sidebar/Observe.swift"),
+        &kinds,
+    )
+}
+
+fn observe_on(name: &str, source: &Path, swift: &str, kinds: &[&str]) -> Result<()> {
+    let product = build::build_simulator_app(name, source)?;
+    for kind in kinds {
+        let out = build::product_directory("ui-tests").join(name);
+        let device = Device(simctl(&["create", &format!("exact3-{name}"), kind])?);
+        simctl(&["bootstatus", &device.0, "-b"])?;
+        observer::install(&device.0, &product.bundle)?;
+        let log = observer::observe(&device.0, &out, swift, "Test Case")?;
+        let passed = |line: &str| line.contains("testTabs") && line.contains("passed");
+        assert!(log.lines().any(passed), "{kind}");
+    }
+    Ok(())
+}

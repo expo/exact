@@ -102,6 +102,8 @@ pub enum Unit {
     Container(ContainerUnit),
     /// `rem`: the root font size.
     Rem,
+    /// `lh`: the element's own line height, which only layout knows.
+    Lh,
 }
 
 impl Unit {
@@ -114,6 +116,7 @@ impl Unit {
             Unit::Viewport(unit) => unit.name(),
             Unit::Container(unit) => unit.name(),
             Unit::Rem => "rem",
+            Unit::Lh => "lh",
         }
     }
 }
@@ -150,8 +153,8 @@ pub enum EnvTerm {
     Bar(bool),
     /// Source, inline end and optional fallback in f32 bits. The box resolves direction.
     Inline(env::InlineInset, bool, Option<u32>),
-    /// The pixel term supplied by a binding in a generated calculation.
-    InputPx,
+    /// The number supplied by a binding in a generated calculation, in its unit.
+    Input(Unit),
 }
 
 impl EnvTerm {
@@ -173,26 +176,26 @@ impl EnvTerm {
             | EnvTerm::Bar(_)
             | EnvTerm::KeyboardBottom
             | EnvTerm::LocalRegion(..)
-            | EnvTerm::InputPx => None,
+            | EnvTerm::Input(_) => None,
         }
     }
 }
 
-/// `node` with every local inset (`EnvTerm::Local`) replaced by its points
-/// under `env`.
-fn localize(node: &Node, env: &Env) -> Node {
-    let all = |c: &[Node]| c.iter().map(|n| localize(n, env)).collect();
+/// `node` with every leaf that `px` answers replaced by those points.
+fn replace(node: &Node, px: &dyn Fn(&Node) -> Option<f64>) -> Node {
+    let all = |c: &[Node]| c.iter().map(|n| replace(n, px)).collect();
     match node {
-        Node::Env(EnvTerm::Local(edge)) => Node::Value(f64::from(env.local_inset(*edge)), Unit::Px),
-        Node::Value(..) | Node::Env(..) => node.clone(),
+        Node::Value(..) | Node::Env(..) => {
+            px(node).map_or_else(|| node.clone(), |v| Node::Value(v, Unit::Px))
+        }
         Node::Sum(c) => Node::Sum(all(c)),
         Node::Product(c) => Node::Product(all(c)),
         Node::Min(c) => Node::Min(all(c)),
         Node::Max(c) => Node::Max(all(c)),
-        Node::Negate(c) => Node::Negate(Box::new(localize(c, env))),
-        Node::Invert(c) => Node::Invert(Box::new(localize(c, env))),
+        Node::Negate(c) => Node::Negate(Box::new(replace(c, px))),
+        Node::Invert(c) => Node::Invert(Box::new(replace(c, px))),
         Node::Clamp(c) => Node::Clamp(Box::new(
-            c.each_ref().map(|n| n.as_ref().map(|n| localize(n, env))),
+            c.each_ref().map(|n| n.as_ref().map(|n| replace(n, px))),
         )),
     }
 }
@@ -254,10 +257,13 @@ impl Node {
     }
 
     fn font_operands(&self, id: StyleId) -> bool {
-        !self.any(&|n| {
-            matches!(n, Node::Env(term) if *term != EnvTerm::InputPx)
-                || matches!(n, Node::Value(_, Unit::Container(_)))
-                || (id == StyleId::LineHeight && matches!(n, Node::Value(_, Unit::Percent)))
+        !self.any(&|n| match n {
+            Node::Value(_, unit) | Node::Env(EnvTerm::Input(unit)) => {
+                matches!(unit, Unit::Container(_) | Unit::Lh)
+                    || (id == StyleId::LineHeight && *unit == Unit::Percent)
+            }
+            Node::Env(_) => true,
+            _ => false,
         })
     }
 
@@ -267,7 +273,8 @@ impl Node {
     }
 
     /// The value under `env`, a percentage of `basis`, in IEEE-754 `f64`
-    /// as §10.9.2 has it inside a tree (an infinity or a NaN included);
+    /// as §10.9.2 has it inside a tree (an infinity or a NaN included), and
+    /// `lh` a terminal's row, since the kernel measures no text;
     /// `None` where a segment is undefined or a percentage has no basis.
     #[doc(hidden)]
     pub fn value(&self, env: &Env, basis: Option<f64>) -> Option<f64> {
@@ -278,6 +285,7 @@ impl Node {
                 Unit::Viewport(u) => f64::from(u.basis(env)) * v / 100.0,
                 Unit::Container(u) => f64::from(u.basis(env)) * v / 100.0,
                 Unit::Rem => f64::from(env.root_font_size) * v,
+                Unit::Lh => f64::from(super::cells::ROW) * v,
             },
             Node::Env(term) => term.value(env)?,
             Node::Sum(c) => {
@@ -403,7 +411,7 @@ fn env_dimension(term: EnvTerm, plus: f32) -> Option<Dimension> {
         | EnvTerm::Inline(..)
         | EnvTerm::Bar(_)
         | EnvTerm::KeyboardBottom
-        | EnvTerm::InputPx => return None,
+        | EnvTerm::Input(_) => return None,
     })
 }
 
@@ -547,7 +555,7 @@ impl Comparison {
                 }
             }
         }
-        self.substituted(env)
+        self.substitute(env)
     }
 
     /// A text's value under `env` as its row reads it with every `env()`
@@ -557,6 +565,12 @@ impl Comparison {
     /// computed-value time. A tree is itself.
     #[doc(hidden)]
     pub fn substituted(&self, env: &Env) -> Option<Dimension> {
+        // Only Core knows the value of an owner's variable, which comes back as a text.
+        self.substitute(env)
+            .filter(|d| !matches!(d, Dimension::Compare(c) if c.node().is_none()))
+    }
+
+    fn substitute(&self, env: &Env) -> Option<Dimension> {
         match &self.0.value {
             Entry::Tree(_) => Some(Dimension::Compare(self.clone())),
             Entry::Text { text, row } => {
@@ -701,11 +715,26 @@ impl Comparison {
     /// first (LLP 1123 D5).
     #[doc(hidden)]
     pub fn localized(&self, env: &Env) -> Option<Dimension> {
-        self.tree(|t| {
-            t.any(&|n| matches!(n, Node::Env(EnvTerm::Local(_))))
-                .then(|| dimension(simplify::simplify(localize(t, env))))
+        self.replaced(&|n| match n {
+            Node::Env(EnvTerm::Local(edge)) => Some(f64::from(env.local_inset(*edge))),
+            _ => None,
         })
-        .flatten()
+    }
+
+    /// The tree with each `lh` a terminal's row, as the dimension that holds
+    /// it; `None` when it reads none.
+    #[doc(hidden)]
+    pub fn in_rows(&self) -> Option<Dimension> {
+        self.replaced(&|n| match n {
+            Node::Value(v, Unit::Lh) => Some(f64::from(super::cells::ROW) * v),
+            _ => None,
+        })
+    }
+
+    /// The tree with the leaves that `px` answers in points; `None` without one.
+    fn replaced(&self, px: &dyn Fn(&Node) -> Option<f64>) -> Option<Dimension> {
+        let node = self.node().filter(|t| t.any(&|n| px(n).is_some()))?;
+        Some(dimension(simplify::simplify(replace(node, px))))
     }
 
     /// Whether a `rem` stands in it, which the root font size resolves.
@@ -753,17 +782,52 @@ mod tests {
     }
 
     #[test]
-    fn a_font_template_marks_only_the_complete_interpolated_pixel_token() {
+    fn an_owners_variable_stays_live_for_core_and_is_initial_without_it() {
+        env::link();
+        let env = Env::default();
+        let variable = "var(--exact-safe-area-inset-start)";
+        for text in [
+            variable.to_string(),
+            format!("env(viewport-segment-width 1 0, {variable})"),
+        ] {
+            let value = Comparison::substitution(&text, StyleId::Width);
+            let Some(Dimension::Compare(live)) = value.resolve_substituted(&env) else {
+                panic!("{text}");
+            };
+            assert!(live.owner_expression().is_some(), "{text}");
+            assert_eq!(value.substituted(&env), None, "{text}");
+            assert_eq!(Dimension::Compare(value).resolve(&env), Dimension::Auto);
+        }
+    }
+
+    #[test]
+    fn a_font_template_marks_only_the_complete_interpolated_token() {
         assert_eq!(
             font_size_template("max(0px, ", "px)"),
             Some(Node::Max(vec![
                 Node::Value(0., Unit::Px),
-                Node::Env(EnvTerm::InputPx)
+                Node::Env(EnvTerm::Input(Unit::Px))
             ]))
         );
+        for (suffix, unit) in [("rem", Unit::Rem), ("%", Unit::Percent)] {
+            assert_eq!(
+                font_size_template("max(0px, ", &format!("{suffix})")),
+                Some(Node::Max(vec![
+                    Node::Value(0., Unit::Px),
+                    Node::Env(EnvTerm::Input(unit))
+                ]))
+            );
+        }
+        let width = Node::Env(EnvTerm::Input(Unit::Viewport(ViewportUnit::Vw)));
+        assert_eq!(font_size_template("", "vw"), Some(width));
         for (prefix, suffix) in [
+            ("1", "vw"),
+            ("", "cqw"),
             ("calc(1", "px)"),
-            ("min(0px, ", "rem)"),
+            ("min(0px, ", "em)"),
+            ("min(0px, ", "cqw)"),
+            ("min(0px, ", ".5px)"),
+            ("min(0px, ", "e2rem)"),
             ("calc(0px /* ", "px */)"),
             ("max(env(safe-area-inset-top), ", "px)"),
         ] {

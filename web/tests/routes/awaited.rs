@@ -1,7 +1,17 @@
 use super::recorded::byte_failures;
 use super::{generate, json, recorded, routes, Value};
+fn limits(record: &str) -> Vec<Value> {
+    serde_json::from_value(recorded::json(record)).unwrap()
+}
 pub fn observations() -> Vec<Value> {
-    [generate::NOTES, generate::FIXTURE, generate::GATES].into_iter().map(|subject| {
+    let (results, growth) = observe(limits);
+    assert!(growth.is_empty(), "{}", growth.join("\n"));
+    results
+}
+/// What each subject publishes, and every file of any of them that is over its limit.
+fn observe(limits: impl Fn(&str) -> Vec<Value>) -> (Vec<Value>, Vec<String>) {
+    let mut growth = vec![];
+    let results = [generate::NOTES, generate::FIXTURE, generate::GATES].into_iter().map(|subject| {
         let dir = tempfile::tempdir().unwrap();
         let r = exact_static_web::build(&exact_static_web::Build {
             app: generate::root().join(subject), out: dir.path().join("site"),
@@ -13,9 +23,9 @@ pub fn observations() -> Vec<Value> {
             _ => None,
         };
         if let Some(record) = record.filter(|_| r.exit_code == 0) {
-            let limits: Vec<Value> = serde_json::from_value(recorded::json(record)).unwrap();
-            let growth = byte_failures(&without_digests(&dir.path().join("site"), &r.result), &limits);
-            assert!(growth.is_empty(), "{}", growth.join("\n"));
+            let files = without_digests(&dir.path().join("site"), &r.result);
+            let over = byte_failures(&files, &limits(record));
+            growth.extend(over.iter().map(|row| format!("{subject} {row}")));
         }
         if subject == generate::FIXTURE && r.exit_code == 0 {
             let probes: Vec<Value> = serde_json::from_value(recorded::json("routes-awaited")).unwrap();
@@ -31,7 +41,15 @@ pub fn observations() -> Vec<Value> {
         } else {
             json!({"check":format!("routes-publication/{subject}"),"exit":r.exit_code,"findings":r.findings})
         }
-    }).collect()
+    }).collect();
+    (results, growth)
+}
+pub fn module_name(file: &str) -> Option<&str> {
+    file.strip_prefix("regions/")?.strip_suffix(".js")
+}
+pub fn with_fixed_names(text: String, modules: &[&str]) -> String {
+    let fixed = |text: String, name: &&str| text.replace(name, &"module".repeat(8)[..name.len()]);
+    modules.iter().fold(text, fixed)
 }
 /// Writes the same letters for the name of each module, and zeros for the plan digest in the key of
 /// saved replies. Both are digests, whose letters alone move the Brotli size of a page. Every change
@@ -44,17 +62,12 @@ fn without_digests(site: &std::path::Path, publication: &Value) -> Vec<Value> {
     let mut roles: Vec<_> = regions["templates"].as_object().unwrap().iter().collect();
     let shared = "continuation".to_owned();
     roles.push((&shared, &regions[&shared]));
-    let modules = files.clone().filter(|file| file.starts_with("regions/"));
-    let modules: Vec<_> = modules
-        .map(|file| &file["regions/".len()..file.len() - ".js".len()])
-        .collect();
+    let modules: Vec<_> = files.clone().filter_map(module_name).collect();
     let key = "KEPT_PRE='exact:kept:v1:";
     files
         .map(|file| {
             let mut text = std::fs::read_to_string(site.join(file)).unwrap();
-            for module in &modules {
-                text = text.replace(*module, &"module".repeat(8)[..module.len()]);
-            }
+            text = with_fixed_names(text, &modules);
             if let Some(at) = text.find(key).map(|at| at + key.len()) {
                 text.replace_range(at..at + 12, "000000000000");
             }
@@ -109,7 +122,14 @@ pub fn validate(rows: &[Value], results: &[Value]) -> Vec<String> {
 #[test]
 fn seeded_routes_awaited_stale_missing_and_wrong_reason() {
     let rows: Vec<Value> = serde_json::from_value(recorded::json("routes-awaited")).unwrap();
-    let results = observations();
+    let (results, growth) = observe(|record| {
+        let mut limits = limits(record);
+        limits[0]["raw"] = json!(0);
+        limits
+    });
+    for subject in [generate::NOTES, generate::FIXTURE] {
+        assert!(growth.iter().any(|row| row.starts_with(subject)));
+    }
     assert!(validate(&rows, &results).is_empty());
     for seed in [
         "partial passing",
@@ -169,7 +189,7 @@ fn seeded_routes_growth_shows_without_the_digests() {
 #[test]
 fn seeded_routes_document_byte_growth_is_refused() {
     for name in ["routes-bytes", "notes-bytes"] {
-        let limits: Vec<Value> = serde_json::from_value(recorded::json(name)).unwrap();
+        let limits = limits(name);
         assert!(byte_failures(&limits, &limits).is_empty());
         let mut shrink = limits.clone();
         shrink[0]["raw"] = json!(0);

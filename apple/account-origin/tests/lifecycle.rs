@@ -638,6 +638,25 @@ fn account_development_sites_belong_to_the_shown_mount() {
     }
 }
 
+/// A route may ask for something as it opens, and nothing else would send it.
+#[test]
+fn a_location_that_a_view_opens_wakes_the_host() {
+    use exact_apple_account_origin::{exact_account_view_free, exact_account_view_open};
+
+    let world = World::new();
+    let mut host = world.launch(Startup::Active);
+    host.sign_in("acct-a");
+    let wakes = host.signal.count();
+    let url = "/notes/other";
+    // SAFETY: the origin outlives the view, which is freed here, and `url` lives through the call.
+    unsafe {
+        let view = AccountOrigin::view((&mut host.origin).into());
+        assert!(exact_account_view_open(view, url.as_ptr(), url.len()));
+        exact_account_view_free(view);
+    }
+    assert!(host.signal.count() > wakes);
+}
+
 #[test]
 fn every_change_of_login_shows_a_new_mount_and_a_retired_one_is_refused() {
     let world = World::new();

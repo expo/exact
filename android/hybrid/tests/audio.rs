@@ -26,18 +26,113 @@ fn a_library_without_the_player_refuses_audio() {
 
 #[cfg(all(exact_native, exact_audio))]
 #[test]
-fn the_player_takes_no_handler_and_no_position() {
+fn the_player_takes_each_handler_and_no_position() {
     let app = |rest: &str| {
         boot(&format!(
             "component App\n  state at = 0\n  action moved(t: number)\n    at = t\n  action failed(message: string)\n    at = 1\n  view\n    audio \"assets/song.mp3\" {rest}\n"
         ))
         .map(|_| ())
     };
-    assert_eq!(app("playbackRate=1.5"), Ok(()));
-    for rest in ["timeupdate=moved", "error=failed", "currentTime=at"] {
-        let error = app(rest).unwrap_err();
-        assert!(error.contains("node.Audio"), "{rest}: {error}");
+    for rest in ["playbackRate=1.5", "timeupdate=moved", "error=failed"] {
+        assert_eq!(app(rest), Ok(()), "{rest}");
     }
+    let error = app("currentTime=at").unwrap_err();
+    assert!(error.contains("node.Audio"), "{error}");
+}
+
+#[cfg(all(exact_native, exact_audio))]
+#[test]
+fn what_the_player_does_runs_the_handlers_of_its_source() {
+    use exact_android::player::PLAYER_TICKS;
+    use exact_scene::NativeEvent::{
+        self, DurationChange, Ended, MediaError, Pause, Play, TimeUpdate,
+    };
+
+    let mut session = boot(
+        r#"component App
+  state said = ""
+  state song = "assets/one.mp3"
+  action plays
+    said = "plays"
+  action stops
+    said = "stops"
+  action ends
+    said = "ends"
+  action fails(message: string)
+    said = message
+  action moves(at: number)
+    said = `at ${at}`
+  action loads(length: number)
+    said = `of ${length}`
+  action next
+    song = "assets/two.mp3"
+  view
+    column width="100%" height="100%"
+      audio song play=plays pause=stops ended=ends error=fails timeupdate=moves durationchange=loads
+      audio "assets/ping.mp3" play=plays
+      text said testId="said"
+      button press=next testId="next"
+        text "Next"
+"#,
+    )
+    .unwrap();
+    let mut scene = wire::Mirror::default();
+    let list = scene
+        .apply(&session.take_and_acknowledge_delta().unwrap())
+        .audio
+        .unwrap();
+    let [song, ping] = &list[..] else {
+        panic!("{list:?}")
+    };
+    assert_eq!(song.flags & PLAYER_TICKS, PLAYER_TICKS);
+    assert_eq!(ping.flags & PLAYER_TICKS, 0, "no handler takes its times");
+
+    let report = |session: &mut Session, revision, event: NativeEvent, seconds: f64, from: &str| {
+        let target = exact_scene::Target::new(revision, song.node, song.generation);
+        session.player_report(target, event as u32, seconds, from.into(), 10)
+    };
+    let one = "assets/one.mp3";
+    for (event, seconds, expected) in [
+        (DurationChange, 60.5, "of 60.5"),
+        (Play, 0.0, "plays"),
+        (TimeUpdate, 1.25, "at 1.25"),
+        (Pause, 0.0, "stops"),
+        (Ended, 0.0, "ends"),
+        (MediaError, 0.0, "error"),
+    ] {
+        assert!(report(&mut session, scene.revision, event, seconds, one));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let said = scene.by_test_id("said").unwrap();
+        assert_eq!(scene.nodes[&said].text, expected);
+    }
+
+    // The player of the last source can still tell of it.
+    let next = scene.by_test_id("next").unwrap();
+    let generation = scene.nodes[&next].generation;
+    assert!(session.press(scene.revision, next, generation, 20));
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    for (source, runs) in [(one, false), ("assets/two.mp3", true)] {
+        assert_eq!(
+            report(&mut session, scene.revision, Ended, 0.0, source),
+            runs,
+            "{source}"
+        );
+    }
+
+    let kotlin = include_str!("../app/src/main/java/exact/android/media/PlayerReports.kt");
+    for (name, event) in [
+        ("PLAY", Play),
+        ("PAUSE", Pause),
+        ("ENDED", Ended),
+        ("ERROR", MediaError),
+        ("TIME", TimeUpdate),
+        ("DURATION", DurationChange),
+    ] {
+        let line = format!("const val {name} = {}\n", event as u32);
+        assert!(kotlin.contains(&line), "{line}");
+    }
+    let ticks = PLAYER_TICKS.trailing_zeros();
+    assert!(kotlin.contains(&format!("const val TICKS = 1 shl {ticks}\n")));
 }
 
 #[cfg(all(exact_native, exact_audio))]
@@ -194,7 +289,10 @@ fn a_sound_sends_its_title_after_its_source() {
     .unwrap();
     let frame = session.take_and_acknowledge_delta().unwrap();
     let list = wire::Mirror::default().apply(&frame).audio.unwrap();
-    assert_eq!(list[0].src, "assets/song.mp3\0Chapter one\0Reader\0Stories");
+    assert_eq!(
+        list[0].src,
+        "assets/song.mp3\0Chapter one\0Reader\0Stories\0"
+    );
     assert_eq!(list[0].flags & exact_android::audio::AUDIO_COVERED, 0);
 }
 
@@ -366,4 +464,105 @@ fn a_sound_in_a_dialog_plays_while_the_dialog_is_open() {
             "after {id} at {time}"
         );
     }
+}
+
+#[cfg(all(exact_native, exact_audio, exact_media_seek))]
+#[test]
+fn each_run_of_fast_seek_sends_its_move() {
+    let mut session = boot(
+        r#"component App
+  state step = 0
+  state track = "song"
+  action again
+    fastSeek("song", 2.01)
+  action both
+    step = step + 1
+    fastSeek(track, 5)
+    fastSeek("ping", 0 - 3)
+    fastSeek("song", 1.5)
+    fastSeek("gone", 4)
+  view
+    column width="100%" height="100%"
+      audio "assets/song.mp3" id="song" volume=0.5
+      audio "assets/ping.mp3" id="ping"
+      view position="absolute" left=(step * 10) top=200 width=20 height=20
+      button press=again testId="again"
+        text "Again"
+      button press=both testId="both"
+        text "Both"
+"#,
+    )
+    .unwrap();
+    let mut mirror = wire::Mirror::default();
+    let first = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let [song, ping] = first.audio.as_deref().unwrap() else {
+        panic!("{first:?}")
+    };
+    let mut press = |id: &str, now| {
+        let button = mirror.by_test_id(id).unwrap();
+        let generation = mirror.nodes[&button].generation;
+        assert!(session.press(mirror.revision, button, generation, now));
+        let applied = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(session.take_and_acknowledge_delta().is_none(), "one frame");
+        assert!(!applied.whole && applied.audio.is_none(), "{applied:?}");
+        applied.seeks
+    };
+    for now in [10, 20] {
+        assert_eq!(press("again", now), [(song.node, 2010)]);
+    }
+    // The node that moves with it would otherwise take the short form of a frame.
+    let all = [(song.node, 5000), (ping.node, 0), (song.node, 1500)];
+    assert_eq!(press("both", 30), all);
+}
+
+/// A build tool that leaves the reader out of an app gets an error, not a button that does nothing.
+#[cfg(all(exact_native, exact_audio, not(exact_media_seek)))]
+#[test]
+fn a_library_without_the_moves_refuses_fast_seek() {
+    let error = boot(
+        r#"component App
+  action again
+    fastSeek("song", 2)
+  view
+    column
+      audio "assets/song.mp3" id="song"
+      button "Again" press=again
+"#,
+    )
+    .err()
+    .expect("the app needs --cfg exact_media_seek");
+    assert!(error.contains("exact_media_seek"), "{error}");
+}
+
+#[cfg(all(exact_native, exact_audio, exact_audio_level))]
+#[test]
+fn a_sound_carries_the_id_that_a_reader_of_its_level_names() {
+    let mut session = boot(
+        r#"component App
+  state note = "first"
+  action other
+    note = "second"
+  view
+    column width="100%" height="100%"
+      audio "assets/song.mp3"
+      audio "assets/note.mp3" id=note
+      button press=other testId="other"
+        text "Other"
+"#,
+    )
+    .unwrap();
+    let mut mirror = wire::Mirror::default();
+    let ids = |applied: wire::Applied| {
+        let rows = applied.audio.unwrap().into_iter();
+        rows.map(|row| (row.src, row.id)).collect::<Vec<_>>()
+    };
+    let song = ("assets/song.mp3".to_string(), String::new());
+    let note = |id: &str| ("assets/note.mp3".to_string(), id.to_string());
+    let first = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(ids(first), [song.clone(), note("first")]);
+    let button = mirror.by_test_id("other").unwrap();
+    let generation = mirror.nodes[&button].generation;
+    assert!(session.press(mirror.revision, button, generation, 10));
+    let changed = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(ids(changed), [song, note("second")]);
 }

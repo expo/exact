@@ -3,10 +3,18 @@
 #![cfg(not(exact_core_no_std))]
 
 use super::*;
+use exact_core::scene_delta::ReaderProjection;
 use exact_core_plan::{ActionHook, MAX_CLOCK};
 use exact_plan::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// The `lang` of an element, or of the nearest element around it that has one.
+fn lang(reader: &ReaderProjection, element: SlotId) -> Option<String> {
+    let parent = |id: &SlotId| reader.get(*id)?.layout?.parent;
+    std::iter::successors(Some(element), parent)
+        .find_map(|id| carried::owned_text(&reader.get(id)?.properties, PropId::Lang))
+}
 
 impl CoreEngine {
     /// Open a dynamic [`CoreEngine`] with account sources (`exactAccount`, `exactSignIn`,
@@ -46,8 +54,6 @@ impl CoreEngine {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The session identifier this engine was constructed with.
     pub fn session(&self) -> u64 {
@@ -57,6 +63,11 @@ where
     /// Whether the engine has an open session.
     pub fn is_open(&self) -> bool {
         self.session.is_some()
+    }
+
+    /// The height of the window's viewport, as the host last reported it.
+    pub fn viewport_height(&self) -> f32 {
+        self.window.layout_env().viewport[1]
     }
 
     /// The decoded plan this engine runs.
@@ -102,10 +113,17 @@ where
         }
     }
 
+    /// Let actions ask the host where a field draws a range of its text.
+    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    pub fn read_ranges(&mut self, reader: exact_core_plan::RangeReader) {
+        self.view.measured.get_or_insert_default().ranges = Some(reader);
+        self.view.forget_frames();
+    }
+
     /// Only actions that read geometry need the current root-relative frames.
     pub(super) fn sync_geometry_frames(&mut self) {
         if let Some(session) = &mut self.session {
-            Self::refresh_frames(session, &mut self.view, &self.inspect, &self.admitted);
+            Self::refresh_frames(session, &mut self.view, &self.inspect);
         }
     }
 
@@ -113,11 +131,11 @@ where
         session: &mut Session<DATA, SELECT>,
         view: &mut PublicationState<SELECT>,
         _inspect: &InspectionState,
-        admitted: &Admitted<DATA, SELECT>,
     ) {
         use exact_core::scene_delta::StringProperty;
         let epoch = session.core().scene_base().head;
-        if !session.needs_geometry(admitted.used()) {
+        let reads = session.layout_reads();
+        if !reads.any {
             return;
         }
         // A hostless session can run actions without ever taking a revision.
@@ -137,17 +155,46 @@ where
             None => return,
         };
         let reader = session.reader();
-        let (layout, transformed) = tables.action_frames(|node| {
+        let mut geometry = exact_core_plan::Geometry::default();
+        (geometry.frames, geometry.transformed) = tables.action_frames(|node| {
             let row = reader.get(reader.resolve(node.node)?)?;
             let name = row.properties.owned(StringProperty::Id).ok().flatten();
+            if let Some(name) = name.as_ref().filter(|_| reads.langs) {
+                geometry.langs.push((name.clone(), lang(&reader, row.id)));
+            }
             let travel = if node.flags & exact_scene::flag::SCROLLS != 0 {
                 Self::travel(session, &view.numbers, row.id)
             } else {
                 [0.; 2]
             };
+            #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+            if let Some(id) = name.as_ref().filter(|_| reads.scrollers) {
+                // A later element with the same id replaces an earlier one, as in `frames`.
+                geometry.scrollers.remove(id);
+                let measured = view.measured.as_ref();
+                let insets = measured.and_then(|m| m.insets.get(&row.id));
+                let insets = insets.filter(|(generation, _)| *generation == node.generation);
+                let insets = insets.map_or([0.; 4], |(_, edges)| *edges);
+                if let Some(numbers) = Self::scroll_metrics(session, row.id, travel, insets) {
+                    geometry.scrollers.insert(id.clone(), numbers);
+                }
+            }
+            #[cfg(any(exact_range_frames, not(exact_core_product)))]
+            if let Some(id) = name
+                .as_ref()
+                .filter(|_| node.kind == exact_scene::Kind::Field as u32)
+            {
+                geometry
+                    .fields
+                    .insert(id.clone(), [node.node, node.generation]);
+            }
             Some((row.id, row.layout.and_then(|l| l.parent), name, travel))
         });
-        session.set_action_frames(layout, transformed);
+        #[cfg(any(exact_range_frames, not(exact_core_product)))]
+        {
+            geometry.ranges = view.measured.as_ref().and_then(|m| m.ranges.clone());
+        }
+        session.set_action_geometry(geometry);
         view.frame_epoch = view.last.as_ref().map(|_| epoch);
     }
 
@@ -158,22 +205,102 @@ where
         node: u32,
         release: exact_engine_api::MouseRelease,
     ) -> Value {
-        let scene = view.scene.snapshot();
         let [x, y] = release.client.map(f64::from);
-        let offset = if let Some([u, v]) = release.border {
+        let offset = Self::release_offset(view, session, node, release);
+        exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset)
+    }
+
+    /// The place of a pointer in the padding box of an element.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn release_offset(
+        view: &PublicationState<SELECT>,
+        session: &Session<DATA, SELECT>,
+        node: u32,
+        release: exact_engine_api::MouseRelease,
+    ) -> [f64; 2] {
+        let scene = view.scene.snapshot();
+        if let Some([u, v]) = release.border {
             let [left, top] = scene.padding_edge(node);
             [f64::from(u) - left, f64::from(v) - top]
         } else {
             let reader = session.reader();
             scene
-                .press_offset(node, [x, y], |port| {
+                .press_offset(node, release.client.map(f64::from), |port| {
                     view.numbers
                         .resolve(&reader, port)
                         .map_or([0.; 2], |slot| Self::travel(session, &view.numbers, slot))
                 })
                 .unwrap_or_default()
-        };
-        exact_core_plan::mouse_record(release.modifiers, x, y, release.detail.into(), offset)
+        }
+    }
+
+    /// The answer of `scrollMetrics`, in the order of its record. A browser counts the
+    /// content and the part of the box that shows it, so the edges under a bar of the
+    /// host count as neither, and a scroller that reads from the right counts below zero.
+    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    fn scroll_metrics(
+        session: &Session<DATA, SELECT>,
+        id: exact_core::SlotId,
+        travel: [f64; 2],
+        insets: [f32; 4],
+    ) -> Option<[f64; 6]> {
+        const HIDDEN: u16 = 1;
+        let core = session.core();
+        let style = core.computed_style(id)?;
+        let window = session.observed_window_position(id);
+        if !core.is_scroller(id) && !style.overflow.contains(&HIDDEN) {
+            return None;
+        }
+        let port = core.scroll_port(id)?;
+        let [top, right, bottom, left] = insets.map(f64::from);
+        let covered = [left + right, top + bottom];
+        let size = [port.width, port.height].map(f64::from);
+        let maximum = [
+            port.horizontal_maximum,
+            window.map_or(port.maximum, |(_, maximum)| maximum),
+        ];
+        let mut offset = travel;
+        // Such a scroller starts at its right end, and a browser counts down from there.
+        let left =
+            core.is_scroller(id) && style.scrolls_left() && Self::scrolls_across(&style, &port);
+        if left {
+            offset[0] = port.horizontal_maximum - offset[0];
+        }
+        let mut content = [0.; 2];
+        let mut client = [0.; 2];
+        for axis in 0..2 {
+            client[axis] = (size[axis] - covered[axis]).max(0.);
+            content[axis] = if maximum[axis] > 0. || covered[axis] == 0. {
+                size[axis] + maximum[axis]
+            } else if let Some(rows) = session.window_extent(id).filter(|_| axis == 1) {
+                rows
+            } else {
+                let padding = port.padding[[1, 2][axis]];
+                Self::children_end(session, id, &port, axis == 0) + f64::from(padding)
+            };
+            content[axis] = content[axis].max(client[axis]);
+            let end = content[axis] - client[axis];
+            // A device stops at a whole pixel, just before or after a fractional end.
+            if offset[axis] > 0. && offset[axis] > end - 1. {
+                offset[axis] = end;
+            }
+        }
+        if left && offset[0] != 0. {
+            offset[0] = -offset[0];
+        }
+        let ([x, y], [w, h], [cw, ch]) = (offset, content, client);
+        Some([x, y, w, h, cw, ch])
+    }
+
+    /// Content that overflows on one side only cannot move along the other.
+    fn scrolls_across(
+        style: &exact_core::style_ir::ComputedStyle,
+        port: &exact_core::layout_seam::ScrollPort,
+    ) -> bool {
+        match (port.horizontal_maximum > 0., port.maximum > 0.) {
+            (across, down) if across != down => across,
+            _ => style.horizontal_scroll(),
+        }
     }
 
     /// How far a scroller's content has travelled across and down.
@@ -186,14 +313,17 @@ where
             return [0., top];
         }
         let offset = numbers.scroll_offset(id);
-        let horizontal = offset != 0.
-            && session
-                .core()
-                .computed_style(id)
-                .is_some_and(|style| style.horizontal_scroll());
-        match horizontal {
-            true => [offset, 0.],
-            false => [0., offset],
+        let core = session.core();
+        let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
+            return [0., offset];
+        };
+        if !Self::scrolls_across(&style, &port) {
+            [0., offset]
+        } else if style.horizontal_scroll() && style.scrolls_left() {
+            // The children lie to the right of the left edge that a host scrolls from.
+            [port.horizontal_maximum - offset, 0.]
+        } else {
+            [offset, 0.]
         }
     }
 
@@ -246,6 +376,12 @@ where
     /// Read a scalar resource's settled value by its declared Contract name.
     pub fn resource_by_name(&self, name: &str) -> Option<&Value> {
         self.session.as_ref()?.resource_by_name(name)
+    }
+
+    /// Whether the resource `name` shows an answer for its present arguments.
+    pub fn resource_is_current(&self, name: &str) -> bool {
+        let shown = (self.session.as_ref()).and_then(|session| session.resource_snapshot(name));
+        shown.is_some_and(|(_, _, current, _, _)| current)
     }
 
     /// Return `(resource_name, failure_message)` for every failed resource.
@@ -392,12 +528,16 @@ where
         let session = self.session.as_ref().ok_or(Verdict::Ended)?;
         let eligible = |slot: exact_core::SlotId| {
             let (kind, site) = self.view.sites.site(session.core(), slot)?;
-            #[cfg(any(not(exact_core_product), exact_date_input))]
+            #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
             let accepts = matches!(
                 kind,
-                exact_scene::Kind::Field | exact_scene::Kind::Date | exact_scene::Kind::Time
+                exact_scene::Kind::Field
+                    | exact_scene::Kind::Date
+                    | exact_scene::Kind::Time
+                    | exact_scene::Kind::DateTimeLocal
+                    | exact_scene::Kind::Color
             );
-            #[cfg(not(any(not(exact_core_product), exact_date_input)))]
+            #[cfg(not(any(not(exact_core_product), exact_date_input, exact_color_input)))]
             let accepts = kind == exact_scene::Kind::Field;
             if !accepts {
                 return None;
@@ -584,18 +724,25 @@ where
         self.session.as_ref()?.display_site(slot).1
     }
 
+    /// The instant of a published `time` node, in Unix milliseconds, and its format.
+    pub fn live_time(&self, node: u32) -> Option<(f64, &'static str)> {
+        let slot = self.view.numbers.id(node)?;
+        self.session.as_ref()?.live_time(slot)
+    }
+
     /// Pair a revision with the mounted nodes whose test identifiers the host needs
     /// to replace. An identifier can change without changing any scene table.
     /// Pass the host's previous names for dynamic bindings. Literal names
-    /// need only the metadata sent when a node mounts.
+    /// need only the metadata sent when a node mounts. An edited node with a
+    /// `sharedElement` name is always among them.
     pub fn take_revision_with_test_ids<'a>(
         &mut self,
         previous: Option<impl Fn(u32) -> Option<&'a str>>,
     ) -> Result<Option<(Revision, Vec<u32>)>, String> {
         let mut ids = Vec::new();
         let next = self.take_revision_observing_edits(|engine| {
-            let Some(previous) = previous else { return };
-            if !engine.view.scene.based() {
+            let names = cfg!(any(exact_shared_elements, not(target_os = "android")));
+            if (previous.is_none() && !names) || !engine.view.scene.based() {
                 return;
             }
             let session = engine.session.as_ref().expect("a booted session");
@@ -603,7 +750,10 @@ where
                 let Some(node) = engine.view.numbers.held(slot) else {
                     continue;
                 };
-                if previous(node) != session.display_site(slot).1 {
+                let renamed = previous
+                    .as_ref()
+                    .is_some_and(|previous| previous(node) != session.display_site(slot).1);
+                if renamed || (names && engine.shared_element(node).is_some()) {
                     ids.push(node);
                 }
             }
@@ -675,18 +825,20 @@ where
         self.push_input(event, secure, false, None, clock_arm::PostedOrder::Arrival)
     }
 
-    /// Kept turn records starting at `from` or the oldest record still kept.
+    /// Kept turn records starting at `from` or the oldest record still kept. A clock turn's
+    /// writes are only in `turns`.
     pub fn call_turn_heads(&self, from: u64) -> impl Iterator<Item = &Turn> + '_ {
         self.call_turns(from)
     }
 
-    /// Kept turn records starting at `from` or the oldest record still kept.
+    /// The heads of the kept turn records, as `call_turn_heads` gives them.
     pub fn call_turns(&self, from: u64) -> impl Iterator<Item = &Turn> + '_ {
-        let offset = usize::try_from(from.saturating_sub(self.log.forgotten)).unwrap_or(usize::MAX);
+        let offset =
+            usize::try_from(from.saturating_sub(self.log.forgotten())).unwrap_or(usize::MAX);
         self.log.turns.get(offset..).unwrap_or_default().iter()
     }
 
-    /// The newest kept turn record, if any.
+    /// The head of the newest kept turn record, if any.
     pub fn latest_turn(&self) -> Option<&Turn> {
         self.log.turns.last()
     }

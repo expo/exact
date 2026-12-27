@@ -179,7 +179,7 @@ fn interactive_canvas_apps_name_the_source_no_host_answers() {
             "{declaration}component App:\n  resource word = {call} as shape string\n  view:\n    text word\n"
         ))
         .unwrap();
-        check_unlinked(&plan, true).map_err(|error| error.to_string())
+        check_canvas(&plan).map_err(|error| error.to_string())
     };
     let shelf = "source shelf() -> string:\n  url \"https://example.org/word\"\n";
     let request = admit(shelf, "shelf()").unwrap_err();
@@ -187,9 +187,9 @@ fn interactive_canvas_apps_name_the_source_no_host_answers() {
     assert!(!request.contains("example.org"), "{request}");
     assert!(!request.contains("standalone"), "{request}");
     let call = admit("", "shout(\"tea\")").unwrap_err();
-    assert!(call.contains("app.ts") && call.contains("build simulator"));
+    assert!(call.contains("app.ts") && call.contains("Exact checkout"));
     let plain = contract::compile("component App:\n  view:\n    text \"Tea\"\n").unwrap();
-    check_unlinked(&plain, true).unwrap();
+    check_canvas(&plain).unwrap();
 }
 
 #[test]
@@ -202,9 +202,64 @@ fn a_resident_app_copies_text_only_with_its_grant() {
             "{{\"app\":{{\"id\":\"org.example.copy\",\"name\":\"Copy\"}},\"grants\":{grants}}}"
         );
         fs::write(app.path().join("app.json"), manifest).unwrap();
-        match Resident::check("copy", app.path()) {
-            Ok(()) => assert!(granted),
-            Err(error) => assert!(!granted && error.to_string().contains("clipboard.write")),
+        // Linking the whole app would not repair a missing grant, so the launch stops too.
+        let launch = Resident::preflight_interactive("copy", app.path()).map(drop);
+        for result in [Resident::check("copy", app.path()), launch] {
+            match result {
+                Ok(()) => assert!(granted),
+                Err(error) => assert!(!granted && error.to_string().contains("clipboard.write")),
+            }
         }
     }
+}
+
+/// The prebuilt hosts keep no secrets, with or without the app's Swift, so a checkout links the
+/// whole app.
+#[test]
+fn a_development_host_cannot_keep_secrets() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("app.contract", "component App:\n  resource kept = load() as shape string else empty()\n  view:\n    text kept\n");
+    for (file, text) in exact_module_schema::local::install::files("storage").unwrap() {
+        write(&format!("modules/storage/{file}"), &text);
+    }
+    let plain = r#"{"app":{"id":"com.exact.vault","name":"Vault"}}"#;
+    let swift = r#"{"app":{"id":"com.exact.vault","name":"Vault"},"packages":["local/storage"],"grants":["storage.files"]}"#;
+    let keep = r#"import { read } from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+"#;
+    let load = r#"export async function load(): Promise<string> { return "" }"#;
+    let files = r#"import { listFiles } from "local/storage";
+export async function load(): Promise<string> { return (await listFiles({cache: false})).join() }"#;
+    for (manifest, load) in [(plain, load), (swift, files)] {
+        write("app.json", manifest);
+        write("app.ts", load);
+        // Why the prebuilt hosts do not run the app.
+        let reason = || match Resident::preflight_interactive("vault", dir) {
+            Ok(preview) => match preview.host {
+                InteractiveHost::Standalone(why) => why,
+                _ => String::new(),
+            },
+            Err(why) => why.to_string(),
+        };
+        assert!(!reason().contains("exact:secrets"), "{manifest}");
+        write("app.ts", &format!("{keep}{load}\nvoid read;"));
+        let why = reason();
+        assert!(
+            why.contains("cannot keep secrets for `exact:secrets`"),
+            "{manifest}: {why}"
+        );
+    }
+    write("app.ts", &format!("{keep}{load}\nvoid read;"));
+    fs::remove_file(dir.join("app.json")).unwrap();
+    let nameless = Resident::preflight_interactive("vault", dir).unwrap_err();
+    assert!(
+        nameless.to_string().contains("\"app\": { \"id\""),
+        "{nameless}"
+    );
 }

@@ -171,6 +171,8 @@ impl Properties {
             "auto" => Ok(0),
             "none" => Ok(1),
             "transparent" => Ok(2),
+            "clear" => Ok(3),
+            "opaque" => Ok(4),
             _ => Err(CoreFault::TypeMismatch),
         }
     }
@@ -194,6 +196,16 @@ impl Properties {
             .as_ref()
             .is_some_and(|h| h.read(|f| f.own().and_then(|o| o.string(field)).is_some()))
     }
+    /// Whether the node can be a page, an outlet or a split placeholder. The column that
+    /// names a placeholder is the caller's to know, so any column with that text counts.
+    pub(super) fn navigates(&self) -> bool {
+        self.has_string(StringProperty::NavigationKey)
+            || self.has_string(StringProperty::NavigationBack)
+            || self.carried().is_some_and(|set| {
+                let mut rows = set.rows().iter();
+                rows.any(|(_, v)| matches!(v, columns::Value::Str(t) if *t == "placeholder"))
+            })
+    }
     pub fn has_role_token(&self, token: &str) -> bool {
         self.with_string(StringProperty::RoleTokens, |roles| {
             roles.split_ascii_whitespace().any(|role| role == token)
@@ -209,6 +221,11 @@ impl Properties {
     }
     pub fn style_choice_pair(&self, field: u16) -> Option<[u32; 2]> {
         self.0.as_ref()?.read(|f| f.entry::<[u32; 2], 3>(field))
+    }
+    #[cfg(exact_moved_rows)]
+    pub(super) fn moved(&self, was: &Self, field: u16) -> Option<[[u32; 2]; 2]> {
+        let (now, was) = (self.0.as_ref()?, was.0.as_ref()?);
+        now.read(|now| was.read(|was| now.moved(was, field)))
     }
     pub fn carried(&self) -> Option<Rc<dyn columns::Set>> {
         self.0.as_ref()?.read(columns::held)
@@ -507,6 +524,11 @@ impl Field {
             ordinal,
             property: u8::try_from(p.0).ok()? | u8::from(written) << 7,
         })
+    }
+
+    /// Adjacent style bindings of a row settle its cascade once.
+    pub fn styles(self) -> bool {
+        matches!(self, Self::Style(..) | Self::Border { .. })
     }
 
     /// A refused text or lookup-name binding clears the value. Any other
@@ -850,8 +872,21 @@ impl Turn<'_> {
         let mut keyed = BTreeMap::<SlotId, u64>::new();
         let mut presentations = BTreeMap::new();
         let mut placeholders = BTreeSet::<SlotId>::new();
+        let mut widths = BTreeMap::new();
+        let width = |value: Option<&ColValue>| {
+            let Some(ColValue::Str(text)) = value else {
+                return None;
+            };
+            text.with_str(|text| match text {
+                "collapsed" => Some(0),
+                "none" | "placeholder" => None,
+                _ => (text.trim().parse::<f64>().ok())
+                    .filter(|w| w.is_finite() && *w > 0.)
+                    .map(|w| ((w + 0.5) as u32).max(1)),
+            })
+        };
         let mut outlets = BTreeSet::<SlotId>::new();
-        self.session.scene.reader.for_each_node(|node| {
+        let mut read = |node: &super::TextNode| {
             if let Some(Ok(visit)) = node
                 .properties
                 .with_string(StringProperty::NavigationKey, str::parse::<u64>)
@@ -864,19 +899,33 @@ impl Turn<'_> {
             if let Some(set) = node.properties.carried() {
                 if matches!(set.get(split_prop), Some(ColValue::Str(t)) if *t == "placeholder") {
                     placeholders.insert(node.id);
+                } else if let Some(points) = width(set.get(split_prop)) {
+                    widths.insert(node.id, points);
                 }
                 if let Some(ColValue::Str(text)) = set.get(presentation) {
                     presentations.insert(node.id, text.clone());
                 }
             }
-            true
-        });
+        };
+        let reader = &self.session.scene.reader;
+        reader.for_each_pane(&mut read);
+        for write in &self.session.scratch.writes {
+            // A mounted node that becomes a page in this turn brings its presentation.
+            if let Write::Property(
+                id,
+                PropertyWrite::String(StringProperty::NavigationKey, Some(_)),
+            ) = write
+            {
+                reader.prior_row(*id, &mut read);
+            }
+        }
         for write in &self.session.scratch.writes {
             match write {
                 Write::Remove(id) => {
                     keyed.remove(id);
                     presentations.remove(id);
                     placeholders.remove(id);
+                    widths.remove(id);
                     outlets.remove(id);
                 }
                 Write::Property(id, PropertyWrite::String(StringProperty::NavigationKey, text)) => {
@@ -911,6 +960,11 @@ impl Turn<'_> {
                                 presentations.remove(id);
                             }
                         } else if col == split_prop {
+                            if let Some(points) = width(value) {
+                                widths.insert(*id, points);
+                            } else {
+                                widths.remove(id);
+                            }
                             if matches!(value, Some(ColValue::Str(t)) if *t == "placeholder") {
                                 placeholders.insert(*id);
                             } else {
@@ -926,6 +980,7 @@ impl Turn<'_> {
             keyed: keyed.into_iter().collect(),
             presentations,
             placeholders: placeholders.into_iter().collect(),
+            widths,
             outlets: outlets.into_iter().collect(),
         }
     }
@@ -945,11 +1000,10 @@ impl Turn<'_> {
         let reader = &self.session.scene.reader;
         let writes = &self.session.scratch.writes;
         let mut ids = BTreeSet::new();
-        reader.for_each_node(|node| {
+        reader.for_each_named(|node| {
             if node.properties.string_eq(StringProperty::Id, target_id) {
                 ids.insert(node.id);
             }
-            true
         });
         for write in writes {
             match write {

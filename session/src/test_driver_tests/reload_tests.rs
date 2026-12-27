@@ -2,9 +2,7 @@ use super::*;
 
 #[test]
 fn seeded_stored_settings_precede_initializers_and_reload_keeps_edits() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"component App:
   state draft = "" persist
   state tags: string[1] = [] persist
@@ -41,17 +39,13 @@ test "fresh install":
   reload
   expect state draft == ""
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
 }
 
 #[test]
 fn a_record_survives_reload_and_can_be_stored_before_a_test() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"type Game = { title: string, by: option<string> }
 component App:
   state games: Game[4] = [] persist
@@ -68,9 +62,7 @@ test "records":
   reload
   expect state told == "old me,new nobody"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
 }
 
@@ -154,9 +146,7 @@ pub(super) fn single_test_reload(app: &Path, items: &str, build: crate::cli::App
 
 #[test]
 fn seeded_launch_time_survives_reload_and_resolves_each_tests_zone_at_its_instant() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_inline(
         r#"type Clock = { epochAtZero: number, utcOffset: number, timeZone: string }
 component App:
   resource wall = exactTime() as shape Clock
@@ -205,9 +195,7 @@ test "unconfigured":
   reload
   expect text "clock" == "10 0 UTC"
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.contract");
+    );
     assert_eq!(out.text, "6 tests, 0 failed", "{:?}", out.findings);
 }
 
@@ -277,9 +265,7 @@ test "collection setting":
 
 #[test]
 fn seeded_preferences_reach_the_first_view_and_follow_the_test_through_reload() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
+    let out = run_fixture(
         r#"type Media = { prefersReducedMotion: bool, prefersColorScheme: string, width: number, keyboardHeight: number }
 type Page = { visibilityState: string, hasFocus: bool, persisted: bool, restores: number }
 component App:
@@ -296,10 +282,6 @@ component AtLaunch(reduced: bool):
   view:
     text (initial ? "Still" : "Moving") testId="launch"
 "#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
         r#"prefer prefers-color-scheme dark
 
 test "motion and text size":
@@ -348,9 +330,7 @@ test "unknown name":
   expect layout "unit" width == 17
   prefer unknown banana
 "#,
-    )
-    .unwrap();
-    let out = exact_test(&dir.0, "app.test.contract");
+    );
     assert_eq!(out.text, "7 tests, 4 failed", "{:?}", out.findings);
     let rows = failures(&out);
     for (row, word) in rows[3..]
@@ -439,6 +419,198 @@ test "a new case starts empty":
         assert!(
             run.failures.is_empty() && run.assertions.is_empty() && run.unknown.is_none(),
             "{run:?}"
+        );
+    }
+}
+
+#[test]
+fn seeded_secret_signs_the_first_request_and_stays_out_of_reports() {
+    let dir = Dir::fresh().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/notes/release");
+    for name in ["app.contract", "app.json"] {
+        std::fs::copy(fixture.join(name), dir.0.join(name)).unwrap();
+    }
+    let seed = r#"stored secret "auth.access_token" "fixture-canary""#;
+    let suite = format!(
+        r#"test "signed in":
+  {seed}
+  answer fetch "http://127.0.0.1:8787/api/me" with 200 {{"subject":"fixture"}}
+  open "/"
+  expect tree has "sign-out"
+  expect fetch "http://127.0.0.1:8787/api/me" has header "Authorization"
+  expect request GET "http://127.0.0.1:8787/api/me"
+  reload
+  expect fetch "http://127.0.0.1:8787/api/me" times == 2
+  tap "sign-out"
+  expect stored secret "auth.access_token" none
+  reload
+  expect tree has "sign-in"
+test "fresh":
+  expect tree has "sign-in"
+  expect no requests
+"#
+    );
+    let run = |source: &str| {
+        std::fs::write(dir.0.join("app.test.contract"), source).unwrap();
+        let out = exact_test(&dir.0, "app.test.contract");
+        let report = format!("{} {} {:?}", out.text, out.result, out.findings);
+        assert!(!report.contains("fixture-canary"));
+        report
+    };
+    let report = run(&suite);
+    assert!(report.contains("2 tests, 0 failed"), "{report}");
+    let missing = run(&suite.replace(seed, ""));
+    assert!(missing.contains("no HTTP requests"), "{missing}");
+    let wrong = run(&suite
+        .replace("request GET", "request POST")
+        .replace("tap \"sign-out\"", ""));
+    assert!(
+        wrong.contains("Authorization") && wrong.contains("<secret auth.access_token>"),
+        "{wrong}"
+    );
+    assert!(wrong.contains("still stored"), "{wrong}");
+    let undeclared = run(&suite.replace("auth.access_token", "missing.token"));
+    assert!(
+        undeclared.contains("missing.token") && undeclared.contains("secret.keep"),
+        "{undeclared}"
+    );
+    let cases = contract::tests(&suite).unwrap();
+    let json = contract::tests_json(&cases);
+    assert!(!format!("{cases:?}{json}").contains("fixture-canary"));
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json[0]["steps"][0]["name"], "auth.access_token");
+}
+
+#[test]
+fn seeded_secret_grants_fill_headers_without_an_account() {
+    let dir = Dir::fresh().unwrap();
+    let write = |path, text| std::fs::write(dir.0.join(path), text).unwrap();
+    write(
+        "app.ts",
+        r#"export const grants = "secret.keep app.session";"#,
+    );
+    write(
+        "app.contract",
+        r#"type Item = { title: string }
+source load(id: number) -> Item:
+  url "https://fixture.example/item"
+  header "Authorization" "Bearer {secret:app.session}"
+component App:
+  state id = 0
+  resource item = load(id) as shape Item else empty(title="Loading")
+  action next:
+    id = id + 1
+  view:
+    column:
+      text (failed(item) ? "Sign in" : item.title) testId="status"
+      button "Next" press=next testId="next"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"open "/"
+test "signed":
+  stored secret "app.session" "fixture-canary"
+  answer fetch "https://fixture.example/" with 200 {"title":"Soup"}
+  expect request GET "https://fixture.example/item"
+  expect text "status" == "Soup"
+test "absent":
+  expect no requests
+  expect text "status" == "Sign in"
+  expect no failures
+test "absent in a burst":
+  burst
+    tap "next"
+    tap "next"
+  expect text "status" == "Sign in"
+  expect no failures
+test "invalid header":
+  stored secret "app.session" "fixture-canary\n"
+  expect no requests
+  expect text "status" == "Sign in"
+"#,
+    );
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
+    assert!(!out.result.to_string().contains("fixture-canary"));
+}
+
+#[test]
+fn the_initial_test_window_is_main() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Page = { name: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text page.name testId="name"
+test "first window":
+  expect text "name" == "main"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.contract");
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn the_test_locale_reaches_initializers_and_survives_reload() {
+    let dir = Dir::fresh().unwrap();
+    let write = |path: &str, body: &str| std::fs::write(dir.0.join(path), body).unwrap();
+    std::fs::create_dir(dir.0.join("strings")).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.locale","name":"Locale"},"strings":{"base":"en"}}"#,
+    );
+    write("strings/en.json", r#"{"title":"Total"}"#);
+    write("strings/fr.json", r#"{"title":"Total"}"#);
+    write(
+        "app.contract",
+        r#"type Place = { locale: string, resolvedLocale: string }
+component App:
+  resource place = exactTime() as shape Place
+  state n = formatNumber(1.5, "decimal")
+  view:
+    column:
+      text n testId="number"
+      text `${place.locale} ${place.resolvedLocale}` testId="place"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "French":
+  locale "fr"
+  expect text "number" == "1,5"
+  reload
+  expect text "number" == "1,5"
+test "regional locale":
+  locale "fr-CA"
+  expect text "number" == "1,5"
+  expect text "place" == "fr-CA fr"
+test "locale without a table":
+  locale "de"
+  expect text "number" == "1.5"
+  expect text "place" == "de en"
+test "default":
+  expect text "number" == "1.5"
+"#,
+    );
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(out.text, "4 tests, 0 failed", "{:?}", out.findings);
+    for tag in ["f", "fr_FR", "fr--CA", "not a tag"] {
+        write(
+            "app.test.contract",
+            &format!(
+                "test \"invalid\":\n  locale \"{tag}\"\n  expect text \"number\" == \"1.5\"\n"
+            ),
+        );
+        let out = exact_test(&dir.0, "app.test.contract");
+        let expected = format!("invalid locale {tag:?}");
+        assert!(
+            out.findings.iter().any(|f| f.message.contains(&expected)),
+            "{tag:?}: {:?}",
+            out.findings
         );
     }
 }

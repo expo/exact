@@ -40,8 +40,6 @@ component Now:
 - **The answer** is the JSON at `pointer` (`/data/items/0`), read field by field: other
   fields are left out, an absent `option` is `none`, anything else missing is `shape`.
   Rename in a `derive`.
-- **Android** does not draw the `progress` spinner yet. Show a line of text beside it if the
-  app ships there.
 - **A server that never answers** keeps `now` pending on the web until you add `timeout 20000`
   (milliseconds). The request then fails with `timeout`.
 - **A failure** can be `offline`, `timeout` or `refused`. Only successful replies use `pointer`.
@@ -55,9 +53,15 @@ override it with another field or clear it with `refusal none`. Clear the
 default on event streams because they never read an error body. Omit
 `refusal` on `remote X3RS` sources, which stream binary frames.
 
-A nonempty top-level string `reason` always wins, even when `error` holds a
-message. Exact ignores nested values, empty strings and other JSON types.
-If neither field supplies a code, `code` is `"error"` and `reason` is `""`.
+For a code one level down, as in
+`{"error":{"code":"not_available","message":"Sold out."}}`, give the
+[JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) to it: `refusal "/error/code"`.
+A list takes an index, as in `refusal "/errors/0/code"`. Without the leading
+slash, the line names a top-level member.
+
+A nonempty top-level string `reason` always wins, even when the declared field
+holds a message. Exact ignores empty strings and other JSON types. If neither
+supplies a code, `code` is `"error"` and `reason` is `""`.
 
 ## GraphQL through your backend
 

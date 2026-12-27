@@ -3,10 +3,10 @@ css/CSS2	18	17	0	1	0	0	fcf2bf4bfacb652b3a2ea391f497c954e2944f05ab62c40bf4b3e27a8
 css/css-align	107	71	0	36	0	0	939c320bde47691c1f831b45f69a897ed54a5f3926afa5c254d4c08ce5461e9b
 css/css-box	8	8	0	0	0	0	29ee2e2d1c95a7bd161c8574e92f4e9275ac41e4fbafb335b16f3d9c4f33ffff
 css/css-display	0	0	0	0	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-css/css-flexbox	235	171	0	64	0	0	b7bbadbca21e0d7d3901e83938b6379bacb4f206146ba7ba97d919cea574ea5e
-css/css-grid	574	286	0	288	0	0	40eb895038084fa4a3caf6f8dfab104a8335190a56d99aef902cfc021f7207d1
+css/css-flexbox	235	172	0	63	0	0	84b3751790b0239f2c51c8d4dcb580736b3d32045e579f14558fcbed8fe24079
+css/css-grid	574	288	0	286	0	0	9a4bbb8f2457f6375056ac6d8858ffcbc421ab791cf5c7c76efab69e97828af5
 css/css-position	4	2	0	2	0	0	5e9eec89eb8762d17e74a38feecf97d82c31a01c9591a5c12cbdeecd328aeb3c
-css/css-sizing	100	72	0	28	0	0	c9afe774436aa9f58ee11727d7e777add01a67ed3ce6c73121428dbd85b285e0
+css/css-sizing	100	73	0	27	0	0	bd1ff748abbd19dbed4ec6b168a7f41220e4083da37ab75391da8162cfd56bac
 css/css-values	10	10	0	0	0	0	b23db708af6f80c59de0914dd23f4820a591c038caf3e9546cabbf1a2af2d9b8
 # matched files
 css/CSS2/floats/zero-space-between-floats-001.html
@@ -161,6 +161,7 @@ css/css-flexbox/align-items-baseline-vert-rl-column-horz-flexbox-item.html
 css/css-flexbox/align-items-baseline-vert-rl-column-horz-grid-item.html
 css/css-flexbox/align-items-baseline-vert-rl-column-horz-items.html
 css/css-flexbox/align-items-baseline-vert-rl-column-horz-table-item.html
+css/css-flexbox/align-self-014.html
 css/css-flexbox/alignment/flex-align-baseline-001.html
 css/css-flexbox/alignment/flex-align-baseline-002.html
 css/css-flexbox/alignment/flex-align-baseline-003.html
@@ -495,6 +496,8 @@ css/css-grid/grid-items/grid-item-min-max-width-contribution-001.html
 css/css-grid/grid-items/grid-item-minimum-size-single-axis-scroll-container.html
 css/css-grid/grid-items/grid-items-percentage-paddings-015.html
 css/css-grid/grid-items/grid-items-percentage-paddings-margins-track-change-001.html
+css/css-grid/grid-lanes/grid-lanes-container-minimum-size-single-axis-scroll-container.html
+css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-contain-intrinsic-size-009.html
 css/css-grid/grid-model/compute-intrinsic-widths-scrollbar-001.html
 css/css-grid/grid-model/fixed-width-intrinsic-width-should-exclude-scrollbar-001.html
 css/css-grid/grid-model/grid-button-001.html
@@ -585,6 +588,7 @@ css/css-sizing/keyword-sizes-for-intrinsic-contributions-002.html
 css/css-sizing/min-max-width-contribution-box-sizing.html
 css/css-sizing/percentage-height-replaced-content-in-auto-cb.html
 css/css-sizing/percentage-min-width.html
+css/css-sizing/replaced-fractional-height-from-aspect-ratio.html
 css/css-sizing/replaced-keyword-max-width-contribution.html
 css/css-sizing/replaced-min-width-greater-than-max-width.html
 css/css-sizing/stretch/aspect-ratio-1.html

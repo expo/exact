@@ -60,7 +60,7 @@ pub(crate) fn package(
     let from_host_jars = assemble(sdk, stage, dir, assets, plan, expected.min_sdk)?;
     if stage.is_some() {
         let apk = io(fs::read(dir.join("aligned.apk")), "read aligned APK")?;
-        let archive = hybrid_directory(Cursor::new(&apk))?;
+        let archive = hybrid_directory(Cursor::new(&apk), 4)?;
         let entries = archive.entries(&apk, None, INVALID_ZIP);
         let exports = sdk.dynamic_exports(&dir.join("payload").join(HYBRID_LIB), "read exports")?;
         crate::windows_host::check_host_api(entries, &exports, expected.min_sdk, from_host_jars)?;
@@ -236,20 +236,24 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
     let placement = src.join("PlacementStub.kt").is_file();
     let commands =
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
-    "ImageEventsStubKt images/ImageResultsStubKt images/ImageDataStubKt images/ImageSizesStubKt images/ImageSizesStub
-        InlineControlsStubKt LinkRoleStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
-        StatusBarStubKt BoxShadowStubKt HitSlopStubKt TapPositionsStubKt
-        PressDetailStubKt ExactExternalLinkStubKt
-        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt RouteSheetsStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
-        ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt ShareStubKt HapticsStubKt OpenUrlStubKt ExactGradientsStubKt AppSchemeStubKt
-         SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
-         ExactPickerHostStubKt CaretStubKt CompositionStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
-        FieldSchemeStubKt ExactDynamicPaletteStubKt
-         ExactLocalCallsStubKt ExactAudioHostStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt
-        RustSourcesStubKt
-         ExactNativeViewHostStubKt ExactFrameHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"
-        .split_whitespace()
-        .chain(src.join("ExactFrameHostStub.kt").is_file().then_some("ExactFrameHost"))
+    include_str!("../../../hybrid/compile/compile-only.txt")
+        .lines()
+        .map(|path| {
+            path.strip_suffix(".class")
+                .expect("compile-only class path")
+        })
+        .chain([
+            "images/ImageSizesStubKt",
+            "images/ImageSizesStub",
+            "ExactFrameHostStubKt",
+            "PlacementStubKt",
+            "ExactNativeViewHostStubKt",
+        ])
+        .chain(
+            src.join("ExactFrameHostStub.kt")
+                .is_file()
+                .then_some("ExactFrameHost"),
+        )
         .chain(placement.then_some("PlacementStub"))
         .chain(placement.then_some("PlacementNative"))
         .chain(commands.then_some("SceneCommandsKt"))

@@ -44,7 +44,10 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
         ),
         (
             "orientationlock",
-            &["manifest's `orientation`", "UIKit and Android refuse"][..],
+            &[
+                "manifest's `orientation`",
+                "Standalone UIKit apps and Android turn the window",
+            ][..],
         ),
     ] {
         let text = stdout(&vocab(&[name]));
@@ -57,7 +60,7 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
 }
 
 #[test]
-fn atom_help_names_the_web_field_and_its_native_boundary() {
+fn atom_help_names_the_fields_and_texts_that_draw_atoms() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
 
     let text = stdout(&vocab(&["atoms", "atomFaces"]));
@@ -84,12 +87,46 @@ component App:
         // A carried string alone cannot draw a pill. Host admission must
         // reject the field even when the underlying engine can store it.
         assert!(missing(&atoms).is_empty(), "{name}");
-        assert!(missing(&faces).contains_key("prop.atomFaces"), "{name}");
+        assert!(missing(&faces).is_empty(), "{name}");
     }
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    let field = r#"textarea aria-label="Note" value="@a" atoms="mention" atomFaces=faces"#;
+    let field = source.replace(r#"text "@a" markup="markdown" atoms="mention""#, field);
+    let nested = source.replace("    text ", "    text:\n      text ") + " atomFaces=faces";
+    for (target, source, admitted) in [
+        ("ios", source, false),
+        ("ios", &format!("{source} atomFaces=faces"), true),
+        ("ios", &field, true),
+        ("macos", source, false),
+        ("macos", &format!("{source} atomFaces=faces"), true),
+        ("macos", &field, true),
+        ("android", source, false),
+        ("android", &format!("{source} atomFaces=faces"), true),
+        ("android", &field, false),
+        ("android", &nested, false),
+        ("ios", &nested, true),
+        ("web", &field, true),
+        ("web", source, true),
+    ] {
+        session.set_contract_overlay(path, source);
+        let result = session.check_target(path, Some(target), &mut Default::default());
+        let message = result.err().map(|errors| errors[0].message.clone());
+        assert_eq!(message.is_none(), admitted, "{target}: {source}");
+        assert!(message.is_none_or(|m| m.contains(target) && m.contains("`atomFaces`")));
+    }
+    session.set_contract_overlay(path, source);
+    let refused = session.check_target(path, Some("linux"), &mut Default::default());
+    let message = refused.err().unwrap()[0].message.clone();
+    assert!(
+        message.contains("target web, iOS, macOS or Android"),
+        "{message}"
+    );
     for word in [
-        "web `textarea`",
+        "Markdown `text` on the web, iOS, macOS and Android",
+        "`textarea` on the web, iOS and macOS",
         "role=\"none\"",
-        "Native targets refuse",
+        "Other native targets refuse",
         "trailing whitespace",
     ] {
         assert!(help.contains(word), "{help}");
@@ -119,6 +156,18 @@ fn module_tags_distinguish_app_props_from_package_declarations() {
 }
 
 #[test]
+fn a_scroller_and_a_paragraph_lead_to_what_they_can_hold() {
+    let scroll = stdout(&vocab(&["scroll"]));
+    assert!(scroll.contains("`contract vocab snap`"), "{scroll}");
+    let text = stdout(&vocab(&["text"]));
+    assert!(text.contains("`contract vocab rich-text`"), "{text}");
+    let snap = stdout(&vocab(&["carousel"]));
+    for name in ["scroll-snap-type", "scroll-snap-align", "scroll-snap-stop"] {
+        assert!(snap.contains(name), "{name}: {snap}");
+    }
+}
+
+#[test]
 fn compiler_attributes_answer_in_text_json_and_listings() {
     for source in [
         "style Card\n  padding=12\ncomponent App\n  view\n    column class=Card -exact-row-look=\"platform\"\n      text \"a\"\n",
@@ -136,6 +185,7 @@ fn compiler_attributes_answer_in_text_json_and_listings() {
         ),
         ("part", "string literal", "parts"),
         ("cardInset", "cardInset=8", "inset-grouped"),
+        ("gesture", "gesture=\"tap(taps=2)\"", "swiperight"),
         ("-exact-row-look", "platform", "grouped list"),
     ] {
         let text = stdout(&vocab(&[name]));
@@ -304,6 +354,62 @@ fn viewport_lookup_points_to_segments_and_current_syntax() {
 }
 
 #[test]
+fn a_part_of_a_file_belongs_to_a_video_without_controls() {
+    let player = |line: &str| {
+        contract::compile(&format!(
+            "component App:\n  state t = 2.5\n  view:\n    column:\n      {line}\n"
+        ))
+    };
+    for line in [
+        "video \"clip.mp4\" startTime=2.5 endTime=5",
+        "video \"clip.mp4\" startTime=t endTime=1 controls=false",
+        "video \"clip.mp4\" endTime=t",
+        "video \"clip.mp4\" startTime=2.5",
+    ] {
+        assert!(player(line).is_ok(), "{line}");
+    }
+    for (line, id, words) in [
+        (
+            "audio \"clip.mp3\" startTime=1",
+            "lower-attr-tag",
+            "`startTime` belongs to `video`",
+        ),
+        (
+            "text \"clip\" endTime=1",
+            "lower-attr-tag",
+            "`endTime` belongs to `video`",
+        ),
+        (
+            "video \"clip.mp4\" startTime=5 endTime=5",
+            "lower-attr-value",
+            "`endTime` is a time after `startTime`",
+        ),
+        (
+            "video \"clip.mp4\" endTime=0",
+            "lower-attr-value",
+            "`endTime` is a time after `startTime`",
+        ),
+        (
+            "video \"clip.mp4\" startTime=-1",
+            "lower-attr-value",
+            "startTime",
+        ),
+        (
+            "video \"clip.mp4\" endTime=2 controls=true",
+            "lower-attr-value",
+            "takes no `controls`",
+        ),
+    ] {
+        let error = player(line).unwrap_err();
+        assert_eq!(error.id, id, "{line}: {error:?}");
+        assert!(error.message.contains(words), "{line}: {error:?}");
+    }
+    for name in ["startTime", "endTime"] {
+        assert!(stdout(&vocab(&[name])).contains("`video` without `controls`"));
+    }
+}
+
+#[test]
 fn video_policy_is_checked_even_in_an_unused_player() {
     let policy = "audiovisualBackgroundPlaybackPolicy";
     for (tag, value, id) in [
@@ -317,4 +423,44 @@ fn video_policy_is_checked_even_in_an_unused_player() {
     for word in ["video", "automatic", "pauses", "continuesIfPossible"] {
         assert!(help.contains(word), "{help}");
     }
+}
+
+#[test]
+fn a_command_that_is_also_an_event_shows_its_call() {
+    for (name, call) in [
+        ("blur", "`blur()`"),
+        ("focus", "`focus(id)`"),
+        ("showModal", "`showModal(id)`"),
+    ] {
+        let out = stdout(&vocab(&[name]));
+        let command = out.lines().find(|line| line.contains("host command"));
+        assert!(command.is_some_and(|line| line.contains(call)), "{out}");
+    }
+}
+
+#[test]
+fn every_page_the_vocabulary_names_is_in_the_repository() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for text in [
+        include_str!("../../../src/vocab.rs"),
+        include_str!("../../../src/vocab/concepts.md"),
+    ] {
+        let part = |c: char| !(c.is_ascii_alphanumeric() || "/-_.{}".contains(c));
+        for page in text.split(part) {
+            let page = page.trim_end_matches('.');
+            if page.contains("docs/") && page.ends_with(".md") && !page.contains('{') {
+                assert!(root.join(page).exists(), "{page}");
+            }
+        }
+    }
+    let concepts = include_str!("../../../src/vocab/concepts.md");
+    let names: std::collections::BTreeSet<_> = concepts
+        .split("`contract vocab ")
+        .skip(1)
+        .filter_map(|rest| rest.split('`').next())
+        .filter(|name| *name != "<name>")
+        .collect();
+    let names: Vec<_> = names.into_iter().flat_map(str::split_whitespace).collect();
+    let out = vocab(&names);
+    assert!(out.status.success(), "{out:?}");
 }

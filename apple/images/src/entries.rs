@@ -1,7 +1,7 @@
 use super::*;
 
 fn create_image(id: u64, engine: Result<CoreEngine, String>, open: bool) -> *mut c_void {
-    ImageSession::build_with_open(id, || engine, Some(open))
+    ImageSession::build_with_open(id, || engine, open)
         .map_or(ptr::null_mut(), ImageSession::into_raw)
 }
 

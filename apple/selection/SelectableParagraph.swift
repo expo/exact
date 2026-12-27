@@ -16,10 +16,29 @@ import UIKit
     -> NSAttributedString
   {
     #if TYPOGRAPHY
-      return paragraphText(source, white)
+      return paragraphText(level(source), white)
     #else
       return source
     #endif
+  }
+
+  /// A label centres its text in a fixed line height with a raised baseline, which makes the
+  /// wrapped lines of TextKit 2 shorter. Here the whole text moves up instead. A text view ignores
+  /// a negative `textContainerInset`.
+  private func level(_ source: NSAttributedString) -> NSAttributedString {
+    let all = NSRange(location: 0, length: source.length)
+    var lift: CGFloat = 0
+    source.enumerateAttribute(.baselineOffset, in: all) { value, _, _ in
+      lift = value as? CGFloat ?? lift
+    }
+    if contentInset.top != -lift {
+      contentInset.top = -lift
+      contentOffset.y = lift
+    }
+    if lift == 0 { return source }
+    let level = NSMutableAttributedString(attributedString: source)
+    level.removeAttribute(.baselineOffset, range: all)
+    return level
   }
 
   override init(frame: CGRect, textContainer: NSTextContainer?) {
@@ -64,7 +83,7 @@ import UIKit
   let links = ParagraphLinks(snapshot, id)
   func display(_ attributes: [NSAttributedString.Key: Any]) {
     let source = links.applying(.link, to: NSAttributedString(string: text, attributes: attributes))
-    paragraph.display(paragraph.formatted(source, host, id, white))
+    paragraph.display(paragraph.formatted(atomText(host, id, source, paragraph), host, id, white))
   }
   let ink: ExactSceneTextColour? = snapshot.row(id, .textcolour)
   #if TYPOGRAPHY
@@ -78,6 +97,7 @@ import UIKit
       host.writingDirection(id), hyphenate: row?.hyphens == SceneKernelHyphens.auto.rawValue)
     attributes.merge(textDecoration(row?.decoration ?? 0)) { _, new in new }
     attributes[.foregroundColor] = host.labelInk(ink)
+    markLanguage(&attributes, snapshot, id)
     display(attributes)
   #else
     let style = NSMutableParagraphStyle()
@@ -91,3 +111,11 @@ import UIKit
   guard let paragraph = view as? SelectableParagraph else { return }
   paragraph.resetForReuse()
 }
+
+// A text with inline atoms links the concrete overload.
+@inline(__always) private func atomText<T>(_: some UIView, _: UInt32, _ source: T, _: UIView) -> T {
+  source
+}
+
+// An app with `lang` links the concrete overload.
+@inline(__always) private func markLanguage<T>(_: inout T, _: Snapshot, _: UInt32) {}

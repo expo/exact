@@ -2,6 +2,44 @@
 use super::*;
 
 impl<const SELECT: u32> Sites<SELECT> {
+    /// The transforms of the nodes that only moved, each with its new offset. A node joins the
+    /// updated rows if its transform is more than an offset or another row reads the offset.
+    #[cfg(exact_native)]
+    pub(crate) fn moves(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        last: &Projection,
+        change: &mut exact_core::scene_delta::PendingChange,
+    ) -> exact_scene::Sides {
+        let mut moves = exact_scene::Sides::default();
+        let held = &last.tables.sides;
+        let updated = change.updated.len();
+        core.table_work()
+            .count(|c| c.entries_compared += change.moved.len() as u64);
+        for row in change.moved.drain(..) {
+            let key = u64::from(row.number);
+            let [from, to] = [row.from, row.to].map(|pair| pair.map(f32::from_bits));
+            let transform = held.transforms.get(&key).filter(|(t, _)| {
+                [t.tx, t.ty] == from
+                    && [t.scale, t.scale_y] == [1.; 2]
+                    && to != [0.; 2]
+                    && to.iter().all(|n| n.is_finite())
+                    && !held.gestures.contains_key(&key)
+            });
+            if let Some((held, _)) = transform {
+                let mut next = held.clone();
+                [next.tx, next.ty] = to;
+                side(&mut moves, next);
+            } else {
+                change.updated.extend(core.reader().get(row.id));
+            }
+        }
+        if change.updated.len() != updated {
+            change.updated.sort_unstable_by_key(|row| row.id);
+        }
+        moves
+    }
+
     /// The last projection with only the rows the pending delta updates in place rebuilt.
     #[cfg(exact_native)]
     pub(crate) fn update(
@@ -26,7 +64,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 exact_scene::Table::Node as u32,
             ));
             let host = HostRow::update(node, row, children).map_err(fault)?;
-            if let Some(nav) = &mut next.nav {
+            if let Some(nav) = crate::native::with_bar::<SELECT, _>(next.nav.as_mut()) {
                 let site = self.site(core, host.row.id).ok_or("missing mounted site")?;
                 let update =
                     crate::native::Navigation::extract(node, &host.row, site.1, &self.plan, None)?;
@@ -78,13 +116,22 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         let mut fresh = exact_scene::Sides::default();
         #[cfg(exact_native)]
-        if self.scene_wide() && !self.stage_dependent_rows(core, numbers, last, updates, &mut fresh)
+        if self.reorder
+            && ((updates.iter()).any(|row| self.reads_reorder(core, numbers, last, row, false))
+                || !self.keeps_lists(core, numbers, last))
         {
-            return Ok(None);
+            let site = |id| self.site(core, id);
+            crate::reorder::publish_reorder(core, &reader, numbers, site, &mut fresh);
+            let held = &last.tables.sides.reorders;
+            core.table_work()
+                .count(|c| c.entries_compared += held.len() as u64);
+            if fresh.reorders != *held {
+                return Ok(None);
+            }
         }
         // `keeps_bars` has refused every visit and every node around one.
         #[cfg(exact_native)]
-        let visits_refused = last.nav.is_some();
+        let visits_refused = crate::native::with_bar::<SELECT, _>(last.nav.as_ref()).is_some();
         #[cfg(not(exact_native))]
         let visits_refused = false;
         let mut stand_in = Vec::new();
@@ -113,25 +160,59 @@ impl<const SELECT: u32> Sites<SELECT> {
                 {
                     return Ok(None);
                 }
+                #[cfg(exact_native)]
+                {
+                    self.keep_reorder(node, &last.tables.sides, &mut fresh);
+                    if self.snap {
+                        self.snap_row(core, &reader, row, &mut fresh);
+                    }
+                }
                 // The record reads only whether the node has children; its children stay.
                 stand_in.clear();
                 stand_in.extend(held.children.first().copied());
                 let host = HostRow::update(node, row.clone(), core::mem::take(&mut stand_in))
                     .map_err(fault)?;
                 #[cfg(exact_native)]
-                if self.dialogs {
-                    let entry = self.dialog_entry(core, &host)?;
-                    if !last.dialogs.independent(scene, node, Some(&entry)) {
-                        return Ok(None);
-                    }
-                    if let Some(menu) = last.dialogs.menu_for(scene, node, &entry) {
-                        side(&mut fresh, menu);
-                    }
-                    staged.dialog_updates.push((node, entry));
-                }
+                let dialog = self
+                    .dialogs
+                    .then(|| self.dialog_entry(core, &host))
+                    .transpose()?;
                 let built = self.row(core, host, &mut fresh)?;
                 stand_in = built.children;
                 let record = built.node;
+                #[cfg(exact_native)]
+                if let Some(entry) = dialog {
+                    if let Some(menu) = last.dialogs.menu_for(scene, node, &entry) {
+                        side(&mut fresh, menu);
+                    }
+                    if last.dialogs.independent(scene, node, Some(&entry)) {
+                        staged.dialog_updates.push((node, entry));
+                    } else {
+                        let sides = &last.tables.sides;
+                        let key = u64::from(node);
+                        if !last.dialogs.keeps_dialog(scene, node, &entry)
+                            || record.kind != held.node.kind
+                            || fresh.texts.get(&key) != sides.texts.get(&key)
+                        {
+                            return Ok(None);
+                        }
+                        if let Some((root, title)) = sides.dialogs.get(&key) {
+                            insert(&mut fresh, *root, title.clone());
+                        }
+                        if let Some((part, _)) = sides.dialogparts.get(&key) {
+                            side(&mut fresh, *part);
+                        }
+                        if let Some((command, _)) = sides.invocations.get(&key) {
+                            side(&mut fresh, *command);
+                        }
+                        if let Some((actions, targets)) = sides.access_actions.get(&key) {
+                            insert(&mut fresh, *actions, targets.clone());
+                        }
+                        if let Some((details, items)) = sides.access_details.get(&key) {
+                            insert(&mut fresh, *details, items.clone());
+                        }
+                    }
+                }
                 core.table_work().count(|c| {
                     c.sites_projected += 1;
                     c.entries_compared += 1;
@@ -159,6 +240,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                 &mut staged.removals,
             );
             core.table_work().count(|c| c.entries_compared += compared);
+        }
+        #[cfg(exact_native)]
+        if self.snap {
+            let (items, rows, removals) = (&staged.items, &staged.rows, &staged.removals);
+            if !self.keeps_snap(core, numbers, last, items, rows, removals) {
+                return Ok(None);
+            }
         }
         // The comparison's order: items in preorder, removals by table, then key.
         staged.items.sort_by_key(|(at, _)| *at);

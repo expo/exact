@@ -49,6 +49,9 @@ internal object ExactPredictiveBack {
         val primaryIncomingNodeId: Int
             get() = if (incomingNodeIds.isNotEmpty()) incomingNodeIds[0] else 0
 
+        /** The same page over `beneath`, whether or not it guards Back. */
+        fun over(beneath: IntArray) = StackTarget(outgoingVisit, outgoingNodeId, beneath, backGuarded = false)
+
         fun containsIncoming(nodeId: Int): Boolean {
             for (i in incomingNodeIds.indices) {
                 if (incomingNodeIds[i] == nodeId) return true
@@ -87,6 +90,12 @@ internal object ExactPredictiveBack {
         val borderAlpha: Float,
         val incomingTxPx: Float,
         val incomingScale: Float,
+        val outgoingWidthPx: Float = Float.MAX_VALUE,
+        val outgoingHeightPx: Float = Float.MAX_VALUE,
+        val outgoingAlpha: Float = 1f,
+        val incomingAlpha: Float = 1f,
+        /** The pages fade one after the other over their outlet, so neither needs a surface behind it. */
+        val slides: Boolean = false,
     )
 
     /** Clamp raw progress to `[0, 1]`, treating `NaN` or non-finite inputs as `0`. */
@@ -591,7 +600,7 @@ internal object ExactPredictiveBack {
 /**
  * Pure per-session state machine for Activity stack Predictive Back previews.
  */
-internal class PredictiveBackController {
+internal class PredictiveBackController : RouteZoom() {
     var phase: ExactPredictiveBack.Phase = ExactPredictiveBack.Phase.IDLE
         private set
     var target: ExactPredictiveBack.StackTarget? = null
@@ -624,6 +633,14 @@ internal class PredictiveBackController {
     private var priorCommitVisit: Long = ExactPredictiveBack.UNSET_VISIT
     private var bypassCacheIds: IntArray = SceneNode.EMPTY_INTS
 
+    private val slide = PageSlide()
+
+    /** The pages in view at the last change. A push leaves one of them beneath the new page. */
+    private var shown = LongArray(0)
+
+    /** Whether pages move without a finger. */
+    val sliding get() = slide.running
+
     private var cachedFrame: ExactPredictiveBack.StackFrame? = null
     private var cachedFrameW: Float = -1f
     private var cachedFrameH: Float = -1f
@@ -637,6 +654,10 @@ internal class PredictiveBackController {
 
     val outgoingNodeId: Int
         get() = if (isActive) target?.outgoingNodeId ?: 0 else 0
+
+    /** A page that moves or fades, so that what is behind it shows. */
+    val movingNodeId: Int
+        get() = if (sliding && outgoingNodeId == 0) target?.primaryIncomingNodeId ?: 0 else outgoingNodeId
 
     fun isIncomingNode(nodeId: Int): Boolean =
         isActive && (target?.containsIncoming(nodeId) == true)
@@ -683,7 +704,7 @@ internal class PredictiveBackController {
             }
             return false
         }
-        if (phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
+        if (phase == ExactPredictiveBack.Phase.SETTLING_COMMIT || zooming || sliding) {
             resetPreviewOnly()
         }
         swipeInvalidated = false
@@ -718,6 +739,55 @@ internal class PredictiveBackController {
             resolved.outgoingNodeId,
             resolved.incomingNodeIds,
         )
+        invalidateCachedFrame()
+        return true
+    }
+
+    /** The top page, if the change that is about to remove these nodes lets it slide away. */
+    fun leavingPage(scene: SceneState, removed: IntArray, density: Float): SceneNode? {
+        // A finger moves the page already.
+        val held = target != null && (phase == ExactPredictiveBack.Phase.SCRUBBING || phase == ExactPredictiveBack.Phase.COMMITTING)
+        return if (held || swipeActive) null else slide.leave(scene, removed, density)
+    }
+
+    /** Let the page that `leavingPage` gave go at once. */
+    fun forgetLeavingPage() {
+        slide.takeLeaving()
+    }
+
+    /**
+     * Let the page that a change has opened grow out of its source or slide in, or let the one that it
+     * has closed slide away. Returns true if that needs frames.
+     */
+    fun onPagesChanged(
+        scene: SceneState,
+        still: Boolean,
+        density: Float,
+        widthPx: Float,
+        heightPx: Float,
+        nowMs: Long,
+    ): Boolean {
+        val before = shown
+        shown = scene.entries.filter { scene.nodes[it.nodeId]?.isCovered == false }.map { it.visit }.toLongArray()
+        // A Back without a gesture is still committing when its change arrives.
+        val pressed = phase == ExactPredictiveBack.Phase.COMMITTING && target == null && commitExpectedVisit < 0L && !swipeActive
+        val left = slide.takeLeaving()
+        if (still || inProgress && !pressed) return false
+        val closed = left?.let { slide.close(scene, it, density) }
+        val page = closed ?: ExactPredictiveBack.resolveStackTarget(scene).let { top ->
+            growing(scene, top, before, density, widthPx, heightPx) ?: slide.open(scene, top, before, density)
+        } ?: return false
+        target = page
+        if (closed != null) {
+            commitExitStartMs = nowMs
+            phase = ExactPredictiveBack.Phase.SETTLING_COMMIT
+        } else {
+            progress = 1f
+            cancelStartProgress = 1f
+            cancelStartMs = nowMs
+            phase = ExactPredictiveBack.Phase.SETTLING_CANCEL
+        }
+        bypassCacheIds = ExactPredictiveBack.collectPreviewBypassIds(scene, page.outgoingNodeId, page.incomingNodeIds)
         invalidateCachedFrame()
         return true
     }
@@ -771,12 +841,13 @@ internal class PredictiveBackController {
     fun stepCancel(nowMs: Long): Boolean {
         if (phase != ExactPredictiveBack.Phase.SETTLING_CANCEL || target == null) return false
         val elapsed = (nowMs - cancelStartMs).coerceAtLeast(0L)
-        if (elapsed >= ExactPredictiveBack.CANCEL_SETTLE_MS) {
+        val duration = if (sliding) PAGE_SLIDE_MS else if (zooming) ROUTE_ZOOM_MS else ExactPredictiveBack.CANCEL_SETTLE_MS
+        if (elapsed >= duration) {
             resetPreviewOnly()
             return false
         }
-        val frac = elapsed.toFloat() / ExactPredictiveBack.CANCEL_SETTLE_MS.toFloat()
-        val remain = 1f - ExactPredictiveBack.easeCancelSettle(frac)
+        val frac = elapsed.toFloat() / duration.toFloat()
+        val remain = 1f - if (sliding) frac else ExactPredictiveBack.easeCancelSettle(frac)
         progress = (cancelStartProgress * remain).coerceAtLeast(0f)
         touchYPx = startTouchYPx + (cancelStartTouchY - startTouchYPx) * remain
         invalidateCachedFrame()
@@ -793,11 +864,12 @@ internal class PredictiveBackController {
     private fun stepCommitExit(nowMs: Long): Boolean {
         if (phase != ExactPredictiveBack.Phase.SETTLING_COMMIT || target == null) return false
         val elapsed = (nowMs - commitExitStartMs).coerceAtLeast(0L)
-        if (elapsed >= ExactPredictiveBack.COMMIT_EXIT_MS) {
+        val duration = if (sliding) PAGE_SLIDE_MS else ExactPredictiveBack.COMMIT_EXIT_MS
+        if (elapsed >= duration) {
             resetPreviewOnly()
             return false
         }
-        commitExitProgress = (elapsed.toFloat() / ExactPredictiveBack.COMMIT_EXIT_MS.toFloat()).coerceIn(0f, 1f)
+        commitExitProgress = elapsed.toFloat() / duration
         invalidateCachedFrame()
         return true
     }
@@ -869,6 +941,10 @@ internal class PredictiveBackController {
         }
     }
 
+    /** Whether one of the pages that slide has got a view of its own, which would stay in place. */
+    private fun cannotSlide(scene: SceneState, pages: IntArray) =
+        sliding && pages.any { scene.nodes[it]?.let(scene::isDrawn) != true }
+
     fun onSceneUpdated(
         scene: SceneState,
         hasOpenDialog: Boolean,
@@ -907,7 +983,8 @@ internal class PredictiveBackController {
             val liveIncoming = filterLiveUncoveredIncoming(scene, cur.incomingNodeIds)
             if (liveIncoming.isEmpty() ||
                 ExactPredictiveBack.anyHasEditableDescendant(scene, liveIncoming) ||
-                anyHasVideoDescendant(scene, liveIncoming, videoAncestorCheck)
+                anyHasVideoDescendant(scene, liveIncoming, videoAncestorCheck) ||
+                cannotSlide(scene, liveIncoming)
             ) {
                 resetPreviewOnly()
                 return true
@@ -987,11 +1064,16 @@ internal class PredictiveBackController {
             resetPreviewOnly()
             return true
         }
-        target = next
+        val shown = if (zooming || sliding) next.over(cur.incomingNodeIds) else next
+        if (cannotSlide(scene, shown.incomingNodeIds + shown.outgoingNodeId)) {
+            resetPreviewOnly()
+            return true
+        }
+        target = shown
         bypassCacheIds = ExactPredictiveBack.collectPreviewBypassIds(
             scene,
-            next.outgoingNodeId,
-            next.incomingNodeIds,
+            shown.outgoingNodeId,
+            shown.incomingNodeIds,
         )
         invalidateCachedFrame()
         return false
@@ -1051,7 +1133,9 @@ internal class PredictiveBackController {
         ) {
             return cached
         }
-        val frame = if (phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
+        val frame = if (sliding) {
+            slide.frame(if (phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) commitExitProgress else 1f - progress, density)
+        } else if (phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
             ExactPredictiveBack.computeCommitExitIncomingFrame(
                 startProgress = commitExitStartProgress,
                 commitExitFraction = commitExitProgress,
@@ -1060,7 +1144,7 @@ internal class PredictiveBackController {
                 density = density,
             )
         } else {
-            ExactPredictiveBack.computeStackFrame(
+            zoomFrame(progress, containerWidthPx, containerHeightPx) ?: ExactPredictiveBack.computeStackFrame(
                 rawProgress = progress,
                 swipeEdge = swipeEdge,
                 touchYPx = touchYPx,
@@ -1107,6 +1191,7 @@ internal class PredictiveBackController {
             swipeExpectedVisit = ExactPredictiveBack.UNSET_VISIT
         }
         lastInvokedExpectedVisit = ExactPredictiveBack.UNSET_VISIT
+        forgetLeavingPage()
         resetPreviewOnly()
     }
 
@@ -1155,6 +1240,8 @@ internal class PredictiveBackController {
         commitExpectedVisit = ExactPredictiveBack.UNSET_VISIT
         priorCommitVisit = ExactPredictiveBack.UNSET_VISIT
         bypassCacheIds = SceneNode.EMPTY_INTS
+        endZoom()
+        slide.end()
         invalidateCachedFrame()
     }
 }

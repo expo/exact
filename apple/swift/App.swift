@@ -75,10 +75,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
     let activity = options.userActivities.first
-    let url =
-      options.urlContexts.first?.url.absoluteString ?? activity.flatMap(activityLocation)
     guard let scene = scene as? UIWindowScene else { return }
     let controller = makeWindowScreen(scene)
+    let url =
+      options.urlContexts.first?.url.absoluteString ?? quickActionLocation(controller, options)
+      ?? activity.flatMap(activityLocation)
     let restorable = supportsWindowRestoration(controller)
     let incoming: String?
     if restorable {
@@ -108,6 +109,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     controller.isPrimaryScene = !rooted && UIApplication.shared.connectedScenes.count <= 1
     prepareAppTransport(controller)
     observeWallClock(controller)
+    hearPads(controller)
     #if FIELD_KEYS
       let window = KeyWindow(windowScene: scene)
     #else
@@ -144,6 +146,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     screen.sessions.forEach { $0.syncWindowAuthFence() }
     observeLaunchForeground(screen)
     receiveSharedText(screen, foreground: true)
+    askForMicrophone(screen)
   }
   func sceneDidDisconnect(_ scene: UIScene) {
     (window?.rootViewController as? ScreenController)?.sessions.forEach { $0.dispose() }
@@ -222,10 +225,24 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? {
   dockedKeyboardFrame(in: host)?.minY
 }
 
+/// How much of a sheet's page the docked keyboard covers. UIKit keeps the page's own height.
+@MainActor
+func sheetKeyboardDepth(_ view: SessionView, _ page: CGRect, in content: UIView?) -> CGFloat {
+  guard !keepsViewportHeight(view), !readsKeyboardHeight(view), let host = view.superview,
+    let content, content.window === host.window, let keys = dockedKeyboardFrame(in: host)
+  else { return 0 }
+  return min(page.height - 1, max(0, page.maxY - content.convert(keys, from: host).minY))
+}
+
 @MainActor private func observeWallClock(_: some UIViewController) {}
+@MainActor private func hearPads(_: some UIViewController) {}
 @MainActor private func observeFrameHealth(_: some UIView) {}
 @MainActor private func refreshWallClock(_: some UIViewController) {}
 @MainActor private func receiveSharedText(_: some UIViewController, foreground: Bool) {}
+@MainActor private func askForMicrophone(_: some UIViewController) {}
+@MainActor private func quickActionLocation(
+  _: some UIViewController, _: UIScene.ConnectionOptions
+) -> String? { nil }
 
 @MainActor private func makeWindowScreen<T: UIScene>(_: T) -> ScreenController {
   ScreenController()
@@ -274,15 +291,11 @@ class ScreenController: WindowScreen {
     prepareKeyboardHost(self)
     let area = keyboardAdjustedArea(view.safeAreaLayoutGuide.layoutFrame)
     guard area.width > 0 && area.height > 0 else { return }
+    sessions.forEach { scheduleModalBoundsSyncHook($0) }
     // Every later layout carries the platform's size, safe area and text size to the sessions.
     guard sessions.isEmpty else {
       #if VIEWPORT
-        for session in sessions {
-          let size = session.bounds.size
-          fitViewport(session, cover: session.viewportCover)
-          if session.bounds.size != size { flushWindowOwner(session) }
-        }
-        return
+        return sessions.forEach { fitViewport($0, cover: $0.viewportCover) }
       #else
         return resized(
           sessions.enumerated().map { idx, s in s.resize(slot(idx, of: area)) }.contains(true))
@@ -303,6 +316,9 @@ class ScreenController: WindowScreen {
       view.addSubview(session)
       installAppTransport(self, session)
       installIbexCarrier(self, session)
+      followPage(self, session)
+      followActivities(session)
+      adoptLaunchedModules(self, session)
       #if !RESIDENT
         session.open(location, launching: true)
         if i == 0, let activity = restorationActivity {
@@ -352,28 +368,6 @@ class ScreenController: WindowScreen {
     override func viewLayoutMarginsDidChange() {
       super.viewLayoutMarginsDidChange()
       view.setNeedsLayout()
-    }
-    override func viewWillTransition(
-      to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator
-    ) {
-      super.viewWillTransition(to: size, with: coordinator)
-      guard
-        rotatesViewport(from: view.bounds.size, to: size, transform: coordinator.targetTransform)
-      else {
-        if size != view.bounds.size {
-          coordinator.animate(alongsideTransition: { [weak self] _ in
-            self?.sessions.forEach { $0.flushWindowResize() }
-          })
-        }
-        return
-      }
-      for session in sessions where usesOwnerViewport(session) {
-        let prior = session.bounds.size
-        session.rotatingFrom = prior
-        coordinator.animate(alongsideTransition: nil) { [weak session] _ in
-          if session?.rotatingFrom == prior { session?.rotatingFrom = nil }
-        }
-      }
     }
 
     func fitViewport(_ session: SessionView, cover: Bool) {
@@ -540,7 +534,10 @@ class ScreenController: WindowScreen {
             }
           }
           if role == .none {
-            if let view = views[id], isNativeViewHook(self, view) || isSystemPicker(self, view) {
+            if let view = views[id],
+              isNativeViewHook(self, view) || isSystemPicker(self, view)
+                || isSpokenSurface(self, view)
+            {
               return view
             }
             let entry = identifiedContainer(id, forAutomation: forAutomation, children: { [] })?
@@ -551,6 +548,7 @@ class ScreenController: WindowScreen {
             }
             return entry
           }
+          if !forAutomation, isStructure(id) { return nil }
           if let view = views[id] { return view }
           guard let node = snapshot.node(id), let (parent, frame) = placement(id) else {
             return nil
@@ -608,6 +606,8 @@ class ScreenController: WindowScreen {
     #if NAVIGATION
       override func didMoveToWindow() {
         super.didMoveToWindow()
+        // A page shown again at its old size has no layout of its own. Its bar can be another.
+        if window != nil { setNeedsLayout() }
         guard window == nil, let host,
           let nav = (next as? UIViewController)?.navigationController,
           let group = host.modals.group(of: nav),
@@ -629,15 +629,38 @@ class ScreenController: WindowScreen {
 
       override func layoutSubviews() {
         super.layoutSubviews()
-        if let host { sceneContentDidLayoutHook(host, self, layout: true) }
+        reportLayout()
+      }
+      private func reportLayout() {
+        guard let host else { return }
+        sceneContentDidLayoutHook(host, self)
+        // Another title or page can change the bar alone. What stands below the page ends with it.
+        if host.contentRect.size != host.viewport { host.setNeedsLayout() }
       }
       override func layoutMarginsDidChange() {
         super.layoutMarginsDidChange()
-        if let host { sceneContentDidLayoutHook(host, self) }
+        followBar()
       }
       override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
-        if let host { sceneContentDidLayoutHook(host, self) }
+        followBar()
+      }
+      private var barMoves = 0
+      // UIKit can move a bar after it has laid out the page, so the page lays out again.
+      // During an animated push each of these layouts can expand or shrink a large title once
+      // more, and the pass never ends. Rotation, the most in ordinary use, moves the edges 8
+      // times in one turn of the run loop. After 20, report the last position in the next turn.
+      private func followBar() {
+        if barMoves == 0 {
+          DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let unreported = barMoves > 20 && window != nil
+            barMoves = 0
+            if unreported { reportLayout() }
+          }
+        }
+        barMoves += 1
+        if barMoves <= 20 { setNeedsLayout() }
       }
     #endif
     private func exposedElements(_ read: (SessionView) -> [Any]) -> [Any]? {
@@ -678,10 +701,14 @@ private func rowAccessElement<T: UIView, N>(_: T, _: N, _ parent: UIView) -> UIA
   UIAccessibilityElement(accessibilityContainer: parent)
 }
 private func applyWindowAccent(_: some UIView) {}
-private func sceneContentDidLayoutHook(_: some UIView, _: UIView, layout: Bool = false) {}
+private func sceneContentDidLayoutHook(_: some UIView, _: UIView) {}
 private func keepsViewportHeight(_: some UIView) -> Bool { false }
+@MainActor private func readsKeyboardHeight(_: some UIView) -> Bool { false }
+private func scheduleModalBoundsSyncHook(_: some UIView) {}
 private func installIbexCarrier<S: UIViewController, V: UIView>(_: S, _: V) {}
-private func flushWindowOwner(_: some UIView) {}
+@MainActor private func followPage(_: some UIViewController, _: some UIView) {}
+@MainActor private func followActivities(_: some UIView) {}
+@MainActor private func adoptLaunchedModules(_: some UIViewController, _: some UIView) {}
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
 private func prepareKeyboardHost<S: UIViewController>(_: S) {}
 private func recordKeyboardLayout<S: UIViewController>(_: S, _: CGRect, _: CGFloat?) {}
@@ -695,6 +722,7 @@ private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { fal
   _ controller: T, _ raw: String, _ entries: @autoclosure () -> Int
 ) -> String? { raw }
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
+private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
 private func supportsWindowRestoration(_: some UIViewController) -> Bool { false }
 
 @inline(__always) private func freshWindowLocation<T: UIViewController>(_: T) -> String {

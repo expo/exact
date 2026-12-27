@@ -390,3 +390,121 @@ fn an_absolute_box_with_children_is_as_wide_as_they_are() {
         ],
     );
 }
+
+/// By choice, as in Chromium, the content is a minimum of the width of an absolute box with a ratio
+/// and a height, also beside a width of its own. Firefox keeps that width. In flow both do.
+#[test]
+fn an_absolute_box_with_a_height_and_a_ratio_is_as_wide_as_its_content() {
+    let auto = LengthValue::Auto;
+    let percent = LengthValue::Percent;
+    for (position, wide) in [
+        (Position::Absolute, 102.),
+        (Position::Fixed, 102.),
+        (Position::Static, 25.),
+    ] {
+        for display in [Display::Grid, Display::Flex, Display::Block] {
+            for (size, minimum, expected) in [
+                ([px(25.), px(0.)], auto, [wide, 0.]),
+                ([px(25.), px(10.)], auto, [wide, 10.]),
+                ([px(25.), auto], auto, [25., 25.]),
+                ([px(25.), px(0.)], percent(0.05), [25., 0.]),
+            ] {
+                let mut inner = style(Display::Block);
+                (inner.size[0], inner.flex_shrink) = (px(102.), 0.);
+                let mut held = style(display);
+                (held.position, held.size, held.min_size[0]) = (position, size, minimum);
+                held.aspect_ratio = Some(AspectRatio::new(1., 1.));
+                held.align_items = AlignItems::FlexStart;
+                let mut around = style(Display::Block);
+                around.position = Position::Relative;
+                let [width, height] = expected;
+                let line = if position == Position::Static {
+                    height
+                } else {
+                    0.
+                };
+                assert_boxes(
+                    node(around, vec![node(held, vec![node(inner, vec![])])]),
+                    &[
+                        [0., 0., 320., line],
+                        [0., 0., width, height],
+                        [0., 0., 102., 0.],
+                    ],
+                );
+            }
+        }
+    }
+    let mut held = style(Display::Block);
+    (held.position, held.size) = (Position::Absolute, [px(30.), px(20.)]);
+    held.aspect_ratio = Some(AspectRatio::new(16., 1.));
+    let mut row = style(Display::Flex);
+    row.position = Position::Relative;
+    assert_boxes(
+        node(row, vec![text(held)]),
+        &[[0., 0., 320., 0.], [0., 0., 40., 20.]],
+    );
+}
+
+/// At given sizes the limits of an image, percentages too, leave nothing to its natural size of
+/// 40 by 20. The fast path lays it out as an empty box of the style. The boxes are Chromium's.
+#[test]
+fn an_absolute_image_with_given_sizes_keeps_its_limits() {
+    let auto = LengthValue::Auto;
+    let part = LengthValue::Percent;
+    // The sizes, minimums, maximums and insets, then the box in one of 100 by 80. Every margin
+    // is automatic.
+    let shapes = [
+        (
+            [px(0.); 2],
+            [part(1.); 2],
+            [part(1.); 2],
+            [px(0.); 4],
+            [0., 0., 100., 80.],
+        ),
+        (
+            [px(60.), px(30.)],
+            [auto; 2],
+            [part(0.5), auto],
+            [px(0.); 4],
+            [25., 25., 50., 30.],
+        ),
+        (
+            [px(60.), px(30.)],
+            [auto; 2],
+            [auto, part(0.25)],
+            [auto, px(0.), px(0.), auto],
+            [40., 60., 60., 20.],
+        ),
+        (
+            [px(10.); 2],
+            [part(0.2), px(30.)],
+            [auto; 2],
+            [auto, auto, auto, px(5.)],
+            [5., 0., 20., 30.],
+        ),
+    ];
+    for (size, min_size, max_size, inset, expected) in shapes {
+        let s = BoxStyle {
+            position: Position::Absolute,
+            margin: [auto; 4],
+            size,
+            min_size,
+            max_size,
+            inset,
+            ..style(Display::Block)
+        };
+        let around = |child| {
+            let mut around = style(Display::Block);
+            around.position = Position::Relative;
+            around.size = [px(100.), px(80.)];
+            node(around, vec![child])
+        };
+        let [image, empty] = [super::unread_ratios::host_image(s.clone()), node(s, vec![])]
+            .map(|child| node(style(Display::Block), vec![around(child)]));
+        for layout in LAYOUTS {
+            assert_eq!(boxes(&layout(&image))[2], expected);
+        }
+        let charges = |root| solve_and_charge(root, u32::MAX).1;
+        assert_eq!(charges(&image), charges(&empty), "declined {expected:?}");
+    }
+}

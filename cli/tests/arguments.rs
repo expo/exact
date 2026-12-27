@@ -184,6 +184,78 @@ fn exact_holds_the_session_mode() {
     );
 }
 
+/// The first line of a session opened for the app with this `app.json` and `app.contract`.
+#[cfg(unix)]
+fn started(manifest: &str, source: &str, host: Option<&str>) -> String {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let dir = tmp.path().join("s");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .arg("--session")
+        .args([&app, &dir])
+        .args(host)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+    std::io::BufRead::read_line(&mut out, &mut line).unwrap();
+    if line.trim() == "ready" {
+        exact_session::close(&dir).unwrap();
+    }
+    child.wait().unwrap();
+    line.trim().to_owned()
+}
+
+#[test]
+#[cfg(unix)]
+fn a_refused_package_call_names_its_function_and_line() {
+    let refusal = started(
+        r#"{"app":{"id":"example.sign","name":"Sign"},"packages":["@exact/auth-session"]}"#,
+        r#"use openAuthSession, AuthResult from "@exact/auth-session"
+
+component App:
+  mutation signed as shape AuthResult
+  action signIn:
+    send signed = openAuthSession(url="https://a.test/x", callback="https://app.test/cb", state="s")
+  view:
+    button "Sign in" press=signIn
+"#,
+        None,
+    );
+    for said in [
+        "the call to `openAuthSession` from `@exact/auth-session` (app.contract:6)",
+        "in a browser with `exact open web /`",
+        "`answer call`",
+    ] {
+        assert!(refusal.contains(said), "{refusal}");
+    }
+    for key in ["modules.send", "send.modules", "completion.modules"] {
+        assert!(!refusal.contains(key), "{refusal}");
+    }
+}
+
+/// The preview draws less than iOS and the web do, so their sessions start without it.
+#[test]
+#[cfg(unix)]
+fn a_session_opened_for_ios_takes_a_style_that_only_ios_draws() {
+    let manifest = r#"{"name":"Pager","app":{"id":"example.pager","name":"Pager"}}"#;
+    let started = |source: &str, host| started(manifest, source, host);
+    let pager = "component App:\n  view:\n    scroll height=100 scroll-snap-type=\"y mandatory\":\n      view height=100 scroll-snap-align=\"start\" scroll-snap-stop=\"always\"\n";
+    let preview = started(pager, None);
+    assert!(
+        preview.contains("`scroll-snap-stop` (app.contract:4)"),
+        "{preview}"
+    );
+    assert_eq!(started(pager, Some("ios")), "ready");
+    assert_eq!(started(pager, Some("web")), "ready");
+    let typo = started("component App:\n  view:\n    text missing\n", Some("ios"));
+    assert!(typo.contains("unknown name `missing`"), "{typo}");
+}
+
 fn installed(args: &[impl AsRef<std::ffi::OsStr>]) -> (i32, Value) {
     let tmp = tempfile::tempdir().unwrap();
     let core = tmp.path().join("core");
@@ -331,7 +403,7 @@ fn installed_web_tests_check_steps_before_requiring_browser_parts() {
         &file,
         r#"test "refused"
   tap "go"
-  type "search" key "Escape"
+  expect stored secret "token" none
 test "needs browser"
   tap "go"
 "#,
@@ -340,7 +412,10 @@ test "needs browser"
     let (code, out) = installed(&["test", "web", file.to_str().unwrap()]);
     assert_eq!(code, 1, "{out}");
     let tests = &out["result"]["tests"];
-    assert!(tests[0]["unknown"].as_str().unwrap().contains("Escape"));
+    assert!(tests[0]["unknown"]
+        .as_str()
+        .unwrap()
+        .contains("expect stored secret"));
     assert!(tests[1]["unknown"].as_str().unwrap().contains("CHROME"));
     for row in tests.as_array().unwrap() {
         assert_eq!(row["inputs"], serde_json::json!([]));

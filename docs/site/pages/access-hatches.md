@@ -30,7 +30,7 @@ component App:
 
 Declare each word in `app.json` with the hosts that handle it. A `data-*` attribute on the same element is the hatch's input, so declare its word too:
 
-```json
+```json app.json
 {
   "app": { "id": "com.example.mail", "name": "Mail" },
   "data": ["unread"],
@@ -83,11 +83,13 @@ Exact looks for the constant named `exactModule`. That one class receives every 
 
 ## Build it
 
-`exact build ios` and `exact dev ios` cannot add your Swift to an app. The build stops with `build.stamp-refused` as soon as `app.json` declares `hatches` or `data`. Build from the root of the clone instead:
+`exact build ios` and the `exact dev ios` of an installed toolchain cannot add your Swift to an app. `exact build ios` stops with `build.stamp-refused` as soon as `app.json` declares `hatches` or `data`. With a CLI built from an Exact checkout, `exact dev ios` [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) with your hatch. To build the app yourself from the root of the clone instead, run:
 
 ```sh
 cargo run --locked -p exact-apple-tool -- build simulator --app ../my-app/app.contract core
 ```
+
+Neither build accepts a hatch with Swift in an app that uses a collection, draws a canvas or declares `surfaces` or `worlds`.
 
 [Run the app in the Simulator](platforms/ios.md#run-the-app-in-the-simulator) covers the clone and its tools. `exact test` still runs the app's tests, without the Swift.
 
@@ -120,7 +122,7 @@ Cast the view with `as?` to the UIKit class, never to a class of Exact's own.
 | `input` | `UITextField`, or `UISearchTextField` for `type="search"` |
 | `textarea` | `UITextView` |
 | `image` | `UIImageView` |
-| `input type="range"` | `UISlider` |
+| `input type="range"` | `UISlider`, or `UIStepper` for `appearance="-exact-stepper"` |
 | `input type="checkbox" switch` | `UISwitch` |
 | `select` | `UIButton` |
 

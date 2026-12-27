@@ -310,3 +310,71 @@ fn surface_admission_rebuilds_on_creation_repair_and_removal() {
     fs::write(shells.join("other.json"), "[]").unwrap();
     assert!(run(false).is_empty(), "unrelated build files are ignored");
 }
+
+#[test]
+fn a_provider_follows_an_edit_to_a_file_it_addresses() {
+    follows_an_edit("model.bin", "modules/web/model.bin");
+    follows_an_edit("assets/models/one.bin", "assets/models/one.bin");
+}
+
+fn follows_an_edit(address: &str, file: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let provider = format!("import {{ moduleURL }} from \"exact:modules\";\nexport const roster = {{\"viewer-view\": {{view: class {{ model = moduleURL({address:?}) }}}}}};\n");
+    fs::create_dir_all(app.join("assets")).unwrap();
+    for (name, text) in [
+        ("app.json", r#"{"app":{"id":"org.example.viewer","name":"Viewer"},"packages":["local/viewer"],"assets":["assets"]}"#),
+        ("app.contract", "use viewer-view from \"local/viewer\"\ncomponent App:\n  view:\n    viewer-view height=60\n"),
+        ("modules/viewer/module.contract", "module:\n  view viewer-view:\n    prop label: string = \"\"\n"),
+        ("modules/viewer/web/index.mjs", &provider),
+        (file, "one"),
+    ] {
+        let path = app.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let mut watch = InputWatch::new(&app);
+    let mut server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    assert_eq!(rebuild(&mut watch, &mut server, true), [true]);
+    let model = app.join(file);
+    fs::write(&model, "two").unwrap();
+    assert_eq!(rebuild(&mut watch, &mut server, false), [true]);
+    fs::remove_file(&model).unwrap();
+    assert_eq!(rebuild(&mut watch, &mut server, false), [false]);
+    fs::write(&model, "three").unwrap();
+    assert_eq!(rebuild(&mut watch, &mut server, false), [true]);
+}
+
+#[test]
+fn a_surface_crate_beside_the_app_is_watched_from_a_first_build_that_failed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (app, source) = (root.join("app"), root.join("meter/src/lib.rs"));
+    fs::create_dir(&app).unwrap();
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    for (file, text) in [
+        (
+            "app/app.json",
+            r#"{"app":{"id":"org.example.meter","name":"Meter"},"surfaces":{"meter":"meter::Meter"}}"#,
+        ),
+        (
+            "app/app.contract",
+            "component App:\n  view:\n    canvas surface=meter() height=8\n",
+        ),
+        (
+            "app/Cargo.toml",
+            "[dependencies]\nmeter = { path = \"../meter\" }\n",
+        ),
+        // No compiler runs for a manifest that cannot be read.
+        ("meter/Cargo.toml", "[package"),
+        ("meter/src/lib.rs", ""),
+    ] {
+        fs::write(root.join(file), text).unwrap();
+    }
+    let mut watch = InputWatch::new(&app);
+    let mut server = DevServer::bind(app, Some(0), false).unwrap();
+    rebuild(&mut watch, &mut server, true);
+    assert!(rebuild(&mut watch, &mut server, false).is_empty());
+    fs::write(source, "// Edited.").unwrap();
+    assert_eq!(rebuild(&mut watch, &mut server, false), [false]);
+}

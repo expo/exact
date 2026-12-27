@@ -38,6 +38,22 @@ fn grouped_symbol_metrics_follow_the_apple_host_and_fixed_theme() {
 }
 
 #[test]
+fn a_mac_app_keeps_a_value_beside_its_title() {
+    use exact_plan::{builder::PlanBuilder, BindingKind, Code};
+    let binding = BindingsRow {
+        kind: BindingKind::Style,
+        id: StyleId::FlexWrap as u16,
+        expr: Code { offset: 0, len: 0 },
+        written: false,
+    };
+    let plan = PlanBuilder::new(0, 0).finish().unwrap();
+    let value = Value::str("-exact-grouped-value-wrap");
+    let read = |column| metric(&plan, &binding, &value, column).unwrap();
+    let mac = appkit_metric(&plan, &binding, &value, Column::Web).unwrap();
+    assert!(mac == read(Column::Mac) && mac != read(Column::Ios));
+}
+
+#[test]
 fn lower_rem_and_em_match_property_sign_and_acceptance_rules() {
     use exact_core::style_ir::{StylePropId as P, StyleValue as V};
     use exact_kernel_style::{style::relative::Unit, StyleId, StyleProps};
@@ -212,4 +228,41 @@ fn wide_gradient_keeps_interior_colours_and_hard_stops() {
         "red, transparent, blue, ".repeat(4)
     );
     assert!(parse(&splits).is_none());
+}
+
+#[test]
+fn filter_drop_shadow_and_text_shadow_lower_to_drop_shadows() {
+    use exact_kernel_style::StyleId;
+    use exact_plan::{builder::PlanBuilder, BindingKind, Code};
+    let plan = PlanBuilder::new(0, 0).finish().unwrap();
+    let bind = |id: StyleId| BindingsRow {
+        kind: BindingKind::Style,
+        id: id as u16,
+        expr: Code { offset: 0, len: 0 },
+        written: false,
+    };
+    match ios_literal(
+        &plan,
+        &bind(StyleId::Filter),
+        &Value::str("drop-shadow(0 1px 2px rgb(0 0 0 / 0.55))"),
+    ) {
+        Some(Declaration::Shadows(list)) => {
+            assert_eq!(list.layers().len(), 1);
+            assert!(list.layers()[0].drop && !list.layers()[0].inset);
+            assert_eq!(f32::from_bits(list.layers()[0].geometry[2]), 2.);
+        }
+        other => panic!("filter drop-shadow must lower to drop Shadows, got {other:?}"),
+    }
+    match ios_literal(
+        &plan,
+        &bind(StyleId::TextShadow),
+        &Value::str("0 1px 3px rgb(0 0 0 / 0.6)"),
+    ) {
+        Some(Declaration::Shadows(list)) => {
+            assert_eq!(list.layers().len(), 1);
+            assert!(list.layers()[0].drop && !list.layers()[0].inset);
+            assert_eq!(f32::from_bits(list.layers()[0].geometry[2]), 1.5);
+        }
+        other => panic!("text-shadow must lower to drop Shadows, got {other:?}"),
+    }
 }

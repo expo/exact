@@ -4,7 +4,7 @@
 **Status:** Draft, 2026-12-08
 **Systems:** the Linux host (`host/linux`, crate `exact-linux`), the panel monitor and the Notes desktop trial
 **Scope:** The Linux alpha waiver in `rules/DEFERRED.md` covers staged desktop work and focused checks. No beta lane depends on it.
-**Governs:** `host/linux/`, `apps/panel-monitor/`, `loop/tables/units/linux-host.toml`, `loop/tables/units/linux-desktop.toml`, `loop/tables/units/linux-desktop-common-apps.toml`, `loop/tables/units/linux-host-full.toml`, `loop/tables/units/linux-signed-live.toml`, `loop/tables/units/linux-runners.toml`, `loop/tables/units/linux-runners-libraries.toml`, `loop/tables/units/panel-monitor.toml`
+**Governs:** `host/linux/`, `apps/panel-monitor/`, `loop/tables/units/linux-host.toml`, `loop/tables/units/linux-desktop.toml`, `loop/tables/units/linux-desktop-common-apps.toml`, `loop/tables/units/linux-frames.toml`, `loop/tables/units/linux-host-full.toml`, `loop/tables/units/linux-signed-live.toml`, `loop/tables/units/linux-runners.toml`, `loop/tables/units/linux-runners-libraries.toml`, `loop/tables/units/panel-monitor.toml`
 **Related:** LLP 1172.023 (the painted host; step 9, the desktop window); LLP 1211 (the terminal host, whose engine doors this host uses); LLP 1115.001.003 (D3, D4: a device with no pointer); LLP 1015 (exact2's Linux host, whose key map and input cases this host takes); LLP 1177.010 (W1 to W10); LLP 1207 (D8, scope); P1, P9, P11, P12, P13, P18
 
 ## Properties
@@ -19,6 +19,7 @@
 | `1231/shown` | A key reaches only what the presented frame shows (D2). | `cargo test -p exact-linux --test session a_button_not_yet_shown_takes_no_key` | holds |
 | `1231/acknowledged` | A revision is acknowledged when its frame is presented, and what changes before that arrives as one revision afterwards (D2). | `cargo test -p exact-linux --test session changes_made_while_a_frame_is_on_its_way_arrive_after_it` | holds |
 | `1231/headless` | An exported frame pairs CPU pixels with the requested revision’s accessibility tree even when the opening frame still awaits presentation (D2). | `cargo test -p exact-linux --features headless --test headless` | holds |
+| `1231/frames` | An app drawn into another program's picture keeps the alpha it declares, follows only the clock it is given, reports what changed, and shares no state with a second one (D2). | `cargo test -p exact-linux --features frames --test frames` | holds |
 | `1231/frame-work` | A frame walks each node of the scene once, and one is due only when the session changed (D3, W10). | `cargo test -p exact-linux --test session a_frame_visits_each_node_once` | holds |
 | `1231/late-answer` | An app function's answer given later, from another thread, reaches the page, and one dropped without being given fails its call (D8). | `cargo test -p exact-linux --test answers` | holds |
 | `1231/keyboard` | On a keypad, Ok on a field asks the system's keyboard and types what it gives (D8). | `cargo test -p exact-linux --test keyboard` | holds |
@@ -78,15 +79,42 @@ These are the system interface's own rules, from its guide to writing an app (`d
     lend the opaque `0xFFRRGGBB` pixels and the scene together. Read the
     accessibility tree only on request. An unchanged still reuses its pixels.
   - Export supports boxes, bitmap text and caller-supplied pictures. Compile
-    only local state and drawing the CPU host can present. Use conditional
-    nodes to omit content from both pixels and tree. Refuse dialogs,
-    `display="none"`, scrolling, routes, persistence, timers and external
+    only local state and drawing the CPU host can present. Hide a `display="none"`
+    subtree from both pixels and tree. Only visible content needs pictures
+    and glyphs. Refuse dialogs, scrolling, routes, persistence, timers and external
     services. Derive time and dimensions from the template or frame number.
     Refuse `performanceNow()`, `frame()` and `measure()` at compile time.
     Check glyphs after whitespace processing and pictures on the
     requested revision. Supplying a picture for a later frame leaves the
     current pixels intact. The caller owns timing and encoding. Only the
     `headless` feature brings the compiler and tree reader into the export path.
+  - The opt-in [frames](../host/linux/src/host/frames.rs) let another Rust
+    program draw a session into its own picture. Each `Frames` owns one
+    session, and the caller owns the thread. A frame is premultiplied BGRA
+    over a clear ground, with one rectangle around what changed since the
+    caller last took it. The CPU draws it. Uploading it to a texture stays
+    with the caller, so the host needs no device.
+    - `advance` moves the lent clock. It stops at each armed deadline on the
+      way, runs the wake there and presents, so one long step and many short
+      ones give the same bytes. Convert whole nanoseconds to milliseconds in
+      one division. Through seconds, 2.03 s falls just short of a deadline
+      at 2030 ms.
+    - This host has no toolkit that plays motion, so `exact-motion` samples
+      transitions and keyframes at that clock. The style reader supplies
+      each mounted node's declarations. A fixed `transition` stays in the
+      plan and is read from there. The painter takes the sampled opacity,
+      background and offset as effects of the node, and rounds the offset to
+      whole layout pixels.
+    - Keyframes take the colour scheme of their node. A node that is not
+      displayed leaves the engine, so its motion starts afresh when it is
+      shown, as in CSS.
+    - Pango measures and draws the text with the code that the desktop window
+      uses. Glyphs have grey edges, because subpixel edges are wrong over a
+      clear ground.
+    - Opening refuses by name what a frame would leave out: scrolling,
+      fields, dialogs, `scale`, `rotate`, motion of any property but the
+      three that it samples, settings, native modules and sources that only a
+      host with a window answers, such as `exactTime()`.
   - A caller can stage into pixels retired by an earlier presentation. The painter resets every pixel to the display ground before drawing. Only a successful handoff releases the preceding frame's storage for reuse, so a refused frame leaves the displayed pixels and input targets intact.
   - Keys are aimed at the frame presented: a control the session has mounted and the display has not yet shown takes none (`1231/shown`).
   - Timers use the engine's deadlines: the host lends its clock, sleeps until the armed deadline, and posts the wake.
@@ -182,10 +210,15 @@ These are the system interface's own rules, from its guide to writing an app (`d
     Check every cell on both axes (`seeded_physical_clicks_hit_the_painted_cell`).
     The panel uses one physical pixel per layout unit.
     A CPU presenter can draw an inactive field through its label painter.
-    Match its default fill and ink to the canvas. A bare field keeps the
-    author's box when the presenter takes the label. Preserve the inset,
-    clip, placeholder colour, typed spaces and password mask. Keep a focused
-    field and its caret with the same editor.
+    Match its default fill and ink to the canvas. In a window a bare
+    field keeps the author's box even if the presenter declines the
+    inactive label. If the field is disabled, this painter draws the
+    default ground and ink under a declined label. The painter of
+    `native-fields` keeps the author's ground. The basic
+    panel keeps its one-pixel frame. Preserve
+    the inset, clip, placeholder colour, typed spaces and password mask.
+    A focused field keeps its editor face so the focus edge and caret
+    stay visible on transparent backgrounds.
   - A native painter can record each label at the number of fills that
     precede it. Keep the fills and labels together through expose. The
     Windows preview accepts up to 4,096 visible opaque labels with
@@ -263,19 +296,29 @@ These are the system interface's own rules, from its guide to writing an app (`d
   registered through `pictures_with` on the nearest path.
   [Check both axes, coverage and clipping](../host/linux/tests/pictures.rs).
 
+  Resolve each image's tint in its local colour scheme. A named role
+  follows the active palette. `currentColor` uses the computed text
+  colour or defaults to `CanvasText`. Mask the tint with the source
+  alpha before applying inherited opacity. High contrast shows a tint
+  in the colour that it gives to text: a link keeps its role, and every
+  other tint takes the text colour. Other uses of the same picture keep
+  their own colours. Drawing a picture directly with
+  `Frame::picture` preserves its supplied pixels.
+
 - **D10. A keyboard to type on.**
   - Recognize `BrowserBack` in button shortcuts. Keep that key distinct from `Alt+ArrowLeft`. Both navigate back if no menu or handler takes the key.
   - Match `BrowserForward` in button shortcuts. A button can also declare `Alt+ArrowRight`. Neither key has a default navigation action.
   - Recognize the [media key names](https://www.w3.org/TR/uievents-key/#keys-multimedia) `MediaPlay`, `MediaPause`, `MediaPlayPause`, `MediaTrackNext` and `MediaTrackPrevious` in button shortcuts. A platform can send them through the desktop keyboard path (LLP 1197 D1).
-  - A platform that owns live editing can read `TerminalNodeMeta` through the desktop host and supply the resulting draft with `Host::enter`. Keep native editing keys out of the shared typing path while that field has focus (LLP 1197 D2).
+  - A platform that owns live editing can read `TerminalNodeMeta` through the desktop host and supply the resulting draft with `Host::enter`. That editor applies the field's `maxlength`. Keep native editing keys out of the shared typing path while that field has focus (LLP 1197 D2).
   - A session says which keys its display's keyboard is: a keyboard to type on, which is how it boots, or a keypad (D4). Both arrive as Linux key codes.
   - A desktop `keydown` action receives the key name. Build the optional `KeyboardEvent` only when the handler declares it. Include the four modifier states and whether this is a repeat. The keypad supplies no modifiers.
   - A keyboard's key is named by the US key map copied from exact2's Linux host (`host/linux/src/keymap.rs`), with Shift as held. The modifiers are tracked by their own key codes, each side apart, so the names do not depend on the compositor's keymap. The keys held as the keyboard arrives at the app count, and all are let go as it leaves.
   - Escape, Browser Back and Alt+Left follow the keypad's menu rule (D4) before any page shortcut or `keydown` handler. Check both menu levels after each press and repeat with `cargo test -p exact-linux --test desktop desktop_escape_and_back_dismiss_one_menu_per_press`.
   - Otherwise a shown button whose `aria-keyshortcuts` names the chord with exactly the modifiers held takes it first. Next come the page's `keydown` handlers, then the key's default. While a field has focus, only Escape or a chord with Control or Meta can trigger a button shortcut. Enter and Space on a focused button are that button's and no other's chord.
   - The defaults are the web's. Tab moves the focus to the next stop in the page's order and Shift+Tab to the one before, around the ends, and scrolls it into view; a button with a key of its own is a stop here, as it is not for a keypad's arrows. A key that types joins the focused field's text at its end, and Backspace takes the last character. Enter and Space press the focused control, once for one hold. Escape dismisses an open dialog and otherwise does nothing: a window does not close on it. The Back key, and Alt with the left arrow, go one step back. The arrows scroll a line, Page Up and Page Down a port less a line, Home and End to the content's ends.
+  - A keyboard, the system's (D8) included, stops at a field's `maxlength`, counted in UTF-16 units. Only what it inserted into the text it started from is cut, on a character boundary, so a longer text that the app set can still be shortened (LLP 1172.015). A key that does not fit, or a keyboard that leaves the field's text as it was, sends the page no input (`typing_stops_at_a_fields_maxlength`, `the_keyboards_text_keeps_the_fields_maxlength`).
   - For a scroll key, start at the focused node and try its ancestors from nearest to farthest. Move only the first visible, non-inert scrollport with room in that direction. A sibling never takes over at an edge. Without a live focus, try the presented scrollports in paint order (`scroll_keys_skip_clipped_and_inert_panes_and_respect_direct_focus`).
-  - Use the scroller’s `ClipRect` to size a page and bring the focused control into view. Input and paint share one limit: the height in `ScrollExtent` minus the owner’s height (LLP 1172.023.000 R4). Nine 30-pixel buttons in a 100-pixel port travel 170 pixels with or without a border (`tab_scrolls_the_focus_into_view`).
+  - Use the scroller’s `ClipRect` to size a page and bring the focused control into view. A control taller than the port shows its start (`seeded_a_stop_taller_than_the_page_shows_its_start`). Input and paint share one limit: the height in `ScrollExtent` minus the owner’s height (LLP 1172.023.000 R4). Nine 30-pixel buttons in a 100-pixel port travel 170 pixels with or without a border (`tab_scrolls_the_focus_into_view`).
   - When a resize puts the saved offset beyond that limit, start keys,
     wheel turns, pans and reveals at the visible offset. Keep the saved
     offset until the port moves so reversing the resize restores the

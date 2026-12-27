@@ -379,14 +379,17 @@ fn a_prop_named_for_the_visit_takes_what_the_visit_passes() {
 }
 
 #[test]
-fn route_fragments_respect_web_reservations_at_each_mount() {
+fn route_fragments_respect_reserved_urls_at_each_mount() {
     let dir = super::diagnostics::App::new("fragment-reservations");
-    dir.write("app.json", r#"{"app":{"id":"dev.exact.edits","name":"Edits"},"web_routes":{"reserved_literals":true}}"#);
+    dir.write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.edits","name":"Edits"}}"#,
+    );
     let source = r#"routes nav:
   fragment Steps():
     sentence "sentence/:part" Home
   home "/" Home
-  special "/archive/new/edit/sentence/one" Home
+  special "/archive/:id/edit/sentence/one" Home
   cards "/cards/:id/edit" Editor:
     Steps()
   archive "/archive/:id/edit" Editor:
@@ -406,15 +409,39 @@ component Editor:
     let publish = || contract::compile_path_mapped_with_omissions(&path, false);
     assert!(contract::check_path(&path).ok);
     publish().unwrap();
-    let native = contract::compile_path_ported_for_target(&path, "ios")
-        .err()
-        .unwrap();
-    assert_eq!(native[0].id, "route-pattern");
-    assert!(native[0].message.contains("9:5"), "{:?}", native[0]);
+    let native = || contract::compile_path_ported_for_target(&path, "ios");
+    assert!(native().is_ok());
     dir.write("app.contract", &source.replace("\"two\"", "\"one\""));
     let report = contract::check_path(&path);
     let error = &report.diagnostics[0].error;
     assert_eq!(error.id, "route-unknown");
     assert!(error.message.contains("reserved for special"), "{error}");
     assert_eq!(publish().err().unwrap()[0], *error);
+    assert_eq!(native().err().unwrap()[0], *error);
+}
+
+#[test]
+fn a_named_path_is_compared_with_the_decoded_literal() {
+    let dir = super::diagnostics::App::new("escaped-reservation");
+    let source = r#"routes nav:
+  home "/" Home
+  draft "/notes/a%20b" Home
+  note "/notes/:id" Home
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    link "Note" href=path("note", "a b")
+"#;
+    let path = dir.write("app.contract", source);
+    let error = &contract::check_path(&path).diagnostics[0].error;
+    assert_eq!(error.id, "route-unknown", "{error}");
+    assert!(
+        error.message.contains("/notes/a%20b is reserved for draft"),
+        "{error}"
+    );
+    dir.write("app.contract", &source.replace("a b", "a%20b"));
+    assert!(contract::check_path(&path).ok);
 }

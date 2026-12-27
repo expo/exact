@@ -10,6 +10,8 @@ private final class DrawingWindow: NSWindow {
 }
 
 final class SessionView: NSView {
+  var editorData: SessionView { self }
+  weak var glyphAnchor: MacGlyphTextView?
   var scrollReports: SessionView { self }
   var textImages: MacRowImages?
   let font = NSFont.systemFont(ofSize: 14)
@@ -94,7 +96,7 @@ private func checkDrawing() {
     contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
   let host = SessionView(frame: frame)
   window.contentView = host
-  let store = MacVectorStore()
+  let store = MacVectorStore(data: Data())
   store.installIcon()
   let a = SceneVectorView(frame: frame)
   let b = SceneVectorView(frame: frame)

@@ -347,3 +347,41 @@ fn only_keyed_or_reloadable_windows_link_back_history() {
         }
     }
 }
+
+#[test]
+fn package_views_and_context_clicks_select_shown_input_before_a_view_mounts() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Ready\"\n").unwrap();
+    for (native_views, context_events) in [(false, false), (true, false), (false, true)] {
+        let hosts = super::super::swift_hooks::SwiftHooks {
+            native_views,
+            context_events,
+            ..Default::default()
+        };
+        let shown = hosts.needs_shown_input(false);
+        let inputs = CapturedInputs::for_plan(&plan, false, false, false, shown);
+        let expected = native_views || context_events;
+        assert_eq!(inputs.is_some_and(|inputs| inputs.shown), expected);
+        assert_eq!(hosts.needs_native_hints(&plan), expected);
+    }
+}
+
+#[test]
+fn only_a_frame_timer_links_the_display_link_and_the_120_hz_key() {
+    for (interval, framed) in [("100", false), ("frame", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action tick:\n    n = n + 1\n  task t mount:\n    every({interval}, tick)\n  view:\n    text `${{n}}`\n"
+        ))
+        .unwrap();
+        assert_eq!(crate::selection::frame_timers(&plan), framed);
+        let mut swift = String::new();
+        super::super::swift_hooks::SwiftHooks {
+            clock: true,
+            captured_clock: true,
+            frame_timers: framed,
+            ..Default::default()
+        }
+        .emit(&mut swift);
+        assert_eq!(swift.contains("CADisplayLink("), framed);
+        assert_eq!(swift.contains("struct FrameWake {"), !framed);
+    }
+}

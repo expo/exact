@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-use exact_plan::{Plan, TypeKind, TypesId, Value};
+use exact_plan::{Plan, SlotsId, TypeKind, TypesId, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -124,6 +124,12 @@ pub fn save(plan: &Plan, ty: TypesId, value: &Value) -> Option<String> {
     (text.len() <= PERSIST_LIMIT).then_some(text)
 }
 
+/// What a host logs when [`save`] refuses the value of the state `name`.
+pub fn not_saved(name: &str) -> String {
+    let limit = PERSIST_LIMIT / 1024;
+    format!("Exact did not save {name}. The next start reads the last saved value. Keep its JSON within {limit} KiB.")
+}
+
 /// The value in kept text: `None` when any part of it no longer fits `ty`.
 pub fn restore(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
     if text.len() > PERSIST_LIMIT {
@@ -134,6 +140,23 @@ pub fn restore(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
         None => text,
     };
     decode(plan, ty, text).filter(|value| value.conforms(plan, ty))
+}
+
+/// The value in the text that a host kept for the state `id`. `log` hears when the state cannot
+/// take it, and nothing of the text.
+pub fn restore_state(
+    plan: &Plan,
+    id: SlotsId,
+    text: &[u8],
+    log: impl FnOnce(&str),
+) -> Option<Value> {
+    let slot = plan.slot(id);
+    let value = restore(plan, slot.ty, text);
+    if value.is_none() {
+        let name = plan.str(slot.name);
+        log(&format!("Exact did not read {name}, so the state starts from its declared value. What was saved is too long or does not fit the state's type."));
+    }
+    value
 }
 
 /// Decode `text` as a value of type `ty`: `None` when it does not fit.

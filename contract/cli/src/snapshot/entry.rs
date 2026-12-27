@@ -515,7 +515,7 @@ fn viewport_shape(
     let name = &declared.name;
     for field in &declared.fields {
         if field.name == "segments" {
-            viewport_segments(&field.ty, file, left_out, at)?;
+            viewport_boxes(&field.ty, "segments", file, left_out, at)?;
             continue;
         }
         let expected = match field.name.as_str() {
@@ -528,11 +528,19 @@ fn viewport_shape(
             | "horizontalViewportSegments"
             | "verticalViewportSegments"
             | "keyboardHeight" => "number",
-            "prefersReducedMotion"
+            "fullscreen"
+            | "prefersReducedMotion"
             | "prefersReducedTransparency"
+            | "differentiateWithoutColor"
+            | "showBorders"
             | "accessibilityTextSize"
             | "arrangementAvailable" => "bool",
             "devicePixelRatio" => "option<number>",
+            "anyPointer" => "string[]",
+            "visualViewport" => {
+                viewport_boxes(&field.ty, "visualViewport", file, left_out, at)?;
+                continue;
+            }
             other if exact_plan_analysis::viewport::FIELDS.contains(&other) => "string",
             _ => {
                 return Err(fail(format!("`{}`: `{name}` has a field `{}` the viewport fact does not supply; its fields are {}", super::VIEWPORT_SLOT, field.name, exact_plan_analysis::viewport::FIELDS.join(", "))));
@@ -540,6 +548,9 @@ fn viewport_shape(
         };
         let fits = match &field.ty {
             TypeExpr::Named(n, _) => n == expected,
+            TypeExpr::List(inner, _) if expected == "string[]" => {
+                matches!(inner.as_ref(), TypeExpr::Named(n, _) if n == "string")
+            }
             TypeExpr::Option(inner, _) if expected == "option<number>" => {
                 matches!(inner.as_ref(), TypeExpr::Named(n, _) if n == "number")
             }
@@ -552,30 +563,52 @@ fn viewport_shape(
     Ok(())
 }
 
-fn viewport_segments(
+/// Check the records of numbers among the viewport's fields: the list `segments` and the one
+/// record `visualViewport`.
+fn viewport_boxes(
     ty: &TypeExpr,
+    fact: &str,
     file: &File,
     left_out: &[&str],
     at: Span,
 ) -> Result<(), Vec<CompileError>> {
     let fail = |message| vec![refusal("snapshot-viewport", message, at)];
-    let record = match ty {
-        TypeExpr::List(inner, _) => match inner.as_ref() {
-            TypeExpr::Named(name, _) => file.shapes.iter().find(|shape| &shape.name == name),
-            _ => None,
-        },
+    let (what, suffix, free, numbers) = if fact == "segments" {
+        (
+            "a list of a declared rectangle record",
+            "[]",
+            "Segment",
+            &["x", "y", "width", "height"][..],
+        )
+    } else {
+        (
+            "a declared record",
+            "",
+            "VisualViewport",
+            &["width", "height", "offsetLeft", "offsetTop", "scale"][..],
+        )
+    };
+    let named = match ty {
+        TypeExpr::List(inner, _) if fact == "segments" => inner.as_ref(),
+        ty => ty,
+    };
+    let list = matches!(ty, TypeExpr::List(..)) == (fact == "segments");
+    let record = match named {
+        TypeExpr::Named(name, _) if list => file.shapes.iter().find(|shape| &shape.name == name),
         _ => None,
     };
     let Some(record) = record else {
-        let name = contract_types::free_type_name(file, left_out, "Segment");
-        return Err(fail(format!("`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: {name}[]` and `type {name} = {{ x: number, y: number, width: number, height: number }}`")));
+        let name = contract_types::free_type_name(file, left_out, free);
+        let fields = numbers.join(": number, ");
+        return Err(fail(format!("`snapshot_viewport.{fact}` needs {what}; declare `{fact}: {name}{suffix}` and `type {name} = {{ {fields}: number }}`")));
     };
     for field in &record.fields {
-        if !["x", "y", "width", "height"].contains(&field.name.as_str()) {
-            return Err(fail(format!("`snapshot_viewport.segments`: `{}` has a field `{}` the viewport fact does not supply; use only `x`, `y`, `width` and `height`", record.name, field.name)));
+        if !numbers.contains(&field.name.as_str()) {
+            let (last, rest) = numbers.split_last().unwrap();
+            return Err(fail(format!("`snapshot_viewport.{fact}`: `{}` has a field `{}` the viewport fact does not supply; use only `{}` and `{last}`", record.name, field.name, rest.join("`, `"))));
         }
         if !matches!(&field.ty, TypeExpr::Named(name, _) if name == "number") {
-            return Err(fail(format!("`snapshot_viewport.segments`: `{}.{}` is `number` in the viewport fact; declare it `{}: number`", record.name, field.name, field.name)));
+            return Err(fail(format!("`snapshot_viewport.{fact}`: `{}.{}` is `number` in the viewport fact; declare it `{}: number`", record.name, field.name, field.name)));
         }
     }
     Ok(())
@@ -748,6 +781,26 @@ fn compile_widget(
     )
 }
 
+/// The names of `root` and of every component that it uses.
+pub(super) fn reached(file: &File, root: &str) -> HashSet<String> {
+    let mut reached = HashSet::from([root.to_owned()]);
+    loop {
+        let before = reached.len();
+        for c in &file.components {
+            if reached.contains(&c.name) {
+                Node::walk(&c.view).for_each(|n| {
+                    if let Node::Use { name, .. } = n {
+                        reached.insert(name.clone());
+                    }
+                });
+            }
+        }
+        if reached.len() == before {
+            return reached;
+        }
+    }
+}
+
 pub(super) fn compile_file(
     mut file: File,
     widget: &RenderEntry<'_>,
@@ -800,22 +853,7 @@ pub(super) fn compile_file(
         0,
     )
     .map_err(|m| fail(format!("entry {} preview: {m}", widget.kind)))?;
-    let mut reached = HashSet::from([root.name.clone()]);
-    loop {
-        let before = reached.len();
-        for c in &file.components {
-            if reached.contains(&c.name) {
-                Node::walk(&c.view).for_each(|n| {
-                    if let Node::Use { name, .. } = n {
-                        reached.insert(name.clone());
-                    }
-                });
-            }
-        }
-        if reached.len() == before {
-            break;
-        }
-    }
+    let reached = reached(&file, &root.name);
     file.components.retain(|c| reached.contains(&c.name));
     let routes = file.routes.take();
     file.tests.clear();

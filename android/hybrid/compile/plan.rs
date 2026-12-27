@@ -13,6 +13,13 @@ mod child_order;
 pub use child_order::needs_child_order;
 use child_order::possible;
 
+/// Whether one fixed text is the whole plan, so the product links the session for that alone.
+pub fn is_fixed_text(plan: &Plan) -> bool {
+    use exact_plan::input::TEXT_ROOT_TABLES;
+    exact_core_plan::plain_text_root(plan)
+        && Plan::decode_product::<TEXT_ROOT_TABLES, false>(&plan.encode()).is_ok()
+}
+
 pub fn needs_material_backdrop(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
         let bindings = || node_bindings(plan, &node);
@@ -53,12 +60,14 @@ pub fn needs_gestures(plan: &Plan) -> bool {
                 || b.is_prop(PropId::HeightDragFor)
                 || matches!(b.style_id(), Some(StyleId::Scale | StyleId::Transition))
         })
+        || exact_core_link::plan_uses_entry_keyframes(plan)
 }
 
-/// Whether the app has a field that can raise the software keyboard.
+/// Whether the app has a field or a canvas that can raise the software keyboard.
 pub fn uses_ime(plan: &Plan) -> bool {
     use exact_core_plan::vocab::NodeType::TextInput;
     plan.nodes.iter().any(|n| n.node_type == TextInput as u8)
+        || exact_core_plan::canvas_keyboard(plan, &[exact_plan::EventKind::Key])
 }
 
 pub fn reads_viewport_scheme(plan: &Plan) -> bool {
@@ -100,6 +109,14 @@ pub(crate) fn check_scene_wire(
     {
         return Err("Android plan, library and DEX disagree on the material backdrop. Rebuild the host for this plan.".into());
     }
+    let shapes = exact_vector::lower::binds_shapes(plan);
+    if shapes != has("EXACT_BOUND_SHAPES") || shapes != dex.contains("exact.android.BoundShapes") {
+        return Err("Android plan, library and DEX disagree on bound SVG shapes. Rebuild the host for this plan.".into());
+    }
+    let dashes = exact_vector::has_live_dashes(plan);
+    if dashes != has("EXACT_BOUND_DASHES") || dashes != dex.contains("exact.android.BoundDashes") {
+        return Err("Android plan, library and DEX disagree on bound SVG dashes. Rebuild the host for this plan.".into());
+    }
     Ok(())
 }
 
@@ -117,9 +134,13 @@ mod tests {
             (r#"rotate="30deg""#, false),
             (r#"translate="0px 10px""#, false),
             (r#"transition="scale 200ms ease""#, true),
+            (r#"animation="show 200ms""#, true),
+            (r#"animation="none""#, false),
+            (r#"-exact-exit-animation="show 200ms""#, false),
         ] {
-            let src =
-                format!("component App:\n  view:\n    column {binding}:\n      text \"Row\"\n");
+            let src = format!(
+                "keyframes show:\n  from opacity=0\n  to opacity=1\ncomponent App:\n  view:\n    column {binding}:\n      text \"Row\"\n"
+            );
             let plan = contract::compile(&src).unwrap();
             assert_eq!(needs_gestures(&plan), expected, "{binding}");
         }
@@ -174,6 +195,9 @@ mod tests {
                 "button \"OK\" buttonStyle=\"filled\" disabled=true",
                 true,
             ),
+            ("column", "view order=(raised ? 1 : 0)", true),
+            ("column", "view order=0", false),
+            ("view", "view order=1", false),
             ("column", "view scale=1", true),
             ("column", "view rotate=\"0deg\"", true),
             ("column", "image \"symbol:star\"", true),

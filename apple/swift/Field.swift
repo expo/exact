@@ -109,11 +109,14 @@ extension SessionView {
   func fieldCompletionInputsDrained<T>(_ remaining: T) {}
   func fieldCompletionInputSettled<T>(_ id: T) {}
   @inline(__always) func textInputReadsValue<T>(_ flags: T) -> Bool { true }
-  @inline(__always) private func permitsEdit<T>(_ flags: T) -> Bool { true }
+  @inline(__always) func permitsEdit<T>(_ flags: T) -> Bool { true }
   @inline(__always) func acceptFieldLength<T>(_ input: T, _ edit: (NSRange, String)?) -> Bool {
     true
   }
+  @inline(__always) func restoresText<T>(_ input: T) -> Bool { false }
   @inline(__always) func settleFieldLength<T>(_ input: T) {}
+  @inline(__always) func lengthLimit<T>(_ input: T) -> Int? { nil }
+  @inline(__always) func syncFieldPaste<T>(_ input: T, _ flags: UInt32) {}
   @inline(__always) func forgetFieldLength<T>(_ input: T) {}
   @inline(__always) func textInputIsChangeOnly<T>(_ flags: T) -> Bool { false }
   @inline(__always) func beginTextInputChange<T>(_ id: T, _ input: TextInputView) {}
@@ -247,7 +250,7 @@ extension SessionView: UITextFieldDelegate {
     func textInputChangeDraftPending(_ id: UInt32) -> Bool { changeDrafts[id]?.owner != nil }
   #endif
   #if FIELD_POLICY
-    private func permitsEdit(_ flags: UInt32) -> Bool {
+    func permitsEdit(_ flags: UInt32) -> Bool {
       if flags & SceneFlag.fieldPolicy == 0 { return true }
       return flags & SceneFlag.fieldReadonly == 0
         // A computed value with no reader is display-only (LLP 1172.011.000 D5).
@@ -319,13 +322,9 @@ extension SessionView: UITextFieldDelegate {
       let caret = field.caretRect(for: field.selectedTextRange?.end ?? field.endOfDocument)
       if !field.bounds.intersects(field.convert(caret, from: canvas)) {
         field.layoutIfNeeded()
-        var ancestor: UIView? = canvas
-        while let view = ancestor, view !== field {
-          if let scroll = view as? UIScrollView {
-            scroll.scrollRectToVisible(scroll.convert(caret, from: canvas), animated: false)
-            break
-          }
-          ancestor = view.superview
+        let inside = sequence(first: canvas, next: \.superview).prefix { $0 !== field }
+        if let scroll = inside.lazy.compactMap({ $0 as? UIScrollView }).first {
+          scroll.scrollRectToVisible(scroll.convert(caret, from: canvas), animated: false)
         }
       }
     } else {
@@ -334,6 +333,7 @@ extension SessionView: UITextFieldDelegate {
       input.textInputText = value
       if let observer, before != input.textInputSelection { observer.observe(input) }
     }
+    editorChanged(input)
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     clearTextInputPrivateCapture(id)
   }
@@ -345,7 +345,7 @@ extension SessionView: UITextFieldDelegate {
     else { return false }
     guard let replacing else { return permitsEdit(node.flags) }
     return input.markedTextRange != nil
-      || permitsEdit(node.flags) && acceptFieldLength(input, replacing)
+      || (permitsEdit(node.flags) || restoresText(input)) && acceptFieldLength(input, replacing)
   }
   func revealInputCaret(_ input: TextInputView) {
     #if SCROLL
@@ -454,12 +454,14 @@ extension SessionView: UITextFieldDelegate {
         font: platformFont(id), adjustsFont: snapshot.font(id) == nil, color: color,
         alignment: alignment)
     }
+    if let field { applyFieldSpacing(field, id) }
     applyTextInputDirection(id, input)
   }
   func fieldFace(_ id: UInt32) {
     guard let snapshot, let node = snapshot.node(id), let input = views[id] as? TextInputView
     else { return }
     applyControlHint(input, node, snapshot)
+    syncFieldPaste(input, node.flags)
     applyEditorStyle(id, input, snapshot)
     guard textInputReadsValue(node.flags) else { return }
     let value = snapshot.text(id)
@@ -479,6 +481,8 @@ extension SessionView: UITextFieldDelegate {
       writeTextInput(id, input, value, from: previous, source: .assignment)
     }
   }
+  // RangeCommits.swift supplies the TextInputView overload when the plan selects it.
+  @inline(__always) private func editorChanged<T>(_: T) {}
   @objc func edit(_ field: UITextField) {
     textInputDidEdit(field)
   }

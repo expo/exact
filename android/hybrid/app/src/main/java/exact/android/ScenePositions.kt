@@ -54,6 +54,8 @@ internal fun SceneState.applyPositionsDelta(
         }
     }
     if (trackNv && movedAny) nativeViewLayoutSeq++
+    if (SHARED_ELEMENTS) shared.prune(this)
+    if (MOTION_TRANSACTION) readStill(buf)
     if (layoutMotion.commit(false)) rebuildGestureAncestors()
 }
 
@@ -175,6 +177,7 @@ internal fun SceneState.readGestureAndReorderTails(
                     val lid = decodeStrictUtf8(buf.array(), base, idLen)
                     val grp = decodeStrictUtf8(buf.array(), base + idLen, rawLen - idLen)
                     val meta = ReorderListMeta(nodeId, lid, grp, index)
+                    if (TILE_REORDER) meta.tiles = flags and 4 != 0
                     reorderLists.add(meta)
                     listsByNode[nodeId] = meta
                 }
@@ -254,7 +257,9 @@ internal fun SceneState.readAxValTail(
                 }
                 val vnode = nodeById(vid)
                 check(vnode != null) { "missing node $vid for AXVL entry" }
-                if (PROGRESS && vnode.kind == KIND_PROGRESS && vnode.axValue != value) markEnclosingRowDirty(vid)
+                if ((PROGRESS && vnode.kind == KIND_PROGRESS || SLIDERS && vnode.kind == KIND_RANGE) && vnode.axValue != value) {
+                    markEnclosingRowDirty(vid)
+                }
                 vnode.axValue = value
                 val prevVal = valuedPrev?.get(vid)
                 if (prevVal != null && prevVal != value && stateChanged != null) {

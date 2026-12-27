@@ -1,6 +1,40 @@
 import {expect, test} from 'bun:test';
 import {join} from 'node:path';
+import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {once} from './differential.mjs';
+
+const table = `component App:
+  state log = ""
+  action note(what: string):
+    log = log + what
+  view:
+    column:
+      column role="table" aria-label="People" width=600:
+        row role="row" press=note("O") tabindex=0 height=60 gap=40 testId="ada":
+          row role="cell" width=300 height=60:
+            text "Ada Lind"
+          row role="cell" width=100:
+            button "Role" press=note("R")
+        row role="row" press=note("G") tabindex=0 height=60 user-select="none":
+          text "Grace"
+      text log testId="log"
+`;
+// Drags the pointer over the element's text. A drag that starts in selected text moves that text
+// or clears the selection, so nothing is selected at the start.
+async function select(page, locator, part = 1) {
+  const {x, y, width, height} = await locator.evaluate(node => {
+    getSelection().removeAllRanges();
+    const words = document.createRange();
+    words.selectNodeContents(node);
+    return words.getBoundingClientRect().toJSON();
+  });
+  await page.mouse.move(x + 1, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width * part / 2, y + height / 2);
+  await page.mouse.move(x + width * part - 1, y + height / 2);
+  await page.mouse.up();
+  return page.evaluate(() => String(getSelection()));
+}
 
 const widgets = `component App:
   state log = ""
@@ -43,6 +77,21 @@ const widgets = `component App:
             text "Wrapped"
       text log testId="log"
 `;
+
+const locked = `      fieldset testId="group":
+        button press=add:
+          text "Add"
+      text count.toString() testId="count"
+`;
+// Presses the button while its group is inert and then disabled, and unlocks the group again.
+const pressLocked = page => page.getByText('Add', {exact:true}).evaluate(n => {
+  const group = n.closest('fieldset');
+  for (const lock of ['inert', 'disabled']) {
+    group[lock] = true;
+    n.click();
+    group[lock] = false;
+  }
+});
 
 export function registerPressRoles(publish, visit, build) {
   for (const dev of [false, true]) {
@@ -109,6 +158,47 @@ export function registerPressRoles(publish, visit, build) {
       });
     });
   }
+  for (const [engine, dev] of [['chromium', false], ['chromium', true], ['firefox', false], ['webkit', false]]) test(`a drag that selects text in a row is not one of its widget presses in ${engine} (dev=${dev})`, async () => {
+    const html = publish(`widget-selection-${engine}-${dev}`, table, dev);
+    const host = engine === 'chromium' ? undefined : await suiteBrowser(engine);
+    const check = async (page, url) => {
+      await page.goto(url.href);
+      const heard = async text => {
+        const log = page.getByTestId('log');
+        await log.filter({hasText: new RegExp('^' + text + '$')}).waitFor({timeout: 2000});
+      };
+      const name = page.getByText('Ada Lind'), row = page.getByTestId('ada');
+      const part = await select(page, name, .6);
+      expect(part).not.toBe('');
+      expect('Ada Lind').toContain(part);
+      // The release beside the text is a click on the row itself.
+      expect(await select(page, name, 1.4)).toContain('Ada');
+      await page.getByRole('button', {name: 'Role'}).click();
+      await heard('R');
+      await row.press('Enter');
+      await heard('RO');
+      await name.click();
+      await heard('ROO');
+      // Quick clicks select a word and then the paragraph.
+      await name.click({clickCount: 3});
+      await heard('ROOOOO');
+      await page.evaluate(() => getSelection().selectAllChildren(document.body));
+      await page.getByText('Grace').click();
+      await heard('ROOOOOG');
+    };
+    try {
+      await visit(html, check, undefined, host);
+      if (!host && !dev) for (const [from, to] of [
+        ['selects=true', 'selects=false'], ['if(selects&&', 'if('], ['e.detail===1&&', ''],
+      ]) {
+        const seeded = visit(once(html, from, to), check);
+        expect(await seeded.then(() => 'accepted', () => 'refused'), from).toBe('refused');
+      }
+    } finally {
+      await host?.close();
+    }
+  }, 60000);
+
   test('widget presses come before app shortcuts', async () => {
     const {result, out} = build('press-shortcuts', `component App:
   state log = ""
@@ -144,6 +234,7 @@ export function registerPressRoles(publish, visit, build) {
       for (const host of await page.locator('body > div').all()) {
         await host.getByText('Open', {exact:true}).press('Enter');
         await host.getByRole('button', {name:'Add'}).press('Space');
+        expect(await select(page, host.getByText('Apple'))).toContain('A');
       }
       expect(await page.getByTestId('log').allTextContents()).toEqual(['HT0','HT0']);
     }, path => path === '/index.js' ? new Response(Bun.file(join(out, path))) : undefined);
@@ -189,12 +280,15 @@ ${pad}`, false);
     const routes = 'routes nav:\n  home "/" render=build\n' + [...'abcd'].map(n => `  ${n} "/${n}" render=build\n`).join('');
     const {result, out} = build('press-lazy-' + shared, `${shared ? routes : ''}component App:
   state on = true
+  state count = 0
   action toggle:
     on = !on
+  action add:
+    count = count + 1
 ${shared ? '  action visit:\n    nav = go(nav, "/a")\n' : ''}  view:
     column:
       text "▸" aria-hidden=true press=toggle
-      if on:
+${locked}      if on:
         text "Active"
 ${shared ? '      button "Go" press=visit\n      text top(nav).name\n' : ''}${pad}`, false);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
@@ -202,10 +296,35 @@ ${shared ? '      button "Go" press=visit\n      text top(nav).name\n' : ''}${pa
     let held = 0;
     await visit(await Bun.file(join(out,'index.html')).text(), async (page, url) => {
       await page.goto(url.href, {waitUntil:'commit'});
+      await pressLocked(page);
+      expect(await select(page, page.getByText('▸'))).toBe('▸');
       await page.getByText('▸').click();
       loaded.resolve();
-      await page.getByText('Hidden 0', {exact:true}).waitFor();
+      await page.waitForLoadState();
+      expect(await page.getByText('Hidden 0', {exact:true}).count()).toBe(1);
+      expect(await page.getByTestId('count').textContent()).toBe('0');
+      await page.getByText('Add').click();
+      expect(await page.getByTestId('count').textContent()).toBe('1');
       expect(held).toBe(shared ? 1 : 0);
     }, path => path.endsWith('.js') ? (held++, loaded.promise.then(() => new Response(Bun.file(join(out,path)), {headers:{'content-type':'text/javascript'}}))) : undefined);
+  });
+
+  test('a sleeping page wakes for no press on a locked button', async () => {
+    const storefront = await Bun.file(new URL('../fixtures/storefront/app.contract', import.meta.url)).text();
+    // Tabs would start the page at once.
+    const {result, out} = build('press-wake', storefront.replaceAll(/ role="tab(list)?"/g, '')
+      .replace('  state faqOpen', '  state count = 0\n  action add:\n    count = count + 1\n  state faqOpen')
+      .replace('      if current.name == "home":', `${locked}      if current.name == "home":`), false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const loaded = Promise.withResolvers();
+    await visit(await Bun.file(join(out,'index.html')).text(), async (page, url) => {
+      await page.goto(url.href);
+      await pressLocked(page);
+      await page.getByText('Add', {exact:true}).click();
+      loaded.resolve();
+      const count = page.getByTestId('count');
+      await count.filter({hasText:/[1-9]/}).waitFor();
+      expect(await count.textContent()).toBe('1');
+    }, path => path.endsWith('.js') ? loaded.promise.then(() => new Response(Bun.file(join(out,path)), {headers:{'content-type':'text/javascript'}})) : undefined);
   });
 }

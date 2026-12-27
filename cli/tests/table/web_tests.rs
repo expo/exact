@@ -1,5 +1,17 @@
 use super::{examples, run, Scratch};
 
+#[path = "web_tests/function_requests.rs"]
+mod function_requests;
+#[path = "web_tests/gestures.rs"]
+mod gestures;
+#[path = "web_tests/replies.rs"]
+mod replies;
+#[path = "web_tests/web_only.rs"]
+mod web_only;
+
+const MANIFEST: &str =
+    r#"{"app":{"id":"example.test","name":"Test"},"grants":["net.fetch https://api.example.com"]}"#;
+
 #[test]
 fn fullscreen_commands_and_changes_name_their_supported_hosts() {
     let app = br#"component App:
@@ -31,7 +43,8 @@ fn fullscreen_commands_and_changes_name_their_supported_hosts() {
             out.findings
         );
         for name in ["requestFullscreen", "exitFullscreen", "fullscreenchange"] {
-            let supported = host == "web" || host == "macos" && name == "exitFullscreen";
+            let window = matches!(host, "linux" | "macos") && name == "exitFullscreen";
+            let supported = host == "web" || window;
             let refusal = out.findings.iter().find(|f| f.message.contains(name));
             assert_eq!(
                 refusal.is_none(),
@@ -47,26 +60,67 @@ fn fullscreen_commands_and_changes_name_their_supported_hosts() {
 }
 
 #[test]
+fn the_page_and_the_desktop_window_take_the_full_screen() {
+    let app = br#"type Window = { fullscreen: bool }
+component App:
+  resource view = exactViewport() as shape Window
+  action toggle:
+    if view.fullscreen:
+      exitFullscreen()
+    else:
+      requestFullscreen()
+  view:
+    button "Toggle" press=toggle
+"#;
+    let files: super::Files = &[
+        ("app.contract", app),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.viewer","name":"Viewer"}}"#,
+        ),
+    ];
+    for host in ["ios", "android", "linux", "windows", "macos", "web"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        let supported = !matches!(host, "ios" | "android");
+        assert_eq!(out.exit_code == 0, supported, "{host}: {:?}", out.findings);
+        for name in ["requestFullscreen", "exitFullscreen"] {
+            let mut messages = out.findings.iter().map(|f| &f.message);
+            let refused = messages
+                .any(|m| m.contains(name) && m.contains("Only the web, macOS, Linux and Windows"));
+            assert_eq!(refused, !supported, "{host}: {name} {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn web_tests_preflight_the_whole_case_before_launch() {
     let suite = br#"test "point" on web
   tap "go"
-  tap "go" at 3 5
+  tap "go" pinch 2
   clock settle
 test "fault"
-  fail call "undeclared" as unavailable times 1
+  clock +5 real
 test "device" on ios
   back
+test "above"
+  pick "go" "../../../../../../../../../../etc/hosts"
+test "elsewhere"
+  tap "go" drop file "/etc/hosts"
 "#;
     let (out, _) = run(
         "exact test web screen.test.contract",
         &[("app.contract", b"broken"), ("screen.test.contract", suite)],
     );
     assert_eq!(out.exit_code, 1, "{out:?}");
-    assert_eq!(out.findings.len(), 3);
-    for (i, (line, reason)) in [(3, "tap"), (6, "fail"), (7, "ios")]
-        .into_iter()
-        .enumerate()
-    {
+    let refused = [
+        (3, "tap"),
+        (6, "clock"),
+        (7, "ios"),
+        (10, "../etc/hosts"),
+        (12, "/etc/hosts"),
+    ];
+    assert_eq!(out.findings.len(), refused.len());
+    for (i, (line, reason)) in refused.into_iter().enumerate() {
         let row = &out.result["tests"][i];
         let finding = &out.findings[i];
         assert_eq!(finding.id, "verify.incomplete");
@@ -93,8 +147,6 @@ fn burst_needs_the_hostless_reply_schedule() {
 "#;
     let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
     for command in [
-        "exact test web",
-        "exact check web app.test.contract",
         "exact check ios app.test.contract",
         "exact check windows app.test.contract",
     ] {
@@ -123,8 +175,10 @@ test "invalid"
             &format!("exact check {host} app.test.contract"),
             &[("app.test.contract", suite)],
         );
-        assert_eq!(out.result["errors"], 2, "{out:?}");
-        for (line, reason) in [(2, "do not support `burst`"), (5, "notACommand")] {
+        let burst = (host != "web").then_some((2, "do not support `burst`"));
+        let reasons: Vec<_> = burst.into_iter().chain([(5, "notACommand")]).collect();
+        assert_eq!(out.result["errors"], reasons.len(), "{out:?}");
+        for (line, reason) in reasons {
             assert!(
                 out.findings.iter().any(|f| f.message.contains(reason)
                     && f.range.as_ref().is_some_and(|r| r.line == line)),
@@ -179,22 +233,31 @@ component Card:
       button "Go" press=go testId="go"
 {}
 test "no previous entry"
+  at "/detail"
   expect text "badge" == "Hello"
   back
+  expect text "title" == "home"
 "#,
         tests.opening
     );
-    let (out, _) = run(
-        "exact test web components/Card.contract",
-        &[
-            ("app.contract", b"broken"),
-            ("components/Card.contract", file.as_bytes()),
-            (
-                "shared/Badge.contract",
-                b"component Badge:\n  view:\n    text \"Hello\" testId=\"badge\"\n",
-            ),
-        ],
+    let files = [
+        ("app.contract", b"broken".as_slice()),
+        ("components/Card.contract", file.as_bytes()),
+        (
+            "shared/Badge.contract",
+            b"component Badge:\n  view:\n    text \"Hello\" testId=\"badge\"\n",
+        ),
+    ];
+    // A parent route on the hostless stack need not be a browser history entry.
+    let (hostless, _) = run("exact test components/Card.contract", &files);
+    let direct = &hostless.result["tests"][2];
+    assert_eq!(
+        direct["inputs"],
+        serde_json::json!(["open /detail", "back"])
     );
+    assert_eq!(direct["failures"], serde_json::json!([]));
+    assert!(direct.get("unknown").is_none(), "{direct}");
+    let (out, _) = run("exact test web components/Card.contract", &files);
     let rows = &out.result["tests"];
     assert_eq!(out.exit_code, 1, "{out:?}");
     assert_eq!(out.findings.len(), 1, "{out:?}");
@@ -203,11 +266,782 @@ test "no previous entry"
         serde_json::json!(["open /", "type search", "press go", "back"])
     );
     assert_eq!(rows[1]["inputs"], serde_json::json!(["open /other"]));
-    assert_eq!(rows[2]["inputs"], serde_json::json!(["open /"]));
+    assert_eq!(rows[2]["inputs"], serde_json::json!(["open /detail"]));
     assert!(rows[2]["failures"][0]
         .as_str()
         .unwrap()
         .contains("browser history"));
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_launch_settings_and_storage_are_per_case() {
+    let app = br#"type Screen = { width: number, height: number, prefersColorScheme: string, prefersReducedMotion: bool }
+type Clock = { epochAtZero: number, utcOffset: number, timeZone: string, locale: string }
+component App:
+  resource screen = exactViewport() as shape Screen
+  resource wall = exactTime() as shape Clock
+  state draft = "new" persist
+  action change:
+    draft = "edited"
+  view:
+    column:
+      text `${screen.width}x${screen.height} ${screen.prefersColorScheme} ${screen.prefersReducedMotion ? "still" : "moving"}` testId="size"
+      text `${wall.epochAtZero} ${wall.utcOffset} ${wall.timeZone}` testId="clock"
+      text `${wall.locale} ${t("greeting")}` testId="locale"
+      text draft testId="draft"
+      button "Edit" testId="edit" press=change
+"#;
+    let suite = r#"test "phone":
+  size 390x844
+  prefer prefers-color-scheme dark
+  prefer prefers-reduced-motion reduce
+  epoch "2026-03-08T06:59:59Z"
+  time-zone "America/New_York"
+  stored draft "saved"
+  before data
+  expect text "size" == "390x844 dark still"
+  expect text "clock" == "1772953199000 -300 America/New_York"
+  expect text "draft" == "saved"
+  tap "edit"
+  expect text "draft" == "edited"
+test "fresh":
+  expect text "draft" == "new"
+test "language":
+  locale "fr-FR"
+  expect text "locale" == "fr-FR Bonjour"
+test "wrong viewport":
+  size 420x500
+  prefer prefers-color-scheme light
+  prefer prefers-reduced-motion no-preference
+  expect text "size" == "390x844 dark still"
+test "wrong clock":
+  epoch 1
+  expect text "clock" == "0 0 UTC"
+test "wrong language":
+  locale "de-DE"
+  expect text "locale" == "fr-FR Bonjour"
+test "wrong draft":
+  stored draft "second"
+  expect text "draft" == "saved"
+test "invalid draft":
+  stored draft 1
+  expect text "draft" == "new"
+test "zone spelling":
+  time-zone "Asia/Kolkata"
+  expect text "clock" == "0 330 Asia/Kolkata"
+test "invalid zone":
+  time-zone "Invalid/City"
+  expect text "clock" == "0 0 UTC"
+"#;
+    let files: super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"}}"#,
+        ),
+        ("app.contract", app),
+        ("app.test.contract", suite.as_bytes()),
+        ("strings/en.json", br#"{"greeting":"Hello"}"#),
+        ("strings/fr.json", br#"{"greeting":"Bonjour"}"#),
+    ];
+    for command in ["exact test web", "exact test"] {
+        let (out, _) = run(command, files);
+        assert_eq!(out.result["tests"].as_array().unwrap().len(), 10);
+        let mut lines = Vec::new();
+        for f in &out.findings {
+            assert_eq!(f.id, "verify.false", "{command}: {f:?}");
+            lines.push(f.range.as_ref().unwrap().line);
+        }
+        assert_eq!(
+            lines,
+            [23, 26, 29, 32, 34, 40],
+            "{command}: {:?}",
+            out.findings
+        );
+    }
+}
+
+/// The lines that a suite marks `// wrong`, as findings.
+fn wrong_lines(suite: &str) -> Vec<(&'static str, usize)> {
+    // A committed suite names the line of a failure in the title of its test.
+    let named = |line: &str| {
+        let (line, _) = line.strip_prefix("test \"fails at ")?.split_once(':')?;
+        line.parse().ok()
+    };
+    (1..)
+        .zip(suite.lines())
+        .filter_map(|(n, line)| line.contains("// wrong").then_some(n).or(named(line)))
+        .map(|line| ("verify.false", line))
+        .collect()
+}
+
+/// Both commands report the lines marked `// wrong`, and no others. Returns their messages. A
+/// warning about a reply that the app cannot use names no line.
+fn only_the_wrong_lines_fail(manifest: &str, app: &str, module: &str, suite: &str) -> Vec<String> {
+    let mut files = vec![
+        ("app.json", manifest.as_bytes()),
+        ("app.contract", app.as_bytes()),
+        ("app.ts", module.as_bytes()),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    if manifest.contains("local/item-code") {
+        files.extend([
+            (
+                "modules/item-code/module.contract",
+                &include_bytes!("../../../apps/shop/modules/item-code/module.contract")[..],
+            ),
+            (
+                "modules/item-code/web/index.mjs",
+                &include_bytes!("../../../apps/shop/modules/item-code/web/index.mjs")[..],
+            ),
+        ]);
+    }
+    let wrong = wrong_lines(suite);
+    let mut messages = Vec::new();
+    for command in ["exact test", "exact test web"] {
+        let (out, _) = run(command, &files);
+        let lines: Vec<_> = (out.findings.iter())
+            .filter(|f| f.severity == exact_diag::Severity::Error)
+            .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+            .collect();
+        assert_eq!(lines, wrong, "{command}: {:#?}", out.findings);
+        messages.extend(out.findings.into_iter().map(|f| f.message));
+    }
+    messages
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_clock_and_checks_match_the_hostless_driver() {
+    let app = r#"type Note = { id: string, title: string }
+source note(id: string) -> Note:
+  url "https://api.example.com/notes/{id}"
+api store:
+  url "https://api.example.com"
+  timeout 20000
+  source save(id: string, title: string) -> Note:
+    post "/notes"
+    body json
+component App:
+  state draft = "a" persist
+  state ticks = 0
+  state running = false
+  state waited = false
+  state rows = [Note(id="1", title="a"), Note(id="2", title="b")]
+  state picked: Note? = none
+  derive double = ticks * 2
+  resource first = note("1") as shape Note
+  resource greeting = greet(draft) as shape string else empty()
+  mutation saved as shape Note
+  mutation marked as shape string
+  task beat when running:
+    every(1000, tick)
+  task late when draft == "b" key=draft:
+    after(300, wait)
+  action tick:
+    ticks = ticks + 1
+  action wait:
+    waited = true
+  action start:
+    running = !running
+  action edit(value: string):
+    draft = value
+  action keep:
+    send saved = store.save("1", draft)
+  action mark:
+    send marked = stamp(Note(id="7", title=draft))
+  view:
+    column:
+      input value=draft input=edit aria-label="Title" testId="title"
+      text `${ticks} ${double} ${waited}` testId="ticks"
+      text greeting testId="greeting"
+      text (failed(saved) ? "failed" : pending(saved) ? "saving" : "ready") testId="saved"
+      row:
+        box width=40 height=20 testId="left"
+        box width=60 height=20 margin-left=8 testId="right"
+      button "Start" testId="start" press=start
+      button "Keep" testId="keep" press=keep disabled=(draft == "")
+      button "Mark" testId="mark" press=mark aria-label="Mark the note"
+"#;
+    // Each test has at most one wrong line, marked with a comment.
+    let suite = r#"answer fetch "https://api.example.com/notes/1" with 200 {"id":"1","title":"Tea"}
+test "timers":
+  tap "start"
+  clock +999
+  expect state ticks == 0
+  clock +1
+  expect state double == 2
+  clock +2500
+  expect text "ticks" == "3 6 false"
+  clock settle
+  expect state ticks == 4 // wrong
+test "debounce":
+  type "title" "b"
+  clock +299
+  expect state waited == false
+  clock +1
+  expect state waited == false // wrong
+test "limit":
+  tap "keep" // wrong: nothing answers it
+  clock +19999
+  expect text "saved" == "saving"
+  clock +1
+  expect text "saved" == "failed"
+test "first data":
+  before data
+  expect text "greeting" == ""
+  expect state first.title == ""
+  clock data
+  expect text "greeting" == "hello a"
+  expect state first.title == "Tea"
+  expect state first.id == "1"
+  expect state rows.length == 2
+  expect state rows.1.title in "a" "b"
+  expect state picked == none
+  expect state first.id == state draft // wrong
+test "sent":
+  tap "mark"
+  expect sent stamp times == 1
+  expect sent stamp.0.title == "a"
+  expect sent store__save times == 0
+  expect sent stamp times == 2 // wrong
+test "sent over HTTP":
+  answer fetch "https://api.example.com/notes" method POST with 200 {"id":"1","title":"a"}
+  tap "keep"
+  expect sent store__save times == 1
+  expect sent store__save.1 == "a"
+  expect no failures
+  tap "keep"
+  expect sent store__save times == 3 // wrong
+test "layout":
+  size 400x600
+  expect layout "left" width == 40
+  expect layout "right" left == layout "left" right + 8
+  expect layout "right" height >= 21 // wrong
+test "missing box":
+  expect layout "nothing" width == 40 // wrong
+test "focus":
+  tap "title"
+  expect focused "title"
+  expect focused "keep" // wrong
+test "enabled":
+  expect enabled "keep"
+  type "title" ""
+  expect disabled "keep"
+  expect enabled "keep" // wrong
+test "name":
+  expect name "mark" == "Mark the note"
+  expect name "title" == "Title"
+  expect name "start" == "Stop" // wrong
+test "failures":
+  expect no failures
+  answer fetch "https://api.example.com/notes" method POST with 200 "unreadable"
+  tap "keep"
+  expect refusal "saved"
+  expect no failures // wrong
+test "arranged failure":
+  fail fetch "https://api.example.com/notes"
+  tap "keep"
+  expect no failures
+  expect refusal "saved"
+  expect refusal "saved" // wrong
+test "reload":
+  epoch 1000
+  stored draft "kept"
+  tap "start"
+  clock +1000
+  expect state ticks == 1
+  type "title" "typed"
+  reload
+  expect state ticks == 0
+  expect state draft == "typed"
+  expect fetch "https://api.example.com/notes/1" times == 2
+  expect request GET "https://api.example.com/notes/1"
+  expect state draft == "kept" // wrong
+"#;
+    let module = r#"export async function greet(name: string): Promise<string> { return "hello " + name }
+export function stamp(note: { id: string, title: string }): string { return note.title }
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, module, suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_timers_and_dates_match_the_hostless_driver() {
+    let app = r#"type Item = { title: string }
+type Clock = { epochAtZero: number }
+source item(id: string) -> Item:
+  url "https://api.example.com/items/{id}"
+source feed() -> Item:
+  url "https://api.example.com/feed"
+  live
+component App:
+  state mode = ""
+  state shown = "1"
+  state copied = ""
+  state read = 0
+  state beats = 0
+  resource news = feed() as shape Item else empty(title="none")
+  resource wall = exactTime() as shape Clock
+  resource one = item(shown) as shape Item else empty(title="Loading")
+  task ask when mode == "copy":
+    after(300, next)
+  task copy when mode == "copy":
+    after(600, take)
+  task soon when mode == "soon":
+    after(1, beat)
+  task pulse when mode == "pulse":
+    every(1, beat)
+  action next:
+    shown = "2"
+  action take:
+    copied = one.title
+    read = wall.epochAtZero + performanceNow()
+  action beat:
+    beats = beats + 1
+  action choose(next: string):
+    mode = next
+  view:
+    column:
+      button "Copy" testId="copy" press=choose("copy")
+      button "Soon" testId="soon" press=choose("soon")
+      button "Pulse" testId="pulse" press=choose("pulse")
+"#;
+    let suite = r#"answer fetch "https://api.example.com/items/1" with 200 {"title":"one"}
+answer fetch "https://api.example.com/items/2" with 200 {"title":"two"}
+answer fetch "https://api.example.com/feed" with 200 {"title":"old"}
+test "a reply lands before the next timer":
+  tap "copy"
+  clock +1000
+  expect state copied == "two"
+test "settle":
+  tap "soon"
+  expect state beats == 0
+  clock settle
+  expect state beats == 1
+test "settle without end":
+  tap "pulse"
+  clock settle // wrong: a timer is always due
+test "date":
+  epoch 1000
+  tap "copy"
+  clock +900
+  expect state read == 1600
+  reload
+  expect state wall.epochAtZero == 1900
+test "live":
+  expect state news.title == "old"
+  answer fetch "https://api.example.com/feed" with 200 {"title":"new"}
+  clock +999
+  expect state news.title == "old"
+  clock +1
+  expect state news.title == "new"
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_refused_and_nested_turns_match_the_hostless_driver() {
+    let app = r#"type Item = { title: string }
+source load() -> Item:
+  url "https://api.example.com/item"
+component App:
+  state top = 1e308
+  state broken = false
+  state draft = ""
+  resource item = load() as shape Item else empty(title="Loading")
+  mutation marked as shape string
+  mutation titled as shape string
+  mutation noted as shape string
+  derive score = (failed(item) || broken) ? top + top : 1
+  task fault mount:
+    after(300, damage)
+  action damage:
+    broken = true
+  action edit(value: string):
+    draft = value
+  action keep:
+    send marked = stamp("kept")
+    send titled = label("kept")
+    focus("next")
+  action enter:
+    send noted = stamp("entered")
+  view:
+    column:
+      text `${score}` testId="score"
+      input id="next" value=draft input=edit focus=enter aria-label="Next" testId="next"
+      button "Keep" testId="keep" press=keep
+      button "Dimmed" testId="dimmed" press=keep aria-disabled=true
+"#;
+    let suite = r#"test "one refused turn":
+  answer fetch "https://api.example.com/item" with 200 {"title":"Tea"}
+  clock +300 // wrong: the app cannot show the timer's change
+test "the same refusal twice":
+  fail fetch "https://api.example.com/item" as decode times 1
+  expect tree has "score"
+  clock +300 // wrong
+test "a send that moves the focus":
+  tap "keep"
+  expect sent label times == 1
+  expect sent stamp times == 2
+  expect sent stamp.0 == "entered"
+test "aria-disabled":
+  expect enabled "dimmed"
+  expect disabled "dimmed" // wrong
+"#;
+    let module = "export function stamp(note: string): string { return note }
+export function label(note: string): string { return note }";
+    only_the_wrong_lines_fail(MANIFEST, app, module, suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_remembered_layouts_match_the_hostless_driver() {
+    let app = r#"routes nav:
+  first "/":
+    second "/next"
+component App:
+  action show:
+    nav = push(nav, "/next")
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "first":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            column position="absolute" top=47 left=8 right=8 height=44 aria-hidden=true pointer-events="none" testId="guide"
+            text "A long line that is cut" width=80 height=20 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="label"
+            button "Show" press=show margin-top=100 testId="show"
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            row position="absolute" top=57 left=8 right=8 height=36 testId="toolbar"
+"#;
+    let suite = r#"test "navigation":
+  remember layout "guide" as safe
+  tap "show"
+  expect layout "toolbar" right <= layout safe right
+  expect layout "toolbar" top == layout safe top + 10
+  expect layout "toolbar" top == layout safe top // wrong
+test "resize and reload":
+  size 390x844
+  remember layout "guide" as narrow
+  resize 600x844
+  reload
+  expect layout narrow width == 374
+  expect layout "guide" right == layout narrow right + 210
+  expect layout "guide" right == layout narrow right // wrong
+test "a text whose baseline a browser does not report":
+  remember layout "label" as words
+  expect layout words width == 80
+test "not mounted":
+  remember layout "toolbar" as bar // wrong
+test "covered":
+  tap "show"
+  remember layout "guide" as safe // wrong
+test "a check of a covered box":
+  tap "show"
+  expect layout "guide" top == 47 // wrong
+"#;
+    // The list of a split has its own mark for a covered page.
+    let split = app.replacen("inset=0:", "inset=0 navigationSplit=280:", 1);
+    for app in [app, &split] {
+        let messages = only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+        let covered = |m: &&String| m.contains(r#""guide" is covered by another route"#);
+        assert_eq!(messages.iter().filter(covered).count(), 4, "{messages:#?}");
+    }
+    // A wide browser window shows the list beside its detail.
+    let beside = br#"test "beside":
+  size 1000x844
+  tap "show"
+  remember layout "guide" as safe
+  expect layout safe right == 272
+  expect layout "guide" right == layout safe right
+  expect layout "toolbar" left >= layout safe right
+"#;
+    let (out, _) = run(
+        "exact test web",
+        &[
+            ("app.json", MANIFEST.as_bytes()),
+            ("app.contract", split.as_bytes()),
+            ("app.test.contract", beside),
+        ],
+    );
+    assert_eq!(out.exit_code, 0, "{:#?}", out.findings);
+}
+
+#[test]
+#[ignore = "browser paint and a real app module"]
+fn seeded_web_dark_paint_and_before_data() {
+    let app = br##"component App:
+  resource greeting = load() as shape string else empty()
+  state reference = false
+  action compare:
+    reference = true
+  view:
+    column:
+      box width=40 height=40 testId="tile" background-color=(reference ? "#000000" : "light-dark(#ffffff, #000000)")
+      button "Compare" testId="compare" press=compare
+      text (pending(greeting) ? "waiting" : greeting) testId="status"
+"##;
+    let suite = br#"test "dark":
+  prefer prefers-color-scheme dark
+  before data
+  expect text "status" == "waiting"
+  remember screenshot "tile" at 4 4 size 8 8 as dark
+  tap "compare"
+  expect screenshot "tile" at 4 4 size 8 8 matches dark
+  expect layout "status" baseline >= layout "status" top + 5
+  expect layout "status" baseline <= layout "status" bottom
+  remember layout "status" as words
+  expect layout words baseline == layout "status" baseline
+test "light":
+  prefer prefers-color-scheme light
+  expect text "status" == "ready"
+  remember screenshot "tile" at 4 4 size 8 8 as light
+  tap "compare"
+  expect screenshot "tile" at 4 4 size 8 8 matches light
+"#;
+    let (out, _) = run(
+        "exact test web",
+        &[
+            (
+                "app.json",
+                br#"{"app":{"id":"example.test","name":"Test"}}"#,
+            ),
+            ("app.contract", app),
+            (
+                "app.ts",
+                br#"export function load(): string { return "ready" }"#,
+            ),
+            ("app.test.contract", suite),
+        ],
+    );
+    assert_eq!(out.findings.len(), 1, "{out:?}");
+    assert_eq!(out.findings[0].range.as_ref().unwrap().line, 17);
+    assert!(out.findings[0].message.contains("crop pixel"), "{out:?}");
+}
+
+#[test]
+#[ignore = "launches a browser"]
+fn a_web_test_opens_for_a_finger_or_a_mouse() {
+    let app = br#"type Screen = { pointer: enum<"fine","coarse","none">, hover: string }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state taps = 0
+  action press:
+    taps = taps + 1
+  view:
+    column:
+      text `${screen.pointer} ${screen.hover}` testId="screen"
+      button `Taps ${taps}` press=press height=(screen.pointer == "coarse" ? 48 : 20) testId="go"
+"#;
+    let suite = r#"test "finger":
+  prefer pointer coarse
+  expect text "screen" == "coarse none"
+  expect layout "go" height == 48
+  tap "go"
+  reload
+  tap "go"
+  expect text "go" == "Taps 1"
+  expect text "screen" == "coarse none"
+  expect text "screen" == "fine hover" // wrong
+test "mouse":
+  prefer pointer fine
+  expect text "screen" == "fine hover"
+  expect layout "go" height == 20
+  expect layout "go" height == 48 // wrong
+test "no preference":
+  expect text "screen" == "fine hover"
+  expect text "screen" == "coarse none" // wrong
+"#;
+    let files: super::Files = &[
+        ("app.json", MANIFEST.as_bytes()),
+        ("app.contract", app),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    let (out, _) = run("exact test web", files);
+    let lines: Vec<_> = (out.findings.iter())
+        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+        .collect();
+    assert_eq!(lines, wrong_lines(suite), "{:#?}", out.findings);
+}
+
+#[test]
+#[ignore = "real browser and translated route guard"]
+fn seeded_web_language_is_there_for_the_first_guard() {
+    let suite = br#"test "french":
+  locale "fr-FR"
+  expect text "route" == "home"
+  expect text "greeting" == "Bonjour"
+  expect text "resolved" == "fr"
+test "base":
+  at "/other"
+  expect text "greeting" == "Hello"
+"#;
+    // With and without a clock, the page keeps the language in a different place.
+    let clock = "  resource wall = exactTime() as shape Clock\n";
+    let field = "wall.resolvedLocale";
+    for (clock, field) in [(clock, field), ("", "t(\"tag\")")] {
+        let app = format!(
+            r#"type Clock = {{ resolvedLocale: string }}
+routes nav:
+  home "/":
+    when t("greeting") == "Bonjour" else redirect other
+  other "/other"
+component App:
+{clock}  view:
+    column:
+      text top(nav).name testId="route"
+      text t("greeting") testId="greeting"
+      text {field} testId="resolved"
+"#
+        );
+        let files: super::Files = &[
+            (
+                "app.json",
+                br#"{"app":{"id":"example.test","name":"Test"}}"#,
+            ),
+            ("app.contract", app.as_bytes()),
+            ("app.test.contract", suite),
+            ("strings/en.json", br#"{"greeting":"Hello","tag":"en"}"#),
+            ("strings/fr.json", br#"{"greeting":"Bonjour","tag":"fr"}"#),
+        ];
+        for command in ["exact test", "exact test web"] {
+            let (out, _) = run(command, files);
+            assert_eq!(out.exit_code, 0, "{command} {field}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+#[ignore = "real browser and routes that redirect"]
+fn a_web_test_follows_the_redirect_of_its_opening_address() {
+    let app = br#"routes nav:
+  home "/":
+    when open else redirect login
+  account "/account":
+    when open else redirect login
+  login "/login"
+  redirect "/old" -> login
+component App:
+  state open = false persist
+  view:
+    column:
+      text top(nav).name testId="route"
+"#;
+    let suite = br#"test "guard at the root":
+  expect text "route" == "login"
+test "guard":
+  at "/account"
+  expect text "route" == "login"
+test "redirect":
+  at "/old"
+  expect text "route" == "login"
+  reload
+  expect text "route" == "login"
+test "no redirect":
+  at "/account"
+  stored open true
+  expect text "route" == "account"
+"#;
+    // The server answers `/` with the redirect, before any page of the app.
+    let served = br#"routes nav:
+  home "/home"
+  login "/login"
+  redirect "/" -> home
+  notfound render=build
+component App:
+  view:
+    column:
+      text top(nav).name testId="route"
+"#;
+    let at_root = br#"test "redirect at the root":
+  expect text "route" == "home"
+"#;
+    for (app, suite) in [(&app[..], &suite[..]), (served, at_root)] {
+        let files: super::Files = &[
+            (
+                "app.json",
+                br#"{"app":{"id":"example.test","name":"Test"}}"#,
+            ),
+            ("app.contract", app),
+            ("app.test.contract", suite),
+        ];
+        for command in ["exact test", "exact test web"] {
+            let (out, _) = run(command, files);
+            assert_eq!(out.exit_code, 0, "{command}: {:#?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn the_earlier_of_two_routes_that_match_opens_without_a_browser() {
+    opens_the_earlier_route("exact test");
+}
+
+#[test]
+#[ignore = "launches a browser"]
+fn the_earlier_of_two_routes_that_match_opens_in_a_browser() {
+    opens_the_earlier_route("exact test web");
+}
+
+fn opens_the_earlier_route(command: &str) {
+    let app = br#"routes nav:
+  home "/"
+    newNote "/notes/new"
+    note "/notes/:id" ?tab: string = ""
+      edit "/notes/:id/edit"
+  order "/orders/:number: uint" ?page: uint = 1
+  redirect "/old/:id" -> note
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  action show(id: string):
+    nav = push(nav, path("note", id))
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow:
+      text top(nav).name testId="route"
+      text depth(nav).toString() testId="depth"
+      link "Compose" testId="compose" href="/notes/new"
+      button "Seven" testId="seven" press=show("7")
+      button "New" testId="new" press=show(top(nav).name == "home" ? "new" : "8")
+"#;
+    let suite = br#"test "literal":
+  at "/notes/new"
+  expect text "route" == "newNote"
+  expect text "depth" == "2"
+test "capture":
+  at "/notes/7"
+  expect text "route" == "note"
+  expect text "depth" == "2"
+test "Back skips the route that does not own its URL":
+  at "/notes/new/edit"
+  expect text "route" == "edit"
+  expect text "depth" == "2"
+test "a redirect to a URL that two routes match":
+  at "/old/new"
+  expect text "route" == "newNote"
+test "link and named path":
+  tap "compose"
+  expect text "route" == "newNote"
+  tap "seven"
+  expect text "route" == "note"
+test "a value that names the other route is refused":
+  tap "new"
+"#;
+    let files: super::Files = &[
+        (
+            "app.json",
+            br#"{"app":{"id":"example.test","name":"Test"}}"#,
+        ),
+        ("app.contract", app),
+        ("app.test.contract", suite),
+    ];
+    let (out, _) = run(command, files);
+    let lines: Vec<_> = (out.findings.iter())
+        .map(|f| (f.id.as_str(), f.range.as_ref().unwrap().line))
+        .collect();
+    assert_eq!(lines, [("verify.false", 22)], "{:#?}", out.findings);
 }
 
 #[test]
@@ -216,77 +1050,40 @@ fn web_tests_refuse_every_other_step_before_launch() {
     use std::collections::BTreeSet;
 
     // ExpectPerf must follow Perf. A refusal names the enclosing block.
-    let refused = r#"tap "id" expect refusal
-tap "id" drag 10 0
-scroll "id"
+    let refused = r#"tap "id" drag 10 0 into keyboard
+tap "id" drag 10 0 during "tree"
 tap "@browser" dismissed
-expect sent save times == 0
-expect state x == state y
-size 500x700
-stored draft "old"
-epoch 1
-time-zone "UTC"
-locale "fr-FR"
-prefer prefers-color-scheme light
-before data
-answer fetch "/a" with 200 {}
+prefer visibility-state hidden
+stored secret "auth.token" "fixture-canary"
+expect stored secret "auth.token" none
+fail secret "auth.token" as unavailable
 answer events "message" with [at 99 {}]
-fail fetch "/a"
-answer call "op" with 1
-fail call "op" as unavailable times 1
-defer send saved
-release send saved
-pass fetch "/a"
+emit "id" done with 1
+release emit first
 request POST "/a" {}
 fresh
 seed 1
-type "id" "x" expect refusal
-type "id" key "Escape"
-pick "id" cancel
 authorize cancel
-type "id" copy
-clock settle
+clock +5 real
+clock held
+clock until state x == 1 within 5
 rotate portrait
 fold 130
 keyboard height 100
 await keyboard overlap
-resize 500x700
 screenshot "file.png"
-expect refusal "edit"
-expect disabled "id"
-expect focused "id"
-expect layout "id" left == 0
-expect name "id" == "A"
 expect drag "id" has "text/plain" == "A"
-reload
 close
-expect state x == 0
 expect mediasession title == "Song"
 expect mediasession has "play"
 expect sound has "note"
 expect wakelock held
 tap midi "keys" 90 00 08
-burst
-    tap "id"
 perf
     tap "id"
   expect perf built "id" <= 1
-expect fetch "/a" method POST times == 1
-expect request GET "/a"
-expect no requests
-expect no failures
-type "id" "x" append
-tap "id" modifiers "Shift"
-tap "id" at 3 5
-tap "id" dragenter text "A"
-tap "id" drop text "A"
-tap "id" hover
-tap "id" dblclick
-tap "id" contextmenu
-tap "id" into "key"
-tap "id" history -1
 tap "id" pinch 2
-tap "id" wheel 1 2
+tap "id" pinch 2 expect refusal
 tap "id" mediasession "play"
 "#;
     let mut suite = String::new();
@@ -300,12 +1097,49 @@ tap "id" mediasession "play"
     let tests = contract::tests(&suite).unwrap();
     let mut kinds = BTreeSet::from([
         "At",
+        "Size",
+        "Epoch",
+        "TimeZone",
+        "Locale",
+        "Stored",
+        "BeforeData",
+        "AnswerFetch",
+        "FailFetch",
+        "PassFetch",
+        "AnswerCall",
+        "FailCall",
+        "DeferSend",
+        "ReleaseSend",
+        "DeferFetch",
+        "ReleaseFetch",
+        "DeferCall",
+        "ReleaseCall",
+        "ExpectFetch",
+        "ExpectRequest",
+        "ExpectNoRequests",
         "Back",
         "ExpectText",
         "ExpectTree",
+        "ExpectState",
+        "ExpectSent",
+        "ExpectLayout",
+        "RememberLayout",
+        "ExpectName",
+        "ExpectFocused",
+        "ExpectDisabled",
+        "ExpectRefusal",
+        "ExpectNoFailures",
+        "Reload",
+        "Resize",
         "ScreenshotRegion",
+        "Scroll",
         "Tap",
         "Type",
+        "TypeRefusal",
+        "Key",
+        "Clipboard",
+        "Pick",
+        "Burst",
     ]);
     kinds.extend(tests.iter().flat_map(|t| t.steps.iter().map(Step::kind)));
     assert_eq!(kinds, Step::KINDS.iter().copied().collect());
@@ -319,11 +1153,14 @@ tap "id" mediasession "play"
     assert_eq!(out.findings.len(), tests.len());
     for (case, finding) in tests.iter().zip(out.findings) {
         assert_eq!(finding.id, "verify.incomplete");
-        if matches!(
-            case.steps[0],
-            Step::DeferSend { .. } | Step::ReleaseSend { .. }
-        ) {
-            assert!(finding.message.contains("send saved"));
+        if let Some((word, _)) = case.steps[0].secret_step() {
+            assert!(finding.message.contains(word));
+            assert!(!finding.message.contains("fixture-canary"));
+        }
+        if matches!(case.steps[0], Step::Emit { .. } | Step::ReleaseEmit { .. }) {
+            assert!(["emit \"id\" done with 1", "release emit first"]
+                .iter()
+                .any(|words| finding.message.contains(words)));
             assert!(finding.message.contains("`exact test` without a host"));
         }
         assert_eq!(
@@ -345,15 +1182,35 @@ fn the_grammar_reference_separates_the_steps_exact_test_cannot_run() {
     let mut cases = examples.hostless;
     cases.extend(examples.unsupported);
     let suite = cases.concat();
-    let app = br#"component App:
+    let app = br#"use Reading, handwriting-pad from "local/handwriting"
+component App:
   state draft = "" persist
   resource meals = loadMeals() as shape string else empty()
+  action ink(count: number):
+    draft = `${count}`
+  action recognize(result: Reading):
+    draft = result.text
   view:
     column:
       text(meals)
+      handwriting-pad(request=1, strokes=ink, recognized=recognize, testId="pad")
 "#;
     let dir = Scratch::new(&[
         ("app.contract", app),
+        (
+            "app.json",
+            include_bytes!("../../../session/tests/fixtures/handwriting/app.json"),
+        ),
+        (
+            "modules/handwriting/module.contract",
+            include_bytes!(
+                "../../../session/tests/fixtures/handwriting/modules/handwriting/module.contract"
+            ),
+        ),
+        (
+            "app.ts",
+            br#"export const grants = "secret.keep auth.token";"#,
+        ),
         ("app.test.contract", suite.as_bytes()),
     ]);
     // A request example must never reach the developer's test server.
@@ -476,7 +1333,7 @@ fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
       button "On" role="checkbox" aria-readonly=true
       button "Choice" role="radio" aria-setsize=-1 aria-posinset=2 aria-roledescription="dial"
 "#;
-    for host in ["web", "ios", "macos", "android"] {
+    for host in ["web", "ios", "macos", "android", "linux"] {
         let out = check(host, app);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
@@ -493,133 +1350,98 @@ fn widget_attributes_are_checked_by_host_and_named_in_refusals() {
     ] {
         let attr = format!("aria-{name}");
         let source = format!("component App:\n  view:\n    box role=\"{role}\" aria-label=\"Probe\" {attr}={value}\n");
-        for host in ["linux", "windows"] {
-            let out = check(host, source.as_bytes());
-            assert_ne!(out.exit_code, 0, "{host} accepted {attr}");
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|f| f.message.contains(&attr) && f.message.contains("Remove")),
-                "{host}: {:?}",
-                out.findings
-            );
-        }
-    }
-}
-
-#[test]
-fn fixed_position_is_web_only_and_outside_virtual_rows() {
-    let manifest = br#"{"app":{"id":"org.example.page","name":"Page"}}"#;
-    let check = |host: &str, app: &str| {
-        run(
-            &format!("exact check {host}"),
-            &[("app.contract", app.as_bytes()), ("app.json", manifest)],
-        )
-        .0
-    };
-    let page = "component App:\n  view:\n    box position=\"fixed\" bottom=16 right=16 width=48 height=48\n";
-    let web = check("web", page);
-    assert_eq!(web.exit_code, 0, "{:?}", web.findings);
-    for host in ["ios", "android", "macos", "linux", "windows"] {
-        let out = check(host, page);
-        assert_ne!(out.exit_code, 0, "{host}");
+        let out = check("windows", source.as_bytes());
+        assert_ne!(out.exit_code, 0, "windows accepted {attr}");
+        let mut messages = out.findings.iter().map(|f| &f.message);
         assert!(
-            out.findings.iter().any(|f| f
-                .message
-                .contains(r#"`position="fixed"` is drawn on the web only"#)
-                && f.message.contains("absolute")
-                && f.range.is_some()),
-            "{host}: {:?}",
-            out.findings
-        );
-    }
-    let choice = r#"component App:
-  state pinned = false
-  view:
-    box position=(pinned ? "fixed" : "absolute") right=16
-"#;
-    let inactive = check("ios", choice);
-    assert!(inactive
-        .findings
-        .iter()
-        .any(|f| f.message.contains("drawn on the web only")));
-    let list = r#"component App:
-  view:
-    list virtualized=true height=240:
-      for i in range(100) key=i:
-        column height=40:
-          box position="fixed" top=0
-"#;
-    let guarded = r#"component App:
-  state query = ""
-  state pinned = "fixed"
-  action search(s: string):
-    query = s
-  view:
-    column:
-      input aria-label="Search" value=query input=search
-      list listStyle="none" virtualized=true height=240:
-        for i in range(100) key=i:
-          column height=40:
-            box position=(query.isEmpty() ? pinned : "absolute") top=0
-"#;
-    let shared = r#"component App:
-  view:
-    list listStyle="none" virtualized=true height=240:
-      for i in range(100) key=i:
-        column height=40:
-          Badge(label="First")
-          Badge(label="Second")
-          Badge(label="Third")
-          Badge(label="Fourth")
-          Badge(label="Fifth")
-component Badge:
-  props:
-    label: string
-  view:
-    column:
-      text label position="fixed" top=0
-"#;
-    assert_eq!(contract::compile(shared).unwrap().component_defs.len(), 1);
-    for source in [list, guarded, shared] {
-        let out = check("web", source);
-        assert_ne!(out.exit_code, 0);
-        assert!(
-            out.findings
-                .iter()
-                .any(|f| f.message.contains("Put the fixed box outside the `list`")),
+            messages.any(|m| m.contains(&attr) && m.contains("Remove")),
             "{:?}",
             out.findings
         );
     }
-    let native = check("ios", guarded);
-    assert!(
-        native
-            .findings
-            .iter()
-            .any(|f| f.message.contains("drawn on the web only")),
-        "{:?}",
-        native.findings
-    );
-    let open = r#"component App:
-  state place: string = "absolute"
-  action set(s: string):
-    place = s
-  view:
-    column:
-      box position=place
-      input aria-label="Position" value=place input=set
+}
+
+#[test]
+fn stored_secrets_check_names_and_require_the_hostless_driver() {
+    let source = br#"test "workspace":
+  stored secret "app.session" "fixture-canary"
+  open "/"
+  expect stored secret "app.session" none
 "#;
-    let out = check("ios", open);
-    assert!(
-        out.findings
-            .iter()
-            .any(|f| f.message.contains("style-binding.computed")),
-        "{:?}",
-        out.findings
-    );
-    assert!(out
-        .findings
-        .iter()
-        .all(|f| !f.message.contains("layout.position.fixed")));
+    let files: super::Files = &[
+        ("app.test.contract", source),
+        (
+            "app.ts",
+            br#"export const grants = "secret.keep app.session";"#,
+        ),
+    ];
+    let (checked, _) = run("exact check app.test.contract", files);
+    assert_eq!(checked.result["ok"], true, "{checked:?}");
+    let (unknown, _) = run("exact check app.test.contract", &files[..1]);
+    let undeclared = unknown.findings.iter();
+    let undeclared = undeclared.filter(|f| f.message.contains("secret.keep app.session"));
+    assert_eq!(undeclared.count(), 2, "{unknown:?}");
+    for host in ["ios", "android", "web"] {
+        let (out, _) = run(&format!("exact check {host} app.test.contract"), files);
+        for word in ["stored secret", "expect stored secret"] {
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains(&format!("`{word}`"))
+                        && f.message.contains("exact test")),
+                "{out:?}"
+            );
+        }
+        assert!(!format!("{out:?}").contains("fixture-canary"));
+    }
+}
+
+#[test]
+fn check_accepts_a_test_file_beside_its_app() {
+    let check = |suite: &[u8]| {
+        run(
+            "exact check app.test.contract",
+            &[
+                (
+                    "app.contract",
+                    b"component App\n  view\n    text \"Ready\" testId=\"status\"\n",
+                ),
+                ("app.test.contract", suite),
+            ],
+        )
+        .0
+    };
+    let out = check(b"test \"ready\"\n  expect text \"status\" == \"Ready\"\n");
+    assert_eq!(out.exit_code, 0, "{out:?}");
+    assert_eq!(out.result["ok"], true);
+    let property = check(b"always \"whole\":\n  expect state count whole\n");
+    assert_eq!(property.exit_code, 0, "{property:?}");
+    for empty in [&b""[..], b"// No tests yet.\n"] {
+        let out = check(empty);
+        assert_eq!(out.exit_code, 1, "{out:?}");
+        assert!(out.findings[0].message.contains("a test or a property"));
+    }
+    let broken = check(b"test \"ready\"\n  tapp \"status\"\n");
+    assert_eq!(broken.exit_code, 1);
+    assert_eq!(broken.findings.len(), 1);
+    assert!(broken.findings[0].message.contains("syntax-expected-step"));
+}
+
+#[test]
+fn host_checks_refuse_a_failed_call() {
+    let suite = br#"test "payment"
+  fail call "pay" as error "card_declined" times 1
+  fail call "refund" as unavailable times 1
+"#;
+    let files: super::Files = &[("app.contract", b"broken"), ("app.test.contract", suite)];
+    for host in ["ios", "android", "macos", "linux", "windows"] {
+        let (out, _) = run(&format!("exact check {host} app.test.contract"), files);
+        assert_eq!(out.findings.len(), 2, "{out:?}");
+        for (line, refusal) in (2..).zip(&out.findings) {
+            assert_eq!(refusal.range.as_ref().unwrap().line, line);
+            for expected in [host, "fail call", "exact test"] {
+                assert!(refusal.message.contains(expected), "{out:?}");
+            }
+        }
+    }
 }

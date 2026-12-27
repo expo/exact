@@ -45,15 +45,19 @@ final class TextMeasurementResources {
     _ resolveFont: (ExactSceneResolvedStyle) -> UIFont
   ) -> ExactSceneMetrics {
     var baseline: CGFloat = 0
-    var height: CGFloat? = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
+    let authored = p.strut.line_height_set == 0 ? nil : CGFloat(p.strut.line_height)
+    let gap = lineRoom(authored)
+    var height = fixedLine(authored)
     #if DEVELOPMENT
       if ProcessInfo.processInfo.arguments.contains("line-height-drawn-not-measured") {
         height = nil
       }
     #endif
-    // An editor keeps the lines of its native control.
-    if height == nil, p.field == 0, runs.count == 1 {
-      height = normalLineHeight(resolveFont(runs[0].style))
+    // The lines of an editor and of a trimmed box all have the height that the font gives.
+    if height == nil, runs.count == 1 {
+      let own = p.field != 0 || p.trim != 0
+      height = normalLineHeight(
+        resolveFont(runs[0].style), own ? nil : measurementText(runs[0], bytes))
     }
     // Keep authored line boxes fractional through layout. Rounding each paragraph
     // before stacking it would move every following baseline.
@@ -65,7 +69,10 @@ final class TextMeasurementResources {
     let settings = paragraphSettings(p.clamp, p.overflow, p.whitespace)
     let rtl = p.direction == SceneKernelDirection.rtl.rawValue
     let minimum = width == 0 && width.sign == .minus
-    let simple = runs.count == 1 && runs[0].style.spacing == 0 && !rtl
+    let simple =
+      !holdsAtom(runs, bytes) && !holdsRoom(runs, bytes) && runs.count == 1
+      && runs[0].style.spacing == 0 && !rtl
+      && (height != nil || normalLineHeight(resolveFont(runs[0].style)) == nil)
     if simple, let run = runs.first, run.text_count > 0,
       Int(run.text_offset) + Int(run.text_count) <= bytes.count
     {
@@ -87,7 +94,8 @@ final class TextMeasurementResources {
         if !text.utf8.contains(where: { $0 == 9 || $0 == 10 || ($0 == 32 && spaceExceedsOffer) })
           && isCleanParagraph(text, SceneKernelWhiteSpace(rawValue: p.whitespace)!)
         {
-          size = (text as NSString).size(withAttributes: [.font: font])
+          let plain: [NSAttributedString.Key: Any] = [.font: font]
+          size = (text as NSString).size(withAttributes: inLanguage(plain, run, bytes))
         }
       }
       if let s = size, height.map({ (s.height / $0).rounded() <= 1 }) ?? true,
@@ -102,7 +110,8 @@ final class TextMeasurementResources {
     let hyphenate = p.hyphens == SceneKernelHyphens.auto.rawValue
     // Let the same label choose discretionary breaks in measurement and display.
     let useBounds = simple && !hyphenate && settings.0 == 0 && settings.1 == .byWordWrapping
-    func buildRun(_ run: ExactSceneMeasureRun) -> NSAttributedString {
+    func buildRun(_ index: Int) -> NSAttributedString {
+      let run = runs[index]
       let font = resolveFont(run.style)
       baseline = max(baseline, typographyBaseline(font, height))
       let style = Style(
@@ -110,7 +119,11 @@ final class TextMeasurementResources {
         mode: settings.1, spacing: run.style.spacing, direction: p.direction, useBounds: useBounds,
         hyphenate: hyphenate)
       let text = measurementText(run, bytes)
-      if let hit = attributes[style] { return NSAttributedString(string: text, attributes: hit) }
+      func content(_ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let words = NSAttributedString(string: text, attributes: inLanguage(attributes, run, bytes))
+        return atomRun(roomRun(words, index))
+      }
+      if let hit = attributes[style] { return content(hit) }
       var built = lineAttributes(
         font, height, textAlignment(p.alignment), settings.1, CGFloat(run.style.spacing),
         rtl ? .rightToLeft : .leftToRight, hyphenate: hyphenate)
@@ -119,23 +132,28 @@ final class TextMeasurementResources {
       if useBounds, height != nil { built[.baselineOffset] = 0 }
       if attributes.count == 64 { attributes.removeAll(keepingCapacity: true) }
       attributes[style] = built
-      return NSAttributedString(string: text, attributes: built)
+      return content(built)
     }
     func buildParagraph() -> NSAttributedString {
       let content =
         runs.count == 1
-        ? buildRun(runs[0])
-        : runs.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) }
-      return paragraphText(content, p.whitespace)
+        ? buildRun(0)
+        : runs.indices.reduce(into: NSMutableAttributedString()) { $0.append(buildRun($1)) }
+      return placeRooms(paragraphText(content, p.whitespace))
     }
     var paragraph = buildParagraph()
-    if height == nil, runs.count > 1, let line = normalLineHeight(paragraph) {
-      (height, baseline) = (line, 0)
-      paragraph = buildParagraph()
+    if height == nil {
+      func strut() -> UIFont? { p.trim == 0 ? resolveFont(p.strut) : nil }
+      if runs.count > 1, let line = normalLineHeight(paragraph, strut()) {
+        (height, baseline) = (line, 0)
+        paragraph = buildParagraph()
+      } else {
+        paragraph = strutted(paragraph, strut())
+      }
     }
     let prewrap = p.whitespace == SceneKernelWhiteSpace.prewrap.rawValue
-    let final = prewrap ? prewrappedLayout(paragraph) : paragraph
-    let width = fittingWidth(width, final, p.wrap, &breaks)
+    let final = spaceLines(prewrap ? prewrappedLayout(paragraph) : paragraph, gap)
+    let width = fittingWidth(width, atomAdvances(final), p.wrap, &breaks)
     if useBounds {
       let box = CGSize(
         width: width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude,
@@ -144,7 +162,7 @@ final class TextMeasurementResources {
         with: box, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
       ).size
       let h =
-        height.flatMap { $0 > 0 && m.height > 0 ? $0 * max(1, (m.height / $0).rounded()) : nil }
+        height.flatMap { $0 > 0 && m.height > 0 ? wholeLines(m.height, $0, gap) : nil }
         ?? m.height
       let mh = fittedHeight(h)
       // TextKit keeps the inline advance of preserved editor lines between physical pixels.
@@ -158,6 +176,13 @@ final class TextMeasurementResources {
     (configured, projection, label.numberOfLines, label.lineBreakMode, label.attributedText) = (
       label, measuring, settings.0, settings.1, final
     )
+    if let lines = normalLines(label, label, CGFloat(width)) {
+      label.attributedText = nil
+      let height = Float(lines.size.height)
+      return ExactSceneMetrics(
+        width: ceil(minimum ? width : Float(lines.size.width)), height: height,
+        baseline: clampBaseline(lines.baseline, height: height))
+    }
     let measured = label.sizeThatFits(
       CGSize(width: CGFloat(width), height: .greatestFiniteMagnitude), projection: measuring)
     measuring.attributedText = nil
@@ -168,3 +193,18 @@ final class TextMeasurementResources {
       baseline: clampBaseline(baseline, height: mh))
   }
 }
+
+// An app with `lang` links the concrete overload.
+@inline(__always) private func inLanguage<T>(
+  _ attributes: T, _: ExactSceneMeasureRun, _: UnsafeBufferPointer<UInt8>
+) -> T { attributes }
+
+// A text with inline atoms links the concrete overloads.
+@inline(__always) private func holdsAtom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
+@inline(__always) private func atomRun<T>(_ run: T) -> T { run }
+@inline(__always) private func atomAdvances<T>(_ paragraph: T) -> T { paragraph }
+
+// A paragraph with padding inside it links the concrete overloads.
+@inline(__always) private func holdsRoom<T>(_: T, _: UnsafeBufferPointer<UInt8>) -> Bool { false }
+@inline(__always) private func roomRun<T>(_ run: T, _: Int) -> T { run }
+@inline(__always) private func placeRooms<T>(_ paragraph: T) -> T { paragraph }

@@ -58,6 +58,30 @@ final class SceneSlider: UISlider {
     moved()
   }
 
+  @available(iOS 26, *)
+  fileprivate func fill(_ form: ExactSceneFormControl) {
+    // UIKit takes the neutral value as a fraction of the track.
+    let part = form.flags & 1 << 9 == 0 ? 0 : Float(form.flags >> 10) / Float(UInt32.max >> 10)
+    // A slider whose configuration goes away takes no value from then on.
+    guard part != trackConfiguration?.neutralValue ?? 0 else { return }
+    trackConfiguration = TrackConfiguration(
+      allowsTickValuesOnly: false, neutralValue: part, ticks: [])
+    redrawTrack()
+  }
+
+  override var semanticContentAttribute: UISemanticContentAttribute {
+    didSet {
+      if window != nil, semanticContentAttribute != oldValue { redrawTrack() }
+    }
+  }
+
+  /// A slider on screen keeps its old fill until its style or its size changes.
+  private func redrawTrack() {
+    guard #available(iOS 26, *) else { return }
+    sliderStyle = .thumbless
+    sliderStyle = .default
+  }
+
   @objc private func begin() { dragStart = lastValue }
 
   private func tick(_ x: Float) -> Float { ((x - minimumValue) / step).rounded() }
@@ -92,12 +116,16 @@ extension SessionView {
     if !slider.isEnabled || slider.identity != (id, node.generation) { slider.dragStart = nil }
     slider.identity = (id, node.generation)
     slider.accessibilityLabel = snapshot.name(id)
+    // Without a direction, UIKit mirrors a control under a language read from the right.
+    slider.semanticContentAttribute =
+      node.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .forceLeftToRight
     slider.minimumTrackTintColor = slider.tintColor
     // While UIKit owns the thumb, an earlier input can still be coming back through the scene.
     guard slider.dragStart == nil else { return }
     slider.minimumValue = form.min
     slider.maximumValue = form.max
     slider.step = form.step
+    if linksSliderNeutral(), #available(iOS 26, *) { slider.fill(form) }
     slider.value = form.value
     slider.lastValue = slider.value
   }

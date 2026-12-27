@@ -108,6 +108,48 @@ component App
     }
 }
 
+/// Only an app that moves the focus itself pays for the claim, in the router and in its sheets.
+#[test]
+fn a_focus_command_alone_adds_the_focus_claim() {
+    let publish = |command: &str, development| {
+        let source = format!(
+            r#"routes nav:
+  home "/":
+    picker "/picker" modal
+component App:
+  state note = ""
+  action leave:
+    nav = back(nav)
+    {command}
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          input id="field" aria-label="Note" bind=note
+          link "Open" href="/picker"
+          button "Leave" press=leave
+"#
+        );
+        let (_temp, mut request) = fixture(&source);
+        request.development = development;
+        let site = crate::prepare(&request).unwrap();
+        let files = site.files.into_iter();
+        files
+            .map(|(_, file)| String::from_utf8_lossy(&file).into_owned())
+            .collect::<String>()
+    };
+    for development in [false, true] {
+        for command in [r#"focus("field")"#, r#"selectText("field")"#] {
+            let site = publish(command, development);
+            assert!(site.contains("._claim=true"), "{command}");
+            assert!(site.contains("node.contains(held)"), "{command}");
+        }
+        let site = publish(r#"note = "left""#, development);
+        assert!(site.contains("node.showModal()"));
+        assert!(!site.contains("_claim"));
+    }
+}
+
 #[test]
 fn route_scroll_skips_window_reset_when_document_scroller_is_inert() {
     let source = r#"routes nav:
@@ -127,8 +169,83 @@ component App:
             .unwrap();
     assert!(
         emitted.contains(
-            "still=routePagesLeft?.has(page)&&page.closest('[inert]');\nif(saved||!restore&&!still)place(window,"
+            "still=routePagesLeft?.has(page)&&page.closest('[inert]')&&nav.stack.some(([id])=>id===routePageVisit);\nif(saved||!restore&&!still)place(window,"
         ),
         "expected inert document-scroller guard before place(window, left, top)"
+    );
+}
+
+#[test]
+fn a_session_reveals_a_part_only_when_the_view_can_name_one() {
+    for (attribute, reveals) in [
+        ("", false),
+        (" testId=\"last\"", false),
+        (" id=\"last\"", true),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  view:
+    scroll height=120:
+      text "Feed"
+      text "End"{attribute}
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = plan::Plan::new(&compiled);
+        let kinds = route_scroll::scroll_kinds(&plan);
+        let emitted =
+            route_scroll::scroll_session(&plan, &kinds, false, true, false, false, (false, false))
+                .unwrap();
+        assert_eq!(emitted.contains("scrollIntoView"), reveals, "{attribute}");
+    }
+}
+
+#[test]
+fn scroll_document_emits_attribute_and_targets_scrolling_element() {
+    let src = r#"routes nav
+  home "/" render=build
+  detail "/detail" render=build
+  notfound render=build
+component App
+  state offset = 120
+  derive cur = top(nav)
+  action follow(u: string)
+    nav = go(nav, u)
+  action jump
+    offset = 360
+  view
+    column navigationKey=`${cur.id}` navigate=follow
+      if cur.name == "home"
+        scroll document height=400 scrollTop=offset
+          button press=jump
+            text "Jump"
+          link href=path("detail")
+            text "Detail"
+      else
+        scroll document height=400 scrollTop=offset
+          text "Detail"
+"#;
+    let (_dir, request) = crate::regressions_tests::fixture(src);
+    let built = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(built.files.get("index.html").unwrap()).unwrap();
+    assert!(
+        html.contains("data-exact-scroll-document"),
+        "scroll document=true must emit data-exact-scroll-document"
+    );
+    assert!(
+        html.contains("scrollOffsets(node,row.attrs,true);"),
+        "SSR adoption must pass adopting=true to scrollOffsets"
+    );
+    assert!(
+        html.contains("port=page?document.scrollingElement:node"),
+        "scrollOffsets must move the window for the page"
+    );
+    assert!(
+        html.contains(
+            "place(window,page?._offsets?.scrollLeft??left,page?._offsets?.scrollTop??top)"
+        ),
+        "a forward move must open the page at its bound offsets"
     );
 }

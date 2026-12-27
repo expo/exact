@@ -36,6 +36,10 @@ path = "android/shell"
 owner = "android"
 
 [[owner]]
+path = "android/sound"
+owner = "android"
+
+[[owner]]
 path = "android/tool"
 owner = "android"
 
@@ -169,6 +173,10 @@ owner = "web"
 
 [[owner]]
 path = "cli"
+owner = "cli"
+
+[[owner]]
+path = "editors"
 owner = "cli"
 
 [[owner]]
@@ -560,6 +568,10 @@ owner = "auths1"
 
 [[owner]]
 path = "apple/auth"
+owner = "auths5"
+
+[[owner]]
+path = "apple/keychain"
 owner = "auths5"
 
 [[owner]]

@@ -12,7 +12,6 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::{
     demand::{Expr, RootKind},
     layout_seam::Constraints,
-    vm::{text_opcode_table, PlanLoader, VmBudget},
     CoreFault, CoreSession, CoreVerdict, SlotId, Turn,
 };
 use exact_core_eval::{check_value, Demand, ReadSite, Scope, Step, Trap};
@@ -21,14 +20,22 @@ use exact_plan::{ActionsId, DerivesId, EventKind, Opcode, Plan, SlotsId, StrId, 
 use support::Field;
 
 mod append;
+mod host_reads;
 mod list;
 use list::forest::Payload;
 pub use list::WindowFeedback;
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+mod held;
 #[cfg(exact_localized)]
 mod locale;
+mod modals;
 mod mount;
+#[cfg(any(not(exact_core_product), exact_reveal_results))]
+mod reveals;
+#[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+pub use held::OpenSwipe;
 mod root_font;
 mod selection;
 pub use selection::{direct, needs_session, plain_text_root};
@@ -77,8 +84,8 @@ struct MountedRegion {
     row_names: core::cell::OnceCell<bool>,
     program: Box<dyn core::any::Any>,
     reads: Subscriptions<Value>,
-    /// The kept occurrences, when the region is the root's only content, behind the link
-    /// that keeps them.
+    /// The kept occurrences, behind the link that keeps them: the region's, when it is the
+    /// root's only content, or those of the root's lists.
     rows: Option<(crate::KeptLinks, Box<dyn core::any::Any>)>,
     positions: bool,
 }
@@ -88,6 +95,7 @@ enum RegionChange {
     Whole {
         reads: Subscriptions<Value>,
         live: Instances<Value>,
+        refreshed: Refreshes,
         rows: Option<(crate::KeptLinks, Box<dyn core::any::Any>)>,
     },
     Rows(Box<dyn core::any::Any>),
@@ -95,6 +103,9 @@ enum RegionChange {
 }
 #[derive(Default)]
 struct State {
+    /// The text colours that follow a dial of the design.
+    #[cfg(exact_dials)]
+    dials: Option<Box<crate::dials::Inks>>,
     #[cfg(exact_localized)]
     locale: Option<Box<locale::Device>>,
     geometry: Option<Box<geometry::Samples>>,
@@ -115,6 +126,8 @@ struct State {
     mutation_start: usize,
     region: Option<MountedRegion>,
     routes: Option<(MountedRoutes, crate::RouteLinks)>,
+    #[cfg(exact_route_results)]
+    receivers: BTreeMap<(u64, u64), results::Receiver>,
     /// The evaluator the product linked; boot refuses a stateful plan without one.
     run: Option<crate::RunLink>,
     theme: Option<crate::theme::SessionTheme>,
@@ -133,14 +146,23 @@ struct State {
     #[cfg(exact_shared_derives)]
     shareable: exact_core_eval::Shareable,
     route_guards: Vec<guards::RouteGuardSpec>,
-    settled_guard_resources: BTreeSet<usize>,
-    open_modals: Vec<String>,
+    settled: guards::Settled,
+    /// After a `reset` the guards ask again once no mutation runs. An earlier request could reach
+    /// the server before the one that signs out.
+    guards_ask: bool,
+    modals: modals::Modals,
     commands: Vec<(String, Vec<Value>)>,
+    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+    reveals: reveals::Waiting,
+    #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
+    open_swipes: Vec<OpenSwipe>,
     dialog_host: Option<crate::AdmissionHost>,
+    /// Whether an id can name a search field, which `close` ends like a dialog.
+    names_search: Option<fn(&Plan, &str) -> bool>,
     #[cfg(not(exact_core_product))]
     sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
-    #[cfg(any(exact_host_appkit, exact_key_routes))]
+    #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
     stopped_key: bool,
     timers: Vec<timers::TimerSlot>,
     /// Each mounted framed instance's own timers (`component_def_timers`).
@@ -152,6 +174,8 @@ struct State {
     /// (e.g. `when account.state == "signed-in"`) hydrate immediately when their gate first opens
     /// (`LLP 1172.009` step 3). `None` when no kept image was supplied at boot (`P9`).
     kept_seed: Option<Box<exact_core_data::kept::KeptImage>>,
+    /// The first ticket whose answer may be kept. Earlier requests were sent before a `reset`.
+    kept_from: u64,
     #[cfg(not(exact_core_no_std))]
     action_hook: Option<alloc::rc::Rc<core::cell::RefCell<dyn hooks::ActionHook>>>,
     #[cfg(not(exact_core_no_std))]
@@ -159,7 +183,16 @@ struct State {
     #[cfg(not(exact_core_no_std))]
     pending_direct_slots: Vec<(SlotsId, Value)>,
     #[cfg(not(exact_core_no_std))]
-    geometry_frames: hooks::Geometry,
+    /// Held only once an action can measure: a page that measures nothing keeps a word.
+    action_geometry: Option<Box<hooks::Geometry>>,
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_selection_events, not(exact_core_product))
+    ))]
+    selection_revision: u64,
+    /// What the plan's actions read from the last layout.
+    #[cfg(not(exact_core_no_std))]
+    layout_reads: LayoutReads,
     #[cfg(not(exact_core_no_std))]
     running_action: core::cell::Cell<Option<u32>>,
     #[cfg(not(exact_core_no_std))]
@@ -169,6 +202,13 @@ struct State {
 type MountedRoutes = Box<dyn core::borrow::BorrowMut<exact_core_eval::routes::Routes>>;
 
 impl State {
+    /// After a `reset` no screen starts with a kept answer, and none that is on its way is kept.
+    /// The guards ask for their answers again.
+    fn end_kept(&mut self) {
+        self.guards_ask = true;
+        self.kept_seed = None;
+        self.kept_from = self.data.as_ref().map_or(0, |data| data.next_ticket());
+    }
     fn routes_mut(&mut self) -> Option<&mut exact_core_eval::routes::Routes> {
         Some(self.routes.as_mut()?.0.as_mut().borrow_mut())
     }
@@ -230,6 +270,8 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
 pub type ActionError = exact_core::vm::action::ActionFault<ActionsId, EventError, Trap>;
 
 mod actions;
+#[cfg(exact_route_results)]
+mod results;
 pub use actions::mouse_record;
 use actions::resolve_action_prop;
 #[cfg(exact_host_appkit)]
@@ -248,7 +290,10 @@ pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
 mod splits;
-#[cfg(all(feature = "app-modules", not(exact_core_product)))]
+#[cfg(all(
+    feature = "app-modules",
+    any(not(exact_core_product), exact_event_streams)
+))]
 mod streams;
 pub use geometry::{
     geometry_auxiliary, geometry_bar, geometry_chrome, geometry_hierarchy, geometry_insets,
@@ -260,249 +305,6 @@ mod timers;
 mod turns;
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
-    /// What the session retains beyond its slots, as text two sessions of the same state
-    /// agree on: each binding's reads and its readers, the mounted region's reads and its
-    /// kept occurrences with their items, reads and bytes. Development builds only.
-    #[cfg(debug_assertions)]
-    #[doc(hidden)]
-    pub fn retained(&self) -> String {
-        use core::fmt::Write;
-        let mut out = String::new();
-        let Some(state) = self.state.as_ref() else {
-            return out;
-        };
-        for (i, b) in state.graph.bindings.iter().enumerate() {
-            writeln!(out, "binding {i} reads {:?}", b.reads).unwrap();
-        }
-        for (i, r) in state.graph.readers.iter().enumerate() {
-            writeln!(out, "source {i} readers {:?}", r.iter().collect::<Vec<_>>()).unwrap();
-        }
-        if let Some(region) = &state.region {
-            match &region.rows {
-                Some((k, rows)) => (k.fns.describe)(rows.as_ref(), &mut out),
-                None => writeln!(out, "region reads {:?}", region.reads).unwrap(),
-            }
-            if let Some(windows) = self.windows() {
-                windows.describe(&mut out);
-            }
-        }
-        out
-    }
-    pub fn style_reader(&self) -> crate::paint::Reader<'_> {
-        crate::paint::Reader {
-            windows: self.window_reader(),
-            core: &self.core,
-            plan: &self.plan,
-            paint: self.styles.as_ref().and_then(|s| s.paint()),
-        }
-    }
-    /// Read the admitted router through Contract's settled router slot.
-    pub fn route(&self) -> Option<(&exact_core_eval::routes::Routes, &Value)> {
-        Some((
-            self.state.as_ref()?.routing()?.0,
-            self.slot(self.plan.router?)?,
-        ))
-    }
-    /// Whether the mounted region's rows are kept one occurrence at a time, and not
-    /// rendered whole; `None` without a region.
-    #[doc(hidden)]
-    pub fn keeps_rows(&self) -> Option<bool> {
-        Some(self.state.as_ref()?.region.as_ref()?.rows.is_some())
-    }
-    /// The fields the mounted region caches for a row, as its last render evaluated them.
-    #[doc(hidden)]
-    pub fn row_fields(&self, id: SlotId) -> &[(Field, Option<Value>)] {
-        let region = self.state.as_ref().and_then(|s| s.region.as_ref());
-        region.map_or(&[], |r| self.instances(r, id).fields(id))
-    }
-    pub fn slot(&self, id: SlotsId) -> Option<&Value> {
-        if self.plan.slots.get(id.0 as usize)?.owner.is_some() {
-            return None;
-        }
-        let state = self.state.as_ref()?;
-        #[cfg(not(exact_core_no_std))]
-        if let Some((_, value)) = state
-            .pending_direct_slots
-            .iter()
-            .find(|(slot, _)| *slot == id)
-        {
-            return Some(value);
-        }
-        Some(&state.graph.slots.get(id.0 as usize)?.value)
-    }
-    pub fn derive(&self, id: DerivesId) -> Option<&Value> {
-        let state = self.state.as_ref()?;
-        if SELECT & crate::PAGINATED != 0 {
-            if let Some(value) = append::committed(&self.plan, state, id) {
-                return Some(value);
-            }
-        }
-        Some(&state.graph.slots[state.derives.get(id.0 as usize)?.as_ref()?.slot.0 as usize].value)
-    }
-    /// Read a repeated declaration and the test name from the same keyed row.
-    pub fn display_site(&self, id: SlotId) -> (Option<u32>, Option<&str>) {
-        let row = self.core.repeated_row(id);
-        let role = self.mounted.names.role(id).or_else(|| row?.text_role());
-        let name = role.and_then(|(_, name)| name);
-        (row.and_then(|r| r.declaration()), name)
-    }
-    pub fn role(&self, id: SlotId) -> Option<(bool, Option<&str>)> {
-        let role = self
-            .mounted
-            .names
-            .role(id)
-            .or_else(|| self.core.repeated_row(id)?.text_role());
-        let has_live_time = self
-            .state
-            .as_ref()
-            .and_then(|s| s.live_times.as_deref())
-            .is_some_and(|lt| lt.has_text(id));
-        match role {
-            Some((shown, name)) => Some((shown || has_live_time, name)),
-            None if has_live_time => Some((true, None)),
-            None => None,
-        }
-    }
-    pub fn journal(&self) -> &[String] {
-        &self.journal
-    }
-    /// Dialog IDs currently opened via `showModal(...)` commands.
-    pub fn open_modals(&self) -> Option<&[String]> {
-        Some(&self.state.as_ref()?.open_modals)
-    }
-    /// Belongs to the last committed action, never to the host command queue.
-    #[cfg(any(exact_host_appkit, exact_key_routes))]
-    pub fn stopped_key(&self) -> bool {
-        self.state.as_ref().is_some_and(|state| state.stopped_key)
-    }
-    /// Commands executed by committed actions (`(name, args)`).
-    pub fn commands(&self) -> &[(String, Vec<Value>)] {
-        self.state.as_ref().map_or(&[], |s| s.commands.as_slice())
-    }
-    /// Drain pending host commands executed by committed actions.
-    pub fn drain_commands(&mut self) -> Vec<(String, Vec<Value>)> {
-        self.state
-            .as_mut()
-            .map_or_else(Vec::new, |s| core::mem::take(&mut s.commands))
-    }
-    /// Drain commands whose names match `pred` in one single ordered pass, leaving all
-    /// other queued commands untouched (`LLP 1258.001` D3).
-    pub fn drain_matching_commands(
-        &mut self,
-        mut pred: impl FnMut(&str) -> bool,
-    ) -> Vec<(String, Vec<Value>)> {
-        self.drain_command_overloads(|name, _| pred(name))
-    }
-    /// An element reveal and a virtual list seek share a command name, but
-    /// belong to different consumers. Keep the order of both subsequences.
-    pub fn drain_command_overloads(
-        &mut self,
-        mut pred: impl FnMut(&str, usize) -> bool,
-    ) -> Vec<(String, Vec<Value>)> {
-        let Some(state) = self.state.as_mut() else {
-            return Vec::new();
-        };
-        state
-            .commands
-            .extract_if(.., |(name, args)| pred(name, args.len()))
-            .collect()
-    }
-
-    /// Re-prepend previously drained host commands ahead of any commands enqueued later.
-    pub fn restore_commands(&mut self, mut prior: Vec<(String, Vec<Value>)>) {
-        if let Some(state) = self.state.as_mut() {
-            prior.append(&mut state.commands);
-            state.commands = prior;
-        }
-    }
-    /// Drain only pending host commands matching `target`, preserving all other commands
-    /// (such as `close`) for the host to consume.
-    pub fn drain_named_commands(&mut self, target: &str) -> Vec<Vec<Value>> {
-        self.drain_matching_commands(|name| name == target)
-            .into_iter()
-            .map(|(_, args)| args)
-            .collect()
-    }
-    /// Drop uncollected launches before the next continuation can add its own.
-    pub fn discard_launches(&mut self) {
-        use crate::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
-        if const { SELECT & HOST_COMMANDS != 0 && (ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
-            if let Some(state) = self.state.as_mut() {
-                state.commands.retain(|(name, args)| {
-                    !(name == "openURL" && args.len() == 1 || NATIVE_SHARE && name == "share")
-                });
-            }
-        }
-    }
-    /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
-    pub fn select_dialog_commands(&mut self, links: &crate::Links) {
-        if let Some(state) = self.state.as_mut() {
-            state.dialog_host = Some(links.admission_host());
-        }
-    }
-    /// Whether the last turn or its mutation continuations reset the router (LLP 1212.000 D4).
-    pub fn take_did_reset(&mut self) -> bool {
-        self.state
-            .as_mut()
-            .is_some_and(|s| core::mem::take(&mut s.last_turn_reset))
-    }
-    /// Evaluate `route_guards` against `router` across ALL visits on ALL retained tabs
-    /// (`LLP 1212.000` D4, `LLP 1212.001` D1/D2).
-    pub fn check_guards_all_tabs(
-        &self,
-        router: &exact_core_eval::routes::Router,
-    ) -> TabGuardVerdict {
-        let Some(state) = self.state.as_ref() else {
-            return TabGuardVerdict::Allow;
-        };
-        let empty = BTreeMap::new();
-        guards::check_all_tabs::<DATA>(
-            &self.plan,
-            state,
-            &empty,
-            &state.settled_guard_resources,
-            router,
-        )
-    }
-    /// Update or clear a replaced image box's host-reported natural size in points.
-    pub fn set_intrinsic_size(
-        &mut self,
-        id: SlotId,
-        size: Option<(f32, f32)>,
-    ) -> Result<(), exact_core::CoreVerdict> {
-        self.set_intrinsic_sizes([(id, size)])
-    }
-
-    /// Apply the host's measurements together so layout sees one complete batch.
-    pub fn set_intrinsic_sizes(
-        &mut self,
-        sizes: impl IntoIterator<Item = (SlotId, Option<(f32, f32)>)>,
-    ) -> Result<(), exact_core::CoreVerdict> {
-        self.core.turn(|turn| {
-            for (slot, size) in sizes {
-                turn.set_intrinsic_size(slot, size)?;
-            }
-            Ok(())
-        })
-    }
-    /// Cover or uncover native route headers in layout without mutating authored styles.
-    pub fn set_covered_headers(
-        &mut self,
-        leaving: &[SlotId],
-        entering: &[SlotId],
-    ) -> Result<(), exact_core::CoreVerdict> {
-        self.set_navigation_coverage(leaving, entering, core::iter::empty())
-            .map(|_| ())
-    }
-    /// Close an open modal dialog by `id` (for host-driven Escape / backdrop dismiss).
-    pub fn close_modal(&mut self, id: &str) -> bool {
-        let Some(state) = self.state.as_mut() else {
-            return false;
-        };
-        let before = state.open_modals.len();
-        state.open_modals.retain(|m| m != id);
-        state.open_modals.len() != before
-    }
     fn position(&self) -> Option<RegionPosition> {
         Some(self.state.as_ref()?.region.as_ref()?.position)
     }
@@ -690,7 +492,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
     }
     /// Reschedule a repeating live timer or polled source after a live completion sample.
-    pub fn reschedule_live_due(&mut self, due: crate::Due, nominal: f64, done: f64, cutoff: f64) {
+    /// A frame timer beats again after `frame_ms`, or at 60 Hz when it is zero.
+    pub fn reschedule_live_due(
+        &mut self,
+        due: crate::Due,
+        nominal: f64,
+        done: f64,
+        cutoff: f64,
+        frame_ms: f64,
+    ) {
         let Some(state) = self.state.as_mut() else {
             return;
         };
@@ -708,13 +518,21 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         .filter(|((i, _), t)| *i == index && t.fired == Some(nominal))
                     {
                         t.fired = None;
-                        timers::reschedule_live(row, &mut t.slot, nominal, done, cutoff);
+                        timers::reschedule_live(row, &mut t.slot, nominal, done, cutoff, frame_ms);
                     }
                 } else if let Some(slot) = state.timers.get_mut(index) {
-                    timers::reschedule_live(row, slot, nominal, done, cutoff);
+                    timers::reschedule_live(row, slot, nominal, done, cutoff, frame_ms);
                 }
             }
             _ => {}
+        }
+    }
+    /// The display presents a frame at `at`: a frame timer that beats within `reach` is due.
+    pub fn meet_frame(&mut self, at: f64, reach: f64) {
+        if const { SELECT & crate::TIMERS != 0 } {
+            if let Some(state) = self.state.as_mut() {
+                timers::meet_frame(state, &self.plan, at, reach);
+            }
         }
     }
     /// Advance the session clock. Schedulers run current-time work through the data book.
@@ -737,6 +555,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// sampled when the turn began.
     pub fn set_route(&mut self, value: Value, now: Option<f64>) -> Result<(), ActionError> {
         let slot = self.plan.router.ok_or(ActionError::MissingRouter)?;
+        self.write_slot(slot, value, now)
+    }
+
+    /// One turn that writes a slot for the host.
+    fn write_slot(
+        &mut self,
+        slot: SlotsId,
+        value: Value,
+        now: Option<f64>,
+    ) -> Result<(), ActionError> {
         self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle(
                 &Context::default(),
@@ -751,6 +579,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(drop)
         })
     }
+}
+
+/// The lists that a render refreshed in place.
+type Refreshes = Box<[exact_core::keyed::tree::Refreshed<Value>]>;
+
+/// Take the lists that `parts` refreshed, and count their work.
+fn refreshes(turn: &Turn<'_>, parts: Option<&mut Siblings<Value>>) -> Refreshes {
+    let refreshed = parts.map_or_else(Default::default, |parts| parts.take_refreshed());
+    turn.table_work().count(|count| {
+        for list in &refreshed {
+            count.rows_visited += list.len() as u64;
+            count.bindings_run += list.bindings() as u64;
+        }
+    });
+    refreshed
+}
+
+/// Whether to render every part after a refusal. A refreshed list can charge the budget more
+/// than its text takes, so only a render of every part tells whether the budget is spent.
+fn restarts(scope: &mut dyn Scope) -> bool {
+    exact_core::keyed::tree::REFRESHES
+        && (scope.siblings()).is_some_and(|(parts, reads)| parts.restart(reads))
 }
 
 impl MountedRegion {
@@ -796,7 +646,11 @@ impl MountedRegion {
         let mut hook = borrowed
             .as_mut()
             .map(|s| &mut **s as &mut dyn exact_core_regions::template::Sole);
-        let (nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
+        let mut rendered = render(source, p, image, previous, locals, &mut hook);
+        if rendered.is_err() && hook.is_none() && restarts(image) {
+            rendered = render(source, p, image, previous, locals, &mut hook);
+        }
+        let (nodes, live) = rendered?;
         Ok((nodes, live, None))
     }
 
@@ -859,10 +713,13 @@ impl MountedRegion {
             (links.fns.placed)(rows.as_mut(), turn, self.position.parent);
             (links, rows)
         });
+        let mut siblings = image.siblings.take();
+        let refreshed = refreshes(turn, siblings.as_deref_mut());
         Ok((
             RegionChange::Whole {
-                reads: Subscriptions::new(core::mem::take(&mut image.reads), image.siblings.take()),
+                reads: Subscriptions::new(core::mem::take(&mut image.reads), siblings),
                 live,
+                refreshed,
                 rows,
             },
             rendered,
@@ -915,14 +772,20 @@ impl MountedRegion {
     fn install_region(&mut self, change: RegionChange) {
         match change {
             RegionChange::Unread(writes) => self.live.install_unread(writes),
-            RegionChange::Whole { reads, live, rows } => {
+            RegionChange::Whole {
+                reads,
+                live,
+                refreshed,
+                rows,
+            } => {
                 self.reads = reads;
                 self.live = live;
+                self.live.install_refreshed(refreshed);
                 self.rows = rows;
             }
             RegionChange::Rows(patch) => {
                 let (kept, rows) = self.rows.as_mut().expect("kept region");
-                (kept.fns.install)(rows.as_mut(), patch, &mut self.live);
+                (kept.fns.install)(rows.as_mut(), patch, &mut self.live, &mut self.reads);
             }
             RegionChange::WithWindows(_) => unreachable!("outer region change"),
         }
@@ -931,6 +794,9 @@ impl MountedRegion {
 
 struct PreparedEffects {
     commands: Vec<(String, Vec<Value>)>,
+    /// For each command that names an action for its result.
+    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+    around: Vec<reveals::Around>,
     timer_updates: Vec<timers::TimerUpdate>,
     instance_timers: Option<timers::Instances>,
     live_times: Option<Box<crate::live_time::LiveTimes>>,
@@ -948,15 +814,30 @@ struct Prepared {
 
 #[derive(Default)]
 struct ActionIntents {
-    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    #[cfg(exact_route_results)]
+    result: Option<results::Intent>,
+    #[cfg(exact_list_selection)]
     boot_questions: BTreeMap<usize, exact_core_data::Question>,
-    #[cfg(exact_localized)]
-    locale_override: Option<bool>,
+    /// The first order of the keys that a visit or another component instance owns.
+    #[cfg(exact_list_selection)]
+    locals: LocalWrites<Value>,
+    #[cfg(exact_list_selection)]
+    opened: Vec<Context<Value>>,
+    #[cfg(exact_locale_choice)]
+    locale_choice: Option<locale::Choice>,
     writes: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
     sends: Vec<exact_core_data::Send>,
+    /// The key of the send that the next instruction makes.
+    #[cfg(exact_send_keys)]
+    send_key: Option<Value>,
     commands: Vec<(String, Vec<Value>)>,
+    /// How many of `sends` a clipboard text already carries.
+    #[cfg(feature = "clipboard-order")]
+    carried: usize,
+    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+    around: Vec<reveals::Around>,
     head: Option<usize>,
     did_reset: bool,
 }
@@ -973,30 +854,56 @@ fn install<const DATA: bool, const SELECT: u32>(
     }
     sites.names = prepared.names;
     journal.extend(prepared.lines);
+    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+    let mut around = Vec::new();
     let (commands, timer_updates, instance_timers, live_times) = match prepared.effects {
-        Some(effects) => (
-            effects.commands,
-            effects.timer_updates,
-            effects.instance_timers,
-            effects.live_times,
-        ),
+        Some(effects) => {
+            #[cfg(any(not(exact_core_product), exact_reveal_results))]
+            {
+                around = effects.around;
+            }
+            (
+                effects.commands,
+                effects.timer_updates,
+                effects.instance_timers,
+                effects.live_times,
+            )
+        }
         None => (Vec::new(), Vec::new(), None, None),
     };
-    #[cfg(any(exact_host_appkit, exact_key_routes))]
+    #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
     {
         state.stopped_key = false;
     }
+    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+    let mut around = around.into_iter();
     for (name, args) in commands {
-        #[cfg(any(exact_host_appkit, exact_key_routes))]
+        #[cfg(any(not(exact_core_product), exact_reveal_results))]
+        if exact_plan::command_result(&name).is_some() {
+            let around = around.next().unwrap_or_default();
+            #[cfg(exact_motion_results)]
+            let (id, args) = reveals::moved(&name, args);
+            let ticket = state.reveals.wait(&name, args, around);
+            #[cfg_attr(not(exact_motion_results), allow(unused_mut))]
+            let mut sent = vec![Value::Number(ticket.into())];
+            #[cfg(exact_motion_results)]
+            sent.extend(id);
+            state.commands.push((name, sent));
+            continue;
+        }
+        #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
         if name == "stopPropagation" {
             state.stopped_key = true;
             continue;
         }
         if matches!(name.as_str(), "showModal" | "close") {
             if let Some(id) = args.first().and_then(Value::as_str) {
-                state.open_modals.retain(|existing| existing != id);
                 if name == "showModal" {
-                    state.open_modals.push(id.to_owned());
+                    state.modals.show(id);
+                } else {
+                    // A host that takes dialog commands reports the close itself.
+                    let keep = state.dialog_host.is_none();
+                    state.modals.close_from_action(id, keep);
                 }
             }
         }
@@ -1125,7 +1032,10 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         if let Some(parts) = &mut self.siblings {
             parts.invalidate();
         }
-        self.state.geometry_frames.read(op, args, pc)
+        match &self.state.action_geometry {
+            Some(geometry) => geometry.read(op, args, pc),
+            None => hooks::Geometry::default().read(op, args, pc),
+        }
     }
     fn reads(&mut self) -> Option<&mut BTreeSet<usize>> {
         Some(&mut self.reads)
@@ -1193,7 +1103,14 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
             index,
             source,
             args,
+            #[cfg(exact_send_keys)]
+            key: self.turn.send_key.take(),
         });
+        Ok(())
+    }
+    #[cfg(exact_send_keys)]
+    fn send_key(&mut self, key: Value, _pc: usize) -> Result<(), Trap> {
+        self.turn.send_key = Some(key);
         Ok(())
     }
     fn call_action_prop(
@@ -1226,16 +1143,37 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         self.turn = callee.turn;
         Ok(())
     }
-    fn command(&mut self, name: StrId, args: Vec<Value>, pc: usize) -> Result<(), Trap> {
+    fn command(
+        &mut self,
+        name: StrId,
+        #[cfg_attr(not(feature = "clipboard-order"), expect(unused_mut))] mut args: Vec<Value>,
+        pc: usize,
+    ) -> Result<(), Trap> {
         let Some((plan, _)) = self.allowed else {
             return Err(Trap::Malformed { pc });
         };
-        #[cfg(exact_localized)]
+        #[cfg(exact_locale_choice)]
         if plan.str(name) == "setLocale" {
             let device = self.state.locale.as_ref().ok_or(Trap::Malformed { pc })?;
-            self.turn.locale_override =
+            self.turn.locale_choice =
                 Some(device.command(plan, &args, pc, &mut self.turn.writes)?);
             return Ok(());
+        }
+        #[cfg(any(not(exact_core_product), exact_reveal_results))]
+        if exact_plan::command_result(plan.str(name)).is_some() {
+            self.turn.around.push(self.context.addresses().collect());
+        }
+        #[cfg(feature = "clipboard-order")]
+        if crate::clipboard_command(plan, plan.str(name)) {
+            let sends = self.turn.sends.iter().skip(self.turn.carried);
+            let calls = sends.map(|s| {
+                Value::record(vec![
+                    Value::str(plan.str(s.source)),
+                    Value::list(s.args.clone()),
+                ])
+            });
+            args.push(Value::list(calls.collect()));
+            self.turn.carried = self.turn.sends.len();
         }
         self.turn.commands.push((plan.str(name).to_owned(), args));
         Ok(())
@@ -1403,6 +1341,8 @@ mod boot;
 use boot::launchable;
 #[cfg(not(exact_core_product))]
 pub use boot::DevelopmentLaunch;
+#[cfg(not(exact_core_no_std))]
+pub use boot::LayoutReads;
 pub use boot::{boot_linked, boot_product, boot_selected, Admitted};
 
 /// Each distinct refusal is journaled once per commit.
@@ -1434,11 +1374,13 @@ mod data_work_tests;
 #[cfg(test)]
 #[path = "state/door_tests.rs"]
 mod door_tests;
+#[cfg(all(test, exact_send_keys))]
+mod keyed_tests;
 
 pub(crate) mod delivered;
 pub use delivered::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
-    DeliveredRegion, DELIVERED,
+    rows_beside, DeliveredRegion, DELIVERED,
 };
 #[cfg(test)]
 mod budget_tests;
@@ -1450,6 +1392,8 @@ mod landed_tests;
 mod local_write_tests;
 #[cfg(test)]
 mod remount_tests;
+#[cfg(test)]
+mod shared_answer_tests;
 #[cfg(test)]
 mod shared_tests;
 #[cfg(test)]

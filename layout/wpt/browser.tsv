@@ -158,6 +158,7 @@ css/css-flexbox/align-items-baseline-vert-rl-column-horz-flexbox-item.html	pass	
 css/css-flexbox/align-items-baseline-vert-rl-column-horz-grid-item.html	pass	2	1
 css/css-flexbox/align-items-baseline-vert-rl-column-horz-items.html	pass	2	1
 css/css-flexbox/align-items-baseline-vert-rl-column-horz-table-item.html	pass	1	1
+css/css-flexbox/align-self-014.html	pass	1	1
 css/css-flexbox/alignment/flex-align-baseline-001.html	pass	6	1
 css/css-flexbox/alignment/flex-align-baseline-002.html	pass	6	1
 css/css-flexbox/alignment/flex-align-baseline-003.html	pass	6	1
@@ -494,6 +495,10 @@ css/css-grid/grid-items/grid-item-min-max-width-contribution-001.html	pass	2	1
 css/css-grid/grid-items/grid-item-minimum-size-single-axis-scroll-container.html	pass	4	1
 css/css-grid/grid-items/grid-items-percentage-paddings-015.html	pass	1	1
 css/css-grid/grid-items/grid-items-percentage-paddings-margins-track-change-001.html	pass	1	1
+css/css-grid/grid-lanes/grid-lanes-container-minimum-size-single-axis-scroll-container.html	pass	6	1
+css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-contain-intrinsic-size-009.html	pass	7	1
+css/css-grid/grid-lanes/track-sizing/auto-repeat/column-auto-repeat-012.html	fails	4	1
+css/css-grid/grid-lanes/track-sizing/auto-repeat/row-auto-repeat-011.html	fails	4	1
 css/css-grid/grid-model/compute-intrinsic-widths-scrollbar-001.html	pass	2	1
 css/css-grid/grid-model/fixed-width-intrinsic-width-should-exclude-scrollbar-001.html	pass	2	1
 css/css-grid/grid-model/grid-button-001.html	pass	2	1
@@ -585,6 +590,7 @@ css/css-sizing/keyword-sizes-for-intrinsic-contributions-002.html	pass	8	1
 css/css-sizing/min-max-width-contribution-box-sizing.html	pass	4	1
 css/css-sizing/percentage-height-replaced-content-in-auto-cb.html	pass	1	1
 css/css-sizing/percentage-min-width.html	pass	1	1
+css/css-sizing/replaced-fractional-height-from-aspect-ratio.html	pass	1	1
 css/css-sizing/replaced-keyword-max-width-contribution.html	pass	3	1
 css/css-sizing/replaced-min-width-greater-than-max-width.html	pass	1	1
 css/css-sizing/stretch/aspect-ratio-1.html	pass	4	1

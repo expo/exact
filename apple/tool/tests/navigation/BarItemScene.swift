@@ -11,6 +11,7 @@ enum SceneTable: UInt32 {
   case shortcut = 7
   case menucommand = 8
   case authored = 9
+  case label = 10
 }
 
 struct ExactSceneTextColour {
@@ -43,6 +44,7 @@ struct ExactSceneEntry {
   var node: UInt32
   var outlet: UInt32
   var column: UInt32
+  var modal_group: UInt32 = 0
 }
 
 struct ExactSceneChrome {
@@ -65,7 +67,10 @@ struct ExactSceneChromeItem {
   var header: UInt32
   var ordinal: UInt32
   var flags: UInt32
+  var results: UInt32 = 0
 }
+
+struct ExactSceneLabel {}
 
 struct ExactSceneCovered {
   var node: UInt32
@@ -89,6 +94,7 @@ struct ExactSceneNode {
   var height: Float = 0
 }
 
+@MainActor func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 { 0 }
 @MainActor func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
   nil
 }
@@ -126,7 +132,9 @@ func exact_snapshot_side_text(
 }
 
 final class Snapshot {
-  func name(_ id: UInt32) -> String { id == 23 ? "Restore" : id == 22 ? "Edit" : "" }
+  func name(_ id: UInt32) -> String {
+    id == 23 ? "Restore" : id == 22 ? "Edit" : id == 60 ? "Views" : ""
+  }
   var subtitles: [UInt32: String] = [:]
   func text(_ id: UInt32) -> String { subtitles[id] ?? "" }
   let store = FakeSideStore()
@@ -148,6 +156,7 @@ final class Snapshot {
     mounting + Array(chromes.keys) + Array(covered.keys)
       + chromeItems.keys.filter { !mounting.contains($0) }
   }
+  var labelled: Set<UInt32> = []
   var blockedTargets: Set<UInt32> = []
   var inertNodes: Set<UInt32> = []
   var authoredInertNodes: Set<UInt32> = []
@@ -176,11 +185,14 @@ final class Snapshot {
     case .textcolour: return colours[id] as? T
     case .paint: return paints[id] as? T
     case .menucommand: return menu[id] as? T
+    case .label: return labelled.contains(id) ? ExactSceneLabel() as? T : nil
     case .shortcut, .authored: return nil
     }
   }
   var menu = [UInt32: ExactSceneMenuCommand]()
 }
+
+func shortcutMenuOnly(_ scene: Snapshot, _ id: UInt32) -> Bool { false }
 
 func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool {
   scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil
@@ -215,6 +227,7 @@ final class SessionView: UIView {
     _ id: UInt32, ordering: Bool, tail: Bool, framing: Bool,
     lastView: inout [ObjectIdentifier: UIView], lastLayer: inout [ObjectIdentifier: CALayer]
   ) -> Bool { false }
+  var viewport: CGSize { bounds.size }
   var viewportOutlet: UInt32? = 1
   var navigation: [UInt32: UINavigationController] = [:]
   var controllers: [UInt64: UIViewController] = [:]
@@ -234,7 +247,7 @@ final class SessionView: UIView {
   func packedColour(_ light: UInt32, _ dark: UInt32) -> UIColor {
     light == 0x0000_ffff ? .blue : .red
   }
-  func symbolImage(_ key: String, points: CGFloat) -> UIImage? {
+  func symbolImage(_ key: String, points: CGFloat = 17) -> UIImage? {
     key.isEmpty ? nil : UIImage(systemName: key)
   }
   func entryGroups() -> [UInt32: [ExactSceneEntry]] { entriesByOutlet }
@@ -327,9 +340,61 @@ struct ChromeBarItemsMain {
         check(done.style == .prominent, "missing confirmation prominence")
       }
     }
+    // Close becomes Cancel in place, beside a confirmation with and without a title.
+    let texts = UInt64(SceneTable.chromeitem.rawValue) << 32
+    for (role, named, title, words) in [
+      (UInt32(1), "0:0:0:", "", ["Close", "Done"]),
+      (1, "0:0:11:Close Draft", "9:Save Deck", ["Close Draft", "Save Deck"]),
+      (2, "0:0:0:", "", ["Cancel", "Done"]),
+    ] {
+      snap.kids[32] = [33, 34]
+      snap.chromeItems[35] = nil
+      snap.chromeItems[33] = ExactSceneChromeItem(
+        node: 33, route: 30, header: 32, ordinal: 0, flags: role << 13)
+      snap.chromeItems[34] = ExactSceneChromeItem(
+        node: 34, route: 30, header: 32, ordinal: 0, flags: 1 | 3 << 13)
+      snap.store.texts[texts | 33] = named
+      snap.store.texts[texts | 34] = title.isEmpty ? "0:0:0:" : "\(title)0:0:"
+      session.applyModalChrome()
+      let bar = sheet.navigationItem
+      guard let leave = bar.leftBarButtonItem, let save = bar.rightBarButtonItem else {
+        fatalError("missing system button")
+      }
+      check([leave, save].map(\.accessibilityLabel) == words, "a system button lost its name")
+      let entry = leave.menuRepresentation as? UIAction
+      check(
+        entry?.title == (words[0] == "Close Draft" ? "Close Draft" : nil),
+        "the overflow menu lost the app's name")
+      entry?.performWithSender(nil, target: nil)
+      check(session.pressed.map(\.0) == (entry == nil ? [] : [33]), "the entry did not press")
+      session.pressed.removeAll()
+      // UIKit draws the symbol of its own button. Any other button needs a title or an image.
+      check(leave.title == nil && leave.image == nil, "Close is not the system button")
+      check(save.title == (title.isEmpty ? nil : "Save Deck"), "a title must replace the symbol")
+      if #available(iOS 26, *) {
+        check(save.style == .prominent, "missing confirmation prominence")
+        check(leave.style != .prominent, "Close must not look like the confirmation")
+      }
+    }
+    // An app's own symbol stays, and the overflow menu cannot press a disabled button.
+    for (spec, name, own) in [
+      ("0:0:11:Close Draft", "Close Draft", false), ("0:6:pencil0:", "Close", true),
+    ] {
+      snap.chromeItems[33] = ExactSceneChromeItem(
+        node: 33, route: 30, header: 32, ordinal: 0, flags: 2 | 1 << 13)
+      snap.store.texts[texts | 33] = spec
+      session.applyModalChrome()
+      guard let leave = sheet.navigationItem.leftBarButtonItem else {
+        fatalError("missing disabled button")
+      }
+      check(!leave.isEnabled && leave.accessibilityLabel == name, "a disabled button lost its name")
+      let entry = leave.menuRepresentation as? UIAction
+      check((leave.image != nil) == own && (entry == nil) == own, "the app's symbol was replaced")
+      check(entry?.attributes.contains(.disabled) ?? true, "a disabled button's entry can press")
+    }
     snap.chromes[30] = nil
     snap.kids[32] = nil
-    snap.chromeItems[35] = nil
+    snap.chromeItems[33] = nil
     snap.chromeItems[34] = nil
     snap.entries.removeLast()
     session.modal = nil
@@ -523,6 +588,17 @@ struct ChromeBarItemsMain {
       detailVC.navigationItem.rightBarButtonItems?[1].title == "Restoring",
       "scoped itemRoutes update must update Restore title to Restoring"
     )
+    // Swift calls these two equal. The fonts draw them differently.
+    let restoreText = (UInt64(SceneTable.chromeitem.rawValue) << 32) | 23
+    for title in ["\u{585A}", "\u{FA10}"] {
+      snap.store.texts[restoreText] = "3:\(title)0:0:"
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    }
+    check(
+      detailVC.navigationItem.rightBarButtonItems?[1].title?.unicodeScalars.first?.value == 0xFA10,
+      "a bar title of other code points was taken for the old one")
+    snap.store.texts[restoreText] = "9:Restoring0:0:"
+    session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
 
     pendingSettings?.performWithSender(nil, target: nil)
     check(
@@ -856,6 +932,28 @@ struct ChromeBarItemsMain {
     let presses = session.pressed.count
     bottomItems.last?.primaryAction?.performWithSender(nil, target: nil)
     check(session.pressed.last?.0 == 42, "bottom action must keep its authored target")
+    // Search takes its authored place. A pass that changes nothing leaves UIKit's items alone.
+    if let place = searchToolbarItem(detailVC.navigationItem) {
+      snap.kids[40] = [41, 43, 42]
+      snap.kinds[43] = .field
+      snap.chromeItems[43] = ExactSceneChromeItem(
+        node: 43, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
+      snap.chromeItems[42]?.ordinal = 2
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      let items = detailVC.toolbarItems ?? []
+      check(
+        items.count == 3 && items[1] === place && items[2] === bottomItems.last,
+        "search must stand between the bottom actions")
+      detailVC.toolbarItems = items.reversed()
+      // The disabled, keyboard and correction flags belong to the field.
+      snap.chromeItems[43]?.flags |= (1 << 1) | (1 << 3) | (1 << 4)
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(
+        detailVC.toolbarItems?.first === items.last,
+        "an unchanged search must leave the toolbar items alone")
+      snap.kinds[43] = nil
+      snap.chromeItems[43] = nil
+    }
     snap.kids[20] = [21]
     snap.covered[40] = nil
     snap.chromeItems[41] = nil
@@ -865,6 +963,33 @@ struct ChromeBarItemsMain {
     check(
       nav.isToolbarHidden && detailVC.toolbarItems == nil && session.pressed.count == presses + 1,
       "removed toolbar must leave no item or action")
+    if #available(iOS 26.0, *) {
+      snap.kids[20] = [21, 40]
+      snap.kids[40] = [41, 43]
+      snap.kinds[43] = .field
+      snap.covered[40] = ExactSceneCovered(node: 40, whole: 1)
+      snap.chromeItems[41] = ExactSceneChromeItem(
+        node: 41, route: 20, header: 40, ordinal: 0, flags: (1 << 6) | (1 << 7))
+      snap.chromeItems[43] = ExactSceneChromeItem(
+        node: 43, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(
+        !nav.isToolbarHidden && detailVC.toolbarItems?.count == 2,
+        "a toolbar that draws only search must show")
+      // On a tab's stack the navigation bar shows the search.
+      detailVC.navigationItem.searchBarPlacementAllowsToolbarIntegration = false
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(
+        nav.isToolbarHidden && detailVC.toolbarItems == nil,
+        "a toolbar must hide when only spacers are left")
+      detailVC.navigationItem.searchBarPlacementAllowsToolbarIntegration = true
+      snap.kids[20] = [21]
+      snap.kinds[43] = nil
+      snap.covered[40] = nil
+      snap.chromeItems[41] = nil
+      snap.chromeItems[43] = nil
+      session.applyNavigationChrome(changed: true, coverage: [40])
+    }
 
     // Only the overlay and the outlet share a parent. A scroll view owns
     // the order of its document relative to the native edge and indicators.

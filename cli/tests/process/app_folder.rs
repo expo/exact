@@ -99,3 +99,102 @@ fn check_test_and_verify_take_the_apps_folder() {
     assert_eq!(refusal["id"], "session.no-app");
     assert_eq!(refusal["message"], "no app.contract in `absent`");
 }
+
+#[test]
+fn misspelt_test_steps_point_to_the_test_source() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.contract"),
+        "component App\n  view\n    text \"ok\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("app.test.contract"),
+        "test \"typo\"\n  tapp \"send\"\n",
+    )
+    .unwrap();
+    let parent = dir.path().parent().unwrap();
+    let folder = dir.path().file_name().unwrap().to_str().unwrap();
+    let within = format!("{folder}/app.test.contract:2:3");
+    let exact = |cwd: &std::path::Path, args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command.current_dir(cwd).args(args).output().unwrap()
+    };
+    let runs: [(&std::path::Path, &[&str], &str); 4] = [
+        (dir.path(), &["test"], "app.test.contract:2:3"),
+        (dir.path(), &["verify"], "app.test.contract:2:3"),
+        (parent, &["test", folder], &within),
+        (parent, &["verify", folder], &within),
+    ];
+    let ended = runs.map(|(cwd, args, at)| (exact(cwd, args), at));
+    exact(dir.path(), &["close"]);
+    for (out, at) in ended {
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{err}");
+        for part in ["error[check.finding]", "[syntax-expected-step]", at] {
+            assert!(err.contains(part), "{err}");
+        }
+        assert!(!err.contains("session.refused"), "{err}");
+    }
+}
+
+#[test]
+fn check_and_verify_accept_a_package_that_one_platforms_file_uses() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| std::fs::write(app.path().join(file), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.platformpkg","name":"PlatformPkg"},
+            "packages":["@exact/in-app-browser"],
+            "host":{"web":{},"ios":{"minimumOS":"17.4"},"macos":{"minimumOS":"15.0"}}}"#,
+    );
+    write(
+        "app.contract",
+        r#"use { ExtLink } from "./links.contract" by platform
+component App:
+  view:
+    column:
+      ExtLink(url="https://example.com")
+"#,
+    );
+    write(
+        "links.contract",
+        r#"component ExtLink(url: string):
+  view:
+    link href=url target="_blank":
+      text "Open"
+"#,
+    );
+    for own in ["links.ios.contract", "links.macos.contract"] {
+        write(
+            own,
+            r#"use { openBrowser, BrowserResult } from "@exact/in-app-browser"
+component ExtLink(url: string):
+  mutation reply as shape BrowserResult
+  action go:
+    send reply = openBrowser(url=url)
+  view:
+    button "Open" press=go
+    if failed(reply):
+      text "Failed"
+"#,
+        );
+    }
+    let exact = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command.current_dir(app.path()).args(args).output().unwrap()
+    };
+    let runs: [&[&str]; 5] = [
+        &["check"],
+        &["check", "web"],
+        &["check", "ios"],
+        &["check", "macos"],
+        &["verify"],
+    ];
+    let ended = runs.map(|args| (args, exact(args)));
+    exact(&["close"]);
+    for (args, out) in ended {
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}\n{text}");
+    }
+}

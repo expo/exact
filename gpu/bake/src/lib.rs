@@ -1,5 +1,6 @@
 //! Build-time shader translation and recording rewrite (LLP 1187 D3).
 #![forbid(unsafe_code)]
+pub mod canvas;
 mod reflect;
 mod rewrite;
 pub use reflect::{reflect_wgsl, shader_key, validate_effect_snippet, validate_wgsl};
@@ -28,6 +29,8 @@ mod tests;
 #[cfg(feature = "vulkan")]
 mod vulkan;
 #[cfg(feature = "vulkan")]
+pub use game::Spirv;
+#[cfg(feature = "vulkan")]
 pub use vulkan::{SpirvValidator, bake_vulkan};
 
 // The translator's HLSL back end is built for Windows targets only, where the compiler and
@@ -36,6 +39,12 @@ pub use vulkan::{SpirvValidator, bake_vulkan};
 mod dxil;
 #[cfg(target_os = "windows")]
 pub use dxil::{DxilCompiler, bake_dxil, translate_dxil};
+
+mod platform;
+pub use platform::{PlatformShader, ShaderPlatform, bake_platform};
+
+mod surface;
+pub use surface::{Call, REFUSED, bake_surface, check_surface, write_surfaces};
 
 mod game;
 pub use game::{GameShaderLedger, GameTarget, ShaderRequest, bake_game};

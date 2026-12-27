@@ -1,5 +1,7 @@
+// A virtualized list builds a row when it comes into view.
+const hostRow=row=>row._w?windowResolve(null,row):row;
 function hostFind(rows,id){
-  for(const row of rows){
+  for(const row of rows.map(hostRow)){
     if(row.attrs['data-testid']===id)return row;
     const found=hostFind(row.children||[],id);if(found)return found;
   }
@@ -8,12 +10,12 @@ function hostTexts(row,out=[]){
   if(!row)return out;
   if(row.text!==undefined)out.push(String(row.text));
   if(row.attrs.value!==undefined)out.push(String(row.attrs.value));
-  for(const child of row.children||[])hostTexts(child,out);
+  for(const child of (row.children||[]).map(hostRow))hostTexts(child,out);
   return out;
 }
 // A named text read uses current page inputs, including deferred covered bindings.
 // Reading prepares no DOM and advances no revision; normal turns keep covered rows.
-if(typeof kept==='function'){const hostKept=kept;kept=(id,key,inputs,compute)=>hostReading?compute():hostKept(id,key,inputs,compute);}
+if(typeof kept==='function'){const hostKept=kept;kept=(id,key,inputs,compute/*shaped{*/,site/*}else{*//*}shaped*/)=>hostReading?compute(/*shaped{*/site,key,inputs/*}else{*//*}shaped*/):hostKept(id,key,inputs,compute/*shaped{*/,site/*}else{*//*}shaped*/);}
 function hostReadRows(){hostReading=true;try{return view();}finally{hostReading=false;}}
 function hostProperty(property){
   const schema=hostStyleSchema[property];if(!schema)throw Error('No schema style property '+property+'; use a schema style property');

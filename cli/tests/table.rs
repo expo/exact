@@ -6,6 +6,8 @@
 mod android;
 #[path = "table/authored.rs"]
 mod authored;
+#[path = "table/clipboard.rs"]
+mod clipboard;
 #[path = "../../contract/cli/tests/it/docs/examples.rs"]
 mod examples;
 #[path = "table/ios.rs"]
@@ -18,17 +20,31 @@ mod ios_filters;
 mod lengths;
 #[path = "table/macos.rs"]
 mod macos;
+#[path = "table/macos_build.rs"]
+mod macos_build;
 #[path = "support/mobile.rs"]
 mod mobile;
+#[path = "table/modes.rs"]
+mod modes;
+#[path = "table/platform.rs"]
+mod platform;
 #[path = "table/recipes.rs"]
 mod recipes;
 #[path = "table/reference.rs"]
 mod reference;
+#[path = "table/replies.rs"]
+mod replies;
+#[path = "table/run_time_dial.rs"]
+mod run_time_dial;
 #[path = "table/signing.rs"]
 mod signing;
 #[path = "table/states.rs"]
 mod states;
+#[path = "table/streams.rs"]
+mod streams;
 mod support;
+#[path = "table/undescribed.rs"]
+mod undescribed;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "table/updates.rs"]
 mod updates;
@@ -313,15 +329,15 @@ fn ios_check_locates_each_unpresented_control_alongside_engine_refusals() {
     let app = br#"component App:
   view:
     column:
-      input type="datetime-local" aria-label="Start"
+      input type="radio" aria-label="First"
       input type="file" aria-label="Attachment"
-      input type="datetime-local" aria-label="End"
+      input type="radio" aria-label="Second"
       button "Notes" user-select="text"
 "#;
     let (out, _) = run("exact check ios", &[("app.contract", app)]);
     let uses = |key| finding_sites(&out, key);
     assert_eq!(
-        uses("host.ios.unpresented-control.datetime-local"),
+        uses("host.ios.unpresented-control.radio"),
         [("app.contract", 4), ("app.contract", 6)]
     );
     assert!(finding(&out, "host.ios.unpresented-control.file").is_none());
@@ -741,146 +757,6 @@ fn dev_refuses_unsupported_registered_host_without_session_engine_wording() {
 }
 
 #[test]
-fn build_macos_dmg_and_sign_identity_refusal_matrix_and_plan_contract() {
-    let app: &[(&str, &[u8])] = &[("app.contract", b"component App\n  view\n    text \"hi\"\n")];
-
-    // `--dmg` on non-macos host is refused loudly.
-    let (web_dmg, _) = run("exact build web --release --dmg", app);
-    assert_eq!(web_dmg.verdict, Verdict::Usage);
-    assert_eq!(web_dmg.findings[0].id, "cli.host-unsupported");
-
-    // Distribution signing has its own admission rules.
-    let (ios_sign, _) = run("exact build ios --release --sign-identity DevID", app);
-    assert_eq!(ios_sign.verdict, Verdict::Usage);
-    assert_eq!(ios_sign.findings[0].id, "cli.unexpected-argument");
-
-    // `--dmg` without `--release` on macOS is refused loudly.
-    let (dev_dmg, _) = run("exact build macos --dmg", app);
-    assert_eq!(dev_dmg.verdict, Verdict::Usage);
-    assert_eq!(dev_dmg.findings[0].id, "cli.argument-malformed");
-
-    // `--sign-identity` without `--release` on macOS is refused loudly.
-    let (dev_sign, _) = run("exact build macos --sign-identity DevID", app);
-    assert_eq!(dev_sign.verdict, Verdict::Usage);
-    assert_eq!(dev_sign.findings[0].id, "cli.argument-malformed");
-
-    // `--sign-identity` combined with `--unsigned` is refused loudly.
-    let (both, _) = run(
-        "exact build macos --release --unsigned --sign-identity DevID",
-        app,
-    );
-    assert_eq!(both.verdict, Verdict::Usage);
-    assert_eq!(both.findings[0].id, "cli.argument-malformed");
-
-    // `--plan` dry-run with `--dmg` passes with schema-valid null packaging fields and `distributable: false`.
-    let (plan, _) = run("exact build macos --release --dmg --plan", app);
-    assert_eq!(plan.verdict, Verdict::Pass, "{:#?}", plan.findings);
-    if !cfg!(target_os = "macos") {
-        assert_eq!(
-            plan.result.get("build_mode"),
-            Some(&serde_json::Value::Null)
-        );
-        let (build, _) = run("exact build macos --release --unsigned", app);
-        assert_ne!(build.verdict, Verdict::Pass);
-        assert!(build.findings[0].message.contains("Xcode"));
-    }
-    assert_eq!(plan.result["dmg"], serde_json::Value::Null);
-    assert_eq!(plan.result["dsym_archive"], serde_json::Value::Null);
-    assert_eq!(plan.result["symbol_archive"], serde_json::Value::Null);
-    assert_eq!(plan.result["distributable"], serde_json::json!(false));
-
-    // `exact dev macos --pick` is refused loudly.
-    let (pick_mac, _) = run("exact dev macos --pick --once", app);
-    assert_eq!(pick_mac.verdict, Verdict::Environment);
-    assert_eq!(pick_mac.findings[0].id, "dev.refused");
-
-    // `exact check <host>` reports plan-admission refusals with source ranges across ios/macos/android.
-    let unsupported: &[(&str, &[u8])] = &[(
-        "app.contract",
-        b"component App:\n  view:\n    button \"Hello\" user-select=\"text\"\n",
-    )];
-    for cmd in [
-        "exact check ios app.contract",
-        "exact check macos app.contract",
-        "exact check android app.contract",
-    ] {
-        let (checked, _) = run(cmd, unsupported);
-        assert_eq!(checked.verdict, Verdict::Findings, "{cmd}: {checked:?}");
-        let finding = checked
-            .findings
-            .iter()
-            .find(|f| f.actual.as_deref() == Some("value.style.user_select"))
-            .unwrap_or_else(|| {
-                panic!(
-                    "{cmd} missing value.style.user_select: {:?}",
-                    checked.findings
-                )
-            });
-        let range = finding
-            .range
-            .as_ref()
-            .unwrap_or_else(|| panic!("{cmd} finding must carry a source range: {finding:?}"));
-        assert_eq!(range.line, 3, "{cmd}: {range:?}");
-    }
-}
-
-#[test]
-fn build_macos_notarization_requires_an_explicit_direct_release_identity() {
-    let app: &[(&str, &[u8])] = &[(
-        "app.contract",
-        b"component App:\n  view:\n    text \"hi\"\n",
-    )];
-    for bad in [
-        "web --release --sign-identity Example",
-        "macos --release",
-        "macos --release --unsigned --sign-identity Example",
-        "macos --release --profile app-store --sign-identity Example",
-        "macos --sign-identity Example",
-        "macos --release --sign-identity -",
-    ] {
-        let cmd = format!("exact build {bad} --plan --notary-profile Local");
-        let (refusal, _) = run(&cmd, app);
-        assert_eq!(refusal.verdict, Verdict::Usage, "{cmd}");
-    }
-    let (preview, _) = run(
-        "exact build macos --release --sign-identity Example --notary-profile Local --dmg --plan",
-        app,
-    );
-    assert_eq!(preview.verdict, Verdict::Pass, "{:?}", preview.findings);
-    assert_eq!(preview.result["notarized"], false);
-    assert_eq!(preview.result["distributable"], false);
-}
-
-#[test]
-fn mac_host_packs_require_one_pinned_operation() {
-    for bad in [
-        "ios --release --export-host-pack",
-        "macos --release --host-pack Pack --allow-unpinned-host-pack",
-        "macos --release --host-pack Pack --export-host-pack",
-    ] {
-        let cmd = format!("exact build {bad} --plan");
-        let (refusal, _) = run(&cmd, &[]);
-        assert_eq!(refusal.verdict, Verdict::Usage, "{cmd}");
-    }
-    for flags in [
-        "--host-pack Pack",
-        "--export-host-pack",
-        "--release --host-pack Pack",
-        "--release --export-host-pack",
-    ] {
-        let cmd = format!("exact build macos --plan {flags}");
-        let (preview, _) = run(&cmd, &[]);
-        assert_eq!(
-            preview.verdict,
-            Verdict::Pass,
-            "{cmd}: {:?}",
-            preview.findings
-        );
-        assert!(preview.result["macos_host_pack"].is_null());
-    }
-}
-
-#[test]
 fn list_admission_locates_only_refused_styles_and_lists() {
     let source = r#"component App:
   view:
@@ -998,6 +874,86 @@ fn ios_check_locates_paint_without_a_product_reader() {
         r##"accent-color=(ink == "" ? "#146428" : "#ac3085")"##,
     );
     assert_eq!(check(&finite).exit_code, 0);
+}
+
+#[test]
+fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() {
+    let source = r#"component App:
+  state picked = false
+  action restore:
+    motion(transition="none")
+    picked = true
+  view:
+    column:
+      button "Restore" press=restore
+      box width=48 height=48 scale=(picked ? 1.2 : 1) transition="scale 200ms ease"
+"#;
+    let check = |host| {
+        run(
+            &format!("exact check {host} app.contract"),
+            &[
+                ("app.contract", source.as_bytes()),
+                (
+                    "app.json",
+                    br#"{"app":{"id":"com.example.restore","name":"Restore"}}"#,
+                ),
+            ],
+        )
+        .0
+    };
+    for host in ["web", "android"] {
+        let out = check(host);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for (host, works) in [
+        ("ios", "bind `transition` to a state"),
+        ("macos", "bind `transition` to a state"),
+        ("linux", "bind `transition` to a state"),
+        ("windows", "each change already shows at once"),
+    ] {
+        let findings = format!("{:?}", check(host).findings);
+        assert!(
+            findings.contains("motion") && findings.contains(works),
+            "{host}: {findings}"
+        );
+    }
+}
+
+#[test]
+fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
+    let source = r#"component App:
+  state away = false
+  action next:
+    focus("next")
+  action grade:
+    away = true
+    motion("card", then=next)
+  view:
+    column:
+      button "Grade" press=grade
+      button "Next" id="next" press=grade
+      box id="card" width=48 height=48 opacity=(away ? 0 : 1) transition="opacity 200ms ease"
+"#;
+    let app = br#"{"app":{"id":"com.example.deck","name":"Deck"}}"#;
+    for (host, works) in [
+        ("web", None),
+        ("ios", Some("a gated task's `after(ms, action)`")),
+        ("macos", Some("a gated task's `after(ms, action)`")),
+        ("android", Some("a gated task's `after(ms, action)`")),
+        ("linux", Some("a gated task's `after(ms, action)`")),
+        ("windows", Some("do what `next` does in this action")),
+    ] {
+        let files: [(&str, &[u8]); 2] = [("app.contract", source.as_bytes()), ("app.json", app)];
+        let out = run(&format!("exact check {host} app.contract"), &files).0;
+        let findings = format!("{:?}", out.findings);
+        assert_eq!(out.exit_code == 0, works.is_none(), "{host}: {findings}");
+        if let Some(works) = works {
+            assert!(
+                findings.contains("motion") && findings.contains(works),
+                "{host}: {findings}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1139,30 +1095,30 @@ fn ios_style_findings_locate_only_refused_declarations() {
 #[test]
 fn module_refusals_locate_only_the_calls_that_contribute_to_each_key() {
     let entry = r#"// A clipboard action for café notes.
-use readText, writeHtml as copy, writeText, ClipboardText from "@exact/clipboard"
-use status, Availability from "instrument"
+use writeText from "@exact/clipboard"
+use stamp as style, stamp as copy, status, Availability from "instrument"
 use CopyButton from "./copy.contract"
 component App:
   resource availability = status() as shape Availability
-  mutation pasted as shape ClipboardText
+  mutation styled as shape string
   mutation copied as shape string
-  action paste:
-    send pasted = readText()
+  action first:
+    send styled = style()
   action save:
-    send copied = copy(html="entry")
+    send copied = copy()
     writeText(text="allowed")
   view:
     column:
-      button "Paste" press=paste
+      button "Style" press=first
       button "Copy" press=save
       CopyButton()
       CopyButton()
 "#;
-    let child = r#"use readText, writeHtml from "@exact/clipboard"
+    let child = r#"use stamp from "instrument"
 component CopyButton:
   mutation copied as shape string
   action save:
-    send copied = writeHtml(html="child")
+    send copied = stamp()
   view:
     button "Copy child" press=save
 "#;
@@ -1171,19 +1127,19 @@ component CopyButton:
         ("copy.contract", child.as_bytes()),
         ("package.json", br#"{"dependencies":{"instrument":"1.0.0"}}"#),
         ("node_modules/instrument/package.json", br#"{"name":"instrument","version":"1.0.0","exports":"./exact.json"}"#),
-        ("node_modules/instrument/exact.json", br#"{"kind":"interface","name":"instrument","version":"1.0.0","shapes":{"Availability":{"label":"string"}},"names":[{"source":"status","answers":"Availability"}]}"#),
-        ("app.json", br#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/clipboard","instrument"],"grants":["clipboard.write","clipboard.read"]}"#.as_slice()),
+        ("node_modules/instrument/exact.json", br#"{"kind":"interface","name":"instrument","version":"1.0.0","shapes":{"Availability":{"label":"string"}},"names":[{"source":"status","answers":"Availability"},{"send":"stamp","answers":"string"}]}"#),
+        ("app.json", br#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/clipboard","instrument"],"grants":["clipboard.write"]}"#.as_slice()),
     ];
     let call = |file, source: &str, name: &str| {
         let start = source.find(&format!("{name}(")).unwrap();
         (file, start, start + name.len())
     };
-    let read = call("app.contract", entry, "readText");
+    let first = call("app.contract", entry, "style");
     let write = call("app.contract", entry, "copy");
-    let child_write = call("copy.contract", child, "writeHtml");
+    let child_write = call("copy.contract", child, "stamp");
     let at = entry.find("resource availability").unwrap();
     let resource = ("app.contract", at, at + "resource".len());
-    let sends = [read, write, child_write];
+    let sends = [first, write, child_write];
     for host in ["--strict", "ios", "macos", "android"] {
         let (out, _) = run(&format!("exact check {host} app.contract"), &files);
 
@@ -1193,7 +1149,7 @@ component CopyButton:
             ("resource.modules", &[resource][..]),
             (
                 "completion.modules",
-                &[resource, read, write, child_write][..],
+                &[resource, first, write, child_write][..],
             ),
         ] {
             let findings = if host == "ios" && key == "send.modules" {
@@ -1344,6 +1300,44 @@ component App:
     let (check, app) = run("exact check macos", plain);
     assert_eq!(check.verdict, Verdict::Pass, "{:?}", check.findings);
     exact_macos::build::compile_app_plan(&app.0).unwrap();
+}
+
+#[test]
+fn seeded_linux_checks_an_app_with_documents_and_a_web_page() {
+    let source = r#"component App:
+  state said = "Nothing yet"
+  action heard(text: string):
+    said = text
+  action greet:
+    postMessage("Hello", "deck")
+  action again:
+    reload("status")
+  view:
+    column:
+      iframe src="/deck/index.html" id="deck" sandbox="allow-scripts" message=heard width="100%"
+      text said
+      button "Greet" press=greet
+      iframe src="data:text/html,<p>Terms</p>" sandbox="" width="100%"
+      iframe src="https://status.example.com/" id="status" sandbox="allow-scripts" width="100%" height=300
+      button "Load again" press=again
+"#;
+    let page: (&str, &[u8]) = ("deck/index.html", b"<p>Deck</p>");
+    let (check, _) = run(
+        "exact check linux",
+        &[("app.contract", source.as_bytes()), page],
+    );
+    assert_eq!(check.verdict, Verdict::Pass, "{:?}", check.findings);
+    let file = source.replace("https://status.example.com/", "file:///etc/passwd");
+    let (check, _) = run(
+        "exact check linux",
+        &[("app.contract", file.as_bytes()), page],
+    );
+    assert_eq!(check.verdict, Verdict::Findings);
+    assert!(
+        check.findings[0].message.contains("iframe"),
+        "{:?}",
+        check.findings
+    );
 }
 
 #[test]

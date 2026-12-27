@@ -4,6 +4,7 @@ use crate::control_emission::{optional, pick};
 use crate::diagnostic::input_error;
 use crate::diagnostic::reject_if;
 use crate::events::Template;
+use crate::routes::select_template;
 use crate::{plan::Plan, resource::quote};
 use exact_kernel_style::NodeType;
 use exact_plan::{NodesRow, ResourcesRow, TypeKind, TypesId};
@@ -17,7 +18,13 @@ use std::{
 mod bundle;
 #[path = "world_message.rs"]
 mod message;
+#[path = "world_shader.rs"]
+mod shader;
+#[path = "world_surface.rs"]
+mod surface;
 pub(crate) use message::send;
+pub(crate) use surface::Compiler;
+pub use surface::{Compile, Module};
 
 /// Inline style for the world backing canvas inside its positioned wrapper.
 pub(crate) const CANVAS_STYLE: &str =
@@ -30,6 +37,12 @@ pub(crate) struct Worlds {
     bundles: BTreeMap<String, bundle::Delivery>,
     options: BTreeMap<usize, String>,
     scales: BTreeMap<String, exact_plan::Code>,
+    /// The arguments that a mounted canvas is sent, by its surface row.
+    live: BTreeMap<u32, Vec<(String, exact_plan::Code)>>,
+    /// The nodes whose own `touch-action` their canvas takes.
+    touch: BTreeSet<usize>,
+    /// Whether an app's own surface draws a canvas.
+    surfaces: bool,
 }
 
 impl Worlds {
@@ -62,6 +75,7 @@ impl Worlds {
     pub(crate) fn init(
         manifest: &Value,
         plan: &mut Plan,
+        map: &contract::SourceMap,
         census: &mut crate::census::Census,
         app: &Path,
         inputs: &mut BTreeMap<String, Vec<u8>>,
@@ -113,6 +127,7 @@ impl Worlds {
                     .insert(name.clone(), bundle.delivery);
             }
         }
+        shader::init(plan, map, app, inputs, assets, static_only)?;
         census.worlds = plan.facts.worlds.clone();
         Ok(())
     }
@@ -134,6 +149,20 @@ impl Worlds {
         self.scales.get(name).copied()
     }
 
+    pub(crate) fn has_surfaces(&self) -> bool {
+        self.surfaces
+    }
+
+    pub(crate) fn has_live_values(&self) -> bool {
+        !self.live.is_empty()
+    }
+
+    /// The arguments that a mounted canvas is sent, in the order its options list them.
+    pub(crate) fn live(&self, node: &NodesRow) -> impl Iterator<Item = exact_plan::Code> + '_ {
+        let live = node.surface.and_then(|id| self.live.get(&id.0));
+        live.into_iter().flatten().map(|(_, code)| *code)
+    }
+
     pub(crate) fn contains(&self, name: &str) -> bool {
         self.names.contains(name)
     }
@@ -152,12 +181,22 @@ impl Worlds {
         options: impl FnOnce(&str) -> String,
     ) -> String {
         optional(self.bundles.contains_key(name), || {
-            let mut attrs = tabindex.to_owned();
+            let mut attrs = optional(!shader::is(name), || tabindex.to_owned());
             if let Some(value) = self.options.get(&site) {
                 attrs.push_str(&options(value));
             }
             attrs
         })
+    }
+}
+
+fn canvas_style(plan: &Plan, name: &str, site: usize) -> String {
+    if shader::is(name) {
+        shader::STYLE.into()
+    } else if plan.facts.worlds.touch.contains(&site) {
+        CANVAS_STYLE.replace("touch-action:none", "touch-action:inherit")
+    } else {
+        CANVAS_STYLE.into()
     }
 }
 
@@ -201,8 +240,9 @@ pub(crate) fn cold_canvas_html(plan: &Plan, node: &NodesRow, site: usize, live: 
     });
     let cursor = pick(press_cursor(plan, node), " data-world-cursor");
     format!(
-        "<canvas{key}{attrs}{cursor} data-exact-world=\"{}\" style=\"{CANVAS_STYLE}\"></canvas>",
-        crate::projection::escape(name)
+        "<canvas{key}{attrs}{cursor} data-exact-world=\"{}\" style=\"{}\"></canvas>",
+        crate::projection::escape(name),
+        canvas_style(plan, name, site)
     )
 }
 
@@ -231,10 +271,17 @@ pub(crate) fn children(
             format!(",worldScale:{value}")
         })
         .unwrap_or_default();
+    let live: Vec<_> = worlds
+        .live(node)
+        .map(|code| census.expression(plan, code, scope, &format!("node:{site}")))
+        .collect();
+    let live = optional(!live.is_empty(), || {
+        format!(",worldValues:JSON.stringify([{}])", live.join(","))
+    });
     format!(
-        "[{{tag:'canvas',key:'w{site}'+k,attrs:{{'data-exact-world':{},style:{}{attrs}{cursor}}},children:[],world:{}{scale}}},...{children}]",
+        "[{{tag:'canvas',key:'w{site}'+k,attrs:{{'data-exact-world':{},style:{}{attrs}{cursor}}},children:[],world:{}{scale}{live}}},...{children}]",
         quote(name),
-        quote(CANVAS_STYLE),
+        quote(&canvas_style(plan, name, site)),
         quote(name),
     )
 }
@@ -358,28 +405,30 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
             plan.str(row.source) == exact_plan_analysis::canvas_performance::SOURCE
                 && resource(plan, &row)
         });
-        let mount =
-            crate::routes::select_template(include_str!("world-mount.js"), "metrics", metrics);
-        let mount =
-            crate::routes::select_template(&mount, "scale", plan.facts.worlds.has_live_scale());
-        let mount =
-            crate::routes::select_template(&mount, "shortcuts", plan.facts.shortcuts.is_some());
-        let mount = crate::routes::select_template(
+        let mount = select_template(include_str!("world-mount.js"), "metrics", metrics);
+        let mount = select_template(&mount, "scale", plan.facts.worlds.has_live_scale());
+        let mount = select_template(&mount, "values", plan.facts.worlds.has_live_values());
+        let mount = select_template(
+            &mount,
+            "shader",
+            bundles.keys().any(|name| shader::is(name)),
+        );
+        let mount = select_template(&mount, "shortcuts", plan.facts.shortcuts.is_some());
+        let mount = select_template(
             &mount,
             "late",
             bundles.values().any(|b| b.url.ends_with(".json")),
         );
-        let mount = crate::routes::select_template(&mount, "frames", development);
+        let mount = select_template(&mount, "frames", development);
         let sending = crate::commands::selected(plan).game_message;
-        js.push_str(&crate::routes::select_template(&mount, "send", sending));
+        js.push_str(&select_template(&mount, "send", sending));
         js.push_if(sending, include_str!("world-send.js"));
     }
-    let world =
-        crate::routes::select_template(include_str!("world.js"), "bundle", !bundles.is_empty());
+    let world = select_template(include_str!("world.js"), "bundle", !bundles.is_empty());
     let cursor = plan
         .view_nodes()
         .any(|(_, node)| plan.facts.worlds.admits(plan, &node) && press_cursor(plan, &node));
-    js.push_str(&crate::routes::select_template(&world, "cursor", cursor));
+    js.push_str(&select_template(&world, "cursor", cursor));
     js.lines().map(str::trim).collect()
 }
 
@@ -396,54 +445,5 @@ pub(crate) fn wire(plan: &Plan, runtime: String) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seeded_world_runtime_hooks_require_exact_anchors() {
-        let compiled = contract::compile(
-            "type Hud = {\n  coins: number,\n}\ncomponent App:\n  resource hud = exactSurface(\"world\") as shape Hud\n  view:\n    canvas surface=world():\n      text `${hud.coins}`\n",
-        )
-        .unwrap();
-        let manifest = serde_json::json!({ "worlds": { "world": "exact-game-plant-life" } });
-        let mut plan = Plan::new(&compiled);
-        plan.facts.worlds = Worlds::read(manifest.get("worlds"), &compiled).unwrap();
-        assert!(plan.facts.worlds.enabled());
-        assert!(!runtime(&plan, false).contains("data-world-cursor"));
-        assert!(resource(&plan, &plan.resources[0]));
-        let full = crate::mutation::full_transaction();
-        assert!(wire(&plan, full.clone()).is_ok());
-        let anchor = "addEventListener('pagehide',event=>{if(event.persisted)return;hidden=true;";
-        for broken in [String::new(), anchor.repeat(2)] {
-            assert!(
-                wire(&plan, full.replace(anchor, &broken)).is_err(),
-                "{anchor}"
-            );
-        }
-    }
-
-    #[test]
-    fn plant_life_builds_on_static_web_with_world_surface() {
-        let html = crate::tests::app_index("plant-life");
-        assert!(html.contains("data-exact-world=\"world\""), "{html}");
-        assert!(
-            html.contains("worldExact.surfaceRecord=worldApplyRecord"),
-            "{html}"
-        );
-        assert!(html.contains("worldPost("), "{html}");
-        assert!(html.contains("worldMount("), "{html}");
-        assert!(html.contains("worldStart();"), "{html}");
-        assert!(
-            html.contains("<script type=\"module\">") || html.contains("<script>"),
-            "{html}"
-        );
-    }
-
-    #[test]
-    fn hello_pays_zero_world_bytes() {
-        let html = crate::tests::app_index("hello");
-        assert!(!html.contains("worldExact"));
-        assert!(!html.contains("data-exact-world"));
-        assert!(!html.contains("<script"));
-    }
-}
+#[path = "world_tests.rs"]
+mod tests;

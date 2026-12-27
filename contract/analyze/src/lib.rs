@@ -15,6 +15,7 @@
 mod arity;
 pub mod footprint;
 mod gates;
+pub use gates::statements;
 mod properties;
 pub use footprint::{
     check_locality, check_only_writes, compute_footprints, expr_read_slots, ActionFootprint,
@@ -29,8 +30,8 @@ mod shortcuts;
 mod vnext;
 
 pub use shortcuts::{
-    check_shortcut_keys, check_windows_shortcuts, chord_codes, declares_shortcuts,
-    shortcut_modifier, split_chord,
+    check_shortcut_keys, check_web_shortcuts, check_windows_shortcuts, chord_codes,
+    declares_shortcuts, shortcut_modifier, split_chord,
 };
 
 pub use contract_types::{
@@ -38,7 +39,7 @@ pub use contract_types::{
 };
 
 use contract_syntax::{Component, Expr, File, MutationMode, Node, Span};
-use contract_types::{Checked, Ref, Scope, Shapes, Ty};
+use contract_types::{Checked, ComponentTypes, Ref, Scope, Shapes, Ty};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Another authored location needed to understand a rejection.
@@ -109,6 +110,10 @@ pub fn check_surface_arguments(
                 let Expr::Call(name, args, span) = &attr.value else {
                     continue;
                 };
+                // A package's surface is not the game's.
+                if name.starts_with('@') {
+                    continue;
+                }
                 let Some(fields) = declared.get(name) else {
                     out.push(finding(format!("unknown surface `{name}`"), *span));
                     continue;
@@ -259,12 +264,12 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
     for (ci, c) in file.components.iter().enumerate() {
         let ct = &types.components[ci];
         let scoped = if ci == 0 { &expanded.root } else { c };
-        let scope = types.component_scope(scoped, ct);
+        let scope = types.component_scope(scoped, ct).for_probe();
         errors.extend(check_tasks(c));
         // The root's actions with every call expanded: a caller's sends and
         // writes and its callees' are one commit (LLP 1088 D8, LLP 1089 D3,
         // D5, D6).
-        errors.extend(check_mutation_continuations(scoped));
+        errors.extend(check_mutation_continuations(scoped, ct));
         errors.extend(sends::check(scoped));
         if ci == 0 {
             errors.extend(gates::check(expanded, &file.fns));
@@ -287,12 +292,12 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
 }
 
 /// A synchronous request error can arm another turn at the same clock.
-fn check_mutation_continuations(c: &Component) -> Vec<AnalyzeError> {
+fn check_mutation_continuations(c: &Component, ct: &ComponentTypes) -> Vec<AnalyzeError> {
     let mut errors = Vec::new();
-    for m in &c.mutations {
+    for (mi, m) in c.mutations.iter().enumerate() {
         for (name, span) in m.continuations() {
             let failed = m.failed.as_ref().is_some_and(|(n, _)| n == name);
-            let Some(a) = c.actions.iter().find(|a| &a.name == name) else {
+            let Some((ai, a)) = c.actions.iter().enumerate().find(|(_, a)| &a.name == name) else {
                 errors.push(AnalyzeError {
                     id: "analyze-unknown-action",
                     message: format!("`{name}` is not an action"),
@@ -301,14 +306,17 @@ fn check_mutation_continuations(c: &Component) -> Vec<AnalyzeError> {
                 });
                 continue;
             };
-            if !failed && !a.params.is_empty() {
+            // The type check has compared a `parallel` one with the reply and the key it receives.
+            let answer = &ct.mutations[mi];
+            let takes = ct.actions[ai].as_slice();
+            let checked = failed || m.mode == MutationMode::Parallel;
+            if !checked && !takes.is_empty() && takes != [answer.clone()] {
+                let shown = contract_syntax::inline::calls::shown(name);
                 errors.push(AnalyzeError {
                     id: "analyze-handler-arity",
                     message: format!(
-                        "`{}` takes {} parameter(s); an answer passes none (read it from `{}`)",
-                        a.name,
-                        a.params.len(),
-                        m.name
+                        "After `then`, `{shown}` takes no parameter or only the answer of `{}`: `action {shown}(reply: {answer})`",
+                        contract_syntax::inline::calls::shown(&m.name),
                     ),
                     span: *span,
                     related: Vec::new(),
@@ -483,7 +491,7 @@ fn check_node(n: &Node, scope: &Scope, view: &View<'_>, errors: &mut Vec<Analyze
                 body,
                 ..
             } => {
-                let t = contract_types::infer(list, scope, view.shapes).ok();
+                let t = scope.probe(list, view.shapes).ok();
                 let item = match t {
                     Some(Ty::List(item) | Ty::BoundedList(item, _)) => *item,
                     _ => Ty::Unknown,
@@ -521,7 +529,7 @@ fn check_node(n: &Node, scope: &Scope, view: &View<'_>, errors: &mut Vec<Analyze
             Node::Let {
                 name, value, body, ..
             } => {
-                let ty = contract_types::infer(value, scope, view.shapes).unwrap_or(Ty::Unknown);
+                let ty = scope.probe(value, view.shapes).unwrap_or(Ty::Unknown);
                 let mut inner = scope.clone();
                 inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
                 errors.extend(check_view(body, &inner, view));
@@ -544,16 +552,16 @@ fn check_handler(
     control: Option<&str>,
     view: &View<'_>,
 ) -> Result<(), AnalyzeError> {
-    let (name, args) = match value {
+    let (name, args) = match contract_syntax::switched_handler(attr, value).0 {
         Expr::Ident(n, _) => (n.as_str(), &[][..]),
         Expr::Call(n, args, _) => (n.as_str(), args.as_slice()),
         // A handler chosen by a condition is one action that chooses (LLP 1156.002 D8).
         Expr::Ternary(..) => {
-            return err(
-                "analyze-handler-shape",
-                format!("`{attr}=` needs an action name or `action(args)`, not a condition: write one action that chooses, `action pick {{ if cond {{ a() }} else {{ b() }} }}`, and `{attr}=pick`"),
-                span,
-            )
+            let mut message = format!("`{attr}=` needs an action name or `action(args)`, not a condition: write one action that chooses, `action pick {{ if cond {{ a() }} else {{ b() }} }}`, and `{attr}=pick`");
+            if attr == "pan" {
+                message.push_str(". To turn the pan off, write `pan=(cond ? none : a)`");
+            }
+            return err("analyze-handler-shape", message, span);
         }
         _ => {
             return err(
@@ -603,7 +611,7 @@ fn check_handler(
                 .unwrap_or_default();
             let arg_types: Vec<Option<Ty>> = args
                 .iter()
-                .map(|a| contract_types::infer(a, scope, view.shapes).ok())
+                .map(|a| scope.probe(a, view.shapes).ok())
                 .collect();
             return err(
                 "analyze-handler-arity",
@@ -616,11 +624,11 @@ fn check_handler(
         if attr == "reorderdrop"
             && params[given..]
                 .get(..2)
-                .is_none_or(|p| p != [Ty::String, Ty::Option(Box::new(Ty::String))])
+                .is_none_or(|p| !Ty::reorder_drop(p))
         {
             return err(
                 "analyze-handler-type",
-                "`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`",
+                "`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string",
                 span,
             );
         }
@@ -632,7 +640,10 @@ fn check_handler(
                 | "heightrelease"
                 | "transformgeometry"
                 | "transformrelease"
-        ) && params[given..].iter().any(|ty| *ty != Ty::Number)
+        ) && params[given..]
+            .iter()
+            .take(*handler_arity(attr, 0).expect("a numeric event").start())
+            .any(|ty| *ty != Ty::Number)
         {
             return err(
                 "analyze-handler-type",

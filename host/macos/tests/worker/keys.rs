@@ -1,9 +1,41 @@
 use super::*;
 
 #[test]
+fn keyboard_navigation_is_opt_in_for_a_page_with_one_listener() {
+    let plan = contract::compile(
+        r#"component App:
+  state rows = range(20)
+  action hear(k: string):
+    preventDefault()
+  view:
+    column keydown=hear:
+      list virtualized=true height=100 estimated-item-height=20:
+        for i in rows key=`row${i}`:
+          text `Row ${i}`
+"#,
+    )
+    .unwrap();
+    for (settings, enabled) in [(r#"{}"#, false), (r#"{"keyboardNavigation":true}"#, true)] {
+        let json = format!(r#"{{"host":{{"macos":{settings}}}}}"#);
+        let config = MacosAppConfig::parse_json(&json, "Keys").unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(selected.worker_engine && !selected.editor_keys);
+        assert_eq!(selected.keyboard_navigation, enabled);
+        assert_eq!(selected.ordered_keys, enabled);
+    }
+    let bad = r#"{"host":{"macos":{"keyboardNavigation":"true"}}}"#;
+    assert!(MacosAppConfig::parse_json(bad, "Keys").is_err());
+}
+
+#[test]
 fn stopping_a_key_is_local_to_apple_keyboard_dispatch() {
     let config = MacosAppConfig::defaults_for("Keys");
-    for (event, allowed) in [("keydown", true), ("keycapture", true), ("press", false)] {
+    for (event, allowed) in [
+        ("keydown", true),
+        ("keyup", true),
+        ("keycapture", true),
+        ("press", false),
+    ] {
         let arg = if allowed { "(k: string)" } else { "" };
         let plan = contract::compile(&format!(
             "component App:\n  action stop{arg}:\n    stopPropagation()\n  view:\n    button \"Run\" {event}=stop\n"
@@ -45,6 +77,26 @@ fn mac_capture_links_for_a_panel_without_field_keydown() {
 }
 
 #[test]
+fn key_releases_link_only_for_a_keyup_action() {
+    let config = MacosAppConfig::defaults_for("Peek");
+    for (listener, expected) in [("keydown", false), ("keyup", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state log = \"\"\n  action hear(k: string):\n    log = k\n  view:\n    column {listener}=hear:\n      text log\n"
+        )).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(selected.field_keys && selected.captured.is_some_and(|c| c.shown));
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("final class MacHeldKeys"), expected);
+        assert_eq!(swift.contains(".rightMouseDown, .keyUp"), expected);
+        assert!(
+            swift.contains(", .flagsChanged]"),
+            "{listener} hears a modifier key"
+        );
+        exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission).unwrap();
+    }
+}
+
+#[test]
 fn focus_observers_receive_captured_input_without_keyboard_handlers() {
     let config = MacosAppConfig::defaults_for("Form");
     for listener in ["focusin", "focusout"] {
@@ -62,6 +114,8 @@ fn focus_observers_receive_captured_input_without_keyboard_handlers() {
         let selected = select_for_plan(&plan, &config, true);
         assert!(selected.field_keys && selected.captured.is_some_and(|c| c.shown));
         assert!(!selected.editor_keys && !selected.key_capture);
+        let (_, swift) = emit_links(&selected);
+        assert!(!swift.contains(".flagsChanged"), "{listener} hears no key");
         exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission).unwrap();
     }
 }

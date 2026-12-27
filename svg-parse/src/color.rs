@@ -104,6 +104,18 @@ pub fn parse_color_value(text: &str) -> Option<ParsedColor> {
     classify_branch(trimmed)
 }
 
+/// The colour role that a value names, by its index in [`COLOR_ROLES`]: a CSS system colour by its
+/// name, another role as `-exact-<name>`.
+pub fn color_role(text: &str) -> Option<usize> {
+    let text = text.trim();
+    let exact = (text.get(..7)).is_some_and(|start| start.eq_ignore_ascii_case("-exact-"));
+    let name = if exact { &text[7..] } else { text };
+    COLOR_ROLES.iter().position(|role| {
+        role.eq_ignore_ascii_case(name)
+            && role.starts_with(|c: char| c.is_ascii_uppercase()) != exact
+    })
+}
+
 fn classify_branch(text: &str) -> Option<ParsedColor> {
     let text = text.trim();
     if text.starts_with('#') {
@@ -129,6 +141,23 @@ pub enum SvgPaint {
     Url(String),
 }
 
+/// A local paint server and the text of its optional fallback, after `url(`.
+pub fn paint_url(body: &str) -> Option<(&str, &str)> {
+    let body = body.trim_start();
+    let (fragment, rest) = match body.chars().next()? {
+        quote @ ('\'' | '"') => {
+            let (id, tail) = body[1..].split_once(quote)?;
+            (id, tail.trim_start().strip_prefix(')')?)
+        }
+        _ => {
+            let (id, tail) = body.split_once(')')?;
+            (id.trim_end(), tail)
+        }
+    };
+    let id = fragment.strip_prefix('#').filter(|id| !id.is_empty())?;
+    Some((id, rest.trim_start()))
+}
+
 impl SvgPaint {
     /// Parse CSS/SVG paint grammar matching `exact-kernel`'s subset.
     pub fn parse(css: &str) -> Option<SvgPaint> {
@@ -137,10 +166,7 @@ impl SvgPaint {
             return parse_hex(t).map(|c| SvgPaint::Color(ParsedColor::Fixed(c)));
         }
         if t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("url(")) {
-            let close = t.find(')')?;
-            let inner = t[4..close].trim().trim_matches(|c| c == '"' || c == '\'');
-            let id = inner.strip_prefix('#').filter(|id| !id.is_empty())?;
-            let rest = t[close + 1..].trim();
+            let (id, rest) = paint_url(&t[4..])?;
             if !rest.is_empty() && Self::parse_non_url(rest).is_none() {
                 return None;
             }

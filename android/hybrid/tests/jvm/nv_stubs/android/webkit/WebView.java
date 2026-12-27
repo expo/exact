@@ -1,18 +1,59 @@
 package android.webkit;
 
 import android.content.Context;
+import android.view.MotionEvent;
 import android.view.ViewGroup;
+import java.util.ArrayList;
 
 public class WebView extends ViewGroup {
     private final WebSettings settings = new WebSettings();
+    private final ArrayList<String> entries = new ArrayList<>();
     private WebViewClient client;
-    private String url;
+    private WebChromeClient chrome;
+    private String title;
+    private int index = -1;
 
     public WebView(Context context) { super(context); }
     public WebSettings getSettings() { return settings; }
     public void setWebViewClient(WebViewClient client) { this.client = client; }
     public WebViewClient getWebViewClient() { return client; }
-    public void loadUrl(String url) { this.url = url; }
-    public String getUrl() { return url; }
-    public void destroy() { url = null; }
+    public void setWebChromeClient(WebChromeClient chrome) { this.chrome = chrome; }
+    public WebChromeClient getWebChromeClient() { return chrome; }
+    public void loadUrl(String url) {
+        if (url.equals(getUrl())) return;
+        entries.subList(index + 1, entries.size()).clear();
+        entries.add(url);
+        index++;
+    }
+    public String getUrl() { return index < 0 ? null : entries.get(index); }
+    public String getTitle() { return title; }
+    public void setTitle(String title) { this.title = title; }
+    public boolean canGoBack() { return canGoBackOrForward(-1); }
+    public boolean canGoForward() { return canGoBackOrForward(1); }
+    public boolean canGoBackOrForward(int steps) {
+        return index + steps >= 0 && index + steps < entries.size();
+    }
+    public void goBackOrForward(int steps) { index += steps; }
+    public void reload() {}
+    public void onPause() {}
+    public void stopLoading() {}
+    public void destroy() { index = -1; }
+
+    /** The height of the document at a width of 100 px. It is half as tall at twice the width. */
+    public int documentForTest;
+    public final ArrayList<MotionEvent> touchesForTest = new ArrayList<>();
+    @Override
+    protected void onMeasure(int widthSpec, int heightSpec) {
+        boolean content = getLayoutParams().height == LayoutParams.WRAP_CONTENT
+                && MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED;
+        int width = MeasureSpec.getSize(widthSpec);
+        setMeasuredDimension(width, content ? documentForTest * 100 / width : MeasureSpec.getSize(heightSpec));
+    }
+    @Override
+    public boolean canScrollVertically(int direction) { return direction > 0 && getMeasuredHeight() > getHeight(); }
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        touchesForTest.add(MotionEvent.obtain(event));
+        return true;
+    }
 }

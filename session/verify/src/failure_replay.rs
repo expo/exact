@@ -76,11 +76,17 @@ impl Candidate {
         let injection = written.step(self.work.url.clone());
         steps.push(injection.failure_line().expect("the failure has a test word"));
         steps.push(trigger);
+        // `before data` holds a failed call, as it holds an answer, until the test waits for data.
+        if matches!(written, Failure::Call(_)) {
+            steps.push("clock data".into());
+        }
         steps.push(format!("expect tree has {}", replay::quote(&witness)));
         let source =
             format!("test \"the failed request is presented\"\n  {}\n", steps.join("\n  "));
         let mode = test_driver::CompileMode::Verification;
-        let tests = test_driver::parse(app.path, &source, mode)?;
+        let entry = app.path.join("app.contract");
+        let tests = contract::app_tests(&source, &entry).map_err(|error| error.to_string())?;
+        test_driver::check_calls(&tests, app.path, mode, Some(ctx.plan))?;
         let [test] = tests.as_slice() else { return Err("expected one failure test".into()) };
         app.run(test, mode, |client, result| {
             if !result.failures.is_empty() {

@@ -53,6 +53,10 @@ fn methods(source: &str, namespace: &str) -> BTreeSet<String> {
             "synchronous viewport update in a session journal",
         ),
         (
+            "Engine::take_measure_error",
+            "synchronous query for a refused measurement",
+        ),
+        (
             "InsetViewport::resize_with_insets",
             "synchronous viewport update with safe-area insets",
         ),
@@ -80,6 +84,7 @@ fn methods(source: &str, namespace: &str) -> BTreeSet<String> {
         ("Engine::turns", "synchronous development record query"),
         ("Engine::next_turn_index", "absolute journal cursor"),
         ("Engine::forget_turns", "turn retention boundary"),
+        ("Engine::next_limit", "synchronous development log query"),
         ("Engine::retire_step", "bounded layout retirement step"),
         (
             "Draws::take_draw_retirements",

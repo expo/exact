@@ -2,11 +2,11 @@
 //! around a title, a title and value, or a column of one or two texts.
 
 use super::inputs::column_row;
-use super::{accessory, hidden, symbol};
+use super::{accessory, count, hidden, symbol};
 use contract_syntax::{Expr, Node};
 
-/// A row's shown parts between a leading symbol and a trailing accessory.
-fn texts(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> Vec<Node> {
+/// A row's shown parts between a leading symbol and its trailing accessories.
+pub(super) fn texts(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> Vec<Node> {
     // What the kernel reads at a row's ends, or a condition between it and
     // nothing (a checkmark shown by an `if`).
     fn either(node: &Node, part: &dyn Fn(&Node) -> bool) -> bool {
@@ -40,6 +40,9 @@ fn texts(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> Vec<Node> {
     if rest.last().is_some_and(|last| either(last, &trailing)) {
         rest.pop();
     }
+    if rest.last().is_some_and(count::is) {
+        rest.pop();
+    }
     rest
 }
 
@@ -58,11 +61,51 @@ pub(super) fn text_stack(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> 
 
 /// Whether to apply the sheet's standard label defaults.
 pub(super) fn standard(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> bool {
-    lines(&texts(cx, children)) || text_stack(cx, children)
+    let parts = texts(cx, children);
+    lines(&parts)
+        || matches!(parts.as_slice(), [only] if super::pair::marked(only))
+        || text_stack(cx, children)
 }
 
-/// Explain the sheet's decision at the authored child, even when
-/// `value::boxed` has inserted a wrapping row at the outer row's span.
+/// Where and how a row's author lays it out in another way than the sheet does.
+pub(super) fn own_layout(
+    written: &[contract_syntax::Attr],
+) -> Option<(contract_syntax::Span, &'static str)> {
+    fn only(value: &Expr, plain: &[&str]) -> bool {
+        match value {
+            Expr::Str(value, _) => plain.contains(&value.as_str()),
+            Expr::Ternary(_, yes, no, _) => only(yes, plain) && only(no, plain),
+            Expr::None(_) => true,
+            _ => false,
+        }
+    }
+    let other = |name: &str, plain: &[&str], why| {
+        let a = written.iter().rfind(|a| a.name == name)?;
+        (!only(&a.value, plain)).then(|| (a.value.span(), why))
+    };
+    other(
+        "display",
+        &["flex", "none"],
+        "the row has a `display` of its own",
+    )
+    .or_else(|| {
+        other(
+            "flex-direction",
+            &["row"],
+            "the row has a `flex-direction` of its own",
+        )
+    })
+}
+
+/// Whether `node` shows a text, at any depth.
+pub(super) fn worded(node: &Node) -> bool {
+    !hidden(node)
+        && (matches!(node, Node::Element { tag, .. } if tag == "text")
+            || node.child_lists().any(|list| list.iter().any(worded)))
+}
+
+/// Explain the sheet's decision at the authored child. `value::boxed` holds
+/// a pair in a row at the outer row's span.
 pub(crate) fn value_row(
     cx: &crate::cx::LowerCx,
     row: &Node,
@@ -80,39 +123,67 @@ pub(crate) fn value_row(
     if column_row(tag, expanded) {
         return Err((*span, "the row stacks its contents vertically"));
     }
+    if let Some(own) = own_layout(expanded) {
+        return Err(own);
+    }
     let parts = texts(Some(cx), children);
-    match text_lines(&parts) {
-        Some((2, 2)) => return Ok("the title and value are direct text children"),
-        Some((1, 2)) => {
-            return Ok("the row lays out one or two direct texts as a title and optional value")
+    if matches!(parts.as_slice(), [only] if super::pair::marked(only)) {
+        return Ok("the `dl` declares the title and value");
+    }
+    let pair = |part: &Node| -> Option<Vec<Node>> {
+        match part {
+            Node::Element {
+                tag,
+                span: at,
+                children,
+                ..
+            } if tag == "row" && at == span => {
+                Some(children.iter().filter(|c| !hidden(c)).cloned().collect())
+            }
+            _ => None,
         }
-        _ => {}
+    };
+    let artwork = !parts.iter().rev().skip(1).any(worded);
+    if let Some(pair) = parts.last().and_then(pair).filter(|_| artwork) {
+        match text_lines(&pair) {
+            Some((2, 2)) => return Ok("the title and value are direct text children"),
+            Some((1, 2)) => {
+                return Ok("the row lays out one or two direct texts as a title and optional value")
+            }
+            _ => {}
+        }
     }
     let mut count = 0;
-    for child in parts.iter().flat_map(|part| match part {
-        Node::Element {
-            tag,
-            span: at,
-            children,
-            ..
-        } if tag == "row" && at == span => children.as_slice(),
-        _ => std::slice::from_ref(part),
-    }) {
-        if text_lines(std::slice::from_ref(child)) != Some((1, 1)) {
+    let parts = parts
+        .iter()
+        .flat_map(|part| pair(part).unwrap_or_else(|| vec![part.clone()]));
+    // A view without a text can stand before the title, as a symbol does.
+    for child in parts.skip_while(|part| !worded(part)) {
+        let text = text_lines(std::slice::from_ref(&child)) == Some((1, 1));
+        if count == 2 {
+            let why = if text {
+                "a value-row has only one value"
+            } else {
+                "only an accessory can follow the value of a value-row"
+            };
+            return Err((child.span(), why));
+        }
+        if !text {
             return Err((
                 child.span(),
-                "a value-row needs its title and value as direct text children",
+                "a value-row needs its title and value as direct text children or as the `dt` and `dd` of one `dl`",
             ));
-        }
-        if count == 2 {
-            return Err((child.span(), "a value-row has only one value"));
         }
         count += 1;
     }
-    if count != 2 {
-        return Err((*span, "a value-row needs both a title and a value"));
-    }
-    Err((*span, "the swipe actions put the pair in a wrapping box"))
+    Err((
+        *span,
+        if count == 2 {
+            "its texts have a `flex` or `width` of their own"
+        } else {
+            "a value-row needs both a title and a value"
+        },
+    ))
 }
 
 /// How many texts `nodes` show, fewest and most, an `if` or a `match`

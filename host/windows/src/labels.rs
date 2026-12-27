@@ -4,6 +4,8 @@ pub mod hardware;
 #[cfg(exact_markdown_labels)]
 mod markdown;
 mod runs;
+#[cfg(feature = "forms")]
+mod scrolled;
 pub use runs::Face;
 use runs::{Runs, Span};
 
@@ -14,9 +16,12 @@ use display::{
     Frame, Rect,
 };
 use exact_scene::{
+    flag,
     text::{AxisOffer, Measurement, StyledPlatform, WhiteSpace},
-    Metrics, Text, TextStyle,
+    Kind, Metrics, Text, TextStyle,
 };
+#[cfg(feature = "forms")]
+use exact_windows_editor::Top;
 use std::{
     cell::Cell,
     collections::HashMap,
@@ -139,7 +144,7 @@ impl Measurer {
             clamp: paragraph.line_clamp,
             balance: paragraph.text_wrap_style as u8 != 0
                 && matches!(request.width, AxisOffer::Definite(_)),
-            height: lead.line_height,
+            height: lead.line_height.filter(|&h| h > 0.),
         };
         let width = match request.width {
             AxisOffer::MinContent => 1.,
@@ -263,6 +268,9 @@ pub struct Labels {
     frame: u64,
     software: Option<Software>,
     pub(super) pending: Vec<Ink>,
+    /// Where the text of each scrolled field starts.
+    #[cfg(feature = "forms")]
+    pub(super) tops: HashMap<u32, Top>,
     _apartment: Apartment,
 }
 
@@ -281,6 +289,8 @@ impl Labels {
                 frame: 0,
                 software: None,
                 pending: Vec::new(),
+                #[cfg(feature = "forms")]
+                tops: HashMap::new(),
                 _apartment: apartment,
             })
         }
@@ -341,14 +351,38 @@ impl Labels {
         };
         // Only a paragraph follows these. A caption stays on its one line.
         let body = !label.button && !label.field(view);
+        let height = lead.and_then(|p| p.line_height).filter(|&h| h > 0.);
+        // Only a field of several lines keeps its spaces and still wraps.
+        #[cfg(feature = "forms")]
+        let (label, scrolled) = match label.field(view) && label.white_space == WhiteSpace::PreWrap
+        {
+            true => {
+                let pitch = height.unwrap_or(face.size);
+                let top = self.tops.get(&label.id).copied().unwrap_or_default();
+                let (text, part) = scrolled::part(label.text, top, label.rect.h as f32 / pitch);
+                (Label { text, ..label }, Some(part))
+            }
+            false => (label, None),
+        };
+        #[cfg(feature = "forms")]
+        let several = scrolled.is_some();
+        #[cfg(not(feature = "forms"))]
+        let several = false;
         let style = Style {
             face,
-            rtl: facts.rtl.unwrap_or(false),
+            rtl: facts.rtl.unwrap_or_else(|| {
+                // A select has no paragraph facts.
+                let item = snapshot.item(id).filter(|_| cfg!(feature = "toggles"));
+                item.is_some_and(|item| {
+                    Kind::of(item.node.kind) == Some(Kind::Select)
+                        && item.node.flags & flag::LAYOUTRTL != 0
+                })
+            }),
             space: label.white_space,
             break_words: label.break_words,
             clamp: if body { facts.clamp } else { 0 },
             balance: body && facts.balance,
-            height: lead.and_then(|p| p.line_height),
+            height,
         };
         #[cfg(exact_markdown_labels)]
         let wire = snapshot
@@ -371,7 +405,11 @@ impl Labels {
         // The same layout may still be in a displayed text layer. Set its
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
-        let place = hash(label.text, &key);
+        // Typing changes a long text at every key, so each such field keeps one layout.
+        let place = match several {
+            true => label.id.into(),
+            false => hash(label.text, &key),
+        };
         let now = self.frame;
         let cached = self
             .layouts
@@ -384,7 +422,7 @@ impl Labels {
             laid.frame = now;
             laid.layout.clone()
         } else {
-            let cacheable = plain && label.text.len() <= 256;
+            let cacheable = plain && (several || label.text.len() <= 256);
             let own;
             let runs = if let Some(runs) = &nested {
                 runs
@@ -413,7 +451,7 @@ impl Labels {
                     let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
                     layout.SetLineSpacing(uniform, height, baseline)?;
                 }
-                if !body {
+                if !body && !several {
                     layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
                 }
                 if ellipsis {
@@ -447,6 +485,13 @@ impl Labels {
             _ => 0.,
         };
         let (sx, sy) = self.grid.scale();
+        #[cfg(feature = "forms")]
+        let above = match &scrolled {
+            Some(part) => part.above(&layout, rect.h as f32)? * sy,
+            None => 0.,
+        };
+        #[cfg(not(feature = "forms"))]
+        let above = 0.;
         let rect = self.grid.rect(rect);
         if let Some(runs) = &nested {
             backgrounds(&layout, label, runs, |hit, rgba| {
@@ -469,9 +514,9 @@ impl Labels {
             let edge = |v: f32| -(v.ceil() as i32) - 2;
             let ink = rect
                 .inset([
-                    edge(edges.top * sy),
+                    edge(edges.top * sy + above),
                     edge((edges.right - spare) * sx),
-                    edge(edges.bottom * sy),
+                    edge(edges.bottom * sy - above),
                     edge(edges.left * sx),
                 ])
                 .intersect(clip.rect);
@@ -481,7 +526,7 @@ impl Labels {
             Ok(Some(Ink {
                 layout,
                 transform: Matrix3x2::scale(sx, sy)
-                    * Matrix3x2::translation(rect.x as f32 + shift * sx, rect.y as f32),
+                    * Matrix3x2::translation(rect.x as f32 + shift * sx, rect.y as f32 - above),
                 inks,
                 color: color(if mixed { label.ink } else { label.ink | 255 }),
                 opacity: if mixed { 255 } else { label.ink & 255 },
@@ -811,7 +856,7 @@ impl Native for Labels {
     }
 
     #[cfg(feature = "artwork")]
-    fn caption_width(&self, view: &View<'_>, button: u32, text: &str) -> f32 {
+    fn caption_size(&self, view: &View<'_>, button: u32, text: &str) -> (f32, f32) {
         let item = view.snapshot.item(button);
         let own = item.and_then(|item| caption(view, item.children.as_slice()));
         let style = Style {
@@ -827,10 +872,10 @@ impl Native for Labels {
         runs.push(text, style.space, style.face, None);
         let runs = runs.finish(style.space);
         match self.measure.layout(&runs, &style, (1e6, 1e6)) {
-            Ok((_, metrics)) => metrics.width,
+            Ok((_, metrics)) => (metrics.width, metrics.height),
             Err(e) => {
                 self.measure.failure.set(Some(e.code()));
-                0.
+                (0., 0.)
             }
         }
     }

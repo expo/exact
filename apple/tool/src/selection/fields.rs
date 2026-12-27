@@ -5,17 +5,18 @@ use super::{
 use exact_core_plan::{node_bindings, BindingKey};
 use exact_kernel_style::style::sides::is_padding;
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
-use exact_schema::{NodeType, PropId};
+use exact_schema::{ControlKind, NodeType, PropId, StyleId};
 
 /// Whether this Apple product needs date or time input.
 pub fn date_picker(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     DatePickers::select(plan, canvas, all_controls).any()
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DatePickers {
     pub day: bool,
     pub time: bool,
+    pub date_time: bool,
 }
 
 impl DatePickers {
@@ -23,31 +24,31 @@ impl DatePickers {
         Self {
             day: !canvas && (all || native(plan, "Date")),
             time: !canvas && (all || native(plan, "Time")),
+            date_time: !canvas && (all || native(plan, "DateTimeLocal")),
         }
     }
+    /// The picker of a date with a time extends the time picker.
+    pub fn wall_time(self) -> bool {
+        self.time || self.date_time
+    }
     pub fn any(self) -> bool {
-        self.day || self.time
+        self.day || self.time || self.date_time
     }
 }
 
 pub(crate) fn field_insets(plan: &Plan) -> bool {
-    content_insets(plan, NodeType::TextInput)
+    content_insets(plan, |node| is_field(plan, node))
 }
 
-pub(super) fn content_insets(plan: &Plan, kind: NodeType) -> bool {
-    bindings_for(plan, kind)
-        .any(|b| super::border_width(&b) || b.style_id().is_some_and(is_padding))
-}
-
-fn bindings_for(plan: &Plan, kind: NodeType) -> impl Iterator<Item = BindingsRow> + '_ {
-    plan.nodes
-        .iter()
-        .filter(move |node| node.node_type == kind as u8)
-        .flat_map(|node| node_bindings(plan, &node))
+pub(super) fn content_insets(plan: &Plan, selected: impl Fn(&NodesRow) -> bool) -> bool {
+    plan.nodes.iter().filter(selected).any(|node| {
+        node_bindings(plan, &node)
+            .any(|b| super::border_width(&b) || b.style_id().is_some_and(is_padding))
+    })
 }
 
 fn field_property(plan: &Plan, prop: PropId, matches: impl Fn(&BindingsRow) -> bool) -> bool {
-    bindings_for(plan, NodeType::TextInput).any(|b| b.is_prop(prop) && matches(&b))
+    inputs(plan).any(|node| node_props(plan, &node).any(|b| b.is_prop(prop) && matches(&b)))
 }
 
 pub(super) fn textareas(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
@@ -62,6 +63,17 @@ pub(super) fn textareas(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
 
 pub fn textarea(plan: &Plan) -> bool {
     textareas(plan).next().is_some()
+}
+
+pub fn textarea_input(plan: &Plan) -> bool {
+    textareas(plan).any(|node| {
+        node.handlers.iter().any(|id| {
+            let handler = plan.handler(id);
+            handler.event == EventKind::Input
+                && (handles(plan, &node, EventKind::Selectionchange)
+                    || plan.takes_record(std::iter::once(handler), 1, |_| true))
+        })
+    })
 }
 
 pub fn search_field(plan: &Plan) -> bool {
@@ -83,13 +95,27 @@ fn markdown_fields(plan: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + 
     })
 }
 
-/// AppKit also styles read-only previews.
+/// AppKit also styles read-only previews. The editor's reader finds the atoms of a plain field.
 pub fn markdown_editor(plan: &Plan) -> bool {
-    markdown_fields(plan).next().is_some()
+    markdown_fields(plan).next().is_some() || exact_core_plan::field_atoms(plan)
+}
+
+/// The field offers block moves with `-exact-block-handles`, which lowers to a reserved key.
+pub fn block_handles(plan: &Plan) -> bool {
+    plan.strings.iter().any(|s| s == "exact-block-handles")
+}
+
+/// A field offers block moves, or an action names one with a literal, as for the web.
+pub fn block_moves(plan: &Plan) -> bool {
+    block_handles(plan)
+        || (plan.strings.iter()).any(|s| matches!(s, "moveBlockUp" | "moveBlockDown"))
+            && exact_core_plan::any_command(plan, |name, _| name == "format")
 }
 
 pub(crate) fn markdown_menu(plan: &Plan) -> bool {
     use exact_plan::{EventKind, Opcode as Op, Value};
+    // Pills are a part of the editor, also in a field that is read only.
+    return_if!(exact_core_plan::field_atoms(plan) => true);
     markdown_fields(plan).any(|node| {
         let prop = |id| crate::admit::last_prop(plan, &node, id);
         let literal = |b| exact_core_plan::literal_value(plan, &b);
@@ -108,22 +134,58 @@ pub(crate) fn markdown_menu(plan: &Plan) -> bool {
     })
 }
 
+/// A text area that grows with its content, or whose lines are not the control's own: one with
+/// letter spacing, or in a plan with fonts that can have a line gap.
 pub fn growing_textarea(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
-        b.is_style(exact_schema::StyleId::FieldSizing)
-            && literal_string(plan, b.expr) == Some("content")
-    })
+        b.is_style(StyleId::FieldSizing) && literal_string(plan, b.expr) == Some("content")
+    }) || textareas(plan)
+        .any(|node| exact_core_link::plan_uses_custom_fonts(plan) || letter_spacing(plan, &node))
+}
+
+/// A one-line field with letter spacing of its own.
+pub fn spaced_field(plan: &Plan) -> bool {
+    line_fields(plan).any(|node| letter_spacing(plan, &node))
+}
+
+fn letter_spacing(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| b.is_style(StyleId::LetterSpacing))
 }
 
 pub(super) fn inputs(plan: &Plan) -> impl Iterator<Item = NodesRow> + '_ {
-    plan.nodes
-        .iter()
-        .filter(|node| node.node_type == NodeType::TextInput as u8)
+    plan.nodes.iter().filter(|node| is_field(plan, node))
+}
+
+/// Whether the host draws a text editor for `node`, and not a colour well.
+fn is_field(plan: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::TextInput as u8
+        && super::control_kind(plan, node) != Some(ControlKind::Color)
 }
 
 /// Whether a field has no value of the page, so its text belongs to the editor.
 pub fn field_without_value(plan: &Plan) -> bool {
     inputs(plan).any(|node| !super::has_prop(plan, &node, PropId::Value))
+}
+
+/// A field that can refuse an edit: it is read-only, or it shows a value that nothing here changes.
+pub(crate) fn field_refuses(plan: &Plan) -> bool {
+    use exact_plan::{Opcode as Op, Value};
+    // Contract lowers readonly to editable = !readonly.
+    let editable = [Op::Bool as u8, 0, Op::Not as u8, Op::Return as u8];
+    let edits = [
+        EventKind::Input,
+        EventKind::Change,
+        EventKind::Compositionend,
+    ];
+    inputs(plan).any(|node| {
+        let prop = |id| crate::admit::last_prop(plan, &node, id);
+        if let Some(b) = prop(PropId::Editable) {
+            return exact_core_plan::literal_value(plan, &b) != Some(Value::Bool(true))
+                && plan.code_at(b.expr) != editable;
+        }
+        prop(PropId::Value).is_some_and(|b| !exact_plan::is_literal(plan, &plan.code_at(b.expr)))
+            && !edits.into_iter().any(|event| handles(plan, &node, event))
+    })
 }
 
 /// A field with a value and only an input handler already uses the ordinary editor.
@@ -206,24 +268,35 @@ pub(crate) fn field_completion(plan: &Plan) -> bool {
 }
 
 fn in_alert(plan: &Plan, selected: impl Fn(&NodesRow) -> bool) -> bool {
+    !alert_nodes(plan, selected).is_empty()
+}
+
+/// The selected nodes that an alert can present.
+pub(crate) fn alert_nodes(plan: &Plan, selected: impl Fn(&NodesRow) -> bool) -> Vec<NodesId> {
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
 
-    plan.nodes.iter().enumerate().any(|(index, field)| {
-        selected(&field)
-            && std::iter::once(NodesId(index as u32))
-                .chain(mounts.ancestors(&field))
-                .any(|id| {
-                    node_props(plan, &plan.node(id)).any(|row| {
-                        row.id == PropId::AccessibilityRole as u16
-                            && names_role(plan, row.expr, &["alertdialog"])
-                    })
-                })
-    })
+    let alert = |id: NodesId| {
+        node_props(plan, &plan.node(id)).any(|row| {
+            row.id == PropId::AccessibilityRole as u16
+                && names_role(plan, row.expr, &["alertdialog"])
+        })
+    };
+    (0..)
+        .map(NodesId)
+        .zip(plan.nodes.iter())
+        .filter(|(id, field)| {
+            selected(field)
+                && std::iter::once(*id)
+                    .chain(mounts.ancestors(field))
+                    .any(alert)
+        })
+        .map(|(id, _)| id)
+        .collect()
 }
 
 pub fn prompt_fields(plan: &Plan) -> bool {
-    in_alert(plan, |node| node.node_type == NodeType::TextInput as u8)
+    in_alert(plan, |node| is_field(plan, node))
 }
 
 fn is_default(plan: &Plan, node: &NodesRow) -> bool {
@@ -231,10 +304,15 @@ fn is_default(plan: &Plan, node: &NodesRow) -> bool {
         .any(|b| b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) == Some("default"))
 }
 
+fn has_role(plan: &Plan, node: &NodesRow) -> bool {
+    node_props(plan, node).any(|b| b.is_prop(PropId::ButtonRole))
+}
+
 pub fn alert_default(plan: &Plan) -> bool {
     in_alert(plan, |node| is_default(plan, node))
 }
 
+/// Whether a header button takes Return or has a system role.
 pub fn header_default(plan: &Plan) -> bool {
     if plan.router.is_none() {
         return false;
@@ -242,7 +320,8 @@ pub fn header_default(plan: &Plan) -> bool {
     let mut cache = ComponentCache::default();
     let mut selected = false;
     Mounts::new(plan, &mut cache).visit_child_sites(|child, parent, _| {
-        if !selected && is_default(plan, &plan.node(child)) {
+        let node = plan.node(child);
+        if !selected && (is_default(plan, &node) || has_role(plan, &node)) {
             let header = plan.node(parent);
             selected = is_header(plan, &header) && projects_bar(plan, &header);
         }

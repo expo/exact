@@ -601,8 +601,7 @@ fn surface_warnings(surfaces: &contract::SurfaceFindings) {
 }
 
 /// `finding` as a warning, which prints as a lowering warning does
-/// (`file:line:col warning [id] message`), the shape the editor's problem
-/// matcher reads (editors/vscode, `$exact-contract`).
+/// (`file:line:col warning [id] message`).
 fn warning(finding: contract::CompileError) -> contract::CompileError {
     contract::CompileError {
         pass: "warning",
@@ -885,6 +884,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
         }
     }
 
+    let mut session = contract::CompileSession::new();
     let report = if stdin_mode {
         if fix_mode {
             eprintln!("contract check: `--fix` cannot be combined with `--stdin`");
@@ -899,7 +899,8 @@ fn check_cmd(args: &[String]) -> ExitCode {
         let target = stdin_as
             .or(input)
             .unwrap_or_else(|| "app.contract".to_string());
-        contract::check_path_source(std::path::Path::new(&target), &buf)
+        session.set_contract_overlay(&target, buf.as_str());
+        session.check_path_source(std::path::Path::new(&target), &buf)
     } else {
         let Some(target) = input else {
             eprintln!("{USAGE}");
@@ -925,7 +926,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
         println!("{}: ok", report.file);
     } else {
         for d in &report.diagnostics {
-            eprintln!("{}{}", d.error, contract::excerpt(&d.error));
+            eprintln!("{}{}", d.error, session.excerpt(&d.error));
         }
     }
     if report.ok {

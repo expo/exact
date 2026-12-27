@@ -1,0 +1,163 @@
+/// Takes touches past its edge unless it clips, as a scene box does. Counts the views put into it.
+private final class PlacedView: UIView {
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    !clipsToBounds && layer.mask == nil || super.point(inside: point, with: event)
+  }
+  var moves = 0
+  override func insertSubview(_ view: UIView, aboveSubview sibling: UIView) {
+    moves += 1
+    super.insertSubview(view, aboveSubview: sibling)
+  }
+  override func insertSubview(_ view: UIView, at index: Int) {
+    moves += 1
+    super.insertSubview(view, at: index)
+  }
+}
+
+@main
+@MainActor
+struct ListPlaceProbe {
+  static func main() {
+    var failures: [String] = []
+    func check(_ ok: Bool, _ message: String) { if !ok { failures.append(message) } }
+
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+    let owner = UIViewController()
+    window.rootViewController = owner
+    window.isHidden = false
+    let session = SessionView(frame: CGRect(x: 0, y: 62, width: 402, height: 778))
+    owner.view.addSubview(session)
+    session.owner = owner
+    let nav = UINavigationController(rootViewController: UIViewController())
+    session.navigation[1] = nav
+
+    // The pages are in a column (10) without a view. A tab list (2) and a drawer (6) follow it.
+    let snap = Snapshot()
+    session.snapshot = snap
+    snap.parents = [1: -1, 5: 1, 10: 1, 11: 10, 2: 1, 3: 2, 4: 2, 6: 1, 7: 1]
+    snap.kids = [1: [5, 10, 2, 7, 6], 10: [11], 2: [3, 4]]
+    snap.all = [1, 5, 10, 11, 2, 3, 4, 7, 6]
+    snap.sideTexts.texts = [3: "4:Home10:house.fill0:", 4: "8:Settings4:gear0:"]
+    snap.tabBarRow = ExactSceneTabBar(
+      node: 2, outlet: 1, selected_index: 0, hidden: 0, accessory: 0)
+    for (index, node) in [UInt32(3), 4].enumerated() {
+      snap.itemRows[node] = ExactSceneTabBarItem(
+        node: node, bar: 2, ordinal: UInt32(index), flags: index == 0 ? 1 : 0)
+    }
+    session.mountedRoots = [1]
+    session.pages = [11]
+    session.groups = [1: [ExactSceneEntry(node: 11, outlet: 1)]]
+
+    let root = PlacedView(frame: session.bounds)
+    let (earlier, drawer) = (UIButton(), UIButton())
+    earlier.frame = CGRect(x: 0, y: 350, width: 280, height: 150)
+    drawer.frame = earlier.frame
+    // A box that only paints is a layer.
+    let (strip, shade) = (CALayer(), CALayer())
+    session.addSubview(root)
+    [earlier, drawer].forEach(root.addSubview)
+    [strip, shade].forEach { root.layer.insertSublayer($0, below: drawer.layer) }
+    session.views = [1: root, 5: earlier, 6: drawer]
+    session.layers = [2: strip, 7: shade]
+    session.placements = [2: root]
+
+    func hit(_ y: CGFloat) -> UIView? {
+      window.hitTest(session.convert(CGPoint(x: 155, y: y), to: window), with: nil)
+    }
+    func tabs() -> UITabBarController? {
+      owner.children.compactMap { $0 as? UITabBarController }.first
+    }
+    func sync(_ step: String, holder: UIView? = root) {
+      session.syncTabBarHost()
+      guard let tabs = tabs() else { return check(false, "\(step): no tab controller") }
+      tabs.view.layoutIfNeeded()
+      check(tabs.view.superview === holder, "\(step): the tabs are in another view")
+      check(
+        tabs.view.convert(tabs.view.bounds, to: session) == session.bounds,
+        "\(step): the tabs fill \(tabs.view.frame)")
+      check(hit(725)?.isDescendant(of: tabs.tabBar) == true, "\(step): the bar is covered")
+    }
+    func order() -> [String] {
+      let names = [
+        earlier.layer: "earlier", strip: "strip", shade: "shade", drawer.layer: "drawer",
+        tabs()?.view.layer ?? CALayer(): "tabs",
+      ]
+      return (root.layer.sublayers ?? []).compactMap { names[$0] }
+    }
+
+    sync("start")
+    check(order() == ["earlier", "strip", "tabs", "shade", "drawer"], "start: \(order())")
+    check(hit(400) === drawer, "the drawer is covered")
+    let moves = root.moves
+    sync("again")
+    check(root.moves == moves, "an unchanged scene moved the tabs")
+
+    // The scene puts a new view above the last one that it mounted, which is before the tabs.
+    drawer.removeFromSuperview()
+    sync("closed")
+    check(hit(400) !== earlier, "a control before the tabs covers the page")
+    root.insertSubview(drawer, aboveSubview: earlier)
+    root.layer.insertSublayer(drawer.layer, above: strip)
+    sync("opened")
+    check(hit(400) === drawer, "an opened drawer is covered")
+
+    session.ranks[2] = 4
+    sync("ranked")
+    check(tabs()?.view.layer.zPosition == 4, "the tabs do not have the rank of their list")
+    session.ranks = [:]
+
+    // A higher rank covers the tabs from any place, also from one before the list.
+    root.bringSubviewToFront(earlier)
+    session.layers[2] = nil
+    earlier.layer.zPosition = 1
+    sync("raised")
+    check(order() == ["tabs", "strip", "drawer", "shade", "earlier"], "raised: \(order())")
+    earlier.layer.zPosition = 0
+    root.sendSubviewToBack(earlier)
+    session.layers[2] = strip
+
+    // A faded box around the list alone holds no pages.
+    let box = PlacedView(frame: CGRect(x: 0, y: 645, width: 402, height: 50))
+    box.alpha = 0.5
+    root.insertSubview(box, belowSubview: drawer)
+    (snap.parents[2], snap.parents[20]) = (20, 1)
+    (snap.kids[1], snap.kids[20]) = ([10, 20, 7, 6], [2])
+    session.views[20] = box
+    (session.placements[2], session.placements[20]) = (box, root)
+    sync("boxed")
+    check(hit(400) === drawer, "a drawer is covered beside a box around the list")
+    (session.views[20], session.placements[2]) = (nil, root)
+    box.removeFromSuperview()
+
+    // Nothing before the list has a layer.
+    session.layers = [7: shade]
+    sync("first")
+    let first = root.moves
+    sync("first again")
+    check(root.moves == first, "an unchanged scene moved the first tabs")
+
+    // A parent that ends above the bar holds the tabs whole unless it clips or scrolls them.
+    root.frame.size.height = 695
+    sync("short")
+    root.clipsToBounds = true
+    sync("clipped", holder: session)
+    root.clipsToBounds = false
+    let mask = CAShapeLayer()
+    mask.path = CGPath(rect: root.bounds, transform: nil)
+    root.layer.mask = mask
+    sync("masked", holder: session)
+    root.layer.mask = nil
+    sync("whole again")
+    let scroll = UIScrollView(frame: session.bounds)
+    session.addSubview(scroll)
+    scroll.addSubview(root)
+    sync("scrolled", holder: session)
+
+    if failures.isEmpty {
+      print("LIST_PLACE_PASSED")
+      exit(0)
+    }
+    for failure in failures { fputs("FAIL: \(failure)\n", stderr) }
+    exit(2)
+  }
+}

@@ -79,6 +79,9 @@ extension ExactMacAppDelegate {
     require(scriptAppScroll(host, tall.nodeId, 0) && scriptAppScrollSettle(host, tall.nodeId))
     wait("scroll away from authored top") { tallClip.scrollPosition.y == 0 && coversTallClip() }
     require(pane.bounds.origin == CGPoint(x: 25, y: 40))
+    let chart = (view("chart") as! SceneScrollView).contentView
+    require(chart.scrollPosition.x == 400, "chart opened at \(chart.scrollPosition)")
+    chart.scrollToPosition(CGPoint(x: 150, y: 0))
     pane.scrollToPosition(CGPoint(x: 120, y: 160))
     press("across")
     wait("left zero, got \(pane.scrollPosition)") { pane.scrollPosition == CGPoint(x: 0, y: 160) }
@@ -88,6 +91,21 @@ extension ExactMacAppDelegate {
       pane.scrollPosition == CGPoint(x: 120, y: 430)
     }
     require(text("events") == "1:1:8640")
+    // Two rows of three are taller than the estimate, and the last fifty are shorter. A near row is
+    // reached by an animation.
+    let uneven = view("uneven") as! SceneScrollView
+    for row in [5, 60, 63, 185, 175, 60, 57] {
+      press("to-\(row)")
+      var (last, still) = (CGFloat.nan, 0)
+      wait("the reveal of row \(row) ended \(text("landed") ?? "-")") {
+        let now = uneven.contentView.scrollPosition.y
+        (last, still) = (now, now == last ? still + 1 : 0)
+        return still >= 8 && text("landed") == "arrived"
+      }
+      let shown = uneven.contentView.documentVisibleRect.minY
+      let top = view("uneven-\(row)").map { $0.convert($0.bounds, to: uneven.flippedDoc).minY }
+      require(top.map { abs($0 - shown) <= 0.5 } == true, "row \(row) at \(top as Any), \(shown)")
+    }
     let late = view("late") as! SceneScrollView
     require(late.contentView.scrollRange.height == 0)
     let sleeping = view("sleeping") as! SceneScrollView
@@ -156,6 +174,7 @@ extension ExactMacAppDelegate {
     press("append")
     wait("append") { text("count") == "110" && clip.scrollRange.height == 9540 }
     require(clip.scrollPosition.y == 900)
+    require(chart.scrollPosition.x == 150, "a new count moved the chart to \(chart.scrollPosition)")
     require(scriptAppScroll(host, list.nodeId, 990))
     press("start")
     wait("request during drag") { text("request") == "0" }

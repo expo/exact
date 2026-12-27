@@ -32,12 +32,14 @@ pub(super) fn packages(plan: &Plan) -> impl Iterator<Item = (&str, &str)> {
 pub(super) fn load(map: &SourceMap, plan: &Plan) -> Result<BTreeMap<String, View>, String> {
     let mut fixtures = BTreeMap::new();
     const LIMIT: usize = 64 * 1024;
-    let workspace = contract::WorkspacePolicy::new(map.compiled_app_root(), LIMIT, LIMIT)
-        .map_err(|e| format!("cannot open the app for view fixtures: {e}"))?;
     for (package, slug) in packages(plan).collect::<BTreeSet<_>>() {
         let path = format!("modules/{slug}/views.test.json");
         let at = |why: String| format!("{path}: {why}");
-        let text = match workspace.read_relative_file(&path, LIMIT) {
+        // The folder can be a link to a shared module. The file cannot.
+        let folder = contract::module_folder(map.compiled_app_root(), slug, None).map_err(at)?;
+        let module = contract::WorkspacePolicy::new(folder, LIMIT, LIMIT);
+        let read = module.and_then(|module| module.read_relative_file("views.test.json", LIMIT));
+        let text = match read {
             Ok((_, _, text)) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
@@ -98,8 +100,6 @@ impl View {
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     fn view_fixture(&self, id: SlotId) -> Option<&View> {
         let views = self.inspect.dev.as_ref()?.views.as_ref()?;
@@ -156,25 +156,64 @@ where
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
         let binding = self.view_binding(id, kind)?;
-        let Some(action) = self.view_handler(id, &binding.event) else {
+        let mut args = Json::from(binding.args.clone());
+        if let Some(point) = offset {
+            coordinates(&mut args, point);
+        }
+        let event = binding.event.clone();
+        Some(self.send_view_event(id, &event, args, writes))
+    }
+
+    fn send_view_event(
+        &mut self,
+        id: SlotId,
+        event: &str,
+        args: Json,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let Some(action) = self.view_handler(id, event) else {
             self.log.refused.push((
                 self.log.next_index(),
                 refusal::Reason::Named("Bind the declared view event to a typed action."),
             ));
-            return Some(Verdict::CommitRefused);
+            return Verdict::CommitRefused;
         };
-        let mut wire = serde_json::json!({"exact:event": binding.event, "args": binding.args});
-        if let Some(point) = offset {
-            coordinates(&mut wire["args"], point);
-        }
+        let wire = serde_json::json!({"exact:event": event, "args": args});
         let payload = Value::str(&wire.to_string());
         let kind = EventKind::Message;
         let sample = self.prepare_input();
-        let result = self
-            .session
-            .as_mut()?
-            .dispatch_at(id, kind, Some(payload), sample);
-        Some(self.finish_input(id, kind, Some(action), result, writes))
+        let session = self.session.as_mut().expect("mounted view");
+        let result = session.dispatch_at(id, kind, Some(payload), sample);
+        self.finish_input(id, kind, Some(action), result, writes)
+    }
+
+    /// The generation of a mounted view that listens for `event`.
+    pub fn view_mount(&self, node: u32, event: &str) -> Result<u32, String> {
+        self.mounted_node(node)
+            .filter(|&(_, id)| self.authored_test() && self.view_handler(id, event).is_some())
+            .and_then(|(_, id)| self.slot_generation(id))
+            .ok_or_else(|| format!("the mounted node listens for no view event {event:?}"))
+    }
+
+    /// A native bridge names the mount that sent the message, so a late one meets this rule.
+    pub(crate) fn authored_view_event(
+        &mut self,
+        sent: &exact_engine_api::ViewEvent,
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        if !self.authored_test() {
+            return Verdict::AppRefused;
+        }
+        let payload = sent.payload.as_deref().map(serde_json::from_str::<Json>);
+        let Ok(payload) = payload.transpose() else {
+            return Verdict::AppRefused;
+        };
+        let target = exact_scene::Target::new(0, sent.node, sent.generation);
+        let Some(id) = self.live_native_slot(target, true) else {
+            return Verdict::Dropped;
+        };
+        let args = payload.into_iter().collect();
+        self.send_view_event(id, &sent.event, args, writes)
     }
 }
 

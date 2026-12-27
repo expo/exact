@@ -53,6 +53,7 @@ enum SceneRole: UInt32 {
   case button = 7
   case group = 8
   case image = 9
+  case spinbutton = 10
   var control: Bool { self == .button }
   var traits: UIAccessibilityTraits {
     switch self {
@@ -175,6 +176,7 @@ final class SceneRevision {
   var children: [UInt32] = []
   var entries: [ExactSceneEntry] = []
   var roles: [ExactSceneAuthored] = []
+  var labels: [ExactSceneAuthored] = []
   var presented: [UInt32] = []
   var removals: [ExactSceneRemoval] = []
   var chrome: [ExactSceneChrome] = []
@@ -356,6 +358,7 @@ final class SceneActivityIndicator: UIActivityIndicatorView {}
 typealias RowRecyclePlan = [(old: UInt32, new: UInt32)]
 typealias RecycledViews = [(new: UInt32, view: UIView?, layer: CALayer?)]
 
+@MainActor func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 { 0 }
 @MainActor func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
   nil
 }
@@ -433,6 +436,7 @@ final class SessionView: UIView {
   var bodyFont: UIFont?
   var orderIndex: [ObjectIdentifier: [ObjectIdentifier: Int]]?
   var orderKeeps: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
+  var applyingRevision = false, joinsLayout = false
   var pooledViews: [UIView] = []
   var announced: [String] = []
   var viewportOutlet: UInt32? = 1
@@ -490,7 +494,7 @@ final class SessionView: UIView {
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() { finishedLayout = true }
   func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] { [] }
-  func canvasViewType() -> UIView.Type? { nil }
+  func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }
   func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
   func style(_ id: UInt32) {}
@@ -504,6 +508,7 @@ final class SessionView: UIView {
   func glyphTextFace(_ id: UInt32) {}
   func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }
   func locateScrollInset(_ id: UInt32, under target: UIView) {}
+  func isStructure(_ id: UInt32) -> Bool { false }
   @objc func press(_ sender: UIControl) {}
 }
 

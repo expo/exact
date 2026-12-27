@@ -179,6 +179,7 @@ extension FrameObserver {
       {
         return true
       }
+      if walk.count > 0, isTurning(window, steps[walk.count - 1]) { return true }
       #if CLOCK
         if walkNext > 0, steps[walkNext - 1]["observe-wake-pair"] != nil,
           let before = walk[walkNext - 1]["clockWakes"] as? Int
@@ -1382,8 +1383,11 @@ extension FrameObserver {
         })
       else { throw NSError(domain: "walk control absent: \(name)", code: 1) }
       let r = c.convert(c.bounds, to: window)
-      guard window.hitTest(CGPoint(x: r.midX, y: r.midY), with: nil) === c else {
-        throw NSError(domain: "walk control covered: \(name)", code: 1)
+      let front = window.hitTest(CGPoint(x: r.midX, y: r.midY), with: nil)
+      guard front === c else {
+        let cover = front.map { "\(type(of: $0)) \($0.convert($0.bounds, to: window))" }
+        throw NSError(
+          domain: "walk control covered: \(name) \(r) by \(cover ?? "nothing")", code: 1)
       }
       c.sendActions(for: .touchUpInside)
       #if FIELD

@@ -5,6 +5,8 @@ use std::cell::Cell;
 
 #[path = "keyed/support.rs"]
 mod common;
+#[path = "order_allocation/refused_box.rs"]
+mod refused_box;
 
 thread_local! {
     static REQUEST: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
@@ -564,6 +566,8 @@ impl Fixed {
                     },
                     baseline: height,
                     first_line: 0,
+                    #[cfg(exact_text_fit)]
+                    shrunk: 0,
                     participates: true,
                     interior: None,
                 })?;

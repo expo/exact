@@ -202,3 +202,69 @@ fn a_header_default_needs_no_button_face() {
         assert!(!links.contains("ButtonFaceOverride.borderedProminent"));
     }
 }
+
+/// Contract accepts the role in a stack that the app walks itself, so a release links its button.
+#[test]
+fn a_header_button_with_a_role_is_linked_for_any_routes() {
+    let editor = r#"routes nav:
+  home "/"
+component App:
+  action finish:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            text "Editor" role="heading"
+            button press=finish aria-label="Done" -exact-button-role="confirm"
+"#;
+    for (source, linked) in [
+        (editor.to_owned(), true),
+        (
+            editor.replace(r#" -exact-button-role="confirm""#, " width=44 height=44"),
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert!(crate::selection::navigation_chrome(&plan) == linked && plan.router.is_some());
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_chrome_extras(true, &plan, false, &mut Vec::new());
+        assert_eq!(hooks.header_default, linked);
+    }
+}
+
+#[test]
+fn a_paragraph_that_owns_its_selection_takes_touches() {
+    for (source, owns) in [
+        ("text user-select=\"text\":\n      text \"Run\"", true),
+        ("text \"Run\" user-select=\"text\"", false),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {source}\n")).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        let sources = &mut Vec::new();
+        swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, &plan, false, false, sources);
+        let mut out = String::new();
+        hooks.emit(&mut out);
+        let label = if owns {
+            " && !showsSelection(view)"
+        } else {
+            ""
+        };
+        let expected = format!(
+            "func isNonInteractiveTextView(_ view: UIView) -> Bool {{ view is UILabel{label} }}"
+        );
+        assert!(out.contains(&expected), "{source}");
+    }
+}
+
+#[test]
+fn a_symbol_in_a_paragraph_selects_its_room() {
+    let hints = |parent: &str| {
+        let source = format!(
+            "component App:\n  view:\n    {parent}:\n      text \"Uses \"\n      image \"symbol:star\" width=12 height=10 aria-hidden=true\n"
+        );
+        crate::selection::native_hints(&contract::compile(&source).unwrap())
+    };
+    assert!(hints("text") && !hints("row"));
+}

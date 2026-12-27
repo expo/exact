@@ -1,5 +1,9 @@
 //! Style cascade, DOM links and delegated layout seam in slot pages.
 //! `exact-core` owns no layout solver: geometry is delegated through [`LayoutDriver`].
+#[cfg(exact_dials)]
+mod dials;
+#[cfg(exact_dials)]
+pub use dials::{dial_set, DialPaint, DialSet};
 pub mod driver;
 pub mod env;
 pub use env::{LayoutEnv, LayoutRegions, SegmentRect, ViewportFold};
@@ -13,15 +17,31 @@ pub mod eligibility;
 #[cfg(exact_button_metrics)]
 pub use button::{ButtonMetrics, ButtonRequest};
 mod kind;
+#[cfg(exact_theme_modes)]
+pub use crate::style_ir::modes::Modes;
 pub use kind::{form_control_size, measured_button_ordinal, native_button_size, LayoutKind};
+mod output;
+pub use output::{Extended, LayoutOutput, ScrollPort};
+use output::{HORIZONTAL_SCROLL, OVERSCROLL_Y};
 mod points;
 use points::{points, GridLines};
 pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest, TextRunSpan};
 mod runs;
 #[cfg(exact_markdown_runs)]
 pub use runs::run_decorations;
-#[cfg(exact_markdown_runs)]
+#[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
 pub type MarkdownRuns = fn(&str, &ComputedStyle) -> Vec<OwnedTextRun>;
+/// The reader also takes the text's declared atoms and the faces its app supplies.
+#[cfg(exact_inline_atoms)]
+pub type MarkdownRuns =
+    alloc::rc::Rc<dyn Fn(&str, &ComputedStyle, &AtomSource) -> Vec<OwnedTextRun>>;
+/// The `atoms` and `atomFaces` of one text, as their tables' text (LLP 1045.000 D2, D3).
+#[cfg(exact_inline_atoms)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AtomSource {
+    pub kinds: alloc::string::String,
+    pub faces: alloc::string::String,
+}
 mod session;
 pub use driver::{
     DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush, LayoutInterior,
@@ -32,6 +52,7 @@ pub use session::SessionInputs;
 pub use session::ShaperAttachHook;
 pub use session::TextSource;
 pub(crate) use session::{InlineChanges, LayoutLinks};
+mod tree;
 
 use crate::{
     journal::TxnJournal,
@@ -49,6 +70,8 @@ pub const MAX_LAYOUT_DEPTH: u16 = 256;
 /// Whether a native button's text reservation, the titles named by `-exact-sizing-titles`,
 /// takes part in its size.
 pub const SIZING_TITLES: bool = cfg!(any(not(exact_core_product), exact_sizing_titles));
+/// Whether the second of two texts in a native button's column takes a line of its own.
+pub const BUTTON_SUBTITLES: bool = cfg!(any(not(exact_core_product), exact_button_subtitles));
 /// The grid solver's limit on the tracks of one axis (LLP 1186): a bare grid takes a
 /// row for each in-flow child.
 pub const GRID_TRACK_LIMIT: usize = 4096;
@@ -101,7 +124,7 @@ pub struct FontSize {
     pub weight: u16,
     pub direction: Direction,
     pub alignment: u8,
-    /// Bit 0: field, bits 1..=3: white_space (0..=4), bit 4: text_overflow, bit 5: single-line editor, bit 6: Markdown.
+    /// Bit 0: field, bits 1..=3: white_space (0..=4), bit 4: text_overflow, bit 5: single-line editor, bit 6: Markdown, bit 7: AppKit field without the system's border.
     flags: u8,
     /// A named style's leading times the size; `None` is normal.
     leading_bits: u32,
@@ -114,6 +137,15 @@ impl FontSize {
     pub fn leading(self) -> Option<f32> {
         (self.leading_bits != u32::MAX).then(|| f32::from_bits(self.leading_bits))
     }
+    /// The same font at another size in 1/64 px. The line height follows the size where the
+    /// style states it as a number.
+    pub fn resized(mut self, units: i32, start: crate::style_ir::named::FontStart) -> Self {
+        let points = units as f32 / 64.;
+        self.units = units;
+        self.point_bits = points.to_bits();
+        self.leading_bits = start.line_height(points).map_or(u32::MAX, f32::to_bits);
+        self
+    }
     pub fn field(self) -> bool {
         self.flags & 1 != 0
     }
@@ -123,6 +155,15 @@ impl FontSize {
     }
     pub fn is_markdown(self) -> bool {
         self.flags & 64 != 0
+    }
+    /// The same field measured without AppKit's border.
+    #[cfg(exact_host_appkit)]
+    pub fn without_border(mut self) -> Self {
+        self.flags = (self.flags & !32) | 128;
+        self
+    }
+    pub fn is_bare_field(self) -> bool {
+        self.flags & 128 != 0
     }
     pub fn white_space(self) -> u8 {
         (self.flags >> 1) & 0x7
@@ -219,6 +260,8 @@ impl<M: GridMeasure> TextMeasurer for Grid<M> {
     }
 }
 /// `white-space` values that suppress soft wrapping, in the kernel's wire order.
+#[cfg(any(exact_host_appkit, exact_run_room))]
+const WHITE_SPACE_PRE_WRAP: u8 = 1;
 const WHITE_SPACE_NOWRAP: u8 = 2;
 const WHITE_SPACE_PRE: u8 = 4;
 /// The grid measurer hostless fixtures link as their text measurer.
@@ -290,169 +333,6 @@ pub struct LayoutCounters {
     #[cfg(debug_assertions)]
     pub measured_leaf_questions: u64,
 }
-/// A committed scroll container's inner clip and furthest offsets in pixels.
-pub struct ScrollPort {
-    pub left: f32,
-    pub top: f32,
-    pub width: f32,
-    pub height: f32,
-    pub horizontal_maximum: f64,
-    pub maximum: f64,
-    /// Resolved physical padding in top, right, bottom, left order.
-    pub padding: [f32; 4],
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LayoutOutput {
-    pub precise: Option<PointFrame>,
-    #[cfg(exact_typography)]
-    pub(crate) content_baseline: u32,
-    pub text: crate::style_ir::TextPresentation,
-    pub appearance: u8,
-    pub relative: bool,
-    pub parent: Option<SlotId>,
-    pub rect: Rect,
-    pub baseline: i32,
-    pub color: u32,
-    pub dark: u32,
-    pub font_size: i32,
-    pub direction: Direction,
-    pub display: Display,
-}
-/// What a host is given beside a node's layout where the node has it, held apart from the
-/// record so that a node with neither pays nothing (`1190/quiet-head`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Extended {
-    /// Body size in binary32 bits for a root-relative paint, or zero without one.
-    pub paint_body: u32,
-    /// The border a host paints, resolved to the widths and colours a paint is built
-    /// from, which can differ where the layout units do not.
-    pub border: BorderPaint,
-    // Scrollports, text interiors and route boxes are mutually exclusive.
-    // Each keeps four edges in `padding`. A field uses the two vertical edges for its
-    // reveal margins. Only a scrollport sets the scroll presence bit.
-    bounds: ScrollBounds,
-    pub typography: crate::style_ir::TypographyRows,
-    pub interactive: Option<bool>,
-    /// Native decoration propagated through ancestors, kept beside the authored wire row.
-    #[cfg(exact_typography)]
-    pub decoration: u8,
-    /// Snap type in bits 0–2, stop in bit 3 and alignment in bits 4–7.
-    pub snap: u8,
-    /// Keep scroll presence and indicator policy in their wire bits. This leaves
-    /// room for a frozen root size without growing the stored extension.
-    edge_flags: u8,
-}
-// The reporting axis can change at identical bounds. Keep it for change
-// detection beside snap state, outside the layout wire format.
-const HORIZONTAL_SCROLL: u8 = 1 << 7;
-// Taking the bottom edge can leave a fitted route’s frame unchanged.
-const IGNORES_BOTTOM: u8 = 1 << 6;
-
-impl Extended {
-    #[cfg(exact_native)]
-    pub fn ignores_bottom(&self) -> bool {
-        self.edge_flags & IGNORES_BOTTOM != 0
-    }
-
-    /// Extra fields kept beside the wire row for change detection and native projection.
-    pub(crate) fn has_extra(&self) -> bool {
-        #[cfg(exact_typography)]
-        if self.decoration != 0 {
-            return true;
-        }
-        self.snap != 0
-            || self.edge_flags & (HORIZONTAL_SCROLL | IGNORES_BOTTOM) != 0
-            || self.bounds.padding != [0; 4]
-            || self.field_margin_units() != [0; 2]
-    }
-    /// The nonempty sections, in wire order: border, scroll bounds, typography,
-    /// pointer events and root paint. Indicator width occupies bits 4–5 with no payload.
-    pub(crate) fn bits(&self) -> u8 {
-        u8::from(self.border.painted())
-            | (self.edge_flags & !(HORIZONTAL_SCROLL | IGNORES_BOTTOM))
-            | u8::from(self.typography != Default::default()) << 2
-            | u8::from(self.interactive.is_some()) << 3
-            | u8::from(self.paint_body != 0) << 6
-    }
-    /// The bytes that follow a record's layout for these bits.
-    pub(crate) fn wire_size(bits: u8) -> usize {
-        usize::from(bits != 0)
-            + usize::from(bits & 1) * 49
-            + usize::from(bits >> 1 & 1) * 28
-            + usize::from(bits >> 2 & 1) * 11
-            + usize::from(bits >> 3 & 1)
-            + usize::from(bits >> 6 & 1) * 4
-    }
-}
-#[cfg(not(exact_typography))]
-const _: () = assert!(core::mem::size_of::<LayoutOutput>() <= 88);
-
-impl LayoutOutput {
-    // Bits 4 and 5 distinguish ordinary sticky boxes, a field at zero top,
-    // and a box that also meets the drawn header constraints (LLP 1263.004).
-    const STICKY: u8 = 1 << 4;
-    const STICKY_FIELD_TOP: u8 = 1 << 5;
-    const STICKY_BOX_TOP: u8 = Self::STICKY | Self::STICKY_FIELD_TOP;
-    const PINNED_BOTTOM: u8 = 1 << 6;
-    /// Keep demand changes visible even when the image frame stays the same.
-    pub const IMAGE_SIZE: u8 = 1 << 7;
-
-    /// A height change moves the top edge of an absolute box with only a bottom inset.
-    #[cfg(exact_native)]
-    pub fn pinned_bottom(&self) -> bool {
-        self.appearance & Self::PINNED_BOTTOM != 0
-    }
-
-    pub(crate) fn wire_size(self) -> usize {
-        38 + usize::from(self.precise.is_some()) * 20
-            + usize::from(self.has_presentation()) * 5
-            + usize::from(self.text.start != Default::default()) * 7
-            + usize::from(cfg!(exact_typography)) * 4
-            + self.text.face.wire_size(self.text.ink_flags())
-    }
-    /// The first line's baseline in points as bits, which a host's text style is given.
-    #[cfg(exact_typography)]
-    pub fn first_line(self) -> u32 {
-        self.content_baseline
-    }
-    /// The clip a host draws a scroll container's children in and its furthest
-    /// offsets, from this record and the scroll bounds beside it.
-    pub fn scroll_port(self, extended: Option<Extended>) -> ScrollPort {
-        let s = extended.and_then(|e| e.scroll()).unwrap_or(ScrollBounds {
-            width: self.rect.width,
-            height: self.rect.height,
-            overflow_width: self.rect.width,
-            overflow_height: self.rect.height,
-            overflow_bottom: self.rect.height,
-            ..ScrollBounds::default()
-        });
-        let (horizontal_maximum, maximum) = s.travel();
-        ScrollPort {
-            left: points(s.left),
-            top: points(s.top),
-            width: points(s.width),
-            height: points(s.height),
-            horizontal_maximum,
-            maximum,
-            padding: s.padding.map(points),
-        }
-    }
-    pub(crate) fn has_presentation(self) -> bool {
-        self.text != Default::default() || self.relative || self.appearance != 0
-    }
-    #[inline]
-    pub fn sticky_top_edge(self) -> bool {
-        self.appearance & Self::STICKY_BOX_TOP == Self::STICKY_BOX_TOP
-    }
-    #[cfg(exact_native)]
-    pub fn sticky_field_top(self) -> bool {
-        self.appearance & Self::STICKY_FIELD_TOP != 0
-    }
-    #[inline]
-    pub fn sticky(self) -> bool {
-        self.appearance & Self::STICKY_BOX_TOP != 0
-    }
-}
 /// A product with a border-style declaration retains its painted sides.
 pub type BorderReader = fn(&ComputedStyle) -> crate::style_ir::BorderPaint;
 pub fn read_border(style: &ComputedStyle) -> crate::style_ir::BorderPaint {
@@ -503,8 +383,13 @@ impl core::fmt::Debug for Shared {
 pub(crate) struct LayoutRow {
     #[cfg(exact_markdown_runs)]
     markdown: bool,
+    #[cfg(exact_inline_atoms)]
+    atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
+    /// Zero until a step changes the box's paint, then 1 and 2 by turns.
+    #[cfg(exact_dials)]
+    dial: u8,
     kind: LayoutKind,
     pub(crate) text: Text,
     site: StyleSite,
@@ -523,16 +408,33 @@ pub(crate) struct LayoutRow {
     space: Constraints,
     #[cfg(exact_typography)]
     content_baseline: u32,
+    /// The size of a line that shrank to its box (`text-fit`), in 1/64 px, or zero.
+    #[cfg(exact_text_fit)]
+    shrunk: i32,
     rect: Rect,
     baseline: i32,
     interior: Option<Box<[LayoutInterior; 1]>>,
+    /// The room before and after a run inside a paragraph, in 1/64 px.
+    #[cfg(exact_run_room)]
+    room: [i32; 2],
     participates: bool,
 }
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    let layout = if cfg!(exact_typography) { 216 } else { 208 };
+    let layout = if cfg!(any(exact_typography, exact_text_fit)) {
+        216
+    } else {
+        208
+    } + if cfg!(exact_inline_atoms) { 8 } else { 0 }
+        + if cfg!(exact_run_room) { 8 } else { 0 }
+        + if cfg!(exact_dials) { 8 } else { 0 };
     assert!(core::mem::size_of::<LayoutRow>() <= layout);
-    assert!(core::mem::size_of::<Extended>() <= 120);
+    let extended = if crate::style_ir::TEXT_LANGUAGE {
+        132
+    } else {
+        120
+    };
+    assert!(core::mem::size_of::<Extended>() <= extended);
 };
 /// A box before its first style: what a mount is given.
 pub(crate) struct Unstyled {
@@ -545,6 +447,21 @@ pub(crate) struct Unstyled {
 }
 /// The styles the seam keeps for the next box styled alike.
 const KEPT: usize = 32;
+/// The modes in force and the boxes that a step of a dial visits, behind one pointer.
+#[cfg(exact_theme_modes)]
+#[derive(Default)]
+pub(crate) struct ShownModes {
+    pub(crate) modes: Modes,
+    #[cfg(exact_dials)]
+    readers: dials::Readers,
+}
+#[cfg(exact_theme_modes)]
+impl core::ops::Deref for ShownModes {
+    type Target = Modes;
+    fn deref(&self) -> &Modes {
+        &self.modes
+    }
+}
 #[derive(Default)]
 pub struct LayoutSeam {
     #[cfg(exact_markdown_runs)]
@@ -568,8 +485,12 @@ pub struct LayoutSeam {
     /// it; a session that mounts no such box holds no word.
     pub(crate) named: Option<Box<named::Held>>,
     insets: Option<Box<insets::Insets>>,
+    #[cfg(exact_theme_modes)]
+    pub(crate) modes: Box<ShownModes>,
     needs_flush: bool,
     has_mount_memo: bool,
+    /// `CoreSession::set_native_button_sizing`, for a layout driver that is installed later.
+    native_button_sizing: bool,
     /// The pool every row's style is an entry of, the styles of the boxes most recently
     /// styled, and the place of the oldest of them. A turn's replacements are journaled:
     /// a refused turn leaves the committed list. The place of the style last found is where
@@ -691,14 +612,15 @@ impl LayoutSeam {
         let row = self.rows.get(id)?;
         let style = row.style.get();
         Some((
-            row.output_with_style(&style),
+            self.row_output(row, &style),
             row.extended_with_style(&style, borders, self.body),
         ))
     }
     pub fn output(&self, id: SlotId) -> Option<LayoutOutput> {
         #[cfg(test)]
         self.output_reads.set(self.output_reads.get() + 1);
-        self.rows.get(id).map(LayoutRow::output)
+        let row = self.rows.get(id)?;
+        Some(self.row_output(row, &row.style.get()))
     }
     pub(super) fn extended_with(
         &self,
@@ -794,7 +716,7 @@ impl LayoutSeam {
     }
     pub(crate) fn require_container(&self, id: SlotId) -> Result<(), CoreFault> {
         let kind = self.row(id)?.kind;
-        if kind.is_leaf() && kind != LayoutKind::Select {
+        if kind.is_leaf() && !kind.holds_unlaid() {
             return Err(CoreFault::TypeMismatch);
         }
         Ok(())
@@ -889,7 +811,8 @@ impl LayoutSeam {
                 self.mount_cascades += 1;
             }
             let parent_style = parent.and_then(|p| self.style(p));
-            let style = site.compute(
+            #[cfg_attr(not(exact_theme_modes), allow(unused_mut))]
+            let mut style = site.compute(
                 &state,
                 &inline,
                 parent_style.as_deref(),
@@ -900,6 +823,8 @@ impl LayoutSeam {
                 self.insets.as_deref(),
                 self.border_grid,
             )?;
+            #[cfg(exact_theme_modes)]
+            self.modes.resolve(&mut style, parent_style.as_deref())?;
             let cacheable = inline.is_empty().then_some(mount_key);
             drop(parent_style);
             let (named, inherits) = (style.named, style.inherits);
@@ -919,8 +844,12 @@ impl LayoutSeam {
         let row = LayoutRow {
             #[cfg(exact_markdown_runs)]
             markdown: false,
+            #[cfg(exact_inline_atoms)]
+            atoms: None,
             formatted_time: false,
             reads_body: false,
+            #[cfg(exact_dials)]
+            dial: 0,
             kind,
             text,
             site,
@@ -938,212 +867,26 @@ impl LayoutSeam {
             space,
             #[cfg(exact_typography)]
             content_baseline: 0,
+            #[cfg(exact_text_fit)]
+            shrunk: 0,
             rect: Rect::default(),
             baseline: 0,
             interior: None,
+            #[cfg(exact_run_room)]
+            room: [0; 2],
             participates: false,
         };
         self.rows.insert(id, row)?;
         self.subscribe(id, 0, inherits, j)?;
-        self.sync_paragraph_runs(id, parent, driver)?;
+        #[cfg(exact_dials)]
+        self.sync_dial(id, j)?;
+        self.sync_paragraph_runs(id, parent, j, driver)?;
         self.needs_flush = true;
         Ok(())
-    }
-    fn link_neighbors(
-        &mut self,
-        parent: SlotId,
-        prev: Option<SlotId>,
-        next: Option<SlotId>,
-        j: &mut TxnJournal,
-    ) -> Result<(), CoreFault> {
-        if let Some(p) = prev {
-            self.edit(p, j)?.next = next;
-        } else {
-            self.edit(parent, j)?.first = CompactSlot::from_option(next);
-        }
-        if let Some(n) = next {
-            self.edit(n, j)?.prev = prev;
-        } else {
-            self.edit(parent, j)?.last = CompactSlot::from_option(prev);
-        }
-        Ok(())
-    }
-    pub(crate) fn place_before(
-        &mut self,
-        id: SlotId,
-        parent: SlotId,
-        before: Option<SlotId>,
-        _forward: Option<bool>,
-        j: &mut TxnJournal,
-        driver: &mut Option<Box<dyn LayoutDriver>>,
-    ) -> Result<(), CoreFault> {
-        let row = self.row(id)?;
-        if row.parent != Some(parent) || before == Some(id) {
-            return Err(CoreFault::StaleBase);
-        }
-        let (prev, next) = (row.prev, row.next);
-        if next == before {
-            return Ok(());
-        }
-        if let Some(b) = before {
-            if self.row(b)?.parent != Some(parent) {
-                return Err(CoreFault::StaleBase);
-            }
-        }
-        let was_last = self.row(parent)?.last.get();
-        self.link_neighbors(parent, prev, next, j)?;
-        let left = match before {
-            Some(b) => self.row(b)?.prev,
-            None => self.row(parent)?.last.get(),
-        };
-        self.link_neighbors(parent, left, Some(id), j)?;
-        self.link_neighbors(parent, Some(id), before, j)?;
-        let last = self.row(parent)?.last.get();
-        if was_last != last {
-            if let Some(l) = was_last {
-                self.last(l, false, j, driver)?;
-            }
-            if let Some(l) = last {
-                self.last(l, true, j, driver)?;
-            }
-        }
-        if let Some(d) = driver.as_mut() {
-            d.place_before(id, parent, self.in_flow(before))?;
-        }
-        self.sync_paragraph_runs(id, Some(parent), driver)?;
-        self.needs_flush = true;
-        Ok(())
-    }
-    /// `next`, or the first sibling after it that the solver has among the parent's children.
-    fn in_flow(&self, mut next: Option<SlotId>) -> Option<SlotId> {
-        while let Some(r) = next
-            .and_then(|b| self.rows.get(b))
-            .filter(|r| r.kind.is_top_layer() || r.kind == LayoutKind::Metadata)
-        {
-            next = r.next;
-        }
-        next
-    }
-    fn detach_from_parent(
-        &mut self,
-        parent: Option<SlotId>,
-        prev: Option<SlotId>,
-        next: Option<SlotId>,
-        j: &mut TxnJournal,
-        driver: &mut Option<Box<dyn LayoutDriver>>,
-    ) -> Result<(), CoreFault> {
-        let Some(p) = parent else {
-            return Ok(());
-        };
-        self.link_neighbors(p, prev, next, j)?;
-        if next.is_none() {
-            if let Some(prev) = prev {
-                self.last(prev, true, j, driver)?;
-            }
-        }
-        Ok(())
-    }
-    fn promote_unmounted_child(
-        &mut self,
-        c: SlotId,
-        j: &mut TxnJournal,
-        driver: &mut Option<Box<dyn LayoutDriver>>,
-    ) -> Result<Option<SlotId>, CoreFault> {
-        let row = self.edit(c, j)?;
-        row.inherit_next = CompactSlot::NONE;
-        row.inherit_prev = CompactSlot::NONE;
-        let next = row.next;
-        row.parent = None;
-        row.prev = None;
-        row.next = None;
-        let space = row.space;
-        row.site.last(&mut row.state, false)?;
-        if let Some(d) = driver.as_mut() {
-            d.constrain_root(c, space)?;
-        }
-        self.restyle(c, j, driver)?;
-        Ok(next)
-    }
-    fn start_unmount(
-        &mut self,
-        id: SlotId,
-        j: &mut TxnJournal,
-        driver: &mut Option<Box<dyn LayoutDriver>>,
-    ) -> Result<Option<(Option<SlotId>, Option<SlotId>)>, CoreFault> {
-        let Some(row) = self.rows.get(id) else {
-            return Ok(None);
-        };
-        let (parent, prev, next, child) = (row.parent, row.prev, row.next, row.first.get());
-        let (named, inherits) = {
-            let style = row.style.get();
-            if let Some(insets) = &mut self.insets {
-                insets.mark(id, Some(&style), None, j)?;
-            }
-            (style.named || row.reads_body, style.inherits)
-        };
-        self.clear_mount_memo();
-        self.subscribe(id, inherits, 0, j)?;
-        self.depends(id, named, false, j)?;
-        self.detach_from_parent(parent, prev, next, j, driver)?;
-        Ok(Some((parent, child)))
-    }
-    fn finish_unmount(
-        &mut self,
-        id: SlotId,
-        parent: Option<SlotId>,
-        j: &mut TxnJournal,
-        driver: &mut Option<Box<dyn LayoutDriver>>,
-    ) -> Result<(), CoreFault> {
-        self.log(id, j)?;
-        self.rows.remove(id);
-        self.sync_paragraph_runs(id, parent, driver)?;
-        self.needs_flush = true;
-        Ok(())
-    }
-    pub(crate) fn unmount(
-        &mut self,
-        id: SlotId,
-        j: &mut TxnJournal,
-        driver: &mut Option<Box<dyn LayoutDriver>>,
-    ) -> Result<(), CoreFault> {
-        let Some((parent, mut child)) = self.start_unmount(id, j, driver)? else {
-            return Ok(());
-        };
-        if let Some(d) = driver.as_mut() {
-            while !d.unmount(id)? {}
-        }
-        while let Some(c) = child {
-            child = self.promote_unmounted_child(c, j, driver)?;
-        }
-        self.finish_unmount(id, parent, j, driver)
     }
     pub(crate) fn current_text(&self, id: SlotId) -> Option<&Text> {
         let row = self.rows.get(id)?;
         row.kind.is_text().then_some(&row.text)
-    }
-    pub(crate) async fn unmount_async(
-        &mut self,
-        id: SlotId,
-        j: &mut TxnJournal,
-        driver: &mut Option<Box<dyn LayoutDriver>>,
-    ) -> Result<(), CoreFault> {
-        let Some((parent, mut child)) = self.start_unmount(id, j, driver)? else {
-            return Ok(());
-        };
-        if let Some(d) = driver.as_mut() {
-            while !d.unmount(id)? {
-                crate::stepped::yield_checkpoint().await;
-            }
-        }
-        let mut promoted = 0usize;
-        while let Some(c) = child {
-            if promoted != 0 && promoted % 4 == 0 {
-                crate::stepped::yield_checkpoint().await;
-            }
-            promoted += 1;
-            child = self.promote_unmounted_child(c, j, driver)?;
-        }
-        self.finish_unmount(id, parent, j, driver)
     }
     pub(crate) fn set_text(
         &mut self,
@@ -1165,7 +908,7 @@ impl LayoutSeam {
                     Ok::<_, CoreFault>(())
                 })?;
             }
-            self.sync_paragraph_runs(id, None, driver)?;
+            self.sync_paragraph_runs(id, None, j, driver)?;
             self.needs_flush = true;
         }
         Ok(())
@@ -1215,6 +958,32 @@ impl LayoutSeam {
         // The marked boxes are the link's to visit: a session without it has none.
         if let Some(visit) = self.named.as_deref().map(named::Held::restyle) {
             visit(self, roots, j, driver)?;
+        }
+        Ok(())
+    }
+    /// A turn sets the window's mode, which its roots pass down. New values for the tokens
+    /// reach every box, since a box can name a token that its parent does not.
+    #[cfg(exact_theme_modes)]
+    pub(crate) fn set_modes(
+        &mut self,
+        modes: Modes,
+        j: &mut TxnJournal,
+        driver: &mut Option<Box<dyn LayoutDriver>>,
+    ) -> Result<(), CoreFault> {
+        if modes == self.modes.modes {
+            return Ok(());
+        }
+        let roots_only = modes.inks == self.modes.inks && modes.bits == self.modes.bits;
+        j.before_modes(core::mem::replace(&mut self.modes.modes, modes))?;
+        self.clear_mount_memo();
+        let boxes: Vec<_> = (self.rows.iter())
+            .filter(|(_, row)| !roots_only || row.parent.is_none())
+            .map(|(id, _)| id)
+            .collect();
+        for id in boxes {
+            self.restyle(id, j, driver)?;
+            #[cfg(exact_dials)]
+            self.sync_dial(id, j)?;
         }
         Ok(())
     }
@@ -1307,17 +1076,23 @@ impl LayoutSeam {
             let mut fresh = None;
             let new = match borrowed.as_deref() {
                 Some(style) => style,
-                None => fresh.insert(row.site.compute(
-                    &row.state,
-                    &row.inline,
-                    row.parent.and_then(|p| self.style(p)).as_deref(),
-                    self.column(),
-                    row.kind,
-                    self.body,
-                    &self.token_work,
-                    self.insets.as_deref(),
-                    self.border_grid,
-                )?),
+                None => {
+                    let style = fresh.insert(row.site.compute(
+                        &row.state,
+                        &row.inline,
+                        row.parent.and_then(|p| self.style(p)).as_deref(),
+                        self.column(),
+                        row.kind,
+                        self.body,
+                        &self.token_work,
+                        self.insets.as_deref(),
+                        self.border_grid,
+                    )?);
+                    #[cfg(exact_theme_modes)]
+                    self.modes
+                        .resolve(style, row.parent.and_then(|p| self.style(p)).as_deref())?;
+                    style
+                }
             };
             let (changes, was, relayout) = {
                 let old = row.style.get();
@@ -1349,8 +1124,15 @@ impl LayoutSeam {
             drop(borrowed);
             let new = shared.map_or_else(|| self.shared(fresh.unwrap(), None, retained, j), Ok)?;
             self.edit(id, j)?.style = new;
+            #[cfg(exact_dials)]
+            self.sync_dial(id, j)?;
+            #[cfg(exact_text_fit)]
+            if relayout && self.row(id)?.shrunk != 0 {
+                // The share by which its runs shrink depends on the paragraph's own size too.
+                Self::touch_runs(&mut self.rows, j, id)?;
+            }
             self.needs_flush |= relayout;
-            self.sync_paragraph_runs(id, None, driver)?;
+            self.sync_paragraph_runs(id, None, j, driver)?;
         }
         Ok(())
     }
@@ -1368,6 +1150,8 @@ impl LayoutSeam {
         let first_line = cur.content_baseline == points(delta.first_line).to_bits();
         #[cfg(not(exact_typography))]
         let first_line = true;
+        #[cfg(exact_text_fit)]
+        let first_line = first_line && cur.shrunk == delta.shrunk;
         if cur.rect == delta.rect
             && cur.baseline == delta.baseline
             && cur.participates == delta.participates
@@ -1393,6 +1177,10 @@ impl LayoutSeam {
         #[cfg(exact_typography)]
         {
             r.content_baseline = points(delta.first_line).to_bits();
+        }
+        #[cfg(exact_text_fit)]
+        if core::mem::replace(&mut r.shrunk, delta.shrunk) != delta.shrunk {
+            Self::touch_runs(rows, j, delta.id)?;
         }
         Ok(())
     }

@@ -99,4 +99,33 @@ component Retrying:
 
 The first attempt runs after 250 ms. The key and delay change together, so the second attempt runs 500 ms later. The fifth attempt closes the gate.
 
-A computed delay rounds up to a whole millisecond, so the task never runs early. A delay below 1, such as `deadline - now` just after the deadline, runs at the soonest, as 1 does. A delay that is not finite, or is above 4,294,967,295, refuses the turn that would arm the task and keeps the previous deadline. A constant must be a whole number from 1 to 4,294,967,295, or the compiler refuses it. The delay cannot read `performanceNow()`. Write the elapsed time to state in an action, and read that state. Use literal intervals for `every` and `mount`.
+A computed delay rounds up to a whole millisecond, so the task never runs early. A delay below 1, such as `deadline - now` just after the deadline, runs at the soonest, as 1 does. A delay that is not finite, or is above 4,294,967,295, refuses the turn that would arm the task and keeps the previous deadline. A constant must be a whole number from 1 to 4,294,967,295, or the compiler refuses it. The delay cannot read `performanceNow()`. Write the elapsed time to state in an action, and read that state. A `mount` task reads its delay once, at launch.
+
+## Poll at a pace that changes
+
+`every(expr, action)` reads its interval when the task arms and when its key changes. Use the interval as the key to change the pace of a running task.
+
+**Targets** Web, iOS, Android
+
+```contract
+type Status = { text: string, waitMs: number }
+
+source status() -> Status:
+  url "https://status.example/now"
+
+component Polling:
+  resource now = status() else empty() keep
+  derive pace = max(1000, now.waitMs)
+  action refreshNow:
+    refresh now
+  task poll key=pace:
+    every(pace, refreshNow)
+  view:
+    text now.text
+```
+
+When an answer asks for another pace, the next request leaves one new interval after that answer arrives. Without the key, the task keeps the interval it had at launch.
+
+`max` keeps at least a second between requests. `empty()` sets `waitMs` to 0 until the first answer, and a server can send any number.
+
+A computed interval rounds up to a whole millisecond, so 1500.5 runs as 1501. An interval that is below 1, not finite or above 4,294,967,295 refuses the turn that would arm the task and keeps the timer that runs.

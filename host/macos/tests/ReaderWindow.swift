@@ -270,7 +270,9 @@ extension ExactMacAppDelegate {
     precondition(
       !fresh.websiteDataStore.isPersistent
         && !fresh.preferences.javaScriptCanOpenWindowsAutomatically)
-    precondition(fresh.userContentController.userScripts.isEmpty)
+    // Only the script that every reader with scripts has. The earlier document left none.
+    let scripts = fresh.userContentController.userScripts.map(\.source)
+    precondition(scripts.count == 1 && scripts[0].contains("RTCPeerConnection"))
     precondition(fresh.defaultWebpagePreferences.allowsContentJavaScript)
     // A second request can still be loading when the first one's refill comes due.
     let held = HeldReaderNavigation()
@@ -288,7 +290,8 @@ extension ExactMacAppDelegate {
     precondition(blank.configuration.websiteDataStore !== fresh.websiteDataStore)
     precondition(blank.configuration.userContentController !== fresh.userContentController)
     precondition(blank.superview == nil && !blank.isLoading && blank.uiDelegate == nil)
-    precondition(blank.configuration.userContentController.userScripts.isEmpty)
+    precondition(
+      blank.configuration.userContentController.userScripts.map(\.source) == scripts)
     precondition(!blank.configuration.websiteDataStore.isPersistent)
     precondition(!blank.canGoBack)
     press("start")
@@ -330,6 +333,14 @@ extension ExactMacAppDelegate {
     newGuest.uiDelegate?.webViewDidClose?(newGuest)
     waitFor("guest close reached its handler") { host.views[guest] == nil }
     precondition(read("answer") == "first ✓secondend" && read("finished") == "2")
+    // Posts wait for the document that the same action opens or starts again.
+    press("begin")
+    waitFor("the document hears the app") { read("talk") == "begun|1 on ✓|2 two|" }
+    press("again")
+    waitFor("the document starts again and hears the app") {
+      read("talk") == "begun|1 on ✓|2 two|begun|1 three|"
+    }
+    press("leave")
     print(
       "Checked document sources, reader sizing, replacement, remount and height retries. Worker \(macCoreOffMain)"
     )

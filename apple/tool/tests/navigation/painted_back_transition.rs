@@ -187,3 +187,47 @@ fn one_push_and_back_visit_exactly_two_screens() -> Result<()> {
     outcome?;
     deleted
 }
+
+#[test]
+#[ignore = "swipes back over title segments on an owned simulator"]
+fn title_segments_keep_their_selection_through_a_push() -> Result<()> {
+    prepare_native()?;
+    let source = fixture("title-segments", include_str!("title_segments.contract"));
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let app = build::build_app_from(options, "title-segments", &source)?;
+    let test = include_str!("TitleSegments.swift").replace("PRODUCT_IDENTIFIER", &app.identifier);
+    let mut device =
+        Simulator::named_for_automation(&format!("title-segments-{}", std::process::id()))?;
+    let outcome = device
+        .install(&app)
+        .and_then(|_| ui::run_xctest(&device, "testTitleSegments", &test));
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}
+
+#[test]
+#[ignore = "zooms pages out of their sources on an owned simulator"]
+fn a_page_zooms_out_of_its_source_and_a_drag_down_closes_it() -> Result<()> {
+    prepare_native()?;
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let source = fixture("route-zoom", include_str!("route_zoom.contract"));
+    let product = build::build_app_from(options, "route-zoom", &source)?;
+    let test = include_str!("RouteZoom.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let mut device =
+        Simulator::named_for_automation(&format!("route-zoom-{}", std::process::id()))?;
+    let outcome = device
+        .install(&product)
+        .and_then(|()| ui::run_xctest(&device, "testRouteZoom", &test));
+    let deleted = device.delete();
+    outcome?;
+    deleted
+}

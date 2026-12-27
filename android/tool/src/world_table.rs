@@ -20,6 +20,8 @@ pub struct WorldSpec {
     pub package: String,
     /// Canonical Android world stem and shader asset stem (e.g. `"plant-life"`).
     pub stem: String,
+    /// Whether `app.json` names the surface in `multiTouchWorlds`.
+    pub multi_touch: bool,
 }
 
 /// Generated per-app Android world-table crate location and resolved world spec.
@@ -126,9 +128,13 @@ pub fn parse_worlds_value(value: &serde_json::Value) -> Result<Option<WorldSpec>
         return Err("app.json `worlds.world` must not be empty".into());
     }
     let stem = world_stem(trimmed)?;
+    let multi_touch = value["multiTouchWorlds"]
+        .as_array()
+        .is_some_and(|names| names.iter().any(|name| name == "world"));
     Ok(Some(WorldSpec {
         package: trimmed.to_string(),
         stem,
+        multi_touch,
     }))
 }
 
@@ -280,6 +286,17 @@ pub(crate) fn resolve_world(
         baker,
         dependencies,
         capabilities,
+    })
+}
+
+/// Refuses the declared world that `generate_world_table` would. An installed
+/// toolchain has no `game` workspace to look in, so only a checkout is checked.
+pub(crate) fn check_world(app_dir: &Path) -> Result<()> {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = workspace.join("game/Cargo.toml").is_file();
+    let spec = parse_app_worlds(app_dir)?.filter(|_| source);
+    spec.map_or(Ok(()), |spec| {
+        resolve_world(&workspace, Some(app_dir), spec).map(drop)
     })
 }
 

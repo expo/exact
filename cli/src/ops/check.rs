@@ -5,6 +5,7 @@ use contract::PortCompiled::{Collection, Ordinary};
 use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
+use exact_module_schema::local::LAUNCH;
 use exact_op::{Outcome, Request};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -15,6 +16,7 @@ pub(super) mod overlays;
 
 const CANVAS_ROTATION: &str =
     "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
+const IOS_SWIPE_HAPTIC: &str = "Omit `haptic`. On iOS a swipe plays one cue as it passes its knee.";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 
@@ -32,15 +34,11 @@ fn check_standalone(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<Option<Diagnostic>, String> {
-    let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
-        m.json.get("controls").is_some()
-            || m.data_actor().is_some()
-            || m.frame_health_core()
-            || m.json.get("share_target").is_some()
-    }) else {
-        return Ok(None);
-    };
     let arg = |name| request.args.get(name).and_then(|_| request.string(name));
+    // A check that names no host pack also serves the store build of such an app.
+    let linked = request.verb == "build" || arg("host-pack").is_some();
+    let widgets = |m: &contract::Manifest| m.json["widgets"].get(0).is_some();
+    let bundle = |m: &contract::Manifest| m.json.pointer("/host/ios/widgetBundle").is_some();
     let flag = |name| request.flags.get(name) == Some(&true);
     let standalone = matches!(host, "ios" | "macos" | "preview")
         && arg("host-pack").is_none()
@@ -49,11 +47,57 @@ fn check_standalone(
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
     let release = flag("release");
     let direct = direct_profile(request);
+    let source_ios = standalone && direct && arg("sign-identity").is_none();
+    let prebuilt = |name| {
+        format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
+    };
+    let root = map.compiled_app_root();
+    let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
+    if keeps {
+        let named = map.admitted_manifest().map(|(manifest, _)| manifest);
+        exact_apple_tool::build::check_secret_owner(named.unwrap_or(&Default::default()))?;
+    }
+    let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
+        m.json.get("controls").is_some()
+            || !m.data_actor().is_empty()
+            || m.frame_health_core()
+            || m.json.get("share_target").is_some()
+            || keeps
+            || (host == "ios"
+                && (m.json.get("watch").is_some()
+                    || (linked
+                        && (m.json.get("auth").is_some()
+                            || m.json.get("event_streams").is_some()
+                            || m.runs_at_launch()
+                            || widgets(m)
+                            || bundle(m)))))
+    }) else {
+        return Ok(None);
+    };
     if manifest.json.get("controls").is_some()
         && host != "preview"
-        && (host != "ios" || !standalone || !direct || release || arg("sign-identity").is_some())
+        && (host != "ios" || !source_ios || release)
     {
         return Err("Remove controls for this host or profile. Use a standalone iOS development build from source with the direct profile and --sdk simulator or --sdk device --unsigned.".into());
+    }
+    if host == "ios" && !release && !source_ios {
+        // The prebuilt hosts link none of these features.
+        let mut features = [
+            ("exact:secrets", keeps),
+            ("auth", manifest.json.get("auth").is_some()),
+            (
+                "event_streams",
+                manifest.json.get("event_streams").is_some(),
+            ),
+            ("share_target", manifest.json.get("share_target").is_some()),
+            ("widgets", widgets(manifest)),
+            ("host.ios.widgetBundle", bundle(manifest)),
+            (LAUNCH, manifest.runs_at_launch()),
+        ]
+        .into_iter();
+        if let Some((name, _)) = features.find(|(_, used)| *used) {
+            return Err(prebuilt(name));
+        }
     }
     if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
         if host != "ios" {
@@ -62,9 +106,6 @@ fn check_standalone(
             }
             return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
         }
-        if !release && (!standalone || !direct || arg("sign-identity").is_some()) {
-            return Err("share_target needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.".into());
-        }
         exact_apple_tool::build::check_share_handler(
             &manifest.json,
             map,
@@ -72,16 +113,29 @@ fn check_standalone(
             !release,
         )?;
     }
+    if host == "ios" && !release && manifest.json.get("watch").is_some() {
+        if !standalone || !direct {
+            return Err("The iPhone app embeds its watch app only in a build from an Exact checkout. Run `exact build ios` there with the direct profile and no host pack, or remove `watch` from app.json.".into());
+        }
+        if arg("sign-identity").is_some() {
+            let id = exact_apple_stamp::plist::bundle_id_override(manifest).unwrap_or(&manifest.id);
+            return Err(format!("The watch app `{id}.watchkitapp` needs its own provisioning profile, and --provisioning-profile names only the iPhone app's. Run `exact build ios --sdk device --unsigned`. Sign `Watch/<Name>.app` with its profile and watch-entitlements.plist, then sign the iPhone app."));
+        }
+        manifest.admit_watch_sync(map.collection_source().is_some())?;
+    }
     manifest.admit_data_actor(standalone, !release && direct)?;
-    manifest.admit_frame_health_host(
-        host == "ios" && standalone && direct && arg("sign-identity").is_none(),
-    )?;
-    if host == "ios" && !release {
+    manifest.admit_frame_health_host(host == "ios" && source_ios)?;
+    if host == "ios" {
         let windows_build = cfg!(windows) && request.verb == "build";
-        if !windows_build {
+        if !windows_build && !release {
             exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
         }
-        if manifest.data_actor().is_some() && (!windows_build || flag("plan")) {
+        let actor = !release && !manifest.data_actor().is_empty();
+        // `app_module` compiles `app.ts` for a check, and the link does for a build.
+        let kept = keeps
+            && (!root.join("app.ts").is_file()
+                || flag("plan") && exact_js_ts_build::Tools::resolve().is_ok());
+        if kept || actor && (!windows_build || flag("plan")) {
             if let Err(why) = exact_apple_tool::build::actor::check(plan, map) {
                 if windows_build && why.starts_with("app.ts [contract-ts-tools-missing]:") {
                     return Ok(Some(Diagnostic::new(ids::CHECK_FINDING, why)));
@@ -154,6 +208,10 @@ pub fn run(request: &Request) -> Outcome {
             }
         };
     }
+    if request.string("stdin-as").is_some() && !request.flag("stdin") {
+        let message = "Add --stdin to check the text on stdin as the --stdin-as file, or omit --stdin-as to check a saved file.";
+        return Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, message)]);
+    }
     if request.flag("grammar-textmate") {
         let grammar = contract_lower::editor_grammar::generate_textmate_grammar();
         let text = serde_json::to_string_pretty(&grammar).unwrap_or_default();
@@ -165,7 +223,8 @@ pub fn run(request: &Request) -> Outcome {
     if request.flag("grammar-treesitter") {
         let grammar = contract_lower::editor_grammar::generate_treesitter_grammar();
         return Outcome::new(
-            json!({ "file": null, "ok": true, "errors": 0, "holes": [], "grammar": Value::String(grammar.clone()) }),
+            json!({ "file": null, "ok": true, "errors": 0, "holes": [], "grammar": Value::String(grammar.clone()),
+                "highlights": contract_lower::editor_grammar::generate_treesitter_highlights() }),
             grammar,
         );
     }
@@ -201,7 +260,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
     if hosts.is_empty()
-        && (manifest.data_actor().is_some()
+        && (!manifest.data_actor().is_empty()
             || manifest.frame_health_core()
             || manifest.json.get("controls").is_some()
             || manifest.json["share_target"].get("handle").is_some())
@@ -235,15 +294,33 @@ pub(super) fn for_hosts(
 ) -> Outcome {
     let mut out = run(None);
     let common = out.findings.len();
+    let mut found: Vec<(Diagnostic, Vec<&str>)> = Vec::new();
     for &host in hosts {
-        for mut d in run(Some(host)).findings {
-            if !out.findings[..common].contains(&d) {
-                d.message = format!("[{host}] {}", d.message);
-                out.findings.push(d);
+        for d in run(Some(host)).findings {
+            if out.findings.contains(&d) {
+                continue;
+            }
+            match found.iter_mut().find(|(other, _)| *other == d) {
+                Some((_, named)) if named.contains(&host) => {}
+                Some((_, named)) => named.push(host),
+                None => found.push((d, vec![host])),
             }
         }
     }
-    if out.findings.len() > common {
+    if !found.is_empty() {
+        let own = found.into_iter().map(|(mut d, named)| {
+            d.message = format!("[{}] {}", named.join(", "), d.message);
+            d
+        });
+        let own: Vec<_> = own.collect();
+        // The refusal of one host stands for the warning that the others give about the same element.
+        let refused = |d: &Diagnostic| {
+            let error = exact_diag::Severity::Error;
+            own.iter()
+                .any(|o| o.severity == error && o.range == d.range)
+        };
+        (out.findings).retain(|d| !(undescribed(d) && refused(d)));
+        out.findings.extend(own);
         if common == 0 {
             out.text.clear();
         }
@@ -311,6 +388,30 @@ pub(super) fn build_grant_warning(request: &Request) -> Option<Diagnostic> {
     Some(compiler_diagnostic(ids::CHECK_WARNING, &warning.error).range(range))
 }
 
+/// The images and dialogs that a build for a host other than the web only warns about, unless
+/// that build runs the full target check.
+pub(super) fn build_name_warnings(request: &Request) -> Vec<Diagnostic> {
+    let checks = request.host == Some("android")
+        || (request.host == Some("ios") && request.flag("release"))
+        || request.string("store-input").is_some()
+        || request.string("expect").is_some();
+    if checks || matches!(request.host, None | Some("web")) {
+        return Vec::new();
+    }
+    let mut check = request.clone();
+    check.host = None;
+    check.flags.insert("strict", false);
+    let (mut out, _) = check_source(&check, "app.contract", false, None);
+    out.findings.retain(undescribed);
+    out.findings
+}
+
+/// Whether the compiler warns here about an image or a dialog that nothing describes.
+fn undescribed(d: &Diagnostic) -> bool {
+    let id = d.actual.as_deref().unwrap_or_default();
+    contract_lower::undescribed(id.trim_matches(['[', ']'])).is_some()
+}
+
 fn compiler_diagnostic(id: Id, err: &contract::CompileError) -> Diagnostic {
     if id == ids::CHECK_FINDING || id == ids::CHECK_WARNING {
         Diagnostic::new(id, format!("[{}] {}", err.id, err.message)).actual(format!("[{}]", err.id))
@@ -362,6 +463,44 @@ pub(super) fn check_source(
     check_report(request, target, path, session, &mut report)
 }
 
+/// The build that has the app's widgets, for a host that has none.
+fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnostic> {
+    manifest["widgets"]
+        .get(0)
+        .filter(|_| !matches!(host, "ios" | "preview"))?;
+    let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app has them: run `exact build ios`.");
+    Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
+}
+
+/// The refusals of the iPhone's widgets, or a warning for each that gets no values.
+fn widgets(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    plan: &exact_plan::Plan,
+    collection: bool,
+) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
+    let entries = contract::snapshot::compile_drawn(app_dir, manifest)?;
+    let timelines = contract::snapshot::timelines(&entries, plan)?;
+    let product = if collection {
+        Some("a collection")
+    } else {
+        exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false)
+            .then_some("canvas drawers")
+    };
+    let valued = |kind: &str| product.is_none() && timelines.iter().any(|t| t.kind == kind);
+    let missing = entries.keys().filter(|kind| !valued(kind));
+    Ok(missing
+        .map(|kind| {
+            let reason = match product {
+                Some(product) => format!("An app with {product} gives its widgets no values yet."),
+                None => "An iPhone calls no function for it: name a `derive`, `state` or `resource` of the root component in `refresh`.".into(),
+            };
+            let message = format!("widget {kind}: on the Home Screen it shows only the app's name. {reason}");
+            Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets")
+        })
+        .collect())
+}
+
 fn check_report(
     request: &Request,
     target: &str,
@@ -389,22 +528,30 @@ fn check_report(
     };
     let mut target_findings = Vec::new();
     const FORMAT: &str = "command.format";
-    let mut linux_gap = None;
     let preview = request.host.is_none() && request.flag("strict");
     let host = request.host.or(preview.then_some("preview"));
+    let mut unchecked = None;
     let admission_plan = host.and_then(|host| {
         // A named target checks grants again after selecting the account product.
         // Keep the original error unless admission supplies a more specific refusal.
+        // The web publisher reports an image or dialog that nothing describes with its own fix.
         let blocks_admission = |d: &contract::CheckDiagnostic| {
-            !d.error.is_warning() && d.error.id != "app-auth-source-secret"
+            !d.error.is_warning()
+                && d.error.id != "app-auth-source-secret"
+                && contract_lower::undescribed(&d.error.id).is_none()
         };
         if !report.ok && (preview || report.diagnostics.iter().any(blocks_admission)) {
+            unchecked = request.host;
             return None;
         }
         // Admission needs the same entry the editor checked, even before the first save.
         session.set_contract_overlay(&path, report.files[&report.file].as_str());
         if host == "web" {
             target_findings = exact_static_web::check_session(&path, session);
+            let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
+            target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));
+            // The web refuses what the compile for no host only warns about.
+            (report.diagnostics).retain(|d| contract_lower::undescribed(&d.error.id).is_none());
             if !report.ok && target_findings.iter().any(is_error) {
                 report.diagnostics.retain(|d| d.error.is_warning());
             }
@@ -443,9 +590,8 @@ fn check_report(
                 };
                 match admission {
                     Ok(()) => {}
-                    Err(msg) if host == "linux" && msg.contains(FORMAT) => linux_gap = Some(msg),
                     Err(message) => {
-                        if host == "macos" {
+                        if matches!(host, "macos" | "linux") {
                             let ctx = admit::AdmissionContext {
                                 plan: coll.plan.plan(),
                                 map: &coll.map,
@@ -453,7 +599,11 @@ fn check_report(
                                 host,
                             };
                             // Replace the account product's first link error with all its binding sites.
-                            if calculations(&ctx, &mut findings).as_ref() == Some(&message) {
+                            if (host == "linux"
+                                && admit::linux_findings(&ctx, &message, &mut findings))
+                                || (host == "macos"
+                                    && calculations(&ctx, &mut findings).as_ref() == Some(&message))
+                            {
                                 return None;
                             }
                         }
@@ -469,13 +619,9 @@ fn check_report(
             Err(errors) => {
                 report.diagnostics.retain(|d| d.error.is_warning());
                 report.ok = false;
-                report.diagnostics.extend(errors.into_iter().map(|error| {
-                    contract::CheckDiagnostic {
-                        error,
-                        hole: None,
-                        fixes: Vec::new(),
-                    }
-                }));
+                report
+                    .diagnostics
+                    .extend(errors.into_iter().map(Into::into));
                 None
             }
         }?;
@@ -490,6 +636,7 @@ fn check_report(
         }
         Some((host, plan, map, is_origin))
     });
+    session.add_target_warnings(&path, report);
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;
@@ -503,17 +650,30 @@ fn check_report(
         });
         lookup(span)
     };
-    if let (Some(host), Some(text)) = (request.host, report.files.get(&report.file)) {
-        for span in unsupported_bursts(text, target, host) {
-            let why = exact_session_api::burst_refusal(host);
+    if let Some(text) = report.files.get(&report.file) {
+        let root = path.parent().unwrap_or(&request.cwd);
+        let (test_file, errors) = test_steps(text, root, target, request.host);
+        for (span, why) in errors {
             let mut diag = Diagnostic::new(ids::CHECK_FINDING, why);
             diag.range = locate(&path, text, span);
             findings.push(diag);
         }
-        if !findings.is_empty() {
+        // A test file gets its root component from the app. It must still check something.
+        let named = target.ends_with(".test.contract");
+        let empty = named
+            && contract::tests(text).is_ok_and(|tests| tests.is_empty())
+            && contract::properties(text).is_ok_and(|properties| properties.is_empty());
+        if empty {
+            for item in &mut report.diagnostics {
+                if item.error.id == "analyze-no-component" {
+                    item.error.message = "a test file needs a test or a property".into();
+                }
+            }
+        } else if named || test_file || !findings.is_empty() {
             report
                 .diagnostics
                 .retain(|d| d.error.id != "analyze-no-component");
+            report.ok = report.error_count() == 0;
         }
     }
     let mut source_range = |file, span| {
@@ -622,6 +782,52 @@ fn check_report(
             Ok(missing) => tools = missing,
             Err(why) => findings.push(Diagnostic::new(ids::CHECK_FINDING, why)),
         }
+        let settings = map.admitted_manifest().map(|(manifest, _)| &manifest.json);
+        for key in ["shortcuts", "file_handlers"] {
+            if host != "web" && settings.is_some_and(|m| m[key].get(0).is_some()) {
+                let message =
+                    format!("`{key}` in app.json has no effect on {host}. Only a web app uses it.");
+                findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual(key));
+            }
+        }
+        findings.extend(settings.and_then(|m| widgets_elsewhere(host, m)));
+        let instead = match host {
+            "web" | "android" => None,
+            "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
+            _ => Some("A world there receives one pointer, which its game reads with `pointers()`: remove this key."),
+        };
+        if let Some(instead) =
+            instead.filter(|_| settings.is_some_and(|m| m["multiTouchWorlds"].get(0).is_some()))
+        {
+            let message =
+                format!("`multiTouchWorlds` in app.json is not supported on {host}. {instead}");
+            findings.push(Diagnostic::new(ids::CHECK_FINDING, message).actual("multiTouchWorlds"));
+        }
+        // The other views of the app that the iPhone build carries.
+        let ios = map.admitted_manifest().filter(|_| host == "ios");
+        let widgets = ios.map(|(manifest, _)| widgets(app_dir, manifest, &plan, is_origin));
+        let mut refused = match widgets.unwrap_or_else(|| Ok(Vec::new())) {
+            Ok(warnings) => {
+                findings.extend(warnings);
+                Vec::new()
+            }
+            Err(refused) => refused,
+        };
+        let watch = ios
+            .filter(|_| request.flags.get("release") != Some(&true))
+            .and_then(|(manifest, _)| manifest.watch().ok().flatten());
+        let watch = watch.map(|entry| contract::watch::compile_drawn(app_dir, &entry));
+        refused.extend(watch.and_then(Result::err).unwrap_or_default());
+        for err in refused {
+            let mut finding = compiler_diagnostic(ids::CHECK_FINDING, &err);
+            let source = err.file.as_deref();
+            let source = source.and_then(|file| Some((file, std::fs::read_to_string(file).ok()?)));
+            finding.range = source.and_then(|(file, text)| {
+                let name = rel_display(&request.cwd, &file.to_string_lossy());
+                contract::edits::diagnostic_ranges(name, &text)(err.span)
+            });
+            findings.push(finding);
+        }
         let ctx = admit::AdmissionContext {
             plan: &plan,
             map,
@@ -726,13 +932,25 @@ fn check_report(
                     (_, "ios", "style-binding.computed") => {
                         exact_core_link::uikit_filter_repair(&plan, count, remaining?)
                     }
+                    (_, "ios", exact_core_plan::presentation::SWIPE_HAPTIC) => {
+                        Some(IOS_SWIPE_HAPTIC.into())
+                    }
                     (_, "android", "command.openURL.reply") => {
                         android_url.as_ref().map(|(_, message)| message.clone())
                     }
                     (_, "android", "value.style.rotate" | "value.style.rotate_axis") => {
                         Some(CANVAS_ROTATION.into())
                     }
+                    (_, "android", "value.style.filter") => {
+                        Some(exact_core_link::ANDROID_FILTER_REPAIR.into())
+                    }
+                    (_, "android", "style-binding.computed") => {
+                        exact_core_link::uikit_filter_repair(&plan, count, remaining?)
+                            .map(|_| exact_core_link::ANDROID_FILTER_REPAIR.into())
+                    }
                     (_, "android", "prop.navigationDetent") => Some(ANDROID_DETENT.into()),
+                    // The repair for every other host follows.
+                    (_, "android", "value.style.fit") => None,
                     _ => exact_macos::format_refusal_guidance(k).1,
                 },
                 &mut findings,
@@ -740,6 +958,35 @@ fn check_report(
         }
         if !is_origin {
             findings.extend(admit::app_module(&ctx, request.verb));
+        }
+        if host == "linux" {
+            if !is_origin {
+                match super::linux::check(map, &plan) {
+                    Ok(app) => {
+                        if app.provider(&plan).has_activities() {
+                            use exact_linux_api::activity;
+                            activities = Some((activity::summary(&app), activity::report(&app)));
+                        }
+                        regions = app.regions;
+                    }
+                    Err(message) => {
+                        if !admit::linux_findings(&ctx, &message, &mut findings) {
+                            findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+                        }
+                    }
+                }
+            }
+            if exact_core_plan::any_command(&plan, |name, _| name == "format")
+                && !findings.iter().any(|d| d.actual.as_deref() == Some(FORMAT))
+            {
+                let hint = admit::FORMAT_REPAIR;
+                findings.push(admit::host_finding(
+                    format!("Linux cannot run `format`. {hint}"),
+                    Some(FORMAT.into()),
+                    Some(hint.into()),
+                    admit::refusal_ranges(&ctx, Some(FORMAT), &Default::default()),
+                ));
+            }
         }
         let previous = findings.len();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {
@@ -769,39 +1016,7 @@ fn check_report(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
-        if host == "linux" {
-            if !is_origin {
-                match super::linux::check(map, &plan) {
-                    Ok(app) => {
-                        if app.provider(&plan).has_activities() {
-                            use exact_linux_api::activity;
-                            activities = Some((activity::summary(&app), activity::report(&app)));
-                        }
-                        regions = app.regions;
-                    }
-                    Err(message) if message.starts_with(exact_linux_api::VIDEO_REFUSAL) => {
-                        let hint = "Omit the player and its controls from the Linux entry.".into();
-                        refuse(message, Some("node.video".into()), Some(hint), [].into());
-                    }
-                    Err(message) if message.contains(FORMAT) => linux_gap = Some(message),
-                    Err(message) => refuse(message, None, None, Default::default()),
-                }
-            }
-            // The presenter reports all missing engine bindings together.
-            if linux_gap.is_some()
-                || exact_core_plan::any_command(&plan, |name, _| name == "format")
-            {
-                let hint = admit::FORMAT_REPAIR;
-                let reason = linux_gap.as_deref().unwrap_or("Linux cannot run `format`");
-                let message = format!("{reason}. {hint}");
-                refuse(
-                    message,
-                    Some(FORMAT.into()),
-                    Some(hint.into()),
-                    Default::default(),
-                );
-            }
-        } else if host == "windows" {
+        if host == "windows" {
             for refusal in super::windows::check(app_dir, map, &plan) {
                 refuse(
                     refusal.message,
@@ -822,10 +1037,19 @@ fn check_report(
                     Default::default(),
                 );
             }
-            if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
-                refuse(message, Some("exact:http".into()), None, Default::default());
+            let pack = request.args.get("host-pack").is_some_and(Option::is_some);
+            let streams = (map.admitted_manifest())
+                .map_or(Ok(String::new()), |(m, _)| m.native_streams(&plan, !pack));
+            let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
+            let streams = streams.and_then(|rows| match rows.is_empty() || !installed {
+                true => Ok(()),
+                false => Err("An installed toolchain has no Android host that reads event_streams. Build this app from an Exact checkout on macOS or Linux.".into()),
+            });
+            if let Err(message) = streams {
+                let key = Some("event_streams".into());
+                refuse(message, key, None, Default::default());
             }
-            if request.args.get("host-pack").is_some_and(Option::is_some) {
+            if pack {
                 let mut unsupported = |feature: &str| {
                     refuse(
                         format!("Android host packs do not support {feature}."),
@@ -924,20 +1148,37 @@ fn check_report(
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
+        if let Some(Err(why)) = (map.admitted_manifest()).map(|(m, _)| m.check_files(app_dir, host))
+        {
+            findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+        }
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");
         if warn && !findings.iter().any(is_error) {
+            let own = |id: &&str| id.starts_with("local/");
+            let modules = host == "ios" && plan.package_extensions().values().any(own);
+            let refusal = modules.then(|| super::dev::module_refusal(app_dir, false));
+            if let Some(Err((message, setting))) = refusal {
+                // Built from a checkout, `exact dev ios` links the whole app instead.
+                let fix = Fix::command(
+                    "On a Mac, a CLI built from an Exact checkout links this app whole and opens it",
+                    Applicability::None,
+                    ["exact", "dev", "ios"],
+                );
+                let finding = Diagnostic::new(ids::CHECK_WARNING, message);
+                findings.push(finding.actual(setting.unwrap_or("modules".into())).fix(fix));
+            }
             let (mut warned, mut sources) = (contract::unheeded_uses(&plan, host), None);
             if host == "ios" && !is_origin {
-                warned = ios::development_styles(&plan, false);
+                warned.extend(ios::development_styles(&plan, false));
                 sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
             }
-            let warned = warned.into_iter().map(|(site, why)| (Some(site), why));
-            for (site, message) in warned.chain(sources.map(|why| (None, why))) {
+            let warned = contract::by_message(warned).into_iter();
+            for (sites, message) in warned.chain(sources.map(|why| ([].into(), why))) {
+                let mut ranges = admit::refusal_ranges(&ctx, None, &sites).into_iter();
                 let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
-                let sites = site.into_iter().collect();
-                warning.range = admit::refusal_ranges(&ctx, None, &sites).pop();
-                findings.push(warning);
+                warning.range = ranges.next();
+                findings.push(ranges.fold(warning, |w, range| w.related(range, "Here too.")));
             }
         }
     }
@@ -952,6 +1193,9 @@ fn check_report(
     } else {
         unmapped.join("\n")
     };
+    if let Some(host) = unchecked {
+        text = format!("Fix these errors to see what {host} refuses.\n{text}");
+    }
     let mut result = json!({ "file": target, "ok": overall_ok, "errors": error_count, "holes": holes, "grammar": null });
     if let Some((message, report)) = activities {
         text.push('\n');
@@ -973,31 +1217,41 @@ pub(super) const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
 
 // An app can include hostless tests. Only check the selected test file
 // or a case that explicitly asks for this host.
-fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_syntax::Span> {
-    if !text.contains("burst") {
-        return Vec::new();
+fn test_steps(
+    text: &str,
+    root: &Path,
+    target: &str,
+    host: Option<&str>,
+) -> (bool, Vec<(contract_syntax::Span, String)>) {
+    let host_step = host.is_some() && (text.contains("burst") || text.contains("fail"));
+    if !host_step && !text.contains("stored") {
+        return (false, vec![]);
     }
     let Some(file) = contract_syntax::parse_source_partial(text, 0)
         .map_or_else(|partial| partial.file.map(|file| *file), Some)
     else {
-        return Vec::new();
+        return (false, vec![]);
     };
     let tests_only = file.components.is_empty() || target.ends_with(".test.contract");
-    file.tests
-        .iter()
-        .filter(|t| {
-            if t.hosts.is_empty() {
-                tests_only
-            } else {
-                t.hosts.iter().any(|h| h == host)
-            }
-        })
-        .flat_map(|t| &t.steps)
-        .filter_map(|s| match s {
-            contract_syntax::Step::Burst { span, .. } => Some(*span),
-            _ => None,
-        })
-        .collect()
+    let selected = file.tests.iter().filter(|t| match host {
+        None => true,
+        Some(_) if t.hosts.is_empty() => tests_only,
+        Some(host) => t.hosts.iter().any(|h| h == host),
+    });
+    if selected.clone().next().is_none() {
+        return (false, vec![]);
+    }
+    let steps = file.launch.iter().chain(selected.flat_map(|t| &t.steps));
+    if host.is_none() && !steps.clone().any(|s| s.secret_step().is_some()) {
+        return (false, vec![]);
+    }
+    let errors = match host {
+        None => contract::check_test_secrets(root, steps),
+        Some(host) => steps
+            .filter_map(|step| Some((step.span(), step.host_refusal(host)?)))
+            .collect(),
+    };
+    (tests_only, errors)
 }
 
 fn check_stdin() -> Result<String, Outcome> {

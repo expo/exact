@@ -64,6 +64,10 @@ fn compile_swift_with(flags: &[&str], files: &[&Path], out_bin: &Path) {
 
 #[path = "line_gap.rs"]
 mod line_gap;
+#[path = "middle_ellipsis.rs"]
+mod middle_ellipsis;
+#[path = "pills.rs"]
+mod pills;
 
 const HARNESS: &str = r#"
 import CoreText
@@ -173,7 +177,8 @@ final class SessionView: UIView {
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
   var typographyCache: AnyObject?
-  func platformFont(_ id: UInt32) -> UIFont { .systemFont(ofSize: 17) }
+  var font = UIFont.systemFont(ofSize: 17)
+  func platformFont(_ id: UInt32) -> UIFont { font }
 }
 struct ExactSceneTextStyle {
   var node: UInt32 = 1
@@ -1233,6 +1238,7 @@ import UIKit
 class PlainTypographyLabel: UILabel {
   func selectionBounds(for display: UILabel) -> CGRect { bounds.insetBy(dx: 6, dy: 3) }
 }
+func normalLines(_: UILabel, _: UILabel, _: CGFloat) -> Void? { nil }
 
 final class TypographyLabel: PlainTypographyLabel {
   var projectsText: Bool { true }

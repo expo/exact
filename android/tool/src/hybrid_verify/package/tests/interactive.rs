@@ -149,12 +149,14 @@ fn seeded_source_editor() {
             .collect();
         assert_eq!(texts, [format!("One: {value}"), format!("Two: {value}")]);
     }
-    write_contract(app, &EDITOR.replace("input=edit", "compositionend=edit"));
-    let error = android::compile(app, None, true).unwrap_err();
-    assert!(
-        error.contains("compositionend") && error.contains("host-pack"),
-        "{error}"
-    );
+    for event in ["compositionstart", "compositionend"] {
+        write_contract(app, &EDITOR.replace("input=edit", &format!("{event}=edit")));
+        let error = android::compile(app, None, true).unwrap_err();
+        assert!(
+            error.contains(event) && error.contains("host-pack"),
+            "{error}"
+        );
+    }
     for seed in [
         EDITOR.replace("input value", "input type=\"password\" value"),
         EDITOR.replace("value=draft", "value=\"fixed\""),
@@ -171,7 +173,7 @@ fn seeded_source_editor() {
 #[test]
 #[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
 fn source_build_packages_editor_from_checkout() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = checkout_build_dir();
     write_contract(dir.path(), EDITOR);
     export_apk(&package_source(dir.path()), "EXACT_ANDROID_EDITOR_APK");
 }

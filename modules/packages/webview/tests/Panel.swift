@@ -110,13 +110,32 @@ import enum ExactModules.ModuleCallError
     precondition(web.url?.path == "/next")
     _ = try await web.evaluateJavaScript("location.href = '/second'")
     try await wait("link") { web.title == "/second" && !web.isLoading }
-    for src in ["file:///refused", "http://example.org/", "https://user@example.org/"] {
+    // The last address fits before it is percent-encoded, but not after.
+    for src in [
+      "file:///refused", "http://example.org/", "https://user@example.org/",
+      "https://example.org/" + String(repeating: "\u{6587}", count: 1000),
+    ] {
       failures.removeAll()
       try a.setProps(["src": src])
       precondition(failures.count == 1 && web.url?.path == "/second", "\(src): \(failures)")
     }
     try a.setProps(["src": base + "/next"])
     try await wait("corrected address") { web.title == "/next" && !web.isLoading }
+    _ = try await web.evaluateJavaScript(
+      """
+      const link = document.createElement("a")
+      link.download = "receipt.txt"
+      link.href = "/ordinary-download"
+      link.click()
+      """)
+    for path in ["/receipt", "/quoted"] {
+      let previous = reports.count
+      try a.setProps(["src": base + path])
+      try await wait("cancelled attachment") {
+        reports.dropFirst(previous).contains { $0.loading } && !web.isLoading
+      }
+      precondition(web.url?.path == "/next" && web.title == "/next")
+    }
     // `localhost` names the same server and another origin. The server fails if either request
     // reaches it.
     _ = try await web.callAsyncJavaScript(

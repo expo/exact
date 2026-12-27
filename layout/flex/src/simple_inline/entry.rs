@@ -1,5 +1,6 @@
 //! The cold flex path's entry: which questions it takes, and the container's own sizes.
 use super::*;
+use core::cell::OnceCell;
 
 #[inline(never)]
 pub(crate) fn try_answer_simple_flex(
@@ -22,7 +23,7 @@ pub(crate) fn try_answer_simple_flex(
         return crate::intrinsic::try_answer_simple_intrinsic(ctx.node, input, ctx, cold, budget)
             .map(|sizes| Ok(FrameAnswer::Intrinsic(sizes)));
     }
-    if cold.is_declined(ctx.node) {
+    if cold.is_declined(ctx.node, || gives_height(kind)) {
         return None;
     }
     let (QuestionKind::Layout(space) | QuestionKind::Measure(space)) = kind else {
@@ -56,10 +57,14 @@ pub(super) fn solve_simple_flex(
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let s = info.style;
-    if !root_container_is_simple(info)
-        || space.block_measurement_target().is_some()
+    if !root_container_is_simple(info, space) {
+        cold.note_misfit(node);
+        return None;
+    }
+    if space.block_measurement_target().is_some()
         || space.fragmentainer.is_some()
         || space.exclusions.is_some()
+        || space.orthogonal_flow
     {
         return None;
     }
@@ -89,17 +94,35 @@ pub(super) fn solve_simple_flex(
     let allowed = (u8::from(cold.has_builtin(Solver::Block)) * ALLOW_BLOCK)
         | (u8::from(cold.has_builtin(Solver::Grid)) * ALLOW_GRID)
         | (u8::from(cold.has_builtin_leaf()) * ALLOW_LEAF);
-    let (mut sole_flex, visible_kids, abs_count, has_container, any_explicit_flex_basis) =
-        validate_flex_children(
-            tree,
-            ctx.arena,
-            node,
-            s,
-            a,
-            kids,
-            allowed,
-            cold.recording_obs(),
-        )?;
+    let (in_order, reordered) = (OnceCell::new(), OnceCell::new());
+    let (mut info, mut allowed, mut again) = (info, allowed, cold.recording_obs());
+    let valid = loop {
+        let kids = info.children;
+        let valid = validate_flex_children(tree, ctx.arena, node, s, a, kids, allowed, again);
+        // In an edit, a box refused further on would have those around it lay out more in vain.
+        if valid.is_some() || allowed & ALLOW_ORDER != 0 || cold.edits() {
+            break valid;
+        }
+        cold_path();
+        let Some(kids) = children_in_order(tree, kids) else {
+            break None;
+        };
+        let children = in_order.get_or_init(|| kids);
+        info = reordered.get_or_init(|| NodeInfo { children, ..*info });
+        (allowed, again) = (allowed | ALLOW_ORDER, false);
+    };
+    let Some((
+        mut sole_flex,
+        visible_kids,
+        abs_count,
+        has_container,
+        has_image,
+        any_explicit_flex_basis,
+    )) = valid
+    else {
+        cold.note_misfit(node);
+        return None;
+    };
     // A container with no in-flow item is sized by its own style alone. Validation has
     // refused an absolute child whose containing block is not this box.
     if visible_kids == 0 {
@@ -152,6 +175,7 @@ pub(super) fn solve_simple_flex(
         && a == 1
         && !(c_definite[0] && height_sets_lines(tree, info, bounds.size[1], height))
     {
+        cold.note_misfit(node);
         return None;
     }
     let col_max_content = a == 1
@@ -201,6 +225,7 @@ pub(super) fn solve_simple_flex(
         sole_flex,
         abs_count,
         reads_height: info.hints.intrinsic_depends_on_block != 0,
+        has_image,
     };
     let obs_mark = cold.obs_mark();
     macro_rules! run_buf {
@@ -240,6 +265,20 @@ pub(super) fn solve_simple_flex(
         cold.truncate_obs(obs_mark);
     }
     res
+}
+
+/// The children as they are laid out and listed: items in their `order` (CSS Flexbox 1 §5.4), and
+/// absolute boxes after them in document order. `None` if no item has an `order`.
+#[cold]
+fn children_in_order(tree: &dyn LayoutTree, kids: &[NodeKey]) -> Option<Vec<NodeKey>> {
+    let place = |&ch: &NodeKey| {
+        let s = tree.style(ch);
+        (!in_flow(s), if in_flow(s) { s.order } else { 0 })
+    };
+    kids.iter().find(|ch| place(ch).1 != 0)?;
+    let mut kids = kids.to_vec();
+    kids.sort_by_key(place);
+    Some(kids)
 }
 
 /// Solves a container with the buffers for its items in a frame of their own.
@@ -298,7 +337,7 @@ fn height_sets_lines(
         // Without a maximum there is a single line, but the height it finds can break it.
         None => {
             own.is_none()
-                && info.style.max_size[1] == LengthValue::Auto
+                && info.style.max_size[1].is_auto()
                 && !percentages_shorten_items(tree, info.children)
         }
     }

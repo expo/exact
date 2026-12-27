@@ -7,6 +7,10 @@ const LIMIT: usize = 32;
 pub(in crate::desktop) struct Mounts {
     pub(in crate::desktop) focus: std::cell::OnceCell<gtk4::CssProvider>,
     rows: RefCell<Vec<(Target, Widget)>>,
+    #[cfg(feature = "reader")]
+    pub(in crate::desktop) pages: std::rc::Rc<super::reader::App>,
+    #[cfg(feature = "surfaces")]
+    pub(in crate::desktop) surfaces: super::surface::App,
 }
 
 pub(in crate::desktop) fn plain(c: &Control) -> bool {
@@ -16,6 +20,7 @@ pub(in crate::desktop) fn plain(c: &Control) -> bool {
         && c.menu.is_none()
         && !c.meta.toggle
         && c.meta.popover.is_none()
+        && c.meta.widget.is_none()
         && c.name.is_empty()
         && c.title.is_empty()
 }

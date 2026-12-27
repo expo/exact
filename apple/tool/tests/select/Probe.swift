@@ -1,6 +1,9 @@
 import UIKit
 
-func linksLiveOptions() -> Bool { CommandLine.arguments.contains("--live") }
+private let groups = CommandLine.arguments.contains("--groups")
+func linksLiveOptions() -> Bool { groups || CommandLine.arguments.contains("--live") }
+func linksOptionGroups() -> Bool { groups }
+func linksOptionLines() -> Bool { groups }
 
 final class Snapshot {
   var select = ExactSceneNode()
@@ -14,21 +17,28 @@ final class Snapshot {
   var value = "p"
   var options: [UInt32] = [2, 3]
   var disabled: Set<UInt32> = [2]
+  var authoredInert: Set<UInt32> = []
+  var names: [UInt32: String] = [:]
   var values: [UInt32: String] = [2: "l", 3: "p"]
   var titles: [UInt32: String] = [2: "Landscape", 3: "Portrait", 4: "Square"]
-  func children(_ id: UInt32) -> [UInt32] { options }
+  var grouped: [UInt32: [UInt32]] = [:]
+  func children(_ id: UInt32) -> [UInt32] { grouped[id] ?? options }
+  func name(_ id: UInt32) -> String { titles[id]! }
   func text(_ id: UInt32) -> String { id == 1 ? value : titles[id]! }
-  func name(_ id: UInt32) -> String { values[id] ?? "" }
+  func option(_ id: UInt32) -> (value: String, name: String?) {
+    (values[id] ?? titles[id]!, names[id])
+  }
   func font(_ id: UInt32) -> Float? { size }
   func node(_ id: UInt32) -> ExactSceneNode? {
     if id == 1 { return select }
     var option = ExactSceneNode()
+    option.kind = (grouped[id] == nil ? SceneKind.text : .box).rawValue
     if disabled.contains(id) { option.flags = SceneFlag.disabled }
+    if authoredInert.contains(id) { option.flags |= SceneFlag.authoredInert }
     return option
   }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     if table == .text && bound { return ExactSceneText() as? T }
-    if table == .label && values[id] != nil { return ExactSceneLabel() as? T }
     if table == .fieldinsets { return insets as? T }
     if table == .textstyle { return style as? T }
     return table == .textcolour ? ink as? T : nil
@@ -198,7 +208,9 @@ struct Probe {
     precondition(host.choices == ["p"], "ignore callbacks from the replaced menu")
     let retained = button.menu!.children.first as! UIAction
     precondition(button.configurationUpdateHandler != nil)
-    host.resetRecycledSelect(button)
+    button.accessibilityValue = "Tall"
+    button.removeOptions()
+    precondition(button.accessibilityValue == nil, "a reused select kept the name of an option")
     button.sendAction(retained)
     precondition(button.menu == nil && !button.changesSelectionAsPrimaryAction)
     precondition(
@@ -270,6 +282,38 @@ struct Probe {
     button.sendAction(button.menu!.children[1] as! UIAction)
     precondition(host.choices.last == "l")
     scene.options = [2, 3]
+    scene.disabled = []
+    scene.titles[3] = "Portrait"
+    sync()
+    let available = button.menu!.children[1] as! UIAction
+    precondition(!available.attributes.contains(.disabled))
+    scene.authoredInert = [3]
+    sync()
+    let sent = host.choices.count
+    precondition((button.menu!.children[1] as! UIAction).attributes.contains(.disabled))
+    button.sendAction(available)
+    button.sendAction(button.menu!.children[1] as! UIAction)
+    precondition(host.choices.count == sent, "an inert option delivered a value")
+    scene.authoredInert = []
+
+    scene.titles[3] = "Port."
+    scene.names = [2: "Wide", 3: "Tall"]
+    scene.values[2] = nil
+    sync()
+    let named = button.menu!.children.map { $0 as! UIAction }
+    precondition(named.map(\.title) == ["Landscape", "Port."])
+    precondition(named.map(\.accessibilityLabel) == ["Wide", "Tall"])
+    precondition(button.currentTitle == "Port." && button.accessibilityValue == "Tall")
+    button.sendAction(named[0])
+    precondition(host.choices.last == "Landscape")
+    button.sendAction(button.menu!.children[1] as! UIAction)
+    precondition(host.choices.last == "p")
+    scene.titles[3] = ""
+    sync()
+    precondition((button.menu!.children[1] as! UIAction).title == "Tall")
+    scene.names = [:]
+    sync()
+    precondition(button.accessibilityValue == nil)
 
     let decomposed = "\u{304b}\u{3099}"
     scene.titles[3] = "Portrait"
@@ -281,6 +325,68 @@ struct Probe {
     button.sendAction(selected)
     precondition(host.choices.last!.utf8.elementsEqual(decomposed.utf8))
     controlledSelection()
+    if groups { groupedOptions() }
+  }
+
+  static func groupedOptions() {
+    let host = SessionView()
+    let button = SceneSelect(type: .system)
+    let scene = Snapshot()
+    scene.value = "listening"
+    scene.options = [10, 2, 11, 12]
+    scene.grouped = [10: [3, 4], 11: [5, 6], 12: []]
+    scene.disabled = []
+    scene.titles = [
+      2: "None", 3: "Basic\nCards", 4: "Cloze", 5: "Listening\t\nAudio on front",
+      6: "Listening\t\nTranscript on front", 10: "Installed", 11: "Suggested", 12: "Empty",
+    ]
+    scene.values = [2: "", 3: "basic", 4: "cloze", 5: "listening", 6: "reading"]
+    host.snapshot = scene
+    host.views[1] = button
+    host.syncSelectFace(1)
+    func sections() -> [UIMenu] { button.menu!.children.compactMap { $0 as? UIMenu } }
+    func action(_ section: Int, _ row: Int) -> UIAction {
+      sections()[section].children[row] as! UIAction
+    }
+    func settle() {
+      host.posted?(true)
+      host.posted = nil
+      host.syncSelectFace(1)
+    }
+    precondition(sections().map(\.title) == ["Installed", "Suggested"])
+    precondition(sections().allSatisfy { $0.options.contains(.displayInline) })
+    precondition((button.menu!.children[1] as! UIAction).title == "None")
+    let broken = action(0, 0)
+    precondition(broken.title == "Basic\nCards" && broken.subtitle == nil, "one text stays whole")
+    precondition(button.menu!.selectedElements.map(\.title) == ["Listening"])
+    precondition(button.currentTitle == "Listening", "the closed control shows the first text")
+    precondition(button.configuration?.subtitle == nil)
+    precondition(
+      sections()[1].children.map { ($0 as! UIAction).subtitle }
+        == ["Audio on front", "Transcript on front"])
+    button.sendAction(action(1, 1))
+    precondition(host.choices == ["reading"], "a choice sends the value of its own option")
+    scene.value = "reading"
+    settle()
+    precondition(action(1, 1).state == .on && action(1, 0).state == .off)
+
+    let open = action(0, 1)
+    scene.titles[10] = "Yours"
+    scene.grouped = [10: [3], 11: [4, 5, 6], 12: [2]]
+    scene.options = [10, 11, 12]
+    settle()
+    precondition(sections().map(\.title) == ["Yours", "Suggested", "Empty"])
+    button.sendAction(open)
+    precondition(host.choices.last == "cloze", "the option moved to another group")
+    scene.value = "cloze"
+    settle()
+    precondition(button.currentTitle == "Cloze" && action(1, 0).state == .on)
+    scene.disabled = [11]
+    settle()
+    precondition(sections()[1].children.allSatisfy { ($0 as! UIAction).attributes == .disabled })
+    let sent = host.choices.count
+    button.sendAction(action(1, 0))
+    precondition(host.choices.count == sent, "a disabled group sent a choice")
   }
 
   static func controlledSelection() {
@@ -348,7 +454,7 @@ struct Probe {
     host.take()
     check("Pear", ["other", "other", "pear", "other"])
     pick("Other")
-    host.resetRecycledSelect(button)
+    button.removeOptions()
     scene.titles[2] = "Granny Smith"
     host.syncSelectFace(1)
     let replacement = button.menu

@@ -246,3 +246,107 @@ export async function embeddedKeys(build, visit) {
     expect(await page.locator('[data-exact-keys]').count()).toBe(0);
   }, path => path === '/index.js' ? new Response(Bun.file(join(out,'index.js'))) : null);
 }
+
+export async function shortcutLabels(build, visit) {
+  const cases = JSON.parse(readFileSync(new URL('../fixtures/shortcuts/labels.json', import.meta.url)));
+  for (const live of [false,true]) {
+    const source = `component App:
+  ${live ? 'state' : 'derive'} label = formatShortcut("Mod+Shift+O")
+  view:
+    column:
+      text label testId="label"
+${live ? `      for chord in ${JSON.stringify(cases.map(row => row[0]))} key=chord:
+        text formatShortcut(chord) testId=chord` : ''}
+`;
+    const {result,out} = build('shortcut-labels-'+live, source, false);
+    expect(result.exitCode, result.stdout.toString()+result.stderr.toString()).toBe(0);
+    const html = readFileSync(join(out,'index.html'),'utf8');
+    expect(html).toMatch(/data-testid="label"[^>]*><\//);
+    if (!live) expect(html).not.toContain('Print Screen');
+    for (const [platform,index] of [['MacIntel',1],['iPad',1],['Win32',2],['Linux x86_64',3],['Android',4]]) {
+      await visit(html, async (page,url) => {
+        await page.addInitScript(platform => {
+          Object.defineProperty(navigator,'platform',{value:platform});
+          Object.defineProperty(navigator,'userAgentData',{value:undefined});
+        }, platform);
+        await page.goto(url.href);
+        const label = row => row[index] ?? row[3] ?? '';
+        expect(await page.getByTestId('label').textContent()).toBe(label(cases[0]));
+        if (live) {
+          expect(await page.locator('[data-testid]').allTextContents()).toEqual([label(cases[0]), ...cases.map(label)]);
+        }
+      });
+    }
+  }
+}
+
+export async function padShortcuts(build, visit) {
+  const source = `component App:
+  state good = 0
+  state undone = 0
+  action grade:
+    good = good + 1
+  action undo:
+    undone = undone + 1
+  view:
+    column:
+      button "Good" aria-keyshortcuts="3 GamepadA" press=grade
+      button "Undo" aria-keyshortcuts="GamepadDPadLeft" disabled=(good == 0) press=undo
+      input aria-label="Note"
+      button "Options" command="show-modal" commandfor="options"
+      dialog id="options" aria-label="Options":
+        button "Undo here" aria-keyshortcuts="GamepadDPadLeft" press=undo
+      text \`\${good} \${undone}\` testId="counts"
+`;
+  const manifest = {name:'Pads', app:{id:'dev.exact.pads',name:'Pads'}, web_shortcuts:{}};
+  const {result,out} = build('pads', source, false, {'app.json':JSON.stringify(manifest)});
+  expect(result.exitCode, result.stdout.toString()+result.stderr.toString()).toBe(0);
+  await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+    await page.addInitScript(() => {
+      const pad = (index, mapping) => ({index, mapping, connected:true, buttons:Array.from({length:17}, () => ({pressed:false}))});
+      window.testPads = [null, pad(1, 'standard'), pad(2, '')];
+      Object.defineProperty(navigator, 'getGamepads', {value:() => window.testPads});
+    });
+    await page.goto(url.href);
+    // Two frames pass between the changes, so that the page reads each one.
+    const press = (pad, button) => page.evaluate(async ([pad, button]) => {
+      const frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const input = window.testPads[pad].buttons[button];
+      input.pressed = true;
+      await frames();
+      await frames();
+      input.pressed = false;
+      await frames();
+    }, [pad, button]);
+    const counts = () => page.getByTestId('counts').textContent();
+    await press(1, 14);
+    expect(await counts()).toBe('0 0');
+    await press(1, 0);
+    await press(1, 0);
+    expect(await counts()).toBe('2 0');
+    await press(1, 14);
+    await press(1, 13);
+    // The buttons of an unknown controller have no agreed order.
+    await press(2, 0);
+    expect(await counts()).toBe('2 1');
+    await page.getByRole('textbox').focus();
+    await press(1, 0);
+    expect(await counts()).toBe('2 1');
+    await page.getByRole('button', {name:'Options'}).click();
+    await press(1, 0);
+    expect(await counts()).toBe('2 1');
+    await press(1, 14);
+    expect(await counts()).toBe('2 2');
+    // The dialog hears a controller without the focus. The page reads the next one that connects.
+    await page.evaluate(async () => {
+      document.activeElement.blur();
+      const all = window.testPads;
+      window.testPads = [];
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      window.testPads = all;
+      dispatchEvent(new Event('gamepadconnected'));
+    });
+    await press(1, 14);
+    expect(await counts()).toBe('2 3');
+  });
+}

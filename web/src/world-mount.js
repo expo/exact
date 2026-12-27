@@ -35,6 +35,11 @@ function gameStatus(name,pending,error){
   canvas._gameScale=value;
   gameHandles.get(canvas._worldId)?.rescale?.();
 }/*}else{*//*}scale*/
+/*values{*/function gameValues(canvas,values){
+  if(canvas._gameValues===values)return;
+  canvas._gameValues=values;
+  gameHandles.get(canvas._worldId)?.handle?.values(values);
+}/*}else{*//*}values*/
 /*late{*/async function gameModule(url,state) {
   if(!url.endsWith('.json'))return import(url);
   const controller=state.wait=new AbortController(), signal=controller.signal;
@@ -67,7 +72,7 @@ function gameOpen(id,name){
     if(!current())return;
     const wrapper=canvas.parentElement;
     const inert=wrapper.inert;
-    wrapper.inert=true;
+    /*shader{*/if(canvas.tabIndex>=0)/*}else{*//*}shader*/wrapper.inert=true;
     const label=wrapper.getAttribute('aria-label');
     if(label)canvas.setAttribute('aria-label',label);
     let startupFailure;
@@ -122,6 +127,7 @@ function gameOpen(id,name){
       });
       if(!current()){handle.close();return;}
       state.handle=handle;
+      /*values{*/if(canvas._gameValues)handle.values(canvas._gameValues);/*}else{*//*}values*/
       if(await handle.ready&&current()){
         state.ready=true;
         /*frames{*/handle.onFrame?.(report=>{

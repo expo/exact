@@ -7,10 +7,14 @@ See the [website guide](AUTHORING.md) to build an app with the installed `exact`
 The static web build compiles Contract, boots each literal build route in the
 runner, and projects its settled nodes to HTML.
 The browser owns layout. No kernel geometry enters the output. Static release
-routes ship no script except for the focus helper on applicable tab lists.
+routes ship no script, with two exceptions: the focus helper on applicable tab
+lists, and a short listener on a page that another page of the app can open in
+place. After a reload it loads the page that Back or Forward leads to.
 The element, property and style tables state what can publish and name
 unsupported rows before publication. The counter entry adds
 only its reachable scalar state, action parameters and text/value bindings.
+A page that needs more, such as a button in a loop or a changing symbol, gets
+the script that runs each action as a turn.
 
 These commands build two example apps from the root of an Exact checkout:
 
@@ -22,8 +26,9 @@ exact --static-web build apps/hello --out target/site/left --fragment left --jso
 
 The output destination must be new, or a directory that an earlier build
 from the same app folder wrote there. An added or edited file makes the
-build refuse, and so can a removed one. The build also needs the hidden
-`.exact-build-*.json` record left beside the directory by that build. It names
+build refuse and name it. Move the file elsewhere and build again. The build also
+needs the record that the earlier build left in `.exact/web-builds`, beside the
+directory. It names
 the source files and the published files with their SHA-256, and holds no source
 text and no absolute path. The text is kept in the app's `.exact/web-sources`,
 where a later `--previous` build reads it to name the lines that changed. Any
@@ -47,7 +52,8 @@ build says the added route needs build-time rendering, add
 entry named `notfound`.
 
 `--fragment left` writes content for an existing element with `id="left"`.
-Insert `index.html` inside that element. The fragment omits the host element,
+Insert `index.html` inside that element and keep the rest of your page outside it:
+the app's script removes other content, such as a loading placeholder. The fragment omits the host element,
 head and document shell. Its host typography is scoped with `@scope (#left)`.
 Authored styles belong to the emitted elements. Build each mount with a
 different root id so generated login form ids stay unique.
@@ -62,6 +68,10 @@ with `--fragment`, `--embed` or `--agent-manifest`.
   `undefined` for an unknown name. A loading resource can hold a placeholder.
 - `pending()` counts resources awaiting a reply, including additional pages.
   `persistKeys` maps persisted state names to the keys the page uses.
+- `committed(names, source)` returns the JSON of each named value, `null` for an
+  unknown name, and the count and last arguments of the sends to a source.
+  `failures()` takes the failed replies and refused updates since its last call.
+  `refusals` lists the refused updates that no call of `failures()` has taken.
 - Before opening the page, install `globalThis.__exactSourceCall(name, args, run)`
   to answer browser app source calls, including pages and saves. Return a
   replacement value or promise, or return `run()` to call the app. Use the
@@ -168,7 +178,7 @@ To check, run `curl -sI -H 'Accept-Encoding: br, gzip' https://example.com/`
 and look for `content-encoding`. A page answers no input until its script has
 arrived, so on a slow connection the difference can be ten seconds.
 
-`exact build web` and `exact --static-web build` print the largest HTML file:
+A web build prints its largest HTML file:
 
 ```
 Largest page: index.html, 718.3 kB, 125.1 kB compressed
@@ -177,6 +187,30 @@ Largest page: index.html, 718.3 kB, 125.1 kB compressed
 The compressed size is that of Brotli at quality 5, as a server sends it that
 compresses each reply. With `--json`, the numbers are bytes in
 `result.largest_page`. Files that the page loads are not in them.
+
+### Open without a connection
+
+Set `host.web.offline` in `app.json` for an app that people open where there is no signal:
+
+```json
+{"app": {"id": "com.example.field", "name": "Field"}, "host": {"web": {"offline": true}}}
+```
+
+The build then writes a [service worker](https://www.w3.org/TR/service-workers/), `exact-offline.js`, with a list of every file it published. On the first visit, once the page has loaded, the browser stores all of them. After that every route opens and reloads without a connection, and a view from `modules/web` works on its first use.
+
+- **What it needs.** Serve the site over HTTPS from the root of its origin. `http://localhost` works for a trial. The host must send each file as the build wrote it: if it adds to the HTML, that version is not stored. The first visit downloads the whole site.
+- **Large files.** Leave out what a person may never need, such as a model or a dictionary. Name files and folders under `modules/web` or `assets`:
+
+  ```json
+  {"host": {"web": {"offline": {"except": ["modules/web/handwriting", "assets/words.bin"]}}}}
+  ```
+
+  Such a file comes from the network when a page asks for it. The browser then checks that it is the file the build wrote and keeps it, so from the next time it also opens without a connection. A new version fetches it again only if it changed. Until the browser has it, a `fetch` without a connection fails, so let the app say that the file is not available yet. A file that a page asks for before the site is stored is kept at its next use. A sound or a film that the browser fetches in parts is never kept. The build refuses a name that it does not publish, a font, style sheet or script of the pages, and `modules/web/index.js` with the scripts that it imports with `import … from`.
+- **A new version.** The next visit fetches only the files that changed. The new version is used once every tab and window of the site has been closed. Until then all of them stay on the version they opened with, also after a reload.
+- **A failed download.** It is tried four times. Then the console says that this version is not stored and names the file, and the next visit fetches what is missing. The site itself works as before.
+- **Turning it off.** Remove the setting and publish, so that `/exact-offline.js` answers 404. The next visit still opens the stored site and finds that out. The page load after it comes from the server, and the browser drops the worker and its files.
+- **Design warnings.** Any `host.web` setting tells Exact that the app ships on the web. If nothing else did, a warning such as `forma-unreachable` now also names the controls where the web does not use a colour that your design sets. If you had accepted that warning, accept its new text.
+- **What it does not do.** Requests to your API go to the network as before, so [keep the app's own data](DATA.md#offline-data-on-the-web) yourself. A declared `redirect` and an address that no route matches need a connection. So can an `audio` or `video` file, because some browsers play one only from a server that sends it in parts. It sends no push messages and shows no install prompt. `exact dev web` ignores the setting.
 
 ### Results and provenance
 
@@ -223,12 +257,12 @@ no entries. If no modules qualify, the table is empty.
 | `web.static-required`: style projection | Use an admitted style and value form. |
 | `web.static-required`: settlement and provenance | Repair a runner settlement failure or restore a node's plan site and compiler source range before projection. |
 | `web.static-required`: route enumeration | Declare supported build routes. A parameterized route can publish to a host configured to match patterns. |
-| `web.repeated-active-site` | For a repeated active site without per-instance lowering, move the named site outside its loop. Routed and live-resource rows can use keyed instances. The refusal carries the active site’s source range. |
+| `web.repeated-active-site` | On a page listed in `web.url_states`, move the named site outside its loop. Other pages give each row its own instance. The refusal carries the active site’s source range. |
 | `web.credential-in-address` | Give password, payment card and one-time-code fields their own actions and slots. Send them in request bodies and keep them out of route addresses, request URLs and URL-valued node properties. The refusal points to both the address and the credential field. |
 | `web.input-invalid` | Give every declared snapshot URL a matching route pattern besides notfound. Repair malformed JSON, a missing name, invalid lang, Contract source, unresolved source graph, an input outside the app tree or duplicate route output. Restore source text needed for development provenance. |
 | `web.input-invalid` (local image) | An `image` element’s local `assets/` URL in the initial HTML must reach a published asset, directly or through a redirect. [Choose among complete literal paths](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) so the publisher can include every file. |
-| `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. A named control hides a bare symbol such as `image "symbol:add"` from assistive technology. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
-| `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog or a message after the button disables that fallback. |
+| `web.input-invalid` (image alternative) | Describe the image with `alt` or `aria-label`. Both can read state. Whitespace alone does not count. To use a caption, set `aria-labelledby` to its fixed `id`. The caption text can change. For decoration, use `alt=""` or `aria-hidden=true`. An image in a named control needs none, unless it has a `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`) of its own. An empty `alt` or `aria-label` conflicts with `role="img"`, `aria-hidden=false` or `tabindex`. |
+| `web.input-invalid` (unnamed dialog) | Give each `dialog` element and each element with a literal `dialog` or `alertdialog` role a nonblank `aria-labelledby`, `aria-label` or `title`. You can bind `aria-label` or `title` to state. To use a heading, reference its fixed `id` with `aria-labelledby`. A `dialog role="alertdialog"` with just `text "Discard changes?"` followed by `button "Cancel"` takes its name from the literal title. A blank `aria-label`, a `gap` on the dialog, a margin or size on one of its rows, or a message after the button disables that fallback. |
 | `web.url-continuity` | Restore the removed page, or declare `redirect "<url>" -> <route>` for it in `routes`. A build with `--previous DIRECTORY` refuses a `pages=` URL the earlier build published unless this build publishes it, a literal route matches it or a declared redirect covers it. |
 | `web.environment`: inputs | Supply an existing readable app, manifest and source inputs. |
 | `web.environment`: output | Move or delete the existing output, or choose a new destination; restore parent-directory write access or disk space for staging, artifact writes and publication. Correct a system clock before the Unix epoch. |
@@ -254,10 +288,10 @@ no entries. If no modules qualify, the table is empty.
 | `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. A page behind a route guard carries the view of every route, because the guard can open another page. An app with a guard on one route therefore cannot list another. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
-| `web.motion-ignored` (warning) | The browser applies layout changes immediately and skips an exit when it cannot copy the element faithfully. The warning identifies the exit declaration or counts the layout transitions in the source. See [elements and styles](ELEMENTS-AND-STYLES.md). |
+| `web.motion-ignored` (warning) | The browser skips an exit when it cannot copy the element faithfully, and moves a `dialog` or a popover immediately. The warning identifies the declaration. See [elements and styles](ELEMENTS-AND-STYLES.md). |
 | `web.ts-check-skipped` (warning) | The build skipped checking `app.ts` against its Contract source signatures. Set `EXACT_TS_TOOLS_DIR` to the folder that holds the versioned folder of TypeScript tools (esbuild and `tsc`), or install them in the versioned folder in `exact/ts-tools` under `$XDG_CACHE_HOME` or `$HOME/.cache`. |
 | `web.control-readonly` (warning) | The text field defaults to read-only because it has a bound `value`, no `input=`, `change=` or `compositionend=` handler and no `readonly=`. To allow edits, add one of those handlers or set `readonly=false`. |
-| `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries. The build checks for `type="password"` and for `autocomplete` tokens starting with `cc-` or matching `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. It also treats a field as sensitive if it cannot rule out those values. |
+| `web.kept-values-disabled` (warning) | A routed publication with a sensitive field keeps no component values in browser history entries, so a reload loses what a person typed. [Keep a form, and only for its person](../docs/site/pages/forms.md) shows what to do instead. The build checks for `type="password"` and for `autocomplete` tokens starting with `cc-` or matching `one-time-code`, `current-password`, `new-password`, `off`, `transaction-currency` or `transaction-amount`. It also treats a field as sensitive if it cannot rule out those values. |
 
 Requirement refusals carry their declaration or dependent node's compiler
 range. Tables without a mapped declaration or dependent node carry no range.
@@ -329,7 +363,9 @@ Release includes baked Markdown row data only in documents that can mount the re
 Reader documents block workers by default. An app that declares `app-sources`
 can set `web_source_worker` to a module name such as `sqlite.mjs`. The
 publisher checks that `modules/web` supplies the named file. The recorded
-policy allows workers from the same origin. This grant covers the origin,
+policy then allows workers from the same origin. If a `local/*` module imports
+[`moduleURL`](../modules/AUTHORING.md#build-a-widget), the policy of every document
+allows them without this setting. This grant covers the origin,
 so only use it with trusted app code and assets.
 
 ### Asynchronous list resources
@@ -347,8 +383,10 @@ The feed uses unseeded list resources with an empty placeholder, scalar
 record fields and constant string arguments. A press can pass scalar arguments
 to an action that assigns a value or refreshes a resource. You can match
 `failure(feed)` inside a keyed loop or put the loop inside a match arm.
-Show the failure's `code` and the list's `length`. The build refuses the
-host-specific failure message and a whole list interpolated as text.
+Show the failure's `code` and the list's `length`. The feed has no mutation,
+`pages` or event stream, so the build refuses the failure's `message`. See
+[when a page can show the message](../docs/site/pages/contract.md#limit-how-long-a-request-may-take).
+The build also refuses a whole list interpolated as text.
 The build omits unused state, actions and sources.
 
 The page keeps at most the last 64 entries of each diagnostic list.
@@ -400,28 +438,59 @@ creates no replacement DOM and does not rewrite initial text.
 Keep the default route documents when each link should show its own markup
 before JavaScript arrives. With `"web_routes": {"client_shell": true}` in
 `app.json`, client routes share the root page's initial markup. A URL with
-its own document for a page head or a `web_entries` entry keeps that document.
+its own document for a page head or a `web_entries` entry keeps that document
+and shares the scripts.
 
 On eligible release builds, the shell requests the linked view and the
 shared runtime together. A stack can also load views for earlier visits.
 Other large views load on first use, so opening an unvisited screen can
-require a connection. A failed download can be retried on the next press.
+require a connection. If the download fails, the page and its address stay
+as they were, the console names the error, and the next press tries again.
+If the server no longer has the file, as after a new release, the browser
+opens the screen as a new page and unsaved state is lost. A press during that
+check keeps the page and its state instead.
+
+A press from before the page is ready runs once it is. The browser allows
+some commands, such as `copyText` and `openURL`, only shortly after a press.
+If the page takes longer than that, it drops a press that can reach such a
+command or a module operation that can need a press, and warns in the
+console. An `async` operation of a `local/*` module needs none.
+
 Direct comparisons such as `if top(nav).name == "item":` let the build
 identify a route's view without rendering it. A derived condition can
-leave that view in the shared script. Shells with extra documents, route
-guards, declared tabs or no qualifying views keep their cached scripts.
-To see which modules a build produced, inspect
-`result.regions` in the output of `exact --static-web build APP --out dist --json`.
+leave that view in the shared script. An app with fewer than eight routes
+splits only if it sends data or a request reads the route. A guard is asked
+before its page's view loads, so the browser requests no view that a guard
+refuses. The file of that view stays public. The first page of a tab loads
+when the tab first shows. A list that shows every tab at once needs all of
+them at the start. Shells with cookie sign-in, a drawing, a world, a height
+drag, a tool for the browser's assistant or no qualifying views keep one script. So do shells whose `outlet` has
+a guard that waits for a resource. So does an app whose own module or
+installed provider has code that can start a worker, run Wasm or `eval`, or
+load a script. An app with a live Markdown reader splits in that case too,
+because its page has the same policy without the split.
+
+A shell that keeps one script loads it from the file `assets/session.<hash>.js`,
+named by its contents. Let browsers keep it for a year with
+`Cache-Control: public, max-age=31536000, immutable`, so that a later visit does
+not download it again. Send the file as the build wrote it: the page names its
+integrity, and the browser refuses a changed file.
+
+In the output of `exact --static-web build APP --out dist --json`,
+`result.route_loading.separate` lists the routes whose views load on first
+use. If there are none, `blocked_by` gives the reasons.
 
 ### Escaped paths and redirects
 
-The default `location` reader requires each literal to be an identifier.
-The publisher, browser and static host split paths at slashes, decode each
-segment once as UTF-8 and match literals case-sensitively. For example,
+The `location` reader checks links on the web and opens addresses on native
+hosts. The reader, publisher, browser and static host split paths at slashes,
+decode each segment once as UTF-8 and match literals case-sensitively. For example,
 `/%2B/:id` matches both `/+/x` and `/%2b/x`. Capturing `%252F` gives `%2F`.
 
 The web build rejects route literals with an escaped slash (`%2F`), backslash
-(`%5C`), NUL (`%00`), a malformed escape or invalid UTF-8.
+(`%5C`), NUL (`%00`), a malformed escape or invalid UTF-8. A `path()` link to a
+route with an escaped literal prints the canonical path. `path("studio")` for
+`studio "/a b/studio"` is `/a%20b/studio`.
 
 When neither `web_routes.client_shell` nor `web.snapshots` is set, the build
 includes a fully escaped spelling of each non-root literal path in `routes.json`.
@@ -429,6 +498,10 @@ It uses uppercase hex for every byte except `/`. If that spelling differs from
 the canonical path, the static host redirects to the canonical path with HTTP
 308. For example, `/%61%20%62/%78` redirects to `/a%20b/x`. A route declared
 as `/%2B` needs no redirect.
+
+If all pages are children of one route and have fixed addresses, `routes.json`
+lists only the declared redirects. The static host finds the pages by their
+files. A page comes before a redirect with a parameter.
 
 The static host preserves the query when it matches a redirect in `routes.json`.
 Whether it decodes the path first depends on the redirect source.
@@ -446,30 +519,41 @@ Whether it decodes the path first depends on the redirect source.
 
 ### Overlapping routes
 
-You can use `web_routes.reserved_literals` in a route table with or without
-tabs if it has no typed parameters or redirects. An earlier literal path
-reserves that URL. Keep the same route for links you have already published.
+Two routes can match one URL. The first in the table opens it, on every host
+and in `exact test`. Declare the route with the literal first:
+
+```contract
+routes nav:
+  home "/"
+    newNote "/notes/new"
+    note "/notes/:id"
+```
+
+`/notes/new` opens `newNote` and `/notes/7` opens `note`. In the other order
+`newNote` could never open, so `exact check` refuses it. Keep the same route
+for links you have already published.
 
 You can include static pages if no two patterns with captures overlap. For
 example, `/shop/bookmarks` before `/shop/:category` can coexist with
 `/guide/:slug` and its list of pages.
 
 For two patterns with captures to share URLs, omit static pages and use only
-ASCII letters, digits and `-._~` in every literal segment in the table. Find
+ASCII letters, digits and `-._~` in every literal segment in the table. No path
+parameter in the table can have a type other than `string`. Find
 the first position where one pattern has a literal and the other has a capture.
 Declare the pattern with the literal first. It owns the shared URLs. For
 example, put `/studio/:id` before `/:ws/search` and `/:ws/studio/reports`
 before `/:ws/studio/:id`. Patterns that differ only in parameter names still fail.
 
-Both `exact check web` and the web build reject `path("search", "studio")`
-because `/studio/search` opens the studio route. `path("search", "acme")`
-needs no check.
+`exact check` rejects `path("search", "studio")` because `/studio/search`
+opens the studio route. A value that is not a constant is checked when the app
+builds the path: with `code` equal to `"new"`, `path("note", code)` fails
+instead of opening another route.
 
-If only fully literal paths are reserved, both commands reject dynamic
-arguments that could name one. With `/items/new` before `/items/:id`, they
-reject `path("item", code)` because `code` could be `"new"`. If any two
-patterns with captures overlap, the app checks dynamic values when it builds
-the path, even for fully literal reservations.
+The order needs no setting. In a table without typed parameters and redirects,
+`web_routes.reserved_literals` in `app.json` lets a web app use literals with
+characters other than lowercase ASCII letters, digits and `-`, as in `/a.txt`.
+Other hosts refuse such a table.
 
 ### Request rendering
 
@@ -478,10 +562,18 @@ Use [the request fixture](tests/route-requests/app.contract) for a detail page w
 and a link back to the list. Publish the static files as usual. Call
 `exact_static_web::request::prepare` once with the app directory. Pass that server, the encoded
 path and query, `Limits` and a fetch function to `request::render_compiled` for each page request.
+For a page with buttons, state or mutations, call `request::render_interactive` with the same arguments. It
+returns the page with its scripts and the answers. The browser keeps the elements on screen and
+fetches none of those answers again until a `refresh`.
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
-- Request documents contain no activation script. Use ordinary links. A request view with button handlers needs the published shell. A guard that reads persisted state or an account runs in the browser. The renderer refuses a request graph with app calls, account data, persisted state, timers, viewport or clock reads even when the page does not display them.
+- An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A successful answer over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. An answer that a guard waits for is always in the document. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
+- If a reply fails, does not decode or has another shape, the interactive document holds only its status or the kind of failure. It adds `code` and `reason` when the app reads `failure(resource)`. The browser has a `message` only for an HTTP status.
+- Send each interactive document only for the address it was rendered for. At another address the browser starts a client page, and a guarded page stays out of sight until its guard is asked there.
+- Serve the published files of the same build beside interactive documents. Preparation also refuses paginated resources, live replies and a client shell for them. `None` also means that the app has no HTTP data, so the published page is complete.
+- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with app calls or account data even when the page does not display them, and `render_compiled` also one with persisted state, timers, viewport or clock reads.
+- `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
 
 ### URL snapshots
@@ -527,6 +619,14 @@ A browser reload opens the current URL in a fresh app session because the new
 document initializes transient app state and starts its resource requests.
 Compatible visit history comes from the browser's entries, including visit
 slots on scalar routes.
+
+`push(nav, path(...), result=action)` keeps its receiver in the document's
+memory, under the ids of the picker's visit and the visit below it. The history
+entry holds the ids and no action. A back with a `result` runs the receiver in
+its own turn, after the guards admit the move. The turn is refused if the page
+that acts is not the visit on top. Any other way out of the picker, and a guard
+that shows another page instead, drops the receiver. A reload, a second tab and an entry reached with Forward
+have none, and there `back` only goes back.
 
 ### Slide between pages in one document
 
@@ -610,6 +710,13 @@ In `action finish(value: string, e: CompositionEvent)`, `value` is the full
 text of the field before Exact applies any deferred write. The optional
 second parameter supplies `e.data`, the committed segment or an empty string
 on cancellation.
+
+`compositionstart` runs once before the first `input` of a composition. Its
+`value` is the text of the field before the composition, and `e.data` the
+selected text that it replaces. An action that changes the bound value there
+waits like any other write. A field with both handlers always hears the end
+after a start: at `focusout` when the browser sends none, and at once when an
+action disables the field or makes it read-only.
 
 With only an `input` handler, Exact restores the bound value at the end of
 an edit if the handler leaves that value unchanged. With only a `change`
@@ -847,6 +954,13 @@ when `id` is empty. Exact skips this message if the length check already
 reports the error. A published page prints the error only if the app computes a
 task's delay, and only once while the same error repeats.
 
+A development page also counts list steps, and refuses an evaluation that takes
+more than 65,536 of them with `IterationLimit`, because the other hosts refuse
+it. A published page counts them only in an action that uses `concat` and in
+the requests and root derives of an app with a paged resource. The count of a
+development page can be lower than theirs, since it leaves out the steps of
+`range` and starts again at each outermost list call. It is never higher.
+
 Exact evaluates a link's `href` when the view opens, before anyone presses
 the link. If a reply supplies the item ID, wait for it before building the
 path. Keep the controls that request the item outside the guard.
@@ -860,8 +974,14 @@ if id != "":
 
 A standalone document can read `width`, `height`, `pointer`, `devicePosture`,
 `horizontalViewportSegments` and `verticalViewportSegments` from `exactViewport()`.
+`hover: string` and `anyHover: string` follow the `(hover: hover)` and `(any-hover: hover)`
+media queries, and `anyPointer: string[]` lists the `any-pointer` keywords that match.
+`visualViewport` is a record of `width`, `height`, `offsetLeft`, `offsetTop` and `scale`, read
+from `window.visualViewport` at most once a frame. A page with no read adds no listener.
 `accessibilityTextSize: bool` is always false. Browsers have no native text size categories.
 `arrangementAvailable: bool` is false. Use the authored pane layout in a browser.
+`differentiateWithoutColor: bool` and `showBorders: bool` are false. Browsers have no such
+media features, so give a chart its patterns and a control its edge without asking.
 `screenReader: string` is always `"unknown"`. A browser document does not
 report whether a screen reader is running.
 The baked size is 390 × 844 CSS pixels, from the runner's default viewport.
@@ -876,11 +996,15 @@ and updates when the preference changes. The snapshot and browsers without
 support use `"no-preference"`. Under `"custom"`, Badge uses the system
 highlight and text colours for role tints and keeps literal fills.
 
-The baked posture and segment counts are `continuous`, 1 and 1. Browsers
+The baked posture and segment counts are `continuous`, 1 and 1, and the baked
+`segments` list is empty. Browsers
 without posture or segment primitives report those same undivided viewport facts.
 Posture follows the Device Posture API or the `device-posture` media feature.
 Segment counts follow the columns and rows in `window.viewport.segments` or the
-corresponding viewport segment media features. A document selects readers from
+corresponding viewport segment media features. `segments` lists the frames in
+`window.viewport.segments` once there are at least two. Declare each frame
+as a record with one or more number fields chosen from `x`, `y`, `width` and
+`height`. A document selects readers from
 the union of its viewport reads. A component mounted in several places shares
 its declaration's answer across those copies. Each declaration keeps its shape.
 A coalesced frame samples the union once. When the sample changes, the carrier
@@ -999,8 +1123,14 @@ The publisher checks the expression with a sample value in each slot.
 The page accepts fractions and keeps the last valid length if a slot is
 negative or nonfinite, or if a divisor is zero.
 
-Use `translate` with one or two pixel lengths and `scale` with a number. Grid rows
-and columns accept up to 16 tracks in `px` or `fr`. Write the units in the
+Use `scale` with a number, or with a template of one or two factors, as in
+`` scale=`${x} 1` ``. One factor sets both axes. A factor can be a percentage,
+as in `` scale=`${x}%` ``. An element with a `gesture` takes a number, not a
+template. In an `:active` block, write one fixed number or a choice between
+fixed numbers.
+
+Use `translate` with one or two pixel lengths. Grid rows and columns
+accept up to 16 tracks in `px` or `fr`. Write the units in the
 template and interpolate only the numbers.
 
 The page publishes its initial lengths in markup. In an accepted turn the
@@ -1045,7 +1175,14 @@ binding, enables `color-scheme` on the document or the fragment mount. The
 automatic scheme declares `light dark`; the manifest's `userInterfaceStyle`
 declares just `light` or `dark` from first paint, even on a plain page or a
 page with a single palette. An authored subtree scheme takes precedence.
-Fixed and empty shadows leave the page's scheme alone.
+Fixed and empty shadows leave the page's scheme alone. A color with a side for
+each scheme does the same as a paired shadow: `light-dark()`, an Exact color
+role such as `-exact-background`, or an `-exact-platform-color()` with a paired
+fallback. The accent, a link's color and CSS system colors such as `Canvas`
+follow the page's scheme but do not enable it.
+An `--embed` build with a fixed `userInterfaceStyle` keeps that scheme and its
+text color inside any page. Give its root a background. Without the setting, it
+takes the scheme of the page around it.
 
 Development can apply edits to the fixed style table. A token edit that
 changes a live shadow alternative requires a rebuild. Source and token edits

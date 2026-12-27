@@ -93,7 +93,7 @@ const BLIND: FetchLink = FetchLink {
 
 /// The regions as linked, for any plan.
 const DELIVERING: crate::RegionLinks = crate::delivering(
-    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>(),
+    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>().with_rows_beside(),
     |program, p, region, scope, kept| {
         crate::delivered_rows(program, p, region, scope, kept, |p, region| {
             let fed = crate::delivered_regions(p);
@@ -804,7 +804,7 @@ fn the_places_are_asked_for_by_the_resource_that_uses_them() {
 
 /// The links that name every keyed region whose subject is a resource read whole.
 const EVERY: crate::RegionLinks = crate::delivering(
-    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>(),
+    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>().with_rows_beside(),
     |program, p, region, scope, kept| crate::delivered_rows(program, p, region, scope, kept, whole),
 );
 fn whole(p: &Plan, region: u32) -> Option<u32> {
@@ -832,71 +832,115 @@ fn the_regions_named_are_those_whose_rows_are_kept() {
     let inner = "for item in list key=item.id\n";
     let text = "text item.title";
     let at = |depth: usize, line: &str| format!("{}{line}", "  ".repeat(depth + 3));
-    let views: [(&str, String, Vec<(u32, u32)>, u64); 7] = [
+    // A view of a kept region's rows, where `LIST` stands for the list.
+    let within = |view: &str| {
+        let mut out = String::from("for n in [1, 2] key=n");
+        for line in view.lines() {
+            let depth = (line.len() - line.trim_start().len()) / 2 + 1;
+            match line.trim_start() {
+                "LIST" => {
+                    out += &format!("\n{}\n{}", at(depth, inner.trim_end()), at(depth + 1, text))
+                }
+                line => out += &format!("\n{}", at(depth, line)),
+            }
+        }
+        out
+    };
+    let windowed = |view: &str| {
+        let rows = within(view).replace('\n', "\n  ");
+        format!("list virtualized=true height=100\n{}{rows}", at(1, ""))
+    };
+    let views: [(&str, String, Vec<(u32, u32)>, u64); 15] = [
         ("the one outer region", PLAIN.into(), vec![(0, 0)], 1),
         (
             "two outer regions",
             format!(
-                "{PLAIN}\n{}\n{}",
-                at(0, "for n in [1, 2] key=n"),
-                at(1, "text `${n}`")
+                "for n in [1, 2] key=n\n{}\n{}",
+                at(1, "text `${n}`"),
+                at(0, PLAIN)
             ),
-            vec![],
-            0,
+            vec![(1, 0)],
+            1,
         ),
         (
             "a region in a conditional",
             format!(
-                "if list.length > 0\n{}\n{}",
+                "if !failed(list)\n{}\n{}",
                 at(1, inner.trim_end()),
                 at(2, text)
             ),
-            vec![],
-            0,
+            vec![(1, 0)],
+            1,
         ),
         (
             "a node's only content in a kept region",
-            format!(
-                "for n in [1, 2] key=n\n{}\n{}\n{}",
-                at(1, "column"),
-                at(2, inner.trim_end()),
-                at(3, text)
-            ),
+            within("column\n  LIST"),
             vec![(1, 0)],
             2,
         ),
         (
             "beside other content in a kept region",
-            format!(
-                "for n in [1, 2] key=n\n{}\n{}\n{}\n{}",
-                at(1, "column"),
-                at(2, "text `${n}`"),
-                at(2, inner.trim_end()),
-                at(3, text)
-            ),
+            within("column\n  text `${n}`\n  LIST"),
+            vec![(1, 0)],
+            2,
+        ),
+        (
+            "between conditions in a kept region",
+            within("column\n  if n == 1\n    text `a`\n  LIST\n  if n == 2\n    text `b`"),
+            vec![(2, 0)],
+            2,
+        ),
+        (
+            "in a condition of a kept region's node",
+            within("column\n  if n > 0\n    LIST"),
+            vec![(2, 0)],
+            2,
+        ),
+        (
+            "after another region of the same node",
+            within("column\n  for m in [3] key=m\n    text `${m}`\n  LIST"),
+            vec![],
+            0,
+        ),
+        (
+            "after a region that a condition can leave out",
+            within("column\n  if n == 3\n    for m in [3] key=m\n      text `${m}`\n  LIST"),
+            vec![(3, 0)],
+            2,
+        ),
+        (
+            "after a condition with a region in each arm",
+            within("column\n  if n == 1\n    for m in [3] key=m\n      text `${m}`\n  else\n    for m in [4] key=m\n      text `${m}`\n  LIST"),
+            vec![],
+            0,
+        ),
+        (
+            "after that region and another",
+            within("column\n  if n == 3\n    for m in [3] key=m\n      text `${m}`\n  for m in [4] key=m\n    text `${m}`\n  LIST"),
             vec![],
             0,
         ),
         (
             "at the root of a kept region's row",
-            format!(
-                "for n in [1, 2] key=n\n{}\n{}",
-                at(1, inner.trim_end()),
-                at(2, text)
-            ),
+            within("LIST"),
+            vec![],
+            0,
+        ),
+        (
+            "beside other content in a window's row",
+            windowed("column\n  text `${n}`\n  LIST"),
+            vec![],
+            0,
+        ),
+        (
+            "a node's only content in a window's row",
+            windowed("column\n  LIST"),
             vec![],
             0,
         ),
         (
             "inside a region kept inside a kept one",
-            format!(
-                "for n in [1, 2] key=n\n{}\n{}\n{}\n{}\n{}",
-                at(1, "column"),
-                at(2, "for m in [3] key=m"),
-                at(3, "column"),
-                at(4, inner.trim_end()),
-                at(5, text)
-            ),
+            within("column\n  for m in [3] key=m\n    column\n      LIST"),
             vec![(2, 0)],
             2,
         ),
@@ -938,6 +982,19 @@ fn the_regions_named_are_those_whose_rows_are_kept() {
             assert_eq!(blind.1, visits * n as u64, "{name}");
         }
     }
+    let section = format!(
+        "list listStyle=\"grouped\" virtualized=true height=100\n{}\n{}\n{}\n{}",
+        at(1, "for n in [1] key=n"),
+        at(2, "section"),
+        at(3, inner.trim_end()),
+        at(4, text),
+    );
+    let plan = compiled(&ROWS.replace("FOR", &section));
+    assert_eq!(
+        crate::delivered_regions(&plan),
+        [(1, 0)],
+        "a section's rows"
+    );
 }
 const EVERY_PLACE: FetchLink = FetchLink {
     reply: every,

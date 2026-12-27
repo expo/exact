@@ -1,6 +1,6 @@
 //! Armed deadlines, live-clock ordering, and journal replay for [`CoreEngine`].
 use super::*;
-use exact_core_plan::MAX_CLOCK;
+use exact_core_plan::{Due, MAX_CLOCK};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum PostedOrder {
@@ -79,6 +79,12 @@ impl ClockArm {
     }
 }
 
+/// How far from its beat a frame timer may meet a frame. The bound is below the 60 Hz beat
+/// that a new timer arms on, so a timer never runs in the frame that armed it.
+fn frame_reach(frame_ms: f64) -> f64 {
+    (frame_ms / 2.).min(8.)
+}
+
 pub(super) fn clamp_clock(sample: f64, floor: f64) -> f64 {
     if (floor..=MAX_CLOCK).contains(&sample) {
         sample
@@ -100,8 +106,6 @@ pub(super) fn advance_to<const DATA: bool, const SELECT: u32>(
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     pub(super) fn session_id(&self) -> u64 {
         self.view.scene.session()
@@ -202,7 +206,8 @@ where
     }
 
     pub(super) fn turns_from_mut(&mut self, from: u64) -> &mut [Turn] {
-        let start = usize::try_from(from.saturating_sub(self.log.forgotten)).unwrap_or(usize::MAX);
+        let start =
+            usize::try_from(from.saturating_sub(self.log.forgotten())).unwrap_or(usize::MAX);
         self.log.turns.get_mut(start..).unwrap_or(&mut [])
     }
 
@@ -263,16 +268,40 @@ where
     }
 
     pub(super) fn internal_arm(&mut self) -> Option<ArmedDeadline> {
-        let Some(time) = self.issued_deadline() else {
+        let Some(mut time) = self.issued_deadline() else {
             self.timing.arm.retire();
             return None;
         };
+        let frame_ms = self.log.frame_ms();
+        if frame_ms > 0. && self.frame_timer_due() {
+            time.at_ms -= frame_reach(frame_ms);
+            time.tolerance_ms = frame_ms;
+        }
         let construction = self.receiver.epoch.construction(self.view.scene.session());
         Some(ArmedDeadline {
             time,
             construction,
             owner: self.timing.arm.lease(),
         })
+    }
+
+    /// Whether a frame timer is the live session's first deadline.
+    fn frame_timer_due(&self) -> bool {
+        let session = self
+            .session
+            .as_ref()
+            .filter(|_| self.timing.clock.is_some());
+        let due = session.and_then(|session| session.due_for_clock(true));
+        matches!(due, Some((_, Due::Timer(index))) if self.plan.timers[index].frame)
+    }
+
+    /// An arm with a tolerance wakes on a frame of the display.
+    pub(super) fn meet_frame(&mut self, arm: Option<&ArmedDeadline>, at: f64, frame_ms: f64) {
+        if frame_ms > 0. && arm.is_some_and(|arm| arm.time.tolerance_ms > 0.) {
+            if let Some(session) = self.session.as_mut() {
+                session.meet_frame(at, frame_reach(frame_ms));
+            }
+        }
     }
 
     fn check_wake(&self, arm: &ArmedDeadline, end: f64) -> Result<(), Verdict> {
@@ -308,6 +337,8 @@ where
             #[cfg(any(exact_native, exact_engine_development))]
             secure: false,
             captured: false,
+            #[cfg(exact_native)]
+            finishes: false,
             wake: Some((arm, now_ms)),
             arrival,
             order: PostedOrder::Arrival,
@@ -481,7 +512,13 @@ where
                         let stamped = now.max(self.clock_floor());
                         arrival = Arrival::try_from(stamped).ok();
                     }
-                } else if DATA && self.links.data.is_some_and(|links| links.has_schedule()) {
+                } else if DATA
+                    && self
+                        .admitted
+                        .links()
+                        .data
+                        .is_some_and(|links| links.has_schedule())
+                {
                     arrival_ms = self.timing.clock.as_mut().map(|sample| sample());
                 }
             } else if self.timing.arm.last_arrival.is_some()
@@ -491,6 +528,8 @@ where
             }
         }
         self.queue.push_back(QueuedInput {
+            #[cfg(exact_native)]
+            finishes: captured && self.finishes_live_control(&event),
             arrival_ms,
             event,
             #[cfg(any(exact_native, exact_engine_development))]

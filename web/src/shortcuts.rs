@@ -20,8 +20,30 @@ pub(crate) fn read(manifest: &serde_json::Value, plan: &Plan) -> Result<Option<P
     Ok(uses.then_some(policy))
 }
 
-pub(crate) const APPLE: &str =
-    "/^(Mac|iPhone|iPad|iPod)/i.test(navigator.userAgentData?.platform??navigator.platform)";
+macro_rules! apple {
+    () => {
+        "/^(Mac|iPhone|iPad|iPod)/i"
+    };
+}
+pub(crate) const APPLE: &str = concat!(
+    apple!(),
+    ".test(navigator.userAgentData?.platform??navigator.platform)"
+);
+pub(crate) const KEYBOARD: &str = concat!(
+    "(p=>!p?'':", apple!(),
+    ".test(p)?'macos':/^Win/i.test(p)?'windows':/^Android/i.test(p)?'android':'linux')(navigator.userAgentData?.platform??navigator.platform)"
+);
+
+/// A literal needs only its possible labels, with no parser or named key table.
+pub(crate) fn labels(chord: &str, host: &str) -> String {
+    let labels = ["macos", "windows", "linux", "android"].map(|p| {
+        format!(
+            "{p}:{}",
+            crate::resource::quote(&exact_stdlib::shortcut::label(chord, p))
+        )
+    });
+    format!("({{{}}}[{host}]??'')", labels.join(","))
+}
 
 fn alternatives(text: &str) -> [String; 2] {
     let valid = text
@@ -129,10 +151,14 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     let source = crate::routes::select_template(include_str!("shortcuts.js"), "links", links);
     let source =
         crate::routes::select_template(&source, "modal-keys", crate::events::modal_keys(plan));
+    let blocked = crate::control::Inert::for_plan(plan).blocks("button");
+    let source = source.replace("button.closest('[inert]')", &blocked);
     // A split route can mount the first widget after this script.
     let widgets = plan
         .view_nodes()
         .any(|(_, node)| crate::press_keys::widget(plan, &node));
     let source = crate::routes::select_template(&source, "press-keys", widgets);
+    let pads = exact_core_plan::names_shortcut(plan, exact_stdlib::shortcut::names_gamepad);
+    let source = crate::routes::select_template(&source, "pads", pads);
     page.run_once(&format!("{{const policy={flags};{source}}}"));
 }

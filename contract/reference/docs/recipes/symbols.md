@@ -24,8 +24,9 @@ component Toolbar:
         text "Tomorrow"
 ```
 
-`contract vocab symbol` lists every role. Unknown literals fail the build; computed
-ones are checked at runtime. Aliases (`gearshape`, `trash`, `chevron-right`)
+`contract vocab symbol` lists every role. An unknown literal on an `image` fails the
+build. One in data an image may read, such as a record's field, draws nothing and
+warns with `lower-symbol-unknown`. Aliases (`gearshape`, `trash`, `chevron-right`)
 build with a `lower-symbol-alias` warning naming the role.
 
 - A role draws everywhere; `sf/<name>` on Apple. Declare other icons in
@@ -43,7 +44,8 @@ build with a `lower-symbol-alias` warning naming the role.
   web; a row's `forward-chevron` is already grey.
   Emoji and characters (▦ ☏) aren't icons: they ignore the tint and differ by browser.
 - A role or icon's `font` sets its natural size (`font="-exact-title1"`
-  follows the reader's text size); a raster icon keeps its SVG aspect. On a page or in `button appearance="none"`,
+  follows the reader's text size); a raster icon keeps its SVG aspect. A row or
+  column that stretches its items leaves that size alone. On a page or in `button appearance="none"`,
   `width` and `height` size its box; the glyph keeps its aspect under both
   `object-fit="fill"` (default) and `"contain"`. For a 24-point box, write
   `image "symbol:calendar" width=24 height=24`.

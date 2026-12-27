@@ -5,6 +5,7 @@
 //! revisions, `"text"` replacements, and kebab-case `"machine-applicable" | "possibly-wrong" | "none"`
 //! applicability) consumable directly by both `contract check --fix` and `exact fix`.
 
+mod picked_path;
 mod size_prop;
 mod slate_legacy;
 pub(crate) use slate_legacy::record_copy_replacement;
@@ -109,6 +110,16 @@ impl CheckDiagnostic {
     /// Serialize the diagnostic, hole metadata and fixes captured by this check.
     pub fn to_json_value(&self) -> serde_json::Value {
         self.error.json_with_edits(self.hole.as_ref(), &self.fixes)
+    }
+}
+
+impl From<CompileError> for CheckDiagnostic {
+    fn from(error: CompileError) -> Self {
+        CheckDiagnostic {
+            error,
+            hole: None,
+            fixes: Vec::new(),
+        }
     }
 }
 
@@ -394,6 +405,13 @@ fn fixes_for_error_with_hole(
             });
             return fixes;
         }
+    }
+
+    let read_path = |range| {
+        picked_path::picked_path_fix(error, file_display, text, range, cache.revision(text))
+    };
+    if let Some(fix) = range.and_then(read_path) {
+        return vec![fix];
     }
 
     // Renamed element / style / event attributes via canonical `contract_lower::tags::renamed`.
@@ -790,6 +808,16 @@ pub(crate) fn check_path_source_in(
                 .or_insert_with(|| display_for_target(&display, &canonical, p))
                 .clone()
         };
+        // A related location in another file is shown with that file's text.
+        for other in err.related.iter().filter_map(|r| r.file.as_deref()) {
+            let key = other.to_string_lossy().into_owned();
+            let held = checked.texts.get(other).filter(|_| other != canonical);
+            if held.is_some() && !files.contains_key(&key) {
+                let policy = cx.policy.as_mut();
+                let text = crate::workspace_policy::diagnostic_source(policy, other, held);
+                files.extend(text.map(|text| (key, text)));
+            }
+        }
         let ftext = files.entry(fdisp.clone()).or_insert_with(|| {
             if p == canonical {
                 src.to_string()
@@ -961,7 +989,11 @@ pub(crate) fn fixes_for_compile_error(error: &CompileError) -> Vec<DiagnosticFix
     fixes_for_error(error, &path.to_string_lossy(), &text)
 }
 
-fn display_for_target(entry_display: &str, entry_canon: &Path, candidate: &Path) -> String {
+pub(crate) fn display_for_target(
+    entry_display: &str,
+    entry_canon: &Path,
+    candidate: &Path,
+) -> String {
     let cand_canon = candidate
         .canonicalize()
         .unwrap_or_else(|_| candidate.to_path_buf());
@@ -1435,9 +1467,10 @@ fn sibling_use_fix(
     }
     let spec = format!("./{}", matches[0]);
     let parsed_self = contract_syntax::parse(text).ok();
+    // A name in a `by platform` line must be in each platform's file, so the fix adds none there.
     let use_line = match parsed_self
         .as_ref()
-        .and_then(|f| f.uses.iter().find(|u| u.path == spec))
+        .and_then(|f| f.uses.iter().find(|u| u.path == spec && !u.by_platform))
     {
         Some(existing) => {
             let mut all: Vec<String> = existing

@@ -11,6 +11,7 @@ pub(super) fn optional_headers(source: &Value, out: &std::path::Path) {
         select_standalone(&mut base, |name| {
             (shortcuts && name == "shortcuts") || (advisory && name == "advisory")
         });
+        omit(&mut base, &["tables"], "access_sets");
         if !decorations {
             omit(&mut base, &["tables", "records"], "field_decorations");
         }
@@ -59,4 +60,14 @@ pub(super) fn optional_headers(source: &Value, out: &std::path::Path) {
         format!("match selection {{ {arms} _ => unreachable!() }}"),
     )
     .unwrap();
+}
+
+/// Whether this build carries `--cfg exact_<feature>`.
+pub(super) fn named(feature: &str) -> bool {
+    std::env::var_os(format!("CARGO_CFG_EXACT_{}", feature.to_uppercase())).is_some()
+}
+
+/// A build that names its features keeps the sparse tables of these without the colour roles.
+pub(super) fn keeps(row: &Value) -> bool {
+    ["text_language", "scroll_clip", "hover_look"].iter().any(|f| row["feature"] == *f && named(f))
 }

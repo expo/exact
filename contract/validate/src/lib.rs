@@ -69,6 +69,21 @@ pub fn validate_plan(file: &File, expanded: &Expanded, plan: &Plan) -> PlanValid
     validate_plan_with_mode(file, expanded, plan, true)
 }
 
+/// [`validate_plan`] for a plan compiled without a host.
+pub fn validate_hostless_plan(
+    file: &File,
+    expanded: &Expanded,
+    plan: &Plan,
+) -> PlanValidationReport {
+    validate(
+        file,
+        expanded,
+        plan,
+        true,
+        contract_lower::HOSTLESS_KEYBOARD,
+    )
+}
+
 struct PlanIdx<'a> {
     plan: &'a Plan,
     fns: BTreeSet<&'a str>,
@@ -77,10 +92,12 @@ struct PlanIdx<'a> {
     resources: BTreeMap<String, u32>,
     mutations: BTreeMap<String, u32>,
     format: Option<u32>,
+    /// The platform that lowering passes to a call that takes one.
+    platform: &'a str,
 }
 
 impl<'f> PlanIdx<'f> {
-    fn new(file: &'f File, plan: &'f Plan) -> Self {
+    fn new(file: &'f File, plan: &'f Plan, platform: &'f str) -> Self {
         fn index<'a>(names: impl Iterator<Item = &'a str>) -> BTreeMap<String, u32> {
             names.map(str::to_owned).zip(0..).collect()
         }
@@ -92,6 +109,7 @@ impl<'f> PlanIdx<'f> {
             resources: index(plan.resources.iter().map(|r| plan.str(r.name))),
             mutations: index(plan.mutations.iter().map(|m| plan.str(m.name))),
             format: plan.format.map(|slot| slot.0),
+            platform,
         }
     }
 }
@@ -102,7 +120,19 @@ pub fn validate_plan_with_mode(
     plan: &Plan,
     hash_cons: bool,
 ) -> PlanValidationReport {
-    let (root, px, empty) = (&expanded.root, PlanIdx::new(file, plan), BTreeSet::new());
+    let platform = exact_plan::page::HOST_PLATFORM;
+    validate(file, expanded, plan, hash_cons, platform)
+}
+
+fn validate(
+    file: &File,
+    expanded: &Expanded,
+    plan: &Plan,
+    hash_cons: bool,
+    platform: &str,
+) -> PlanValidationReport {
+    let (root, empty) = (&expanded.root, BTreeSet::new());
+    let px = PlanIdx::new(file, plan, platform);
     let mut verdicts = Vec::new();
     for d in &root.derives {
         let Some(&did) = px.derives.get(&d.name) else {
@@ -225,6 +255,13 @@ impl<'a> AstCtx<'a> {
             _ => false,
         }
     }
+
+    fn text(&self, arena: &mut DagArena, id: NodeId) -> NodeId {
+        if self.is_str(arena, id) {
+            return id;
+        }
+        arena.mk(DagNode::StdlibCall(Stdlib::ToString as u8, vec![id]))
+    }
 }
 
 fn eval_ast_stmts(
@@ -267,12 +304,33 @@ fn eval_ast_stmts(
             }
             Stmt::Command { name, args, span } => {
                 let none = Expr::None(*span);
-                let vs = contract_lower::expr::command_args(name, args)
+                let mut vs = contract_lower::expr::command_args(name, args)
                     .into_iter()
                     .map(|arg| eval_ast_expr(arena, ctx, arg.unwrap_or(&none)))
-                    .collect::<Result<_, _>>()?;
-                eff.push((pc, EffectObs::Command(name.clone(), vs)));
+                    .collect::<Result<Vec<_>, _>>()?;
+                let then = contract_lower::expr::command_then(args);
+                if let ("motion", Some((action, held, _))) = (name.as_str(), then) {
+                    vs.extend(eval_ast_list(arena, ctx, held)?);
+                    let command = format!("{}{action}", exact_plan::MOTION_THEN);
+                    eff.push((pc, EffectObs::Command(command, vs)));
+                    continue;
+                }
+                let effect = match contract_lower::local_effect(ctx.px.plan, name) {
+                    Some(mutation) => EffectObs::Send(mutation.0, name.clone(), vs),
+                    None => EffectObs::Command(name.clone(), vs),
+                };
+                eff.push((pc, effect));
+                if let Some((action, held, _)) = then {
+                    let held = eval_ast_list(arena, ctx, held)?;
+                    let prefix = match name.as_str() {
+                        "setSelectionRange" => exact_plan::SELECTION_THEN,
+                        _ => exact_plan::REVEAL_THEN,
+                    };
+                    let then = format!("{prefix}{action}");
+                    eff.push((pc, EffectObs::Command(then, held)));
+                }
             }
+            Stmt::Send { key: Some(_), .. } => return Err("keyed send outside Stage 2".into()),
             Stmt::Send {
                 target,
                 source,
@@ -284,6 +342,9 @@ fn eval_ast_stmts(
                     "startActivity" | "updateActivity" | "endActivity"
                 ) {
                     return Err("activity send descriptor outside Stage 2".into());
+                }
+                if source == exact_plan::SHARE_SEND {
+                    return Err("share send outside Stage 2".into());
                 }
                 let &mid = ctx
                     .px
@@ -407,16 +468,15 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
                     TemplatePart::Text(s) => arena.mk(DagNode::Str(s.clone())),
                     TemplatePart::Expr(e) => {
                         let v = eval_ast_expr(arena, ctx, e)?;
-                        if ctx.is_str(arena, v) {
-                            v
-                        } else {
-                            arena.mk(DagNode::StdlibCall(Stdlib::ToString as u8, vec![v]))
-                        }
+                        ctx.text(arena, v)
                     }
                 };
                 acc = Some(acc.map_or(piece, |prev| arena.mk(DagNode::Concat(prev, piece))));
             }
             Ok(acc.unwrap_or_else(|| arena.mk(DagNode::Str(String::new()))))
+        }
+        Expr::Call(name, args, _) if name == "t" && !ctx.px.fns.contains("t") => {
+            eval_ast_text(arena, ctx, args)
         }
         Expr::Call(name, args, _) => {
             let f = Stdlib::from_name(name)
@@ -428,6 +488,12 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
                     exact_plan::StdlibDefault::Number(n) => DagNode::Number(n.to_bits()),
                     exact_plan::StdlibDefault::Str(s) => DagNode::Str(s.into()),
                 }));
+            }
+            if f.paged() {
+                return Err(format!("call `{name}` outside Stage 2"));
+            }
+            if f.platform() {
+                vs.push(arena.mk(DagNode::Str(ctx.px.platform.into())));
             }
             if f.localized() {
                 vs.push(arena.mk(match ctx.px.format {
@@ -443,6 +509,33 @@ fn eval_ast_expr(arena: &mut DagArena, ctx: &AstCtx<'_>, expr: &Expr) -> Result<
         }
         _ => Err("expr outside Stage 2".into()),
     }
+}
+
+/// `t` reads the language's slot, its key, and each placeholder's name and text.
+fn eval_ast_text(arena: &mut DagArena, ctx: &AstCtx<'_>, args: &[Expr]) -> Result<NodeId, String> {
+    let plan = ctx.px.plan;
+    let (Some(Expr::Str(key, _)), Some(slot)) = (args.first(), plan.locale) else {
+        return Err("a text with one language outside Stage 2".into());
+    };
+    // Each text of a plural or a choice has a key of its own, after this separator.
+    let arm = format!("{key}\u{1f}");
+    if plan.texts.iter().any(|t| plan.str(t.key).starts_with(&arm)) {
+        return Err("a text that a value chooses outside Stage 2".into());
+    }
+    let mut filled = Vec::new();
+    for arg in &args[1..] {
+        if let Expr::NamedArg(name, value, _) = arg {
+            let value = eval_ast_expr(arena, ctx, value)?;
+            filled.extend([arena.mk(DagNode::Str(name.clone())), ctx.text(arena, value)]);
+        }
+    }
+    let parts = [
+        DagNode::Slot(slot.0),
+        DagNode::Str(key.clone()),
+        DagNode::List(filled),
+    ];
+    let parts = parts.map(|part| arena.mk(part)).into();
+    Ok(arena.mk(DagNode::StdlibCall(Stdlib::T as u8, parts)))
 }
 
 enum VmOp {

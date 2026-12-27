@@ -379,6 +379,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     let swift_dir = repo_root().join("apple/swift");
     let applier_src = fs::read_to_string(swift_dir.join("Applier.swift")).unwrap();
     let nav_src = fs::read_to_string(swift_dir.join("Navigation.swift")).unwrap()
+        + &fs::read_to_string(swift_dir.join("BackStack.swift")).unwrap()
         + &fs::read_to_string(swift_dir.join("HistoryPop.swift")).unwrap();
     let modal_src = fs::read_to_string(swift_dir.join("ModalPresent.swift")).unwrap();
     let dialogs_src = fs::read_to_string(swift_dir.join("Dialogs.swift")).unwrap();
@@ -394,6 +395,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     let nav_path = tmp.path().join("Navigation.swift");
     let modal_path = tmp.path().join("ModalPresent.swift");
     let dialogs_path = tmp.path().join("Dialogs.swift");
+    let update_path = repo_root().join("apple/swift/AlertUpdate.swift");
     let content_path = tmp.path().join("SceneContent.swift");
     let modal_harness_path = tmp.path().join("ModalRacesHarness.swift");
     let dialog_harness_path = tmp.path().join("DialogRacesHarness.swift");
@@ -434,6 +436,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
             &anim_path,
             &depart_path,
             &dialogs_path,
+            &update_path,
             &dialog_harness_path,
         ],
     )?;
@@ -448,6 +451,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
             &nav_path,
             &modal_path,
             &dialogs_path,
+            &update_path,
             &content_path,
             &cross_harness_path,
         ],
@@ -487,7 +491,13 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
             tag,
             "DialogRacesProbe",
             &["ALERTS", "DIALOG_COMMANDS"],
-            &[&anim_path, &depart_path, &p, &dialog_harness_path],
+            &[
+                &anim_path,
+                &depart_path,
+                &p,
+                &update_path,
+                &dialog_harness_path,
+            ],
         )
     };
     let build_cross_seed = |tag: &str,
@@ -527,6 +537,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
                 &nav_file,
                 &modal_file,
                 &dialogs_file,
+                &update_path,
                 &content_path,
                 &cross_harness_path,
             ],
@@ -569,9 +580,9 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     let modal_cancel_seed =
         build_modal_seed("modal-cancel-seed", &modal_path, &modal_cancel_seed_src)?;
 
-    // W1 seed 3: dropping applyModalBackGuardsHook in presentWaitingModals MUST fail retry_back_guards.
+    // W1 seed 3: dropping applyBackGuards in presentWaitingModals MUST fail retry_back_guards.
     let modal_guard_seed_src =
-        nav_src.replacen("    applyModalBackGuardsHook(self, desired)\n", "", 1);
+        nav_src.replacen("applyBackGuards(desired.flatMap(\\.entries))", "", 1);
     assert_ne!(modal_guard_seed_src, nav_src);
     let modal_guard_seed = build_modal_seed("modal-guard-seed", &nav_path, &modal_guard_seed_src)?;
 
@@ -614,7 +625,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     // W1 seed 3e: reverting ModalChain.dispose() to retire(keeping: []) MUST fail
     // dispose_modal_chain by leaving zombie modals after ModalChain deallocates.
     let modal_dispose_seed_src = modal_src.replacen(
-        "  func dispose() {\n    dismissEpoch &+= 1\n    dismissalOwners.removeAll()\n    let active = Array(navigation.values) + retiring + displaced.map(\\.nav)\n    (navigation, outlets, order, reportedBounds) = ([:], [:], [], [:])\n    (retiring, displaced) = ([], [])\n    heldSheetLayout = nil\n    (boundsUpdatePending, pendingAnimated, needsEntryReconcile) = (false, false, false)\n    dismissDetached(active)\n  }",
+        "  func dispose() {\n    dismissEpoch &+= 1\n    dismissalOwners.removeAll()\n    let active = Array(navigation.values) + retiring + displaced.map(\\.nav)\n    (navigation, outlets, order, reportedBounds) = ([:], [:], [], [:])\n    (retiring, displaced) = ([], [])\n    (boundsUpdatePending, pendingAnimated, needsEntryReconcile) = (false, false, false)\n    dismissDetached(active)\n  }",
         "  func dispose() { retire(keeping: []) }",
         1,
     );
@@ -766,8 +777,8 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
     );
     assert_ne!(dialog_race_s1, dialogs_src, "W1 seed 6 close anchor missed");
     let dialog_race_s2 = dialog_race_s1.replacen(
-        "      if pendingShows[i.target] != nil {\n        removePendingShow(i.target)\n      } else if controllers[i.target].map(isRetiring) == true\n        || presented[i.target] == nil\n      {",
-        "      if controllers[i.target]?.presentingViewController == nil {",
+        "      if pendingShows[i.target] != nil {\n        removePendingShow(i.target)\n      } else if stands(i.target) {\n        close(i.target)\n      } else {\n        show(i.target, invoker: id)\n      }",
+        "      if controllers[i.target]?.presentingViewController == nil {\n        show(i.target, invoker: id)\n      } else {\n        close(i.target)\n      }",
         1,
     );
     assert_ne!(
@@ -775,7 +786,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
         "W1 seed 6 toggle anchor missed"
     );
     let dialog_race_seed_src = dialog_race_s2.replacen(
-        "          guard presented[node] == nil || controllers[node].map(isRetiring) == true else {\n            continue\n          }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if presented[node] != nil, controllers[node].map(isRetiring) != true {\n            close(node, timing: .afterPostedTurn)\n          }\n        }",
+        "          if stands(node) { continue }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else {\n          removePendingShow(node)\n          if stands(node) { close(node, timing: .afterPostedTurn) }\n        }",
         "          guard presented[node] == nil else { continue }\n          if code == 1 && !beforeModal(node) { return true }\n          if source == 0 { show(node) } else { show(node, invoker: source, invokerGen: mount) }\n        } else if presented[node] != nil, controllers[node]?.isBeingDismissed != true {\n          close(node, timing: .afterPostedTurn)\n        }",
         1,
     );

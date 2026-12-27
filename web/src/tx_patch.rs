@@ -23,7 +23,8 @@ pub(crate) fn repeated_key_guard(plan: &Plan) -> &'static str {
 pub(crate) fn frame_step(plan: &Plan) -> &'static str {
     let mut nodes = plan.nodes.iter();
     pick(
-        nodes.any(|node| crate::routes::entry_frame(plan, &node)),
+        !crate::routes::pane_frames(plan)
+            && nodes.any(|node| crate::routes::entry_frame(plan, &node)),
         "if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);",
     )
 }
@@ -38,13 +39,13 @@ pub(crate) struct First {
 
 impl First {
     /// The history entry of a page can record a router with another address or another stack than
-    /// the markup shows. Nor does the markup know a reply that the browser kept, a parameter, a
-    /// query, a fragment, or a path that was not found. A split document selects its rows before
-    /// this point.
+    /// the markup shows, and a server can have rendered the markup. Nor does the markup know a reply
+    /// that the browser kept, a parameter, a query, a fragment, or a path that was not found. A split
+    /// document selects its rows before this point.
     pub fn new(
         plan: &Plan,
         boot: &mut crate::tx_lazy::Boot,
-        [routed, kept, guards]: [bool; 3],
+        [routed, kept, guards, answers]: [bool; 4],
     ) -> Self {
         let reopens = routed && !plan.facts.tx_split;
         boot.reads_address = reopens && crate::url_inputs::opens(plan);
@@ -55,7 +56,8 @@ impl First {
             .map(|i| plan.str(plan.routes[i].name));
         let lost = crate::resource::quote(lost.unwrap_or_default());
         let reopen = reopens.then(|| {
-            format!("historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
+            let arrived = pick(answers, "arrived||");
+            format!("{arrived}historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
         });
         Self {
             kept,
@@ -277,56 +279,5 @@ pub(crate) fn wire_cold_patch(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seeded_tx_in_place_fresh_patch_preserves_hooks_and_dataset_k() {
-        let pad: String = (0..45).map(|i| format!("      text \"P{i}\"\n")).collect();
-        let src = format!(
-            concat!(
-                "type Row = {{\n",
-                "  id: string,\n",
-                "  label: string,\n",
-                "  locked: bool,\n}}\n\n",
-                "component App\n",
-                "  state q: string = \"\"\n",
-                "  state rows: Row[] = [Row(id=\"r1\", label=\"One\", locked=false)]\n",
-                "  action setQ(v: string)\n",
-                "    q = v\n",
-                "  action addRow\n",
-                "    rows = rows.concat([Row(id=\"r2\", label=\"Two\", locked=true)])\n",
-                "  view\n",
-                "    column\n",
-                "{pad}",
-                "      input type=\"text\" value=q input=setQ aria-label=\"Query\"\n",
-                "      button press=addRow\n",
-                "        text \"Add\"\n",
-                "      for r in rows key=r.id\n",
-                "        row\n",
-                "          svg viewBox=\"0 0 10 10\" width=10 height=10\n",
-                "            circle cx=5 cy=5 r=4\n",
-                "          button press=addRow disabled=r.locked\n",
-                "            text r.label\n",
-            ),
-            pad = pad,
-        );
-        let html = crate::expr_tests::build(&src).unwrap();
-        for step in [
-            "empty=!parent.firstElementChild;",
-            "for(const name in row.attrs){const value=row.attrs[name];",
-            "node.dataset.k=row.key",
-            "document.createElementNS(row.ns,row.tag)",
-            "if(value===null)node.removeAttribute(name);else if(fresh||node.getAttribute(name)!==String(value))node.setAttribute(name,value);",
-        ] {
-            assert!(html.contains(step), "missing fresh patch step: {step}");
-        }
-        assert!(!html.contains("Object.entries(row.attrs)"));
-        // Seeded refusal: corrupting the patch() anchor causes wire_cold_patch to return Err.
-        let invalid = "function patch(parent,rows){}".to_owned();
-        assert!(
-            wire_cold_patch(invalid, false, None, false, None, "", "", "", "").is_err(),
-            "wire_cold_patch must fail closed on missing patch() anchor"
-        );
-    }
-}
+#[path = "tx_patch_tests.rs"]
+mod tests;

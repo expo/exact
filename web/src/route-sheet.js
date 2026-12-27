@@ -1,6 +1,8 @@
-let sheetPage;
+const sheetShown=new Set();
 function routeSheet(visit,row){
-  const spec=visit&&visit[0]!==sheetPage&&routeSheets['$'+visit[1]];
+  const stack=[nav.stack,...(nav.tabs||[]).map(tab=>tab[1])].find(stack=>stack.some(e=>e[0]===visit?.[0]));
+  const under=stack?.[stack.findIndex(e=>e[0]===visit[0])-1];
+  const spec=under&&sheetShown.has(under[0])&&routeSheets['$'+visit[1]];
   if(!spec)return row;
   const [stops,width]=spec;
   /*submit{*/if(row.tag==='form'){
@@ -46,7 +48,10 @@ function routeSheetMount(node,{sheet:stops,attrs}){
   }else if(!attrs['aria-labelledby'])node.removeAttribute('aria-labelledby');
   if(node.open)return;
   queueMicrotask(()=>{
-    if(node.isConnected&&!node.inert&&!node.open)node.showModal();
+    /*focus-claim{*/if(!node.isConnected||node.inert||node.open)return;
+    const held=r._claim&&r.getRootNode().activeElement;
+    node.showModal();
+    if(held&&node.contains(held))held.focus({preventScroll:true});/*}else{*/if(node.isConnected&&!node.inert&&!node.open)node.showModal();/*}focus-claim*/
   });
   if(node._sheet)return;
   node._sheet=true;

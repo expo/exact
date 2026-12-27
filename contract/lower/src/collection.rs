@@ -1,8 +1,9 @@
 //! Conservative initial flow shape for opt-in variable-size collections: a
 //! block list scrolls vertically; a flex row scrolls horizontally, CSS's
 //! carousel (LLP 1070 H2).
+use super::scroll_bounds::{flex_bounds, is_keyword, limits_height};
 use super::{err, tags, values::numeric_literal, LowerError, Lowerer};
-use contract_syntax::{Attr, Expr, Node, Span};
+use contract_syntax::{Attr, BinOp, Expr, IdCarrier, Node, Span, TemplatePart};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::style::{
     calc, metrics::Column, relative, scale, theme, Dimension, StyleValue,
@@ -91,7 +92,8 @@ fn measure_length_in(
 
 /// A fixed nonnegative margin that can be measured in every windowed row's
 /// wrapper. A device pixel has one size across the display.
-fn window_margin(value: &StyleValue) -> Result<WindowMargin, &'static str> {
+/// The margin of a windowed row. On a `terminal` an `lh` is one row of cells.
+fn window_margin(value: &StyleValue, terminal: bool) -> Result<WindowMargin, &'static str> {
     let nonnegative = |points: f64| {
         if points < 0.0 {
             Err("is negative")
@@ -108,7 +110,8 @@ fn window_margin(value: &StyleValue) -> Result<WindowMargin, &'static str> {
     let mut style = StyleProps::default();
     let (set, _) = theme::recorded(|| style.set_dynamic(row, value));
     set.map_err(|_| "does not resolve to a length")?;
-    let margin = point_margin(style.margin_top.clone());
+    let margin = style.margin_top.clone();
+    let margin = point_margin(if terminal { margin.in_rows() } else { margin });
     match (margin, style.relative.get(row)) {
         (_, Some((relative::Unit::Hairline, n))) => {
             debug_assert!(n == 1.0);
@@ -151,6 +154,55 @@ pub(super) fn is_virtual_list(tag: &str, attrs: &[Attr]) -> bool {
         )
 }
 
+impl Lowerer<'_> {
+    /// A vertical virtualized list's attributes with the row size its template
+    /// states, when the author gives no estimate (@ref LLP 1277 D2).
+    pub(super) fn derived_estimate(
+        &self,
+        tag: &str,
+        attrs: &[Attr],
+        children: &[Node],
+    ) -> Option<Vec<Attr>> {
+        if !is_virtual_list(tag, attrs)
+            || row_list(attrs)
+            || literal(attrs, "estimated-item-height").is_some()
+        {
+            return None;
+        }
+        let [Node::Each { body, .. }] = children else {
+            return None;
+        };
+        let [Node::Element {
+            attrs: row, span, ..
+        }] = body.as_slice()
+        else {
+            return None;
+        };
+        // An unknown class is the row's own refusal.
+        let class = self.class_rows(row).ok().flatten();
+        let class = class.as_ref().map_or(&[][..], |(_, rows)| rows);
+        let points = |name| {
+            let a = literal(row, name).or_else(|| literal(class, name))?;
+            super::values::numeric_literal(&a.value).filter(|n| *n >= 0.)
+        };
+        let most = points("max-height").unwrap_or(f64::INFINITY);
+        let height = points("height").map_or(0., |n| n.min(most));
+        // The size index counts in 1/64 points.
+        let n = (height.max(points("min-height").unwrap_or(0.)) * 64.).round() / 64.;
+        if n == 0. || n * 64. > f64::from(i32::MAX) {
+            return None;
+        }
+        let mut attrs = attrs.to_vec();
+        attrs.push(Attr {
+            name: "estimated-item-height".into(),
+            value: Expr::Number(n, *span),
+            span: *span,
+            written: false,
+        });
+        Some(attrs)
+    }
+}
+
 /// Only the keyed overload seeks a virtualized list. The host resolves dynamic ids.
 pub(super) fn check_reveal(view: &[Node], args: &[Option<&Expr>]) -> Result<(), LowerError> {
     let [Some(Expr::Str(target, span)), _, _, _, _, row, _] = args else {
@@ -160,17 +212,30 @@ pub(super) fn check_reveal(view: &[Node], args: &[Option<&Expr>]) -> Result<(), 
         row,
         Some(Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::Template(..))
     );
+    if has_virtual_list(view, target, needs_row) {
+        return Ok(());
+    }
+    let location = if needs_row {
+        " inside a row (or remove `row=`)"
+    } else {
+        ""
+    };
+    err("type-scroll-into-view", format!("a keyed reveal needs a `list virtualized=true` with `id={target:?}`{location}. To reveal an element, use `scrollIntoView({target:?})` without a key"), *span)
+}
+
+/// Whether the view can hold a virtualized list with this id, inside a row if `in_a_row`.
+pub(super) fn has_virtual_list(view: &[Node], target: &str, in_a_row: bool) -> bool {
     let mut stack = vec![(view, false)];
     while let Some((nodes, in_row)) = stack.pop() {
         for node in nodes {
             match node {
-                Node::Children { .. } | Node::Slot { .. } => return Ok(()),
+                Node::Children { .. } | Node::Slot { .. } => return true,
                 Node::Element { tag, attrs, .. }
-                    if is_virtual_list(tag, attrs) && (!needs_row || in_row) =>
+                    if is_virtual_list(tag, attrs) && (!in_a_row || in_row) =>
                 {
                     if let Some(id) = literal(attrs, "id") {
                         if crate::routes::matches_id(&id.value, target) != Some(false) {
-                            return Ok(());
+                            return true;
                         }
                     }
                 }
@@ -186,12 +251,7 @@ pub(super) fn check_reveal(view: &[Node], args: &[Option<&Expr>]) -> Result<(), 
             );
         }
     }
-    let location = if needs_row {
-        " inside a row (or remove `row=`)"
-    } else {
-        ""
-    };
-    err("type-scroll-into-view", format!("a keyed reveal needs a `list virtualized=true` with `id={target:?}`{location}. To reveal an element, use `scrollIntoView({target:?})` without a key"), *span)
+    false
 }
 
 fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a Attr> {
@@ -298,10 +358,27 @@ fn reach_margin(a: &Attr, virtualized: bool) -> Result<(), LowerError> {
     }
 }
 
+/// Its arguments are the written label and the name to use when that is blank.
 pub(super) const GRIP_NAME: &str = "@section-grip-name";
 
+/// Whether the node makes only rows without a grip. A drag leaves them in their place.
+fn stays(node: &Node) -> bool {
+    match node {
+        Node::Element { tag, .. } => {
+            matches!(tag.as_str(), "row" | "button" | "link")
+                && !Node::walk(std::slice::from_ref(node)).any(|part| {
+                    matches!(part, Node::Element { attrs, .. }
+                        if attrs.iter().any(|a| a.name == "reorderFor"))
+                })
+        }
+        Node::Use { .. } | Node::Children { .. } => false,
+        region => region.children().all(stays),
+    }
+}
+
 // Match the expanded list before the grouped sheet inserts card columns (LLP 1215.004 D3).
-fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
+// Returns the loop's item name, its list and its key.
+fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<(String, Expr, Expr)> {
     fn part<'a>(
         node: &'a mut Node,
         name: &str,
@@ -318,7 +395,7 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
             return None;
         };
         let content = match (name, positional.as_slice()) {
-            ("text", [_]) => true,
+            ("text" | "strong", [_]) => true,
             ("image", [Expr::Str(s, _)]) => s == "symbol:reorder",
             ("image" | "text", _) => false,
             (_, args) => args.is_empty(),
@@ -333,11 +410,11 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
     fn text(node: &mut Node) -> bool {
         matches!(part(node, "text", &[]), Some((_, [])))
     }
-    fn fixed(node: &mut Node, name: &str) -> Option<()> {
-        let (_, [title]) = part(node, name, &[])? else {
-            return None;
+    fn header(node: &mut Node) -> bool {
+        let Some((_, [title])) = part(node, "header", &[]) else {
+            return false;
         };
-        text(title).then_some(())
+        text(title) || matches!(part(title, "strong", &[]), Some((_, [])))
     }
     let size = |attrs: &[Attr], name| match literal(attrs, name)?.value {
         Expr::Number(n, _) if n.is_finite() => Some(n),
@@ -347,8 +424,8 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
     if id.trim().is_empty()
         || size(attrs, "height")? < 44.
         || !matches!(
-            literal(attrs, "listStyle").and_then(string),
-            Some("grouped" | "inset-grouped")
+            crate::grouped::style("list", attrs),
+            Ok(Some("grouped" | "inset-grouped"))
         )
         || attrs.iter().any(|a| {
             a.written
@@ -363,10 +440,7 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
     let mut keyed = None;
     for section in sections {
         let (_, rows) = part(section, "section", &[])?;
-        let rows = if rows
-            .first_mut()
-            .is_some_and(|n| fixed(n, "header").is_some())
-        {
+        let rows = if rows.first_mut().is_some_and(header) {
             &mut rows[1..]
         } else {
             rows
@@ -374,25 +448,31 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
         if rows.is_empty() {
             return None;
         }
-        if let [Node::Each {
-            var,
-            key: Expr::Ident(key, _),
-            list,
-            body,
-            ..
-        }] = rows
-        {
-            if var != key || keyed.is_some() {
+        for row in rows {
+            if stays(row) {
+                continue;
+            }
+            let Node::Each {
+                var,
+                key,
+                list,
+                body,
+                ..
+            } = row
+            else {
+                return None;
+            };
+            let item = match &*key {
+                Expr::Member(record, ..) => &**record,
+                key => key,
+            };
+            if !matches!(item, Expr::Ident(name, _) if name == var) || keyed.is_some() {
                 return None;
             }
-            keyed = Some((list, body));
-        } else {
-            for row in rows {
-                fixed(row, "row")?;
-            }
+            keyed = Some((var, list, key, body));
         }
     }
-    let (list, body) = keyed?;
+    let (var, list, key, body) = keyed?;
     let [row] = body.as_mut_slice() else {
         return None;
     };
@@ -442,15 +522,17 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<Expr> {
     };
     attrs.push(implied("role", Expr::Str("button".into(), span)));
     attrs.push(implied("flex-shrink", Expr::Number(0., span)));
+    let by_key = vec![
+        TemplatePart::Text("Reorder ".into()),
+        TemplatePart::Expr((*key).clone()),
+    ];
+    let by_key = Expr::Template(by_key, span);
     if let Some(a) = attrs.iter_mut().find(|a| a.name == "aria-label") {
-        a.value = Expr::Call(GRIP_NAME.into(), vec![a.value.clone()], a.span);
+        a.value = Expr::Call(GRIP_NAME.into(), vec![a.value.clone(), by_key], a.span);
     } else {
-        attrs.push(implied(
-            "aria-label",
-            Expr::Call(GRIP_NAME.into(), vec![], span),
-        ));
+        attrs.push(implied("aria-label", by_key));
     }
-    Some(list.clone())
+    Some((var.clone(), list.clone(), key.clone()))
 }
 
 impl Lowerer<'_> {
@@ -464,14 +546,23 @@ impl Lowerer<'_> {
             return Ok(None);
         };
         let mut sections = children.to_vec();
-        let ty = section_grip(attrs, &mut sections)
-            .and_then(|list| contract_types::infer(&list, scope, &self.types.shapes).ok());
-        if !matches!(ty, Some(Ty::List(t) | Ty::BoundedList(t, _)) if *t == Ty::String) {
+        let shapes = &self.types.shapes;
+        let key = section_grip(attrs, &mut sections).and_then(|(var, list, key)| {
+            let (Ty::List(item) | Ty::BoundedList(item, _)) = scope.probe(&list, shapes).ok()?
+            else {
+                return None;
+            };
+            let mut inner = scope.clone();
+            inner.push_each(&var, None, *item);
+            inner.probe(&key, shapes).ok()
+        });
+        if key != Some(Ty::String) {
             return err(
                 "lower-reorder-collection",
-                "Give the grouped list an `id` and one section with `for item in strings key=item`. \
+                "Give the grouped list an `id` and one section with `for item in strings key=item` or `for item in records key=item.id`. \
                  Give its row a 44 by 44 box with `touch-action=\"none\"` and `reorderFor` naming the list, then text. \
-                 Set list and row heights to at least 44. Keep other sections fixed. \
+                 Set list and row heights to at least 44. \
+                 Put a `row`, `button` or `link` without a grip before or after that loop, or in another section. \
                  To keep sections without reordering, remove `reorderdrop` and `reorderFor`. \
                  For a flat `list virtualized=true` without `listStyle` or `section`, use one direct `for` keyed by a string.",
                 drop.span,
@@ -492,7 +583,8 @@ impl Lowerer<'_> {
 
     fn window_margin_text(&self, text: &str) -> Result<(), String> {
         let takes = |kind, _| kind == theme::Kind::Length;
-        let check = |value: &str| window_margin(&StyleValue::Text(value.into()));
+        let terminal = self.profile == super::Profile::Terminal;
+        let check = |value: &str| window_margin(&StyleValue::Text(value.into()), terminal);
         if theme::measure(text, takes).is_none() {
             return check(text)
                 .map(drop)
@@ -518,7 +610,6 @@ impl Lowerer<'_> {
         });
         let mut varies = false;
         for (host, column) in scale::COLUMNS {
-            let terminal = self.profile == super::Profile::Terminal;
             if terminal != (column == Column::Terminal) {
                 continue;
             }
@@ -551,12 +642,17 @@ impl Lowerer<'_> {
         row_names: [Option<&str>; 2],
     ) -> Result<(), String> {
         if let Some(n) = numeric_literal(value) {
-            return window_margin(&StyleValue::Number(n))
+            return window_margin(&StyleValue::Number(n), false)
                 .map(drop)
                 .map_err(|why| format!("{n} {why}"));
         }
         if let Expr::Str(text, _) = value {
             return self.window_margin_text(text);
+        }
+        if let Some(bottoms) = super::grouped::section_bottoms(value) {
+            return bottoms
+                .into_iter()
+                .try_for_each(|value| self.window_margin_value(value, written, row_names));
         }
         let why = if value
             .walk()
@@ -625,7 +721,7 @@ impl Lowerer<'_> {
         Ok(())
     }
 
-    // The list changes two root slots together. Its range anchor is a canonical
+    // The list changes two slots of one owner together. Its range anchor is a canonical
     // identity, so it can still name the same row after an insertion.
     pub(super) fn bind_selection(&mut self, a: &Attr) -> Result<exact_plan::ActionsId, LowerError> {
         let Expr::Ident(name, span) = &a.value else {
@@ -635,33 +731,27 @@ impl Lowerer<'_> {
                 a.span,
             );
         };
-        let Some(Ok(i)) = self.slot_names.get(name.as_str()) else {
+        let Some(&Ok(i)) = self.slot_names.get(name.as_str()) else {
             return err(
                 "lower-attr-type",
-                "Bind this list to state on the root component.",
+                "Bind this list to a state of its own component.",
                 *span,
             );
         };
-        let slot = self.slots[*i];
+        let slot = self.slots[i];
         let ty = self.b.plan().slot(slot).ty;
         let anchor = format!("@anchor_{name}");
-        if self.sharing.state_owners[*i] != contract_syntax::Owner::Root
-            || self
-                .b
-                .plan()
-                .slots
-                .iter()
-                .any(|s| self.b.plan().str(s.name) == anchor)
-        {
+        if self.list_anchors.iter().any(|(state, _)| *state == i) {
             return err(
                 "lower-attr-type",
-                "Give each list its own root state for `bind`.",
+                "Give each list its own state for `bind`.",
                 *span,
             );
         }
         let string = self.ty_id(&Ty::String)?;
         let empty = self.b.constant(&exact_plan::Value::str(""));
         let origin = self.b.slot(&anchor, string, empty);
+        self.list_anchors.push((i, origin));
         let mut body = exact_plan::asm::Asm::new();
         body.load_param(0)
             .store_slot(slot)
@@ -686,6 +776,47 @@ impl Lowerer<'_> {
             &[slot, origin],
             body,
         ))
+    }
+
+    /// Whether the list's `bind` names a row, which its `delete` needs.
+    pub(super) fn holds_selection(
+        &self,
+        delete: &Attr,
+        attrs: &[Attr],
+        scope: &Scope,
+    ) -> Result<Expr, LowerError> {
+        let Some(bind) = literal(attrs, "bind") else {
+            return err(
+                "lower-attr-tag",
+                "On a `list`, `delete` runs for the rows that a person selected, and this list has no `bind` for them. Add `bind=` with a state for their keys, or write `delete=` on the row that a swipe deletes.",
+                delete.span,
+            );
+        };
+        let at = delete.span;
+        let some = |keys: Expr| {
+            let length = Expr::Call("length".into(), vec![keys], at);
+            Expr::Binary(
+                BinOp::Gt,
+                Box::new(length),
+                Box::new(Expr::Number(0.0, at)),
+                at,
+            )
+        };
+        let state = Box::new(bind.value.clone());
+        Ok(match scope.probe(&bind.value, &self.types.shapes) {
+            Ok(Ty::Option(held)) if matches!(*held, Ty::List(_) | Ty::BoundedList(..)) => {
+                let keys = "selectedKeys".to_owned();
+                Expr::Match {
+                    subject: state,
+                    some: Box::new(some(Expr::Ident(keys.clone(), at))),
+                    var: keys,
+                    none: Box::new(Expr::Bool(false, at)),
+                    span: at,
+                }
+            }
+            Ok(Ty::Option(_)) => Expr::Binary(BinOp::Ne, state, Box::new(Expr::None(at)), at),
+            _ => some(bind.value.clone()),
+        })
     }
 
     pub(super) fn check_collection(
@@ -733,7 +864,7 @@ impl Lowerer<'_> {
         if let Some(reorder) = reorder.filter(|_| !virtualized && !grouped) {
             if tag != "list" || !tile_grid(self, attrs, children) {
                 return err("lower-reorder-collection",
-                    "Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. \
+                    "Use `reorderdrop` on a vertical `list virtualized=true` or, on Android and web, a `list` with a wrapping flex row or grid columns. \
                      Give the list an `id` and one direct `for` keyed by a string. \
                      Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. \
                      Put borders with varying widths or styles on a child. \
@@ -776,15 +907,19 @@ impl Lowerer<'_> {
         if matches!(opt.value, Expr::Bool(false, _)) {
             return Ok(());
         }
+        if let Some(id) = literal(attrs, "id") {
+            self.check_visible_keys(&id.value, children, scope)?;
+        }
         let row = row_list(attrs);
         self.collection_axis(attrs, row, span, scope)?;
         // Computed bounds are checked by the bake's measured-layout lint.
-        // Merely spelling `auto` or a non-growing flex is not a bound.
+        // Merely spelling `auto` or a non-growing flex is not a bound. `max-height="none"`
+        // asks for a list that scrolls with the page, which the web windows.
         if !row
+            && !flex_bounds(attrs)
             && !attrs.iter().any(|a| match a.name.as_str() {
-                "height" => !matches!(&a.value, Expr::Str(s, _) if s == "auto"),
-                "max-height" => super::scroll_bounds::max_height_bounds(a),
-                "flex" => super::values::flex_bounds(&a.value),
+                "height" => limits_height(&a.value),
+                "max-height" => limits_height(&a.value) || is_keyword(&a.value, "none"),
                 _ => false,
             })
         {
@@ -831,7 +966,7 @@ impl Lowerer<'_> {
     /// `reorderdrop`'s action takes the dragged row's key and the key it
     /// lands before as strings, and a host lifts no row keyed otherwise.
     fn check_reorder_key(&self, key: &Expr, scope: &Scope) -> Result<(), LowerError> {
-        match contract_types::infer(key, scope, &self.types.shapes) {
+        match scope.probe(key, &self.types.shapes) {
             Ok(ty) if !ty.is_string() && ty.is_complete() => err(
                 "lower-reorder-key",
                 format!("`reorderdrop` passes row keys as strings, so key this `for` by a string that identifies the item, not by a `{ty}`"),
@@ -883,13 +1018,8 @@ impl Lowerer<'_> {
         }
     }
 
-    /// A number never names a row keyed by a string (LLP 1010 §6.11).
-    fn check_row_keys(
-        &self,
-        keep: &Attr,
-        children: &[Node],
-        scope: &Scope,
-    ) -> Result<(), LowerError> {
+    /// The type of the key of a list's one `for`.
+    pub(super) fn row_key(&self, children: &[Node], scope: &Scope) -> Option<Ty> {
         let [Node::Each {
             var,
             index,
@@ -898,15 +1028,41 @@ impl Lowerer<'_> {
             ..
         }] = children
         else {
-            return Ok(());
+            return None;
         };
         let shapes = &self.types.shapes;
+        let item = match contract_types::infer(list, scope, shapes) {
+            Ok(Ty::List(item) | Ty::BoundedList(item, _)) => *item,
+            _ => Ty::Unknown,
+        };
+        let mut inner = scope.clone();
+        inner.push_each(var, index.as_deref(), item);
+        inner.probe(key, shapes).ok()
+    }
+
+    /// A number never names a row keyed by a string (LLP 1010 §6.11).
+    fn check_row_keys(
+        &self,
+        keep: &Attr,
+        children: &[Node],
+        scope: &Scope,
+    ) -> Result<(), LowerError> {
+        if !matches!(children, [Node::Each { .. }]) {
+            return Ok(());
+        }
+        let shapes = &self.types.shapes;
         let kind = |t: &Ty| match t {
-            Ty::String | Ty::Enum(_) => Some("string"),
-            Ty::Number => Some("number"),
+            Ty::String | Ty::Enum(_) | Ty::Id(_, IdCarrier::String) => Some("string"),
+            Ty::Number | Ty::Id(_, IdCarrier::Number) => Some("number"),
             Ty::Bool => Some("bool"),
             _ => None,
         };
+        fn items(t: &Ty) -> Option<&Ty> {
+            match t {
+                Ty::List(item) | Ty::BoundedList(item, _) => Some(item),
+                _ => None,
+            }
+        }
         let bound = contract_types::infer(&keep.value, scope, shapes);
         let kept = match &bound {
             Ok(Ty::List(item) | Ty::BoundedList(item, _)) => match item.as_ref() {
@@ -915,24 +1071,19 @@ impl Lowerer<'_> {
             },
             _ => None,
         };
-        let item = match contract_types::infer(list, scope, shapes) {
-            Ok(Ty::List(item) | Ty::BoundedList(item, _)) => *item,
-            _ => Ty::Unknown,
-        };
-        let mut inner = scope.clone();
-        inner.push_each(var, index.as_deref(), item);
-        let key_ty = contract_types::infer(key, &inner, shapes).ok();
+        let key_ty = self.row_key(children, scope);
         let keyed = key_ty.as_ref().and_then(kind);
         if keep.name == "bind" {
-            let keys = match &bound {
-                Ok(Ty::Option(t)) => Some(t.as_ref()),
-                Ok(t) => Some(t),
+            let key = match &bound {
+                Ok(Ty::Option(one)) if kind(one).is_some() => Some(one.as_ref()),
+                Ok(Ty::Option(many)) => items(many),
+                Ok(many) => items(many),
                 _ => None,
             };
-            let Some(Ty::List(item) | Ty::BoundedList(item, _)) = keys else {
+            let Some(item) = key else {
                 return err(
                     "lower-attr-type",
-                    "List `bind` needs a list of row keys or an optional list of row keys.",
+                    "List `bind` needs a list of row keys, an optional list of row keys, or an optional row key to select one row at a time.",
                     keep.span,
                 );
             };
@@ -943,7 +1094,7 @@ impl Lowerer<'_> {
             {
                 return err(
                     "lower-attr-type",
-                    "Use the row's key type for the items in the list bound by `bind`.",
+                    "Use the row's key type for the keys in the state bound by `bind`.",
                     keep.span,
                 );
             }
@@ -1017,7 +1168,7 @@ impl Lowerer<'_> {
             }
         }
         if let Some(reorder) = literal(attrs, "reorderdrop").filter(|_| row) {
-            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on the web", reorder.span);
+            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on Android or web", reorder.span);
         }
         for gap in attrs
             .iter()

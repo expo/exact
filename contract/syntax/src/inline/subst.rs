@@ -294,17 +294,12 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             None => e.clone(),
         },
         Expr::Call(n, args, span) => {
-            if s.resources.is_some()
-                && args.len() == 1
-                && crate::scope::STATUS_CALLS.contains(&n.as_str())
-            {
-                if let [Expr::Ident(target, target_span)] = args.as_slice() {
+            if s.resources.is_some() && crate::scope::STATUS_CALLS.contains(&n.as_str()) {
+                if let [Expr::Ident(target, target_span), rest @ ..] = args.as_slice() {
                     if let Some(lifted) = s.resource_name(target) {
-                        return Expr::Call(
-                            n.clone(),
-                            vec![Expr::Ident(lifted.to_owned(), *target_span)],
-                            *span,
-                        );
+                        let mut values = vec![Expr::Ident(lifted.to_owned(), *target_span)];
+                        values.extend(rest.iter().map(|arg| subst_expr(arg, s)));
+                        return Expr::Call(n.clone(), values, *span);
                     }
                 }
             }
@@ -581,6 +576,35 @@ fn subst_pattern<T: SubstitutionValue>(
     }
 }
 
+/// A command's argument with `s` applied. `then=` keeps the action it names, a sibling by its
+/// lifted name: a value of the same name does not hide it.
+pub(super) fn subst_command_arg<T: SubstitutionValue>(
+    arg: &Expr,
+    s: &mut Subst<'_, T>,
+    names: &BTreeMap<String, String>,
+) -> Expr {
+    match arg {
+        Expr::NamedArg(n, callee, at) if n == "then" => {
+            Expr::NamedArg(n.clone(), Box::new(subst_callee(callee, s, names)), *at)
+        }
+        _ => subst_expr(arg, s),
+    }
+}
+
+fn subst_callee<T: SubstitutionValue>(
+    e: &Expr,
+    s: &mut Subst<'_, T>,
+    names: &BTreeMap<String, String>,
+) -> Expr {
+    let (name, held, at) = match e {
+        Expr::Ident(name, at) => (name, [].as_slice(), at),
+        Expr::Call(name, held, at) => (name, held.as_slice(), at),
+        _ => return subst_expr(e, s),
+    };
+    let held = held.iter().map(|a| subst_expr(a, s)).collect();
+    Expr::Call(names.get(name).unwrap_or(name).clone(), held, *at)
+}
+
 /// A child action's body, its names substituted: assignment targets renamed
 /// with `names`, expressions through `s` (props, injects, renamed states
 /// and actions, derives as expressions). A `let` binds for the rest of its
@@ -614,15 +638,20 @@ pub(super) fn subst_stmts(
             },
             Stmt::Command { name, args, span } => Stmt::Command {
                 name: name.clone(),
-                args: args.iter().map(|a| subst_expr(a, s)).collect(),
+                args: args
+                    .iter()
+                    .map(|a| subst_command_arg(a, s, names))
+                    .collect(),
                 span: *span,
             },
             Stmt::Send {
                 target,
                 source,
                 args,
+                key,
                 span,
             } => Stmt::Send {
+                key: key.as_ref().map(|arg| subst_expr(arg, s)),
                 // A component-owned mutation sends to its use's own row.
                 target: names.get(target).cloned().unwrap_or_else(|| target.clone()),
                 source: source.clone(),
@@ -793,7 +822,7 @@ pub(super) fn stmt_occurs(st: &Stmt, name: &str) -> bool {
         Stmt::Assign { target, expr, .. } => target == name || occurs(expr, name),
         Stmt::Let { name: n, expr, .. } => n == name || occurs(expr, name),
         Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
-            args.iter().any(|a| occurs(a, name))
+            args.iter().chain(st.send_key()).any(|a| occurs(a, name))
         }
         Stmt::Call { args, body, .. } => {
             args.iter().any(|a| occurs(a, name)) || body.iter().any(|s| stmt_occurs(s, name))

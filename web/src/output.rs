@@ -3,6 +3,7 @@ use crate::diagnostic::{invalid, refusal, IO};
 use crate::output_measure::{brotli_bytes, measure_brotli_parallel, Measure};
 use crate::plan::Plan;
 use crate::projection::{escape, Page};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use exact_diag::Diagnostic;
 use exact_op::{Artifact, Outcome};
 use serde_json::json;
@@ -48,6 +49,13 @@ pub(crate) fn is_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
                     op.op == Opcode::LoadSlot && plan.router == Some(SlotsId(op.args[0] as u32))
                 }))
     })
+}
+
+/// Whether a document without a split marks this page where it shows it. A covered page always
+/// has the mark.
+pub(crate) fn marks_page(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    crate::routes::joined(plan)
+        && (plan_has_tabpanel(plan) || page_in_flow(plan) && is_page(plan, node))
 }
 
 /// Whether a page that another can cover, or the tab panel around it, stands in the flow. An
@@ -98,6 +106,22 @@ fn has_overlay(plan: &Plan) -> bool {
         })
 }
 
+/// Whether an element that holds a size can have scroll bars of its own. A shared page may take its
+/// first element from another component, so there any scroller counts.
+fn page_scrolls(plan: &Plan) -> bool {
+    let shared = plan.component_uses.iter().any(|site| {
+        let arm = plan.component_defs[site.def.0 as usize].arm;
+        let mut roots = plan.nodes_at(None, Some(arm)).peekable();
+        let scrolls = |(id, node)| crate::route_scroll::is_scroller(plan, id, &node);
+        crate::routes::split::visit_depth(plan, site).is_some()
+            && (roots.peek().is_none() || roots.any(scrolls))
+    });
+    plan.nodes.iter().enumerate().any(|(site, node)| {
+        crate::route_scroll::is_scroller(plan, site, &node)
+            && (shared || holds_size(plan, exact_plan::NodesId(site as u32)))
+    })
+}
+
 /// Before another page comes on top, record the size of each page in the flow: a covered page
 /// keeps it, for its own lists and scrollers. A page that starts covered has its own styles' size.
 pub(crate) fn hold_pages(plan: &Plan) -> String {
@@ -123,11 +147,17 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     } else {
         ("if(!n.inert)", "")
     };
+    // The computed size of a content box leaves its scroll bars out, so there they go while it is
+    // covered.
+    let bars = choose(below, "--exact-page-bars:0", "scrollbar-width:none");
+    let bars = optional(page_scrolls(plan), || {
+        format!("+(at.boxSizing==='content-box'?';{bars}':'')")
+    });
     let top = pick(split, ",[data-route-top]");
     format!(
         "if(r._top!==(r._top=routeTop()[0]))\
          for(const n of r.querySelectorAll('[data-route-pane]{top}')){inert}{{\
-         const at=getComputedStyle(n);{fixed}n._box=';{height}:'+at.height+';{width}:'+at.width;}}"
+         const at=getComputedStyle(n);{fixed}n._box=';{height}:'+at.height+';{width}:'+at.width{bars};}}"
     )
 }
 
@@ -199,12 +229,16 @@ pub(crate) fn is_tabpanel(plan: &Plan, site: usize) -> bool {
 /// Takes a covered page out of the flow, in the size that `hold_pages` left in properties.
 /// `fixed` keeps it out of the scroll range as well. A page that the script has not measured keeps
 /// its own styles; a fallback of `revert-layer` would drop them.
-pub(crate) fn out_of_flow(covered: &str, sized: bool) -> String {
+pub(crate) fn out_of_flow(plan: &Plan, covered: &str, sized: bool) -> String {
+    let bars = pick(
+        page_scrolls(plan),
+        format!("{covered}[style*=\"--exact-page-bars\"]{{scrollbar-width:none!important}}"),
+    );
     let size = pick(
         sized,
         format!(
             "{covered}[style*=\"--exact-page\"]{{width:var(--exact-page-w)!important;\
-             height:var(--exact-page-h)!important}}"
+             height:var(--exact-page-h)!important}}{bars}"
         ),
     );
     format!("{covered}{{inset-inline:0;position:fixed!important}}{size}")
@@ -238,7 +272,7 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
                 tabs,
                 format!("{inactive}{{position:fixed!important;clip-path:polygon(0 0)!important}}"),
             );
-            css.push_str(&format!("@layer{{{}{panel}}}", out_of_flow(covered, overlay)));
+            css.push_str(&format!("@layer{{{}{panel}}}", out_of_flow(plan, covered, overlay)));
         }
         css
     })
@@ -271,9 +305,10 @@ pub(crate) fn session_asset(activation: &str) -> Option<(String, String, &[u8])>
     if script.contains("</script>") {
         return None;
     }
-    let digest = format!("{:x}", Sha256::digest(script.as_bytes()));
-    let file = format!("assets/session.{}.js", &digest[..12]);
-    let tag = format!(r#"<script src="/{file}"></script>"#);
+    let digest = Sha256::digest(script.as_bytes());
+    let file = format!("assets/session.{}.js", &format!("{digest:x}")[..12]);
+    let integrity = STANDARD.encode(digest);
+    let tag = format!(r#"<script src="/{file}" integrity="sha256-{integrity}"></script>"#);
     Some((file, tag, script.as_bytes()))
 }
 
@@ -350,7 +385,7 @@ pub(crate) fn open_document(
         r#"<link rel="icon" href="data:,">"#
     };
     let dir = pick(rtl, r#" dir="rtl""#);
-    let mut html = format!("<!doctype html><html lang=\"{}\"{dir}><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>", escape(lang), escape(title), page.host_head);
+    let mut html = format!("<!doctype html><html lang=\"{}\"{dir}><head><meta charset=\"utf-8\">{}<title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>", escape(lang), page.past_page, escape(title), page.host_head);
     // Leave room for the closing tags before retaining the document for assembly.
     html.reserve_exact(page.html.len() + launch.len() + DOCUMENT_END.len());
     html.push_str(markup);
@@ -458,6 +493,7 @@ fn check_path(kind: &str, url: &str) -> Result<(), Box<Diagnostic>> {
         "404.html"
             | "delivery.js"
             | "delivery.json"
+            | "exact-offline.js"
             | "exact-modules.mjs"
             | "exact-motion.mjs"
             | "exact-preview.mjs"
@@ -675,7 +711,7 @@ pub(crate) fn publish_recorded(
             "Choose a new output destination in a writable parent and retry",
         )
     };
-    if let Some(sidecar) = replaced {
+    if let Some(record) = replaced {
         let mut old = tempfile::Builder::new()
             .prefix(".exact-site-")
             .tempdir_in(parent)
@@ -687,7 +723,7 @@ pub(crate) fn publish_recorded(
             old.disable_cleanup(std::fs::rename(&kept, out).is_err());
             return Err(publish_error()(error).into());
         }
-        let _ = std::fs::remove_file(sidecar);
+        let _ = std::fs::remove_file(record);
     } else {
         std::fs::rename(stage.path(), out).map_err(publish_error())?;
     }

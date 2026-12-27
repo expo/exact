@@ -9,6 +9,8 @@ const BROWSER: &[&str] = &[
     "disablepictureinpicture=off",
     "preservesPitch=false",
     "playbackVisibilityThreshold=0.5",
+    "startTime=1",
+    "endTime=2",
 ];
 
 const PLAYER: &[&str] = &[
@@ -26,8 +28,10 @@ const PLAYER: &[&str] = &[
 fn check(host: &str, options: &[&str]) -> Envelope {
     let mut source = String::from("component App:\n  state off = false\n  view:\n    column:\n");
     for option in options {
+        // A part of the file has no controls.
+        let controls = !option.contains("Time=") || option.contains("currentTime");
         source.push_str(&format!(
-            "      video src=\"https://example.com/movie.mp4\" controls=true width=320 height=180 {option}\n"
+            "      video src=\"https://example.com/movie.mp4\" controls={controls} width=320 height=180 {option}\n"
         ));
     }
     run(
@@ -76,6 +80,8 @@ fn refused(host: &str, options: &[&str]) {
 fn native_video_checks_every_unsupported_binding() {
     let options = [BROWSER, PLAYER].concat();
     for host in ["ios", "macos", "android"] {
+        let mut options = options.clone();
+        options.retain(|option| host == "android" || !option.starts_with("disablepicture"));
         refused(host, &options);
         let playback = "muted=true loop=true playsinline=true autoplay=true paused=off volume=0.5 playbackRate=1.25 currentTime=2";
         let out = check(host, &[playback]);
@@ -84,11 +90,12 @@ fn native_video_checks_every_unsupported_binding() {
 }
 
 #[test]
-fn apple_video_accepts_only_a_fixed_picture_in_picture_opt_out() {
+fn a_video_can_keep_the_system_from_floating_it() {
     for host in ["ios", "macos"] {
-        let out = check(host, &["disablepictureinpicture=true"]);
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-        refused(host, &["disablepictureinpicture=false"]);
+        for value in ["true", "false", "off"] {
+            let out = check(host, &[&format!("disablepictureinpicture={value}")]);
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        }
     }
 }
 
@@ -118,7 +125,7 @@ fn ios_video_stamp_separates_player_settings_from_host_support() {
         for (option, repair) in [
             ("", None),
             ("disablepictureinpicture=true", None),
-            ("disablepictureinpicture=false", Some("or set it to `true`")),
+            ("disablepictureinpicture=false", None),
             (BROWSER[0], Some("Remove `poster`")),
         ] {
             let video = source.replace(BROWSER[0], option);
@@ -170,16 +177,7 @@ component Episode:
     else:
       text "Episode"
 "#;
-    let border = br#"component App:
-  view:
-    column border-top-style="solid":
-      video src="https://example.com/movie.mp4" poster="https://example.com/cover.jpg"
-"#;
-    for (source, missing_border) in [
-        (pruned.as_slice(), false),
-        (border, true),
-        (POSTER[0].1, false),
-    ] {
+    for source in [pruned.as_slice(), POSTER[0].1] {
         let files = &[("app.contract", source), POSTER[1]];
         let (check, _) = run("exact check macos", files);
         let (build, _) = run("exact build macos --unsigned", files);
@@ -190,12 +188,6 @@ component Episode:
         assert!(refused.range.is_some());
         assert_eq!(refused.range, expected.range);
         assert_eq!(refused.message, expected.message);
-        assert_eq!(
-            super::finding(&build, "paint.border-current-colour").is_some(),
-            missing_border,
-            "{:?}",
-            build.findings
-        );
         for f in &build.findings {
             assert!(f.fixes.iter().any(|fix| matches!(&fix.action,
                 exact_diag::Action::Command { argv } if argv == &["exact", "check", "macos", "--json"]

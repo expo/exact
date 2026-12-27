@@ -2,7 +2,8 @@
 pub use crate::colours::{ColorProfileDecl, DesignSource, ThemeDecl};
 pub use crate::tap::{DragOffer, TapForm};
 pub use crate::test_steps::{
-    DragLeg, DuringOp, FetchAssertion, FetchCheck, LayoutOperand, StateComparison, Step, TestDecl,
+    DragLeg, DuringOp, FetchAssertion, FetchCheck, LayoutBox, LayoutOperand, StateComparison, Step,
+    TestDecl,
 };
 use crate::Span;
 use std::collections::{BTreeMap, HashMap};
@@ -14,8 +15,9 @@ pub use controls::*;
 mod collections;
 pub(crate) use collections::CollectionSyntax;
 pub use collections::{
-    CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp, CollectionPartition,
-    CollectionWrite, ServedFrom, SourceForm, SourceProfile, SourceWord, COMPOSITE_KEY,
+    pointer_ok, CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp,
+    CollectionPartition, CollectionWrite, ServedFrom, SourceForm, SourceProfile, SourceWord,
+    COMPOSITE_KEY,
 };
 mod expr;
 #[cfg(test)]
@@ -320,6 +322,9 @@ pub struct SourceDecl {
     pub shape: TypeExpr,
     /// The request's lines, in order, as written; lowering reads them.
     pub lines: Vec<SourceLine>,
+    /// Whether `event_streams` in `app.json` names every resource that reads it. The compiler
+    /// sets this once it holds the manifest.
+    pub streamed: bool,
     /// Where.
     pub span: Span,
 }
@@ -343,6 +348,8 @@ pub struct UseDecl {
     pub names: Vec<UseName>,
     /// The file, relative to this one.
     pub path: String,
+    /// `by platform`: a target's own sibling of the file replaces it (LLP 1091).
+    pub by_platform: bool,
     /// Where.
     pub span: Span,
 }
@@ -784,6 +791,8 @@ pub struct Effect<'a> {
     pub span: Span,
     /// `send`, not an assignment.
     pub send: bool,
+    /// Whether this send supplies a local key.
+    pub keyed: bool,
     /// The outermost call it is made through (the callee, the call's
     /// span), when a called action makes it (LLP 1089 D5).
     pub call: Option<(&'a str, Span)>,
@@ -804,12 +813,14 @@ impl Action {
                         target,
                         span: *span,
                         send: false,
+                        keyed: false,
                         call,
                     }),
                     Stmt::Send { target, span, .. } => out.push(Effect {
                         target,
                         span: *span,
                         send: true,
+                        keyed: stmt.send_key().is_some(),
                         call,
                     }),
                     Stmt::If {
@@ -882,6 +893,8 @@ pub enum Stmt {
         source: String,
         /// Arguments.
         args: Vec<Expr>,
+        /// Local identity for a parallel send, separate from the request.
+        key: Option<Expr>,
         /// Where.
         span: Span,
     },
@@ -983,6 +996,14 @@ impl Stmt {
             _ => {}
         }
         result
+    }
+
+    /// The local expression evaluated after the source arguments.
+    pub fn send_key(&self) -> Option<&Expr> {
+        match self {
+            Self::Send { key, .. } => key.as_ref(),
+            _ => None,
+        }
     }
 
     /// The statement's span.

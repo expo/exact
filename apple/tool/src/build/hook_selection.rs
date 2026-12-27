@@ -1,8 +1,12 @@
 //! Which hooks a plan, its options and a fixture app select.
-use super::super::{core_product, Options, SwiftFiles};
+use super::super::{core_archive::CoreArchivePlan, core_product, Options, SwiftFiles};
 use super::{fades_disabled, swift, window_hooks, SwiftHooks};
-use crate::selection;
+use crate::{root, selection, Result};
 use exact_schema::PropId;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 impl SwiftHooks {
     pub(in super::super) fn configure_window_hosts(
@@ -21,6 +25,8 @@ impl SwiftHooks {
             && (reloadable || selection::native_property(plan, &[PropId::NavigationKey]));
         let material_container =
             self.material && (reloadable || selection::material_container(plan));
+        self.route_zoom = navigation
+            && (reloadable || selection::native_property(plan, &[PropId::NavigationSource]));
         self.moving_mounts = reloadable
             || navigation
             || selection::moving_mounts(plan)
@@ -32,12 +38,17 @@ impl SwiftHooks {
         self.alert_default = reloadable || selection::alert_default(plan);
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
+        self.icon_rows = reloadable || selection::icon_rows(plan);
+        self.undo_button = reloadable || selection::undo_button(plan);
+        self.pad_buttons = reloadable || selection::pad_buttons(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
+        self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.in_app_abi = in_app_abi;
         self.in_app_styled = styled;
         self.route_split = !plan.route_splits.is_empty();
         self.modal_sheets = navigation && reloadable || sheets;
+        self.page_grounds = navigation && (reloadable || selection::page_fills(plan));
         self.route_splits = window_hooks::route_split_specs(plan);
         self.route_detents = window_hooks::route_detent_specs(plan);
         self.sheet_options = window_hooks::sheet_options(plan);
@@ -85,14 +96,73 @@ impl SwiftHooks {
         sources.swift(menus, "swift/ButtonMenu");
         sources.swift(menus && contexts, "swift/LinkMenu");
         swift_sources! { out;
-            chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) { BarPop.settle(host, accepted) }\n"];
-            chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n"];
+            chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) {\n  BarPop.settle(host, accepted)\n  refreshBarMenus(host)\n}\n"];
+            chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n@MainActor @inline(__always) func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 { 0 }\n"];
             menus => ["@MainActor @inline(__always) func menuHitHook(_ view: UIView, _ hit: UIView?) -> UIView? { menuHit(view, hit) }\n"];
             menus && self.scroll_touch => ["extension ControlMenuButton: SceneTapTarget {}\n"];
             menus && self.images => [include_str!("../../../swift/MenuSymbol.swift")];
             menus && !self.images => ["@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?) { (nil, nil) }\n"];
             !menus => ["@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n@inline(__always) func refreshButtonMenus(_ host: SessionView) {}\n"];
             !(menus && contexts) => ["@inline(__always) func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
+        }
+    }
+
+    /// Link the checks that a simulator test of text reads in its own fixture app.
+    /// Adds what VoiceOver reads and does in the app.
+    pub(in super::super) fn attach_accessibility(
+        &self,
+        out: &Path,
+        plan: &exact_plan::Plan,
+        (images, reloadable): (bool, bool),
+        sources: &mut Vec<PathBuf>,
+    ) -> Result<()> {
+        if !self.accessibility {
+            return Ok(());
+        }
+        let accessibility = swift(
+            images,
+            exact_scene_images::ACCESSIBILITY_SWIFT,
+            exact_scene::ACCESSIBILITY_SWIFT,
+        );
+        let file = out.join("SceneAccessibility.swift");
+        fs::write(&file, accessibility)?;
+        sources.push(file);
+        sources.push(root().join("apple/accessibility/Accessibility.swift"));
+        let default_focus = reloadable || exact_core_plan::default_focus(plan);
+        sources.swift(default_focus, "accessibility/DefaultFocus");
+        sources.group("", &selection::element_access(plan, reloadable));
+        if self.accessibility_acceptance {
+            sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
+        }
+        Ok(())
+    }
+
+    pub(in super::super) fn select_text_checks(
+        &mut self,
+        app: &str,
+        config: &CoreArchivePlan,
+        pads_runs: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        self.atom_checks = app == "inline-atoms" && config.inline_atoms;
+        self.field_atom_checks = app == "field-atoms" && self.field_atoms;
+        self.atom_press_checks = app == "press-atoms" && config.atom_press;
+        self.run_checks = app == "inline-runs" && pads_runs;
+        self.fit_checks = app == "fitting-text";
+        self.language_checks = app == "languages" && config.text_language;
+        self.selected_run_checks = app == "selected-runs";
+        self.measured_checks = app == "measured" && config.range_frames;
+        for (linked, file) in [
+            (self.atom_checks, "AtomChecks"),
+            (self.field_atom_checks, "FieldAtomChecks"),
+            (self.atom_press_checks, "AtomPressChecks"),
+            (self.run_checks, "RunChecks"),
+            (self.fit_checks, "FitChecks"),
+            (self.language_checks, "LanguageChecks"),
+            (self.selected_run_checks, "SelectedRunChecks"),
+            (self.measured_checks, "MeasuredChecks"),
+        ] {
+            sources.swift(linked, &format!("tool/tests/fields/{file}"));
         }
     }
 
@@ -106,24 +176,33 @@ impl SwiftHooks {
         own: &core_product::Selected,
         simulator_checks: bool,
     ) {
-        let shared = self.resident || own.module_host;
-        let reloadable = self.resident || own.is_dynamic_core();
+        let shared = own.links_every_reader(self.resident);
         self.alerts = shared || selection::alerts(plan);
         self.accessibility = own.config.list_selection
-            || reloadable
+            || shared
             || self.alerts
-            || selection::accessibility(plan);
-        self.test_identifiers = reloadable || selection::test_identifiers(plan);
+            || selection::accessibility(plan)
+            || own.config.atom_press;
+        self.test_identifiers = shared || selection::test_identifiers(plan);
         let appearance = shared || fades_disabled(plan);
         self.visual_effects = appearance || selection::visual_effects(plan);
         self.snap = shared || selection::snap(plan);
+        self.scrolls_left = shared || exact_core_plan::lists::scrolls_left(plan);
+        self.later_rows = !self.development && exact_core_plan::lists::opens_long_pages(plan);
+        // A reloadable host has no pills, so only the app's own faces link their field.
+        self.field_atoms = own.config.inline_atoms && exact_core_plan::field_atoms(plan);
+        self.field_presses = self.field_atoms && own.config.atom_press;
         self.document_head = shared || selection::native(plan, "Head");
         self.colour_scopes = shared || selection::colour_scopes(plan);
         self.hrefs = shared || selection::hrefs(plan);
         self.keyboard_geometry = shared || selection::keyboard_geometry(plan);
         self.field_keys = shared || selection::window_keys(plan);
+        self.key_releases = shared || selection::listens(plan, exact_plan::EventKind::Keyup);
         self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
-        self.group_opacity = appearance || selection::group_opacity(plan);
+        self.context_events = shared || selection::context_events(plan);
+        self.group_opacity = appearance
+            || selection::group_opacity(plan)
+            || (self.alpha_shadow && selection::emits_paint(plan));
         self.spring_links = shared || selection::spring_links(plan);
         self.drag_links = shared || selection::drag_links(plan);
         self.local_drops = shared || selection::local_drops(plan);
@@ -146,7 +225,14 @@ impl SwiftHooks {
         self.appearance_acceptance = (development || simulator) && app == "apple-appearance";
         let accessibility_fixture = matches!(
             app,
-            "product-tabs" | "hidden-row-access" | "inline-access" | "tab-hints" | "editor-hints"
+            "product-tabs"
+                | "hidden-row-access"
+                | "inline-access"
+                | "tab-hints"
+                | "editor-hints"
+                | "disclosure-access"
+                | "input-labels"
+                | "activation-point"
         );
         self.notes_acceptance = development && app == "notes" && !is_resident;
         self.captured_input_acceptance = simulator

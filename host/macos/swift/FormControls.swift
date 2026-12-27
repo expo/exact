@@ -1,22 +1,27 @@
 import AppKit
 
-@discardableResult func postMacControlValue(
-  host: SessionView?, nodeId: UInt32, value: String, emitChange: Bool = true
+@MainActor @discardableResult func postMacControlValue(
+  host: SessionView?, nodeId: UInt32, value: String, emitInput: Bool = true,
+  emitChange: Bool = true
 ) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
     let node = snapshot.node(nodeId)
   else { return false }
   let target = ExactSceneTarget(
     revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-  let input = postAppNativeEvent(
-    session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
+  let input =
+    emitInput
+    && postAppNativeEvent(
+      session, target, SceneNativeEvent.controlinput.rawValue, value, snapshot)
   let change =
-    !emitChange
-    || postAppNativeEventWithRequest(
+    emitChange
+    && postAppNativeEventWithRequest(
       session, target, SceneNativeEvent.controlchange.rawValue,
       macTracksSelectPicks ? UInt64(node.kind) : 0, value, snapshot)
+  // A slider that is still dragged has not been let go.
+  if emitChange, input || change { activateNativeModules(host) }
   host.take()
-  return input && change
+  return input == emitInput && change == emitChange
 }
 
 extension Snapshot {
@@ -37,7 +42,7 @@ extension Snapshot {
 
 class MacFormView: NSView, MacFormControl {
   private(set) var nodeId: UInt32
-  fileprivate weak var host: SessionView?
+  private(set) weak var host: SessionView?
   let control: NSControl
   private var syncing = false
   private var lastAx: (String, String)?
@@ -77,6 +82,13 @@ class MacFormView: NSView, MacFormControl {
     self.host = host
     syncing = true
     defer { syncing = false }
+    let rtl = (snapshot.node(id)?.flags ?? 0) & SceneFlag.layoutRtl != 0
+    let direction: NSUserInterfaceLayoutDirection = rtl ? .rightToLeft : .leftToRight
+    if control.userInterfaceLayoutDirection != direction {
+      control.userInterfaceLayoutDirection = direction
+      // A switch on screen keeps its thumb at the old side until its next layout.
+      control.needsLayout = true
+    }
     applyValue(snapshot, id)
     if control.isEnabled == disabled { control.isEnabled = !disabled }
     let alpha: CGFloat = disabled ? 0.45 : 1.0
@@ -98,8 +110,9 @@ class MacFormView: NSView, MacFormControl {
     }
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     let flags = row?.flags ?? 0
-    if let range = self as? SceneRangeView {
-      return range.updateBounds(flags & 4 != 0 ? row : nil)
+    if let range = self as? MacRangeControl {
+      range.updateBounds(flags & 4 != 0 ? row : nil)
+      return speakMacRange(self, snapshot)
     }
     let checked = snapshot.formChecked(id, flags: flags)
     if let box = self as? SceneCheckboxView {
@@ -116,20 +129,46 @@ class MacFormView: NSView, MacFormControl {
   }
 }
 
-final class SceneSelectView: MacFormView {
+@MainActor private func macHeading(_ title: String) -> NSMenuItem {
+  if title.isEmpty { return .separator() }
+  if #available(macOS 14, *) { return .sectionHeader(title: title) }
+  let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+  item.isEnabled = false
+  return item
+}
+
+extension NSMenuItem {
+  fileprivate func explain(_ line: String) {
+    if #available(macOS 14.4, *) {
+      subtitle = line
+    } else {
+      toolTip = line
+      setAccessibilityLabel("\(title), \(line)")
+    }
+  }
+}
+
+class SceneSelectView: MacFormView {
   let popup = MacSelectButton(frame: .zero, pullsDown: false)
   private var opening: UInt64 = 0
-  private struct Choice: Equatable {
+  struct Choice: Equatable {
     let title: String, value: String
+    let name: String?
     let enabled: Bool
+    var line = ""
+    /// The heading of a group, or without a title the end of one.
+    var heading = false
 
-    func hasValue(_ key: String) -> Bool { value.utf8.elementsEqual(key.utf8) }
+    func hasValue(_ key: String) -> Bool { !heading && value.utf8.elementsEqual(key.utf8) }
 
     static func == (lhs: Choice, rhs: Choice) -> Bool {
-      lhs.enabled == rhs.enabled && lhs.title == rhs.title && lhs.hasValue(rhs.value)
+      lhs.enabled == rhs.enabled && lhs.heading == rhs.heading
+        && macSameUTF8(lhs.title, rhs.title) && macSameUTF8(lhs.value, rhs.value)
+        && macSameUTF8(lhs.line, rhs.line)
     }
   }
 
+  /// One for each item of the menu.
   private var choices: [Choice] = []
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
@@ -143,37 +182,73 @@ final class SceneSelectView: MacFormView {
     popup.removeAllItems()
   }
 
-  func updateChoices(_ snapshot: Snapshot) {
-    func option(_ id: UInt32) -> Choice? {
-      guard let node = snapshot.node(id) else { return nil }
-      let title = snapshot.text(id)
-      // An explicit value, including the empty string, occupies the option's label row.
-      let explicit: ExactSceneLabel? = snapshot.row(id, .label)
-      return Choice(
-        title: title, value: explicit == nil ? title : snapshot.name(id),
-        enabled: node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id))
+  private func option(_ id: UInt32, _ snapshot: Snapshot, _ off: Bool = false) -> Choice? {
+    guard let node = snapshot.node(id) else { return nil }
+    var (title, (value, name), line) = (snapshot.text(id), snapshot.option(id), "")
+    if macosHasOptionLines, let end = title.range(of: "\t\n") {
+      line = String(title[end.upperBound...])
+      title = String(title[..<end.lowerBound])
     }
+    return Choice(
+      title: title.isEmpty ? name ?? "" : title, value: value, name: name,
+      enabled: !off && node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id), line: line)
+  }
+
+  func menuChoices(_ snapshot: Snapshot) -> [Choice] {
     let ids = snapshot.children(nodeId)
+    guard macosHasOptionGroups else { return ids.compactMap { option($0, snapshot) } }
+    var (list, grouped) = ([Choice](), false)
+    func heading(_ title: String) {
+      list.append(Choice(title: title, value: "", name: nil, enabled: false, heading: true))
+    }
+    for id in ids {
+      guard let node = snapshot.node(id) else { continue }
+      if node.kind == SceneKind.text.rawValue {
+        if grouped { heading("") }
+        grouped = false
+        if let choice = option(id, snapshot) { list.append(choice) }
+        continue
+      }
+      let off = node.flags & SceneFlag.disabled != 0
+      let held = snapshot.children(id).compactMap { option($0, snapshot, off) }
+      guard !held.isEmpty else { continue }
+      heading(snapshot.name(id))
+      list.append(contentsOf: held)
+      grouped = true
+    }
+    return list
+  }
+
+  func updateChoices(_ snapshot: Snapshot) {
+    let next = menuChoices(snapshot)
     let unchanged =
-      ids.count == choices.count && ids.indices.allSatisfy { option(ids[$0]) == choices[$0] }
+      next.count == choices.count
+      && zip(next, choices).allSatisfy { $0 == $1 && macSameUTF8($0.name ?? "", $1.name ?? "") }
     if !unchanged {
-      choices = ids.compactMap(option)
+      choices = next
       popup.removeAllItems()
       for choice in choices {
+        if macosHasOptionGroups, choice.heading {
+          popup.menu?.addItem(macHeading(choice.title))
+          continue
+        }
         // NSPopUpButton.addItem(withTitle:) merges equal titles, shifting later indices.
         let item = NSMenuItem(title: choice.title, action: nil, keyEquivalent: "")
         item.isEnabled = choice.enabled
+        if macosHasOptionLines, !choice.line.isEmpty { item.explain(choice.line) }
+        if let name = choice.name { item.setAccessibilityLabel(name) }
         popup.menu?.addItem(item)
       }
     }
     let value = snapshot.text(nodeId)
-    if let index = choices.firstIndex(where: { $0.hasValue(value) })
-      ?? choices.firstIndex(where: { $0.enabled }) ?? choices.indices.first,
-      popup.indexOfSelectedItem != index
-    {
-      popup.selectItem(at: index)
-    }
+    // An empty value is bound when the select has a text row.
+    let row: ExactSceneText? = value.isEmpty ? snapshot.row(nodeId, .text) : nil
+    let unbound = value.isEmpty && row == nil
+    let index = choices.firstIndex { unbound ? $0.enabled : $0.hasValue(value) } ?? -1
+    if popup.indexOfSelectedItem != index { popup.selectItem(at: index) }
   }
+
+  func accepts(_: Choice) -> Bool { true }
 
   func present() -> Bool {
     guard let host, host.isWindowKey, popup.isEnabled, let menu = popup.menu,
@@ -208,14 +283,37 @@ final class SceneSelectView: MacFormView {
 
   @objc private func selectionChanged() {
     let index = popup.indexOfSelectedItem
-    guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled else { return }
+    guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled,
+      accepts(choices[index])
+    else { return }
     host?.selectPicks.insert(nodeId)
     send(choices[index].value)
   }
 }
 
+private final class MacCheckbox: NSButton {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+
+private final class MacSwitch: NSSwitch {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+
+/// A session reads this before it starts, because Core can run where no view can be made.
+let macSwitchSize = MainActor.assumeIsolated { NSSwitch().intrinsicContentSize }
+
+@_cdecl("exact_uikit_switch_metrics")
+func exactSwitchMetrics(_ out: UnsafeMutablePointer<ExactSceneMetrics>) {
+  out.pointee.width = Float(macSwitchSize.width)
+  out.pointee.height = Float(macSwitchSize.height)
+}
+
+private final class MacSlider: NSSlider {
+  override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+}
+
 final class SceneCheckboxView: MacFormView {
-  let button = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+  let button: NSButton = MacCheckbox(checkboxWithTitle: "", target: nil, action: nil)
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame, control: button, action: #selector(toggled))
@@ -237,7 +335,7 @@ final class SceneCheckboxView: MacFormView {
 }
 
 final class SceneSwitchView: MacFormView {
-  let toggle = NSSwitch(frame: .zero)
+  let toggle: NSSwitch = MacSwitch(frame: .zero)
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     super.init(nodeId: nodeId, frame: frame, control: toggle, action: #selector(toggled))
@@ -246,8 +344,7 @@ final class SceneSwitchView: MacFormView {
   override var controlFrame: NSRect {
     let size = toggle.intrinsicContentSize
     return NSRect(
-      x: max(0, (bounds.width - size.width) * 0.5),
-      y: max(0, (bounds.height - size.height) * 0.5),
+      x: (bounds.width - size.width) * 0.5, y: (bounds.height - size.height) * 0.5,
       width: size.width, height: size.height)
   }
 
@@ -259,8 +356,23 @@ final class SceneSwitchView: MacFormView {
   @objc func toggled() { send(String(toggle.state == .on)) }
 }
 
-final class SceneRangeView: MacFormView {
-  let slider = NSSlider(frame: .zero)
+@MainActor protocol MacRangeControl: MacFormView {
+  /// Follows the scene's row, or restores the defaults for reuse.
+  func updateBounds(_ row: ExactSceneFormControl?)
+}
+
+extension MacRangeControl {
+  // Let the engine snap the original value to the authored step before narrowing to Float.
+  func setValueFromScript(_ value: String) -> Bool {
+    guard let parsed = Double(value.trimmingCharacters(in: .whitespaces)), parsed.isFinite
+    else { return false }
+    send(String(parsed))
+    return true
+  }
+}
+
+final class SceneRangeView: MacFormView, MacRangeControl {
+  let slider: NSSlider = MacSlider(frame: .zero)
 
   init(nodeId: UInt32, frame: NSRect = .zero) {
     slider.isContinuous = true
@@ -277,7 +389,7 @@ final class SceneRangeView: MacFormView {
     updateBounds(nil)
   }
 
-  fileprivate func updateBounds(_ row: ExactSceneFormControl?) {
+  func updateBounds(_ row: ExactSceneFormControl?) {
     let lower = Double(row?.min ?? 0)
     let upper = max(lower, Double(row?.max ?? 100))
     if slider.minValue != lower { slider.minValue = lower }
@@ -288,20 +400,14 @@ final class SceneRangeView: MacFormView {
     if slider.altIncrementValue != inc { slider.altIncrementValue = inc }
     let val = min(upper, max(lower, Double(row?.value ?? 50)))
     if slider.doubleValue != val { slider.doubleValue = val }
-  }
-
-  // Let the engine snap the original value to the authored step before narrowing to Float.
-  func setValueFromScript(_ value: String) -> Bool {
-    guard let parsed = Double(value.trimmingCharacters(in: .whitespaces)), parsed.isFinite
-    else { return false }
-    send(String(parsed))
-    return true
+    fillMacSlider(slider, row)
   }
 
   @objc private func sliderChanged() {
     let event = NSApp.currentEvent?.type
     let commit = event == .leftMouseUp || event == .keyDown || event == nil
     send(String(slider.doubleValue), commit: commit)
+    speakMacRange(self, host?.snapshot)
   }
 }
 
@@ -335,7 +441,7 @@ final class SceneRangeView: MacFormView {
 }
 
 @MainActor func scriptMacRangeControl(_ view: NSView, _ value: String) -> Bool {
-  (view as? SceneRangeView)?.setValueFromScript(value) ?? false
+  (view as? MacRangeControl)?.setValueFromScript(value) ?? false
 }
 
 @MainActor func configureMacFormControlView(

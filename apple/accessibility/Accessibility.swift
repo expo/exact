@@ -26,10 +26,16 @@ import UIKit
       #if NAVIGATION
         let entries = Set(scene.entries.map(\.node))
       #endif
-      while let (id, inherited) = pending.popLast() {
+      while let (id, parentInert) = pending.popLast() {
         guard resolved[id] == nil else { continue }
         countRead()
         guard let node = scene.node(id) else { continue }
+        // The scene knows whether a separate presentation inherits from this parent.
+        #if ALERTS
+          let inherited = parentInert == true && dialogues.row(id) != nil ? nil : parentInert
+        #else
+          let inherited = parentInert
+        #endif
         let inert: Bool
         if inherited == nil {
           inert = readAncestors(id)
@@ -89,7 +95,7 @@ import UIKit
       }
       return false
     }
-    private func accessReachable(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
+    func accessReachable(_ id: UInt32, in scene: Snapshot, covered: Set<UInt32>?) -> Bool {
       var at = Int64(id)
       while let node = UInt32(exactly: at) {
         guard covered?.contains(node) != true, accessExposed(node, in: scene),
@@ -114,6 +120,7 @@ import UIKit
     }
     func resetRecycledPresentation(_ id: UInt32, _ view: UIView) {
       syncSeparatorHook(self, view, id, true)
+      syncExpanded(view, 0)
       view.accessibilityValue = nil
       containerAccess.remove(ObjectIdentifier(view))
       view.accessibilityContainerType = .none
@@ -136,9 +143,16 @@ import UIKit
       if n.flags & SceneFlag.disabled != 0 {
         traits.insert(.notEnabled)
       }
+      let passive = passiveGroup(id, in: snapshot)
+      if passive { traits.insert(.staticText) }
       lazy var name = snapshot.name(id)
+      let rtl = n.flags & SceneFlag.layoutRtl != 0
       if let bar = view as? UIProgressView {
         bar.setProgress(accessValue(id), animated: false)
+        // UIKit fills a bar along the app's language and ignores its semanticContentAttribute.
+        let app = UIApplication.shared.userInterfaceLayoutDirection == .rightToLeft
+        bar.layer.sublayerTransform =
+          rtl == app ? CATransform3DIdentity : CATransform3DMakeScale(-1, 1, 1)
       } else if let spinner = view as? UIActivityIndicatorView {
         // UIKit's own name, "In progress", where the author gave none; no trait.
         traits = []
@@ -155,8 +169,12 @@ import UIKit
         if button.isSelected != selected { button.isSelected = selected }
       }
       setSceneTraits(self, view, traits)
+      syncExpanded(view, state)
+      // Under a language read from the right, UIKit mirrors a control and a symbol that have no
+      // direction.
+      let mirrors = view is UIImageView || view is UIControl && !(view is UITextField)
       view.semanticContentAttribute =
-        n.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
+        rtl ? .forceRightToLeft : mirrors ? .forceLeftToRight : .unspecified
       #if STATUS_ANNOUNCEMENTS
         if role == .status || role == .alert, view.accessibilityLabel?.isEmpty ?? true {
           view.accessibilityLabel = snapshot.text(id)
@@ -164,6 +182,9 @@ import UIKit
       #endif
       if let access = role.access, !access.element {
         retireAccessObject(id)
+      }
+      if passive { view.isAccessibilityElement = true }
+      if let access = role.access, !access.element, !passive {
         let silent = access.container == .none && access.traits.isEmpty && !access.modal
         let active = !silent && !(access.named && name.isEmpty)
         view.isAccessibilityElement = false
@@ -184,9 +205,36 @@ import UIKit
           (inert() ?? chromeReadoutInert(self, id, snapshot) ?? snapshot.inert(id))
           || hidesAccess(state)
       #endif
-      if role == .separator || previous & SceneState.valued != 0 {
+      if role == .separator || role == .spinbutton || previous & SceneState.valued != 0 {
         syncSeparatorHook(self, view, id, false)
       }
+    }
+    /// The compiler hides the texts it joins into a group's name. A named group with nothing else
+    /// to read is one item, because VoiceOver does not stop at an empty container.
+    private func passiveGroup(_ id: UInt32, in scene: Snapshot) -> Bool {
+      func named(_ id: UInt32, _ role: SceneRole) -> Bool {
+        role.access?.named == true && !scene.name(id).isEmpty
+      }
+      let role = scene.role(id)
+      guard named(id, role), role.access?.element == false else { return false }
+      var pending = scene.children(id)
+      while let child = pending.popLast() {
+        guard accessExposed(child, in: scene), !nativeDialogOwnsAccessibility(child) else {
+          continue
+        }
+        if let view = views[child],
+          isNativeViewHook(self, view) || isSystemPicker(self, view) || isSpokenSurface(self, view)
+        {
+          return false
+        }
+        let role = scene.role(child)
+        guard
+          role == .none || role == .list || role == .listitem
+            || role.access?.element == false && !named(child, role)
+        else { return false }
+        pending.append(contentsOf: scene.children(child))
+      }
+      return true
     }
     private func rangeValue(_ id: UInt32, _ role: SceneRole, _ state: UInt32) -> String? {
       guard role.access?.percent == true, state & SceneState.valued != 0 else { return nil }
@@ -195,6 +243,11 @@ import UIKit
     }
     func accessibleTree(_ root: UInt32?, forAutomation: Bool = false) -> [Any] {
       guard let snapshot = snapshot else { return [] }
+      defer {
+        refreshAccessActions(self)
+        refreshAccessDetails(self)
+        refreshSpokenText(self, nil)
+      }
       let covered = coveredControllerRoots(self)
       // UIKit can request a sheet or route directly, below a hidden group.
       if let root, let parent = UInt32(exactly: snapshot.parent(root)),
@@ -226,13 +279,23 @@ import UIKit
             return children()
           }
           if role == .none {
-            if let view = views[id], isNativeViewHook(self, view) || isSystemPicker(self, view) {
+            if let view = views[id],
+              isNativeViewHook(self, view) || isSystemPicker(self, view)
+                || isSpokenSurface(self, view)
+            {
               return [view]
             }
             return identifiedContainer(id, forAutomation: forAutomation, children: children)
               ?? children()
           }
-          if let access = role.access, !access.element {
+          let passive = passiveGroup(id, in: snapshot)
+          // A child can appear or leave without an update of the group's own view.
+          if role.access?.element == false, let view = views[id],
+            view.isAccessibilityElement != passive
+          {
+            presentAccess(view, id)
+          }
+          if let access = role.access, !access.element, !passive {
             let name = snapshot.name(id)
             let silent = access.container == .none && access.traits.isEmpty && !access.modal
             if silent || (access.named && name.isEmpty) {
@@ -260,6 +323,7 @@ import UIKit
               container, kids, forAutomation: forAutomation, modal: modal as? NSObject)
             return [container]
           }
+          if !forAutomation, role.access == nil, isStructure(id) { return children() }
           let element: NSObject
           if let view = views[id] {
             element = view
@@ -276,6 +340,8 @@ import UIKit
             synthesized.accessibilityTraits =
               (role.access?.traits ?? role.traits(for: snapshot.node(id)?.kind)).union(
                 stateTraits(state))
+            syncExpanded(synthesized, state)
+            if passive { synthesized.accessibilityTraits.insert(.staticText) }
             synthesized.accessibilityValue = rangeValue(id, role, state)
             synthesized.accessibilityContainerType = .none
             synthesized.accessibilityViewIsModal = false
@@ -285,6 +351,9 @@ import UIKit
           if forAutomation && role.hidesChildren {
             setAutomationElements(
               element, role.control ? children() : [], modal: modal as? NSObject)
+          }
+          if let pills = atomElements(self, id) {
+            return [element] + (role.hidesChildren ? [] : children()) + pills
           }
           return [element] + (role.hidesChildren ? [] : children())
         }
@@ -656,10 +725,16 @@ func coveredControllerRoots(_ host: SessionView) -> Set<UInt32>? {
 private func coveredArrangementRoots(_: some UIView) -> Set<UInt32>? { nil }
 @inline(__always) func coveredSearchRoots<T: UIView>(_: T) -> Set<UInt32>? { nil }
 private func syncSeparatorHook(_: some UIView, _: UIView, _: UInt32, _: Bool) {}
+private func syncExpanded(_: some NSObject, _: UInt32) {}
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func spokenByParagraph(_: some UIView, _: UInt32, _: Bool) -> Bool { false }
+@inline(__always) private func atomElements(_: some UIView, _: UInt32) -> [Any]? { nil }
 
 private func isSystemPicker(_: some UIView, _: UIView) -> Bool { false }
+private func isSpokenSurface(_: some UIView, _: UIView) -> Bool { false }
+private func refreshAccessActions(_: some UIView) {}
+private func refreshAccessDetails(_: some UIView) {}
+private func refreshSpokenText(_: some UIView, _: Revision?) {}
 
 @MainActor @inline(__always)
 private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessibilityTraits) {

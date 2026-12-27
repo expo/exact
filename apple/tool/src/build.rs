@@ -2,7 +2,6 @@ use crate::selection;
 use crate::{artifact, ledger, root, run, run_swift, sdk_tool, strings, Failure, Result};
 use exact_op::Outcome;
 use exact_plan::EventKind;
-use exact_scene::{EXGL_SWIFT, MOTION_SWIFT, SHADOW_SWIFT};
 use prebuilt::ResidentKind;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -29,12 +28,6 @@ pub struct Product {
     pub ledger: BTreeMap<String, u64>,
 }
 
-fn write_pretty(path: impl AsRef<Path>, value: &impl Serialize) -> Result<()> {
-    let json = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
-    fs::write(path, json).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 pub fn prebuild(simulator: bool) -> Result<()> {
     prepare_catalogue(simulator).map(drop)
 }
@@ -59,18 +52,27 @@ pub fn prebuild_resident() -> Result<()> {
 include!("build/archive_recipes.rs");
 
 pub mod account_origin;
+mod action;
+use action::BuildAction;
 mod admission;
+use admission::build_fix;
 mod ahap;
 pub mod appkit;
 mod auth;
 mod canvas;
 pub mod clipboard;
 pub mod delivery;
-pub(crate) mod haptics;
+pub mod haptics;
 mod motion;
 pub mod native_session;
 pub mod native_views;
 mod sdui;
+mod surface;
+pub use surface::{
+    canvas_refusals, crates as surface_crates, drawn_selector, given as given_to_surfaces,
+    has_drawer, hears_surfaces, linux_library, swift_hooks as surface_swift_hooks,
+    web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
+};
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
@@ -81,6 +83,7 @@ mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
 #[cfg_attr(not(unix), path = "build/catalogue_remote.rs")]
 mod catalogue;
+mod core_archive;
 mod core_product;
 pub mod mac_store;
 pub use core_product::{
@@ -95,7 +98,10 @@ pub mod module_pack;
 pub use images::{image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents};
 mod origin;
 pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answers};
+mod linked;
 mod list_placement;
+mod moments;
+pub use moments::link as link_moments;
 mod origin_product;
 pub use origin_product::{
     build as build_origin_product, build_probe as build_origin_probe,
@@ -106,14 +112,40 @@ mod app_bytecode;
 
 pub mod actor;
 
-pub const APP_HTTP_STUB: &str = "@inline(__always) func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n";
-pub const APP_HTTP_HEADER: &str = "bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n";
+mod http_links;
+pub use http_links::{
+    app_download, app_http, app_upload, APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB, APP_HTTP_HEADER,
+    APP_HTTP_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB,
+};
 
-pub fn app_http(ibc: Option<&[u8]>) -> bool {
-    ibc.is_some_and(|bytes| exact_js_ibex::fetch_grants(bytes).is_ok_and(|lines| !lines.is_empty()))
+/// Only an app whose bytecode keeps a secret links the Keychain store (LLP 1172.009.000 P9).
+pub fn app_secrets(ibc: Option<&[u8]>) -> bool {
+    ibc.is_some_and(|bytes| exact_js_ibex::secret_grants(bytes).is_ok_and(|l| !l.is_empty()))
 }
 
+/// Whether the app in `dir` keeps secrets, in `app.ts` or in the `app.ibc` that stands for it.
+pub fn keeps_secrets(dir: &Path) -> bool {
+    if dir.join("app.ts").is_file() {
+        return exact_js_ts_build::calls::imports_secrets(dir);
+    }
+    app_secrets(fs::read(dir.join("app.ibc")).ok().as_deref())
+}
+
+/// The Keychain keeps a secret under the app's identifier, and a build makes up the same one for
+/// every app that names none. Such an app would read the secrets of another.
+pub fn check_secret_owner(manifest: &contract::Manifest) -> std::result::Result<(), String> {
+    match exact_apple_stamp::plist::declared_bundle_id(manifest) {
+        Some(_) => Ok(()),
+        None => Err("exact:secrets needs an app identity, because iOS keeps each secret under it. Put `{ \"app\": { \"id\": \"com.example.app\", \"name\": \"Example\" } }` in app.json beside app.contract, with an id and a name of your own.".into()),
+    }
+}
+
+mod activities;
+pub mod measured;
+mod page;
 mod products;
+pub mod range_frames;
+pub mod text_language;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
 pub use products::{
@@ -134,62 +166,31 @@ pub(crate) mod sharing;
 mod swift_flags;
 mod swift_hooks;
 mod swift_link;
+mod watch;
 #[cfg(test)]
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
 pub use publication::{build_app_with_launch_audit, outcome};
-use publication::{development_sites, launch_link, worlds};
+use publication::{launch_link, worlds, write_pretty};
 pub use scene_headers::scene_headers;
 pub(crate) use swift_flags::swift_args;
 use swift_flags::*;
 pub(crate) use swift_hooks::bridge_events;
 pub use swift_hooks::window_hooks::{emit_fold_hooks, SCROLL_EDGE_HOOKS};
 pub use swift_hooks::{
-    emit_image_loader_hooks, emit_row_raster_list_links, scene_catalogue, standalone_search_hooks,
-    text_input_hints, GESTURE_BRIDGE_C_HEADER, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT,
-    TEXT_INPUT_DIRECTION, TIER2_TEXT_C_HEADER, TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
+    emit_image_loader_hooks, emit_row_raster_list_links, frame_layer_hook, length_override,
+    scene_catalogue, standalone_search_hooks, text_input_hints, GESTURE_BRIDGE_C_HEADER,
+    HEADER_SELECTION, TEXT_INPUT_ALIGNMENT, TEXT_INPUT_DIRECTION, TIER2_TEXT_C_HEADER,
+    TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
 };
 pub use swift_link::compile_macos_release;
 pub mod resident;
 pub mod seed_patches;
+pub mod sounds;
+pub mod streams;
+mod system_colours;
 mod vectors;
 pub mod wakelock;
-
-enum BuildAction<'a> {
-    Compile,
-    Link,
-    LinkWithLaunchAudit(&'a Path),
-    /// Link the product with a session archive of its own (LLP 1190 C8).
-    LinkOwn(core_product::Own),
-    LinkPath {
-        core: bool,
-        out: Option<&'a Path>,
-    },
-    LinkSimulatorApp,
-    ModuleHost(&'a Path),
-    /// Link that product again, with the host's launch mark compiled in.
-    LinkObserved(core_product::Own),
-    LinkOrigin,
-    LinkOriginProbe(origin_product::Probe<'a>),
-    #[cfg(test)]
-    OriginLinkSeed {
-        origin: bool,
-        out: &'a Path,
-        edit: &'a origin_product_tests::LinkEdit<'a>,
-    },
-    LinkImageFieldProbe,
-    LinkScrollOnlyAutomationSeed,
-    RecordSwift {
-        selection: &'a mut String,
-        archive: Option<&'a Path>,
-    },
-    PrepareAndLink(fn(bool) -> Result<PathBuf>),
-}
-
-fn build_fix(platform: &str) -> [&str; 7] {
-    let tool = "exact-apple-tool";
-    ["cargo", "run", "-p", tool, "--", "build", platform]
-}
 
 fn build_at(
     options: Options,
@@ -217,10 +218,19 @@ fn build_at(
         None => return Err("app source needs a parent directory".into()),
     };
     let manifest = contract::Manifest::read(app_dir).map_err(Failure::check)?;
+    let any = manifest
+        .updates_use_any_expression("ios")
+        .map_err(Failure::check)?;
+    // Only a release that takes signed updates pays for them.
+    own.config.any_expression =
+        any && !options.development && app_dir.join("delivery.json").is_file();
     let shared_host = resident.is_some() || options.reference || own.is_shared_host();
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
-    own.select_watch_state(&action, &manifest)?;
+    own.select_companions(&action, &manifest)?;
+    if own.watch.is_some() {
+        watch::require_target(options.simulator)?;
+    }
     let versions = manifest_id
         .as_ref()
         .map(|_| exact_apple_stamp::plist::BundleOverrides::default().versions(&manifest))
@@ -243,7 +253,7 @@ fn build_at(
     };
     let admission::Admitted {
         compiled,
-        origin,
+        mut origin,
         haptics,
         app_bytecode,
         share_code,
@@ -265,12 +275,20 @@ fn build_at(
             app_worlds: &app_worlds,
         },
     )?;
+    if let Some(origin) = origin.as_mut().filter(|_| own.config.any_expression) {
+        origin.archive.code = origin.archive.code.with_any_expression();
+    }
     // Account apps dispatch through the door. Their view is never a Session pointer.
     // A shared host links both before it has seen an app's code.
-    let live = resident.is_some_and(|(_, _, recipe)| recipe.live);
+    let live = own.module_host || resident.is_some_and(|(_, _, recipe)| recipe.live);
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
     let app_http = live || ibex_carrier && app_http(app_bytecode.as_deref());
+    let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
+    let app_download = live || app_http && app_download(app_bytecode.as_deref());
     own.config.app_http = app_http;
+    own.config.app_upload = app_upload;
+    own.config.app_download = app_download;
+    own.config.app_secrets = ibex_carrier && app_secrets(app_bytecode.as_deref());
     let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
         origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
@@ -279,6 +297,9 @@ fn build_at(
     );
     if let Some(archive) = &mut session_archive {
         archive.app_http = app_http;
+        archive.app_upload = app_upload;
+        archive.app_download = app_download;
+        archive.app_secrets = own.config.app_secrets;
     }
     let archive_root = if unpublished || dedicated || session_archive.is_some() {
         root().join("target/skelios")
@@ -301,19 +322,12 @@ fn build_at(
         |probe| format!("{platform}-{app}{engine}-{flavor}-probe-{}", probe.name),
     );
     let matrix = compile_only.then(|| product_directory("compile-only"));
-    let out = resident
-        .map(|(_, out, _)| out.to_path_buf())
-        .or_else(|| matrix.as_ref().map(|root| root.join(&name)))
-        .or_else(|| match action {
-            BuildAction::LinkPath { out, .. } => out.map(Path::to_owned),
-            _ => None,
-        })
-        .unwrap_or_else(|| product_directory(&name));
-    #[cfg(test)]
-    let out = match &action {
-        BuildAction::OriginLinkSeed { out, .. } => out.to_path_buf(),
-        _ => out,
-    };
+    let out = products::output_directory(
+        &name,
+        resident.map(|(_, out, _)| out),
+        matrix.as_deref(),
+        &action,
+    );
     let simulator_dev = simulator && development && !compile_only && resident.is_none();
     // A resident already owns its directory. Keep the generated include,
     // archive and bundle together until the release record is published.
@@ -339,18 +353,19 @@ fn build_at(
     );
     let resident = resident.map(|(_, _, recipe)| recipe);
     let is_resident = resident.is_some();
-    let shared_inputs = is_resident || own.module_host;
+    let dynamic_core = own.is_dynamic_core();
+    let reloadable = own.links_every_reader(is_resident);
     let mut flags = swift_link::SwiftFlags {
         scene_admission: is_resident,
-        landmarks: shared_inputs,
+        landmarks: reloadable,
         nav_chrome: is_resident,
         ..Default::default()
     };
     let (mut delivery_json, mut auth) = (None, None);
-    let dynamic_core = own.is_dynamic_core();
     own.config.clipboard_writer |=
         (dynamic_core && !own.module_host) || resident.is_some_and(|recipe| recipe.live);
-    let mut typography = is_resident || dynamic_core;
+    own.config.sounds |= resident.is_some_and(|recipe| recipe.live);
+    let mut typography = reloadable;
     let mut catalogue = String::new();
     let mut piece = "session";
     let mut selected_inputs = None;
@@ -368,6 +383,9 @@ fn build_at(
             canvas::Host::Standalone {
                 ibex_carrier,
                 app_http,
+                app_upload,
+                app_download,
+                app_secrets: own.config.app_secrets,
             },
             false,
             plan,
@@ -384,18 +402,24 @@ fn build_at(
         )
         .map_err(|error| error.to_string())?;
     }
-    let mut sources = vec![root().join("apple/swift/App.swift")];
+    let [app_host, appliers @ ..] = crate::ratchets::LINKED;
+    let mut sources = vec![root().join("apple").join(app_host)];
     let mut launch_marks = false;
     let mut multiple_scenes = false;
     let audit_launch = match action {
         BuildAction::LinkWithLaunchAudit(source) => Some(source),
         _ => None,
     };
+    let given = compiled
+        .as_ref()
+        .map_or_else(Default::default, |((plan, map), ..)| {
+            given_to_surfaces(plan, map)
+        });
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
         let vector_acceptance = vectors && development && app.starts_with("apple-vectors");
-        if let Some(bytes) = vector_data {
-            fs::write(bundle.join("vectors.bin"), bytes).map_err(|e| e.to_string())?;
+        publication::stage_vectors(&bundle, vector_data.as_deref())?;
+        if vectors {
             sources.push(root().join("apple/vectors/Host.swift"));
             sources.swift(vector_acceptance, "tool/tests/vectors/Checks");
         }
@@ -418,17 +442,28 @@ fn build_at(
         own.config.file_picker = hooks.file_picker;
         own.config.file_cancel = hooks.file_cancel;
         own.config.slider_text = hooks.slider_text;
+        own.config.slider_neutral = hooks.slider_neutral;
         own.config.bound_path = plan
             .nodes
             .iter()
             .enumerate()
             .any(|(i, _)| exact_vector::lower::has_bound_path(&plan, i as u32));
         own.config.date_picker = hooks.date_picker.any();
+        own.config.color_well = hooks.color_well;
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
-        let reloadable = is_resident || dynamic_core;
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
+        own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
+        sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
+        sources.swift(
+            enabled(exact_core_link::plan_uses_prominent_glass),
+            "glass/ButtonInk",
+        );
+        let spinner = enabled(exact_core_plan::button_spinner);
+        sources.swift(spinner, "glass/ButtonSpinner");
+        sources.swift(spinner, "scene/SpinnerWords");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
+        sources.swift(hooks.snap, "swift/SnapRests");
         sources.swift(hooks.appearance_acceptance, "tool/tests/appearance/Checks");
         flags.landmarks |= selection::landmarks(&plan);
         let scheme = exact_core_link::plan_uses_set_scheme(&plan);
@@ -443,13 +478,14 @@ fn build_at(
         owner.element_scroll = (owner.element_scroll || reloadable) && !canvas && origin.is_none();
         hooks.viewport =
             is_resident || selection::viewport(&plan) || fold_env || owner.scroll_geometry;
-        let search = enabled(selection::header_search);
-        own.config.bar_menus |= reloadable;
-        own.config.arrangement = owner.arrangement || owner.route_bar;
-        flags.nav_chrome |= (own.config.bar_menus && plan.router.is_some())
+        let search = enabled(selection::uikit_search);
+        own.config.uikit.bar_menus |= reloadable;
+        own.config.uikit.arrangement = owner.arrangement || owner.route_bar;
+        flags.nav_chrome |= (own.config.uikit.bar_menus && plan.router.is_some())
             || owner.route_bar
             || search
             || selection::uikit_navigation_chrome(&plan)
+            || selection::headers::presented(&plan)
             || hooks.native_tab_bar
             || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
@@ -457,21 +493,29 @@ fn build_at(
         sources.swift(hooks.viewport, "swift/Viewport");
         if fold_env {
             sources.push(root().join("apple/fold/FoldHost.swift"));
-            sources.swift(
-                selection::viewport_preferences(&plan),
-                "swift/ViewportPreferences",
-            );
+            let preferences = enabled(selection::viewport_preferences);
+            sources.swift(preferences, "swift/ViewportPreferences");
+            let color = enabled(selection::color_differentiation);
+            sources.swift(color, "swift/ColorDifferentiation");
+            sources.swift(enabled(selection::show_borders), "swift/VisibleBorders");
             sources.push(fold_sdk_source(&sdk)?);
         }
-        sources.swift(flags.nav_chrome, "swift/Chrome");
-        own.config.leading_titles =
+        own.config.uikit.leading_titles =
             flags.nav_chrome && (reloadable || selection::leading_titles(&plan));
-        sources.swift(own.config.leading_titles, "swift/LeadingTitle");
+        sources.swift(own.config.uikit.leading_titles, "swift/LeadingTitle");
+        let clear_bars = flags.nav_chrome && (reloadable || selection::clear_bars(&plan));
+        sources.swift(clear_bars, "scroll-edge/ClearBar");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
         if hooks.navigation_acceptance {
             sources.group(
                 "tool/tests/navigation",
-                &["Checks", "LateScroll", "ModalRaceSupport"],
+                &[
+                    "Checks",
+                    "HeaderChecks",
+                    "LateScroll",
+                    "ModalRaceSupport",
+                    "NativeCard",
+                ],
             );
             sources.swift(development, "tool/tests/navigation/SheetPicker");
         }
@@ -480,34 +524,37 @@ fn build_at(
         let companion =
             !canvas && !(own.is_core() || dynamic_core || account) && (images || vectors);
         let dialogs =
-            captured_inputs::DialogEntries::for_plan(&plan, canvas, shared_inputs, companion);
+            captured_inputs::DialogEntries::for_plan(&plan, canvas, reloadable, companion);
         (flags.dialog_commands, flags.back_guards) =
             dialogs.map_or((false, false), |dialog| (dialog.commands, dialog.guards));
         hooks.alerts |= flags.dialog_commands;
         hooks.accessibility |= hooks.alerts;
         let commands = sharing::select(&plan, canvas, origin.is_some(), reloadable)
             .map_err(|(_, message)| Failure::check(message))?;
-        own.config.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
+        own.config.uikit.modal_blur = commands.link_modal_blur(flags.dialog_commands, &mut sources);
         own.config.share_html = commands.share_html;
+        own.config.reveal_results = commands.reveal_results || commands.selection_results;
+        own.config.text_ranges = commands.text_ranges;
         hooks.field = commands.field;
-        keyboard_host = hooks.field || fold_env || hooks.native_views;
-        hooks.padded_fields = hooks.field && enabled(selection::field_insets);
-        let textarea = hooks.field && enabled(selection::textarea);
-        hooks.field_decorations = own.config.field_decorations;
-        hooks.decoration_checks =
-            simulator && app == "field-decorations" && hooks.field_decorations;
-        hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
-        sources.swift(
-            textarea && enabled(selection::textarea_dismissal),
-            "swift/TextAreaDismissal",
+        own.config.range_frames = enabled(exact_core_plan::uses_range_frame);
+        own.config.scroll_metrics = enabled(exact_core_plan::uses_scroll_metrics);
+        own.config.text_language = enabled(exact_core_plan::text_language);
+        hooks.canvas_keyboard = canvas_config.is_some_and(|config| config.canvas_keyboard);
+        let textarea = hooks.select_fields(
+            &mut own.config,
+            swift_hooks::FieldScope {
+                plan: &plan,
+                app,
+                reloadable,
+                canvas,
+                origin: origin.is_some(),
+                account,
+                simulator,
+            },
+            &mut sources,
         );
-        hooks.field_selection = hooks.field && enabled(selection::field_selection);
-        own.config.selection_events = hooks.field_selection;
-        own.config.composition = hooks.field
-            && captured_inputs::add_composition_sources(&mut sources, &plan, reloadable);
-        own.config.field_length = origin.is_none() && enabled(selection::field_length);
         flags.field_policy = own.config.field_length || enabled(selection::field_policy);
-        let shared_submit = shared_inputs && !canvas;
+        let shared_submit = reloadable && !canvas;
         let field_submit;
         if let Some(canvas) = canvas_config {
             flags.accessibility_hidden = canvas.accessibility_hidden;
@@ -520,13 +567,12 @@ fn build_at(
             hooks.hover = canvas.hover;
         } else {
             flags.accessibility_hidden = dynamic_core || selection::accessibility_hidden(&plan);
-            flags.status_announcements = own.module_host || selection::status_announcements(&plan);
-            flags.authored_inert = own.module_host || prebuilt::authored_inert(&plan);
+            flags.status_announcements = dynamic_core || selection::status_announcements(&plan);
+            flags.authored_inert = dynamic_core || prebuilt::authored_inert(&plan);
             flags.prompt_fields =
-                hooks.alerts && hooks.field && (own.module_host || selection::prompt_fields(&plan));
+                hooks.alerts && hooks.field && (dynamic_core || selection::prompt_fields(&plan));
             field_submit = shared_submit || selection::field_submit(&plan);
-            flags.field_change =
-                shared_inputs || selection::field_handles(&plan, EventKind::Change);
+            flags.field_change = reloadable || selection::field_handles(&plan, EventKind::Change);
         }
         let limited = reloadable || own.config.field_length;
         let field_input = limited || selection::field_handles(&plan, EventKind::Input);
@@ -534,39 +580,62 @@ fn build_at(
         hooks.select_gestures(&plan, &own, resident);
         own.config.gestures = hooks.gestures;
         let separator_keys = shared_submit || selection::separator_keys(&plan);
-        sources.swift(separator_keys, "swift/Separator");
+        sources.swift(separator_keys, "accessibility/Separator");
+        let disclosures = reloadable || selection::disclosures(&plan);
+        let key_canvas = canvas_config.is_some_and(|config| config.key_canvas);
+        // A development host for a canvas links the key route only for an app that hears keys.
+        let key_surface = hooks.field_keys && (key_canvas || enabled(selection::key_box));
+        sources.disclosure(disclosures, hooks.field || key_surface);
         let keys = hooks.field_keys || separator_keys;
         let media = hooks.video || own.config.playback.audio;
-        let input_controls =
-            hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
+        let input_controls = hooks.slider
+            || hooks.stepper
+            || hooks.switch_control
+            || hooks.file_picker
+            || hooks.date_picker.any()
+            || hooks.color_well;
+        sources.swift(hooks.button || input_controls, "swift/BoxlessControl");
         hooks.press_detail = reloadable || plan.reads_mouse_record();
-        own.config.press_detail = hooks.press_detail;
+        own.config.uikit.press_detail = hooks.press_detail;
+        hooks.surfaces = has_drawer(&app_worlds);
+        hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
         let direct_input = hooks.press_detail
             || hooks.alerts
             || hooks.hrefs
             || hooks.hover
+            || hooks.context_events
             || hooks.refresh
             || own.config.list_selection;
-        let native_interactions =
-            direct_input || keys || hooks.gesture_commits || search || own.config.composition;
-        captured_inputs::add_event_sources(
+        let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
-            native_interactions
+            direct_input
+                || keys
+                || hooks.gesture_commits
+                || search
+                || own.config.composition
+                || hooks.paste
                 || hooks.field_selection
                 || hooks.growing_textarea
                 || canvas_field_events
                 || hooks.native_views
+                || hooks.surface_events
                 || image_events.any()
                 || own.config.playback.audio_reports
+                || own.config.playback.video_reports
+                || own.config.playback.picture
+                || own.config.reveal_results
+                || own.config.text_ranges
+                || own.config.atom_press
                 || input_controls,
         );
         let markdown = swift_hooks::markdown_source(&plan, textarea, reloadable);
         let main_thread_paint = hooks.box_shadow || hooks.motion || hooks.native_tab_bar;
         let main_thread_host = hooks.reads_native_rows()
             || own.config.list_selection
+            || own.config.atom_press
             || flags.scene_admission
             || flags.nav_chrome
             || flags.field_policy
@@ -578,11 +647,18 @@ fn build_at(
             || markdown
             || reloadable
             || hooks.needs_native_hints(&plan)
-            || own.config.hatches
+            || own.config.uikit.hatches
             || (dedicated && !own.is_core() && (shortcuts || own.config.button_hints));
+        sources.swift(flags.nav_chrome, "swift/Chrome");
+        let segments = reloadable || selection::headers::controls(&plan).segments;
+        own.config.title_segments = flags.nav_chrome && segments;
+        sources.swift(own.config.title_segments, "title/TitleSegments");
+        let title_view = own.config.title_segments || own.config.uikit.leading_titles;
+        sources.swift(title_view, "title/TitleView");
         native_hints = hooks.select_native_hints(native_hints, own.config.geometry_observers);
-        own.config.shortcut_rows = !native_hints && shortcuts;
+        own.config.uikit.shortcut_rows = !native_hints && shortcuts;
         sources.swift(hooks.alerts, "swift/Dialogs");
+        sources.swift(hooks.alerts, "swift/AlertUpdate");
         hooks.dialog_access_fixture =
             hooks.alerts && simulator_checks && products::is_dialog_fixture(source);
         sources.swift(hooks.alerts_acceptance, "tool/tests/alerts/Checks");
@@ -611,23 +687,42 @@ fn build_at(
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        own.config.delivery_check = delivery_json.is_some();
-        if let Some((_, message)) = delivery::check_ios(&plan, || Ok(own.config.delivery_check)) {
+        delivery_json = delivery::record_ios_needs(delivery_json, &plan, app_dir, &manifest)?;
+        own.config.uikit.delivery_check = delivery_json.is_some();
+        if let Some((_, message)) =
+            delivery::check_ios(&plan, || Ok(own.config.uikit.delivery_check))
+        {
             return Err(message.into());
         }
-        multiple_scenes = publication::supports_multiple_scenes(&plan);
+        // A collection without an account is built only to qualify its archive, over one scene.
+        multiple_scenes = publication::supports_multiple_scenes(&plan)
+            && origin.as_ref().is_none_or(|o| o.account.is_some());
+        // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
-            canvas || own.config.hatches || dynamic_core || main_thread_paint,
+            canvas
+                || own.config.uikit.hatches
+                || dynamic_core
+                || main_thread_paint
+                || flags.nav_chrome,
             &mut sources,
+        );
+        sources.swift(
+            navigation && appearance && hooks.native_tab_bar,
+            "tabs/ListPlace",
         );
         let plan_paints = selection::emits_paint(&plan);
         flags.box_paint = plan_paints || reloadable || hooks.notes_acceptance;
         flags.routed_paint = navigation && (reloadable || plan_paints);
         typography |= canvas;
         let text_styles = hooks.field || typography || selection::text_styles(&plan);
-        (hooks.inline_controls, hooks.text_controls) =
-            swift_link::text_sources(&mut sources, text_styles, typography, &plan, reloadable);
+        (hooks.inline_controls, hooks.text_controls) = swift_link::text_sources(
+            &mut sources,
+            text_styles,
+            typography,
+            &plan,
+            reloadable.then_some(&hooks),
+        );
         let request_catalogue = is_resident || {
             let links = selection::required_links(&bytes)?;
             links.requests.is_some() || links.transport.is_some()
@@ -648,7 +743,9 @@ fn build_at(
                 clock,
                 scroll || reports,
                 companion,
-                hooks.needs_shown_input(dialogs.is_some()),
+                hooks.needs_shown_input(
+                    dialogs.is_some() || own.config.reveal_results || own.config.text_ranges,
+                ),
             )
         };
         // Swift must pass a registry to every general archive, including a literal
@@ -680,7 +777,10 @@ fn build_at(
             }
         } else if request_catalogue {
             "transport"
-        } else if !dedicated && session_archive.is_none() && catalogue == "rust" {
+        } else if session_archive.is_none()
+            && catalogue == "rust"
+            && (!dedicated || own.is_record() && origin.is_none() && !ibex_carrier)
+        {
             own.base_session(&plan)
         } else {
             "session"
@@ -695,7 +795,12 @@ fn build_at(
             &mut header,
             &mut registry,
         )?;
-        swift_hooks::link_markdown(markdown, &mut sources, &mut header);
+        let moves = reloadable || crate::selection::block_moves(&plan);
+        swift_hooks::link_markdown(markdown, moves, &mut sources, &mut header);
+        sources.swift(
+            textarea && (markdown || hooks.selection_actions),
+            "selection/EditMenu",
+        );
         if paragraphs {
             registry += include_str!("../../swift/InlineParagraph.swift");
         }
@@ -709,7 +814,10 @@ fn build_at(
             development,
             ibex_carrier,
             app_http,
+            app_upload,
+            app_download,
             account_view: account,
+            account_windows: origin.as_ref().is_some_and(|o| o.account_windows),
             ..hooks
         };
         hooks.configure_window_hosts(
@@ -725,21 +833,23 @@ fn build_at(
         );
         let worker_engine = hooks.worker_engine_enabled(
             app_dir,
-            own.is_core() && own.watch_state.is_none(),
-            own.config.button_metrics,
+            own.is_core() && own.watch_state.is_none() && !own.config.uikit.widget_values,
+            own.config.uikit.button_metrics,
             simulator,
         ) && !is_resident
             && origin.is_none()
             && !main_thread_host
+            && !flags.nav_chrome
             && !owner.element_scroll
             && !canvas
             && !companion
             && !own.packages.selected()
             && !own.config.wakelock
-            && !own.config.orientationlock
+            && own.config.event_streams.is_empty()
+            && !own.config.uikit.orientationlock
             && !commands.share
             && !commands.open_url
-            && (!hooks.material || own.config.button_metrics)
+            && (!hooks.material || own.config.uikit.button_metrics)
             && !selection::native_hints(&plan)
             && !selection::requires_label_breaks(&plan)
             && dialogs.is_none()
@@ -748,9 +858,9 @@ fn build_at(
         let sheet = measure && enabled(selection::dialog_sheet);
         let dialog_owner = sheet || measure && enabled(exact_apple_stamp::popovers::has_panel);
         sources.swift(dialog_owner, "swift/DialogOwner");
-        own.config.sheet_return =
+        own.config.uikit.sheet_return =
             sheet && enabled(|p| selection::has_node(p, exact_schema::NodeType::List));
-        if own.config.sheet_return {
+        if own.config.uikit.sheet_return {
             header += "void *exact_clock_shown_list_anchor(void *, const ExactSceneTarget *);\n\
                        void exact_clock_shown_release_anchor(void *);\n\
                        bool exact_clock_shown_resolve_anchor(void *, const void *, ExactSceneTarget *, double *, bool *, bool *);\n";
@@ -771,7 +881,7 @@ fn build_at(
             header += swift_hooks::WORKER_ENGINE_C_HEADER;
             sources.push(root().join("apple/worker/CoreTextMeasure.swift"));
         }
-        if own.config.button_metrics {
+        if own.config.uikit.button_metrics {
             button_metrics::emit(
                 &plan,
                 worker_engine,
@@ -781,6 +891,29 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
+        let page = is_resident
+            || session_archive.is_some_and(|archive| archive.page)
+            || canvas_config.is_some_and(|canvas| canvas.page);
+        own.emit_page(page, worker_engine, &mut header, &mut registry);
+        let activities = session_archive.is_some_and(|archive| archive.activities)
+            || canvas_config.is_some_and(|canvas| canvas.activities);
+        own.emit_activities(
+            activities,
+            worker_engine,
+            app_dir,
+            &manifest,
+            (&mut header, &mut registry),
+        )?;
+        if hooks.field && own.config.range_frames {
+            let prefix = origin.as_ref().map(origin::Origin::view_prefix);
+            let prefix = prefix
+                .unwrap_or_else(|| CapturedInputs::session_prefix(selected_inputs, worker_engine));
+            range_frames::emit(prefix, &mut header, &mut registry);
+            sources.swift(true, "swift/RangeFrames");
+        }
+        if own.config.text_language {
+            text_language::emit(companion, &mut header, &mut registry);
+        }
         registry += frame_health;
         own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
@@ -788,7 +921,7 @@ fn build_at(
         let placement = list_placement::select(&plan, captured, is_resident, &mut sources)?;
         if let Some(selected) = captured_inputs {
             if !app_worlds.is_empty() {
-                selected.emit_worlds(&mut header, &mut registry);
+                selected.emit_worlds(hooks.surfaces, &mut header, &mut registry);
             }
             selected.emit(
                 &mut header,
@@ -801,7 +934,7 @@ fn build_at(
                     companion,
                     accessible: hooks.accessibility,
                     navigation,
-                    back_history: hooks.back_history,
+                    back_history: hooks.back_history || own.config.playback.picture,
                     live_routes: hooks.live_routes(),
                     dialog_owner,
                     core_in_app: navigation && own.is_core(),
@@ -809,12 +942,8 @@ fn build_at(
                     worker: worker_engine,
                 },
             );
-            if hooks.resizable_split() {
-                let prefix = CapturedInputs::session_prefix(Some(selected), false);
-                header +=
-                    &format!("int32_t {prefix}set_split_width(void *, uint32_t, uint32_t);\n");
-                registry +=
-                    &format!("let exact_session_set_split_width = {prefix}set_split_width\n");
+            if hooks.resizable_split() || hooks.hides_panes() {
+                selected.emit_split_width(&mut header, &mut registry);
             }
             if placement {
                 list_placement::emit(selected, companion, &mut header, &mut registry);
@@ -831,21 +960,20 @@ fn build_at(
                 selected.emit_identifiers(&mut header, &mut registry, worker_engine);
             }
         }
-        let mut create = match (is_resident, selected_inputs, text_styles) {
-            (true, _, true) => "exact_host_styled_session".to_owned(),
-            (true, _, false) => "exact_host_session".to_owned(),
-            (false, Some(_), _) => {
+        let style = if text_styles { "_styled" } else { "" };
+        let mut create = match selected_inputs {
+            _ if is_resident => format!("exact_host{style}_session"),
+            Some(_) => {
                 let prefix = CapturedInputs::publisher(companion);
-                let style = if text_styles { "_styled" } else { "" };
                 let scroll = if scroll || reports { "_inputs" } else { "" };
                 format!("{prefix}create{style}{scroll}")
             }
-            (false, None, true) => "exact_session_create_styled".to_owned(),
-            (false, None, false) => "exact_session_create".to_owned(),
+            None => format!("exact_session_create{style}"),
         };
         let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
-        if let Some(prefix) = origin_prefix.filter(|_| native_interactions) {
-            origin::native_entries(prefix, &mut header, &mut registry);
+        if let Some(prefix) = origin_prefix {
+            let host = origin::HostCalls::of(native_input, native_hints, development && observed);
+            host.bind(prefix, &mut header, &mut registry);
         }
         if let Some(mut dialogs) = dialogs {
             dialogs.prefix = origin_prefix.unwrap_or(dialogs.prefix);
@@ -873,7 +1001,10 @@ fn build_at(
             header += &image_header;
             registry += &image_swift;
         }
-        sources.swift(images || media, "image-pipeline/ExactAppFiles");
+        sources.swift(
+            images || media || app_upload || app_download,
+            "image-pipeline/ExactAppFiles",
+        );
         if images {
             images::attach_sources(&mut sources, image_events.any());
         }
@@ -893,12 +1024,12 @@ fn build_at(
                     simulator,
                     clock,
                     probe,
-                    origin.as_ref().and_then(|origin| origin.account.as_deref()),
+                    origin.as_ref().and_then(origin::Origin::signs_in),
                 );
             }
             None if worker_engine => {
                 registry += "func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { ";
-                if own.config.grouped_rows {
+                if own.config.uikit.grouped_rows {
                     registry += "_ = groupedSeparatorEnd; ";
                 }
                 registry += "return exact_worker_create_styled_ctx_inputs(b, n, id, w, h, font, createWorkerCoreTextContext, dropWorkerCoreTextContext, measureWorkerCoreText, appLinks(openAtCreation)) }\n";
@@ -942,6 +1073,8 @@ fn build_at(
         );
         if hooks.field {
             sources.swift(own.config.field_length, "controls/FieldLength");
+            let refuses = own.config.field_length || enabled(selection::field_refuses);
+            sources.swift(refuses, "controls/FieldPaste");
             captured_inputs::emit_field_entries(
                 &mut sources,
                 &mut header,
@@ -956,13 +1089,13 @@ fn build_at(
                     prompt_return: hooks.alerts
                         && hooks.alert_default
                         && (reloadable || flags.prompt_fields),
-                    completion: selection::field_completion(&plan),
+                    completion: enabled(selection::field_completion),
                     image_queue_probe: simulator
                         && matches!(action, BuildAction::LinkImageFieldProbe),
                     commands: commands.field_drain,
                     autofocus: enabled(selection::autofocus),
                     secure: canvas_config.map_or_else(
-                        || shared_inputs || selection::secure_field_text(&plan),
+                        || reloadable || selection::secure_field_text(&plan),
                         |product| product.secure_field,
                     ),
                     shown: captured_inputs.is_some_and(|s| s.shown) || canvas_field_events,
@@ -975,7 +1108,9 @@ fn build_at(
             swift(canvas, "exact_canvas_", CapturedInputs::publisher(false)),
             is_resident && !canvas,
             [
-                flags.field_policy,
+                // An account app is refused if it needs more of the policy than the limit, and its
+                // archive has no installer.
+                flags.field_policy && origin.is_none(),
                 field_submit,
                 keys,
                 hooks.hover,
@@ -985,29 +1120,31 @@ fn build_at(
         hooks.fields_acceptance =
             development && matches!(app, "apple-fields" | "phase-field-composition");
         sources.swift(hooks.field_keys, "keyboard/FieldKeys");
-        sources.swift(hooks.hover, "swift/Hover");
-        sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
+        sources.swift(
+            hooks.field_keys && hooks.key_releases,
+            "keyboard/KeyRelease",
+        );
+        sources.swift(key_surface, "keyboard/KeySurface");
+        if separator_keys {
+            registry += selection::separator_base(key_surface);
+        }
+        sources.swift(key_canvas, "keyboard/KeyCanvas");
+        sources.focus(key_surface);
+        sources.swift(hooks.hover, "hover/Hover");
+        let hover_event = reloadable || plan.takes_event_record(exact_plan::EventKind::Hover, 1);
+        sources.swift(hooks.hover && hover_event, "hover/HoverBox");
+        let character = reloadable || plan.names_character();
+        swift_link::context_sources(&mut sources, &hooks, character, own.is_tier2());
+        hooks.add_field_checks(&mut sources, commands.selection_results);
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
-        sources.swift(hooks.group_opacity, "swift/GroupOpacity");
+        sources.swift(hooks.group_opacity, "shadow/GroupOpacity");
         sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");
         sources.swift(hooks.heading, "swift/Heading");
         hooks.accessibility_acceptance =
             hooks.accessibility && development && (accessibility_fixture || is_resident && !canvas);
-        if hooks.accessibility {
-            let accessibility = swift(
-                images,
-                exact_scene_images::ACCESSIBILITY_SWIFT,
-                exact_scene::ACCESSIBILITY_SWIFT,
-            );
-            let file = out.join("SceneAccessibility.swift");
-            fs::write(&file, accessibility).map_err(|e| e.to_string())?;
-            sources.push(file);
-            sources.push(root().join("apple/accessibility/Accessibility.swift"));
-            if hooks.accessibility_acceptance {
-                sources.group("tool/tests/accessibility", &["Checks", "Reference", "Tree"]);
-            }
-        }
+        sources.swift(hooks.access_options, "accessibility/AccessOptions");
+        hooks.attach_accessibility(&out, &plan, (images, reloadable), &mut sources)?;
         sources.swift(
             hooks.image_accessibility_acceptance,
             "tool/tests/images/MixedChecks",
@@ -1020,14 +1157,14 @@ fn build_at(
             app_dir,
             simulator,
             &plan,
-            reloadable || own.config.delivery_check || origin.is_some(),
+            reloadable || own.config.uikit.delivery_check || origin.is_some(),
             &mut header,
             &mut sources,
         );
         own.config.ibex_carrier = ibex_carrier;
         header += &delivery_header;
         own.select_plan_updates(
-            own.config.delivery_check || is_resident,
+            own.config.uikit.delivery_check || is_resident,
             app_bytecode.as_deref(),
         );
         auth = auth::prepare(&manifest, &mut header, &mut sources)?;
@@ -1056,7 +1193,9 @@ fn build_at(
             captured_clock: ordinary_resident
                 || canvas_config.is_some_and(|c| c.clock)
                 || captured_inputs.is_some_and(|s| s.clock),
-            world_selector: world_surface_selector(&plan, default_world),
+            frame_timers: enabled(selection::frame_timers),
+            world_selector: world_surface_selector(&plan, default_world)
+                + &drawn_selector(&app_worlds),
             contact_surfaces: contact_surfaces.clone(),
             canvas_field_events,
             observation: simulator_checks || hooks.notes_acceptance,
@@ -1068,27 +1207,47 @@ fn build_at(
             auth: auth.as_deref().map(auth::hooks),
             ..hooks
         };
-        hooks.prepare_background(&identifier, &manifest, &plan, app_bytecode.as_deref())?;
+        let target = exact_module_schema::Target::Ios;
+        hooks.icon_items = exact_module_schema::local::info_keys(&manifest.json, target)?
+            .keys()
+            .any(|key| key.starts_with("UIApplicationShortcutItems"));
+        if origin.is_some() {
+            // An app with collections opens at its first page and takes no address.
+            (hooks.icon_rows, hooks.icon_items) = (false, false);
+        }
+        hooks.prepare_background(
+            &identifier,
+            &manifest,
+            &plan,
+            app_bytecode.as_deref(),
+            own.packages.launches(),
+        )?;
         hooks.select_image_readers(&plan, reloadable);
+        keyboard_host = hooks.keyboard_host();
+        sources.swift(
+            keyboard_host && enabled(selection::keyboard_drag),
+            "keyboard/KeyboardDrag",
+        );
         hooks.select_editors(search && origin.is_none(), keyboard_host, &mut sources);
         let chrome = flags.nav_chrome;
-        let menus = own.config.bar_menus && hooks.alerts;
+        let menus = own.config.uikit.bar_menus && hooks.alerts;
         let popover = [exact_schema::PropId::ContextPopover];
         let contexts = hooks.hrefs && (reloadable || selection::native_property(&plan, &popover));
         hooks.select_chrome_extras(chrome, &plan, reloadable, &mut sources);
         own.config.header_default = hooks.header_default;
         hooks.select_menus(&mut registry, &mut sources, chrome, menus, contexts);
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
+        sources.element_actions();
         if own.packages.push_notifications() {
             let environment = swift(simulator || development, "sandbox", "production");
             registry += &format!("let exactPushEnvironment = {environment:?}\n");
             sources.push(root().join("modules/packages/notifications/swift/PushDelegate.swift"));
         }
         hooks.emit(&mut registry);
-        own.link_watch_state(&mut registry, &mut sources);
+        own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);
         let prefix = haptics::action_prefix(origin.as_ref(), selected_inputs, worker_engine);
-        if own.config.delivery_check {
+        if own.config.uikit.delivery_check {
             delivery::link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
@@ -1097,6 +1256,15 @@ fn build_at(
         }
         own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
+        own.link_streams(prefix, &mut header, &mut registry, &mut sources);
+        own.link_sounds(
+            prefix,
+            &plan,
+            &manifest.json,
+            &mut header,
+            &mut registry,
+            &mut sources,
+        );
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(
             haptic_commands.then_some(prefix),
@@ -1117,28 +1285,13 @@ fn build_at(
         );
         if let Some(target) = app_target {
             share_target::link(&target.json, &identifier, &mut registry, &mut sources);
-            if let Some(entry) = crate::admit::fresh_entry(&plan, &target.json)? {
-                registry += &format!(
-                    "func freshWindowLocation(_: ScreenController) -> String {{ {entry:?} }}\n"
-                );
-            }
         }
         fs::write(out.join("Links.h"), header).map_err(|e| e.to_string())?;
         fs::write(out.join("Links.swift"), registry).map_err(|e| e.to_string())?;
         sources.push(out.join("Links.swift"));
         if development {
-            fs::write(
-                bundle.join("hello.sites"),
-                development_sites(&map, &bytes, origin.as_ref())?,
-            )
-            .map_err(|e| e.to_string())?;
-            if is_resident {
-                fs::write(
-                    bundle.join("hello.selections"),
-                    map.selection_table(&bytes, app_dir)?,
-                )
-                .map_err(|e| e.to_string())?;
-            }
+            let origin = origin.as_ref();
+            publication::stage_tables(&bundle, app_dir, &map, &bytes, origin, is_resident)?;
         }
         images::refresh_assets(
             &bundle,
@@ -1147,8 +1300,11 @@ fn build_at(
             images
                 || canvas
                 || media
+                || own.config.sounds
                 || !hooks.app_fonts.is_empty()
-                || selection::drag_assets(&plan),
+                || images::declared(&manifest)
+                || selection::drag_assets(&plan)
+                || exact_module_schema::local::maps::has_layers(&plan),
         )?;
         haptics.stage(&bundle)?;
         publication::stage_font_stacks(&bundle, &plan)?;
@@ -1158,37 +1314,33 @@ fn build_at(
             origin.as_ref(),
             &bytes,
             app_bytecode.as_deref(),
+            own.config.event_streams.is_empty(),
         )?;
         if app == "notes" {
             fs::write(bundle.join("fixtures.json"), "[]").map_err(|e| e.to_string())?;
         }
-        let (scene_h, scene_swift) = own.scene_headers(
+        let headers = own.scene_headers(
             flags.scene_admission,
             vectors,
             native_hints,
             typography,
             images || companion,
         );
-        fs::write(out.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
-        for (selected, name, text) in [
-            (own.is_tier2(), "ExglWire.swift", EXGL_SWIFT),
-            (hooks.box_shadow, "ShadowWire.swift", SHADOW_SWIFT),
-            (hooks.motion, "MotionWire.swift", MOTION_SWIFT),
-            (true, "Scene.swift", scene_swift),
-        ] {
-            if selected {
-                let file = out.join(name);
-                fs::write(&file, text).map_err(|e| e.to_string())?;
-                sources.push(file);
-            }
-        }
-        let appliers = ["Applier", "ApplierTake", "ApplierApply", "Snapshot"];
-        sources.group("swift", &appliers);
-        sources.push(root().join("apple/scene/SceneReads.swift"));
+        let wires = (own.is_tier2(), hooks.box_shadow, hooks.motion);
+        scene_headers::write(&out, headers, wires, &mut sources)?;
+        sources.extend(appliers.map(|file| root().join("apple").join(file)));
+        hooks.attach_window_sources(&mut sources);
+        link_moments(&out, &mut sources).map_err(|e| e.to_string())?;
         if simulator_dev && own.packages.selected() && !own.packages.can_reuse_host() && !hooks.sdui
         {
             cache = out.parent().map(Path::to_owned);
             jobs = own.packages.simulator_jobs(&out, &manifest.id)?;
+        }
+        #[cfg(test)]
+        if let BuildAction::ListSwift(_, linked) = action {
+            own.mark(&mut sources);
+            linked.record(&sources, &hooks, &flags, &own)?;
+            return Ok(None);
         }
         if launch_transport {
             let carrier_prefix = if worker_engine {
@@ -1206,7 +1358,6 @@ fn build_at(
                 &mut sources,
             )?;
         }
-        hooks.attach_window_sources(&mut sources);
         hooks
     } else {
         sources.push(root().join("apple/swift/Reference.swift"));
@@ -1218,13 +1369,15 @@ fn build_at(
             alerts: is_resident,
             visual_effects: is_resident,
             snap: is_resident,
+            scrolls_left: is_resident,
             hrefs: is_resident,
             viewport: is_resident,
             ..Default::default()
         }
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
-    let result = swift_link::compile_and_link(
+    let keeps = simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });
+    let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
             share_code: share_code.as_ref(),
             flags,
@@ -1261,6 +1414,7 @@ fn build_at(
             probe,
             selected_inputs,
             app_worlds: &app_worlds,
+            given: &given,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),
@@ -1273,6 +1427,7 @@ fn build_at(
         },
         sources,
         action,
+        keeps,
     )?;
     if let (Some(stage), Some(_)) = (stage, &result) {
         let record = stage.path().join("product.json");
@@ -1294,3 +1449,6 @@ mod origin_tests;
 
 #[cfg(test)]
 mod origin_product_tests;
+
+#[cfg(test)]
+mod prebuilt_reader_tests;

@@ -1,7 +1,10 @@
 import UIKit
 
 private func finishSelectPicks(_: some UIView) {}
-private func consumeSheetLayout(_: some UIView) -> Bool { false }
+private func offerDefaultFocus(_: some UIView) {}
+private func refreshAccessActions(_: some UIView, _: Revision) {}
+private func refreshAccessDetails(_: some UIView, _: Revision) {}
+private func refreshSpokenText(_: some UIView, _: Revision?) {}
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
@@ -34,11 +37,7 @@ extension SessionView {
     }
     failure = nil
   }
-  private func drainImmediateCommands() {
-    drainHapticCommands(self)
-    drainDeliveryChecks(self)
-    drainClipboardWrites(self)
-  }
+  private func drainImmediateCommands() { drainLinkedCommands(self) }
   @discardableResult
   private func applyFieldCommands<T>(_ session: T, _ ack: ExactSceneAcknowledgement?) -> Bool {
     false
@@ -60,8 +59,8 @@ extension SessionView {
   #endif
 
   func take(resizingDialog: Bool = false) {
-    // A field's acknowledgement takes a keyboard resize after the edit is current.
-    guard !applyingFieldRevision else { return drainImmediateCommands() }
+    // The acknowledgement of the revision being applied takes what changes meanwhile.
+    guard !applyingRevision else { return drainImmediateCommands() }
     #if VIEWPORT && DEVELOPMENT
       operationWork["viewport-takes", default: 0] += 1
     #endif
@@ -112,6 +111,11 @@ extension SessionView {
     let sequence = publication.sequence
     drainImmediateCommands()
     syncScreenRequests(self)
+    saveWidgetValues(self)
+    #if VIEWPORT
+      let priorPlaced = placedViewport
+      if error.isEmpty { placedViewport = viewport }
+    #endif
     guard let raw = taken else {
       if error.isEmpty, sequence == publication.sequence { finishSelectPicks(self) }
       if sequence == publication.sequence { settleSheetReturn(self, error.isEmpty) }
@@ -136,6 +140,9 @@ extension SessionView {
         refreshUnpublishedPadding(self)
         drainWorldCommands()
         guard sequence == publication.sequence else { return }
+        // An answer or a timer can open or close a window and change nothing on the screen.
+        drainWindowIntents()
+        guard hatchSessionAlive(self, session), sequence == publication.sequence else { return }
       }
       #if FIELD
         settleFields(queuedEdits)
@@ -150,6 +157,7 @@ extension SessionView {
       #endif
       return
     }
+    let autofocus: [UInt32]
     #if CANVAS
       let canvasFrame = CanvasFrame(raw)
       var revision = Revision(canvasFrame)
@@ -158,7 +166,9 @@ extension SessionView {
       defer { CATransaction.commit() }
     #else
       var revision = Revision(raw)
-      let autofocus: [UInt32]
+      // This opens the run loop's own transaction. Without it, the first nested transaction to
+      // commit would show its part of the frame before the rest (LLP 1250.000 D2).
+      CATransaction.setDisableActions(CATransaction.disableActions())
     #endif
     seedCanvasRevision(&revision)
     let intersections = pendingIntersections(self, revision)
@@ -173,8 +183,9 @@ extension SessionView {
             throw NSError(domain: stringBytes { exact_snapshot_error(snapshot.raw, $0) }, code: 1)
           }
           publishShownInputs(snapshot, session)
+          autofocus = []
         } else {
-          try withHatchApply(self) { try apply(revision) }
+          autofocus = try withHatchApply(self) { try apply(revision) }
         }
         guard hatchSessionAlive(self, session) else { return }
         canvasFrame.present(self, revision: revision.header.revision)
@@ -193,6 +204,9 @@ extension SessionView {
       #endif
       guard hatchSessionAlive(self, session) else { return }
     } catch {
+      #if VIEWPORT
+        placedViewport = priorPlaced
+      #endif
       guard hatchSessionAlive(self, session) else { return }
       intersections.apply(self, false)
       notifyCanvasRefused(error)
@@ -244,8 +258,12 @@ extension SessionView {
     observeLaunchCommit(self, revision.header.revision)
     markDeliveryFirstPixel(self)
     syncTestIdentifiers(session)
+    refreshAccessActions(self, revision)
+    refreshAccessDetails(self, revision)
+    refreshSpokenText(self, revision)
     guard hatchSessionAlive(self, session) else { return }
     renewNearbyImagesHook(self)
+    takeLaterRowsHook(self, revision)
     captureViewportFrame(revision.header.revision)
     // The acknowledgement is after this turn's layout and before another input turn.
     // Back waits for the outgoing bar items to disappear, even after didShow.
@@ -256,6 +274,8 @@ extension SessionView {
       beginHatchBorrow(self)
       defer { endHatchBorrow(self) }
       self.layoutIfNeeded()
+      // That layout can settle this revision and take the next.
+      guard self.acknowledgement === observer else { return }
       self.notifyLateScrollFrame()
       #if ALERTS
         if self.dialogues.moving { return }
@@ -311,13 +331,10 @@ extension SessionView {
       // Placement precedes the turn's reveals, which supersede it (LLP 1172.002.001).
       if accepted && !fields.placed { applyListPlacementsHook(self) }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
-      #if !CANVAS
-        if accepted, !(fields.finish(self, session) ?? self.applyFieldCommands(session, ack)) {
-          self.applyAutofocus(autofocus, owner: session)
-        }
-      #endif
+      if accepted, !(fields.finish(self, session) ?? self.applyFieldCommands(session, ack)) {
+        self.applyAutofocus(autofocus, owner: session)
+      }
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
-      let takeSheetLayout = consumeSheetLayout(self)
       intersections.apply(self, accepted)
       self.acknowledgement = nil
       setViewportAck(self, nil)
@@ -339,7 +356,8 @@ extension SessionView {
         if accepted { held.forEach { $0() } }
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
-      let tookOwnerLayout = (takePushLayout || takeSheetLayout) && accepted
+      if accepted { offerDefaultFocus(self) }
+      let tookOwnerLayout = takePushLayout && accepted
       if tookOwnerLayout { self.take() }
       #if IMAGES
         let flushedButtonFaces =
@@ -373,6 +391,8 @@ extension SessionView {
   }
 
   private func pointerPress<T>(_ target: T, value: String) -> Bool { false }
+  // A plan with selection actions links the concrete overload.
+  @inline(__always) private func addPressRange<T>(_: T, to value: inout String) {}
 
   func controlPress(_ control: UIControl, value: String) {
     guard let snapshot = snapshot,
@@ -431,8 +451,10 @@ extension SessionView {
     _ node: UInt32?, target: ExactSceneTarget, snapshot: Snapshot? = nil,
     shown: CapturedPress? = nil, value: String
   ) {
+    var value = value
     if let node {
       if followHref(node) { return }
+      addPressRange(node, to: &value)
       #if ALERTS
         if dialogues.activate(node, value: value) { return }
       #endif
@@ -489,7 +511,7 @@ extension SessionView {
         return
       }
       let ready =
-        self.acknowledgement == nil && !self.publication.unapplied && !self.applyingFieldRevision
+        self.acknowledgement == nil && !self.publication.unapplied && !self.applyingRevision
       // A recorded input turn requests a take even when it only changed focus.
       var publish = true
       #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
@@ -547,9 +569,9 @@ extension SessionView {
 // Without `delivery.json` there is no first-pixel hook; `Links.swift`'s outranks this one.
 private func markDeliveryFirstPixel(_: some UIView) {}
 private func pumpIbexCarrier(_: some UIView) -> Bool { false }
-private func drainDeliveryChecks(_: some UIView) {}
-private func drainHapticCommands(_: some UIView) {}
+private func drainLinkedCommands(_: some UIView) {}
 @MainActor private func resumeImageLoadHost(_: some UIView) {}
+@MainActor private func takeLaterRowsHook(_: some UIView, _: Revision) {}
 @MainActor private func beginRefreshPostedTurnHook(_: some UIView) -> UInt64 { 0 }
 @MainActor private func reconcileRefreshHost(_: some UIView, _: UInt64) {}
 private struct NoIntersections {
@@ -564,13 +586,12 @@ private func renewNearbyImagesHook(_: some UIView) {}
 func applyListPlacementsHook(_: some UIView) {}
 @MainActor private func finishListRestHook(_: some UIView) {}
 
-private func drainClipboardWrites(_: some UIView) {}
-
 private func completeModuleCommands(_: some UIView, _: Bool) {}
 
 private func activateNativeModules(_: some UIView) {}
 
 @MainActor private func syncScreenRequests(_: some UIView) {}
+@MainActor private func saveWidgetValues(_: some UIView) {}
 private func sampleViewGeometry(_: some UIView) -> Bool { false }
 @MainActor @inline(__always) func settleFoldDisplay<T: UIView>(_: T) {}
 @inline(__always) private func beginHatchBorrow<T: UIView>(_: T) {}

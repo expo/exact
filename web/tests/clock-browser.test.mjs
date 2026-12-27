@@ -45,7 +45,9 @@ for(const tabs of [false,true])test(`clock ${tabs?'tabs visit':'single root'} br
       ['fires every keystroke',s=>s.replace('n+t.d','n')],
       ['fires after retirement',s=>s.replace('if(k!==t.k)', 'if(k!==null&&k!==t.k)')],
       ['never cancels on rearm',s=>s.replace('c.clear(h);','')],
-      ['admits without helper',s=>s.replace(/const T=[\s\S]*?const session=/,'const session='), 'route', /ReferenceError/],
+      // A refused turn keeps its error to itself, so this seed also reports it.
+      ['admits without helper',s=>s.replace(/const T=[\s\S]*?(const session=[\s\S]*?turn\.error=error;)/,
+        '$1self.clockError??=error;'), 'route', /ReferenceError/],
       ['detached owner',s=>s.replace('if(s!==z||hidden||!r.isConnected)', 'if(s!==z||hidden)'), 'mount'],
     ];
     for(const [name,mutate,retirement,error] of seeds){
@@ -265,6 +267,14 @@ test('the document samples wall time and viewport on the same session clock', as
     expect(await page.getByTestId('locale').textContent()).toBe('fr-CA');
     expect(await page.getByTestId('format').textContent()).toBe(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().locale));
     expect(await page.getByTestId('zone').textContent()).toBe('America/New_York');
+    expect(await value('week')).toBe(7);
+    const german = await page.context().browser().newContext({locale: 'de-DE'});
+    try {
+      const other = await german.newPage();
+      await other.goto(url);
+      await other.waitForFunction(() => document.querySelector('[data-testid="locale"]')?.textContent === 'de-DE');
+      expect(await other.getByTestId('week').textContent()).toBe('1');
+    } finally { await german.close(); }
     expect(await page.getByTestId('resolved').textContent()).toBe('fr-CA');
     const seed = await value('seed');
     expect(seed >>> 0).toBe(seed);
@@ -397,4 +407,68 @@ test('a computed retry delay is sampled only on arm and refuses invalid commits'
     }
     console.info('Removing the interval check admitted ' + invalid.join(', '));
   });
+}, 60000);
+
+const poller = task => `component App:
+  state pace = 1000
+  state log = ""
+  action poll:
+    log = \`\${log}\${pace},\`
+  action slow(ms: number):
+    pace = ms
+  view:
+    column:
+      text log testId="log"
+      text pace.toString() testId="pace"
+      for ms in [4999.5, 0, 0.5, 4294967295.5] key=ms:
+        button ms.toString() press=slow(ms) testId=\`slow-\${ms}\`
+      button "NaN" press=slow(0 / 0) testId="slow-NaN"
+${task}`;
+const own = gate => poller(`  task poller ${gate}:\n    every(pace, poll)\n`);
+const child = poller(`      for row in ["a"] key=row:
+        Poller(pace=pace, poll=poll)
+component Poller(pace: number, poll: action):
+  state seen = 0
+  action tick:
+    seen = seen + 1
+    poll()
+  task poller key=pace:
+    every(pace, tick)
+  view:
+    text seen.toString() testId="seen"
+`);
+
+for (const [name, source, later, keyed] of [
+  ['a keyed interval', own('key=(pace > 0 ? pace : 0)'), [7000, 12000], true],
+  ['an interval of a mounted row', child, [7000, 12000], true],
+  ['a mount interval', own('mount'), [3000, 4000], false],
+]) test(name + ' is read when the task arms', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-interval-'));
+  try {
+    writeFileSync(resolve(dir, 'poll.contract'), source);
+    await withClockPage(resolve(dir, 'poll.contract'), {}, async (page, url) => {
+      await page.addInitScript({content: injected + 'globalThis.deadlines=()=>[...queue.values()].map(t=>t.at);'});
+      const press = id => page.getByTestId(id).dispatchEvent('click');
+      const read = id => page.getByTestId(id).textContent();
+      const pending = () => page.evaluate('deadlines()');
+      const next = async at => {
+        expect(await pending()).toEqual([at]);
+        await page.evaluate(at => advance(at), at);
+      };
+      await page.goto(url);
+      await page.waitForFunction(() => !!document.querySelector('[data-testid=slow-0]')?.onclick);
+      await next(1000);
+      await next(2000);
+      expect(await read('log')).toBe('1000,1000,');
+      if (keyed) for (const id of ['slow-0', 'slow-0.5', 'slow-4294967295.5', 'slow-NaN']) {
+        await press(id);
+        expect(await read('pace'), id).toBe('1000');
+        expect(await pending(), id).toEqual([3000]);
+      }
+      await press('slow-4999.5');
+      expect(await read('pace')).toBe('4999.5');
+      for (const at of later) await next(at);
+      expect(await read('log')).toBe('1000,1000,4999.5,4999.5,');
+    });
+  } finally { rmSync(dir, {recursive: true, force: true}); }
 }, 60000);

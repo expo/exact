@@ -21,13 +21,13 @@ class GrowingTextArea: SceneTextArea {
       let id = UInt32(clamping: tag)
       let scene = textInputHost?.snapshot
       let hints: ExactSceneFieldHints? = scene?.row(id, .fieldhints)
-      let row: ExactSceneTextStyle? = hints?.content_sizing == 1 ? scene?.row(id, .textstyle) : nil
-      let next = row.flatMap { r in
-        r.line_height_set == 0 && r.spacing == 0
-          ? nil
-          : Line(
-            font: font, height: r.line_height_set == 0 ? nil : CGFloat(r.line_height),
-            spacing: CGFloat(r.spacing), alignment: textAlignment)
+      let row: ExactSceneTextStyle? = scene?.row(id, .textstyle)
+      let next = row.flatMap { r -> Line? in
+        let authored = hints?.content_sizing == 1 ? CGFloat(r.line_height) : nil
+        let height = r.line_height_set == 0 ? normalLineHeight(font) : authored
+        guard height != nil || r.spacing != 0 else { return nil }
+        return Line(
+          font: font, height: height, spacing: CGFloat(r.spacing), alignment: textAlignment)
       }
       if line != next {
         line = next
@@ -51,8 +51,7 @@ class GrowingTextArea: SceneTextArea {
       guard let line else { return }
       placeholderLabel.attributedText = NSAttributedString(
         string: value,
-        attributes: lineAttributes(
-          line.font, line.height, line.alignment, .byWordWrapping, line.spacing))
+        attributes: editorLineAttributes(line.font, line.height, line.alignment, line.spacing))
     }
   #endif
 

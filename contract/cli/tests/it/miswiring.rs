@@ -345,7 +345,7 @@ fn warned_file(name: &str, src: &str) -> Vec<(String, u32, String)> {
 fn an_image_source_that_is_neither_a_symbol_nor_a_file_is_named_with_its_repair() {
     // habit-tracker, `EmptyState(symbol="sparkles")` drew a blank, and event-rsvp's
     // `symbol="calendar"` the same; the warning points at the call's own line.
-    let src = "use EmptyState from \"exact:content\"\ncomponent App\n  view\n    column\n      EmptyState(symbol=\"sparkles\", title=\"Nothing\", message=\"Add one\")\n      image \"gear\"\n      image \"banner\"\n";
+    let src = "use EmptyState from \"exact:content\"\ncomponent App\n  view\n    column\n      EmptyState(symbol=\"sparkles\", title=\"Nothing\", message=\"Add one\")\n      image \"gear\" alt=\"\"\n      image \"banner\" alt=\"\"\n";
     let got = warned_file("blank", src);
     assert_eq!(
         got.iter()
@@ -363,7 +363,7 @@ fn an_image_source_that_is_neither_a_symbol_nor_a_file_is_named_with_its_repair(
         "{got:?}"
     );
     // A role, an Apple name, a file, a URL, a computed source: all drawn.
-    let fine = "component App\n  state s = \"x\"\n  view\n    column\n      image \"symbol:heart\"\n      image \"symbol:sf/heart.text.square\"\n      image \"logo.png\"\n      image \"/img/logo\"\n      image \"https://example.com/a\"\n      image s\n";
+    let fine = "component App\n  state s = \"x\"\n  view\n    column\n      image \"symbol:heart\" alt=\"\"\n      image \"symbol:sf/heart.text.square\" alt=\"\"\n      image \"logo.png\" alt=\"\"\n      image \"/img/logo\" alt=\"\"\n      image \"https://example.com/a\" alt=\"\"\n      image s alt=\"\"\n";
     assert_eq!(warned(fine), []);
 }
 
@@ -390,6 +390,13 @@ const BUTTON: &str =
 /// The fixture with `extra` in the welcome route after Continue.
 fn beside(extra: &str) -> String {
     first_screen(LEAVE, WELCOME).replace(BUTTON, &format!("{BUTTON}{extra}"))
+}
+
+/// The welcome at `/` drawn by an `outlet`, with `guard` under its route.
+fn outlet(guard: &str) -> String {
+    format!(
+        "routes nav\n  welcome \"/\" Welcome{guard}\n  habits \"/habits\" Habits\ncomponent App\n  state ready = true\n  view\n    main navigationKey=`${{top(nav).id}}` navigationBack=\"\" width=\"100%\" height=\"100%\"\n      outlet\ncomponent Welcome\n  action begin\n{LEAVE}  view\n    column\n      button press=begin testId=\"continue\"\n        text \"Continue\"\ncomponent Habits\n  view\n    text \"Habits\"\n"
+    )
 }
 
 #[test]
@@ -429,6 +436,8 @@ fn a_replace_the_router_refuses_at_launch_is_named_with_its_repair() {
         // A list, which a wide window shows beside a pushed screen: none is
         // pushed before the press.
         ("a split", beside("            list\n              text \"Rows\"\n")),
+        ("an outlet", outlet("")),
+        ("an outlet with a guarded launch screen", outlet("\n    when ready else redirect habits")),
         ("a task that is refused", first_screen(LEAVE, WELCOME).replace("  action begin\n", "  task t mount\n    after(1, resume)\n  action resume\n    if welcomed\n      nav = replace(nav, path(\"habits\"))\n  action begin\n")),
     ] {
         let named = warned(&src).into_iter().filter(|(id, _)| id == ROOT).count();
@@ -499,7 +508,7 @@ fn a_replace_that_may_not_be_refused_or_reached_at_launch_is_not_named() {
     }
     // A launch at `/` that opens no root alone (here `notfound` over the first
     // tab's root), and tabs, whose panels are made as the tablist selects them.
-    let src = "routes nav\n  tab welcome \"/a b/one\"\n  section \"/a%20b/:id\"\n  notfound\ncomponent App\n  action begin\n    nav = replace(nav, path(\"section\", \"one\"))\n  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"\" width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        if e.name == \"welcome\"\n          column navigationKey=`${e.id}` position=\"absolute\" inset=0\n            button press=begin\n              text \"Continue\"\n";
+    let src = "routes nav\n  tab welcome \"/a b/one\"\n  section \"/a%20b/:id\"\n  notfound\ncomponent App\n  action begin\n    nav = replace(nav, path(\"section\", \"two\"))\n  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"\" width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        if e.name == \"welcome\"\n          column navigationKey=`${e.id}` position=\"absolute\" inset=0\n            button press=begin\n              text \"Continue\"\n";
     assert_eq!(warned(src), [], "{src}");
     let src = "routes nav\n  tab today \"/\"\n  tab history \"/history\"\ncomponent App\n  action see\n    nav = replace(nav, path(\"history\"))\n  view\n    main navigationKey=`${top(nav).id}` navigationBack=\"\"\n      column\n        for t in nav.tabs key=t.name\n          column role=\"tabpanel\" id=`panel-${t.name}`\n            for e in t.stack key=e.id\n              column navigationKey=`${e.id}`\n                if e.name == \"today\"\n                  button press=see\n                    text \"History\"\n      row role=\"tablist\"\n        button role=\"tab\" aria-controls=\"panel-today\" aria-selected=(nav.tab == \"today\")\n          text \"Today\"\n        button role=\"tab\" aria-controls=\"panel-history\" aria-selected=(nav.tab == \"history\")\n          text \"History\"\n";
     assert_eq!(warned(src), [], "{src}");
@@ -693,7 +702,25 @@ fn a_geometry_read_of_an_id_no_element_has_is_named() {
     assert!(messages(&src)[0].contains("did you mean `frame(\"bay\")`?"));
     // Nothing near: the repair alone.
     let src = geometry("frame(\"nowhere\")", "column id=\"bay\"");
-    assert!(messages(&src)[0].ends_with("give the element to read `id=\"nowhere\"`"));
+    assert!(messages(&src)[0].ends_with("give the element `id=\"nowhere\"`"));
+}
+
+#[test]
+fn a_language_read_of_an_id_no_element_has_names_what_it_answers() {
+    let app = |id: &str| {
+        let read = format!("  state lang = \"\"\n  action look\n    lang = langOf(\"{id}\")\n");
+        let view = "  view\n    column lang=\"ja\" id=\"quote\"\n      button \"Look\" press=look\n        text lang\n";
+        format!("component App\n{read}{view}")
+    };
+    assert_eq!(warned(&app("quote")), []);
+    let src = app("quotes");
+    assert_eq!(warned(&src), [(GEOMETRY.to_string(), 4)]);
+    let m = &messages(&src)[0];
+    assert!(
+        m.contains("the read answers the page's language on every host"),
+        "{m}"
+    );
+    assert!(m.contains("did you mean `langOf(\"quote\")`?"), "{m}");
 }
 
 /// What the compiler cannot see through is given the benefit of the doubt: a
@@ -734,6 +761,59 @@ fn a_geometry_read_in_a_child_is_checked_against_the_whole_view() {
     let src = app("frame(\"pane\")");
     assert_eq!(warned(&src), [(GEOMETRY.to_string(), 13)]);
     assert!(messages(&src)[0].contains("did you mean `frame(\"panel\")`?"));
+}
+
+const COMMAND: &str = "lower-command-id";
+
+/// A command whose literal id no element has does nothing, whatever its name.
+#[test]
+fn a_command_to_an_id_no_element_has_is_named() {
+    let app = |command: &str, attr: &str| {
+        format!("component App\n  action act\n    {command}\n  view\n    column\n      dialog {attr} aria-label=\"Ask\"\n        text \"Ask\"\n      button press=act\n        text \"Act\"\n")
+    };
+    for command in [
+        "scrollIntoView(\"ask\", block=\"end\", behavior=\"smooth\")",
+        "scrollBy(\"ask\", 0, 40)",
+        "focus(\"ask\")",
+        "showModal(\"ask\")",
+        "close(\"ask\")",
+    ] {
+        let src = app(command, "testId=\"ask\"");
+        assert_eq!(warned(&src), [(COMMAND.to_string(), 3)], "{command}");
+        let m = &messages(&src)[0];
+        assert!(
+            m.contains("so the command does nothing, except that Linux and Windows"),
+            "{m}"
+        );
+        assert!(
+            m.contains("`testId=\"ask\"` names an element for tests"),
+            "{m}"
+        );
+        for there in ["id=\"ask\"", "id=\"ask\" testId=\"other\"", "id=`a${1}`"] {
+            assert_eq!(warned(&app(command, there)), [], "{command} {there}");
+        }
+    }
+    // No element's id: a scroll of the page, a text and a computed name.
+    for command in ["scrollBy(0, 40)", "copyText(\"ask\")", "focus(`a${1}`)"] {
+        assert_eq!(warned(&app(command, "id=\"b\"")), [], "{command}");
+    }
+}
+
+/// The panels of `tabs` have an `id` that the compiler writes, `panel-${name}`.
+#[test]
+fn a_computed_id_is_only_a_name_that_its_text_allows() {
+    let app = |id: &str, attr: &str| {
+        format!("component App\n  action act\n    focus(\"{id}\")\n  view\n    column\n      button \"Act\" press=act\n      for n in [1, 2] key=n\n        text \"Row\" {attr}\n")
+    };
+    for (id, attr, named) in [
+        ("save", "id=`panel-${n}`", true),
+        ("panel-3", "id=`panel-${n}`", false),
+        ("save", "id=`${n}-row`", true),
+        ("9-row", "id=`${n}-row`", false),
+        ("save", "id=`${n}`", false),
+    ] {
+        assert_eq!(!warned(&app(id, attr)).is_empty(), named, "{id} {attr}");
+    }
 }
 
 const NAVIGATION_BACK: &str = "lower-navigation-back-id";

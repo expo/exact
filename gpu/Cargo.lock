@@ -210,14 +210,23 @@ dependencies = [
 name = "exact-gpu-bake"
 version = "0.1.0"
 dependencies = [
+ "exact-gpu-cells",
  "exact-gpu-device",
  "exact-gpu-manifest",
+ "exact-gpu-surface",
  "exact-gpu-web-fixture",
  "exact-gpu-wgpu",
  "naga 31.0.1",
  "naga-types 31.0.1",
  "pollster",
  "spirv",
+]
+
+[[package]]
+name = "exact-gpu-cells"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-surface",
 ]
 
 [[package]]
@@ -288,6 +297,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-gpu-surface"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-device",
+]
+
+[[package]]
 name = "exact-gpu-vulkan"
 version = "0.1.0"
 dependencies = [
@@ -330,11 +346,21 @@ dependencies = [
 name = "exact-gpu-wgpu"
 version = "0.1.0"
 dependencies = [
+ "exact-gpu-cells",
  "exact-gpu-device",
+ "exact-gpu-surface",
  "exact-gpu-web-fixture",
  "pollster",
  "wgpu 30.0.2",
  "wgpu 31.0.1",
+]
+
+[[package]]
+name = "exact-web-surface"
+version = "0.1.0"
+dependencies = [
+ "exact-gpu-device",
+ "exact-gpu-surface",
 ]
 
 [[package]]

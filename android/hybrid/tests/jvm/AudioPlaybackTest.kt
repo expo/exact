@@ -1,26 +1,44 @@
 package exact.android
 
+import android.content.Context
 import android.content.Intent
+import android.graphics.ImageDecoder
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.session.MediaSession
 import android.os.Handler
+import com.sun.net.httpserver.HttpServer
 import exact.android.VideoPlaybackTest.Clip
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import kotlin.math.roundToInt
 
 /** Leaves the screen with sounds that share the system controls with each other and with a video. */
 internal object AudioPlaybackTest {
     private const val PAUSED = 1
     private const val MUTED = 1 shl 2
     private const val COVERED = 1 shl 6
+    private const val TICKS = 1 shl 8
     private const val SONG = "https://example.org/song.mp3"
 
-    private class Row(val node: Int, val flags: Int = 0, val volume: Float = 1f, val payload: String = SONG)
+    class Row(
+        val node: Int, val flags: Int = 0, val volume: Float = 1f, val payload: String = SONG,
+        val id: String = "", val rate: Float = 1f,
+    )
 
-    private class Room(clip: Clip? = null) : AudioActivity() {
+    class Room(clip: Clip? = null, reports: PlayerReports? = null) : PlaybackLevelActivity() {
         val manager = clip?.manager ?: AudioManager()
         val service = PlaybackService()
         var refuses = false
+        var server: (String) -> String = { it }
+        private val app = Context()
+
+        override fun getApplicationContext() = app
 
         override fun startForegroundService(intent: Intent) {
             check(!refuses) { "the app is in the background" }
@@ -29,20 +47,30 @@ internal object AudioPlaybackTest {
 
         init {
             services[AudioManager::class.java] = manager
-            bindAudio(clip?.host?.stories) { it }
+            bindAudio(clip?.host?.stories ?: StoryHost().also { it.reports = reports }) { server(it) }
             onStart()
         }
 
         fun send(vararg rows: Row) {
             val buf = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
-            buf.putInt(0x45584155).putInt(rows.sumOf { 24 + it.payload.length })
+            buf.putInt(0x45584155).putInt(0)
             for (row in rows) {
-                buf.putInt(row.node).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(1f)
+                buf.putInt(row.node).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(row.rate)
                 buf.putInt(row.payload.length).put(row.payload.toByteArray())
+                if (PLAYBACK_LEVEL) buf.putInt(row.id.length).put(row.id.toByteArray())
             }
+            buf.putInt(4, buf.position() - 8)
             buf.flip()
             applyAudio(buf)
             Handler.settle()
+        }
+
+        /** Runs `fastSeek` for the sound 1, in a scene that changes nothing else. */
+        fun seek(ms: Int) {
+            val tail = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
+            tail.putInt(0x4558534B).putInt(1).putInt(1).putInt(ms).putInt(7).flip()
+            tail.readSeeks { node, ms -> seekAudio(node, ms) }
+            check(tail.remaining() == 4) { "the reader takes its own words" }
         }
 
         /** Sends the rows and prepares the player of the last one. */
@@ -75,6 +103,10 @@ internal object AudioPlaybackTest {
         besideAVideo()
         withoutFocus()
         withoutService()
+        events()
+        fastSeeks()
+        picture()
+        remotePicture()
         println("AudioPlaybackTest passed")
     }
 
@@ -110,6 +142,185 @@ internal object AudioPlaybackTest {
         next.told("start", "return with a new source")
         room.onDestroy()
         check(next.released && room.manager.focus == null)
+    }
+
+    /** Every handler of an `audio`, whose events follow the rules of a video. */
+    private fun events() {
+        val heard = Heard { "1 $SONG" }
+        val room = Room(reports = heard.reports)
+        val song = room.open(Row(1, TICKS))
+        heard.strike(song, 250)
+        heard.expect("durationchange 60.0, play, timeupdate 0.25", "a sound")
+        room.connect()
+        room.onStop()
+        heard.expect("", "Home, which the sound outlasts")
+        room.press("Pause")
+        check(!heard.ticking) { "the clock of a paused sound runs" }
+        heard.expect("pause", "system Pause")
+        room.press("Play")
+        heard.expect("play", "system Play")
+        room.onStart()
+        room.send(Row(1, COVERED or TICKS))
+        check(!heard.ticking) { "the clock runs below a page" }
+        room.send(Row(1, TICKS))
+        heard.expect("", "a page over the sound")
+        room.send(Row(1, PAUSED or TICKS))
+        heard.expect("pause", "paused=true")
+        room.send(Row(1, TICKS))
+        song.complete()
+        heard.expect("play, timeupdate 60.0, ended", "the end")
+        room.send(Row(1, PAUSED or TICKS))
+        room.send(Row(1, TICKS))
+        heard.expect("play", "Play after the end")
+        song.fail()
+        heard.expect("error", "a failure")
+        room.send(Row(1, PAUSED or TICKS))
+        room.open(Row(1, TICKS))
+        heard.expect("durationchange 60.0, play", "Play after a failure")
+        room.send()
+        check(!heard.ticking) { "the clock of a sound that left runs" }
+        heard.expect("", "a sound that left")
+        room.manager.granted = false
+        room.open(Row(1, TICKS))
+        heard.expect("durationchange 60.0, pause", "a refused focus")
+        room.onDestroy()
+    }
+
+    private fun fastSeeks() {
+        val heard = Heard { "1 $SONG" }
+        val room = Room(reports = heard.reports)
+        room.send(Row(1, PAUSED or TICKS))
+        room.seek(1_000)
+        room.seek(3_000)
+        val song = MediaPlayer.latest
+        song.told("", "a player that is not ready")
+        song.prepare()
+        check("seek 3000 closest" in song.calls && "seek 1000 closest" !in song.calls) { "ready: ${song.calls}" }
+        song.finishSeek(3_000)
+        heard.expect("durationchange 60.0, timeupdate 3.0", "ready")
+        song.take()
+        for (run in 1..2) {
+            room.seek(2_000)
+            check(song.take() == "seek 2000 closest") { "run $run while paused" }
+            song.finishSeek(2_000)
+            heard.expect("timeupdate 2.0", "run $run")
+        }
+        room.send(Row(1, TICKS))
+        song.told("start", "Play after a move")
+        room.connect()
+        room.seek(9_000)
+        song.finishSeek(9_000)
+        val session = room.serviceIntent.getParcelableExtra<MediaSession.Token>("session")!!.session
+        check(session.state?.position == 9_000L) { "the system controls are at ${session.state?.position}" }
+        heard.expect("play, timeupdate 9.0", "a move while it plays")
+
+        song.complete()
+        song.take()
+        room.seek(4_000)
+        song.told("", "a finished sound waits")
+        room.send(Row(1, PAUSED or TICKS))
+        room.send(Row(1, TICKS))
+        song.told("start", "Play after it")
+        room.connect()
+        room.press("Pause")
+        song.take()
+        room.seek(60_000)
+        room.press("Play")
+        val calls = song.take()
+        check("seek 60000 closest" in calls && calls.endsWith("seek 0 closest start")) { "Play at the end that a move reached: $calls" }
+        room.onDestroy()
+
+        val early = Room()
+        early.send(Row(1))
+        early.seek(60_000)
+        MediaPlayer.latest.prepare()
+        val opened = MediaPlayer.latest.take()
+        check(opened == "seek 60000 closest volume 1.0,1.0 start") { "a sound that plays ends at once: $opened" }
+        early.onDestroy()
+    }
+
+    /** The system's controls show the picture of the last address, and only once it is decoded. */
+    private fun picture() {
+        fun row(cover: String, volume: Float = 1f) =
+            Row(1, volume = volume, payload = "$SONG\u0000Chapter one\u0000\u0000\u0000$cover")
+        fun answer(found: Boolean) {
+            val loaders = Thread.getAllStackTraces().keys.filter { it.name == "media-artwork" }
+            ImageDecoder.answers.put(found)
+            loaders.forEach(Thread::join)
+            Handler.settle()
+        }
+        val room = Room()
+        room.open(row("assets/one.png"))
+        room.connect()
+        val service = room.service
+        check(ImageDecoder.asked.take() == "app_assets/one.png")
+        check(service.notification.picture == null && service.notification.title == "Chapter one")
+        answer(true)
+        val side = 320f * room.resources.displayMetrics.density
+        val first = service.notification.picture!!
+        check(first.width == side.roundToInt() && first.height == (side / 2).roundToInt())
+        val updates = service.updates
+        for (step in 1..5) room.send(row("assets/one.png", step / 10f))
+        check(service.updates == updates && ImageDecoder.asked.isEmpty()) { "a new volume loaded the picture again" }
+
+        for (step in 1..2) room.send(row("app:/missing/two.png", step / 10f))
+        check(service.notification.picture == null) { "the next sound kept the picture" }
+        room.send(row("assets/three.png"))
+        check(ImageDecoder.asked.take() == "app_assets/three.png")
+        room.send(row(""))
+        answer(true)
+        check(service.notification.picture == null) { "a late picture came back" }
+        room.send(row("assets/four.png"))
+        check(ImageDecoder.asked.take() == "app_assets/four.png")
+        answer(false)
+        val shown = service.notification
+        check(shown.picture == null && shown.title == "Chapter one") { "a broken picture: ${shown.title}, ${shown.picture?.width}" }
+        room.onDestroy()
+    }
+
+    private fun remotePicture() {
+        val limit = 16L * 1024 * 1024
+        val artwork = MediaArtwork()
+        val room = Room()
+        var loaded = 0
+        for (path in listOf("cover", "large", "old")) {
+            val begun = CountDownLatch(1)
+            val go = CountDownLatch(1)
+            val sent = CompletableFuture<Long>()
+            val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+            server.createContext("/") { exchange ->
+                val part = ByteArray(64 * 1024)
+                var count = 0L
+                try {
+                    exchange.sendResponseHeaders(200, 0)
+                    exchange.responseBody.write(part)
+                    begun.countDown()
+                    go.await()
+                    while (path != "cover" && count < 4 * limit) {
+                        exchange.responseBody.write(part)
+                        count += part.size
+                    }
+                    exchange.close()
+                } catch (_: IOException) {}
+                sent.complete(count)
+            }
+            server.start()
+            check(artwork.at(room, "http://127.0.0.1:${server.address.port}/$path") { loaded++ } == null)
+            begun.await()
+            if (path == "old") artwork.clear()
+            val loaders = Thread.getAllStackTraces().keys.filter { it.name == "media-artwork" }
+            go.countDown()
+            // A loader that goes on by mistake gets an answer too, so that the checks below run.
+            ImageDecoder.answers.put(path == "cover")
+            loaders.forEach(Thread::join)
+            Handler.settle()
+            val count = sent.get()
+            server.stop(0)
+            ImageDecoder.answers.clear()
+            if (path == "large") check(count in limit until 4 * limit) { "a file over the limit goes on: $count" }
+            if (path == "old") check(count < limit) { "the old picture goes on loading: $count" }
+            check(loaded == 1 && ImageDecoder.asked.poll() == if (path == "cover") "bytes" else null)
+        }
     }
 
     private fun playAfterTheAppPaused() {

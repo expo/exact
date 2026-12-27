@@ -16,7 +16,6 @@ fn account_hooks_leave_button_captions_intact() {
         let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
         assert!(html.contains(&format!(">{caption}<")));
         assert!(html.contains(&format!(r#"text:"{caption}""#)));
-        assert!(html.contains("const session=accountId()"));
         assert!(html.contains(r#"text:"credentials:'omit'""#));
         assert!(html.contains(r#"text:"/*account.runtime*/""#));
     }
@@ -94,7 +93,9 @@ fn page_fence_drops_the_previous_login_even_when_the_query_stays_the_same() {
         "source-host",
         "partition",
         "observers",
+        "instances",
         "handlers",
+        "answers",
     ]
     .into_iter()
     .fold(super::account_script(true).unwrap(), |script, feature| {
@@ -138,18 +139,7 @@ if(feed.count||feed.active||feed.enabled||feed.current||feed.hasMore||feed.curso
 "#;
     let pages = crate::resource::sources::page_helpers(false);
     let equal = crate::derive::equality();
-    let output = std::process::Command::new("bun")
-        .args([
-            "-e",
-            &format!("{equal}{pages}{release}{setup}{auth}{check}"),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    crate::tests::run_js(&format!("{equal}{pages}{release}{setup}{auth}{check}"));
 }
 
 #[test]

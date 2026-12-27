@@ -274,7 +274,7 @@ fn opacity_composites_box_paint_and_contents_once() {
         &[
             &root().join("apple/swift/Style.swift"),
             &root().join("apple/swift/NativeAppearance.swift"),
-            &root().join("apple/swift/GroupOpacity.swift"),
+            &root().join("apple/shadow/GroupOpacity.swift"),
             &root().join("apple/swift/FitSheet.swift"),
             &root().join("apple/transform/TransitionTiming.swift"),
             &root().join("apple/transform/TransformHost.swift"),
@@ -442,8 +442,8 @@ fn solid_direct_borderless_scene_box_preserves_corner_radius_with_w1_seed() {
     compile_swift(&[&style_path, &harness_path], &bin, false);
 
     let seeded_style = style_src.replacen(
-        "directBackground(dynamicColor(p.background_light, p.background_dark), r)",
-        "directBackground(dynamicColor(p.background_light, p.background_dark))",
+        "directBackground(fill ?? dynamicColor(p.background_light, p.background_dark), r)",
+        "directBackground(fill ?? dynamicColor(p.background_light, p.background_dark))",
         1,
     );
     assert_ne!(
@@ -678,6 +678,10 @@ extension Snapshot {
 @MainActor func paintGroupedLines(_ host: SessionView, _ id: UInt32) {
   guard let sep = host.groupedSeparators[id], let view = host.views[id] else { return }
   sep.fillColor = UIColor.separator.resolvedColor(with: view.traitCollection).cgColor
+}
+@MainActor var cardFill: UIColor?
+@MainActor func groupedColours(_: SessionView, _: UInt32, _: ExactScenePaint) -> (UIColor?, UIColor?) {
+  (cardFill, nil)
 }
 @MainActor func resetRecycledMotion(_ host: SessionView, _ id: UInt32, _ view: UIView) {
   // Mirrors MotionHost.resetRecycled(id, view:on:) clearing layer.backgroundColor.
@@ -933,6 +937,18 @@ struct DynamicDirectMain {
     // Restore node 1 mapping for the remaining checks.
     let restore = host.detachRecycledViews([(old: 3, new: 1)])
     host.adoptRecycledViews(restore)
+    host.style(1)
+
+    // 4b. The card of a grouped list has a system colour, which UIView does not always give up.
+    cardFill = .secondarySystemGroupedBackground
+    host.style(1)
+    let lent = host.detachRecycledViews([(old: 1, new: 3)])
+    check(box.backgroundColor == nil, "a recycled box kept its system colour")
+    host.adoptRecycledViews(lent)
+    host.style(3)
+    check(box.layer.backgroundColor != nil, "a recycled card stayed empty")
+    host.adoptRecycledViews(host.detachRecycledViews([(old: 3, new: 1)]))
+    cardFill = nil
     host.style(1)
 
     // 5. Transitioning to a bordered paint clears view.backgroundColor so dark flips never resurrect it.
@@ -1373,6 +1389,21 @@ struct HalfOpaqueSheetMain {
       bytes(content.backgroundColor, in: lightTraits) == lightBytes,
       "InspectorPaint must restore opaque light fill using session traits while sheet is still dark"
     )
+
+    // In landscape a page is as wide as its area, between the side safe areas.
+    let narrow = CGRect(x: 0, y: 0, width: 200, height: 240)
+    applyFitSheetGround(content, narrow, box.layer, traits: lightTraits, width: 200)
+    check(
+      bytes(content.backgroundColor, in: lightTraits) == lightBytes,
+      "a page between side safe areas left the sheet bare")
+    applyFitSheetGround(
+      content, narrow, box.layer, traits: lightTraits, width: 216, base: .systemGroupedBackground)
+    check(
+      content.backgroundColor == .systemGroupedBackground,
+      "a page short of its area must leave the sheet its own ground")
+    check(
+      pageGround(narrow, box.layer, lightTraits, in: CGRect(x: 0, y: 0, width: 200, height: 241))
+        == nil, "a page short of its screen must leave it its own ground")
     print("HALF_OPAQUE_SHEET_PASSED")
     exit(0)
   }
@@ -1411,24 +1442,37 @@ fn half_opaque_sheet_ground_uses_session_traits_without_colour_scopes_and_refuse
         String::from_utf8_lossy(&run.stderr)
     );
 
-    let fit_seed = fit_src.replacen(
-        "traits ?? content.traitCollection",
-        "content.traitCollection",
-        1,
-    );
-    assert_ne!(fit_seed, fit_src, "W1 FitSheet traits anchor must exist");
     let fit_seed_path = tmp.path().join("FitSheetSeed.swift");
-    fs::write(&fit_seed_path, &fit_seed).unwrap();
-    compile_scene(
-        &[&style, &fit_seed_path, &inspector_path, &harness_path],
-        &bin,
-        true,
-        true,
-    );
-    let run = Command::new(&bin).output().unwrap();
-    assert_eq!(run.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&run.stderr)
-        .contains("FitSheet must use session traits when dark fill is translucent"));
+    for (anchor, seed, failure) in [
+        (
+            "traits ?? content.traitCollection",
+            "content.traitCollection",
+            "FitSheet must use session traits when dark fill is translucent",
+        ),
+        (
+            "width ?? content.bounds.width",
+            "content.bounds.width",
+            "a page between side safe areas left the sheet bare",
+        ),
+        (
+            "var ground = base",
+            "var ground = UIColor.systemBackground",
+            "a page short of its area must leave the sheet its own ground",
+        ),
+    ] {
+        let fit_seed = fit_src.replacen(anchor, seed, 1);
+        assert_ne!(fit_seed, fit_src, "W1 FitSheet anchor must exist: {anchor}");
+        fs::write(&fit_seed_path, &fit_seed).unwrap();
+        compile_scene(
+            &[&style, &fit_seed_path, &inspector_path, &harness_path],
+            &bin,
+            true,
+            true,
+        );
+        let run = Command::new(&bin).output().unwrap();
+        assert_eq!(run.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&run.stderr).contains(failure));
+    }
 
     let inspector_seed = inspector_src.replacen(
         "sheetGroundTraits(host, content)",

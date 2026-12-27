@@ -66,10 +66,10 @@ fn a_keyed_row_allows_independent_reads_and_reports_unsafe_uses_once() {
     let placement = ("syntax-child-request-place", 5, 9);
     assert_eq!(diagnostics(source), []);
     let mutation = source.replace("  resource", "  mutation saved as shape string\n  resource");
-    assert_eq!(diagnostics(&mutation), [placement]);
+    assert_eq!(diagnostics(&mutation), []);
     assert_eq!(
         diagnostics(&mutation.replace("Row(id=id)", "Row(id=id)\n      text missing")),
-        [placement, ("type-unknown-name", 6, 12)]
+        [("type-unknown-name", 6, 12)]
     );
     for app in [
         source.replace("column:", "list virtualized=true:"),
@@ -116,6 +116,33 @@ fn a_keyed_row_allows_independent_reads_and_reports_unsafe_uses_once() {
         let app = source.replace("view:\n    text name", usage);
         assert_eq!(diagnostics(&app), [placement], "{usage}");
     }
+}
+
+#[test]
+fn a_child_refused_for_its_task_reports_that_beside_its_failed_mutation() {
+    let app = r#"component App:
+  state open: string? = some("a")
+  view:
+    column:
+      match open:
+        some(id):
+          Editor(id=id)
+
+component Editor(id: string):
+  state sent = ""
+  mutation titled as shape string
+    then keep
+  mutation saved as shape string
+    on failed(e):
+      sent = ""
+  task autosave key=sent:
+    after(300, keep)
+  action keep:
+    sent = id
+  view:
+    text sent
+"#;
+    assert_eq!(diagnostics(app), [("syntax-child-request-place", 7, 11)]);
 }
 
 #[test]

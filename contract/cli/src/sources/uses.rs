@@ -13,7 +13,8 @@ use super::{compiler_call, digest, name_error, unknown, ByLocal, Import, Loader,
 use crate::CompileError;
 use crate::RelatedLocation;
 use contract_syntax::scope::{Elsewhere, Kind, Missing, Scope};
-use exact_module_schema::local::{maps, webview, BROWSER_PROVIDER, MAPS, MAPS_PROVIDER};
+use exact_module_schema::local::{maps, shader, standard_view, MAPS, MAPS_PROVIDER};
+use exact_plan_analysis::surface_record::SHADER;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -127,31 +128,31 @@ impl Loader<'_, '_> {
                 ));
             }
         }
+        // A name in a `by platform` line must be in each platform's file, so the fix adds none there.
+        let plain = |spec: &str| (unit.file.uses.iter()).find(|u| u.path == spec && !u.by_platform);
         let lines: Vec<UseLine> = groups
             .into_iter()
-            .map(
-                |(spec, names)| match unit.file.uses.iter().find(|u| u.path == spec) {
-                    Some(u) => {
-                        let mut all: Vec<String> = u
-                            .names
-                            .iter()
-                            .map(|n| match &n.alias {
-                                Some(alias) => format!("{} as {alias}", n.name),
-                                None => n.name.clone(),
-                            })
-                            .collect();
-                        all.extend(names);
-                        UseLine {
-                            line: Some(u.span.line),
-                            text: format!("use {} from \"{spec}\"", all.join(", ")),
-                        }
+            .map(|(spec, names)| match plain(&spec) {
+                Some(u) => {
+                    let mut all: Vec<String> = u
+                        .names
+                        .iter()
+                        .map(|n| match &n.alias {
+                            Some(alias) => format!("{} as {alias}", n.name),
+                            None => n.name.clone(),
+                        })
+                        .collect();
+                    all.extend(names);
+                    UseLine {
+                        line: Some(u.span.line),
+                        text: format!("use {} from \"{spec}\"", all.join(", ")),
                     }
-                    None => UseLine {
-                        line: None,
-                        text: format!("use {} from \"{spec}\"", names.join(", ")),
-                    },
+                }
+                None => UseLine {
+                    line: None,
+                    text: format!("use {} from \"{spec}\"", names.join(", ")),
                 },
-            )
+            })
             .collect();
         let (first, elsewhere) = &misses[0];
         let others = seen.len() - 1;
@@ -199,6 +200,17 @@ impl Loader<'_, '_> {
                 }
             }
         }
+        // The module's operation keeps the built-in `share` from every file of the app.
+        let shares = |(m, e): &(Missing, Elsewhere)| {
+            m.name == "share"
+                && (self.units[e.unit].file.modules.iter()).any(|m| m.declared == "share")
+        };
+        if let Some((_, own)) = misses.iter().find(|miss| shares(miss)) {
+            message.push_str(&format!(
+                ". To send the built-in `share`, rename the operation in `{}`, which takes its place in the whole app",
+                own.file
+            ));
+        }
         // Each other name where it is first written.
         let mut related = Vec::new();
         let mut noted: Vec<&str> = vec![&first.name];
@@ -238,8 +250,11 @@ impl Loader<'_, '_> {
     /// A unit's path as a refusal shows it: from the app's root.
     pub(super) fn shown(&self, unit: usize) -> String {
         let path = &self.sources.paths[unit];
-        path.strip_prefix(self.app_root)
-            .unwrap_or(path)
+        let short = |path: &Path| path.strip_prefix(self.app_root).map(Path::to_path_buf).ok();
+        // The app's own file keeps the path it was given, which may lead through a link.
+        short(path)
+            .or_else(|| short(&path.canonicalize().ok()?))
+            .unwrap_or_else(|| path.clone())
             .display()
             .to_string()
     }
@@ -477,6 +492,8 @@ pub(crate) fn use_fixes(
 ) -> Result<Vec<UseFix>, Vec<CompileError>> {
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut left_out: HashSet<PathBuf> = HashSet::new();
+    let design = super::design_path_in(cx, path).and_then(|at| super::read_design(cx, &at).ok());
+    let dial = crate::dials::runtime(design.as_deref());
     loop {
         let mut loader = root_loader(cx, app_root, path, &root_key, src);
         let resolve = |sources: &Sources, all: Vec<CompileError>| {
@@ -494,7 +511,7 @@ pub(crate) fn use_fixes(
         loader.check_collection_ports(loader.units.iter())?;
         let reached = loader.units.len();
         let beside = loader.load_beside(&root_key, &left_out);
-        match loader.scope() {
+        match loader.scope(dial) {
             Ok(_) => return Ok(Vec::new()),
             Err(all) => {
                 // A refusal in what only a neighbour brought: leave it out.
@@ -675,10 +692,17 @@ impl Loader<'_, '_> {
                 continue;
             };
             let provider = match id.as_str() {
+                shader::PACKAGE_ID => {
+                    let surface = (Kind::Call, shader::SURFACE.to_owned());
+                    names.insert(surface, SHADER.to_owned());
+                    continue;
+                }
                 MAPS => MAPS_PROVIDER,
-                webview::PACKAGE_ID => BROWSER_PROVIDER,
                 name if name.starts_with("local/") => name,
-                _ => continue,
+                name => match standard_view(name) {
+                    Some(view) => view.provider,
+                    None => continue,
+                },
             };
             let error = |why| {
                 vec![name_error(
@@ -705,16 +729,14 @@ impl Loader<'_, '_> {
                 crate::package_views::local(provider, &declaration, names).map_err(error)?
             {
                 // A view-only package has no operation row to carry its pinned schema.
-                if provider != MAPS_PROVIDER
-                    && !crate::preflight::admits_source(id, "views", &declared)
-                {
+                if !crate::preflight::admits_source(id, "views", &declared) {
                     continue;
                 }
                 let digest = &self.sources.digests[index];
                 if provider == MAPS_PROVIDER {
                     view.extension = format!("{}{digest}", maps::CAMERA);
-                } else if provider == BROWSER_PROVIDER {
-                    view.extension = format!("{}{digest}", webview::BROWSER_SCHEMA);
+                } else if let Some(standard) = standard_view(provider) {
+                    view.extension = standard.request(digest);
                 }
                 for ((kind, name), to) in names.iter_mut() {
                     if *kind == Kind::Call

@@ -84,6 +84,33 @@ pub fn header_search(plan: &Plan) -> bool {
     plan.router.is_some() && in_header(plan, search_fields(plan), false)
 }
 
+/// Whether a page can give its search field to UIKit, from its header or its bottom toolbar.
+pub fn uikit_search(plan: &Plan) -> bool {
+    header_search(plan) || plan.router.is_some() && toolbar_search(plan)
+}
+
+/// Whether a row asks for the page's bottom toolbar, which the engine's `publish_toolbar` fills.
+pub(super) fn bottom_toolbar(plan: &Plan, row: &NodesRow) -> bool {
+    use exact_apple_stamp::popovers::last_prop;
+    !appearance_none(plan, row)
+        && last_prop(plan, row, PropId::AccessibilityRole)
+            .is_some_and(|b| names_role(plan, b.expr, &["toolbar"]))
+        && last_prop(plan, row, PropId::ToolbarPlacement)
+            .is_some_and(|b| may_return_word(plan, &b, "bottom"))
+}
+
+/// Whether a search field can be a direct child of a bottom toolbar.
+fn toolbar_search(plan: &Plan) -> bool {
+    let mut cache = ComponentCache::default();
+    let mounts: Mounts = Mounts::new(plan, &mut cache);
+    search_fields(plan).any(|field| {
+        let parents = mounts.ancestors_until(field.parent, field.arm, None, |_, _, _| true);
+        parents
+            .into_iter()
+            .any(|id| bottom_toolbar(plan, &plan.node(id)))
+    })
+}
+
 /// Whether a page's bar may have a subtitle, by the rule of `exact_schema::bars::header_shape`:
 /// a text outside the bar's items, in a header with a heading. A text counts when the plan cannot
 /// decide, because a missed subtitle would be visible nowhere.
@@ -172,8 +199,17 @@ fn replacement_back(plan: &Plan) -> bool {
 
 /// Whether a page can hide its navigation bar.
 pub fn hidden_bars(plan: &Plan) -> bool {
+    bar_look(plan, "none")
+}
+
+/// Whether a bar can keep no background over a scrolled page.
+pub(crate) fn clear_bars(plan: &Plan) -> bool {
+    bar_look(plan, "clear")
+}
+
+fn bar_look(plan: &Plan, word: &str) -> bool {
     plan.nodes.iter().any(|node| {
         node_props(plan, &node)
-            .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, "none"))
+            .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, word))
     })
 }

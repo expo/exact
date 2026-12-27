@@ -29,7 +29,7 @@ impl Surface<'_> {
     pub fn inert(&self, node: u32) -> bool {
         let scene = self.view.snapshot;
         self.nav.covered(scene, node)
-            || scene.authored_inert(node)
+            || self.nav.inert(scene, self.view.companion, node)
             || self
                 .view
                 .menus
@@ -52,6 +52,37 @@ pub(super) trait Backend {
     }
     #[cfg(feature = "commands")]
     fn report(&mut self, _: &mut windows::Port) {}
+    #[cfg(feature = "tray")]
+    fn statuses(&self) -> &[crate::host::status::Status] {
+        &[]
+    }
+    #[cfg(feature = "tray")]
+    fn take_ask(&mut self) -> Option<tray::Ask> {
+        None
+    }
+    /// Whether an action called `close()`. A game and a drawing admit no such action.
+    fn take_close(&mut self) -> bool {
+        false
+    }
+    /// Whether the app asked for the full screen or for its window back. A game and a drawing
+    /// admit neither command.
+    fn take_screen(&mut self) -> Option<bool> {
+        None
+    }
+    /// Tell the app whether its window fills the display. Only the app of a [`Host`] can read it.
+    fn follow_screen(&mut self, _full: bool) -> Result<(), String> {
+        Ok(())
+    }
+    /// What actions asked of the page in an `iframe`, by its node.
+    #[cfg(feature = "reader")]
+    fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
+        Vec::new()
+    }
+    /// The texts of `postMessage`, oldest first.
+    #[cfg(feature = "surfaces")]
+    fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
+        Vec::new()
+    }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
         Err("Guarded windows require a desktop session".into())
@@ -66,6 +97,10 @@ pub(super) trait Backend {
     }
 
     fn appearance(&mut self, _dark: bool, _accent: Option<u32>) -> Result<(), String> {
+        Ok(())
+    }
+    /// `prefers-reduced-motion`, from the desktop's own setting.
+    fn reduce_motion(&mut self, _reduced: bool) -> Result<(), String> {
         Ok(())
     }
     fn advance_height(&mut self, _ms: f64) -> Result<(), String> {
@@ -94,6 +129,10 @@ pub(super) trait Backend {
     fn settle(&mut self) -> Result<(), String>;
     #[cfg(feature = "commands")]
     fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String>;
+    #[cfg(feature = "commands")]
+    fn revoke_files(&self) {}
+    #[cfg(feature = "script-http")]
+    fn picked(&self, _: &str, _: &std::sync::Arc<std::fs::File>, _: std::ops::Range<u64>) {}
     #[cfg(feature = "origin")]
     fn take_change(&mut self, _: Target, _: u64) -> Option<String> {
         None
@@ -159,6 +198,36 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         Ok(())
     }
 
+    #[cfg(feature = "tray")]
+    fn statuses(&self) -> &[crate::host::status::Status] {
+        self.statuses()
+    }
+    #[cfg(feature = "tray")]
+    fn take_ask(&mut self) -> Option<tray::Ask> {
+        let shows = self.take_window()?;
+        Some(if shows {
+            tray::Ask::Show
+        } else {
+            tray::Ask::Hide
+        })
+    }
+    fn take_close(&mut self) -> bool {
+        self.take_close()
+    }
+    fn take_screen(&mut self) -> Option<bool> {
+        self.take_screen()
+    }
+    fn follow_screen(&mut self, full: bool) -> Result<(), String> {
+        self.follow_screen(full)
+    }
+    #[cfg(feature = "reader")]
+    fn take_asks(&mut self) -> Vec<(u32, crate::host::asks::Ask)> {
+        self.take_asks()
+    }
+    #[cfg(feature = "surfaces")]
+    fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
+        self.engine.take_surface_messages()
+    }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
         self.revoke_presentation()
@@ -211,6 +280,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             self.settle()
         }
     }
+    fn reduce_motion(&mut self, reduced: bool) -> Result<(), String> {
+        self.reduce_motion(reduced)
+    }
     fn advance_height(&mut self, ms: f64) -> Result<(), String> {
         self.advance_height(ms)
     }
@@ -222,6 +294,19 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         }
         Ok(delivered)
     }
+    #[cfg(feature = "script-http")]
+    fn picked(
+        &self,
+        name: &str,
+        copy: &std::sync::Arc<std::fs::File>,
+        bytes: std::ops::Range<u64>,
+    ) {
+        self.calls.picked(name, copy, bytes);
+    }
+    #[cfg(feature = "script-http")]
+    fn revoke_files(&self) {
+        self.calls.revoke_files();
+    }
     fn input(&mut self, action: Action) -> Result<(), String> {
         match action {
             #[cfg(feature = "activities")]
@@ -231,11 +316,16 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 }
                 self.settle()
             }
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             Action::Measured(value) => self.size_document(*value),
-            #[cfg(feature = "guest-trial")]
+            #[cfg(feature = "reader")]
             Action::Message(value) => {
                 value.apply(&mut self.engine)?;
+                self.settle()
+            }
+            #[cfg(feature = "surfaces")]
+            Action::Drawn(event) => {
+                event.apply(&mut self.engine)?;
                 self.settle()
             }
             #[cfg(feature = "commands")]
@@ -245,6 +335,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 }
                 self.settle()
             }
+            #[cfg(feature = "tray")]
+            Action::Status(node, generation) => self.press_placed(node, generation),
+            #[cfg(feature = "tray")]
+            Action::Kept(kept, restores) => self.follow_kept(!kept, kept, restores),
             #[cfg(feature = "notifications")]
             Action::Reminder(url) => {
                 reminders::open(&mut self.engine, &url);
@@ -271,6 +365,10 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             }
             Action::Size(w, h) => self.resize(worker::dimensions(w, h)?),
             Action::Scroll(t, position) => self.report_scroll(t.node, position),
+            Action::Hint(opener) => {
+                self.show_hint(opener.map(|t| t.node));
+                Ok(())
+            }
             Action::Jump(j) => {
                 let Some(key) = j.key else { return Ok(()) };
                 let target = self.press_after_scroll(
@@ -302,6 +400,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.dismiss_menu(depth);
                 Ok(())
             }
+            #[cfg(feature = "context-menus")]
+            Action::Context(t, anchor) => self.ask_context(t.node, anchor),
             Action::Click(t, release) | Action::Menu(t, _, Some(release)) => {
                 self.press_with(t.node, release.press(t.node))
             }
@@ -309,6 +409,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {
                 self.engine.edit_control(t.node, edit)?;
+                self.settle()
+            }
+            #[cfg(feature = "commands")]
+            Action::Contact(t, contact) => {
+                self.engine.contact(t.node, &contact)?;
                 self.settle()
             }
             #[cfg(feature = "commands")]
@@ -324,13 +429,14 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle()
             }
             Action::Submit(t, _) => self.submit(t.node),
-            Action::Editor(t, serial, entered) => self.editor_focus(
+            Action::Editor(t, serial, entered, other) => self.editor_focus(
                 crate::host::Editor {
                     node: t.node,
                     generation: t.generation,
                     serial,
                 },
                 entered,
+                other,
             ),
             Action::Edit(t, _, text) => self.enter(t.node, text),
             _ => unreachable!(),

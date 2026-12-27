@@ -105,6 +105,9 @@ internal fun CanvasHitResult.pressInline(
     val (action, rect) = scene.inlineHit(node, x, y, accessible = false) ?: return false
     press(action, sx + rect.left, sy + rect.top, x - rect.left, y - rect.top, rect.height())
     pressableW = rect.width()
+    pressableBoxX = rect.left
+    pressableBoxY = rect.top
+    if (TEXT_SELECTION && node.isSelectable) textId = node.id
     hitAny = true
     include(action)
     include(node)
@@ -132,7 +135,7 @@ internal fun CanvasAccessibility.collectInline(
         if (!pixels.intersect(clip)) return@inlineFragments
         if (scene.coveredByLaterSibling(
                 node.id, pixels.left / density, pixels.top / density, pixels.right / density, pixels.bottom / density,
-                view::gestureTransform, view.height / density, view.renderRootOverride, forAccessibility = true,
+                view::restingTransform, view.height / density, view.renderRootOverride, forAccessibility = true,
                 hiddenReorderRowId = view.hiddenReorderRowId(),
             )
         ) return@inlineFragments

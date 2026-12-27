@@ -1,8 +1,8 @@
 //! LLP 1196 Slice S4 integration verification suite:
 //! - D4: Optional relational `response_predicates` in `modules/schema`, fail-closed
 //!   `protocol.violation` at `deliver` in `modules/door`, `modules/doubles` (`L1SessionHost`,
-//!   `MAX_REORDER = 2`, conditional receipt lines, `coverage: incomplete` for unmodeled
-//!   packages), `data/actor-api`, and missing `PermDenied`/`Disconnected` arm detection.
+//!   `MAX_REORDER = 2`, conditional receipt lines, a `not modeled` line for each unmodeled
+//!   package), `data/actor-api`, and missing `PermDenied`/`Disconnected` arm detection.
 //! - D5a Stages 2–3: `contract-validate` symbolic observation-DAG validator (`Validation::vm_lowering`),
 //!   swapped same-typed operand mutant, dropped guard mutant, fail-closed `Unknown` on
 //!   unsupported opcode, W10 8x linear work law (catching unshared tree blowup), and
@@ -277,7 +277,7 @@ fn d4_relational_response_predicates_protocol_violation_and_conditional_receipts
     assert!(scheds.contains(&vec!["b", "a", "c"]), "pairwise swap covered");
     assert!(scheds.contains(&vec!["a", "a", "b", "c"]), "duplicate covered");
 
-    // 5. Conditional receipt assumptions + missing E12 double forces `coverage: incomplete`.
+    // 5. Conditional receipt assumptions + a `not modeled` line for a package without a double.
     let reached = BTreeSet::from(["local/demo".to_string()]);
     let modeled =
         BTreeMap::from([("local/demo".to_string(), ("1.0.0".to_string(), Binding::Double))]);
@@ -294,7 +294,7 @@ fn d4_relational_response_predicates_protocol_violation_and_conditional_receipts
     assert!(cov_inc
         .receipt_lines()
         .iter()
-        .any(|l| l.contains("coverage: incomplete") && l.contains("local/unmodeled")));
+        .any(|l| l.contains("not modeled") && l.contains("local/unmodeled")));
 
     // 6. W1 Seed: Removing `PermDenied` / `Disconnected` UI arm surfaces unhandled state.
     let full_ui = r#"
@@ -760,4 +760,59 @@ component Counter
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A control is judged where a person can scroll it to, not where it stands before any scroll.
+#[test]
+fn d5b_a_control_is_judged_after_scrolling_to_it() {
+    let judged = |name: &str, view: &str| {
+        let dir = std::env::temp_dir().join(format!("exact3-1196-d5b-scroll-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = format!(
+            r#"
+component App:
+  state picked = 0
+  action pick(i: number):
+    picked = i
+  view:
+    column width="100%" height="100%" position="relative":
+{view}"#
+        );
+        std::fs::write(dir.join("app.contract"), source).unwrap();
+        let receipt = exact_session_verify::verify(
+            &dir,
+            &exact_session_verify::Options::default(),
+            exact_session::built_carrier(),
+            None,
+        )
+        .expect("verify scrolled app");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut claims = receipt.properties().iter();
+        !claims.any(|p| p.to_string().starts_with("pointer-reachability:"))
+    };
+    let rows = |padding: &str| {
+        format!(
+            r#"      scroll flex=1 min-height=0:
+        column{padding}:
+          for i in range(20) key=i:
+            button `Runner ${{i}}` height=60 flex-shrink=0 press=pick(i)
+"#
+        )
+    };
+    let footer =
+        |place: &str| format!("      button \"Reset\" min-height=76{place} press=pick(0)\n");
+    let floating = " position=\"absolute\" left=0 right=0 bottom=0";
+    // The footer stands below the rows.
+    assert!(judged("below", &(rows("") + &footer(""))));
+    // It floats over them, and the rows end above it.
+    assert!(judged("clear", &(rows(" padding-bottom=80") + &footer(floating))));
+    // It covers them wherever they scroll.
+    let over = floating.to_owned() + " top=0";
+    assert!(!judged("covered", &(rows("") + &footer(&over))));
+    let nested = format!(
+        "      scroll flex=1 min-height=0:\n        column:\n          row height=900 flex-shrink=0\n          scroll height=200 flex-shrink=0:\n            column:\n{}",
+        "              row height=300 flex-shrink=0\n              button \"Deep\" height=40 flex-shrink=0 press=pick(1)\n"
+    );
+    assert!(judged("nested", &(nested + &footer(""))));
 }

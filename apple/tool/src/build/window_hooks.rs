@@ -245,10 +245,14 @@ impl super::SwiftHooks {
         self.window_host && self.route_splits.iter().any(|s| s.3 > s.2)
     }
 
+    pub(crate) fn hides_panes(&self) -> bool {
+        self.window_host && self.route_split && self.pane_choice
+    }
+
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
         if self.window_host {
-            sources.group("swift", &["Navigation", "ModalPresent"]);
+            sources.group("swift", &["Navigation", "BackStack", "ModalPresent"]);
             sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(!self.account_view, "swift/WindowHost");
             sources.swift(self.route_split, "panes/SplitHost");
@@ -298,6 +302,7 @@ impl super::SwiftHooks {
 pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     // An account scene lives for one mount. Never export its navigation to another login.
     let activity = hooks.window_host && !hooks.account_view;
+    let scenes = hooks.window_host && hooks.account_windows;
     let live = hooks.live_routes() && hooks.window_host;
     let mut cases = String::new();
     if hooks.window_host && !live {
@@ -322,7 +327,8 @@ pub(super) fn emit_session_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     out.when(activity, "  private func ensureWindowHost() -> WindowHost { if let h = windowHost as? WindowHost { return h }; let h = WindowHost(); windowHost = h; return h }\n");
     methods! { out;
         activity, "publishWindowActivity()" => "ensureWindowHost().publishActivity(self)";
-        activity, "drainWindowIntents()" => "ensureWindowHost().drainIntents(self)";
+        activity || scenes, "drainWindowIntents()" =>
+            if scenes { "AccountScenes.open(askedBy: self)" } else { "ensureWindowHost().drainIntents(self)" };
         activity, "syncWindowAuthFence()" => "ensureWindowHost().syncAuthFence(self)";
         activity, "exportWindowRestorationActivity() -> NSUserActivity?" =>
             "ensureWindowHost().exportRestorationActivity(self)", "nil";
@@ -428,7 +434,7 @@ func destroySharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableR
     );
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct OwnerPolicy {
     pub arrangement: bool,
     pub route_bar: bool,
@@ -453,6 +459,7 @@ pub(crate) struct OwnerPolicy {
     pub section_reorder: bool,
     pub element_scroll: bool,
     pub smooth_end: bool,
+    pub smooth_row: bool,
     pub scroll_policy: bool,
     pub scroll_content_inset: bool,
     pub view_margins: bool,
@@ -519,11 +526,11 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
                 .any(|code| selection::literal_string(plan, code) == Some(name))
     };
     let arrangement = hatch("arranged-panes");
-    let inspector = !plan.route_inspectors.is_empty();
+    let inspector = selection::attached_inspectors(plan);
     let keyboard_reader = exact_core_plan::geometry_keyboard(plan);
     let owner_keyboard = inspector
         || insets.routed
-            && (selection::header_search(plan)
+            && (selection::uikit_search(plan)
                 || plan.bindings.iter().any(|b| b.is_style(StyleId::SafeArea)));
     let chain = selection::native_chain(plan);
     let bar_width = exact_core_plan::geometry_bar(plan)
@@ -551,6 +558,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         view_margins: selection::native_property(plan, &safe_area::MARGIN_PROPERTIES),
         // UIKit extends the detail under the primary and supplies its safe area.
         enabled: plan.route_splits.iter().any(|s| s.max_pane > s.min_pane)
+            || plan.pane_slots().next().is_some()
             || chain
             || bar_width
             || vertical_bar
@@ -574,11 +582,13 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         scroll_indicators: selection::scroll_indicators(plan),
         scroll_drag_start: selection::scroll_drag_start(plan),
         scroll_changes: listens(exact_plan::EventKind::Scroll),
-        scroll_completion: listens(exact_plan::EventKind::Scrollend),
+        scroll_completion: listens(exact_plan::EventKind::Scrollend)
+            || exact_core_plan::presentation::has_swipe_toggles(plan),
         reorder_credit: insets.scroll_credit && has(PropId::ReorderFor),
         section_reorder: exact_core_plan::lists::uses_section_reorder(plan),
         element_scroll: exact_core_link::plan_uses_element_scroll(plan),
         smooth_end: selection::smooth_end_reveal(plan),
+        smooth_row: selection::smooth_row_reveal(plan),
         keep_height: owner_keyboard
             || (insets.routed && keyboard_reader)
             || matches!(widget, Some("overlays-content" | "resizes-visual")),
@@ -596,10 +606,11 @@ fn fits_route(hooks: &super::SwiftHooks, host: &str) -> Option<String> {
     (!fit.is_empty()).then(|| format!("({fit:?} as [UInt32]).contains(entry.route)"))
 }
 
-/// Continue the surface of a dialog or a fitted route through the sheet that shows it.
-fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks, routes: bool) {
-    let fitted = routes.then(|| fits_route(hooks, "host")).flatten();
-    return_if!(!hooks.appearance || (fitted.is_none() && !hooks.alerts));
+/// Continue the surface of a dialog or a route through the sheet that shows it.
+fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
+    let sheets = hooks.window_host && hooks.modal_sheets;
+    let routes = sheets || hooks.page_grounds;
+    return_if!(!hooks.appearance || !(routes || hooks.alerts));
     let paint = hooks.paint_layer();
     out.push_str(include_str!("../../../swift/FitSheet.swift"));
     out.push_str("@MainActor func paintFitSheet(_ host: SessionView, _ id: UInt32) {\n");
@@ -611,23 +622,145 @@ fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks, routes: bool) 
   }}"#
         );
     }
-    if let Some(fitted) = fitted {
-        let traits = if hooks.colour_scopes {
-            "content.traitCollection"
-        } else {
-            "host.traitCollection"
-        };
+    if routes {
+        let base = super::swift(
+            hooks.grouped_rows,
+            "(entry.modal_group == 0 ? nil : groupedSheetGround(host, id)) ?? .systemBackground",
+            ".systemBackground",
+        );
         let _ = writeln!(
             out,
-            r#"  guard !host.modals.navigation.isEmpty, let entry = host.entryByNode[id],
-    entry.modal_group != 0, entry.presentation != ScenePresentation.fullscreen.rawValue, {fitted},
-    let content = host.controllers[entry.visit]?.viewIfLoaded,
-    let frame = host.snapshot?.node(id)?.frame
+            r#"  guard let entry = groundEntry(host, id), let page = host.controllers[entry.visit],
+    let content = page.viewIfLoaded
   else {{ return }}
-  applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer, traits: {traits})"#
+  applyPageGround(content, routeGround(host, id), base: {base})"#
         );
+        out.when(hooks.chrome_badges, "  host.refreshBarGround(page, id)\n");
     }
     out.push_str("}\n");
+    return_if!(!routes);
+    let (traits, scheme) = if hooks.colour_scopes {
+        (
+            "placed.0.traitCollection",
+            r"  var traits: UITraitCollection?
+  var at = Int64(id)
+  while traits == nil, let node = UInt32(exactly: at) {
+    let scope: ExactSceneColourScope? = scene.row(node, .colourscope)
+    if let scope, scope.scheme != SceneScopeScheme.inherit.rawValue {
+      traits = .init(userInterfaceStyle: scope.scheme == SceneScopeScheme.dark.rawValue ? .dark : .light)
+    }
+    at = scene.parent(node)
+  }
+",
+        )
+    } else {
+        (
+            "host.traitCollection",
+            "  let traits: UITraitCollection? = nil\n",
+        )
+    };
+    out.when(
+        hooks.page_grounds,
+        r"/// The colour of the page that a stack shows. The window has it where the stack ends at the safe area.
+@MainActor func stackGround(_ host: SessionView) -> UIColor? {
+  guard let outlet = host.viewportOutlet, let nav = host.navigation[outlet],
+    nav.view.isDescendant(of: host),
+    nav.view.convert(nav.view.bounds, to: host).insetBy(dx: -0.5, dy: -0.5).contains(host.bounds),
+    // A page has its colour before a push places it.
+    let fill = nav.topViewController?.viewIfLoaded?.backgroundColor,
+    fill != .clear, fill != .systemBackground
+  else { return nil }
+  return fill
+}
+",
+    );
+    if hooks.page_grounds {
+        let bar = super::swift(
+            hooks.chrome_badges,
+            r"    let nav = host.viewportOutlet.flatMap { host.navigation[$0] }
+    let node = nav?.topViewController?.viewIfLoaded?.tag ?? 0
+    if host.chrome(UInt32(clamping: node))?.mode == 4 { page = nil }
+",
+            "",
+        );
+        let _ = writeln!(
+            out,
+            r"/// Give the clock the contrast of a title. From iOS 27 UIKit does this for what is behind it.
+@MainActor func syncClock(_ screen: ScreenController, _ host: SessionView, over ground: UIColor?) {{
+  if #available(iOS 27.0, *) {{ return }}
+  var page = ground
+  // A bar at the top of the window has its own background behind the clock: an opaque one
+  // always, and before iOS 26 any bar over a scrolled page.
+  if host.convert(CGPoint.zero, to: nil).y <= 0 {{
+    if #unavailable(iOS 26.0) {{ page = nil }}
+{bar}  }}
+  let traits = screen.traitCollection
+  let hidden = page.flatMap {{ barInk($0, traits) }} != nil
+  screen.clock =
+    !hidden ? .default : traits.userInterfaceStyle == .dark ? .darkContent : .lightContent
+}}"
+        );
+    }
+    let _ = writeln!(
+        out,
+        r#"@MainActor func routeGround(_ host: SessionView, _ id: UInt32) -> UIColor? {{
+  guard let entry = groundEntry(host, id), let placed = host.placement(id) else {{ return nil }}
+  let effect: ExactSceneEffect? = host.snapshot?.row(id, .effect)
+  if let effect, effect.opacity < 1 {{ return nil }}
+  var area = host.entryContent(entry)
+  if entry.modal_group != 0 {{
+    // A sheet can be taller than its page.
+    area.size.height = 0
+  }} else if area.isEmpty, let outlet = host.snapshot?.node(entry.outlet)?.frame {{
+    area.size = outlet.size
+  }}
+  let paint = host.{paint} ?? host.views[id]?.layer ?? comingPaint(host, id)
+  return pageGround(placed.1, paint, {traits}, in: area)
+}}
+/// The paint of a page that has no box yet. UIKit reads the colour of its title as it attaches it.
+@MainActor private func comingPaint(_ host: SessionView, _ id: UInt32) -> CALayer? {{
+  guard let scene = host.snapshot, let paint: ExactScenePaint = scene.row(id, .paint) else {{ return nil }}
+{scheme}  let layer = CALayer()
+  layer.backgroundColor = host.packedColour(paint.background_light, paint.background_dark, in: traits).cgColor
+  layer.cornerRadius = paintRadii(paint).reduce(0) {{ max($0, $1.0, $1.1) }}
+  return layer
+}}
+@MainActor func groundEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {{
+  guard let entry = host.entryByNode[id] else {{ return nil }}"#
+    );
+    out.when(
+        hooks.page_grounds,
+        r"  if entry.modal_group == 0 && entry.column != 3 {
+    // UIKit's material shows through the page of a sidebar.
+    let material = host.controllers[entry.visit]?.viewIfLoaded?.backgroundColor == .clear
+    return material && host.splitColumnCount(entry.outlet) > 1 ? nil : entry
+  }
+",
+    );
+    if sheets {
+        // The first page of a group says how UIKit presents it. The others are pushed in it.
+        let fitted = fits_route(hooks, "host").map_or(String::new(), |fits| format!(" || {fits}"));
+        let _ = writeln!(
+            out,
+            r#"  guard entry.modal_group != 0,
+    let root = host.snapshot?.entries.first(where: {{ $0.modal_group == entry.modal_group }}),
+    root.presentation != ScenePresentation.fullscreen.rawValue,
+    root.presentation != ScenePresentation.inspector.rawValue{fitted}
+  else {{ return nil }}
+  return entry"#
+        );
+    } else {
+        out.push_str("  return nil\n");
+    }
+    out.push_str("}\n");
+    out.when(
+        hooks.page_grounds || hooks.chrome_badges,
+        include_str!("../../../swift/BarInk.swift"),
+    );
+    out.when(
+        hooks.chrome_badges,
+        include_str!("../../../swift/SheetBar.swift"),
+    );
 }
 
 pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
@@ -689,7 +822,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         no_chrome_badges(out);
     }
     swift_sources! { out;
-        policy.scroll_indicators || hooks.resident || (hooks.development && hooks.scroll) => [r#"@MainActor func applyScrollIndicators(_ view: UIView, _ node: ExactSceneNode) {
+        policy.scroll_indicators || (universal && hooks.scroll) => [r#"@MainActor func applyScrollIndicators(_ view: UIView, _ node: ExactSceneNode) {
   guard node.flags & SceneFlag.scrolls != 0, let scroll = view as? UIScrollView else { return }
   let visible = node.flags & SceneFlag.scrollbarHidden == 0
   if scroll.showsVerticalScrollIndicator != visible { scroll.showsVerticalScrollIndicator = visible }
@@ -706,6 +839,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         hooks.hrefs && (hooks.drag_links || hooks.spring_links) => [include_str!("../../../swift/LinkHit.swift")];
         hooks.hrefs && (hooks.drag_links || hooks.menu_interactions) => [include_str!("../../../swift/LinkPreview.swift")];
         drag => [
+            include_str!("../../../motion/LocalTransfer.swift"),
             include_str!("../../../swift/LinkOffer.swift"),
             include_str!("../../../swift/DragLinks.swift")
         ] else "@inline(__always) func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
@@ -729,8 +863,11 @@ class RouteStack: UINavigationController {
   }
 }
 "#] else "typealias RouteStack = UINavigationController\n";
+        hooks.route_zoom => [include_str!("../../../swift/RouteZoom.swift")];
         route_bar => [include_str!("../../../panes/RouteBar.swift")]
-            else "typealias WindowScreen = LaunchScreen\n";
+            else "typealias WindowScreen = ClockScreen\n";
+        hooks.page_grounds && hooks.appearance => [include_str!("../../../swift/ClockScreen.swift")]
+            else "typealias ClockScreen = LaunchScreen\n";
         policy.edge_bar && hooks.window_host && hooks.scroll => [include_str!("../../../swift/ScrollEdgeBar.swift")];
         arranged => [include_str!("../../../panes/ArrangementHost.swift")];
     }
@@ -778,6 +915,7 @@ class RouteStack: UINavigationController {
 }
 "#];
         policy.keep_height => [&reader("keepsViewportHeight", true)];
+        live || insets.keyboard => [&inset_reader("readsKeyboardHeight", "keyboard", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
     }
     let needs_credit = live
@@ -872,11 +1010,11 @@ class RouteStack: UINavigationController {
 "#);
     }
     let sheets = hooks.window_host && (hooks.modal_sheets || owner);
-    emit_sheet_ground(out, hooks, sheets);
+    emit_sheet_ground(out, hooks);
     return_if!(!sheets);
-    out.push_str("@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView, layout: Bool = false) {\n  guard let c = content as? SceneContent else { return }\n");
+    out.push_str("@MainActor func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {\n  guard let c = content as? SceneContent else { return }\n");
     out.when(hooks.modal_sheets, "  view.sceneContentDidLayout(c)\n");
-    out.when(owner, "  view.scheduleOwnerReport(c, layout: layout)\n");
+    out.when(owner, "  view.scheduleOwnerReport(c, layout: true)\n");
     out.push_str("}\n");
     out.when(hooks.modal_sheets, "@MainActor func scheduleModalBoundsSyncHook(_ view: SessionView) { view.scheduleModalBoundsSync() }\n");
     if let Some(fitted) = fits_route(hooks, "view") {
@@ -982,8 +1120,11 @@ impl super::SwiftHooks {
             self.snap && (dynamic || exact_core_plan::presentation::has_swipe_groups(plan));
         sources.swift(self.swipe_actions, "list-placement/SwipeRow");
         sources.swift(self.swipe_actions, "swift/SwipeActions");
+        let rests = dynamic || exact_core_plan::presentation::has_swipe_toggles(plan);
+        sources.swift(self.snap && self.row_recycle && rests, "swift/SwipeRest");
         if self.grouped_rows {
             sources.push(crate::root().join("apple/swift/GroupedLines.swift"));
+            sources.swift(true, "list-placement/GroupedTitle");
             self.delete_rows =
                 self.snap && (dynamic || exact_core_plan::presentation::has_grouped_delete(plan));
             sources.swift(self.delete_rows, "swift/DeleteDismissal");
@@ -1033,7 +1174,7 @@ public func exactUIKitGroupedInsets(
             }
         } else {
             out.push_str(r#"struct GroupedLines {
-  @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>) {}
+  @inline(__always) func apply(_ host: SessionView, _ snapshot: Snapshot, _ touched: Set<UInt32>, _ ancestors: Set<UInt32>, _ sites: some Sequence<ExactSceneSite>) {}
   @inline(__always) func retire(_ id: UInt32, _ departing: Bool) {}
 }
 "#);
@@ -1073,11 +1214,16 @@ public func exactUIKitGroupedInsets(
         } else {
             ""
         };
+        let columns = if self.hides_panes() {
+            "paneColumnFrames(view, activeCols, height)"
+        } else {
+            "FoldHost.columnFrames(session: view.session, activeCols: activeCols, height: height)"
+        };
         let _ = write!(
             out,
             "@MainActor func prepareFoldHost(_ view: SessionView) {{ FoldHost.ensure(on: view) }}\n\
              @MainActor func sendViewportSample(_ view: SessionView, _ session: UnsafeMutableRawPointer, _ size: CGSize, _ font: Float, _ insets: ExactSafeAreaInsets, _ changed: Bool) -> Int32? {{ FoldHost.ensure(on: view).sendSample(session: session, view: view, size: size, font: font, insets: insets, changed: changed) }}\n\
-             @MainActor func engineSplitColumnFrames(_ view: SessionView, activeCols: [UInt32], height: CGFloat) -> [CGRect] {{ FoldHost.columnFrames(session: view.session, activeCols: activeCols, height: height) }}\n\
+             @MainActor func engineSplitColumnFrames(_ view: SessionView, activeCols: [UInt32], height: CGFloat) -> [CGRect] {{ {columns} }}\n\
              @MainActor func settleFoldDisplay(_ view: SessionView) {{ FoldHost.attached(to: view)?.settleDisplayed() }}\n\
              @MainActor func closeFoldHost(_ view: SessionView) {{ FoldHost.detach(from: view) }}\n\
              @MainActor func foldInstantFrame(_ view: SessionView, _ id: UInt32, _ object: UIView, _ target: UIView) -> Bool {{ FoldHost.attached(to: view)?.instantFrame(id, object, target) ?? false }}\n\
@@ -1118,11 +1264,16 @@ public func exactUIKitGroupedInsets(
         }
     }
 
+    /// The keyboard makes the page shorter.
+    pub(in super::super) fn keyboard_host(&self) -> bool {
+        self.field || self.fold_env || self.native_views || self.canvas_keyboard
+    }
+
     pub(super) fn emit_viewport_hooks(&self, out: &mut String) {
         if self.fold_env {
             self.emit_fold_hooks_body(out);
         }
-        if self.field || self.fold_env || self.native_views {
+        if self.keyboard_host() {
             swift_sources! { out;
                 self.field && self.scroll && self.viewport => [r#"@MainActor func prepareEditorReveal(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) -> (() -> Void)? {
   KeyboardHost.prepareCaretReveal(in: scroll, owner: owner, previous: previous, clearance: clearance)
@@ -1148,8 +1299,7 @@ public func exactUIKitGroupedInsets(
             );
             out.push_str(
                 "}\n\
-                 @MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? { KeyboardHost.overlapRect(in: host) }\n\
-                 @MainActor @inline(__always) func animatingKeyboardResize(_ view: SessionView) -> Bool { KeyboardHost.animatingResize(view) }\n",
+                 @MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? { KeyboardHost.overlapRect(in: host) }\n",
             );
         }
     }
@@ -1179,8 +1329,16 @@ pub(crate) fn attach_effect_hosts(
                 "selection",
                 &["ParagraphStorage", "SelectableParagraph", file],
             );
+            let undo = reloadable || crate::selection::undo_button(plan);
+            sources.swift(undo, "selection/ParagraphUndo");
+            sources.swift(exact_core_plan::atom_faces(plan), "selection/AtomCopy");
+            sources.swift(
+                exact_core_plan::atom_press(plan),
+                "selection/PressParagraph",
+            );
         }
-        if reloadable || exact_core_plan::uses_selection_group(plan) {
+        if reloadable || exact_core_plan::uses_selection_group(plan, true) {
+            hooks.selected_labels = true;
             sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
         }
     }
@@ -1190,14 +1348,32 @@ pub(crate) fn attach_effect_hosts(
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
     }
+    if reloadable {
+        hooks.vector_colours = crate::build::system_colours::all();
+    } else if !canvas {
+        hooks.vector_colours = exact_vector::uikit_system_colors(plan);
+    }
+    hooks.vector_motion = enabled(exact_vector::uikit_moves);
+    hooks.vector_loops = enabled(exact_vector::has_loops);
+    if !canvas && reloadable {
+        hooks.background_colours = crate::build::system_colours::all();
+    } else if !canvas {
+        hooks.background_colours = exact_core_link::system_backgrounds(plan);
+    }
+    let background = !hooks.background_colours.is_empty();
+    sources.swift(background, "accent/SystemBackground");
     let accent = enabled(exact_core_link::plan_paints_accent);
     sources.swift(accent, "accent/AccentPaint");
-    hooks.box_shadow = enabled(exact_core_link::plan_uses_box_shadow);
+    hooks.alpha_shadow = enabled(exact_core_link::plan_uses_alpha_shadow);
+    hooks.box_shadow = hooks.alpha_shadow || enabled(exact_core_link::plan_uses_box_shadow);
     hooks.transform = !canvas && (reloadable || hooks.uses_transform);
     hooks.scroll_edge = enabled(exact_core_link::plan_uses_scroll_edge);
     sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
+    sources.swift(hooks.alpha_shadow, "shadow/AlphaShadows");
     sources.swift(hooks.transform, "transform/TransformHost");
-    sources.swift(hooks.transform, "transform/TransitionTiming");
+    let timing = hooks.transform || hooks.vector_motion;
+    sources.swift(timing, "transform/TransitionTiming");
+    sources.swift(hooks.vector_motion, "vectors/Timing");
     sources.swift(hooks.scroll_edge, "scroll-edge/ScrollEdgeHost");
 }
 

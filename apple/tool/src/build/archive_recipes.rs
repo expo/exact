@@ -47,14 +47,26 @@ fn catalogue_flags(flags: &mut Vec<&str>, catalogue: &str, images: bool) {
     ]));
 }
 
+fn shipping(target: &str, development: bool) -> bool {
+    !development && (target == "aarch64-apple-ios" || target.ends_with("-apple-darwin"))
+}
+
 // Both flavors use Cargo's release profile. Only shipping archives trade
 // extra code generation time for a smaller executable (LLP 1258.002 D3).
 fn release_size_flags(target: &str, development: bool) -> &'static [&'static str] {
     const FLAGS: &[&str] = &["-Cpasses=mergefunc", "-Cllvm-args=-mergefunc-use-aliases"];
-    if !development && (target == "aarch64-apple-ios" || target.ends_with("-apple-darwin")) {
+    if shipping(target, development) {
         FLAGS
     } else {
         &[]
+    }
+}
+
+/// A shipping archive compiles the standard library without its backtraces. The app aborts on a
+/// panic, and a crash report takes its names from the debug symbols (LLP 1190 C8).
+fn push_own_std(args: &mut Vec<String>, target: &str, development: bool) {
+    if shipping(target, development) {
+        args.extend(strings(&catalogue::OWN_STD));
     }
 }
 
@@ -68,7 +80,8 @@ fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
 }
 
 fn session_readers(
-    [field_defaults, functions, live_reads, system_spacing, rereads, timeouts, scalars]: [bool; 7],
+    [field_defaults, functions, live_reads, system_spacing, rereads, timeouts, scalars, date_styles,
+     route_results, shared_answers, send_keys]: [bool; 11],
 ) -> Vec<&'static str> {
     cfgs([
         (true, "exact_literal_timers"),
@@ -79,6 +92,10 @@ fn session_readers(
         (!rereads, "exact_no_rereads"),
         (!timeouts, "exact_no_timeouts"),
         (!scalars, "exact_no_count_scalars"),
+        (!date_styles, "exact_no_date_styles"),
+        (!route_results, "exact_no_route_results"),
+        (!shared_answers, "exact_no_shared_answers"),
+        (!send_keys, "exact_no_send_keys"),
     ])
     .collect()
 }
@@ -107,8 +124,9 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
             } else {
                 push_rustflags(&mut args, &flags);
             }
-            push_rustflags(&mut args, &session_readers([false; 7]));
+            push_rustflags(&mut args, &session_readers([false; 11]));
             push_rustflags(&mut args, release_size_flags(target, false));
+            push_own_std(&mut args, target, false);
             recipes.push(args);
         }
     };

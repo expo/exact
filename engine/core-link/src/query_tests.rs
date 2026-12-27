@@ -45,6 +45,22 @@ fn rounded_clips_require_both_a_clip_and_corners_on_its_owner() {
 }
 
 #[test]
+fn android_opens_the_menu_of_a_held_button_and_links_that_only_where_asked() {
+    let answers = |button: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  action back:\n    n = n + 1\n  view:\n    column:\n      button \"Back\" {button}\n      column id=\"history\" popover=\"auto\" role=\"menu\":\n        button \"First\" press=back\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut refusals = exact_core_link::android_presenter_refusals(&plan);
+        assert!(refusals.next().is_none(), "{button}");
+        exact_core_link::plan_uses_context_menus(&plan)
+    };
+    assert!(answers(r#"press=back contextPopover="history""#));
+    assert!(answers("contextmenu=back"));
+    assert!(!answers(r#"press=back popovertarget="history""#));
+}
+
+#[test]
 fn any_hit_slop_edge_selects_the_android_reader() {
     let selects = |style: &str| {
         let source = format!("component App:\n  view:\n    button \"Add\" {style}\n");
@@ -60,4 +76,11 @@ fn any_hit_slop_edge_selects_the_android_reader() {
     assert!(!selects("padding=8"));
     assert!(selects(r#"-exact-hit-slop="8px""#));
     assert!(selects(r#"-exact-hit-slop="0 0 0 4px""#));
+}
+
+#[test]
+fn each_plan_flag_has_one_searchable_name() {
+    for pair in super::FLAGS.windows(2) {
+        assert!(pair[0].0 < pair[1].0, "{} before {}", pair[0].0, pair[1].0);
+    }
 }

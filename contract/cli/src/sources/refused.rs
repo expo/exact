@@ -27,36 +27,27 @@ impl Refused {
     /// word check runs there. Syntax refusals follow, then later passes in
     /// their usual order; during syntax recovery, omit consequences of missing
     /// declarations and `type-cannot-infer`, since a refused statement may
-    /// determine the type.
+    /// determine the type. The limit of [`crate::cap_diagnostics`] is for what follows the data words.
     pub(crate) fn join<T>(
         &self,
         result: Result<T, Vec<CompileError>>,
     ) -> Result<T, Vec<CompileError>> {
         let recovering = !self.errors.is_empty();
         if !recovering && self.data_words.is_empty() {
-            return result;
+            return result.map_err(crate::cap_diagnostics);
         }
-        let mut all = Vec::with_capacity(self.data_words.len() + self.errors.len());
-        all.extend(self.data_words.iter().chain(&self.errors).cloned());
+        let mut rest = self.errors.clone();
         if !self.whole {
             let later = result.err().unwrap_or_default();
-            all.extend(
+            rest.extend(
                 later
                     .into_iter()
                     .filter(|e| !recovering || (!self.hides(e) && e.id != "type-cannot-infer")),
             );
         }
-        let mut seen = std::collections::HashSet::new();
-        all.retain(|e| {
-            seen.insert((
-                e.id.clone(),
-                e.file.clone(),
-                e.span.source_id,
-                e.span.line,
-                e.span.col,
-                e.message.clone(),
-            ))
-        });
+        let mut all = self.data_words.clone();
+        rest.retain(|e| !all.contains(e));
+        all.extend(crate::cap_diagnostics(rest));
         Err(all)
     }
 

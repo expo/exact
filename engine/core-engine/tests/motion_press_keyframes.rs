@@ -193,7 +193,7 @@ component App
     }
     for (label, css) in [
         ("scale overflow", "from{scale:1}to{scale:1e40}"),
-        ("nonuniform native scale", "from{scale:1}to{scale:0.4 0.55}"),
+        ("second scale overflow", "from{scale:1}to{scale:1 1e40}"),
         (
             "translate overflow",
             "from{translate:0 0}to{translate:1e40px 0}",
@@ -972,6 +972,48 @@ component Disclosure(label: string, expanded: bool):
         }
 
         #[test]
+        #[cfg(feature = "development")]
+        fn a_design_edit_keeps_the_factors_of_repeated_boxes() {
+            let (mut engine, mut scene) = open_ios(
+                r#"component App:
+  state size = 0.5
+  action grow:
+    size = 0.75
+  view:
+    column:
+      button "Grow" press=grow testId="grow"
+      Bar(share=size, name="own")
+      for n in [1, 2] key=n:
+        view width=100 height=60 scale=`${n / 4} ${size}` testId=`row-${n}`
+
+component Bar:
+  props:
+    share: number
+    name: string
+  view:
+    view width=100 height=60 scale=`${share} 1` testId=name
+"#,
+            );
+            let boxes = ["own", "row-1", "row-2"].map(|id| find_by_test_id(&mut engine, id));
+            let shown = |scene: &Snapshot| {
+                boxes.map(|node| {
+                    let (row, _) = scene.row::<exact_scene::Transform>(node).unwrap();
+                    [row.scale, row.scale_y]
+                })
+            };
+            assert_eq!(shown(&scene), [[0.5, 1.], [0.25, 0.5], [0.5, 0.5]]);
+            let plan = engine.plan().encode();
+            engine.replace_design_plan(&plan).unwrap();
+            apply_next(&mut engine, &mut scene);
+            assert_eq!(shown(&scene), [[0.5, 1.], [0.25, 0.5], [0.5, 0.5]]);
+            let grow = find_by_test_id(&mut engine, "grow");
+            assert_eq!(engine.post(Event::Press { node: grow }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+            assert_eq!(shown(&scene), [[0.75, 1.], [0.25, 0.75], [0.5, 0.75]]);
+        }
+
+        #[test]
         fn uikit_rotation_keeps_only_the_presenter_for_each_mounted_gesture() {
             let (mut engine, mut scene) = open_ios(
                 r#"component App:
@@ -1121,8 +1163,8 @@ component Disclosure(label: string, expanded: bool):
   to opacity=1 translate="0 0"
 
 keyframes fadeOut
-  from opacity=1
-  to opacity=0
+  from opacity=1 scale=1
+  to opacity=0 scale="0.4 0.55"
 
 component App
   state still = false
@@ -1204,6 +1246,9 @@ component App
             xwire.starts_with("RVhLQQ"),
             "expected EXKA base64 prefix, got {xwire}"
         );
+        let exit = exact_scene::motion::decode_base64_wire(xwire).unwrap().exit;
+        let factors: Vec<_> = exit[0].stops.iter().map(|stop| stop.scale).collect();
+        assert_eq!(factors, [Some([1.0, 1.0]), Some([0.4, 0.55])]);
 
         // Press CTA to toggle `still = true` and `firm = true`.
         assert_eq!(engine.post(Event::Press { node: cta }), Verdict::Queued);
@@ -1221,6 +1266,103 @@ component App
             .expect("cta retains PressFeedback for opacity + bg");
         assert_eq!(pf2.flags, press_flag::HAS_OPACITY | press_flag::HAS_BG);
         assert!((pf2.scale - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_press_paints_each_child_that_the_control_names() {
+        let src = r##"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    view press=flip role="button" aria-label="Pick" testId="pick":
+      :active:
+        opacity=0.5
+        #dot:
+          scale=1
+          background-color="light-dark(#e5e7eb, #374151)"
+        #name:
+          opacity=0.25
+      Card():
+        if on:
+          view#dot testId="dot"
+        else:
+          view#dot testId="dot" scale=0
+      text "Name" id="name" testId="name"
+component Card():
+  slot
+  view:
+    column:
+      view:
+        children
+"##;
+        let plan = compile(src);
+        assert!(exact_core_link::plan_uses_press_feedback(&plan));
+        let admission = exact_core_link::admit_ios(&plan, false).unwrap();
+        assert!(admission.missing.is_empty(), "{:?}", admission.missing);
+        // The links of an app select the reader of such rows, and nobody else's do.
+        let own = "component App:\n  view:\n    button \"A\":\n      :active:\n        scale=0.9\n";
+        let own = compile(own);
+        let selects = |links: &str| {
+            let units = links.split("paint::fixed_with::<").skip(1);
+            let units = units.map(|rest| rest.split('>').next().unwrap());
+            let mut units = units.map(|bits| bits.parse::<u32>().unwrap());
+            units.any(|bits| bits & exact_core_plan::paint::PRESSED_CHILDREN != 0)
+        };
+        for (plan, named) in [(&plan, true), (&own, false)] {
+            let host = exact_core_plan::AdmissionHost::UIKit;
+            let mut gaps = exact_core_link::ProductGaps::default();
+            let reach = exact_core_link::Reach::Plan;
+            let ios = exact_core_link::emit_apple_with_sites(
+                plan,
+                false,
+                false,
+                host,
+                Some(true),
+                reach,
+                &mut gaps,
+            );
+            for links in [ios.unwrap().0, exact_core_link::emit_android(plan).unwrap()] {
+                assert_eq!(selects(&links), named, "{links}");
+                assert!(links.contains("press_scale("), "{links}");
+                assert_eq!(links.contains("press_background_color("), named, "{links}");
+            }
+        }
+        let host = HostInputs {
+            viewport: Viewport {
+                width: 390.0,
+                height: 844.0,
+                font: 16.0,
+            },
+            platform: Box::new(FixedMeasure),
+            column: StyleColumn::Ios,
+        };
+        let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+        let mut snapshot = Snapshot::default();
+        engine.open("/").unwrap();
+        apply_next(&mut engine, &mut snapshot);
+        let pick = find_by_test_id(&mut engine, "pick");
+        for _ in 0..2 {
+            // Each arm has a dot of its own, two boxes of the card inside the control.
+            let dot = find_by_test_id(&mut engine, "dot");
+            let (press, _) = snapshot.row::<PressFeedback>(dot).unwrap();
+            let shown = press_flag::HAS_SCALE | press_flag::HAS_BG;
+            assert_eq!(press.flags, shown | 3 << press_flag::UP_SHIFT);
+            assert_eq!((press.scale, press.bg_light), (1., 0xe5e7ebff));
+            let above = |id| snapshot.parent(id);
+            let card = above(dot).and_then(above).and_then(above);
+            assert_eq!(card, Some(pick));
+            let name = find_by_test_id(&mut engine, "name");
+            let (press, _) = snapshot.row::<PressFeedback>(name).unwrap();
+            let shown = press_flag::HAS_OPACITY | press_flag::OPACITY_ABSOLUTE;
+            assert_eq!(press.flags, shown | 1 << press_flag::UP_SHIFT);
+            assert_eq!(press.opacity, 0.25);
+            let (own, _) = snapshot.row::<PressFeedback>(pick).unwrap();
+            assert_eq!((own.flags, own.opacity), (shown, 0.5));
+            assert_eq!(engine.post(Event::Press { node: pick }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut snapshot);
+        }
     }
 
     #[test]
@@ -1288,5 +1430,38 @@ component App
             snapshot.row::<KeyframeAnim>(dyn_none).is_none(),
             "switching dynamic animation to none must clear Table::KeyframeAnim"
         );
+    }
+
+    #[test]
+    fn a_drag_timeline_of_none_leaves_the_scroll_timeline_of_its_element() {
+        for styles in [
+            r#"scroll-timeline="--feed x" -exact-drag-timeline="none""#,
+            r#"-exact-drag-timeline="none" scroll-timeline="--feed x""#,
+        ] {
+            let plan = compile(&format!(
+                "component App\n  view\n    scroll height=100 testId=\"feed\" {styles}\n      text \"Row\"\n"
+            ));
+            let host = HostInputs {
+                viewport: Viewport {
+                    width: 390.0,
+                    height: 844.0,
+                    font: 16.0,
+                },
+                platform: Box::new(FixedMeasure),
+                column: StyleColumn::Ios,
+            };
+            let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+            let mut snapshot = Snapshot::default();
+            engine.open("/").unwrap();
+            apply_next(&mut engine, &mut snapshot);
+            let feed = find_by_test_id(&mut engine, "feed");
+            let (_, wire) = snapshot.row::<KeyframeAnim>(feed).expect(styles);
+            let timeline = exact_scene::motion::decode_base64_wire(wire)
+                .unwrap()
+                .timeline
+                .unwrap();
+            assert_ne!(timeline.source, 0, "{styles}");
+            assert!(timeline.horizontal && !timeline.drag, "{styles}");
+        }
     }
 }

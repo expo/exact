@@ -40,6 +40,25 @@ impl Rect {
         Self::new(left, top, (right - left).max(0), (bottom - top).max(0))
     }
 
+    /// The smallest rectangle that holds both.
+    #[cfg(any(feature = "wayland-desktop", feature = "frames"))]
+    pub(crate) fn span(self, other: Self) -> Self {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        let right = (self.x + self.w).max(other.x + other.w);
+        let bottom = (self.y + self.h).max(other.y + other.h);
+        Self::new(x, y, right - x, bottom - y)
+    }
+
+    /// The place of this part in `whole`, measured from the right edge in place of the left if
+    /// `rtl` is set.
+    pub(crate) fn mirror(self, whole: Self, rtl: bool) -> Self {
+        let x = whole.x + whole.w - (self.x - whole.x) - self.w;
+        Self {
+            x: if rtl { x } else { self.x },
+            ..self
+        }
+    }
+
     pub fn is_empty(self) -> bool {
         self.w <= 0 || self.h <= 0
     }
@@ -59,7 +78,7 @@ impl Rect {
 
 /// Each painted edge and its inverse use the same whole-pixel rounding.
 /// Staging and input can refer to different grids until presentation succeeds.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grid {
     layout: (u32, u32),
     pixels: (u32, u32),
@@ -113,7 +132,7 @@ impl Grid {
         Rect::new(x, y, self.x(r.x + r.w) - x, self.y(r.y + r.h) - y)
     }
 
-    pub(crate) fn radii(self, radii: Radii) -> Radii {
+    pub fn radii(self, radii: Radii) -> Radii {
         if self.layout == self.pixels {
             return radii;
         }
@@ -345,6 +364,17 @@ pub struct Picture {
     pub pixels: Vec<u32>,
 }
 
+impl Picture {
+    /// The picture's shape filled with `ink`.
+    pub(crate) fn tinted(&self, ink: u32) -> Self {
+        let fill = |rgba| (ink & !255) | (((rgba & 255) * (ink & 255) + 127) / 255);
+        Self {
+            pixels: self.pixels.iter().copied().map(fill).collect(),
+            ..*self
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) enum Sampling {
     #[default]
@@ -531,6 +561,22 @@ impl Frame {
 
     pub(crate) fn clear(&mut self, rect: Rect, radii: Radii, clip: Clip) {
         self.rows(&[(rect, radii)], clip, |_, _, row| row.fill(0));
+    }
+
+    /// Blend premultiplied words, in rows as wide as `rect`, over what `clip` shows.
+    #[cfg(feature = "frames")]
+    pub(crate) fn over(&mut self, rect: Rect, words: &[u32], clip: Clip) {
+        self.rows(&[], clip.within(rect), |x, y, row| {
+            let start = (y - rect.y) * rect.w + x - rect.x;
+            for (pixel, &word) in row.iter_mut().zip(&words[start as usize..]) {
+                let rest = 255 - (word >> 24);
+                let channel = |shift: u32| {
+                    let under = (*pixel >> shift & 255) * rest + 127;
+                    ((word >> shift & 255) + under / 255).min(255) << shift
+                };
+                *pixel = channel(24) | channel(16) | channel(8) | channel(0);
+            }
+        });
     }
 
     fn rows(&mut self, mask: &Mask, clip: Clip, paint: impl Fn(i32, i32, &mut [u32])) {

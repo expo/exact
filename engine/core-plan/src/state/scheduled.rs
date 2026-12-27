@@ -20,16 +20,17 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
             let id = due.action(&session.plan).expect("armed continuation");
             let now = session.now_ms;
             let owned = const { DATA && SELECT & crate::MUTATION_OWNERS != 0 }
-                && session
-                    .plan
-                    .slot(session.plan.mutations[index].slot)
-                    .owner
-                    .is_some();
+                && (index >= session.plan.mutations.len()
+                    || session
+                        .plan
+                        .slot(session.plan.mutations[index].slot)
+                        .owner
+                        .is_some());
             let context = if owned {
                 session
                     .state
                     .as_ref()
-                    .and_then(|s| s.mutation_context(index))
+                    .and_then(|s| s.mutation_context::<SELECT>(index))
                     .ok_or(ActionError::Core(CoreVerdict::Refused(
                         exact_core::RefusalCause::Fault(CoreFault::StaleScope),
                     )))?
@@ -38,10 +39,16 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
             };
             let data = book(session);
             let arg = match due {
-                Due::Completion(..) => data.next_failure(index).cloned(),
+                Due::Completion(..) => data.next_outcome(index).cloned(),
                 _ => None,
             };
+            #[cfg(exact_send_keys)]
+            let key = data.next_outcome_key(index).cloned();
             data.set_follow(index, false, now);
+            #[cfg(exact_send_keys)]
+            let key = key.filter(|_| session.plan.action(id).params.len == 2);
+            #[cfg(exact_send_keys)]
+            let arg: Vec<_> = arg.into_iter().chain(key).collect();
             let result = session.invoke(id, arg.as_slice(), context, |_, _| Ok(()));
             if matches!(
                 result,
@@ -78,8 +85,8 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
 }
 
 #[inline(never)]
-pub(super) fn deliver<const SELECT: u32>(
-    session: &mut Session<true, SELECT>,
+pub(super) fn deliver<const DATA: bool, const SELECT: u32>(
+    session: &mut Session<DATA, SELECT>,
     cap: Capability,
     value: exact_core_data::Answer,
     now: Option<f64>,
@@ -88,8 +95,12 @@ pub(super) fn deliver<const SELECT: u32>(
         let crate::WorkTarget::Mutation { index, .. } = target else {
             return None;
         };
-        let row = &session.plan.mutations[index];
         let data = session.state.as_ref()?.data.as_ref()?;
+        let row = &session.plan.mutations[if SELECT & crate::MUTATION_OWNERS != 0 {
+            data.declaration(index)
+        } else {
+            index
+        }];
         // Settlement can disarm a timer that precedes a ready continuation.
         let through = session.now().max(now.unwrap_or_default());
         (row.then.is_some()

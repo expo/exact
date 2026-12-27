@@ -4,8 +4,6 @@ use super::*;
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: DataPath,
 {
     /// The app has made the field read-only, perhaps after the edit was sent.
     pub(crate) fn locked_field(&self, id: SlotId) -> bool {
@@ -14,6 +12,21 @@ where
         }
         let row = (self.session.as_ref()).and_then(|session| session.reader().get(id));
         row.and_then(|row| row.properties.flag(PropId::Editable as u16)) == Some(false)
+    }
+
+    /// A picker or a settled text can arrive before the host learns that its input is read-only.
+    #[cfg(exact_native)]
+    pub(super) fn locked_control(&self, id: SlotId) -> bool {
+        use publication::helpers::{read_only_picker, PICKERS};
+        let session = self.session.as_ref().expect("mounted target");
+        match self.view.sites.site(session.core(), id) {
+            Some((control @ (Kind::Date | Kind::Time | Kind::DateTimeLocal), _)) if PICKERS => {
+                (session.reader().get(id))
+                    .is_some_and(|row| read_only_picker(control, &row.properties))
+            }
+            Some((Kind::Field, _)) => self.locked_field(id),
+            _ => false,
+        }
     }
 }
 
@@ -203,8 +216,6 @@ mod passwords {
 
     impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
-    where
-        Self: DataPath,
     {
         /// An unrecorded callback can change a field's type between turns.
         pub(crate) fn start_password_turn(&mut self) {

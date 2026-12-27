@@ -16,7 +16,7 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
         .find("    override func viewLayoutMarginsDidChange()")
         .unwrap()..];
     let (margin_method, _) = margin_method
-        .split_once("\n    override func viewWillTransition(")
+        .split_once("\n\n    func fitViewport(")
         .unwrap();
 
     let extents = &applier_src[applier_src.find("    func preGrowScrollExtents").unwrap()..];
@@ -71,6 +71,7 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
             [
                 include_str!("ScrollRegionsProbe.swift"),
                 include_str!("ViewportTypes.swift"),
+                "@MainActor func scrollsLeft(_: SessionView, _: UInt32) -> Bool { false }\n",
             ]
             .concat(),
         )
@@ -149,12 +150,12 @@ fn document_regions_and_scroll_extents_keep_clipped_ports_stationary() {
     );
     assert_ne!(seed_late_plain, viewport_src);
 
-    let origin = extents.replace("inset: portBorder(scroll)", "inset: 0");
+    let origin = extents.replace("inset: scrollBorder(scroll)", "inset: 0");
     let outer = extents.replace(
-        "owner.frame.width - 2 * portBorder(scroll)",
+        "owner.frame.width - 2 * scrollBorder(scroll)",
         "owner.frame.width",
     );
-    let growth = extents.replace("let edges = 2 * portBorder(scroll)", "let edges = 0.0");
+    let growth = extents.replace("let edges = 2 * scrollBorder(scroll)", "let edges = 0.0");
     let overlap = viewport_src.replace("overlap.bottom - border", "overlap.bottom");
     let keyboard = viewport_src.replace("terms.reach.bottom - border", "terms.reach.bottom");
     let strip = viewport_src.replace("if scrollBorder(self) > 0 { return rect }", "");

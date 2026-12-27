@@ -16,6 +16,7 @@ impl Lowerer<'_> {
         has_account_partition: bool,
     ) -> Result<(), LowerError> {
         for (i, r) in root.resources.iter().enumerate() {
+            self.read_visible_keys(r, &self.types.components[0].resources[i])?;
             if r.keep {
                 let declared = self.b.plan().fetch_named(&r.source).is_some();
                 if !(r.source == "exactSurface" || declared) || r.transient {
@@ -39,7 +40,7 @@ impl Lowerer<'_> {
                     });
                 }
                 let list = self.expr_code(&each.list, scope, 0)?;
-                let item = match contract_types::infer(&each.list, scope, &self.types.shapes) {
+                let item = match scope.probe(&each.list, &self.types.shapes) {
                     Ok(Ty::List(t) | Ty::BoundedList(t, _)) => *t,
                     _ => Ty::Unknown,
                 };
@@ -80,7 +81,11 @@ impl Lowerer<'_> {
             for (ai, a) in r.args.iter().enumerate() {
                 let mut asm = exact_plan::asm::Asm::new();
                 let mut locals = 0u16;
-                let have = crate::expr::compile(self, &mut asm, a, &inner, &mut locals)?;
+                let value = match a {
+                    Expr::NamedArg(_, value, _) if r.source == "exactGeometry" => value,
+                    _ => a,
+                };
+                let have = crate::expr::compile(self, &mut asm, value, &inner, &mut locals)?;
                 if let Some(want) = declared_params.as_ref().and_then(|ps| ps.get(ai)) {
                     crate::tagged_enums::coerce_id(&mut asm, &have, want);
                 }
@@ -92,9 +97,17 @@ impl Lowerer<'_> {
             if let Some(gate) = &r.gate {
                 let gate_scope = if r.pages.is_some() { scope } else { &inner };
                 let code = self.expr_code(gate, gate_scope, 0)?;
+                // @ref LLP 1161.002 D2 — a closed gate drops an answer, so the next question never
+                // reads it. A host's own reading, such as the time, stays, and so does each
+                // element's answer of a list. Pages reset by themselves.
+                let stays = r.each.is_some()
+                    || r.pages.is_some()
+                    || exact_plan::runner_owned_source(&r.source)
+                    || exact_plan::host_owned_source(&r.source);
                 // @ref LLP 1191 S4b — and what mounts its owning instance.
                 let shown = owned.iter().find(|o| o.name == r.name);
                 match shown.and_then(|o| o.shown.as_ref()) {
+                    _ if !stays => self.b.set_resource_mount(self.resources[i], code, code),
                     Some(mounts) => {
                         let mounts = self.expr_code(mounts, gate_scope, 0)?;
                         self.b.set_resource_mount(self.resources[i], code, mounts);
@@ -135,7 +148,10 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         let refuse = |id, why: String| LowerError {
             id,
-            message: format!("`{}` cannot say `keep`: {why}", r.name),
+            message: format!(
+                "`{}` cannot say `keep`: {why}",
+                r.name.split('#').next().unwrap()
+            ),
             span: r.span,
         };
         if let Some(secret) = self.source_secrets.get(&r.source) {
@@ -226,7 +242,7 @@ impl Lowerer<'_> {
 /// The functions a kept request's inputs may call: each a pure function of its arguments, so
 /// what it gives at boot is what the settlement gives. The clock, geometry and structure reads,
 /// locale formats, shared files and the router's moves are not on it.
-const PURE: [&str; 51] = [
+const PURE: [&str; 58] = [
     "length",
     "isEmpty",
     "toString",
@@ -262,6 +278,7 @@ const PURE: [&str; 51] = [
     "calendarDiff",
     "calendarAdd",
     "utcOffsetAt",
+    "timestampAt",
     "toFixed",
     "formatDecimal",
     "sin",
@@ -278,6 +295,12 @@ const PURE: [&str; 51] = [
     "range",
     "flat",
     "fragment",
+    "firstGraphemes",
+    "canonicalLocale",
+    "normalize",
+    "foldAccents",
+    "graphemes",
+    "isIdeographic",
 ];
 
 /// The allow list over what a kept request reads: anything not on it is refused by name.

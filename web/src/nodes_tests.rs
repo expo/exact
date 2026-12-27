@@ -18,7 +18,7 @@ fn literal(kind: N) -> &'static str {
     match kind {
         N::View | N::Text => "<div></div>",
         N::List | N::ScrollView => "<div style=\"overflow-y:auto;\"></div>",
-        N::Image => "<img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\">",
+        N::Image => "<img alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\">",
         N::TextInput => "<input>",
         N::Control => "<button type=\"button\"></button>",
         N::Pressable => "<button type=\"button\" style=\"background:none;border:0;padding:0;font:inherit;color:inherit;\"></button>",
@@ -277,6 +277,7 @@ fn cases() -> Value {
                 props::Target::Html(tags) => match tags[0] {
                     "video" => (N::Video, "video"),
                     "button" => (N::Control, "button"),
+                    "input" => (N::TextInput, "input"),
                     tag => (N::View, tag),
                 },
                 props::Target::Link => (N::SvgUse, "use"),
@@ -315,16 +316,16 @@ fn cases() -> Value {
                     format!(" {name}=\"{}\"", super::escape(&text))
                 };
                 let fixed = if id == P::ImageSource {
-                    " loading=\"lazy\" decoding=\"async\""
+                    " alt=\"\" loading=\"lazy\" decoding=\"async\""
                 } else if id == P::Loading {
-                    " src=\"/image.svg\" decoding=\"async\""
+                    " alt=\"\" src=\"/image.svg\" decoding=\"async\""
                 } else if id == P::Decoding {
-                    " src=\"/image.svg\" loading=\"lazy\""
+                    " alt=\"\" src=\"/image.svg\" loading=\"lazy\""
                 } else if id == P::Fetchpriority {
                     if text == "high" {
-                        " src=\"/image.svg\" loading=\"eager\" decoding=\"async\""
+                        " alt=\"\" src=\"/image.svg\" loading=\"eager\" decoding=\"async\""
                     } else {
-                        " src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
+                        " alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
                     }
                 } else if id == P::TimeFormat {
                     " data-exact-epoch=\"0\""
@@ -358,7 +359,7 @@ fn cases() -> Value {
                 props::Disposition::Element => "the element table projects the semantic tag",
                 props::Disposition::Route => "the URL projection owns this row",
                 props::Disposition::List(..) => "the list lowering owns containment, estimates and edge margins; its runner and browser comparisons cover these rows",
-                props::Disposition::GroupedRow(_) => "the site presentation owns the grouped row flags; its grouped-list comparison covers this row",
+                props::Disposition::GroupedRow => "the site presentation owns the grouped row flags; its grouped-list comparison covers this row",
                 props::Disposition::Attribute(..) => unreachable!(),
             };
             assert!(!reason.is_empty());
@@ -411,44 +412,16 @@ fn nodes_cases_for_browser() {
     data["descriptions"] = release_page(DESCRIPTIONS).into();
     data["description_frames"] = description_frames();
     data["spans"] = release_page(SPANS).into();
-    let temp = std::env::temp_dir().join(format!(
-        "exact-node-export-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&temp).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
     std::fs::copy(
         root().join("apps/web-fixture/nodes/live.contract"),
-        temp.join("app.contract"),
+        app.join("app.contract"),
     )
     .unwrap();
-    std::fs::copy(root().join("apps/hello/app.json"), temp.join("app.json")).unwrap();
-    let out = temp.join("site");
-    let built = crate::build(&crate::Build {
-        app: temp.clone(),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-    data["list_page"] = std::fs::read_to_string(out.join("index.html"))
-        .unwrap()
-        .into();
-    let out = temp.join("static");
-    let built = crate::build(&crate::Build {
-        app: root().join("apps/web-fixture/nodes"),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-    data["static_page"] = std::fs::read_to_string(out.join("index.html"))
-        .unwrap()
-        .into();
-    std::fs::remove_dir_all(&temp).unwrap();
+    std::fs::copy(root().join("apps/hello/app.json"), app.join("app.json")).unwrap();
+    data["list_page"] = crate::tests::publish(app, &app.join("site")).into();
+    data["static_page"] = crate::tests::app_index("web-fixture/nodes").into();
     std::fs::write(
         std::env::var("EXACT_NODES_CASES").unwrap(),
         serde_json::to_vec_pretty(&data).unwrap(),
@@ -630,13 +603,13 @@ fn seeded_viewport_metadata_refuses_conflicting_values() {
     let plan = contract::compile(source).unwrap();
     let plan = crate::plan::Plan::new(&plan);
     assert_eq!(
-        props::viewport_meta(&plan, false).unwrap(),
+        props::viewport_meta(&plan, false, None).unwrap(),
         ",viewport-fit=cover"
     );
     let plan =
         contract::compile(&format!("{source}      view viewport-fit=\"contain\"\n")).unwrap();
     let plan = crate::plan::Plan::new(&plan);
-    assert!(props::viewport_meta(&plan, false)
+    assert!(props::viewport_meta(&plan, false, None)
         .unwrap_err()
         .1
         .contains("conflicts"));
@@ -967,7 +940,7 @@ fn description_lists_and_spanning_cells_publish_without_script() {
     );
     assert!(!html.contains("<script"));
     for expected in [
-        ":where([data-exact-layout=d]){margin-block:1em}",
+        "[data-exact-layout=d]{margin-block:1em}",
         r#"<dl data-exact-layout="d" style="margin-top:revert-layer;margin-right:0px;margin-bottom:0px;margin-left:0px;"><dt>"#,
         r#"<dd style="margin-top:0px;margin-right:4px;margin-bottom:0px;margin-left:revert-layer;">"#,
         r#"<th colspan="2" rowspan="0""#,
@@ -1033,7 +1006,7 @@ fn mounted_description_lists_can_inherit_either_block_axis() {
             let output = std::str::from_utf8(&site.files[file]).unwrap();
             for part in [
                 "<dl data-exact-layout=",
-                "[data-exact-layout=d]){margin-block:1em}",
+                "[data-exact-layout=d]{margin-block:1em}",
             ] {
                 assert_eq!(output.contains(part), needs_rule, "{file} {margins} {part}");
             }

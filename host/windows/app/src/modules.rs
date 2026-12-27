@@ -1,9 +1,17 @@
 //! What the program of an app with native modules links (LLP 1271.008).
 use crate::{App, Plan, Standard};
-pub use exact_windows::modules::{Context, Fields, Json, Package, Service};
+pub use exact_windows::modules::{Context, Fields, Json, Package, Sender, Service};
 use exact_windows::modules::{Services, SessionGrants, Target};
+/// The app's own window, and the shape that its page keeps.
+#[cfg(windows)]
+pub use exact_windows::{app_window, hold_shape, shaped};
 pub use exact_windows_api::Runner;
 use std::path::PathBuf;
+/// The app's own window or null, for a provider in a library of its own.
+#[cfg(windows)]
+pub extern "C" fn window() -> *mut std::ffi::c_void {
+    app_window().unwrap_or(std::ptr::null_mut())
+}
 /// The Win32 calls that a provider can make.
 #[cfg(windows)]
 pub use windows_sys;
@@ -26,6 +34,9 @@ pub fn link(
             grants.allow_capability(grant);
         }
         let folder = folder(app);
+        if let Some(artwork) = &mut page.artwork {
+            std::sync::Arc::make_mut(artwork).folder = folder.clone();
+        }
         let services = Services::start(
             plan,
             packages()?,
@@ -62,7 +73,7 @@ pub fn main(
     packages: fn() -> Result<Vec<Package>, String>,
 ) {
     #[cfg(windows)]
-    let folder = |app: &App| crate::window::folder(app).ok();
+    let folder = |app: &App| crate::folder(app).ok();
     #[cfg(not(windows))]
     let folder = |_: &App| None;
     crate::start(runner, link(identity, packages, folder));

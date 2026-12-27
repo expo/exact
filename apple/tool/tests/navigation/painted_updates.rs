@@ -189,6 +189,8 @@ fn live_and_cold_paint_states_have_the_same_native_result() -> Result<()> {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     check_search_title_after_inline_header(&mut device)?;
+    check_search_between_bottom_actions(&mut device)?;
+    check_bottom_toolbar_of_a_default_viewport(&mut device)?;
     device.delete()
 }
 
@@ -295,6 +297,188 @@ fn paint_only_changes_reconcile_the_affected_outlet() -> Result<()> {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    device.delete()
+}
+
+/// The default viewport ends above the toolbar, which stays at the bottom of the safe area.
+fn check_bottom_toolbar_of_a_default_viewport(device: &mut Simulator) -> Result<()> {
+    let source = r#"routes nav:
+  home "/"
+  notfound
+component App:
+  state count = 0
+  action grade:
+    count = count + 1
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          text `Graded ${count}`
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+            button "Grade" press=grade
+"#;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let source = fixture("toolbar-only", source);
+    let product = build::build_app_from(options, "toolbar-only", &source)?;
+    let read = json!({"check-toolbar":"yes", "wait-for-clock":"settle"});
+    let record = walk(device, &product, "/", &[read], "")?;
+    let state = last(&record);
+    assert_eq!(state["toolbarHidden"], false, "{state}");
+    let below = state["belowStack"].as_f64().unwrap();
+    assert!(
+        below.abs() < 1.,
+        "{below} points below the toolbar: {state}"
+    );
+    Ok(())
+}
+
+fn check_search_between_bottom_actions(device: &mut Simulator) -> Result<()> {
+    let source = fixture("toolbar-search", include_str!("toolbar_search.contract"));
+    let product = build::build_app_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "toolbar-search",
+        &source,
+    )?;
+    let step = |change: &str| json!({"toolbar-search":change, "check-search":"yes", "check-toolbar":"yes", "wait-for-clock":"settle"});
+    let steps = [
+        step("にほ"),
+        json!({"press-bar":"Filter", "check-search":"yes", "wait-for-clock":"settle"}),
+        step("landscape"),
+        step("portrait"),
+        json!({"unmark":"yes", "editor":"Search", "check-search":"yes", "wait-for-clock":"settle"}),
+        step("cancel"),
+    ];
+    let record = walk(device, &product, "/", &steps, "")?;
+    let states = record["walk"].as_array().unwrap();
+    let frame = |v: &Value, i: usize| v[i].as_f64().unwrap();
+    for state in [&states[0], last(&record)] {
+        assert_eq!(state["toolbarHidden"], false);
+        let field = &state["searchField"];
+        let [filter, add] = [0, 2].map(|i| &state["toolFrames"][i]);
+        assert!(
+            frame(filter, 0) + frame(filter, 2) <= frame(field, 0),
+            "{state}"
+        );
+        assert!(
+            frame(field, 0) + frame(field, 2) <= frame(add, 0),
+            "{state}"
+        );
+        assert!(
+            frame(field, 1) > 600.,
+            "the field left the bottom toolbar: {state}"
+        );
+        for action in [filter, add] {
+            assert!(
+                frame(action, 1) > 600. && frame(action, 2) > 0.,
+                "an action is missing from the bottom toolbar: {state}"
+            );
+        }
+        assert_eq!(state["searchText"], "");
+    }
+    for (index, state) in states.iter().enumerate() {
+        assert_eq!(state["refusal"], "");
+        let wide = frame(&state["windowSize"], 0) > frame(&state["windowSize"], 1);
+        assert_eq!(wide, index == 3, "the window did not turn: {state}");
+        assert_eq!(
+            state["toolsEnabled"][2],
+            index < 2,
+            "Filter did not change Add: {state}"
+        );
+        assert_eq!(state["searchEditors"], 1, "{state}");
+        assert_eq!(state["searchEditor"], states[0]["searchEditor"]);
+        assert_eq!(state["searchController"], states[0]["searchController"]);
+    }
+    for (index, state) in states[1..=5].iter().enumerate() {
+        let mark = if index < 4 { "にほ" } else { "" };
+        assert_eq!(state["searchMark"], mark, "{state}");
+        assert_eq!(state["searchText"], "にほ", "{state}");
+        let labels = state["labels"].as_array().unwrap();
+        assert!(
+            labels
+                .iter()
+                .any(|v| v["text"] == "Query: にほ" && v["shown"] == true),
+            "{state}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "opens and closes the search of a header on an owned simulator"]
+fn a_command_ends_an_open_header_search() -> Result<()> {
+    prepare_native()?;
+    let mut device = Simulator::create()?;
+    let source = fixture("header-search", include_str!("header_search.contract"));
+    let product = build::build_app_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "header-search",
+        &source,
+    )?;
+    let settle = |mut step: Value| {
+        step["check-search"] = "yes".into();
+        step["wait-for-clock"] = "settle".into();
+        step
+    };
+    let search = |text: &str, scope: &str, end: &str| {
+        [
+            json!({"toolbar-search":text}),
+            json!({"unmark":"yes", "editor":"Search", "search-scope":scope}),
+            json!({"press":end}),
+        ]
+        .map(settle)
+    };
+    let mut steps = [
+        search("word", "1", "Keep"),
+        search("next", "0", "Done"),
+        search("last", "1", "Hide"),
+    ]
+    .concat();
+    steps.push(settle(json!({"press":"Done"})));
+    let record = walk(&mut device, &product, "/", &steps, "")?;
+    let states = record["walk"].as_array().unwrap();
+    let read = |state: &Value, name: &str| {
+        let text = |v: &Value| Some(v["text"].as_str()?.strip_prefix(name)?.trim().to_owned());
+        let labels = state["labels"].as_array().unwrap();
+        labels.iter().find_map(text).expect(name)
+    };
+    for state in states {
+        assert_eq!(state["refusal"], "");
+    }
+    for (i, scope) in [(2, "everywhere"), (5, "here"), (8, "everywhere")] {
+        let open = &states[i];
+        assert_eq!(open["searchActive"], true, "{open}");
+        assert_eq!(read(open, "Scope:"), scope, "{open}");
+        assert!(!read(open, "Query:").is_empty(), "{open}");
+    }
+    let [kept, cleared, hidden, last] = [3, 6, 9, 10].map(|i| &states[i]);
+    for (state, turns, cancels) in [
+        (kept, "open closed", "1"),
+        (cleared, "open closed open closed", "2"),
+        (hidden, "open closed open closed open closed", "2"),
+        // The page shows the field now, and no search is open.
+        (last, "open closed open closed open closed", "2"),
+    ] {
+        assert_ne!(state["searchActive"], true, "{state}");
+        assert_eq!(read(state, "Turns:"), turns, "{state}");
+        assert_eq!(read(state, "Cancels:"), cancels, "{state}");
+        assert_eq!(read(state, "Settled:"), read(state, "Query:"), "{state}");
+    }
+    assert_eq!(read(kept, "Query:"), "word");
+    assert_eq!(kept["searchText"], "word");
+    assert_eq!(read(cleared, "Query:"), "");
+    assert_eq!(cleared["searchText"], "");
     device.delete()
 }
 

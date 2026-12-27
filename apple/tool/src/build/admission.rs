@@ -3,6 +3,12 @@ use super::*;
 use contract::SourceMap;
 use exact_plan::Plan;
 
+/// The command that a refusal names to build the app again.
+pub(super) fn build_fix(platform: &str) -> [&str; 7] {
+    let tool = "exact-apple-tool";
+    ["cargo", "run", "-p", tool, "--", "build", platform]
+}
+
 pub(super) struct Request<'a> {
     pub(super) source: &'a Path,
     pub(super) app_dir: &'a Path,
@@ -66,10 +72,11 @@ pub(super) fn admit(
         let target = match action {
             _ if resident.is_some() => origin::Target::Resident,
             BuildAction::ModuleHost(_)
-            | BuildAction::LinkPath { core: true, .. }
             | BuildAction::LinkSimulatorApp
             | BuildAction::LinkOwn(core_product::Own::Core | core_product::Own::DynamicCore)
             | BuildAction::LinkObserved(core_product::Own::Core) => origin::Target::Core,
+            #[cfg(test)]
+            BuildAction::ListSwift(..) => origin::Target::Core,
             _ => origin::Target::Standalone(app_dir, compile_only),
         };
         let (compiled, selected) =
@@ -82,6 +89,9 @@ pub(super) fn admit(
         haptics = haptics::Patterns::for_plan(app_dir, &manifest.json, &compiled.0)
             .map_err(|e| Failure::finding(e, &["exact", "check", "ios"]))?;
         origin = selected;
+        if origin.is_some() {
+            own.leave_core(manifest)?;
+        }
         let standalone = !shared_host
             && origin.is_none()
             && selected_canvas.is_none()
@@ -90,7 +100,9 @@ pub(super) fn admit(
         manifest
             .admit_data_actor(standalone, development)
             .map_err(|why| Failure::finding(why, &fix))?;
-        own.config.data_actor = manifest.data_actor().map(str::to_owned);
+        own.config.data_actor = manifest.data_actor();
+        own.config.event_streams = (manifest.native_streams(&compiled.0, standalone))
+            .map_err(|why| Failure::finding(why, &fix))?;
         let bytes = compiled.0.encode();
         if origin.as_ref().is_none_or(|o| o.account_sources) {
             app_bytecode = app_bytecode::resolve(
@@ -108,19 +120,24 @@ pub(super) fn admit(
                 && selected_canvas.is_none()
                 && app_worlds.is_empty()
                 && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
-            publication::check_extensions(&manifest.json, &compiled.0, shares)?;
+            publication::check_extensions(app_dir, manifest, &compiled.0, shares)?;
             share_code = share_target::handler(&manifest.json, &compiled.1, true, development)
                 .map_err(Failure::check)?;
         }
         let has_world = !app_worlds.is_empty();
         reject_if!(has_world && resident.is_some() =>
-            "resident iOS sessions cannot mount declared worlds; build a standalone iOS app instead".into());
+            "resident iOS sessions cannot mount declared worlds or surfaces; build a standalone iOS app instead".into());
         own.set_worlds(has_world);
+        if let Some(why) = canvas_refusals(&compiled.0, app_worlds).into_iter().next() {
+            return Err(Failure::check(why));
+        }
         // Before the kind refusals: this one names each canvas and its surface.
         if selected_canvas.is_none() && !has_world {
             standalone_drawers = selection::app_canvas(&compiled.0, app_dir, compile_only)?;
         }
         let has_canvas = selected_canvas.is_some() || !standalone_drawers.is_empty();
+        // The archive with an app's drawers has another session (LLP 1126.000 D8).
+        own.config.uikit.widget_values &= !has_canvas;
         if let Some((_, message)) = button_metrics::target_error(&compiled.0, manifest) {
             return Err(Failure::finding(message, &fix));
         }
@@ -157,12 +174,21 @@ pub(super) fn admit(
             ));
         }
         let check = ["exact", "check", "ios", &source.to_string_lossy()];
-        (own.config.bar_menus, own.packages) = crate::admit::check_product(
-            &compiled, app_dir, has_canvas, has_world, refusals, &check,
+        (own.config.uikit.bar_menus, own.packages) = crate::admit::check_product(
+            &compiled,
+            app_dir,
+            has_canvas,
+            has_world,
+            (origin.is_none() && (has_canvas || has_world)).then_some(manifest),
+            refusals,
+            &check,
         )?;
         if origin.as_ref().is_some_and(|o| o.account_files) {
             own.account_files = true;
+            // The host keeps the files itself. The record still names what an update may call.
+            let receipt = own.packages.receipt.take();
             own.packages = Default::default();
+            own.packages.receipt = receipt;
         }
         own.configure_plan_providers(
             &compiled.0,

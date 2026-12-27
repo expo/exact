@@ -309,7 +309,7 @@ impl CoreLayoutDriver {
         let at = before.and_then(|b| list.iter().position(|&c| c == b));
         list.insert(at.unwrap_or(list.len()), id);
         self.mark_table_stale_for(parent);
-        true
+        self.table_context(parent).is_some() || self.table_of(parent).is_some()
     }
 
     pub(crate) fn table_on_style(&mut self, id: SlotId, kind: LayoutKind) {
@@ -691,6 +691,10 @@ impl CoreLayoutDriver {
                 return Ok(());
             }
             let stale = core::mem::take(&mut self.tables_mut().stale);
+            // A table before the parts in it, whose rows' boxes it may still hold.
+            let mut stale = Vec::from_iter(stale);
+            let above = |&slot: &SlotId| self.nodes.find(&slot_key(slot))?.parent;
+            stale.sort_by_cached_key(|&slot| core::iter::successors(Some(slot), above).count());
             for table in stale {
                 self.make_table(table)?;
             }

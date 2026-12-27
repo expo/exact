@@ -128,7 +128,7 @@ pub(crate) fn every_page_lists(plan: &Plan) -> bool {
             };
             let on_route = guards.names.keys().chain(&guards.other);
             let mut view = plan.selection();
-            view.facts.route_arms = Some(on_route.map(|id| (*id, arm(id))).collect());
+            view.facts.route_arms = Some(on_route.map(|id| (*id, arm(id))).collect()).into();
             crate::bindings::retained_each(&view)
         })
     })
@@ -239,7 +239,7 @@ pub(crate) fn own_view(
         arms.get(&id).copied().or(named)
     };
     let mut view = plan.selection();
-    view.facts.route_arms = Some(arms.clone());
+    view.facts.route_arms = Some(arms.clone()).into();
     let mut reached: Vec<_> = guards.names.keys().chain(&guards.other).copied().collect();
     reached.retain(|&id| {
         let region = &plan.regions[id as usize];
@@ -256,7 +256,7 @@ pub(crate) fn own_view(
 }
 
 /// The arms that each route selects. A route without a document has none.
-fn route_selections<'a>(
+pub(crate) fn route_selections<'a>(
     plan: &'a Plan,
     documents: &[(String, String)],
 ) -> &'a [Option<BTreeMap<u32, usize>>] {
@@ -277,14 +277,39 @@ fn route_selections<'a>(
     })
 }
 
-/// The start of a page's link code: the browser follows a link to a route whose view is left out.
-pub(crate) fn skip_undrawn(plan: &Plan) -> String {
+/// The view that each route selects. A route without a document decides only the guards that name
+/// one route; its view keeps both arms of the others.
+pub(crate) fn route_views<'a>(plan: &'a Plan, documents: &[(String, String)]) -> Vec<Plan<'a>> {
+    let named = &name_guards(plan).one_page;
+    (plan.routes.iter().zip(route_selections(plan, documents)))
+        .map(|(route, selected)| {
+            let name = plan.str(route.name);
+            let mut arms: BTreeMap<_, _> = (named.iter())
+                .map(|(&id, own)| (id, usize::from(own != name)))
+                .collect();
+            arms.extend(selected.iter().flatten());
+            let mut view = plan.selection();
+            view.facts.route_arms = Some(arms).into();
+            view
+        })
+        .collect()
+}
+
+/// What a page does about a route whose view is left out: its links leave the route to the browser, and
+/// after a guard has opened it, the commit loads its document.
+pub(crate) fn skip_undrawn(plan: &Plan) -> [String; 2] {
     let names = &plan.facts.undrawn_routes;
     if names.is_empty() {
-        return String::new();
+        return Default::default();
     }
     let names = serde_json::json!(names);
-    format!("if({names}.includes(routeURL(destination).row.name))return;")
+    let link = format!("if({names}.includes(routeURL(destination).row.name))return;");
+    let commit = if plan.route_guards.is_empty() {
+        String::new()
+    } else {
+        format!("if({names}.includes(top[1]))location.reload();")
+    };
+    [link, commit]
 }
 
 /// The arms of a guarded live page beside documents whose Markdown differs, which no live view can
@@ -322,7 +347,7 @@ pub(crate) fn has_live_view(plan: &Plan, runner: &DevStyleSnapshot) -> bool {
 
 fn draws_markdown(plan: &Plan, arms: &BTreeMap<u32, usize>) -> bool {
     let mut view = plan.selection();
-    view.facts.route_arms = Some(arms.clone());
+    view.facts.route_arms = Some(arms.clone()).into();
     plan.view_nodes()
         .all(|(id, node)| !emitted_node(&view, &node) || crate::markup::content(plan, id).is_ok())
 }

@@ -319,11 +319,14 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
     let classified = [
         // Admission and delivery.
         ("page_targets", "platform"),
+        ("date_styles", "mask"),
         ("visit_inputs", "resource slot initial_only"),
         ("resource_pages", "resource cursor_ty query_key_expr next_expr max_pages"),
         ("resources", "name source args context ty initial initial_args reader placeholder placeholder_value each transient keep gate"),
         ("mutations", "name slot ty refreshes then mode"),
         ("mutation_failures", "mutation action"),
+        ("send_keys", "mutation ty"),
+        ("dials", "name value initial"),
         ("sources", "name params ty"),
         ("modules", "source extension package declared send live request sync substitute"),
         ("fetch_parts", "name value"),
@@ -351,6 +354,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("route_windows", "route policy"),
         ("route_inspectors", "route"),
         ("route_sheet_sizes", "route form"),
+        ("route_results", "action receiver args"),
         ("route_form_widths", "route width"),
         ("route_sheet_options", "route undimmed edge_attached scroll_expands width_follows"),
         ("query_params", "name"),
@@ -581,4 +585,55 @@ component App:
             Bound::AtMost(92996),
         ]
     );
+}
+
+#[test]
+fn a_page_read_ends_at_the_same_offset_plus_a_fixed_width() {
+    let plan = compile(
+        r#"component App:
+  state offset = 0
+  state other = 0
+  state rows: number[] = []
+  state words = ""
+  state count = 0
+  action page:
+    count = rows.slice(offset, offset + 50).length
+  action independent:
+    count = rows.slice(offset, other + 50).length
+  action conditional:
+    count = rows.slice(offset, (count > 0 ? other : offset) + 50).length
+  action started:
+    count = rows.slice(count > 0 ? other : offset, offset + 50).length
+  action dynamic:
+    count = rows.slice(offset, offset + other).length
+  action tail:
+    count = rows.slice(offset, offset + -1).length
+  action fraction:
+    count = rows.slice(offset, offset + 1.5).length
+  action characters:
+    count = words.slice(offset, offset + 50).split("").length
+  view:
+    text `${count}`
+"#,
+    );
+    let (sites, _) = Pass::new(&plan).run();
+    let steps = |i| {
+        sites
+            .iter()
+            .find(|s| s.site == Site::Action(ActionsId(i)))
+            .unwrap()
+            .steps
+            .clone()
+    };
+    assert_eq!(
+        [steps(0), steps(6), steps(7)],
+        [Bound::AtMost(51), Bound::AtMost(3), Bound::AtMost(51)]
+    );
+    for i in 1..6 {
+        assert!(
+            matches!(steps(i), Bound::FromInput(_)),
+            "{i}: {:?}",
+            steps(i)
+        );
+    }
 }

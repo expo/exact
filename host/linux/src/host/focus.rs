@@ -1,6 +1,7 @@
 //! The control that the keys act on, the stops that the focus moves between, and what a
 //! control answers to.
 use super::*;
+use exact_scene::{state, Authored};
 
 impl<
         C: Calls,
@@ -10,8 +11,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub(super) fn focused_control(&self) -> Option<&Control> {
         let focus = self.focus?;
@@ -56,6 +55,13 @@ where
         Kind::of(self.snapshot.item(node)?.node.kind)
     }
 
+    /// Whether a control of the page starts at its right edge.
+    #[cfg(any(feature = "slider", feature = "toggles"))]
+    pub fn reads_leftward(&self, node: u32) -> bool {
+        let item = self.snapshot.item(node);
+        item.is_some_and(|i| i.node.flags & flag::LAYOUTRTL != 0)
+    }
+
     /// A button, or a box an author made pressable.
     pub(super) fn button(&self, node: u32) -> bool {
         matches!(self.kind(node), Some(Kind::Button | Kind::Pressable))
@@ -79,6 +85,33 @@ where
     pub(super) fn inside(&self, node: u32, ancestor: u32) -> bool {
         std::iter::successors(self.snapshot.parent(node), |&id| self.snapshot.parent(id))
             .any(|id| id == ancestor)
+    }
+
+    /// Whether neither `node` nor a container around it is `display: none`.
+    pub fn displayed(&self, node: u32) -> bool {
+        let scene = &self.snapshot;
+        !std::iter::successors(Some(node), |&id| scene.parent(id)).any(|id| scene.display_none(id))
+    }
+
+    /// A section that closes over the focus gives it to its summary, or to nothing while the
+    /// summary is disabled.
+    pub fn leave_closed(&mut self) {
+        if let Some(button) = self.focus.and_then(|node| self.opener(node)) {
+            self.set_focus(Some(button).filter(|&button| self.enabled(button)));
+        }
+    }
+
+    /// The button that opens the closed section `node` is in: the one right before the content.
+    /// Of sections inside each other, the outermost closed one still shows its button.
+    pub fn opener(&self, node: u32) -> Option<u32> {
+        let scene = &self.snapshot;
+        let path = std::iter::successors(Some(node), |&id| scene.parent(id));
+        let content = path.filter(|&id| scene.display_none(id)).last()?;
+        let rows = &scene.item(scene.parent(content)?)?.children;
+        let at = rows.iter().position(|&id| id == content)?;
+        let button = *rows.get(at.checked_sub(1)?)?;
+        let (row, _) = scene.row::<Authored>(button)?;
+        (row.state & state::COLLAPSED != 0).then_some(button)
     }
 
     /// A control a keypad reaches by a key of its own: its `aria-keyshortcuts` names a
@@ -118,6 +151,8 @@ where
             .filter(|control| reachable(control.node))
             .map(|control| (control.node, control.rect))
             .collect();
+        #[cfg(feature = "pages")]
+        let all = self.with_pages(all);
         let holds = |node: u32| all.iter().any(|&(other, _)| self.inside(other, node));
         let stop = |&(node, _): &(u32, Rect)| !(self.container(node) && holds(node));
         all.iter().copied().filter(stop).collect()

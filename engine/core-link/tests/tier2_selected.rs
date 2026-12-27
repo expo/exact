@@ -714,8 +714,11 @@ fn native_products_refuse_a_partial_position_calculation() {
 component App:
   state gap = 12
   state suffix = ""
+  action pad:
+    suffix = suffix + " "
   view:
-    view position="absolute" top=`calc(env(safe-area-inset-top) + ${gap}px)${suffix}`
+    view position="absolute" top=`calc(env(safe-area-inset-top) + ${gap}px)${suffix}`:
+      button "Pad" press=pad
 "#;
     let plan = contract::compile(source).unwrap();
     for result in [
@@ -728,8 +731,7 @@ component App:
         assert!(
             problem.contains("top")
                 && problem.contains("calc()")
-                && problem.contains("px")
-                && problem.contains("pixel")
+                && problem.contains("one live number")
         );
     }
 }
@@ -839,7 +841,7 @@ component App:
 fn open_line_height_tracks_pixels_factors_and_inherited_values() {
     use exact_core_plan::{
         Declaration::{Clear, Invalid, Set},
-        StyleValue::{Auto, Factor, Length, Rem},
+        StyleValue::{Auto, Em, Factor, Length, Rem},
     };
     use exact_plan::Value;
     let plan = contract::compile(
@@ -888,7 +890,8 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
         (Value::str("40.0000001px"), Set(Length(2560))),
         (Value::Number(0.), Set(Factor(0))),
         (Value::Number(1.5), Set(Factor(1.5_f32.to_bits()))),
-        (Value::str("1.5em"), Set(Factor(1.5_f32.to_bits()))),
+        (Value::str("1.5em"), Set(Em(1.5_f32.to_bits()))),
+        (Value::str(" 150% "), Set(Em(1.5_f32.to_bits()))),
         (Value::str("1.25REM"), Set(Rem(1.25_f32.to_bits()))),
         (
             Value::str("2.1267e37rem"),
@@ -896,6 +899,8 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
         ),
         (Value::str("\t.15e1rem\n"), Set(Rem(1.5_f32.to_bits()))),
         (Value::str(" NORMAL "), Set(Auto)),
+        (Value::str(" -Exact-Gap( 4.5px ) "), Set(Length(!288))),
+        (Value::str("-exact-gap(0px)"), Set(Length(!0))),
         (Value::str(""), Clear),
         (Value::str("  "), Clear),
         (Value::str(" unset "), Clear),
@@ -908,7 +913,21 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
     assert_eq!(open(&overflow), None);
     assert_eq!(full(&overflow), None);
     for word in [
-        "-1px", "40.px", "NaNpx", "1e999px", "40pxpx", "4é", "40%", "1.5",
+        "-1px",
+        "40.px",
+        "NaNpx",
+        "1e999px",
+        "40pxpx",
+        "4é",
+        "-40%",
+        "1.5",
+        "3e37em",
+        "3e39%",
+        "-exact-gap(-4px)",
+        "-exact-gap(4px",
+        "-exact-gap(1em)",
+        "gap(4px)",
+        "(4px)",
     ] {
         let value = Value::str(word);
         assert!(matches!(full(&value), Some(Invalid(_))), "{word}");
@@ -1099,6 +1118,18 @@ component App:
 }
 
 #[test]
+fn only_a_named_picture_links_the_artwork_of_the_system_controls() {
+    for (artwork, linked) in [("\"\"", false), ("\"assets/a.png\"", true), ("cover", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state cover = \"\"\n  view:\n    audio \"assets/a.mp3\" metadata=MediaMetadata(title=\"One\", artist=\"\", album=\"\", artwork={artwork})\n"
+        ))
+        .unwrap();
+        let uses = exact_core_link::plan_uses_media_artwork(&plan);
+        assert_eq!(uses, linked, "{artwork}");
+    }
+}
+
+#[test]
 fn an_audio_takes_the_android_playback_service_from_the_playback_session() {
     use exact_core_link::android_background_playback;
     let audio = "component App:\n  view:\n    audio \"assets/chapter.mp3\"\n";
@@ -1225,7 +1256,7 @@ component App:
                 true,
                 host,
                 Some(true),
-                false,
+                exact_core_link::Reach::Plan,
                 &mut exact_core_link::ProductGaps::default(),
             )
             .unwrap();
@@ -1236,6 +1267,39 @@ component App:
         }
         exact_core_link::emit(&plan).unwrap();
     }
+}
+
+/// The Mac takes `compact` with its ordinary spacing.
+#[test]
+fn a_compact_lists_top_space_in_a_class_choice_links_on_appkit() {
+    let source = r#"
+style Padded:
+  padding-top=50
+style Plain:
+  background-color="white"
+component App:
+  state padded = false
+  view:
+    list listStyle="inset-grouped compact" class=(padded ? Padded : Plain):
+      for day in range(3) key=day:
+        section:
+          row height=52
+"#;
+    let plan = contract::compile(source).unwrap();
+    let (code, _) = exact_core_link::emit_apple_with_sites(
+        &plan,
+        false,
+        true,
+        exact_core_plan::AdmissionHost::AppKit,
+        Some(true),
+        exact_core_link::Reach::Plan,
+        &mut exact_core_link::ProductGaps::default(),
+    )
+    .unwrap();
+    let padding =
+        r#"v.as_str() == Some("-exact-grouped-compact-list-top") => Some(Set(Length(0)))"#;
+    assert!(code.contains(padding), "missing {padding}");
+    exact_core_link::emit(&plan).unwrap();
 }
 
 #[test]
@@ -1274,21 +1338,57 @@ component App:
 }
 
 #[test]
-fn android_selects_status_icons_and_shadows_independently() {
+fn an_android_product_blurs_pictures_by_written_values() {
+    let emit = |filter: &str| {
+        let source = format!(
+            "component App:\n  state on = true\n  state size = 4\n  view:\n    image \"a.png\" alt=\"A\" filter={filter}\n"
+        );
+        exact_core_link::emit_android(&contract::compile(&source).unwrap())
+    };
+    let product = emit(r#"(on ? "none" : "blur(4px)")"#).unwrap();
+    assert!(product.contains(".picture_filters()") && !product.contains(".filter_checks"));
+    assert_eq!(
+        emit("`blur(${size}px)`").unwrap_err(),
+        exact_core_link::ANDROID_FILTER_REPAIR
+    );
+}
+
+#[test]
+fn android_selects_each_paint_record_independently() {
     let path = std::env::temp_dir().join(format!("exact-paint-{}.plan", std::process::id()));
     for (style, flags) in [
-        ("", "0 0"),
-        (r#"status-bar-style=(on ? "auto" : "light-content")"#, "1 0"),
-        (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1"),
+        ("", "0 0 0 0 0"),
+        (
+            r#"status-bar-style=(on ? "auto" : "light-content")"#,
+            "1 0 0 0 0",
+        ),
+        (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1 0 0 0"),
         (
             r#"status-bar-style="dark-content" box-shadow="0 0 4px red""#,
-            "1 1",
+            "1 1 0 0 0",
+        ),
+        ("-exact-press-opacity=(on ? 0.5 : 1)", "0 0 1 0 0"),
+        (r#"border="1px solid red""#, "0 0 0 0 0"),
+        (
+            r#"border="1px solid red" border-top-style=(on ? "dashed" : "solid")"#,
+            "0 0 0 1 0",
+        ),
+        ("\n      image \"a.png\" filter=\"blur(0px)\"", "0 0 0 0 0"),
+        (
+            "\n      image \"a.png\" filter=(on ? \"none\" : \"blur(4px)\")",
+            "0 0 0 0 1",
         ),
     ] {
         let source = format!("component App:\n  state on = true\n  view:\n    main {style}\n");
         std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
-            .args(["--has-status-bar-style", "--has-box-shadows"])
+            .args([
+                "--has-status-bar-style",
+                "--has-box-shadows",
+                "--has-press-feedback",
+                "--has-border-patterns",
+                "--has-image-blur",
+            ])
             .arg(&path)
             .output()
             .unwrap();
@@ -1300,4 +1400,90 @@ fn android_selects_status_icons_and_shadows_independently() {
             "{style}"
         );
     }
+}
+
+/// The flight of a shared element moves its box with the code of a layout transition.
+#[test]
+fn only_a_shared_element_ships_its_flight_on_android() {
+    let path = std::env::temp_dir().join(format!("exact-flight-{}.plan", std::process::id()));
+    for (attribute, flags) in [("", "0 0"), (r#"sharedElement="card""#, "1 1")] {
+        let source = format!(
+            "component App:\n  state open = false\n  action flip:\n    open = !open\n  view:\n    main:\n      button \"Flip\" press=flip\n      if open:\n        box height=200 {attribute}\n"
+        );
+        std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .args(["--has-shared-elements", "--has-layout-motion"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), flags);
+    }
+}
+
+#[test]
+fn only_an_exit_ships_its_player_on_android() {
+    let path = std::env::temp_dir().join(format!("exact-exit-{}.plan", std::process::id()));
+    for (style, flag) in [
+        (r#"animation="leave 1s""#, "0"),
+        (r#"-exact-exit-animation="none""#, "0"),
+        (r#"-exact-exit-animation="leave 1s""#, "1"),
+    ] {
+        let source = format!("keyframes leave:\n  to opacity=0\n\ncomponent App:\n  view:\n    main:\n      box height=20 {style}\n");
+        std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .arg("--has-exit-motion")
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            flag,
+            "{style}"
+        );
+    }
+}
+
+/// A product measures a line only if a length asks for one. A line of a terminal is one row of
+/// 16 px, so its products link no calculation for it.
+#[test]
+fn only_a_length_in_lines_links_the_line_height() {
+    let plan = |style: &str| {
+        let source = format!("component App\n  view\n    text \"Hi\" {style}\n");
+        contract::compile(&source).unwrap()
+    };
+    for (style, lines) in [
+        ("min-height=\"2lh\"", true),
+        ("min-height=\"calc(50% + 1lh)\"", true),
+        ("min-height=\"calc(50% + 1rem)\"", false),
+        ("margin-top=\"calc(space.md + 1lh)\"", true),
+        ("border-radius=\"1lh\"", false),
+    ] {
+        let links = exact_core_link::emit(&plan(style)).unwrap();
+        assert_eq!(links.contains("with_lines"), lines, "{style}");
+    }
+    for (style, value) in [
+        ("min-height=\"2lh\"", "Set(Length(2048))"),
+        ("padding-top=\"calc(1lh + 2ch)\"", "Set(Length(2048))"),
+        ("margin-top=\"calc(space.md + 1lh)\"", "Set(Length(1536))"),
+        (
+            "margin-top=\"calc(space.md - 1.5lh)\"",
+            "Set(Length(-1024))",
+        ),
+        ("padding-top=\"calc(space.md - 0.6lh)\"", "Set(Length(0))"),
+    ] {
+        let links = exact_core_link::emit_terminal(&plan(style)).unwrap();
+        assert!(links.contains(value), "{style}: {links}");
+        assert!(!links.contains("MATH_TABLE"), "{style}: {links}");
+    }
+    // A live height keeps its calculation, and the driver reads the unit as the row.
+    let live = "component App\n  state n = 2\n  action grow\n    n = n + 1\n  view\n    button \"Hi\" press=grow height=`calc(2lh + ${n}px)`\n";
+    let links = exact_core_link::emit_terminal(&contract::compile(live).unwrap()).unwrap();
+    assert!(
+        links.contains("Op::Lh(") && !links.contains("with_lines"),
+        "{links}"
+    );
 }

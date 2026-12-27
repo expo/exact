@@ -1,12 +1,8 @@
-//! @ref LLP 1153 D6 — `var(--name)` in a style row is the design's token
-//! `name`. Each one is written as the name before anything reads the row
-//! (scoping, the types, the design's retention): by the loader for a file,
-//! and by `contract::compile` for a source text. So it lowers exactly as the
-//! name does: folded, or on the web the token's `var(--x-name)` where it
-//! varies. A browser substitutes `var()` when it computes a value; a token is
-//! the build's, which every host draws, so a reference resolves only to a
-//! token the app declares.
+//! @ref LLP 1153 D6. Resolve design tokens while loading. An element
+//! declaration can shadow a token, so leave those calls for the expanded
+//! view where the compiler knows each reader's ancestors and bindings.
 //!
+//! For names with no element declaration,
 //! - A name the design declares is the token. A fallback is never used, and
 //!   the app is warned once (`forma-var-fallback`).
 //! - Any other `var()` in a style row is refused, fallback or not, so a typo
@@ -24,15 +20,18 @@
 //!   `var()` in it naming no token is refused there ([`carried`]).
 
 mod bindings;
+mod scoped;
+pub(crate) use scoped::{placed, Properties};
 
 use crate::{tags, LowerError};
 use contract_syntax::{Attr, DesignSource, Expr, File, Node, Span, TemplatePart, ThemeDecl};
-use contract_types::Checked;
+use contract_types::{Checked, Ty};
 use exact_forma as forma;
 
 /// The tokens an app declares, as a `var()` may name them.
 #[derive(Debug, Clone, Default)]
 pub struct Tokens {
+    properties: scoped::Declarations,
     /// Each token's name as written, with its kind when the design checks.
     names: Vec<(String, Option<forma::Kind>)>,
     /// Whether the app has a design (`app.forma`, a package's, an inline
@@ -69,6 +68,7 @@ impl Tokens {
                 names,
                 designed,
                 parsed: design_parsed,
+                ..Self::default()
             };
         }
         let own = if design_present {
@@ -81,6 +81,7 @@ impl Tokens {
                 names: Vec::new(),
                 designed,
                 parsed: design_parsed,
+                ..Self::default()
             };
         };
         let names: Vec<String> = merged.tokens.iter().map(|t| t.name.value.clone()).collect();
@@ -99,6 +100,7 @@ impl Tokens {
             names,
             designed,
             parsed: design_parsed,
+            ..Self::default()
         }
     }
 
@@ -126,6 +128,52 @@ impl Tokens {
         )
     }
 
+    /// Names of the kinds that `attr` takes, by its own check of a literal of each kind.
+    pub fn for_attribute(&self, attr: &Attr) -> Vec<&str> {
+        use exact_kernel_style::style::theme::{admits, Kind as K};
+        let rows = tags::rows(attr);
+        let span = attr.span;
+        let mut kinds = kinds(attr);
+        kinds.retain(|kind| {
+            let (row, value, ty) = match kind {
+                forma::Kind::Color => (K::Color, Expr::Str("#000000".into(), span), Ty::String),
+                forma::Kind::Length => (K::Length, Expr::Str("1px".into(), span), Ty::String),
+                forma::Kind::Number => (K::Number, Expr::Number(1.0, span), Ty::Number),
+                _ => return true,
+            };
+            let literal = Attr {
+                value,
+                ..attr.clone()
+            };
+            let (cx, scope, shapes) = Default::default();
+            rows.iter().all(|r| admits(row, *r))
+                && crate::values::check_style_value(&cx, &literal, &rows, &ty, &[], &scope, &shapes)
+                    .is_ok()
+        });
+        // These two read lengths and no token.
+        let literal_only = matches!(
+            attr.name.as_str(),
+            "-exact-additional-safe-area" | "-exact-safe-area-padding"
+        );
+        if literal_only || kinds.is_empty() {
+            return Vec::new();
+        }
+        self.matching(&kinds)
+    }
+
+    /// The checked kind of a design token, for editor queries.
+    pub fn kind(&self, name: &str) -> Option<forma::Kind> {
+        self.names.iter().find(|(n, _)| n == name)?.1
+    }
+
+    fn matching(&self, kinds: &[forma::Kind]) -> Vec<&str> {
+        self.names
+            .iter()
+            .filter(|(_, k)| k.is_none_or(|k| kinds.contains(&k)))
+            .map(|(n, _)| n.as_str())
+            .collect()
+    }
+
     fn declares(&self, name: &str) -> bool {
         !self.parsed || self.names.iter().any(|(n, _)| n == name)
     }
@@ -142,12 +190,15 @@ pub struct Rewritten {
     pub fallbacks: Vec<(Span, String)>,
 }
 
-/// Write each `var()` of `file`'s style rows that names a token as its
-/// name, refuse and drop each row with another, and write a component
-/// argument that is one such `var()` as the name.
+/// Resolve token reads in a single source unit, keeping element reads for placement.
 pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
+    let mut all = tokens.clone();
+    all.declare_elements(file);
+    let tokens = &all;
     let mut out = rewrite_rows(file, tokens);
-    out.fallbacks.extend(rewrite_inputs(file, tokens));
+    let inputs = rewrite_inputs(file, tokens);
+    out.refused.extend(inputs.refused);
+    out.fallbacks.extend(inputs.fallbacks);
     out
 }
 
@@ -162,9 +213,11 @@ pub fn rewrite_rows(file: &mut File, tokens: &Tokens) -> Rewritten {
     {
         rows(&mut s.attrs, tokens, &mut out);
     }
-    for k in &mut file.keyframes {
-        for frame in &mut k.frames {
-            rows(&mut frame.attrs, tokens, &mut out);
+    if !file.keyframes.is_empty() {
+        let mut design = tokens.clone();
+        design.properties.clear();
+        for frame in file.keyframes.iter_mut().flat_map(|k| &mut k.frames) {
+            rows(&mut frame.attrs, &design, &mut out);
         }
     }
     bindings::rewrite(file, tokens, &mut out);
@@ -176,9 +229,10 @@ pub fn rewrite_rows(file: &mut File, tokens: &Tokens) -> Rewritten {
 
 /// Resolve whole token references after imports have their program names.
 /// A value forwarded to a custom property must reach the browser as CSS.
-pub fn rewrite_inputs(file: &mut File, tokens: &Tokens) -> Vec<(Span, String)> {
+pub fn rewrite_inputs(file: &mut File, tokens: &Tokens) -> Rewritten {
     let published = bindings::published_inputs(file);
     let mut out = Rewritten::default();
+    bindings::check_scoped_inputs(file, tokens, &mut out);
     let mut rewrite = |e: &mut Expr| {
         if !published.contains(&e.span()) {
             value(e, tokens, Mode::Whole, &mut out, &mut None);
@@ -193,7 +247,7 @@ pub fn rewrite_inputs(file: &mut File, tokens: &Tokens) -> Vec<(Span, String)> {
         }
         arguments(&mut c.view, &mut rewrite);
     }
-    out.fallbacks
+    out
 }
 
 /// An app's design as [`Tokens::of`] reads it: `app.forma`'s text, its
@@ -245,11 +299,13 @@ impl<'a> FileTokens<'a> {
 
     fn get(&self) -> &Tokens {
         self.tokens.get_or_init(|| {
-            Tokens::of(
+            let mut tokens = Tokens::of(
                 self.file.design.as_ref().map(|d| d.text.as_str()),
                 &self.file.package_designs,
                 self.file.theme.as_ref(),
-            )
+            );
+            tokens.declare_elements(self.file);
+            tokens
         })
     }
 
@@ -305,6 +361,7 @@ fn mentions(e: &Expr, at: &impl Fn(Span) -> bool) -> bool {
             value: l, body: r, ..
         } => mentions(l, at) || mentions(r, at),
         Expr::Binary(contract_syntax::BinOp::Add, l, r, _) => mentions(l, at) || mentions(r, at),
+        Expr::EnumMatch { arms, .. } => arms.iter().any(|arm| mentions(&arm.body, at)),
         Expr::Typed(inner, ..) => mentions(inner, at),
         _ => false,
     }
@@ -572,6 +629,11 @@ fn value(e: &mut Expr, tokens: &Tokens, mode: Mode, out: &mut Rewritten, refused
             value(yes, tokens, mode, out, refused);
             value(no, tokens, mode, out, refused);
         }
+        Expr::EnumMatch { arms, .. } => {
+            for arm in arms {
+                value(&mut arm.body, tokens, mode, out, refused);
+            }
+        }
         Expr::Match { some, none, .. } => {
             value(some, tokens, mode, out, refused);
             value(none, tokens, mode, out, refused);
@@ -677,6 +739,10 @@ enum Found {
     Bad(Why),
 }
 
+fn adjacent(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+}
+
 /// `text` with each `var()` naming a token written as the name, and each
 /// call whose fallback it dropped; `None` when it has no `var()`. `hole`:
 /// a template's hole follows the text. `quote`: the quote a template's
@@ -702,7 +768,11 @@ fn text(
                 if host_property(&name) {
                     continue;
                 }
+                let scoped = tokens.properties.contains_key(&name);
                 if !tokens.declares(&name) {
+                    if scoped {
+                        continue;
+                    }
                     return Err(Why::Unknown(name, fallback.is_some()));
                 }
                 // A design that does not parse names no token: its refusal
@@ -710,8 +780,10 @@ fn text(
                 if fallback.is_some() && tokens.parsed {
                     fallbacks.push(text[range.clone()].to_string());
                 }
+                if scoped {
+                    continue;
+                }
                 // A CSS substitution cannot join two tokens into a new design name.
-                let adjacent = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
                 out.push_str(&text[at..range.start]);
                 if out.ends_with(adjacent) {
                     out.push(' ');
@@ -727,6 +799,11 @@ fn text(
     }
     out.push_str(&text[at..]);
     Ok(Some((out, fallbacks)))
+}
+
+/// Whether `e` reads a custom property that an element declares. Its value is known where the row is placed.
+pub(crate) fn reads_property(e: &Expr) -> bool {
+    scoped::reference(e, |name| !host_property(name)).is_some()
 }
 
 /// Whether `name` (after its `--`) is a custom property the host sets.
@@ -860,18 +937,21 @@ fn refusal(a: &Attr, why: Why, literal: &str, span: Span, tokens: &Tokens) -> Lo
             format!("{written}: a `var()` names its token whole; a token's name from data is the value itself (`{}=name`), which the runtime reads against the design", a.name),
         ),
         Why::Unknown(name, fallback) => {
+            let properties = tokens.properties.keys().map(String::as_str);
+            if let Some(n) = contract_syntax::suggestion(&name, properties) {
+                return LowerError {
+                    id: "forma-unknown-token",
+                    message: format!("In {written}, no element or design token declares `--{name}`. Did you mean `--{n}`?"),
+                    span,
+                };
+            }
             let kinds = kinds(a);
             let said = kinds
                 .iter()
                 .map(|k| kind_words(*k))
                 .collect::<Vec<_>>()
                 .join(" or ");
-            let declared: Vec<&str> = tokens
-                .names
-                .iter()
-                .filter(|(_, k)| k.is_none_or(|k| kinds.contains(&k)))
-                .map(|(n, _)| n.as_str())
-                .collect();
+            let declared = tokens.matching(&kinds);
             let listed = match declared.len() {
                 0 if !tokens.designed => "this app has no design. Declare the token in `app.forma` or run `contract forma import css <stylesheet>`".to_string(),
                 0 => format!("the design declares no {said} token"),
@@ -945,135 +1025,5 @@ fn kind_words(kind: forma::Kind) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tokens(names: &[&str]) -> Tokens {
-        Tokens {
-            names: names.iter().map(|n| (n.to_string(), None)).collect(),
-            designed: true,
-            parsed: true,
-        }
-    }
-
-    fn written(s: &str) -> Result<Option<String>, Why> {
-        text(s, &tokens(&["ink", "space.row"]), false, &mut None).map(|o| o.map(|(s, _)| s))
-    }
-
-    #[test]
-    fn a_declared_var_is_its_name_wherever_it_stands() {
-        assert_eq!(written("var(--ink)").unwrap().as_deref(), Some("ink"));
-        assert_eq!(written("VAR( --ink )").unwrap().as_deref(), Some("ink"));
-        assert_eq!(
-            written("1px solid var(--ink, #000)").unwrap().as_deref(),
-            Some("1px solid ink")
-        );
-        assert_eq!(
-            written("color-mix(in srgb, var(--ink) 50%, var(--ink, rgb(0 0 0)))")
-                .unwrap()
-                .as_deref(),
-            Some("color-mix(in srgb, ink 50%, ink)")
-        );
-        assert_eq!(
-            written("var(--space.row)").unwrap().as_deref(),
-            Some("space.row")
-        );
-        // Quoted text, and a word ending in `var(`, are not calls.
-        assert_eq!(written("'var(--x)', serif").unwrap(), None);
-        assert_eq!(written("somevar(--x)").unwrap(), None);
-    }
-
-    #[test]
-    fn any_other_var_is_refused() {
-        assert_eq!(
-            written("var(--inc)"),
-            Err(Why::Unknown("inc".into(), false))
-        );
-        assert_eq!(
-            written("var(--inc, red)"),
-            Err(Why::Unknown("inc".into(), true))
-        );
-        assert_eq!(written("var(ink)"), Err(Why::Unnamed));
-        assert_eq!(written("var(--ink"), Err(Why::Unnamed));
-        // A name a template's hole completes.
-        let t = tokens(&["ink"]);
-        assert_eq!(text("var(--", &t, true, &mut None), Err(Why::Computed));
-    }
-
-    #[test]
-    fn the_hosts_safe_area_is_left_for_the_kernel() {
-        let region = "var(--exact-safe-area-corners-inset-top, 0px)";
-        assert_eq!(written(region).unwrap().as_deref(), Some(region));
-        assert!(written(&region.replace("top", "top-other")).is_err());
-        let row = "calc(-1 * var(--exact-safe-area-inset-top)) var(--ink)";
-        assert_eq!(
-            written(row).unwrap().as_deref(),
-            Some("calc(-1 * var(--exact-safe-area-inset-top)) ink")
-        );
-        assert_eq!(
-            written("var(--exact-safe-area-inset-middle)"),
-            Err(Why::Unknown("exact-safe-area-inset-middle".into(), false))
-        );
-    }
-
-    #[test]
-    fn a_fallback_is_kept_for_the_warning() {
-        let t = tokens(&["ink"]);
-        let (_, fallbacks) = text("var(--ink, #111)", &t, false, &mut None)
-            .unwrap()
-            .unwrap();
-        assert_eq!(fallbacks, ["var(--ink, #111)"]);
-        assert_eq!(call_name("var(--ink, #111)"), "ink");
-        assert_eq!(whole_var(" var(--ink) "), Some(("ink".into(), false)));
-        assert_eq!(
-            whole_var("var(--ink, rgb(0 0 0))"),
-            Some(("ink".into(), true))
-        );
-        assert_eq!(whole_var("color: var(--ink);"), None);
-        assert_eq!(whole_var("var(--ink, #000) var(--paper)"), None);
-    }
-
-    #[test]
-    fn carry_skips_cloning_checked_when_candidates_do_not_rewrite() {
-        for (pad, expected) in [
-            ("8px", None),
-            ("var(--exact-safe-area-inset-top, 0px)", None),
-            ("var(--missing, 0px)", None),
-            ("var(--gap, 4px) var(--gap, 6px)", Some("gap gap")),
-        ] {
-            let src = format!(
-                r#"theme
-  gap = "8px"
-component App
-  view
-    Box(pad="{pad}")
-component Box
-  props
-    pad: string
-  view
-    column padding=pad
-      text "hi" margin=pad
-"#
-            );
-            let file = contract_syntax::parse(&src).unwrap();
-            let checked = contract_types::check(&file, crate::tags::style).unwrap();
-            let mut ft = FileTokens::new(&file);
-            let (carried, fallbacks) = carry(&checked, &mut ft);
-            if !pad.contains("var(") {
-                assert!(ft.own.get().is_none() && ft.tokens.get().is_none());
-            }
-            assert_eq!(ft.checked_clones, usize::from(expected.is_some()), "{pad}");
-            assert_eq!(carried.is_some(), expected.is_some(), "{pad}");
-            let Some(expected) = expected else {
-                assert!(ft.carried_rows().is_empty() && fallbacks.is_empty());
-                continue;
-            };
-            assert_eq!(ft.carried_rows().len(), 2);
-            for row in ft.carried_rows() {
-                assert!(matches!(&row.value, Expr::Str(s, _) if s == expected));
-            }
-            let calls: Vec<_> = fallbacks.iter().map(|(_, call)| call.as_str()).collect();
-            assert_eq!(calls, ["var(--gap, 4px)", "var(--gap, 6px)"]);
-        }
-    }
-}
+#[path = "var_tokens_tests.rs"]
+mod tests;

@@ -25,9 +25,10 @@ pub(super) struct CheckedBinding {
     pub(super) block_choice: Option<bool>,
     pub(super) reverse_scroll: bool,
     pub(super) check_press_target: bool,
+    pub(super) refused_transition: bool,
+    /// The list names a value that only a drawing has.
+    pub(super) svg_transition: bool,
     pub(super) percent_block_offset: bool,
-    pub(super) border: u8,
-    pub(super) written: bool,
     pub(super) node_check: bool,
     pub(super) refused_layout: bool,
     pub(super) refused_axis: Option<&'static str>,
@@ -67,12 +68,11 @@ impl BoxCache {
         }
         let kind_bits = u8::from(kind.text)
             | (u8::from(kind.button) << 1)
-            | (u8::from(kind.button_box) << 2)
-            | (u8::from(kind.control) << 3)
-            | (u8::from(kind.field) << 4)
-            | (u8::from(kind.image) << 5)
-            | (u8::from(kind.metadata) << 6)
-            | (u8::from(kind.image && direct_child) << 7);
+            | (u8::from(kind.control) << 2)
+            | (u8::from(kind.field) << 3)
+            | (u8::from(kind.image) << 4)
+            | (u8::from(kind.metadata) << 5)
+            | (u8::from(kind.image && direct_child) << 6);
         let h = sig.iter().fold(u64::from(kind_bits), |h, &id| {
             (h ^ u64::from(id)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
         });
@@ -127,11 +127,17 @@ pub(super) fn needs_node_check<const SELECT: u32>(
         Some(Transform) => rule.is_some(),
         #[cfg(any(not(exact_core_product), exact_vector_clips))]
         Some(ClipPath | SvgMask) => rule.is_some(),
+        #[cfg(any(not(exact_core_product), exact_vector_gradients))]
+        Some(Fill | Stroke | Cx | Cy | R | StopColor | StopOpacity) => rule.is_some() && !computed,
         Some(
             ControlSize | ClipRule | ScrollBehavior | FieldSizing | Resize | BackgroundImage
             | TransformOrigin | SymbolRendering | SymbolPalette | Rotate | RotateAxis
             | LayoutTransition,
         ) => true,
+        #[cfg(not(exact_core_product))]
+        Some(BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft) => true,
+        #[cfg(exact_text_fit)]
+        Some(Fit) => true,
         Some(OverflowX) => SELECT & BOUND_STYLE != 0 && computed,
         _ if single_writer(rule.and_then(Lower::style)).is_some() => {
             SELECT & BOUND_STYLE != 0 && computed
@@ -150,6 +156,7 @@ pub(super) fn style_refusal<const SELECT: u32>(
     n: &exact_plan::NodesRow,
     b: &exact_plan::BindingsRow,
     supported: bool,
+    uikit: bool,
 ) -> Option<&'static str> {
     use crate::sites::BindingKey;
     use vocab::{NodeType, StyleId};
@@ -181,6 +188,12 @@ pub(super) fn style_refusal<const SELECT: u32>(
             "value.style.svg_mask"
         });
     }
+    #[cfg(any(not(exact_core_product), exact_vector_gradients))]
+    if let Some(reason) = gradient_refusal(p, n, b, uikit) {
+        return Some(reason);
+    }
+    #[cfg(not(any(not(exact_core_product), exact_vector_gradients)))]
+    let _ = uikit;
     if b.is_style(StyleId::ClipRule) {
         let svg = n.node_type == NodeType::Svg as u8
             || sites::svg_part(n)
@@ -196,4 +209,37 @@ pub(super) fn style_refusal<const SELECT: u32>(
         }
     }
     None
+}
+
+/// The vector catalogue reads a gradient and its references at build, so each
+/// must be literal and sit where the catalogue looks for it.
+#[cfg(any(not(exact_core_product), exact_vector_gradients))]
+fn gradient_refusal(
+    p: &Plan,
+    n: &exact_plan::NodesRow,
+    b: &exact_plan::BindingsRow,
+    uikit: bool,
+) -> Option<&'static str> {
+    use crate::sites::BindingKey;
+    use vocab::{NodeType, StyleId as S};
+    let text = b.direct_text(p).unwrap_or_default();
+    let percent =
+        || text.trim_end().ends_with('%') && n.node_type != NodeType::SvgRadialGradient as u8;
+    let reference = || {
+        text.trim_start()
+            .get(..4)
+            .is_some_and(|s| s.eq_ignore_ascii_case("url("))
+            && !(uikit && (sites::svg_part(n) || n.node_type == NodeType::Svg as u8))
+    };
+    let literal = || literal_value(p, b).is_some();
+    match b.style_id()? {
+        S::Fill if reference() => Some("value.style.fill"),
+        S::Stroke if reference() => Some("value.style.stroke"),
+        S::Cx if percent() => Some("value.style.cx"),
+        S::Cy if percent() => Some("value.style.cy"),
+        S::R if percent() => Some("value.style.r"),
+        S::StopColor if !literal() => Some("value.style.stop_color"),
+        S::StopOpacity if !literal() => Some("value.style.stop_opacity"),
+        _ => None,
+    }
 }

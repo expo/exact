@@ -38,6 +38,46 @@ fn status_items_follow_the_primary_window() {
     );
 }
 
+/// Presses the alert's own buttons on a window.
+#[test]
+#[ignore = "opens alerts with and without a picture on an AppKit window"]
+fn an_alert_shows_its_picture_and_the_next_one_the_app_icon() {
+    let ws = workspace_root();
+    for (name, worker) in [("Icons", true), ("IconsDirect", false)] {
+        let app = tempfile::tempdir().unwrap();
+        let assets = app.path().join("assets");
+        std::fs::create_dir(&assets).unwrap();
+        std::fs::write(
+            app.path().join("app.contract"),
+            include_str!("alert-icon.contract"),
+        )
+        .unwrap();
+        let picture = ws.join("apple/tool/tests/list/measurement/card.png");
+        std::fs::copy(picture, assets.join("cover.png")).unwrap();
+        let back = ws.join("apple/tool/tests/list/row_recycle/assets/alternate.png");
+        std::fs::copy(back, assets.join("back.png")).unwrap();
+        std::fs::write(
+            app.path().join("app.json"),
+            serde_json::json!({
+                "app": {"name": name, "id": format!("org.example.{}", name.to_lowercase())},
+                "host": {"macos": {"workerEngine": worker}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        exercise_window(
+            app.path(),
+            &ws.join(format!("target/macos-{}", name.to_lowercase())),
+            name,
+            &format!(
+                "private let expectsWorker = {worker}\n{}",
+                include_str!("AlertIconWindow.swift")
+            ),
+            false,
+        );
+    }
+}
+
 #[test]
 #[ignore = "launches an accessory with its first window kept by an off-main status menu"]
 fn accessory_status_window_on_worker() {
@@ -133,6 +173,90 @@ fn status_icons_follow_the_source_image() {
 }
 
 #[test]
+#[ignore = "presses the buttons of made game controllers in an offscreen AppKit window"]
+fn a_controller_button_presses_the_button_that_names_it() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state log = "-"
+  action add(text: string):
+    log = log + text
+  view:
+    column width=400 height=300:
+      button "Good" aria-keyshortcuts="3 GamepadA" press=add("G")
+      button "Again" aria-keyshortcuts="GamepadX GamepadDPadLeft" press=add("A")
+      button "Undo grade" -exact-menu="edit" aria-keyshortcuts="GamepadLeftShoulder Meta+U" press=add("U")
+      button "Later" aria-keyshortcuts="GamepadRightTrigger" disabled=true press=add("L")
+      input aria-label="Note" testId="note"
+      button "Options" testId="options" command="show-modal" commandfor="dialog"
+      dialog id="dialog" aria-label="Options":
+        button "Next deck" aria-keyshortcuts="GamepadB" press=add("D")
+      text(log, testId="log")
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Pads","id":"org.example.pads"}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-pads-window"),
+        "Pads",
+        include_str!("PadWindow.swift"),
+        false,
+    );
+}
+
+/// Opens real sheets, popovers and alerts over an offscreen window and sends keys to them.
+fn dialog_keys_window(name: &str, worker: bool, contract: &str, exercise: &str) {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.contract"), contract).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        serde_json::json!({
+            "app":{"name":name,"id":"org.example.keys"},
+            "host":{"macos":{"workerEngine":worker}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join(format!("target/macos-{name}-{worker}")),
+        name,
+        &format!("{}\n{exercise}", include_str!("DialogKeys.swift")),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "sends keys to AppKit sheets, popovers and alerts"]
+fn a_key_reaches_only_the_dialog_in_front() {
+    for worker in [false, true] {
+        dialog_keys_window(
+            "DialogKeys",
+            worker,
+            include_str!("dialog_keys.contract"),
+            include_str!("DialogKeysWindow.swift"),
+        );
+    }
+}
+
+#[test]
+#[ignore = "sends keys to a page, its inspector and its sheets"]
+fn a_key_reaches_only_the_page_in_front() {
+    dialog_keys_window(
+        "RouteKeys",
+        false,
+        include_str!("route_keys.contract"),
+        include_str!("RouteKeysWindow.swift"),
+    );
+}
+
+#[test]
 fn menu_names_and_sections_keep_the_existing_placement_rules() {
     let source = include_str!("app.contract");
     contract::compile(source).expect("named menu with sections and a Dock command");
@@ -151,6 +275,10 @@ fn menu_names_and_sections_keep_the_existing_placement_rules() {
         "separator dock",
         "file separator separator",
         "dock dock menu(Message)",
+        "dock search",
+        "icon dock",
+        "icon search",
+        "search file",
     ] {
         let bad = source.replace("separator menu(Message)", invalid);
         assert!(contract::compile(&bad).is_err(), "admitted {invalid}");
@@ -165,6 +293,9 @@ fn dock_callback_follows_the_placement_token() {
     };
     for (placement, dock) in [
         ("dock", true),
+        ("icon", true),
+        ("separator menu(Move icon here) icon", true),
+        ("menu(Move icon here)", false),
         ("file dock", true),
         ("dock menu(Move To…)", true),
         ("menu(Move To…) dock", true),
@@ -623,31 +754,43 @@ fn interestfor_window() {
     );
 }
 
+/// Measures an app's popovers in a visible window, then in an offscreen one.
+fn measure_popovers(name: &str, id: &str, contract: &str, swift: &str) {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.contract"), contract).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        format!(r#"{{"app":{{"name":"{name}","id":"org.example.{id}"}}}}"#),
+    )
+    .unwrap();
+    let target = workspace_root().join(format!("target/macos-{id}"));
+    let home = exercise_window(app.path(), &target, name, swift, true);
+    let frames = home.path().join("frames.txt");
+    eprintln!("{}", std::fs::read_to_string(&frames).unwrap());
+    super::run_window(&home, name, ["--exact-background"]);
+    eprintln!("{}", std::fs::read_to_string(frames).unwrap());
+}
+
 #[test]
 #[ignore = "measures native popover frames in a visible AppKit window"]
 fn popover_position_area() {
-    let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.contract"),
-        include_str!("sides.contract"),
-    )
-    .unwrap();
-    std::fs::write(
-        app.path().join("app.json"),
-        r#"{"app":{"name":"Definitions","id":"org.example.definitions"}}"#,
-    )
-    .unwrap();
-    let home = exercise_window(
-        app.path(),
-        &workspace_root().join("target/macos-definition"),
+    measure_popovers(
         "Definitions",
+        "definition",
+        include_str!("sides.contract"),
         include_str!("SidesWindow.swift"),
-        true,
     );
-    let frames = home.path().join("frames.txt");
-    eprintln!("{}", std::fs::read_to_string(&frames).unwrap());
-    super::run_window(&home, "Definitions", ["--exact-background"]);
-    eprintln!("{}", std::fs::read_to_string(frames).unwrap());
+}
+
+#[test]
+#[ignore = "measures native popover frames in a visible AppKit window"]
+fn a_popover_stands_at_its_named_box() {
+    measure_popovers(
+        "Anchors",
+        "anchors",
+        include_str!("anchors.contract"),
+        include_str!("AnchorsWindow.swift"),
+    );
 }
 
 #[test]
@@ -664,11 +807,23 @@ fn deferred_context_menus() {
 }
 
 #[test]
-#[ignore = "builds a macOS menu presenter and checks selection in an offscreen window"]
-fn loaded_module_can_present_menus() {
+#[ignore = "clicks a toolbar button in offscreen AppKit windows"]
+fn a_toolbar_button_acts_on_a_click_and_opens_its_menu_on_a_right_click() {
+    for worker in [false, true] {
+        super::mail::exercise_list_fixture(
+            worker,
+            "ToolbarMenu",
+            include_str!("toolbar.contract"),
+            include_str!("ToolbarWindow.swift"),
+        );
+    }
+}
+
+/// An app whose module draws an empty view.
+fn exercise_module(contract: &str, target: &str, swift: &str, visible: bool) {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
-    std::fs::write(dir.join("app.contract"), include_str!("presenter.contract")).unwrap();
+    std::fs::write(dir.join("app.contract"), contract).unwrap();
     std::fs::write(
         dir.join("app.json"),
         r#"{"app":{"name":"Presenter","id":"org.example.presenter"},"modules":["sample-menu"]}"#,
@@ -680,11 +835,60 @@ fn loaded_module_can_present_menus() {
         include_str!("Presenter.swift"),
     )
     .unwrap();
-    exercise_window(
-        dir,
-        &workspace_root().join("target/macos-presenter"),
-        "Presenter",
+    let out = workspace_root().join("target").join(target);
+    exercise_window(dir, &out, "Presenter", swift, visible);
+}
+
+#[test]
+#[ignore = "builds a macOS menu presenter and checks selection in an offscreen window"]
+fn loaded_module_can_present_menus() {
+    exercise_module(
+        include_str!("presenter.contract"),
+        "macos-presenter",
         include_str!("PresenterWindow.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "opens a window, two dialogs and a popover and tabs out of the fields of a module"]
+fn tab_leaves_a_module_for_the_control_beside_it() {
+    exercise_module(
+        include_str!("module-tab.contract"),
+        "macos-module-tab",
+        include_str!("ModuleTabWindow.swift"),
+        true,
+    );
+}
+
+#[test]
+#[ignore = "opens a second window of an app with a menu bar item offscreen"]
+fn a_status_button_takes_no_room_in_any_window() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"routes nav:
+  home "/"
+  other "/other" window=new
+
+component App:
+  action another:
+    openWindow(path("other"))
+  view:
+    column gap=8:
+      text "First" height=20
+      button "Item" press=another -exact-menu="status" width=30 height=30 testId="item"
+      text "Next" height=20 testId="next"
+"#;
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Room","id":"org.example.room"}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-status-room"),
+        "Room",
+        include_str!("RoomWindow.swift"),
         false,
     );
 }

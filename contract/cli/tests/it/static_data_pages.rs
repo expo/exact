@@ -991,9 +991,9 @@ component App:
 
 /// Check must refuse the same ambiguous URL table as the engine.
 #[test]
-fn check_refuses_overlapping_siblings() {
+fn check_refuses_siblings_that_overlap_out_of_order() {
     let app = TempApp::new("routes");
-    let src = "routes nav:\n  home \"/\"\n  edit \"/journal/edit\"\n  item \"/journal/:id\"\ncomponent App:\n  view:\n    text \"Home\"";
+    let src = "routes nav:\n  home \"/\"\n  today \"/:book/today\"\n  item \"/journal/:id\"\ncomponent App:\n  view:\n    text \"Home\"";
     let path = app.write("app.contract", src);
     let report = contract::check_path(&path);
     assert!(!report.ok);
@@ -1034,8 +1034,8 @@ fn web_publication_checks_crossed_captures_with_and_without_a_client_shell() {
     let app = TempApp::new("crossed-captures");
     let source = r#"routes nav:
   tab home "/":
-    first "/fixed/:id"
-    second "/:id/fixed"
+    first "/:id/fixed"
+    second "/fixed/:id"
   tab other "/other"
 component App:
   action follow(url: string):
@@ -1083,17 +1083,11 @@ component App:
 "#;
     let path = app.write("app.contract", source);
     let publish = || contract::compile_path_mapped_with_omissions(&path, false).map(drop);
-    let manifest = |reserved: bool| {
-        serde_json::json!({
-            "app": {"id": "dev.exact.shop", "name": "Shop"},
-            "web_routes": {"client_shell": true, "reserved_literals": reserved}
-        })
-        .to_string()
-    };
-    app.write("app.json", &manifest(false));
-    let report = contract::check_path(&path);
-    assert_eq!(report.diagnostics[0].error.id, "route-pattern");
-    app.write("app.json", &manifest(true));
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.shop", "name": "Shop"},
+        "web_routes": {"client_shell": true}
+    });
+    app.write("app.json", &manifest.to_string());
     assert!(contract::check_path(&path).ok);
     publish().unwrap();
     app.write(
@@ -1106,26 +1100,17 @@ component App:
 }
 
 #[test]
-fn reserved_literals_refuse_redirects_and_typed_parameters() {
+fn a_shared_url_admits_redirects_and_typed_parameters() {
     let app = TempApp::new("reserved-options");
     app.write(
         "app.json",
-        &serde_json::json!({
-            "app": {"id": "dev.exact.items", "name": "Items"},
-            "web_routes": {"reserved_literals": true}
-        })
-        .to_string(),
+        r#"{"app":{"id":"dev.exact.items","name":"Items"}}"#,
     );
-    for row in [
-        r#"redirect "/old/:id" -> item"#,
-        r#"order "/orders/:number: uint""#,
-    ] {
+    let check = |rows: &str| {
         let source = format!(
             r#"routes nav:
   home "/"
-  create "/items/new"
-  item "/items/:id"
-  {row}
+  {rows}
 component App:
   view:
     text top(nav).name
@@ -1133,25 +1118,36 @@ component App:
         );
         let path = app.write("app.contract", &source);
         let report = contract::check_path(&path);
-        let error = report.diagnostics.into_iter().next().expect(row).error;
-        assert_eq!(error.id, "route-pattern", "{row}: {error:?}");
-        assert!(
-            error.message.contains("reserved_literals"),
-            "{row}: {error:?}"
-        );
         let published = contract::compile_path_mapped_with_omissions(&path, false).map(drop);
-        assert_eq!(published, Err(vec![error]), "{row}");
+        let error = report.diagnostics.into_iter().next().map(|d| d.error);
+        assert_eq!(published.err().map(|e| e[0].clone()), error, "{rows}");
+        error
+    };
+    let page_and_items = "create \"/items/new\"\n  item \"/items/:id\"";
+    let captures = "studio \"/studio/:id\"\n  search \"/:ws/search\"";
+    let typed_path = r#"order "/orders/:number: uint""#;
+    for row in [
+        r#"redirect "/old/:id/all" -> home"#,
+        r#"order "/orders" ?page: uint = 1"#,
+        r#"find "/find" ?q: string"#,
+    ] {
+        assert_eq!(check(&format!("{page_and_items}\n  {row}")), None);
+        assert_eq!(check(&format!("{captures}\n  {row}")), None);
     }
+    assert_eq!(check(&format!("{page_and_items}\n  {typed_path}")), None);
+    let error = check(&format!("{captures}\n  {typed_path}")).unwrap();
+    assert_eq!((error.id.as_str(), error.span.line), ("route-pattern", 4));
+    let why = "studio and search both match /studio/search. Two routes with parameters can share a URL only in a table without typed path parameters.";
+    assert!(error.message.contains(why), "{error:?}");
 }
 
 #[test]
-fn reserved_literals_admit_static_pages_whose_slugs_name_no_literal() {
+fn a_shared_url_admits_static_pages_whose_slugs_name_no_literal() {
     let app = TempApp::new("reserved-static");
     app.write(
         "app.json",
         &serde_json::json!({
-            "app": {"id": "dev.exact.shop", "name": "Shop"},
-            "web_routes": {"reserved_literals": true}
+            "app": {"id": "dev.exact.shop", "name": "Shop"}
         })
         .to_string(),
     );
@@ -1221,10 +1217,8 @@ component App:
             for expected in ["first", "second", "both match /", detail] {
                 assert!(error.message.contains(expected), "{src} {error:?}");
             }
-            if reserved && a == search && b == studio {
-                assert!(error
-                    .message
-                    .contains("disjoint patterns on native targets"));
+            if a == search && b == studio {
+                assert!(error.message.contains("Declare second first."));
             }
         } else {
             assert!(report.ok && publish.is_ok(), "{src}");
@@ -1234,12 +1228,12 @@ component App:
         (studio, search, "/studio/search"),
         (r#""/:ws/studio/reports""#, page, "/x/studio/reports"),
     ] {
-        check(a, b, true, None);
-        check(b, a, true, Some(shared));
-        check(a, b, false, Some(shared));
-        check(b, a, false, Some(shared));
+        for reserved in [false, true] {
+            check(a, b, reserved, None);
+            check(b, a, reserved, Some(shared));
+        }
     }
-    let refuse = |a, b, detail| check(a, b, true, Some(detail));
+    let refuse = |a, b, detail| check(a, b, false, Some(detail));
     let plain = "plain literal segments";
     refuse(r#""/%2B/:id""#, search, plain);
     refuse(r#""/é/:id""#, search, plain);
@@ -1257,7 +1251,7 @@ component App:
     refuse(page, r#""/:space/studio/:key""#, "/x/studio/x");
     refuse(r#""/:ws/:id""#, r#""/studio/search""#, shared);
     refuse(r#""/studio/:id: uint""#, r#""/:ws/:number""#, "/studio/0");
-    refuse(r#""/studio/:id: string""#, search, shared);
+    check(r#""/studio/:id: string""#, search, false, None);
     let page_list = r#""/studio/:key" render=build pages=["one"]"#;
     let searches = r#""/:ws/search" render=build pages=["studio"]"#;
     refuse(studio, page_list, "/studio/one");
@@ -1270,7 +1264,7 @@ component App:
             r#"{search}
     guide "/guide/:slug" render=build pages={pages}"#
         );
-        check(with_literal, &mixed, true, Some(shared));
+        check(with_literal, &mixed, false, Some(shared));
     }
     let src = r#"routes nav:
   root "/"
@@ -1293,7 +1287,7 @@ fn named_paths_refuse_injected_and_numeric_values_that_change_the_owner() {
     let app = TempApp::new("route-owner-values");
     app.write(
         "app.json",
-        r#"{"app":{"id":"dev.exact.workspace","name":"Workspace"},"web_routes":{"reserved_literals":true}}"#,
+        r#"{"app":{"id":"dev.exact.workspace","name":"Workspace"}}"#,
     );
     for (literal, value) in [("studio", "ws"), ("1e-7", "0.0000001")] {
         let src = format!(
@@ -1330,7 +1324,7 @@ fn a_free_constant_path_needs_no_ownership_test() {
     let app = TempApp::new("route-no-guard");
     app.write(
         "app.json",
-        r#"{"app":{"id":"dev.exact.workspace","name":"Workspace"},"web_routes":{"reserved_literals":true}}"#,
+        r#"{"app":{"id":"dev.exact.workspace","name":"Workspace"}}"#,
     );
     for (value, guarded) in [(r#""acme""#, false), ("workspace", true)] {
         let src = format!(

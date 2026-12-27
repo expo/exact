@@ -53,6 +53,7 @@ impl<C> Default for Published<C> {
 pub enum WindowEvent {
     Page {
         focused: bool,
+        hidden: bool,
         kept: bool,
         restores: u16,
     },
@@ -102,7 +103,7 @@ enum Admission {
     CoalesceScroll,
     ReserveOrWake,
     CoalescePointer,
-    #[cfg(any(test, exact_geometry_observers))]
+    #[cfg(any(test, exact_geometry_observers, exact_native))]
     BeforeRevision,
 }
 
@@ -792,10 +793,12 @@ where
         if s.stopping {
             return Err(Verdict::Ended);
         }
-        #[cfg(any(test, exact_geometry_observers))]
+        #[cfg(any(test, exact_geometry_observers, exact_native))]
         if admission == Admission::BeforeRevision
             && (s.activity == Activity::Taking || !matches!(s.published.revision, Ok(None)))
         {
+            // A take that finds no revision wakes nobody by itself.
+            s.waiting_to_deliver |= s.activity == Activity::Taking;
             return Err(Verdict::Dropped);
         }
         let replace = call.replacement(&admission, &mut s.queue);
@@ -835,6 +838,13 @@ where
         if let Some(i) = replace {
             // Only replace after validating the clock. The queued call already has a wake.
             let (seq, tail) = &mut s.queue[i];
+            // A change of layout can follow a step of the reader into the same report.
+            #[cfg(any(exact_host_appkit, test))]
+            if let (Some(held), Call::Post(Event::Observed { record, .. }, _)) =
+                (tail.changed_scroll(), &mut call)
+            {
+                record.interaction |= held.interaction;
+            }
             *tail = call;
             return Ok((*seq, true));
         }
@@ -862,7 +872,7 @@ where
     }
     /// Reserve settlement and enqueue before the next take. A take in progress
     /// or an unread revision returns Dropped so the host can sample again.
-    #[cfg(any(test, exact_geometry_observers))]
+    #[cfg(any(test, exact_geometry_observers, exact_native))]
     pub fn post_before_revision(&self, event: Event) -> Enqueued {
         self.enqueue(Call::Post(event, None), Admission::BeforeRevision)
     }
@@ -920,9 +930,16 @@ where
         }
         Ok(())
     }
-    pub fn set_window_page(&self, focused: bool, kept: bool, restores: u16) -> Enqueued {
+    pub fn set_window_page(
+        &self,
+        focused: bool,
+        hidden: bool,
+        kept: bool,
+        restores: u16,
+    ) -> Enqueued {
         let page = WindowEvent::Page {
             focused,
+            hidden,
             kept,
             restores,
         };

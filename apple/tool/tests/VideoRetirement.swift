@@ -41,17 +41,12 @@ final class SessionView: UIView {
 /// Hold seek completions while the player still reports its old time.
 private final class DelayedPlayer: AVQueuePlayer {
   var completions: [@Sendable (Bool) -> Void] = []
-  var rewound = false
 
   override func seek(
     to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime,
     completionHandler: @escaping @Sendable (Bool) -> Void
   ) {
     completions.append(completionHandler)
-  }
-
-  override func seek(to time: CMTime) {
-    rewound = time == .zero
   }
 }
 
@@ -98,7 +93,7 @@ extension SceneVideoView {
     queue.completions[0](false)
     drain()
     show(0, 2)
-    precondition(!queue.rewound, "Play lost the second seek to the same time")
+    precondition(queue.completions.count == 2, "Play lost the second seek to the same time")
     queue.completions[1](true)
     drain()
     precondition(resumeAt == nil, "the completed seek still holds the playhead")
@@ -217,12 +212,16 @@ extension SceneVideoView {
     player.play()
     waitFor("the video did not end once more") { player.rate == 0 }
     author(4, 1, 1, 7.9)
-    waitFor("Play did not start over after the controls") { player.currentTime().seconds < 1 }
+    waitFor("Play did not start over after the controls") {
+      player.rate == 1 && player.currentTime().seconds < 1
+    }
     author(4, 1, 1, 7.8)
     waitFor("the video did not end for the last time") { player.rate == 0 }
     author(1 | 4, 1, 1, -1)
     author(4, 1, 1, -1)
-    waitFor("Play did not start a finished video over") { player.currentTime().seconds < 1 }
+    waitFor("Play did not start a finished video over") {
+      player.rate == 1 && player.currentTime().seconds < 1
+    }
     // A command moves a finished video, which waits there for the next Play.
     author(4, 1, 1, 7.9)
     waitFor("the video did not end before the command") { player.rate == 0 }
@@ -231,6 +230,22 @@ extension SceneVideoView {
     NotificationCenter.default.post(
       name: UIApplication.willEnterForegroundNotification, object: nil)
     precondition(player.rate == 0, "the foreground started a video that a command had moved")
+    // One action starts a finished video and moves it. The second seek can replace the rewind.
+    author(4, 1, 1, -1)
+    for _ in 0..<4 {
+      author(1 | 4, 1, 1, 7.9)
+      waitFor("no seek before Play and a command") {
+        abs(player.currentTime().seconds - 7.9) < 0.01 && resumeAt == nil
+      }
+      author(4, 1, 1, 7.9)
+      waitFor("the video did not end before Play and a command") { player.rate == 0 && isAtEnd() }
+      author(1 | 4, 1, 1, -1)
+      author(4, 1, 1, -1)
+      session.send(3)
+      waitFor("Play and a command did not start the video there") {
+        player.rate == 1 && (3.2..<7).contains(player.currentTime().seconds)
+      }
+    }
     resetRecycledVideo()
     // The looper adds its first item after `configure` returns.
     for next: UInt32 in [2, 0] {
@@ -301,6 +316,19 @@ extension SceneVideoView {
     return player
   }
 
+  /// A packed QuickTime file plays too: Apple's tools write HEVC with alpha as one.
+  fileprivate func checkPackedFilm(_ clip: URL) {
+    let film = clip.deletingPathExtension().appendingPathExtension("mov")
+    defer { try? FileManager.default.removeItem(at: film) }
+    try! FileManager.default.copyItem(at: clip, to: film)
+    configure(source: "assets/clip.mov", flags: 6 | 16, fit: 0, label: "")
+    guard let queue = player else { fatalError("no player for a packed QuickTime file") }
+    waitFor("the QuickTime file did not play") {
+      queue.currentItem?.status == .readyToPlay && queue.rate > 0 && playerLayer.isReadyForDisplay
+    }
+    configure(source: "", flags: 5, fit: 0, label: "")
+  }
+
   /// A video the app keeps plays from its folders, and its name cannot leave them.
   fileprivate func checkKeptFile(_ clip: URL) {
     let folder = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp")
@@ -345,6 +373,7 @@ struct VideoRetirement {
         view.removeFromSuperview()
         window.isHidden = true
       }
+      view.checkPackedFilm(clip)
       view.checkKeptFile(clip)
       retired = view
       view.checkRepeatedSeek(clip)

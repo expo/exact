@@ -226,6 +226,7 @@ fn build_request_checks_the_plan_before_prebuilding() {
         verb: "build",
         host: Some("ios"),
         target: Some("hello".into()),
+        more: Vec::new(),
         flags: [
             ("simulator", true),
             ("development", false),
@@ -238,6 +239,12 @@ fn build_request_checks_the_plan_before_prebuilding() {
     };
     let refusing = root().join("apps/caltrain/app.contract");
     let accepted = root().join("apps/hello/app.contract");
+    // Only its data keeps this app out of a release: `exact dev ios` opens every screen.
+    let compiled = contract::compile_path_ported_for_target(&refusing, "ios").unwrap();
+    let contract::PortCompiled::Ordinary(screens, _) = compiled else {
+        panic!("this app has no collection");
+    };
+    admit_ios_plan(&screens, refusing.parent().unwrap(), false).unwrap();
     let refused = build_request_from(&request, &refusing, prebuild_probe);
     let [finding] = refused.findings.as_slice() else {
         panic!("{:?}", refused.findings);
@@ -316,6 +323,7 @@ fn build_request_checks_the_plan_before_prebuilding() {
     for hint in [
         "iframe",
         "app-owned widget",
+        "`by platform`",
         "Build a widget",
         "modules/AUTHORING.md",
     ] {
@@ -339,28 +347,29 @@ fn build_request_checks_the_plan_before_prebuilding() {
       column id="picker" popover="auto" role="menu":
         button "Photo" press=pick popovertarget="picker" popovertargetaction="hide"
 "#;
-    fs::write(&unsupported, menu).unwrap();
-    build::resident::Resident::preflight("picker", &staging).unwrap();
-    let admitted = build_request_from(&request, &unsupported, prebuild_probe);
-    assert_eq!(admitted.findings[0].message, PREBUILD);
     for source in [
+        menu.to_owned(),
         menu.replace("button \"Add\"", "row:\n        button \"Add\""),
-        menu.replace(
-            "button \"Add\" popovertarget",
-            "button \"Add\" press=pick contextmenu=pick contextPopover",
-        ),
     ] {
         fs::write(&unsupported, source).unwrap();
-        let resident = build::resident::Resident::preflight("picker", &staging).unwrap_err();
-        assert!(resident.to_string().contains("popover"), "{resident}");
-        let refused = build_request_from(&request, &unsupported, prebuild_probe);
-        assert_eq!(refused.findings[0].id, "apple.check-failed");
-        assert!(
-            refused.findings[0].message.contains("popover"),
-            "{:?}",
-            refused.findings
-        );
+        build::resident::Resident::preflight("picker", &staging).unwrap();
+        let admitted = build_request_from(&request, &unsupported, prebuild_probe);
+        assert_eq!(admitted.findings[0].message, PREBUILD);
     }
+    let source = menu.replace(
+        "button \"Add\" popovertarget",
+        "button \"Add\" press=pick contextmenu=pick contextPopover",
+    );
+    fs::write(&unsupported, source).unwrap();
+    let resident = build::resident::Resident::preflight("picker", &staging).unwrap_err();
+    assert!(resident.to_string().contains("popover"), "{resident}");
+    let refused = build_request_from(&request, &unsupported, prebuild_probe);
+    assert_eq!(refused.findings[0].id, "apple.check-failed");
+    assert!(
+        refused.findings[0].message.contains("popover"),
+        "{:?}",
+        refused.findings
+    );
 
     // Cross-platform styles (cursor, text-transform, box-shadow, content-visibility,
     // contain-intrinsic-height) must pass both UIKit and core-plan admission on iOS.

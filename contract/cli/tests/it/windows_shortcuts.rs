@@ -157,6 +157,7 @@ fn the_target_sets_the_command_key_in_button_and_link_plans() {
   view:
     column -exact-menu-keys="close-window=Shift+Mod+W":
       button "Run" aria-keyshortcuts="Mod+K"
+      text formatShortcut("Mod+Shift+O") title=formatShortcut("Mod+Shift+O")
       link "Help" href="https://example.com" aria-keyshortcuts="Shift+Mod+Plus /"
 "#,
     )
@@ -183,6 +184,19 @@ fn the_target_sets_the_command_key_in_button_and_link_plans() {
             values,
             [format!("{key}+K"), format!("Shift+{key}+Plus /")],
             "{host}"
+        );
+        let title = plan
+            .bindings
+            .iter()
+            .find(|b| b.is_prop(PropId::Title))
+            .unwrap();
+        assert_eq!(
+            literal_string(&plan, title.expr).unwrap(),
+            if key == "Meta" {
+                "⇧⌘O"
+            } else {
+                "Ctrl+Shift+O"
+            }
         );
         let menu = plan
             .bindings
@@ -237,6 +251,52 @@ fn literal_shortcuts_name_the_bad_chord_and_the_allowed_modifiers() {
             assert!(problem.message.contains(name), "{problem}");
         }
     }
+}
+
+#[test]
+fn a_controller_button_is_a_chord_only_where_a_host_hears_it() {
+    let dir = app("gamepad", None);
+    let path = dir.join("app.contract");
+    let write = |keys: &str| {
+        let source = format!(
+            "component App:\n  view:\n    Grade(name=\"Good\", keys=\"{keys}\")\ncomponent Grade(name: string, keys: string):\n  view:\n    button name aria-keyshortcuts=keys\n"
+        );
+        std::fs::write(&path, source).unwrap();
+    };
+    write("3 GamepadA GamepadDPadLeft");
+    contract::compile_path(&path).unwrap();
+    for host in ["web", "ios", "macos"] {
+        contract::compile_path_ported_for_target(&path, host).unwrap();
+    }
+    let refusal = |host: Option<&str>| {
+        let problems = match host {
+            Some("terminal") => contract::compile_path_terminal(&path).err(),
+            Some(host) => contract::compile_path_ported_for_target(&path, host).err(),
+            None => contract::compile_path(&path).err().map(|e| vec![e]),
+        };
+        problems.expect("refused shortcut")[0].to_string()
+    };
+    for (host, name) in [
+        ("android", "Android"),
+        ("linux", "Linux"),
+        ("windows", "Windows"),
+        ("terminal", "A terminal"),
+    ] {
+        let message = refusal(Some(host));
+        for part in ["`GamepadA`", name, "by platform"] {
+            assert!(message.contains(part), "{host}: {message}");
+        }
+    }
+    for (keys, part) in [
+        ("GamepadStart", "GamepadMenu"),
+        ("gamepadA", "GamepadA"),
+        ("Shift+GamepadA", "without a modifier"),
+    ] {
+        write(keys);
+        let message = refusal(None);
+        assert!(message.contains(part), "{keys}: {message}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

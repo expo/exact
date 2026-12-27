@@ -1,11 +1,9 @@
 //! A select whose list the embedding opens (LLP 1271.002 D5).
 use super::*;
-pub use exact_core_engine::forms::{Choice, Choices};
+pub use exact_core_engine::forms::{Choice, Choices, MenuRow, OptionGroup};
 
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
-where
-    CoreEngine<D, E, R, S>: DataPath,
 {
     /// The options of the select `node`, as the page shows them.
     pub fn choices(&self, node: u32) -> Option<Choices> {

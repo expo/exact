@@ -16,8 +16,9 @@ use exact_plan::{Items, Plan, RoutePresentation, Value};
 pub use exact_route::{
     active_split_layout, back, compute_column_rects, encode_uri_component, go, open,
     project_stacks_for_viewport, project_stacks_with_presentation_requests, replace_entity, reset,
-    top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, ProjectedVisit, Router, SplitSpec,
-    StackPresentation, Table, ViewportGeometry, WidthClass, PLACEHOLDER_VISIT_BIT,
+    top, ActiveSplitLayout, ColumnRect, Entry, HingeRect, PaneRequest, ProjectedVisit, Router,
+    SplitPanes, SplitSpec, StackPresentation, Table, ViewportGeometry, WidthClass, PANES,
+    PLACEHOLDER_VISIT_BIT,
 };
 use exact_route::{loc, Tab};
 
@@ -140,8 +141,9 @@ fn typed_params<'a>(
 }
 
 /// Validate the open route patterns in a plan whose enumerated pages have already
-/// been checked against their concrete output paths (LLP 1235 D1).
-pub fn check_open_patterns(plan: &Plan) -> Result<(), exact_location::Refusal> {
+/// been checked against their concrete output paths (LLP 1235 D1). Returns whether any two
+/// share a URL.
+pub fn check_open_patterns(plan: &Plan) -> Result<bool, exact_location::Refusal> {
     let enums = enum_lists(plan);
     let mut params = vec![Vec::new(); plan.routes.len()];
     for p in typed_params(plan, &enums) {
@@ -893,9 +895,53 @@ impl Routes {
             .filter_map(tab_fields)
             .find_map(|(name, stack)| (tab == name).then_some(stack))
     }
+    /// The entry that can issue a result-bearing navigation.
+    pub fn top_entry<'a>(&self, value: &'a Value) -> Option<&'a Value> {
+        Self::current_stack(value)?.last()
+    }
+
+    /// Adjacent visits still on the same stack, including retained tabs.
+    pub fn visit_pairs(&self, value: &Value) -> BTreeSet<(u64, u64)> {
+        router_fields(value)
+            .into_iter()
+            .flat_map(|(_, tabs, _)| tabs)
+            .filter_map(tab_fields)
+            .flat_map(|(_, stack)| stack.windows(2))
+            .filter_map(|pair| Some((visit_id(&pair[0])?, visit_id(&pair[1])?)))
+            .collect()
+    }
+
     /// Read the selected visit without cloning the router on every drag update.
     pub fn top_visit(&self, value: &Value) -> Option<u64> {
         visit_id(Self::current_stack(value)?.last()?)
+    }
+
+    /// The visits a person has not left, the one in front first: the top of the selected stack,
+    /// and beneath each modal, with whatever it pushed, the visit that it opened over. What a
+    /// mounted page `requested` for its visit replaces the presentation that its route declares.
+    pub fn shown_visits(
+        &self,
+        value: &Value,
+        requested: impl Fn(u64) -> Option<StackPresentation>,
+    ) -> Vec<u64> {
+        let (mut shown, mut open) = (Vec::new(), true);
+        for entry in Self::current_stack(value).unwrap_or_default().iter().rev() {
+            let visit = visit_id(entry);
+            if open {
+                shown.extend(visit);
+            }
+            let name = fields(entry).and_then(|f| f.get(1)?.as_str());
+            let route = self
+                .table
+                .routes
+                .iter()
+                .position(|r| Some(&*r.name) == name);
+            open = visit
+                .and_then(&requested)
+                .or_else(|| Some(self.presentations[route?]))
+                .is_some_and(|p| p != StackPresentation::Push);
+        }
+        shown
     }
 
     /// Borrowed visit id at the top of the selected stack when its depth exceeds 1,

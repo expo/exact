@@ -1,13 +1,23 @@
 //! Single `Info.plist`, grant-derived `entitlements.plist`, and `PrivacyInfo.xcprivacy`
 //! generator shared by prebuilt development stamping and Apple release builds (`P11`, `LLP 1242` D3).
 
+mod groups;
+
 use crate::host_manifest::{RequiredPrivacyApi, SdkMetadata};
 use crate::{SdkTarget, StampError};
+use exact_module_schema::local::ios_entitlements;
+pub use exact_module_schema::{local::info_keys, Target};
 use exact_plan::Plan;
+pub use groups::share_group;
+use groups::{app_groups, declared_app_groups, widgets_group};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+
+mod keys;
+
+pub use keys::{language_keys, languages, write_info_keys};
 
 const PLIST_HEADER: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -39,6 +49,11 @@ fn valid_labels(id: &str) -> bool {
 
 pub fn bundle_id_override(manifest: &contract::Manifest) -> Option<&str> {
     manifest.json["host"]["ios"]["bundleId"].as_str()
+}
+
+/// The identifier that `app.json` gives the iOS app, without the one that a build makes up.
+pub fn declared_bundle_id(manifest: &contract::Manifest) -> Option<&str> {
+    bundle_id_override(manifest).or(manifest.json["app"]["id"].as_str())
 }
 
 pub fn validate_bundle_id(id: &str) -> Result<(), StampError> {
@@ -121,6 +136,7 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "origin.plan",
     "vectors.bin",
     "font-stacks.json",
+    "default.metallib",
     "launch.exls",
     "fixtures.json",
     "canvas-drawers.json",
@@ -192,6 +208,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "where",
     "while",
     // Apple, Swift, and Exact modules imported by the Apple host sources.
+    "AVFAudio",
     "AVFoundation",
     "AVKit",
     "Accelerate",
@@ -199,6 +216,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "ActivityKit",
     "AppIntents",
     "AppKit",
+    "AudioToolbox",
     "AuthenticationServices",
     "BackgroundTasks",
     "Builtin",
@@ -226,6 +244,7 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "LinkPresentation",
     "MapKit",
     "MediaPlayer",
+    "MediaToolbox",
     "Metal",
     "MetalKit",
     "ObjectiveC",
@@ -237,6 +256,8 @@ const RESERVED_SWIFT_MODULES: &[&str] = &[
     "SwiftUI",
     "UIKit",
     "UniformTypeIdentifiers",
+    "WatchConnectivity",
+    "WatchKit",
     "WidgetKit",
     "XCTest",
     "_Concurrency",
@@ -387,6 +408,7 @@ pub struct PlistOptions {
     pub query_schemes: Vec<String>,
     pub url_schemes: Vec<String>,
     pub protocol_routes: BTreeMap<String, String>,
+    pub start_location: Option<String>,
     pub authentication_schemes: Vec<String>,
     pub allows_local_networking: bool,
     pub allows_arbitrary_loads: bool,
@@ -399,8 +421,14 @@ pub struct PlistOptions {
     pub alternate_icons: Vec<String>,
     pub app_fonts: Vec<String>,
     pub live_activities: bool,
+    /// Keys that a module's device grants set to true.
+    pub flags: BTreeSet<&'static str>,
+    /// Literal keys from `host.ios.infoPlist`.
+    pub info_keys: BTreeMap<String, Value>,
     pub background_modes: Vec<String>,
     pub background_task_identifiers: Vec<String>,
+    /// The app's languages, the one it falls back to first.
+    pub languages: Vec<String>,
     pub sdk: Option<SdkMetadata>,
     pub usage_descriptions: BTreeMap<String, String>,
 }
@@ -453,6 +481,10 @@ impl PlistOptions {
                 })
                 .collect::<Result<_, _>>()?,
         };
+        self.info_keys = info_keys(&manifest.json, Target::Ios).map_err(invalid_manifest)?;
+        let start = manifest.json["start_url"].as_str().unwrap_or("/");
+        validate_plist_xml_string("start_url", start).map_err(invalid_manifest)?;
+        self.start_location = (!matches!(start, "" | "/")).then(|| start.to_owned());
         let ats = &ios["appTransportSecurity"];
         self.local_network_usage = ios["localNetworking"].as_str().map(str::to_owned);
         if let Some(text) = &self.local_network_usage {
@@ -614,6 +646,20 @@ impl XmlPlist {
     }
 }
 
+/// Write the exceptions of `appTransportSecurity`, if the app sets any.
+pub fn write_transport_security(xml: &mut String, local: bool, arbitrary: bool) {
+    // The system ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is present.
+    let key = match (arbitrary, local) {
+        (true, _) => "NSAllowsArbitraryLoads",
+        (_, true) => "NSAllowsLocalNetworking",
+        _ => return,
+    };
+    let _ = write!(
+        xml,
+        "<key>NSAppTransportSecurity</key><dict><key>{key}</key><true/></dict>"
+    );
+}
+
 pub fn render_info_plist(opts: &PlistOptions) -> String {
     let mut w = XmlPlist(String::new());
     w.str_line("CFBundleIdentifier", &opts.bundle_id);
@@ -673,6 +719,9 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         }
         w.0.push_str("</dict>\n");
     }
+    if let Some(start) = &opts.start_location {
+        w.str_entry("ExactStartLocation", start);
+    }
     let multiple_scenes = opts.multiple_scenes;
     let scene_delegate = format!("{}.SceneDelegate", opts.module_name);
     let _ = write!(
@@ -720,6 +769,9 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     if opts.live_activities {
         w.bool_entry("NSSupportsLiveActivities", true);
     }
+    for flag in &opts.flags {
+        w.bool_entry(flag, true);
+    }
     w.str_array("UIBackgroundModes", &opts.background_modes);
     w.str_array(
         "BGTaskSchedulerPermittedIdentifiers",
@@ -747,18 +799,17 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         w.strings(&opts.icon_files);
         w.0.push_str("</array></dict></dict>\n");
     }
-    if opts.allows_local_networking || opts.allows_arbitrary_loads {
-        w.0.push_str("<key>NSAppTransportSecurity</key><dict>");
-        // iOS ignores NSAllowsArbitraryLoads when NSAllowsLocalNetworking is present.
-        if opts.allows_arbitrary_loads {
-            w.bool_entry("NSAllowsArbitraryLoads", true);
-        } else {
-            w.bool_entry("NSAllowsLocalNetworking", true);
-        }
-        w.0.push_str("</dict>");
-    }
-    if let Some(desc) = &opts.local_network_usage {
-        w.str_entry("NSLocalNetworkUsageDescription", desc);
+    write_transport_security(
+        &mut w.0,
+        opts.allows_local_networking,
+        opts.allows_arbitrary_loads,
+    );
+    let local_network = "NSLocalNetworkUsageDescription";
+    // A module's own purpose replaces the one for the app's requests.
+    if let Some(desc) = (opts.local_network_usage.as_ref())
+        .filter(|_| !opts.usage_descriptions.contains_key(local_network))
+    {
+        w.str_entry(local_network, desc);
     }
     for (k, v) in &opts.usage_descriptions {
         w.str_entry(k, v);
@@ -769,14 +820,12 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     if opts.game_mode {
         w.bool_entry("LSSupportsGameMode", true);
     }
+    write_info_keys(&mut w.0, &language_keys(&opts.languages));
+    write_info_keys(&mut w.0, &opts.info_keys);
     format!("{PLIST_HEADER}<dict>\n{}</dict></plist>\n", w.0)
 }
 
 pub const APPLE_SIGN_IN: &str = "signin.apple";
-
-pub fn requires_healthkit(name: &str) -> bool {
-    matches!(name, "device.health-read" | "device.health-write")
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -792,14 +841,8 @@ pub struct Entitlements {
     #[serde(rename = "com.apple.developer.applesignin")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     apple_sign_in: Vec<String>,
-    #[serde(
-        rename = "com.apple.developer.healthkit",
-        default,
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    pub healthkit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    aps_environment: Option<String>,
+    pub aps_environment: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keychain_access_groups: Vec<String>,
     #[serde(
@@ -808,6 +851,16 @@ pub struct Entitlements {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub application_groups: Vec<String>,
+    /// Lets a person choose the app as their mail app. Only the app itself may carry it.
+    #[serde(
+        rename = "com.apple.developer.mail-client",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub mail_client: bool,
+    /// What the app's device grants sign.
+    #[serde(flatten)]
+    pub devices: BTreeMap<String, Value>,
 }
 
 const APP_PREFIX: &str = "$(AppIdentifierPrefix)";
@@ -832,10 +885,6 @@ fn keychain_groups(
         .collect()
 }
 
-pub fn share_group(identifier: &str) -> String {
-    format!("group.{identifier}.share")
-}
-
 impl Entitlements {
     pub fn new(
         manifest: &contract::Manifest,
@@ -855,16 +904,13 @@ impl Entitlements {
                 &application_identifier,
                 local_modules || account_origin,
             ),
-            application_groups: if manifest.json.get("share_target").is_some() {
-                vec![share_group(identifier)]
-            } else {
-                Vec::new()
-            },
+            application_groups: app_groups(manifest, identifier),
             application_identifier,
             team: "$(TeamIdentifier)".into(),
             get_task_allow: device && development,
             apple_sign_in: Vec::new(),
-            healthkit: false,
+            mail_client: ios["mailClient"] == true,
+            devices: BTreeMap::new(),
             aps_environment: None,
             associated_domains: strings(&ios["associatedDomains"])
                 .map(str::to_owned)
@@ -874,11 +920,31 @@ impl Entitlements {
 
     /// The share extension uses the app group for text delivery.
     pub fn share_extension(&self, manifest: &contract::Manifest) -> Self {
-        self.extension(manifest, "share", self.application_groups.clone())
+        let widgets = self.widgets_group(manifest);
+        let groups = self.application_groups.iter();
+        let groups = groups.filter(|group| Some(*group) != widgets.as_ref());
+        self.extension(manifest, "share", groups.cloned().collect())
+    }
+
+    fn widgets_group(&self, manifest: &contract::Manifest) -> Option<String> {
+        let identifier = self.application_identifier.trim_start_matches(APP_PREFIX);
+        widgets_group(manifest, identifier)
     }
 
     pub fn widget_extension(&self, manifest: &contract::Manifest) -> Self {
-        self.extension(manifest, "widgets", Vec::new())
+        let own = self.widgets_group(manifest);
+        let shared = |group: &&str| own.as_deref() == Some(*group);
+        let declared = declared_app_groups(manifest).filter(|group| !shared(group));
+        let groups = own.iter().cloned().chain(declared.map(str::to_owned));
+        self.extension(manifest, "widgets", groups.collect())
+    }
+
+    /// The watch app keeps its state in its own container.
+    pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..self.extension(manifest, "watchkitapp", Vec::new())
+        }
     }
 
     fn extension(
@@ -897,7 +963,8 @@ impl Entitlements {
             application_groups,
             associated_domains: Vec::new(),
             apple_sign_in: Vec::new(),
-            healthkit: false,
+            mail_client: false,
+            devices: BTreeMap::new(),
             aps_environment: None,
         }
     }
@@ -918,6 +985,29 @@ impl Entitlements {
             "production"
         };
         self.aps_environment = Some(environment.into());
+    }
+
+    /// The system asks this domain whether the app may use its passkeys.
+    pub fn enable_passkeys(&mut self, domain: &str) {
+        let entry = format!("webcredentials:{domain}");
+        if !self.associated_domains.contains(&entry) {
+            self.associated_domains.push(entry);
+        }
+    }
+
+    /// Request what a device grant signs. `development` is the kind of signature.
+    /// Two iCloud grants share a list, which then holds the values of both.
+    pub fn enable_device(&mut self, name: &str, container: Option<&str>, development: bool) {
+        let id = &self.application_identifier;
+        let id = id.strip_prefix(APP_PREFIX).unwrap_or(id);
+        for (key, value) in ios_entitlements(name, id, container, development) {
+            let signed = self.devices.entry(key).or_insert_with(|| value.clone());
+            if let (Value::Array(all), Value::Array(more)) = (signed, value) {
+                all.extend(more);
+                all.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+                all.dedup();
+            }
+        }
     }
 
     pub fn enable_apple_sign_in(&mut self) {
@@ -941,14 +1031,15 @@ impl Entitlements {
             w.str_entry("aps-environment", environment);
         }
         w.str_array("com.apple.developer.applesignin", &self.apple_sign_in);
-        if self.healthkit {
-            w.bool_entry("com.apple.developer.healthkit", true);
-        }
         w.str_array("keychain-access-groups", &self.keychain_access_groups);
         w.str_array(
             "com.apple.security.application-groups",
             &self.application_groups,
         );
+        if self.mail_client {
+            w.bool_entry("com.apple.developer.mail-client", true);
+        }
+        write_info_keys(&mut w.0, &self.devices);
         format!("{PLIST_HEADER}\n<dict>\n{}</dict>\n</plist>\n", w.0)
     }
 }
@@ -1009,7 +1100,7 @@ pub fn derive_plan_grants(plan: &Plan) -> BTreeSet<String> {
             grants.insert(format!("net.fetch {origin}"));
         }
     }
-    if plan.slots.iter().any(|s| s.persist) {
+    if plan.slots.iter().any(|s| s.persist) || plan.chooses_locale() {
         grants.insert("storage.persist".into());
     }
     if exact_core_plan::clipboard_writer_required(plan) {
@@ -1199,7 +1290,8 @@ fn apple_category(raw: &str) -> Option<String> {
 pub struct BackgroundTaskSpec {
     pub id: String,
     pub handler: String,
-    pub slot_identifier: String,
+    /// None for a task of kind `module`, which the app's own module runs.
+    pub slot_identifier: Option<String>,
     pub processing: bool,
     pub requires_network: bool,
     pub requires_external_power: bool,
@@ -1218,10 +1310,13 @@ pub struct IosBackgroundSlot {
 pub fn ios_background_slots(tasks: &[BackgroundTaskSpec]) -> Vec<IosBackgroundSlot> {
     let mut slots = BTreeMap::new();
     for task in tasks {
+        let Some(identifier) = &task.slot_identifier else {
+            continue;
+        };
         slots
-            .entry(task.slot_identifier.clone())
+            .entry(identifier.clone())
             .or_insert_with(|| IosBackgroundSlot {
-                identifier: task.slot_identifier.clone(),
+                identifier: identifier.clone(),
                 processing: task.processing,
                 requires_network: task.requires_network,
                 requires_external_power: task.requires_external_power,
@@ -1265,6 +1360,7 @@ pub fn physical_slot_suffix(
 enum RawBackgroundKind {
     Refresh,
     Processing,
+    Module,
 }
 
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
@@ -1352,10 +1448,14 @@ pub fn background_tasks_from_manifest(
                 "background_tasks[{idx}] sets requiresExternalPower on a refresh task; use kind \"processing\""
             )));
         }
-        let slot_identifier = format!(
-            "{bundle_id}.{}",
-            physical_slot_suffix(processing, requires_network, requires_external_power)
-        );
+        let module = task.kind == RawBackgroundKind::Module;
+        if module && entry.get("constraints").is_some() {
+            return Err(invalid(format!(
+                "background_tasks[{idx}].constraints: remove them. A module runs a task of kind \"module\", not the system"
+            )));
+        }
+        let suffix = physical_slot_suffix(processing, requires_network, requires_external_power);
+        let slot_identifier = (!module).then(|| format!("{bundle_id}.{suffix}"));
         let spec = BackgroundTaskSpec {
             id: task.id,
             handler: task.handler,

@@ -1074,16 +1074,19 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
     let target = catalogue::target(true);
     let command = origin_product::command(
         &out.work,
-        target,
+        (target, true),
         ("rust", "shown"),
         (
             false,
             crate::selection::OriginArchive {
                 list_selection: false,
+                geometry: false,
                 collection: crate::selection::OriginCollection::Flat,
                 localized: false,
+                bundle_version: false,
                 code: Default::default(),
                 system_spacing: false,
+                text_language: false,
             },
             &Default::default(),
         ),

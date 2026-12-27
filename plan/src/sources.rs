@@ -1,0 +1,107 @@
+//! Which resource sources the runner, the host and the account subsystem answer.
+use crate::TypeKind;
+
+/// Sources answered by the runner, with a result shape selected by each reader.
+pub const RUNNER_OWNED_SOURCES: &[&str] = &[
+    "exactDelivery",
+    "exactViewport",
+    "exactGeometry",
+    "exactNativeChain",
+    "exactPage",
+    "exactSurface",
+    "exactCanvasPerformance",
+    "exactTime",
+    "exactTransport",
+    "exactMIDI",
+    "exactActivities",
+    "startActivity",
+    "updateActivity",
+    "endActivity",
+    crate::COMMIT_TEXT_RANGE,
+    crate::SHARE_SEND,
+];
+
+impl crate::Plan {
+    /// Whether this is the built-in `TextRange`. An app's own type of that name has no such field.
+    pub fn is_text_range(&self, id: crate::TypesId) -> bool {
+        let ty = self.type_(id);
+        self.str(ty.name) == crate::TEXT_RANGE
+            && (ty.fields.iter().last())
+                .is_some_and(|f| self.str(self.field(f).name) == crate::TEXT_RANGE_TEXT)
+    }
+
+    /// Whether an action of this app can receive a range of a field's text.
+    pub fn uses_text_ranges(&self) -> bool {
+        (0..self.types.len()).any(|i| self.is_text_range(crate::TypesId(i as u32)))
+    }
+}
+
+/// Whether the source is supplied by the host's account subsystem.
+pub fn is_account_source(name: &str) -> bool {
+    matches!(name, "exactAccount" | "exactSignIn" | "exactSignOut")
+}
+
+pub use is_account_source as account_source;
+
+/// Whether the runner answers `name` ([`RUNNER_OWNED_SOURCES`]).
+pub fn runner_owned_source(name: &str) -> bool {
+    RUNNER_OWNED_SOURCES.contains(&name)
+}
+
+/// Whether a host supplies this source outside the app's data module.
+pub fn host_owned_source(name: &str) -> bool {
+    runner_owned_source(name) || is_account_source(name)
+}
+
+/// An admitted resource's answer boundary.
+#[derive(Clone, Copy, Debug)]
+pub enum ResourceSource {
+    /// An ordinary app or declared source.
+    Ordinary,
+    /// A fact the runner itself answers.
+    Runner,
+    /// A fact the account host answers.
+    Account,
+    /// A declared fetch that can carry credentials.
+    CredentialedFetch,
+    /// An answer whose request reads account-scoped state.
+    AccountDependent {
+        /// Whether the dependent answer still comes from the host.
+        host_owned: bool,
+    },
+}
+
+impl ResourceSource {
+    /// Classify a source name whose plan has no account-scoped resources.
+    pub fn unscoped(name: &str) -> Self {
+        if runner_owned_source(name) {
+            Self::Runner
+        } else {
+            Self::Ordinary
+        }
+    }
+
+    /// Whether this answer belongs to the running host.
+    pub fn host_owned(self) -> bool {
+        matches!(
+            self,
+            Self::Runner | Self::Account | Self::AccountDependent { host_owned: true }
+        )
+    }
+
+    /// Whether this answer belongs to the current account.
+    pub fn account_scoped(self) -> bool {
+        matches!(
+            self,
+            Self::Account | Self::CredentialedFetch | Self::AccountDependent { .. }
+        )
+    }
+}
+
+/// The public fields a host may project from `exactAccount()`.
+pub fn account_field(name: &str) -> Option<TypeKind> {
+    match name {
+        "state" | "subject" | "error" => Some(TypeKind::String),
+        _ => None,
+    }
+}

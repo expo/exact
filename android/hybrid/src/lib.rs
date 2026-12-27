@@ -15,12 +15,18 @@ use exact_scene::{FieldHints, Gesture, NativeEvent};
 use exact_scene::{Snapshot, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+#[cfg(exact_app_http)]
+pub mod app_http;
 #[cfg(any(exact_app_scheme, not(exact_core_product)))]
 mod app_scheme;
+#[cfg(all(exact_native, exact_inline_atoms))]
+mod atoms;
 #[cfg(all(exact_native, exact_audio))]
 pub mod audio;
 #[cfg(all(exact_native, exact_backdrop_blur))]
 mod backdrop_blur;
+#[cfg(all(exact_native, exact_context_events))]
+mod context;
 mod core_engine;
 #[cfg(any(not(exact_core_product), exact_clock))]
 pub mod deadlines;
@@ -33,8 +39,16 @@ pub mod dialogs;
 ))]
 pub mod dynamic_colours;
 pub mod entries_delta;
+#[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+mod exit_motion;
+#[cfg(any(test, exact_exit_motion))]
+mod exit_player;
+#[cfg(all(exact_native, exact_field_decorations))]
+mod field_decorations;
 pub mod fields;
 pub mod flight;
+#[cfg(all(exact_native, exact_android_frames))]
+mod frames;
 pub mod gestures;
 #[cfg(all(exact_native, exact_gradients))]
 mod gradients;
@@ -42,6 +56,8 @@ pub mod http;
 #[cfg(any(target_os = "android", exact_android_open_url))]
 mod jni;
 mod jni_measure;
+#[cfg(any(test, exact_android_keyframes, exact_exit_motion))]
+mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
 mod layout_motion;
 #[cfg(exact_local_calls)]
@@ -53,10 +69,24 @@ mod measure;
 pub mod native_views;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
+#[cfg(all(exact_native, any(exact_video, exact_audio)))]
+pub mod player;
 #[cfg(all(exact_native, exact_dialogs))]
 mod route_sheets;
+#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+mod schemed_rows;
+#[cfg(exact_media_seek)]
+mod seeks;
+#[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
+mod shortcuts;
+#[cfg(all(exact_native, exact_geometry_observers))]
+mod sizes;
+#[cfg(any(exact_sounds, not(target_os = "android")))]
+pub mod sounds;
 #[cfg(exact_rust_sources)]
 mod sources;
+#[cfg(exact_event_streams)]
+mod streams;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -98,6 +128,8 @@ pub use wall_clock::WallClockSample;
 
 /// Maximum accepted HTTP API response body size (1 MiB, aligned with Apple per `LLP 1172.000` E16 / `LLP 1240.001` D4).
 pub const BODY_CEILING: usize = 1_048_576;
+/// The canvas's code for a finished scroll, clear of the [`NativeEvent`] kinds.
+const SCROLL_ENDED: u32 = 255;
 
 /// Maximum scene depth traversed when tracking ancestors on the Android wire encoder,
 /// matching the Contract parser's 256-level nesting bound (`contract/syntax/src/parser.rs`).
@@ -120,6 +152,30 @@ const _: () = assert!(FLAG_TAB_BAR == 1 << 9);
 /// The page already leaves room for the marked list. Only an editable field sets it elsewhere.
 pub const FLAG_TAB_SLOT: u32 = exact_scene::flag::FIELDEDITABLE;
 const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
+
+/// Marks a `label`: a tap on it that no control takes goes to its checkbox or switch. Only a field
+/// sets this bit elsewhere.
+pub const FLAG_TOGGLE_LABEL: u32 = exact_scene::flag::FIELDMULTILINE;
+
+/// On a text, a long press selects a word of it. Only a field, an image or a scroller sets this
+/// bit elsewhere.
+pub const FLAG_SELECTABLE: u32 = exact_scene::flag::FIELDLITERAL;
+
+/// On a scroller, its drag hides the software keyboard. Only a field or an image sets this bit elsewhere.
+pub const FLAG_KEYBOARD_ON_DRAG: u32 = exact_scene::flag::FIELDLITERAL;
+
+/// On a scroller, its drag takes the software keyboard along. Only a field sets this bit elsewhere.
+pub const FLAG_KEYBOARD_FOLLOWS: u32 = exact_scene::flag::FIELDCOMPUTED;
+
+/// On a scroller, it hears a finger begin and end a drag. Only a field sets this bit elsewhere.
+pub const FLAG_SCROLL_DRAGS: u32 = exact_scene::flag::FIELDFOCUS;
+const _: () = assert!(FLAG_SCROLL_DRAGS == 1 << 12);
+
+/// On a scroller, a pull at its top sends `refresh`. Only a field sets this bit elsewhere.
+pub const FLAG_REFRESH: u32 = exact_scene::flag::FIELDINPUT;
+
+/// On a scroller, its refresh indicator stays. Only a field sets this bit elsewhere.
+pub const FLAG_REFRESHING: u32 = exact_scene::flag::FIELDCHANGE;
 
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
@@ -161,6 +217,9 @@ pub const FLAG_AX_VALUED: u32 = 1 << 30;
 /// Explicit `aria-expanded="false"`, distinct from omitted `aria-expanded` (`EXPANDED_STATE_UNDEFINED`).
 pub const FLAG_AX_COLLAPSED: u32 = 1 << 31;
 
+/// `"EXMT"` as a little-endian word: this scene shows its changes without a transition.
+#[cfg(exact_motion_transaction)]
+pub(crate) const STILL_TAIL_MAGIC: u32 = 0x4558_4D54;
 /// Little-endian magic tag `"AXVL"` identifying the optional accessibility range-value tail
 /// emitted right after `ENTR` whenever one or more delta nodes carry [`FLAG_AX_VALUED`] (`P9`).
 pub const AX_VALUE_TAIL_MAGIC: u32 = 0x4C56_5841;
@@ -169,6 +228,10 @@ pub const AX_VALUE_MAX: u32 = 1_000_000;
 
 #[cfg(any(test, all(target_os = "android", feature = "clipboard-writer")))]
 mod clipboard;
+
+/// The linked `writeHtml` calls the package's sanitizer through JNI.
+#[cfg(all(target_os = "android", feature = "clipboard-html"))]
+use exact_pkg_clipboard as _;
 
 type ActiveEngine = core_engine::CoreEngine;
 
@@ -210,6 +273,9 @@ pub struct Session {
     dynamic_test_ids: bool,
     pub(crate) test_ids: HashMap<u32, String>,
     pub(crate) delta_buf: Vec<u8>,
+    /// The elements that the next delta removes and that play keyframes on their way out.
+    #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+    leaving: Vec<(u32, String)>,
     dark: bool,
     #[cfg(any(exact_app_scheme, not(exact_core_product)))]
     app_scheme: app_scheme::AppScheme,
@@ -233,6 +299,8 @@ pub struct Session {
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub(crate) wall_clock: exact_core_plan::host_facts::HostFacts,
     pub(crate) error: String,
+    #[cfg(any(exact_sounds, not(target_os = "android")))]
+    sounds: sounds::Sounds,
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(all(exact_native, exact_video))]
@@ -245,22 +313,39 @@ pub struct Session {
     pub(crate) ibex: Option<exact_core_engine::ibex_carrier::IbexAppCarrier>,
     #[cfg(exact_local_calls)]
     local_calls: local_calls::LocalCalls,
+    #[cfg(exact_app_http)]
+    app_http: app_http::AppHttp,
     #[cfg(all(exact_native, exact_transforms))]
     pub(crate) live_transforms: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_gradients))]
     pub(crate) gradient_schemes: BTreeMap<u32, bool>,
+    #[cfg(all(exact_native, exact_inline_atoms))]
+    pub(crate) atom_schemes: schemed_rows::Schemes,
+    #[cfg(all(exact_native, exact_field_decorations))]
+    pub(crate) decoration_schemes: schemed_rows::Schemes,
     #[cfg(all(exact_native, exact_backdrop_blur))]
     pub(crate) sent_backdrops: Vec<(u32, f32)>,
     #[cfg(all(exact_native, exact_hrefs))]
     pub(crate) snapshot_auth_epoch: u64,
     #[cfg(all(exact_native, exact_dialogs))]
     pub(crate) dialogs: dialogs::DialogHostState,
-    #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+    #[cfg(any(
+        exact_list_reveals,
+        exact_field_commands,
+        exact_android_frames,
+        exact_media_seek,
+        exact_motion_transaction
+    ))]
     host_commands: Vec<exact_core_engine::HostCommand>,
+    /// The scene to encode shows its changes without a transition.
+    #[cfg(exact_motion_transaction)]
+    still: bool,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_view_flags: BTreeMap<u32, (bool, bool)>,
+    #[cfg(all(exact_native, exact_geometry_observers))]
+    sizes: sizes::Sizes,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,
     #[cfg(test)]
@@ -326,6 +411,10 @@ impl Session {
             let v = self.engine.run();
             if v == Verdict::Idle {
                 return last;
+            }
+            #[cfg(feature = "app-modules")]
+            if let Some(why) = self.engine.view_event_refusal() {
+                self.error = why.into();
             }
             last = v;
         }
@@ -436,20 +525,28 @@ impl Session {
         }
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
-        match inputs.kept.filter(|b| !b.is_empty()) {
-            Some(bytes) => engine.open_kept(url, bytes),
-            None => engine.open(url),
-        }
-        .map_err(|r| {
-            #[cfg(exact_android_diagnostics)]
-            log_warning(style_warning("launch", &r.detail));
-            format!(
-                "the window refused to open {}: {:?} ({})",
-                window::url_named(url),
-                r.reason,
-                r.fix
-            )
-        })?;
+        let kept = inputs.kept.filter(|b| !b.is_empty());
+        let open = |engine: &mut ActiveEngine, url: &str| {
+            match kept {
+                Some(bytes) => engine.open_kept(url, bytes),
+                None => engine.open(url),
+            }
+            .map_err(|r| {
+                #[cfg(exact_android_diagnostics)]
+                log_warning(style_warning("launch", &r.detail));
+                format!(
+                    "the window refused to open {}: {:?} ({})",
+                    window::url_named(url),
+                    r.reason,
+                    r.fix
+                )
+            })
+        };
+        match open(&mut engine, url) {
+            // A link or an old reminder can name a page that this version does not have.
+            Err(_) if url.starts_with('/') && url != "/" => open(&mut engine, "/")?,
+            opened => opened?,
+        };
         if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
             let _ = engine.restore_nav_snapshot(bytes);
         }
@@ -516,7 +613,11 @@ impl Session {
             dynamic_test_ids,
             test_ids: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
+            #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+            leaving: Vec::new(),
             dark,
+            #[cfg(any(exact_sounds, not(target_os = "android")))]
+            sounds: Default::default(),
             #[cfg(any(exact_app_scheme, not(exact_core_product)))]
             app_scheme: app_scheme::AppScheme::new(dark),
             pending_theme_refresh: false,
@@ -553,16 +654,30 @@ impl Session {
             ibex: carrier,
             #[cfg(exact_local_calls)]
             local_calls: Default::default(),
+            #[cfg(exact_app_http)]
+            app_http: Default::default(),
             #[cfg(all(exact_native, exact_transforms))]
             live_transforms: BTreeSet::new(),
             #[cfg(all(exact_native, exact_gradients))]
             gradient_schemes: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_inline_atoms))]
+            atom_schemes: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_field_decorations))]
+            decoration_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_backdrop_blur))]
             sent_backdrops: Vec::new(),
             #[cfg(all(exact_native, exact_hrefs))]
             snapshot_auth_epoch,
-            #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+            #[cfg(any(
+                exact_list_reveals,
+                exact_field_commands,
+                exact_android_frames,
+                exact_media_seek,
+                exact_motion_transaction
+            ))]
             host_commands: Vec::new(),
+            #[cfg(exact_motion_transaction)]
+            still: false,
             #[cfg(all(exact_native, exact_dialogs))]
             dialogs: dialogs::DialogHostState {
                 dialog_commands_enabled,
@@ -572,6 +687,8 @@ impl Session {
             live_native_views: BTreeSet::new(),
             #[cfg(all(exact_native, exact_native_views))]
             live_native_view_flags: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_geometry_observers))]
+            sizes: Default::default(),
             #[cfg(test)]
             seed_drop_quiet_interval: false,
             #[cfg(test)]
@@ -666,6 +783,10 @@ impl Session {
     }
 
     pub(crate) fn pump_loader(&mut self, now_ms: u64) {
+        #[cfg(all(exact_native, exact_geometry_observers))]
+        {
+            self.sizes.now_ms = self.sizes.now_ms.max(now_ms);
+        }
         #[cfg(all(exact_native, exact_dialogs))]
         {
             self.dialogs.last_now_ms = self.dialogs.last_now_ms.max(now_ms);
@@ -688,6 +809,7 @@ impl Session {
         #[cfg(exact_android_diagnostics)]
         for index in std::mem::replace(&mut self.next_report, end)..end {
             log_warning(turn_warning(&self.engine, index));
+            log_warning(self.engine.next_limit());
         }
         self.engine.forget_turns(end);
         #[cfg(exact_rust_sources)]
@@ -782,10 +904,17 @@ impl Session {
         {
             return handled;
         }
+        #[cfg(all(exact_native, exact_android_toggles))]
+        let changed = crate::fields::checked(&self.snapshot, node).is_some()
+            && self.edit_control(now_ms, |engine| {
+                engine.edit_control(node, exact_core_engine::forms::ControlEdit::Toggle)
+            });
+        #[cfg(not(all(exact_native, exact_android_toggles)))]
+        let changed = false;
         let event = Event::Press { node };
         #[cfg(exact_native)]
         {
-            self.run_displayed(revision, generation, event.into(), now_ms, true)
+            self.run_displayed(revision, generation, event.into(), now_ms, true) || changed
         }
         #[cfg(not(exact_native))]
         {
@@ -857,16 +986,24 @@ impl Session {
             .snapshot
             .accepts_target(&Target::new(revision, node, generation))
         {
+            #[cfg(all(exact_native, exact_dialogs))]
+            self.dialogs.note_text(&self.snapshot, node, false);
             return false;
         }
         #[cfg(exact_native)]
         {
             #[cfg(exact_select_control)]
             if let Some(choices) = exact_core_engine::forms::Choices::read(&self.snapshot, node) {
-                return self.choose(node, choices, &value, now_ms);
+                let Some(choice) = crate::fields::shown_option(&choices, &value) else {
+                    return false;
+                };
+                return self.edit_control(now_ms, |engine| engine.choose(node, choice));
             }
             let input = exact_engine_api::ShownInput::text(node, value, secure_at_capture);
-            self.run_displayed(revision, generation, input, now_ms, false)
+            let accepted = self.run_displayed(revision, generation, input, now_ms, false);
+            #[cfg(exact_dialogs)]
+            self.dialogs.note_text(&self.snapshot, node, accepted);
+            accepted
         }
         #[cfg(not(exact_native))]
         {
@@ -880,25 +1017,22 @@ impl Session {
         }
     }
 
-    /// Choose the option that the menu showed as `title NUL value`, if it is still offered.
-    #[cfg(all(exact_native, exact_select_control))]
-    fn choose(
+    /// Run a control's `input` and then its `change`. False if nothing listens.
+    #[cfg(all(exact_native, any(exact_select_control, exact_android_toggles)))]
+    fn edit_control(
         &mut self,
-        node: u32,
-        choices: exact_core_engine::forms::Choices,
-        shown: &str,
         now_ms: u64,
+        edit: impl FnOnce(&mut ActiveEngine) -> Result<bool, String>,
     ) -> bool {
-        let same = |c: &&exact_core_engine::forms::Choice| {
-            c.enabled && shown.split_once('\0') == Some((c.title.as_str(), c.value.as_str()))
-        };
-        let Some(choice) = choices.options.iter().find(same) else {
-            return false;
-        };
         self.drain_engine();
-        let chosen = self.engine_mut().choose(node, choice) == Ok(true);
+        let edited = edit(self.engine_mut()) == Ok(true);
+        #[cfg(exact_local_calls)]
+        if edited {
+            self.pump_after_activation(Verdict::Accepted, now_ms);
+            return true;
+        }
         self.pump_loader(now_ms);
-        chosen
+        edited
     }
 
     /// Post and run a field submit (`Event::Submit`) against a displayed submittable field
@@ -942,6 +1076,21 @@ impl Session {
             .field_edit_queued(Target::new(revision, node, generation))
     }
 
+    /// Run the actions of a key. `true` when one of them called `preventDefault()`.
+    #[cfg(all(exact_native, exact_key_routes))]
+    pub fn key(
+        &mut self,
+        revision: u64,
+        node: u32,
+        generation: u32,
+        key: String,
+        now_ms: u64,
+    ) -> bool {
+        let kind = NativeEvent::Key as u32;
+        self.native_event(revision, node, generation, kind, key, now_ms)
+            && self.engine.native_decision().allowed == 0
+    }
+
     /// Post and run a captured-shown native event (including gesture commits, `LLP 1215.003` D3).
     pub fn native_event(
         &mut self,
@@ -952,12 +1101,42 @@ impl Session {
         value: String,
         now_ms: u64,
     ) -> bool {
+        if wire_kind == SCROLL_ENDED {
+            // The canvas holds `f32`. Read as `f64`, 1181.3 would differ from the movement's last
+            // report and run `scroll` again.
+            let read = |text: &str| text.parse::<f32>().ok().map(f64::from);
+            let Some((offset, maximum)) = value
+                .split_once('/')
+                .and_then(|(offset, maximum)| read(offset).zip(read(maximum)))
+            else {
+                return false;
+            };
+            // The movement's last report can have published a revision the canvas has not shown.
+            let h = self.snapshot.header;
+            let at = Target::new(h.revision, node, generation);
+            let (record, value) = exact_engine_api::scroll_observation(
+                h.session,
+                h.generation,
+                at,
+                offset,
+                maximum,
+                true,
+            );
+            return self.post_one(Event::Observed { record, value }, now_ms);
+        }
         #[cfg(exact_native)]
         {
             let target = Target::new(revision, node, generation);
-            let Some(kind) = NativeEvent::of(wire_kind) else {
+            // The host adds this bit to a text that its field hid when the person left it.
+            const HIDDEN_TEXT: u32 = 1 << 8;
+            let request = u64::from(wire_kind & HIDDEN_TEXT != 0);
+            let Some(kind) = NativeEvent::of(wire_kind & !HIDDEN_TEXT) else {
                 return false;
             };
+            #[cfg(exact_context_events)]
+            if kind == NativeEvent::Contextmenu {
+                return self.context_press(target, value, now_ms);
+            }
             let press =
                 cfg!(exact_press_detail) && kind == NativeEvent::Activate && !value.is_empty();
             if press {
@@ -1019,7 +1198,7 @@ impl Session {
             let ev = Event::Native {
                 target,
                 kind,
-                request: 0,
+                request,
                 value,
             };
             #[cfg(all(
@@ -1053,7 +1232,12 @@ impl Session {
                 }
                 return accepted;
             }
-            self.run_displayed(revision, generation, ev.into(), now_ms, press)
+            let accepted = self.run_displayed(revision, generation, ev.into(), now_ms, press);
+            #[cfg(exact_dialogs)]
+            if matches!(kind, NativeEvent::ControlChange | NativeEvent::MarkedInput) {
+                self.dialogs.note_text(&self.snapshot, node, accepted);
+            }
+            accepted
         }
         #[cfg(not(exact_native))]
         {
@@ -1149,9 +1333,32 @@ impl Session {
         if self.seed_drop_quiet_interval {
             return None;
         }
-        self.engine()
-            .scroll_quiet_interval(node)
-            .map(|(lo, hi)| (lo as f32, hi as f32))
+        self.engine().scroll_quiet_interval(node).map(|(lo, hi)| {
+            // Far down a list, the nearest 32-bit offset can lie outside the interval.
+            let (from, to) = (lo as f32, hi as f32);
+            (
+                if f64::from(from) < lo {
+                    from.next_up()
+                } else {
+                    from
+                },
+                if f64::from(to) > hi {
+                    to.next_down()
+                } else {
+                    to
+                },
+            )
+        })
+    }
+
+    /// The same for a canvas that asks between two scenes. The next scene then carries the
+    /// interval only if it differs from this one.
+    pub fn hand_quiet_interval(&mut self, node: u32) -> Option<(f32, f32)> {
+        let quiet = self.quiet_interval(node);
+        if let Some(sent) = self.prev_quiet.get_mut(&node) {
+            (sent.0, sent.1) = quiet.unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+        }
+        quiet
     }
 
     /// Publish a newer bounded JSON snapshot for a named embedded surface
@@ -1185,18 +1392,22 @@ mod dynamic_colours_tests;
 #[cfg(test)]
 mod tests;
 
-#[cfg(exact_android_diagnostics)]
+#[cfg(any(test, exact_android_diagnostics, exact_root_settings, exact_sounds))]
 fn log_warning(warning: Option<String>) {
-    use std::ffi::{c_char, CString};
-    #[link(name = "log")]
-    unsafe extern "C" {
-        fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
-    }
-    if let Some(line) = warning {
+    let Some(line) = warning else { return };
+    #[cfg(target_os = "android")]
+    {
+        use std::ffi::{c_char, CString};
+        #[link(name = "log")]
+        unsafe extern "C" {
+            fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
+        }
         let text = CString::new(line).unwrap();
         // The tag and message stay live through Android's synchronous write.
         unsafe { __android_log_write(5, c"Exact".as_ptr(), text.as_ptr()) };
     }
+    #[cfg(not(target_os = "android"))]
+    eprintln!("{line}");
 }
 
 #[cfg(any(test, exact_android_diagnostics))]
@@ -1207,14 +1418,16 @@ fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
     let action = reason
         .and_then(|r| r.action)
         .map_or("action", |id| plan.str(plan.action(id).name));
+    if let (true, Some(error)) = (index + 1 == engine.next_turn_index(), engine.layout_error()) {
+        return Some(error);
+    }
     style_warning(action, key).or_else(|| style_warning(action, &reason?.message(plan)))
 }
 
 #[cfg(any(test, exact_android_diagnostics))]
 fn style_warning(action: &str, reason: &str) -> Option<String> {
-    use exact_core::layout_seam::LayoutRefusalKey::UnstableInsets;
-    let repair = if reason == UnstableInsets.key() {
-        UnstableInsets.fix()
+    let repair = if let Some(key) = exact_core::layout_seam::LayoutRefusalKey::named(reason) {
+        key.fix()
     } else if reason.starts_with("Invalid `animation` binding ")
         || reason.contains("\"animation.unreadable\":")
     {

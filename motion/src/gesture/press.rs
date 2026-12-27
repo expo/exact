@@ -18,8 +18,9 @@ pub struct PressClaim {
 }
 
 impl PressClaim {
-    /// Whether `sample`, which produced `events`, takes the press under its drag. A swipe takes
-    /// the press only when it commits, which its host sees as a commit.
+    /// Whether `sample`, which produced `events`, takes the press under its drag. A swipe
+    /// with `cancel-press=knee` takes it at the knee. Any other swipe takes it only when it
+    /// commits, which its host sees as a commit.
     pub fn step(
         &mut self,
         sample: &PointerSample,
@@ -37,6 +38,8 @@ impl PressClaim {
         }
         if sample.phase == PointerPhase::Down {
             self.contacts.push((sample.pointer_id, at));
+            // A gesture that was removed during its drag reports no end.
+            self.caught.retain(|c| runtime.drag_takes_press(c.0));
         }
         let mut takes = false;
         for event in events {
@@ -74,6 +77,12 @@ impl PressClaim {
                         self.caught.push((id, property, value));
                     }
                 }
+                GestureProgramEvent::Present {
+                    program_id: id,
+                    property: Property::Translate,
+                    value,
+                    ..
+                } => takes |= runtime.knee_takes_press(id, value.x),
                 _ => {}
             }
         }

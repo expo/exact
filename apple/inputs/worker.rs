@@ -54,6 +54,8 @@ struct PublishedMeta {
     idle_relief: boot::IdleRelief,
     #[cfg(exact_wakelock)]
     wakelock: Option<exact_apple_session::WakeRecord>,
+    #[cfg(any(exact_sounds, not(exact_core_product)))]
+    sounds: commands::Sounds,
     #[cfg(any(test, feature = "worker-haptics"))]
     haptics: Vec<u8>,
     #[cfg(exact_delivery_check)]
@@ -148,8 +150,16 @@ enum WorkerSignal {
     #[cfg(exact_delivery_check)]
     Delivery(u8, u64, bool),
     Deadline(ArmedDeadline, f64),
+    Frames(f64),
     #[cfg(exact_wall_clock)]
     WallClock,
+    #[cfg(any(exact_page, test))]
+    Page {
+        focused: bool,
+        hidden: bool,
+    },
+    #[cfg(any(exact_activities, test))]
+    Activities(String),
     #[cfg(all(exact_host_appkit, exact_native))]
     Shortcut(Target, ShownIdentity, u64),
     #[cfg(exact_canvas_images)]
@@ -185,7 +195,6 @@ struct WorkerCore {
     recovery: mac::Recovery,
     #[cfg(any(exact_host_appkit, test))]
     last_frame: Option<Arc<mac::Frame>>,
-    #[cfg(any(exact_host_appkit, test))]
     deadline_changed: bool,
     #[cfg(exact_mac_modules)]
     modules: modules::Publisher,
@@ -279,14 +288,10 @@ impl WorkerCore {
             m.shown_identity = Some(shown);
             std::mem::swap(&mut self.quiet, &mut m.quiet);
         }
-        #[cfg(any(exact_host_appkit, test))]
-        {
-            // A receipt may release a timer without publishing another scene.
-            // Advancing the clock alone leaves the existing host wake valid.
-            let key =
-                |a: ArmedDeadline| (a.construction, a.owner, a.time.at_ms, a.time.tolerance_ms);
-            self.deadline_changed |= m.armed_deadline.map(key) != armed.map(key);
-        }
+        // A receipt or a return to the app may move a timer without publishing another scene.
+        // Advancing the clock alone leaves the existing host wake valid.
+        let key = |a: ArmedDeadline| (a.construction, a.owner, a.time.at_ms, a.time.tolerance_ms);
+        self.deadline_changed |= m.armed_deadline.map(key) != armed.map(key);
         m.armed_deadline = armed;
         if let Some(bytes) = kept {
             m.kept_bytes = Some(bytes);
@@ -339,12 +344,36 @@ impl WorkerCore {
                     Ok(()) => Verdict::Accepted,
                     Err(_) => Verdict::CommitRefused,
                 },
+                #[cfg(any(exact_page, test))]
+                Some(WorkerSignal::Page { focused, hidden }) => {
+                    let engine = &mut self.loaded.engine;
+                    match engine.set_window_visibility(focused, hidden) {
+                        Ok(true) => self.run(),
+                        Ok(false) => Verdict::Accepted,
+                        Err(_) => Verdict::CommitRefused,
+                    }
+                }
+                #[cfg(any(exact_activities, test))]
+                Some(WorkerSignal::Activities(json)) => {
+                    let changed = self.loaded.engine.try_update_host_facts(|facts| {
+                        facts.activities_json = Some(json);
+                        Ok(())
+                    });
+                    match changed {
+                        Ok(true) => self.run(),
+                        Ok(false) => Verdict::Accepted,
+                        Err(_) => Verdict::CommitRefused,
+                    }
+                }
                 #[cfg(exact_delivery_check)]
                 Some(WorkerSignal::Delivery(status, seq, staged)) => {
                     self.loaded.engine.delivery_checked(status, seq, staged)
                 }
                 Some(WorkerSignal::Deadline(arm, now_ms)) => {
                     self.loaded.engine.post_deadline(arm, now_ms)
+                }
+                Some(WorkerSignal::Frames(interval_ms)) => {
+                    self.loaded.engine.present_frames(interval_ms)
                 }
                 #[cfg(exact_canvas_images)]
                 Some(WorkerSignal::ImageSizes(sizes)) => self.loaded.engine.image_sizes(&sizes),
@@ -441,7 +470,7 @@ impl Engine for WorkerCore {
 
     fn post(&mut self, event: Event) -> Verdict {
         #[cfg(exact_mac_modules)]
-        let gesture = modules::gesture(&event);
+        let gesture = modules::gesture(&self.loaded.engine, &event);
         let v = self.post_event(event);
         #[cfg(exact_mac_modules)]
         self.modules.posted(gesture, v);
@@ -522,6 +551,8 @@ impl Engine for WorkerCore {
     }
 
     fn take_revision(&mut self) -> Result<Option<Revision>, String> {
+        #[cfg(exact_mac_modules)]
+        self.collect_modules();
         self.finish_deliveries();
         #[cfg(all(exact_host_appkit, exact_core_product))]
         self.loaded.engine.sync_auth_fence();
@@ -613,6 +644,10 @@ impl Engine for WorkerCore {
     }
 }
 
+/// The host measures a range of a field's text on its main thread while the action waits.
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+type ReadRange = Box<dyn Fn([u32; 2], [u32; 2]) -> Option<[f64; 4]> + Send>;
+
 /// Main-thread handle to an off-main `CoreEngine` session (`LLP 1250.001`).
 #[derive(Default)]
 pub struct WorkerSession {
@@ -620,6 +655,8 @@ pub struct WorkerSession {
     meta: Arc<(Mutex<PublishedMeta>, Condvar)>,
     fixtures_rx: FixturesRx,
     clock: Arc<Mutex<SharedClock>>,
+    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    ranges: Arc<Mutex<Option<ReadRange>>>,
     pending_signals: Arc<Mutex<VecDeque<WorkerSignal>>>,
     pending_kept_seed: Arc<Mutex<Option<Vec<u8>>>>,
     drained: exact_engine_worker::Published<WorkerCapability>,
@@ -669,6 +706,8 @@ impl WorkerSession {
         let fixtures_construct = session.fixtures_rx.clone();
         let clock_construct = session.clock.clone();
         let clock_core = session.clock.clone();
+        #[cfg(any(exact_range_frames, not(exact_core_product)))]
+        let ranges = session.ranges.clone();
         let signals_construct = session.pending_signals.clone();
         let kept_construct = session.pending_kept_seed.clone();
         let meta_wake = session.meta.clone();
@@ -692,6 +731,10 @@ impl WorkerSession {
                     Ok(mut e) => {
                         let _ = e
                             .live_clock(Box::new(move || clock_construct.lock().unwrap().sample()));
+                        #[cfg(any(exact_range_frames, not(exact_core_product)))]
+                        e.read_ranges(std::rc::Rc::new(move |field, range| {
+                            ranges.lock().unwrap().as_ref()?(field, range)
+                        }));
                         e
                     }
                     Err(err) => {
@@ -725,7 +768,6 @@ impl WorkerSession {
                     recovery: mac::Recovery::Ready,
                     #[cfg(any(exact_host_appkit, test))]
                     last_frame: None,
-                    #[cfg(any(exact_host_appkit, test))]
                     deadline_changed: false,
                     #[cfg(exact_mac_modules)]
                     modules: modules::Publisher::default(),
@@ -918,42 +960,16 @@ impl Drop for WorkerSession {
     }
 }
 
+#[path = "worker_create.rs"]
+mod create;
+pub use create::{
+    exact_worker_create_inputs, exact_worker_create_styled_ctx_inputs,
+    exact_worker_create_styled_inputs,
+};
 #[path = "worker_text.rs"]
 mod worker_text;
 use worker_text::ContextStyledMeasure;
 pub use worker_text::{WorkerCtxCreate, WorkerCtxDrop, WorkerPlainMeasure, WorkerStyledMeasure};
-
-/// # Safety
-/// Transient bytes are copied before spawning the worker thread. `create_ctx`/`measure`/`drop_ctx`
-/// execute exclusively on the worker thread (zero global state, `P12`).
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_create_styled_ctx_inputs(
-    bytes: *const u8,
-    len: usize,
-    id: u64,
-    width: f32,
-    height: f32,
-    font: f32,
-    create_ctx: WorkerCtxCreate,
-    drop_ctx: WorkerCtxDrop,
-    measure: WorkerStyledMeasure,
-    links: *mut c_void,
-) -> *mut c_void {
-    start_styled(
-        bytes,
-        len,
-        id,
-        host_viewport(width, height, font),
-        links,
-        move || {
-            Box::new(ContextStyledMeasure {
-                ctx: create_ctx(),
-                measure,
-                drop_fn: drop_ctx,
-            })
-        },
-    )
-}
 
 fn failed_worker(msg: &str) -> *mut c_void {
     let mut session = WorkerSession::default();
@@ -980,64 +996,6 @@ unsafe fn start_styled(
         f64::from(viewport.height).max(200.0),
     );
     Box::into_raw(Box::new(session)).cast()
-}
-
-// SAFETY: Measure is a function pointer passed from Swift that uses pure
-// thread-safe CoreText off-main (LLP 1250.001 D1).
-struct SendMeasure(Measure);
-unsafe impl Send for SendMeasure {}
-
-/// # Safety
-/// Transient plans are copied before the worker starts. `measure` must be thread-safe.
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_create_inputs(
-    bytes: *const u8,
-    len: usize,
-    id: u64,
-    width: f32,
-    height: f32,
-    font: f32,
-    measure: Option<Measure>,
-    links: *mut c_void,
-) -> *mut c_void {
-    if bytes.is_null() || len == 0 {
-        return failed_worker("empty plan; embed a compiled plan");
-    }
-    let Some(measure) = measure else {
-        return failed_worker("missing text measurer; supply the platform callback");
-    };
-    let plan_bytes = exact_apple_session::BootBytes::from(slice::from_raw_parts(bytes, len));
-    let viewport = host_viewport(width, height, font);
-    let m = SendMeasure(measure);
-    let session = WorkerSession::start(
-        move |_| core_engine(&plan_bytes, id, Box::new(PlatformMeasure(m.0)), viewport),
-        links.is_null(),
-        f64::from(height).max(200.0),
-    );
-    Box::into_raw(Box::new(session)).cast()
-}
-
-/// # Safety
-/// Transient plans are copied before the worker starts. `measure` must be thread-safe.
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_create_styled_inputs(
-    bytes: *const u8,
-    len: usize,
-    id: u64,
-    width: f32,
-    height: f32,
-    font: f32,
-    measure: StyledMeasure,
-    links: *mut c_void,
-) -> *mut c_void {
-    start_styled(
-        bytes,
-        len,
-        id,
-        host_viewport(width, height, font),
-        links,
-        move || Box::new(PlatformStyledMeasure(measure)),
-    )
 }
 
 /// # Safety
@@ -1278,19 +1236,24 @@ impl WorkerSession {
                     cfg!(exact_select_control) && request == exact_scene::Kind::Select as u64
                 }
                 exact_scene::NativeEvent::CompositionEnd => cfg!(exact_composition),
-                exact_scene::NativeEvent::RangeReplacement => cfg!(exact_mac_replacements),
+                exact_scene::NativeEvent::RangeReplacement => {
+                    cfg!(exact_mac_replacements) || (cfg!(exact_mac_selection) && request == 0)
+                }
                 _ => false,
             },
             _ => false,
         };
-        #[cfg(all(exact_native, exact_geometry_observers))]
-        let geometry = matches!(
-            input,
-            Event::Native {
-                kind: exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect,
-                ..
-            }
-        );
+        // The engine drops a measurement for an older revision, so main reads it again.
+        #[cfg(exact_native)]
+        let measured = match input {
+            Event::Native { kind, .. } => match kind {
+                exact_scene::NativeEvent::IntrinsicSize => true,
+                #[cfg(exact_geometry_observers)]
+                exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect => true,
+                _ => false,
+            },
+            _ => false,
+        };
         #[cfg(exact_mac_reader)]
         let reader = mac::reader_target(&input);
         let event = Event::Shown {
@@ -1301,8 +1264,8 @@ impl WorkerSession {
         // Keep each shown identity and its edit sequence paired with the queued input.
         let mut meta = self.meta.0.lock().unwrap();
         let post = || {
-            #[cfg(all(exact_native, exact_geometry_observers))]
-            if geometry {
+            #[cfg(exact_native)]
+            if measured {
                 return worker.post_before_revision(event).map(|seq| (seq, false));
             }
             worker.post_pointer_coalesced(event)
@@ -1332,9 +1295,9 @@ impl WorkerSession {
                 }
                 true
             }
-            // The observer keeps the unposted reading and reports it on a later pass.
-            #[cfg(all(exact_native, exact_geometry_observers))]
-            Err(Verdict::QueueFull | Verdict::Dropped) if geometry => false,
+            // The host keeps the unposted reading and reports it on a later pass.
+            #[cfg(exact_native)]
+            Err(Verdict::QueueFull | Verdict::Dropped) if measured => false,
             // Only a live reader retains these events for retry.
             #[cfg(exact_mac_reader)]
             Err(Verdict::QueueFull) if reader.is_some_and(|t| meta.appkit.has_reader(t)) => false,

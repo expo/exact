@@ -10,6 +10,11 @@ struct MacWheelAxis {
 
   init(_ position: CGFloat) { (origin, target) = (position, position) }
 
+  mutating func move(by points: CGFloat) {
+    origin += points
+    target += points
+  }
+
   mutating func turn(_ points: CGFloat, limit: CGFloat, pixel: CGFloat, now: Double, late: Double) {
     let next = min(limit, max(0, min(limit, target) + points))
     guard next != target else { return }
@@ -72,6 +77,12 @@ struct MacWheelAxis {
     if view?.lineWheel === self { view?.lineWheel = nil }
   }
 
+  /// Rows added above the reader move the content under a turn of the wheel.
+  func moveContent(by points: CGFloat) {
+    last.y += points
+    y.move(by: points)
+  }
+
   func retarget(_ delta: CGPoint, at now: Double, late: Double) -> Double {
     guard let clip = view?.contentView else { return 0 }
     let unit = clip.convert(CGSize(width: 1, height: 1), from: nil)
@@ -88,11 +99,23 @@ struct MacWheelAxis {
   }
 
   func turn(_ event: NSEvent) -> Double {
-    guard let view else { return 0 }
     let late =
       event.timestamp > 0 ? max(0, ProcessInfo.processInfo.systemUptime - event.timestamp) : 0
-    let remaining = retarget(
-      event.macWheelPoints, at: CACurrentMediaTime(), late: late)
+    return run(retarget(event.macWheelPoints, at: CACurrentMediaTime(), late: late))
+  }
+
+  /// Moves to a scroll position. Returns the time until it arrives.
+  func glide(to position: CGPoint) -> Double {
+    guard let clip = view?.contentView else { return 0 }
+    let unit = clip.convert(CGSize(width: 1, height: 1), from: nil)
+    let now = clip.scrollPosition
+    let delta = CGPoint(
+      x: (position.x - now.x) / unit.width, y: (position.y - now.y) / unit.height)
+    return run(retarget(delta, at: CACurrentMediaTime(), late: 0))
+  }
+
+  private func run(_ remaining: Double) -> Double {
+    guard let view else { return 0 }
     guard remaining > 0, view.isLiveScrolling,
       view.window?.occlusionState.contains(.visible) == true,
       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,

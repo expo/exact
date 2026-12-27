@@ -27,12 +27,7 @@ impl State {
         #[cfg(exact_localized)]
         let locale = plan.locale.and_then(|slot| {
             let device = pending.or(self.locale.as_deref())?;
-            let table = if device.overridden {
-                plan.resolve_locale(self.graph.slots[slot.0 as usize].value.as_str()?)?
-            } else {
-                plan.str(device.system)
-            };
-            Some((slot, table))
+            Some((slot, plan.str(device.table())))
         });
         #[cfg(not(exact_localized))]
         let locale: Option<(SlotsId, &str)> = {
@@ -52,7 +47,7 @@ impl State {
 
 pub(super) fn refresh_rows(rows: &[usize]) -> ActionIntents {
     ActionIntents {
-        demands: rows.iter().map(|&i| (i, Demand::Refresh)).collect(),
+        demands: exact_core::small_map(rows.iter().map(|&i| (i, Demand::Refresh))),
         ..Default::default()
     }
 }
@@ -91,6 +86,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     pub fn core(&self) -> &CoreSession {
         &self.core
+    }
+
+    /// The mode of the window, as the tuple that a token's slices count.
+    pub fn mode(&self) -> u32 {
+        #[cfg(exact_theme_modes)]
+        {
+            crate::modes::tuple(&self.plan, self.core.modes().window)
+        }
+        #[cfg(not(exact_theme_modes))]
+        {
+            0
+        }
     }
 
     /// The mounted ancestor a height handle can resize, checked again
@@ -439,6 +446,27 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         intents: ActionIntents,
     ) -> Result<Vec<SlotsId>, super::ActionError> {
         self.settle(&Default::default(), |_, _| Ok(intents), |_, _| Ok(()))
+    }
+
+    /// Requests what the guards wait for after a `reset`, when no mutation runs any more. The turn
+    /// before has `asked` for some of it.
+    pub(super) fn ask_guards(&mut self, reset: bool, asked: &[usize]) {
+        let sending = self.data().is_some_and(|data| data.sending());
+        let Some(state) = self.state.as_mut().filter(|s| s.guards_ask && !sending) else {
+            return;
+        };
+        state.guards_ask = false;
+        let mut intents = ActionIntents::default();
+        let needed = state.route_guards.iter().flat_map(|g| &g.resources);
+        let known = |r: &usize| asked.contains(r) || state.settled.resources.contains(r);
+        for &resource in needed.filter(|r| !known(r)) {
+            intents.demands.insert(resource, Demand::Refresh);
+        }
+        if !intents.demands.is_empty() {
+            // The turn that called `reset` has committed, so it does not fail with this one.
+            let _ = self.settle_intents(intents);
+            self.state.as_mut().unwrap().last_turn_reset = reset;
+        }
     }
 
     /// Force-refresh all mounted resources backed by `sources` (or all non-runner-owned

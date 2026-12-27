@@ -1,7 +1,11 @@
 import UIKit
 
 extension SessionView {
-  private func ownerKeyboardDepth(_ content: UIView) -> CGFloat {
+  func ownerKeyboardDepth(_ content: UIView) -> CGFloat {
+    guard usesOwnerKeyboard(self) else {
+      let sheet = (content.next as? UIViewController)?.inPresentedSheet == true
+      return sheet ? sheetKeyboardDepth(self, content.bounds, in: content) : 0
+    }
     // Test docking against the window host before intersecting a narrow pane.
     guard let window = content.window else { return 0 }
     let host = superview.flatMap { $0.window === window ? $0 : nil } ?? window
@@ -45,8 +49,12 @@ extension SessionView {
       return reportController(
         self, controller, session, id, &report, left, right, keyboard, nil, raw)
     }
-    guard usesOwnerKeyboard(self) else { return submit(nil) }
     var depth = Float(ownerKeyboardDepth(content))
+    guard usesOwnerKeyboard(self) else {
+      report.height -= depth
+      report.safe_area.bottom = max(0, report.safe_area.bottom - depth)
+      return submit(nil)
+    }
     return submit(&depth)
   }
 }

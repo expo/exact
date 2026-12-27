@@ -27,8 +27,8 @@ mod native_views;
 #[path = "../../hybrid/compile/plan.rs"]
 mod plan;
 pub use plan::{
-    needs_child_order, needs_gestures, needs_material_backdrop, read_plan, reads_viewport_scheme,
-    uses_ime,
+    is_fixed_text, needs_child_order, needs_gestures, needs_material_backdrop, read_plan,
+    reads_viewport_scheme, uses_ime,
 };
 mod verify;
 mod world_table;
@@ -122,7 +122,9 @@ pub use hybrid_verify::{
     check_hybrid_entries, check_play_input, hybrid_settings, minimum_sdk, parse_verify_hybrid_args,
     stage_icon, verify_hybrid_apk, HybridSizes, HybridVerifyOptions,
 };
-pub use native_views::{check_manifests, stage_android_native_views, stage_hybrid};
+pub use native_views::{
+    check_manifests, library::build_rust_modules, stage_android_native_views, stage_hybrid,
+};
 pub use world_table::{
     generate_world_table, parse_app_worlds, world_stem, Baker, GeneratedWorldTable, WorldSpec,
 };

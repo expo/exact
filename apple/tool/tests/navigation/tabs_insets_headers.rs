@@ -1,3 +1,4 @@
+use exact_apple_tool::build::{self, Options};
 use exact_apple_tool::simulator::{simctl, Simulator};
 use exact_apple_tool::{root, run_swift, sdk_tool, strings, Result};
 use std::fs;
@@ -193,6 +194,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         r.join("apple/tool/tests/navigation/BackTransition.swift"),
         r.join("apple/panes/SplitHost.swift"),
         animation,
+        r.join("apple/swift/BackStack.swift"),
         r.join("apple/swift/HistoryPop.swift"),
         r.join("apple/tool/tests/navigation/BarStandIns.swift"),
     ];
@@ -253,13 +255,13 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "fixed-split-bar",
-            "resizingColumns(view),",
+            "publishesLayout(view),",
             "true,",
             "fixed split push changed detail placement",
         ),
         (
             "resized-split-bar",
-            "resizingColumns(view),",
+            "publishesLayout(view),",
             "false,",
             "resized detail kept the empty stack's bar",
         ),
@@ -439,7 +441,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "forget-cancelled-bar",
-            "nav.setNavigationBarHidden(restoreHidden, animated: false)",
+            "self.setBarHidden(nav, restoreHidden)",
             "_ = nav",
             "tab switch lost cancelled Back recovery",
         ),
@@ -493,21 +495,27 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "mixed-display",
-            "rotatingFrom ?? (usesOwnerViewport(self) ? viewport : nil)",
-            "rotatingFrom",
-            "display change combined two window sizes",
+            "if usesOwnerViewport(self), parent",
+            "if parent",
+            "a content viewport grew to the window",
         ),
         (
             "mixed-window",
-            "frame.size == prior,",
+            "frame.size == placedViewport,",
             "false,",
-            "rotation combined two different window sizes",
+            "a resize combined two window sizes",
+        ),
+        (
+            "held-revision-clip",
+            "frame.size == placedViewport,",
+            "frame.size == viewport,",
+            "a held revision combined two window sizes",
         ),
         (
             "stretch-outlet",
-            "frame.size == prior,",
+            "frame.size == placedViewport,",
             "true,",
-            "rotation expanded a partial outlet",
+            "a resize expanded a partial outlet",
         ),
         (
             "skip-containers-only",
@@ -554,4 +562,68 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         );
     }
     sim.delete()
+}
+
+#[test]
+#[ignore = "builds five simulator apps"]
+fn a_page_header_or_a_bottom_toolbar_links_the_bar() -> Result<()> {
+    let links = |name: &str, notfound: &str, header: &str, body: &str| -> Result<bool> {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("app.contract");
+        let app = format!(
+            r#"routes nav:
+  home "/"
+{notfound}component App:
+  state shown = false
+  action close:
+    nav = back(nav)
+  action seen(e: IntersectionObserverEntry):
+    shown = e.isIntersecting
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+{header}          text "Body"{body}
+"#
+        );
+        fs::write(&source, app).unwrap();
+        let manifest = format!(
+            r#"{{"name":"{name}","app":{{"id":"com.exact.{name}","name":"{name}"}},"host":{{"ios":{{}}}}}}"#
+        );
+        fs::write(dir.path().join("app.json"), manifest).unwrap();
+        let options = Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        };
+        let product = build::build_path(options, name, &source, false)?;
+        let code = fs::read(&product.executable).unwrap();
+        Ok(code.windows(14).any(|part| part == b"ChromeBarCache"))
+    };
+    let header = "          header:\n            h2 \"Settings\"\n            button \"Close\" press=close\n";
+    // An app of its own not-found page can use the small engine. The added page has a link.
+    let own = "  notfound\n";
+    let toolbar = r#"
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+            button "Close" press=close"#;
+    let apps = [
+        ("header-native", "", header, "", true),
+        ("header-observed", own, header, " intersect=seen", true),
+        ("header-none", "", "", "", false),
+        ("header-small", own, header, "", true),
+        ("toolbar-small", own, "", toolbar, true),
+    ];
+    std::thread::scope(|scope| {
+        let builds = apps.map(|(name, notfound, header, body, linked)| {
+            (
+                name,
+                linked,
+                scope.spawn(move || links(name, notfound, header, body)),
+            )
+        });
+        for (name, linked, build) in builds {
+            assert_eq!(build.join().unwrap()?, linked, "{name}");
+        }
+        Ok(())
+    })
 }

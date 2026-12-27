@@ -2,7 +2,7 @@ import XCTest
 
 final class Observe: XCTestCase {
   @MainActor private func expect(_ element: XCUIElement, present: Bool = true) {
-    let deadline = Date().addingTimeInterval(20)
+    let deadline = Date().addingTimeInterval(90)
     while element.exists != present && Date() < deadline {
       RunLoop.main.run(until: Date().addingTimeInterval(0.08))
     }

@@ -33,7 +33,7 @@ func exact_session_dismiss_modal(
 func exact_session_back(_ raw: UnsafeMutableRawPointer?) -> Bool { true }
 
 @MainActor @inline(__always)
-func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView, layout: Bool = false) {
+func sceneContentDidLayoutHook(_ view: SessionView, _ content: UIView) {
   if let c = content as? SceneContent { view.sceneContentDidLayout(c) }
 }
 @MainActor @inline(__always)
@@ -41,7 +41,9 @@ func scheduleModalBoundsSyncHook(_ view: SessionView) {
   view.scheduleModalBoundsSync()
 }
 
+func sheetKeyboardDepth(_: SessionView, _: CGRect, in _: UIView?) -> CGFloat { 0 }
 final class SessionView: UIView {
+  var viewport: CGSize { bounds.size }
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
@@ -165,7 +167,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       host.entryByNode = Dictionary(uniqueKeysWithValues: entries.map { ($0.node, $0) })
       UIView.performWithoutAnimation {
         try! host.presentEntries(animatePush: animate)
-        entries.withUnsafeBufferPointer { host.applyBackGuards($0) }
+        host.applyBackGuards(entries)
       }
     }
 

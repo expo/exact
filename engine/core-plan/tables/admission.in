@@ -39,13 +39,16 @@ admission! {
         Decorations,
         AtomFaces,
         KeepMounted,
-        NavigationSource,
         NavigationInitialDetent,
         NavigationHistory,
         TypeSelect,
+        // Only the Apple hosts turn them off.
+        WritingSuggestions,
+        // Android wraps an `input` (`lookup_for`).
+        TextAxis,
     }
     native_readers {
-        (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Maxlength, Multiple, Spellcheck, SmartQuotes, SmartDashes, TextReplacement]),
+        (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Maxlength, Multiple, Spellcheck, SmartQuotes, SmartDashes, TextReplacement, WritingSuggestions]),
         (2, [ViewportFit, StatusBarStyle, SystemBarsHidden, ScrollInsetAdjustment, ScrollIndicatorAdjustment, ScrollContentInset, ScrollVerticalIndicatorInsets, ScrollHorizontalIndicatorInsets, LayoutMargins, DirectionalLayoutMargins, PreservesSuperviewLayoutMargins, InsetsLayoutMarginsFromSafeArea, RespectsSystemMinimumLayoutMargins]),
         (8, [DisabledStyled]),
         (16, [Closedby, NavigationDetent, NavigationGrabber]),
@@ -73,6 +76,7 @@ admission! {
         // What `t` reads: the resolved locale the launch place writes, and the tables.
         ("header.locale", Metadata),
         ("table.locales", Metadata),
+        ("table.date_styles", Metadata),
         ("table.texts", Metadata),
         ("table.routes", Metadata),
         ("table.query_params", Metadata),
@@ -151,7 +155,7 @@ admission! {
         ("table.hatches", Metadata),
         ("table.icons", Metadata),
         ("table.keyframes", Metadata),
-        // A page's CSS draws a hover or focus look; every other host shows the resting style.
+        // A host that draws no hover or focus look shows the resting style.
         ("table.looks", Metadata),
         ("node.Control", Node(LayoutKind::Container)),
         ("node.Pressable", Node(LayoutKind::Link)),
@@ -190,6 +194,11 @@ admission! {
         ("style.clip_path", Metadata),
         ("node.SvgMask", Node(LayoutKind::Metadata)),
         ("style.svg_mask", Metadata),
+        ("node.SvgLinearGradient", Node(LayoutKind::Metadata)),
+        ("node.SvgRadialGradient", Node(LayoutKind::Metadata)),
+        ("node.SvgStop", Node(LayoutKind::Metadata)),
+        ("style.stop_color", Metadata),
+        ("style.stop_opacity", Metadata),
         ("node.SvgCircle", Node(LayoutKind::Metadata)),
         ("node.SvgEllipse", Node(LayoutKind::Metadata)),
         ("node.SvgGroup", Node(LayoutKind::Metadata)),
@@ -236,6 +245,7 @@ admission! {
         ("style.direction", Style(P::DIRECTION)),
         ("style.display", Style(P::DISPLAY)),
         ("style.pointer_events", Style(P::POINTER_EVENTS)),
+        ("style.overscroll_behavior_y", Style(P::OVERSCROLL_BEHAVIOR_Y)),
         ("style.scrollbar_width", Style(P::SCROLLBAR_WIDTH)),
         ("style.scroll_padding_top", Style(P::SCROLL_PADDING[0])),
         ("style.scroll_padding_right", Style(P::SCROLL_PADDING[1])),
@@ -253,8 +263,6 @@ admission! {
         ("style.safe_area", Style(P::SAFE_AREA)),
         ("style.stroke_linecap", Metadata),
         ("style.stroke_linejoin", Metadata),
-        ("style.stroke_dasharray", Metadata),
-        ("style.stroke_dashoffset", Metadata),
         ("style.stroke_miterlimit", Metadata),
         ("style.fill_rule", Metadata),
         ("style.clip_rule", Metadata),
@@ -263,6 +271,7 @@ admission! {
         ("style.letter_spacing", Style(P::LETTER_SPACING)),
         ("style.line_clamp", Style(P::LINE_CLAMP)),
         ("style.white_space", Style(P::WHITE_SPACE)),
+        ("style.fit", Style(P::TEXT_FIT)),
         ("style.text_overflow", Style(P::TEXT_OVERFLOW)),
         ("style.text_decoration_line", Style(P::TEXT_DECORATION)),
         ("style.overflow_wrap", Style(P::OVERFLOW_WRAP)),
@@ -272,7 +281,6 @@ admission! {
         ("style.text_wrap_style", Style(P::TEXT_WRAP_STYLE)),
         ("style.writing_mode", Style(P::WRITING_MODE)),
         ("style.text_transform", Style(P::TEXT_TRANSFORM)),
-        ("style.cursor", Metadata),
         ("style.corner_shape", Metadata),
         ("style.touch_action", Metadata),
         ("style.hit_slop_top", Metadata),
@@ -290,6 +298,7 @@ admission! {
         ("style.align_self", Style(P::ALIGN_SELF)),
         ("style.justify_items", Style(P::JUSTIFY_ITEMS)),
         ("style.align_items", Style(P::ALIGN)),
+        ("style.order", Style(P::ORDER)),
         ("style.padding_top", Style(P::PAD_TOP)),
         ("style.padding_right", Style(P::PAD_RIGHT)),
         ("style.padding_bottom", Style(P::PAD_BOTTOM)),
@@ -315,6 +324,7 @@ admission! {
         ("resources.each", Metadata),
         ("routes.render.client", Metadata),
         ("routes.render.build", Metadata),
+        ("routes.render.cached", Metadata),
         ("routes.render.request", Metadata),
         ("routes.pages", Metadata),
         ("routes.pages_args", Metadata),
@@ -331,6 +341,7 @@ admission! {
         ("table.route_windows", Metadata),
         ("table.route_inspectors", Metadata),
         ("table.route_sheet_sizes", Metadata),
+        ("table.route_results", Metadata),
         ("table.route_form_widths", Metadata),
         ("table.route_sheet_options", Metadata),
         ("table.visit_inputs", Metadata),
@@ -508,7 +519,6 @@ admission! {
         "command.setSelectionRange",
         "command.removeAllRanges",
         "handlers.event.selectionchange",
-        "stdlib.rangeFrame",
     }
     field_events {
     }

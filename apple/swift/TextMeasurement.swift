@@ -78,8 +78,7 @@ private func measurementSlice(
 ) -> String {
   let (start, len) = (Int(offset), Int(count))
   guard len > 0, start >= 0, start + len <= bytes.count else { return "" }
-  let raw = String(
-    decoding: UnsafeBufferPointer(rebasing: bytes[start..<(start + len)]), as: UTF8.self)
+  let raw = String(decoding: bytes[start..<(start + len)], as: UTF8.self)
   return raw == "normal" ? "" : raw
 }
 
@@ -161,9 +160,13 @@ private func parseFontTagEntries(_ css: String) -> [(String, String)] {
 
 func measurementText(_ run: ExactSceneMeasureRun, _ bytes: UnsafeBufferPointer<UInt8>) -> String {
   String(
-    decoding: UnsafeBufferPointer(
-      rebasing: bytes[Int(run.text_offset)..<Int(run.text_offset + run.text_count)]),
+    decoding: bytes[Int(run.text_offset)..<Int(run.text_offset + wordCount(run, bytes))],
     as: UTF8.self)
+}
+
+// An app with `lang` links the concrete overload.
+@inline(__always) private func wordCount<T>(_ run: ExactSceneMeasureRun, _: T) -> UInt32 {
+  run.text_count
 }
 
 final class StyledTextMeasurer {
@@ -335,7 +338,7 @@ final class StyledTextMeasurer {
     let alignment = textAlignment(paragraph.alignment)
     guard alignment == .left || alignment == .natural || alignment == .center else { return false }
     let run = runs[0]
-    let text = bytes[Int(run.text_offset)..<Int(run.text_offset + run.text_count)]
+    let text = bytes[Int(run.text_offset)..<Int(run.text_offset + wordCount(run, bytes))]
     return text.first.map { $0 > 32 } == true && text.last.map { $0 > 32 } == true
       && text.allSatisfy { (32...126).contains($0) }
   }
@@ -348,7 +351,9 @@ final class StyledTextMeasurer {
     #if FIELD && NATIVE_HINTS
       // The sample's width is stable. UIKit supplies the space around the line in the
       // editor, and the box adds padding.
-      if paragraph.field == 1, Thread.isMainThread, let run = runs.first {
+      if paragraph.field == 1, Thread.isMainThread, let run = runs.first,
+        !takesNormalLine(paragraph, font(run.style, bytes))
+      {
         let editor = UITextField()
         editor.font = font(run.style, bytes)
         editor.text = measurementText(run, bytes)
@@ -362,6 +367,9 @@ final class StyledTextMeasurer {
   }
 }
 
+@inline(__always) private func takesNormalLine<P>(_: P, _: @autoclosure () -> UIFont) -> Bool {
+  false
+}
 @inline(__always) private func trimMetrics<P>(
   _: P, _ metrics: ExactSceneMetrics, _: @autoclosure () -> UIFont
 ) -> ExactSceneMetrics { metrics }

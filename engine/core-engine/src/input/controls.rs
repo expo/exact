@@ -33,7 +33,7 @@ fn shows(kind: Kind, props: &Properties, payload: &Value) -> bool {
             .string(StringProperty::Value)
             .zip(payload.as_str())
             .is_some_and(|(value, text)| value == text),
-        Kind::Range => props.string(StringProperty::Value).is_some_and(|text| {
+        Kind::Range | Kind::Stepper => props.string(StringProperty::Value).is_some_and(|text| {
             let (min, max, step) = crate::carried::range_bounds_from_props(props);
             let shown = text.with_str(|s| crate::carried::shown_range_value(min, max, step, s));
             Value::Number(shown) == *payload
@@ -66,12 +66,11 @@ pub(crate) fn control_args(
             all(feature = "form-controls", not(exact_core_no_std))
         ))]
         Some(Kind::File) => {
-            // UIKit's open picker holds the count. The input can turn single before the files
-            // arrive. The desktop entries compare the count with the input themselves.
+            // The open picker holds the count. The input can turn single before the files arrive.
             let files = picked_files(value, true)?;
             (files, control_event(&Value::str(""), false))
         }
-        Some(Kind::Range) => {
+        Some(Kind::Range | Kind::Stepper) => {
             let parsed = value.trim().parse::<f64>().ok().filter(|v| v.is_finite())?;
             let sanitized = properties()
                 .map(|row| {
@@ -94,8 +93,13 @@ pub(crate) fn control_args(
 // Import URLs stay on the device. Each selected file contributes four UTF-8
 // fields. A filename can include newlines but never a NUL. Picked fields
 // follow contract/types/src/selection.rs, including absent media metrics.
-#[cfg(any(not(exact_core_product), exact_file_input, feature = "form-controls"))]
-fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
+#[cfg(any(
+    not(exact_core_product),
+    exact_file_input,
+    feature = "form-controls",
+    all(exact_native, exact_mac_file_drops)
+))]
+pub(crate) fn picked_files(wire: &str, multiple: bool) -> Option<Value> {
     let mut fields = wire.split('\0');
     let mut files = Vec::new();
     while let Some(path) = fields.next() {
@@ -128,7 +132,7 @@ fn picked_files(wire: &str, multiple: bool) -> Option<exact_plan::Value> {
     not(exact_core_product),
     exact_file_input,
     feature = "form-controls",
-    all(exact_native, exact_mac_paste)
+    all(exact_native, any(exact_paste, exact_mac_file_drops))
 ))]
 fn picked_path(path: &str) -> bool {
     path.strip_prefix("app:/tmp/picked/")
@@ -136,7 +140,7 @@ fn picked_path(path: &str) -> bool {
 }
 
 /// A host sends the copied files, one path a line, then a NUL and the pasted text.
-#[cfg(any(test, all(exact_native, exact_mac_paste)))]
+#[cfg(any(test, all(exact_native, exact_paste)))]
 pub(super) fn clipboard_event(wire: &str) -> Option<exact_plan::Value> {
     use exact_plan::Value;
     let (paths, text) = wire.split_once('\0')?;
@@ -151,7 +155,7 @@ pub(super) fn clipboard_event(wire: &str) -> Option<exact_plan::Value> {
 
 /// The host sends `bytes` of HTML before the text. A plan whose handlers do not read it has no
 /// field for it.
-#[cfg(any(test, all(exact_native, exact_mac_paste_html)))]
+#[cfg(any(test, all(exact_native, exact_paste_html)))]
 pub(super) fn clipboard_html_event(
     wire: &str,
     bytes: u64,
@@ -177,18 +181,74 @@ pub(super) fn clipboard_html_event(
     ))
 }
 
-#[cfg(any(not(exact_core_product), exact_date_input))]
-fn valid_date_or_time(kind: Kind, text: &str, properties: Option<&Properties>) -> bool {
-    use exact_core::scene_delta::columns::Value as ColumnValue;
-    let carried = properties.and_then(|p| p.carried());
-    accepts_time(kind, text, |id| {
-        let ColumnValue::Str(s) = carried.as_ref()?.get(id as u16)? else {
-            return None;
-        };
-        s.with_str(|value| time_units(kind, value))
+/// Whether a whole typed value is one choice of this control, as if a person had made it.
+#[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+pub(super) fn settles_text(kind: Kind) -> bool {
+    matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal)
+        || (exact_core_plan::COLOR_WELLS && kind == Kind::Color)
+}
+
+/// `#rrggbb`, the value of a colour input.
+#[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+fn simple_color(text: &str) -> bool {
+    text.strip_prefix('#').is_some_and(|hex| {
+        hex.len() == 6 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })
 }
 
+#[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+fn valid_settled_text(kind: Kind, text: &str, properties: Option<&Properties>) -> bool {
+    if exact_core_plan::COLOR_WELLS && kind == Kind::Color {
+        return simple_color(text);
+    }
+    #[cfg(any(not(exact_core_product), exact_date_input))]
+    return {
+        let carried = properties.and_then(|p| p.carried());
+        accepts_time(kind, text, |id| limit(kind, carried.as_deref()?, id))
+    };
+    #[cfg(not(any(not(exact_core_product), exact_date_input)))]
+    {
+        let _ = properties;
+        false
+    }
+}
+
+/// A `min` or `max` in its kind's unit, or the minutes between the times a native picker offers.
+/// Linux offers every minute.
+#[cfg(any(not(exact_core_product), exact_date_input))]
+pub(crate) fn limit(
+    kind: Kind,
+    set: &dyn exact_core::scene_delta::columns::Set,
+    id: PropId,
+) -> Option<i64> {
+    let text = crate::carried::column_text(set, id)?;
+    text.with_str(|text| match id {
+        PropId::Step if cfg!(exact_native) && kind != Kind::Date => {
+            // The whole minutes among steps of 90 seconds are 3 minutes apart.
+            let seconds = text.parse::<u32>().ok()?;
+            // A time has no step above one day.
+            if kind == Kind::Time && seconds > 86_400 {
+                return None;
+            }
+            let shared = (1..=60).rev().find(|n| seconds % n == 0 && 60 % n == 0)?;
+            // The scene row holds the step as a float, which is exact up to 2^24.
+            (seconds > shared).then(|| i64::from(seconds / shared).min(1 << 24))
+        }
+        PropId::Step => None,
+        _ => time_units(kind, text),
+    })
+}
+
+/// Minutes in a day.
+#[cfg(any(
+    not(exact_core_product),
+    exact_date_input,
+    all(feature = "form-controls", not(exact_core_no_std))
+))]
+const DAY: i64 = 1440;
+
+/// A date as days since 1970-01-01, a time as minutes since midnight, and a local date and time
+/// as minutes since 1970-01-01T00:00.
 #[cfg(any(
     not(exact_core_product),
     exact_date_input,
@@ -198,6 +258,11 @@ pub(crate) fn time_units(kind: Kind, value: &str) -> Option<i64> {
     match kind {
         Kind::Date => exact_stdlib::time::iso_day(value),
         Kind::Time => exact_core_plan::clock_minutes(value).map(i64::from),
+        Kind::DateTimeLocal => {
+            let (day, time) = value.split_once('T')?;
+            let minutes = exact_core_plan::clock_minutes(time)?;
+            Some(exact_stdlib::time::iso_day(day)? * DAY + i64::from(minutes))
+        }
         _ => None,
     }
 }
@@ -208,27 +273,95 @@ pub(crate) fn time_units(kind: Kind, value: &str) -> Option<i64> {
     all(feature = "form-controls", not(exact_core_no_std))
 ))]
 pub(crate) fn accepts_time(kind: Kind, text: &str, bound: impl Fn(PropId) -> Option<i64>) -> bool {
-    use PropId::{Max, Min};
+    use PropId::{Max, Min, Step};
     if text.is_empty() {
         return true;
     }
     let Some(value) = time_units(kind, text) else {
         return false;
     };
-    match (bound(Min), bound(Max)) {
+    let (min, max) = (bound(Min), bound(Max));
+    // Steps count from `min`, or from midnight.
+    if bound(Step).is_some_and(|step| (value - min.unwrap_or(0)) % step != 0) {
+        return false;
+    }
+    match (min, max) {
         // Only a wall time can wrap through midnight.
         (Some(lo), Some(hi)) if lo > hi => value >= lo || kind == Kind::Time && value <= hi,
         (min, max) => min.is_none_or(|lo| value >= lo) && max.is_none_or(|hi| value <= hi),
     }
 }
 
+/// The bounds of a date or time control and its step in minutes as its scene row, whose floats
+/// count days exactly but not the minutes since 1970. A local date and time puts its minute of
+/// the day into the flags.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_date_input)))]
+pub(crate) fn bounds_row(
+    node: u32,
+    kind: Kind,
+    bound: impl Fn(PropId) -> Option<i64>,
+) -> Option<exact_scene::FormControl> {
+    let mut row = exact_scene::FormControl::new(node, 0, 0., 0., 0., 0.);
+    for (id, flag, minutes) in BOUNDS {
+        let Some(mut units) = bound(id) else {
+            continue;
+        };
+        if kind == Kind::DateTimeLocal {
+            row.flags |= (units.rem_euclid(DAY) as u32) << minutes;
+            units = units.div_euclid(DAY);
+        }
+        row.flags |= 1 << flag;
+        *(if id == PropId::Min {
+            &mut row.min
+        } else {
+            &mut row.max
+        }) = units as f32;
+    }
+    row.step = bound(PropId::Step).unwrap_or(0) as f32;
+    (row.flags != 0 || row.step != 0.).then_some(row)
+}
+
+/// Each bound's flag, and the first of the eleven flag bits that hold its minute of the day.
+#[cfg(all(exact_native, any(not(exact_core_product), exact_date_input)))]
+const BOUNDS: [(PropId, u32, u32); 2] = [(PropId::Min, 3, 10), (PropId::Max, 4, 21)];
+
+/// The inverse of [`bounds_row`].
+#[cfg(all(exact_native, any(not(exact_core_product), exact_date_input)))]
+fn read_bound(kind: Kind, row: &exact_scene::FormControl, id: PropId) -> Option<i64> {
+    if id == PropId::Step {
+        return (row.step != 0.).then_some(row.step as i64);
+    }
+    let (_, flag, minutes) = BOUNDS.into_iter().find(|bound| bound.0 == id)?;
+    let units = (if id == PropId::Min { row.min } else { row.max }) as i64;
+    (row.flags & (1 << flag) != 0).then(|| {
+        if kind == Kind::DateTimeLocal {
+            units * DAY + i64::from(row.flags >> minutes & 0x7ff)
+        } else {
+            units
+        }
+    })
+}
+
+/// Whether `showModal(id)` can open the element.
+#[cfg(exact_dynamic_host)]
+pub(crate) fn is_dialog(props: &Properties) -> bool {
+    use exact_core::scene_delta::StringProperty::{RoleTokens, SemanticTag};
+    exact_core::DialogTarget::Modal.accepts(
+        props.string(SemanticTag).is_some_and(|v| v == "dialog"),
+        props
+            .string(RoleTokens)
+            .is_some_and(|v| v.with_str(exact_core_plan::native_tables::is_alertdialog_role)),
+        props
+            .carried()
+            .is_some_and(|set| set.get(PropId::Popover as u16).is_some()),
+    )
+}
+
 #[cfg(any(exact_native, not(exact_core_product), exact_date_input))]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
-where
-    Self: crate::DataPath,
 {
-    #[cfg(any(not(exact_core_product), exact_date_input))]
+    #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
     fn control_events(&self, id: SlotId, commit: bool) -> (bool, bool) {
         use EventKind::{Change, Input};
         let session = self.session.as_ref().expect("mounted target");
@@ -238,7 +371,7 @@ where
 
     /// Deliver `input` then `change` in one turn, preserving an accepted `input` commit if a
     /// trailing `change` refuses (so checkpoint reopen stays aligned with committed writes).
-    #[cfg(any(not(exact_core_product), exact_date_input))]
+    #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
     fn deliver_input_then_change(
         &mut self,
         id: SlotId,
@@ -274,7 +407,7 @@ where
             {
                 return None;
             }
-            if self.view.slot_inert(&reader, id)
+            if self.slot_inert(&reader, id)
                 || self.view.slot_disabled(&reader, id)
                 || !still_valid(self, &row.properties)
             {
@@ -303,18 +436,25 @@ where
         action: &exact_engine_api::FieldAction,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        #[cfg(feature = "contact-input")]
+        if let exact_engine_api::FieldAction::Contact(contact) = action {
+            return match self.contact_event(node, contact) {
+                Some((id, kind, record)) => self.deliver_action_args(id, kind, &[record], writes),
+                None => Verdict::Dropped,
+            };
+        }
         let session = self.session.as_ref().expect("mounted target");
         let reader = session.reader();
         let Some(id) = reader.resolve(node) else {
             return Verdict::Dropped;
         };
-        if self.view.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
+        if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return Verdict::Dropped;
         }
         drop(reader);
         use exact_engine_api::FieldAction::*;
         match action {
-            Focus | Change(_) | Blur | Submit => {}
+            Focus(_) | Change(_) | Blur(_) | Submit => {}
             #[cfg(feature = "form-controls")]
             Hover(entered) => {
                 let kind = exact_plan::EventKind::Hover;
@@ -328,6 +468,14 @@ where
                 }
                 return self.deliver_action(id, kind, Some(Value::Bool(*entered)), writes);
             }
+            #[cfg(feature = "context-input")]
+            ContextMenu => {
+                let kind = exact_plan::EventKind::Contextmenu;
+                return match session.handler(id, kind) {
+                    Some(_) => self.deliver_action(id, kind, None, writes),
+                    None => Verdict::Dropped,
+                };
+            }
             #[cfg(feature = "form-controls")]
             Dialog(input) => {
                 return self.dispatch_dialog(id, input, writes, |e| e.view.status.routed())
@@ -340,8 +488,14 @@ where
         let Some((Kind::Field, _)) = self.view.sites.site(session.core(), id) else {
             return Verdict::Dropped;
         };
-        if matches!(action, Focus | Blur) {
-            return self.dispatch_focus(id, matches!(action, Focus), writes, Verdict::Dropped);
+        if let Focus(other) | Blur(other) = action {
+            return self.dispatch_focus(
+                id,
+                matches!(action, Focus(_)),
+                self.focus_other(*other, matches!(action, Focus(_))),
+                writes,
+                Verdict::Dropped,
+            );
         }
         let kind = super::field_kind(action);
         let late = matches!(action, Change(_)) && self.locked_field(id);
@@ -360,20 +514,9 @@ where
         all(feature = "form-controls", exact_dynamic_host, not(exact_native))
     ))]
     pub(crate) fn dialog_target(&self, props: &Properties, dismissal: bool) -> bool {
-        use exact_core::scene_delta::StringProperty::{RoleTokens, SemanticTag};
+        use exact_core::scene_delta::StringProperty::SemanticTag;
         let dialog = props.string(SemanticTag).is_some_and(|v| v == "dialog");
-        if dialog || !dismissal || !self.authored_test() {
-            return dialog;
-        }
-        exact_core::DialogTarget::Modal.accepts(
-            dialog,
-            props
-                .string(RoleTokens)
-                .is_some_and(|v| v.with_str(exact_core_plan::native_tables::is_alertdialog_role)),
-            props
-                .carried()
-                .is_some_and(|set| set.get(PropId::Popover as u16).is_some()),
-        )
+        dialog || dismissal && self.authored_test() && is_dialog(props)
     }
 
     #[cfg(any(
@@ -412,7 +555,7 @@ where
                     .any(|(k, _)| matches!(k.as_str(), "close" | "showModal"))
                 || !engine.dialog_target(&props, input.command.is_none())
                 || !props.string(Id).is_some_and(|v| v == input.name.as_str())
-                || engine.view.slot_inert(&reader, invoker)
+                || engine.slot_inert(&reader, invoker)
             {
                 return None;
             }
@@ -481,6 +624,12 @@ where
             }
         }
         if show {
+            // A dialog that is inert itself stays closed. The button's own handler still runs.
+            let session = self.session.as_ref().unwrap();
+            let row = session.reader().get(dialog);
+            if row.is_some_and(|r| r.properties.flag(PropId::Inert as u16) == Some(true)) {
+                return if committed { Accepted } else { Dropped };
+            }
             self.show_terminal_modal(&input.name);
         }
         Accepted
@@ -547,42 +696,60 @@ where
         )
     }
 
-    /// Check a displayed picker before posting to an asynchronous session. The scene
-    /// carries whole days or minutes, in the same units as the dispatch check.
+    /// Check a displayed picker before posting to an asynchronous session.
     #[cfg(all(exact_native, any(not(exact_core_product), exact_date_input)))]
     pub fn picker_accepts(kind: Kind, text: &str, bounds: &exact_scene::FormControl) -> bool {
-        matches!(kind, Kind::Date | Kind::Time)
-            && accepts_time(kind, text, |id| match id {
-                PropId::Min if bounds.flags & (1 << 3) != 0 => Some(bounds.min as i64),
-                PropId::Max if bounds.flags & (1 << 4) != 0 => Some(bounds.max as i64),
-                _ => None,
-            })
+        matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal)
+            && accepts_time(kind, text, |id| read_bound(kind, bounds, id))
     }
 
-    /// Deliver `Event::Text` to a `date` or `time` control, matching UIKit's `input` then
+    /// The `min`, `max` and `step` of a displayed picker, in its kind's unit.
+    #[cfg(all(exact_native, exact_date_input))]
+    pub fn picker_bounds(kind: Kind, row: &exact_scene::FormControl) -> [Option<i64>; 3] {
+        [PropId::Min, PropId::Max, PropId::Step].map(|id| read_bound(kind, row, id))
+    }
+
+    /// Deliver `Event::Text` to a date, time or colour control, matching UIKit's `input` then
     /// `change` order while enforcing canonical syntax, `min`/`max` bounds, and `readonly`.
-    #[cfg(any(not(exact_core_product), exact_date_input))]
-    pub(super) fn dispatch_date_or_time_text(
+    #[cfg(any(not(exact_core_product), exact_date_input, exact_color_input))]
+    pub(super) fn dispatch_settled_text(
         &mut self,
         id: SlotId,
         kind: Kind,
         text: &str,
         writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
         let props = session.reader().get(id).map(|row| row.properties);
         let read_only = |p: &Properties| {
-            SELECT & exact_core_plan::CARRIED != 0 && p.flag(PropId::Editable as u16) == Some(false)
+            SELECT & exact_core_plan::CARRIED != 0
+                && kind != Kind::Color
+                && p.flag(PropId::Editable as u16) == Some(false)
         };
         if props.as_ref().is_some_and(read_only) {
             return Verdict::Dropped;
         }
-        if !valid_date_or_time(kind, text, props.as_ref()) {
+        if !valid_settled_text(kind, text, props.as_ref()) {
             // Earlier work can narrow the bounds after AppKit checks the displayed picker.
             // Drop the stale edit before calling a handler. A handler refusal stays fatal.
             #[cfg(exact_host_appkit)]
             if self.receiver.captured {
                 return Verdict::Dropped;
+            }
+            #[cfg(exact_engine_development)]
+            {
+                let reason = crate::refusal::Reason::Named(match kind {
+                    Kind::Date => {
+                        "a date takes `YYYY-MM-DD` within its `min` and `max`, or nothing"
+                    }
+                    Kind::Color => "a colour takes `#rrggbb` in lower case",
+                    _ => "a time takes `HH:MM` within its `min` and `max`, or nothing",
+                });
+                self.log.refused.push((self.recorded(), reason));
+                if let Some(detail) = detail.filter(|d| d.handler.is_some()) {
+                    detail.skip_action();
+                }
             }
             return Verdict::CommitRefused;
         }
@@ -594,13 +761,13 @@ where
             |_, props| {
                 !read_only(props)
                     && (!cfg!(feature = "form-controls")
-                        || valid_date_or_time(kind, text, Some(props)))
+                        || valid_settled_text(kind, text, Some(props)))
             },
             value,
             record,
             writes,
             #[cfg(exact_engine_development)]
-            None,
+            detail.map(|d| &mut d.change_handler),
         )
     }
 
@@ -617,31 +784,35 @@ where
             return Verdict::Dropped;
         };
         let mut picker = None;
-        let (value, commit) = match action {
+        let (value, kinds): (String, &[_]) = match action {
             Control(edit) => match self.control_edit(node, *edit) {
                 Some(value) => value,
                 None => return Verdict::Dropped,
             },
             Choose(choice) if self.choice_target(node, choice) == Ok(Some(target)) => {
-                (choice.value.clone(), true)
+                (choice.value.clone(), &crate::forms::COMMITTED)
             }
-            Files(selection) => {
-                picker = self.picker(node);
-                if !picker.as_ref().is_some_and(|p| {
-                    !p.read_only
-                        && p.file.as_ref().is_some_and(|file| {
-                            file.accept == selection.accept
-                                && file.multiple == selection.multiple
-                                && file.admits(&selection.wire)
-                        })
-                }) {
+            Files(wire) => {
+                picker = self
+                    .picker(node)
+                    .filter(|p| !p.read_only && p.kind == Kind::File);
+                if picker.is_none() {
                     return Verdict::Dropped;
                 }
-                (selection.wire.clone(), true)
+                if wire.is_empty() {
+                    let kind = EventKind::Error;
+                    if self.session.as_ref().unwrap().handler(id, kind).is_none() {
+                        return Verdict::Dropped;
+                    }
+                    let reason = Value::str(crate::forms::COPY_FAILED);
+                    return self.deliver_action(id, kind, Some(reason), writes);
+                }
+                (wire.clone(), &crate::forms::COMMITTED)
             }
             _ => return Verdict::Dropped,
         };
-        let events = self.control_events(id, commit);
+        let mut events = self.control_events(id, kinds.contains(&EventKind::Change));
+        events.0 &= kinds.contains(&EventKind::Input);
         let Some((payload, record)) = self.control_value(id, &value) else {
             return Verdict::Dropped;
         };
@@ -683,14 +854,22 @@ where
     ) -> Option<(SlotId, u32)> {
         use exact_core::scene_delta::StringProperty::{SemanticTag, Value};
         let reader = self.session.as_ref()?.reader();
+        let tagged = |row: &exact_core::scene_delta::TextNode, name: &str| {
+            row.properties
+                .string(SemanticTag)
+                .is_some_and(|tag| tag == name)
+        };
+        // An option stands in the select or in one of its groups, which can disable it.
         let matching = |child| {
             let row = reader.get(child)?;
-            if row.layout?.parent != Some(id)
-                || !row
-                    .properties
-                    .string(SemanticTag)
-                    .is_some_and(|tag| tag == "option")
-            {
+            let parent = row.layout?.parent?;
+            let held = parent == id || {
+                let group = reader.get(parent)?;
+                tagged(&group, "optgroup")
+                    && group.layout?.parent == Some(id)
+                    && !self.view.slot_disabled(&reader, parent)
+            };
+            if !held || !tagged(&row, "option") {
                 return None;
             }
             let matches = match row.properties.string(Value) {
@@ -706,14 +885,53 @@ where
             };
             (matches
                 && !self.view.slot_disabled(&reader, child)
-                && !self.view.slot_inert(&reader, child))
+                && !self.slot_inert(&reader, child))
             .then_some((child, row.mount_generation))
         };
         if let Some(child) = original {
             return matching(child);
         }
-        let children = reader.child_order(id);
-        (0..children.len()).find_map(|i| matching(children.get(i)?))
+        let within = |parent, find: &dyn Fn(SlotId) -> Option<(SlotId, u32)>| {
+            let children = reader.child_order(parent);
+            (0..children.len()).find_map(|i| find(children.get(i)?))
+        };
+        within(id, &|child| {
+            matching(child).or_else(|| within(child, &matching))
+        })
+    }
+
+    /// What a `select multiple` reports once a person has added or removed the first enabled option
+    /// with this value: the values of its chosen options, in their order.
+    #[cfg(not(exact_core_product))]
+    fn toggled_options(&self, id: SlotId, text: &str) -> Option<Value> {
+        use exact_core::scene_delta::StringProperty;
+        let (toggled, _) = self.enabled_option(id, text, None)?;
+        let reader = self.session.as_ref()?.reader();
+        let children = |parent| {
+            let order = reader.child_order(parent);
+            (0..order.len()).filter_map(move |i| order.get(i))
+        };
+        // An option has no child, so what a child holds is a group's options.
+        let options = children(id).flat_map(|child| core::iter::once(child).chain(children(child)));
+        let chosen = options.filter_map(|child| {
+            let row = reader.get(child)?;
+            if !(row.properties.string(StringProperty::SemanticTag)).is_some_and(|t| t == "option")
+            {
+                return None;
+            }
+            let selected = row.properties.flag(PropId::Checked as u16) == Some(true);
+            if selected == (child == toggled) {
+                return None;
+            }
+            Some(match row.properties.string(StringProperty::Value) {
+                Some(value) => value.with_str(Value::str),
+                None => (row.text).with_str(|label| {
+                    let words: Vec<_> = label.split_ascii_whitespace().collect();
+                    Value::str(&words.join(" "))
+                }),
+            })
+        });
+        Some(Value::list(chosen.collect()))
     }
 
     #[cfg(not(any(exact_core_product, exact_engine_development)))]
@@ -756,7 +974,7 @@ where
         };
         match kind {
             Kind::Checkbox | Kind::Switch | Kind::Radio => {}
-            Kind::Select | Kind::Range if text.is_some() => {}
+            Kind::Select | Kind::Range | Kind::Stepper if text.is_some() => {}
             _ => return None,
         }
         let events = self.control_events(id, true);
@@ -793,6 +1011,11 @@ where
                     "a radio takes its own `value`, or `on` without one",
                 )
             }
+            Kind::Select if props.flag(PropId::Multiple as u16) == Some(true) => (
+                self.toggled_options(id, text?)
+                    .map(|values| (values, control_event(&Value::str(""), false))),
+                "a `select multiple` takes the value of an enabled `option`, which it adds or removes",
+            ),
             Kind::Select => {
                 let text = text?;
                 option = self
@@ -803,19 +1026,22 @@ where
                     "a `select` takes the value of an enabled `option`",
                 )
             }
-            Kind::Range => (parse(text?), "a range takes a finite number"),
+            Kind::Range | Kind::Stepper => (parse(text?), "a range takes a finite number"),
             _ => return None,
         };
         let Some((payload, record)) = args else {
             let reason = crate::refusal::Reason::Named(takes);
             self.log.refused.push((self.recorded(), reason));
+            #[cfg(exact_engine_development)]
+            if let Some(detail) = detail {
+                detail.skip_action();
+            }
             return Some(Verdict::CommitRefused);
         };
         if shows(kind, &props, &payload) {
             #[cfg(exact_engine_development)]
             if let Some(detail) = detail {
-                detail.handler = None;
-                detail.repeated_control = true;
+                detail.skip_action();
             }
             return Some(Verdict::Accepted);
         }

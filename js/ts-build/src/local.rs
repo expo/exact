@@ -2,6 +2,7 @@
 //! needs the declarations without linking an adapter or a runtime hook.
 
 use crate::{bundle_error, BuildError};
+use exact_module_schema::codegen::{declared_ids, id_type, typescript_id};
 use exact_module_schema::{FieldDecl, ModuleSchema, TypeRef};
 use std::fmt::Write;
 use std::fs;
@@ -49,6 +50,9 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
     let mut text = String::new();
     if runtime {
         text.push_str("import {invoke as $invoke} from '../local/_bridge';\n");
+    }
+    for entity in declared_ids(schema) {
+        writeln!(text, "{}", typescript_id(entity)).unwrap();
     }
     for shape in &schema.shapes {
         writeln!(
@@ -121,7 +125,8 @@ fn ty(t: &TypeRef) -> String {
         TypeRef::Unit => "void".into(),
         TypeRef::Bool => "boolean".into(),
         TypeRef::Int { .. } | TypeRef::Float { .. } | TypeRef::Handle { .. } => "number".into(),
-        TypeRef::Id { .. } | TypeRef::String { .. } => "string".into(),
+        TypeRef::Id { entity } => id_type(entity).to_string(),
+        TypeRef::String { .. } => "string".into(),
         TypeRef::Bytes { .. } => "Uint8Array".into(),
         TypeRef::Option { inner } => format!("{} | null", ty(inner)),
         TypeRef::List { item, .. } => format!("Array<{}>", ty(item)),

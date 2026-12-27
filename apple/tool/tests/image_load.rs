@@ -55,7 +55,10 @@ import UIKit
 
 enum SceneTable: UInt32 { case imagesource = 1, imagestyle = 2, textstyle = 3 }
 struct ExactSceneTextStyle { var weight: UInt32 }
-enum SceneFlag { static let imageLazy: UInt32 = 1 << 0 }
+enum SceneFlag {
+  static let imageLazy: UInt32 = 1 << 0
+  static let layoutRtl: UInt32 = 1 << 1
+}
 
 struct ExactSceneHeader {
   var session: UInt64 = 1
@@ -263,6 +266,11 @@ private final class EventLog {
 private final class LogKey { static let token = LogKey() }
 
 extension SessionView {
+  func buttonSymbol(_ snapshot: Snapshot, _ ids: inout [UInt32]) -> (UInt32, UIImage)? {
+    guard let (id, source, style) = buttonSymbolEntry(snapshot, &ids) else { return nil }
+    return styledButtonSymbol(source, style).map { (id, $0) }
+  }
+
   private var logBox: EventLog {
     let key = Unmanaged.passUnretained(LogKey.token).toOpaque()
     if let existing = objc_getAssociatedObject(self, key) as? EventLog { return existing }
@@ -291,6 +299,8 @@ extension SessionView {
     return true
   }
 }
+
+@MainActor func tabShowsImage(_: SessionView, _ id: UInt32) -> Bool { id == 90 }
 
 // Mirror exact generated Links.swift hooks for `image_load = true`.
 @MainActor @inline(__always) func syncImageLoadSourceHook(
@@ -551,6 +561,17 @@ struct ImageLoadMain {
     view.displayedImage = UIGraphicsImageRenderer(size: CGSize(width: 9, height: 9)).image { _ in }
     rebind("heart", font: .systemFont(ofSize: 40))
     check(view.image?.isSymbolImage == true, "a vector for the leaving item's size stayed")
+    for font in [nil, UIFont.systemFont(ofSize: 24)] {
+      let heights = ["minus", "list.bullet"].map { name in
+        rebind(name, font: font)
+        return host.pendingImageSizes[last]!.0.height
+      }
+      let line = Float((font ?? .systemFont(ofSize: 17)).lineHeight)
+      check(
+        heights[0] == heights[1] && heights[0] >= line,
+        "symbols of one font took different heights: \(heights)")
+    }
+    check(view.contentMode == .scaleAspectFit, "a symbol was stretched")
     rebind("picture.png", kind: 1)
     check(view.image == nil, "a symbol showed in place of an unloaded picture")
   }
@@ -558,6 +579,13 @@ struct ImageLoadMain {
   static func main() {
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let snap = host.snapshot!
+
+    host.views[90] = SceneImageView()
+    snap.nodes[90] = ExactSceneNode(node: 90, generation: 1)
+    let url = URL(string: "https://example.org/profile")!
+    snap.setSource(90, kind: 0, source: url.absoluteString)
+    host.imageFace(90)
+    check(host.imageLoader.flights[url] == nil, "ordinary view requested a covered icon")
 
     // 1. Synchronous symbol load: must NOT fire synchronously inside imageFace (no re-entrancy),
     //    must fire once asynchronously AFTER reportImageSizes, and must NOT re-fire on repeat commit.
@@ -1207,7 +1235,7 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         fs::write(
             &harness_path,
             format!(
-                "{}\n{}\n{}\nfinal class SceneButton: UIButton {{ var symbolImage: UIImage?; var symbolKey: AnyHashable?; var symbolTint: UIColor?; var symbolConfig: UIImage.SymbolConfiguration? }}\n{}",
+                "{}\n{}\n{}\nfinal class SceneButton: UIButton {{ var symbolImage: UIImage?; var symbolKey: AnyHashable?; var symbolTint: UIColor?; var symbolPainted = false; var symbolConfig: UIImage.SymbolConfiguration? }}\n{}",
                 exact_scene_images::SYMBOL_INK_SWIFT,
                 include_str!("../../image-pipeline/SymbolPaint.swift"),
                 include_str!("../../image-pipeline/ButtonSymbol.swift"),
@@ -1315,6 +1343,10 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         "image_load_seeded_redrawn",
     );
 
+    let duplicate = image_host_src.replace(", !tabShowsImage(self, id)", "");
+    assert_ne!(duplicate, image_host_src);
+    let extra = compile(tmp.path(), &duplicate, &image_load_src, "duplicate");
+
     let sim = Simulator::fresh_named("image-load").expect("owned simulator");
 
     let run = |path: &Path| {
@@ -1335,6 +1367,12 @@ func scrollBundledImage(_ raw: UnsafeRawPointer, _ key: UnsafeRawPointer) {
         stderr.contains("unknown system symbol exact.nonexistent.symbol.zzzz")
             && !stderr.contains("unknown system symbol ;"),
         "only nonempty missing symbols should be refused:\n{stderr}"
+    );
+
+    let result = run(&extra);
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("ordinary view requested a covered icon")
     );
 
     let res_no_hook = run(&bin_no_hook);

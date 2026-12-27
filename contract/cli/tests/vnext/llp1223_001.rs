@@ -602,6 +602,30 @@ component ProductScreen:
         "horizontal scroll must be skipped by chrome scroll-edge = primary"
     );
 
+    let guarded = chrome_src
+        .replace(
+            "\"/product\" ProductRoute\n",
+            "\"/product\" ProductRoute:\n    when allowed else redirect home\n",
+        )
+        .replace(
+            "component App:\n",
+            "component App:\n  state allowed = true\n",
+        );
+    let (_, mut r) = boot(&guarded, EmptySource);
+    let tab_prod = view_id(&r, "tab-prod");
+    r.dispatch(tab_prod, Event::Press).unwrap();
+    let id = |name, prop| {
+        let key = r.kernel().find_by_test_id(name)[0];
+        let node = r.kernel().node_by_key(key).unwrap();
+        node.props.str(prop).map(str::to_owned)
+    };
+    assert!(id("vert-body", PropId::Id).is_some());
+    assert_eq!(
+        id("prod-root", PropId::NavigationScroll),
+        id("vert-body", PropId::Id),
+        "a guarded page keeps its chrome"
+    );
+
     // Seeded `chrome` refusals.
     let chrome_no_scroll = r#"
 routes nav
@@ -840,6 +864,38 @@ component App:
     assert_eq!(
         contract::compile(out_src).unwrap_err().id,
         "syntax-no-out-member"
+    );
+}
+
+/// A view `let` takes a derive only when its body reads it, at any depth and outside a scope that
+/// binds the name again (`P9`). The value of an unread `let` is still checked.
+#[test]
+fn llp1223_only_a_read_view_let_takes_a_derive() {
+    let derives = |body: &str| {
+        let src = format!(
+            "component App\n  state xs = [1, 2]\n  view\n    column\n      let a = xs.length + 1\n{body}"
+        );
+        contract::compile(&src)
+            .unwrap_or_else(|e| panic!("{e}\n{src}"))
+            .derives
+            .len()
+    };
+    assert_eq!(derives("      text \"x\"\n"), 0);
+    assert_eq!(derives("      text \"x\"\n      text `${a}`\n"), 1);
+    assert_eq!(
+        derives("      if xs.length > 5\n        text \"x\"\n      else\n        row\n          text `${1 + a}`\n"),
+        1
+    );
+    assert_eq!(
+        derives("      for a in xs key=`${a}`\n        text `${a}`\n"),
+        0
+    );
+    assert_eq!(derives("      text `${xs.map(a => a + 1).length}`\n"), 0);
+    let unread_action =
+        "component App\n  action go\n  view\n    column\n      let a = go\n      text \"x\"\n";
+    assert_eq!(
+        contract::compile(unread_action).unwrap_err().id,
+        "lower-action-as-value"
     );
 }
 

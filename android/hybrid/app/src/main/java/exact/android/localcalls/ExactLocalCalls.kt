@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.TransactionTooLargeException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -18,13 +19,24 @@ internal const val EXACT_LOCAL_CALLS = true
 internal typealias LocalCallSlot = LocalCalls
 internal fun localCallHost(context: Activity) = LocalCalls(context)
 
+/**
+ * The number of the failure's code in `jni.rs`, or 0. The system wraps its own refusal of a
+ * transaction in a `RuntimeException`.
+ */
+private fun failure(error: Throwable?) = when {
+    error is ExactTargetGone -> 1
+    error is TransactionTooLargeException || error?.cause is TransactionTooLargeException -> 2
+    error is ExactPermissionDenied -> 3
+    else -> 0
+}
+
 /** Implemented by the generated, isolated Kotlin library. */
 interface ExactOperationEntry {
     /** A null entry runs on the worker and has no presenter. */
     fun presentation(packageId: String, operation: String): Set<String>?
 
-    /** Permissions an ordinary call can request if a press started it. */
-    fun prompts(packageId: String, operation: String): Set<String>? = null
+    /** Names the permissions an ordinary call can request if a press started it. */
+    fun prompts(packageId: String, operation: String, slot: ExactPromptSlot) = Unit
 
     suspend fun invoke(
         context: ExactModuleContext,
@@ -39,12 +51,24 @@ interface ExactOperationEntry {
     }
 }
 
+/** R8 drops the permission request from an app whose generated code never calls [allow]. */
+class ExactPromptSlot internal constructor(
+    private val calls: LocalCalls,
+    private val id: Long,
+    private val activation: Long,
+    private val observed: Long,
+    private val lease: ExactModuleContext,
+) {
+    fun allow(names: Set<String>) = calls.permit(id, activation, observed, lease, names)
+}
+
 /** The worker can outlive the activity until an SDK resumes. Only the owner can deliver a reply. */
 internal class LocalCalls(context: Activity) {
     private val presentation = ExactPresentationGate()
     private var permissionReply: Continuation<Boolean>? = null
     private var activityReply: Continuation<ExactActivityResult>? = null
-    private val moduleContext = ExactModuleContext(androidContext = context)
+    /** Owns what the module's calls, streams and views share. */
+    val moduleContext = ExactModuleContext(androidContext = context).also { it.stopped = true }
     private val leases = ConcurrentHashMap<Long, ExactModuleContext>()
     private val worker = Executors.newSingleThreadExecutor()
     private val provider = lazy {
@@ -55,7 +79,7 @@ internal class LocalCalls(context: Activity) {
     private val deferred = ArrayList<(CommandTargets?) -> Unit>()
 
     private external fun take(handle: Long): ByteArray?
-    private external fun complete(handle: Long, id: Long, reply: ByteArray?, now: Long): Boolean
+    private external fun complete(handle: Long, id: Long, reply: ByteArray?, failure: Int, now: Long): Boolean
 
     private external fun sample(handle: Long, id: Long, sequence: Long, bytes: ByteArray, now: Long): Int
 
@@ -85,7 +109,11 @@ internal class LocalCalls(context: Activity) {
         presentation.deliverWhenResumed(leases) {
             val reply = permissionReply
             permissionReply = null
-            reply?.resumeWith(Result.success(granted))
+            // Android answers a request it interrupted with an empty list.
+            reply?.resumeWith(
+                if (names.isEmpty()) Result.failure(SecurityException("Permission request interrupted"))
+                else Result.success(granted),
+            )
         }
         return true
     }
@@ -107,7 +135,9 @@ internal class LocalCalls(context: Activity) {
     ) {
         val activity = lease.requireAndroidContext() as Activity
         check(leases[id] === lease && !activity.isFinishing && !activity.isDestroyed)
-        check(presentation.acquire(id, activation, observed)) { "Cannot present without a foreground activation" }
+        if (!presentation.acquire(id, activation, observed)) {
+            throw SecurityException("Cannot present without a foreground activation")
+        }
         lease.onStop { releasePresentation(id, activity) }
         lease.permission = { name ->
             check(name in permissions) { "Undeclared Android permission" }
@@ -149,7 +179,7 @@ internal class LocalCalls(context: Activity) {
     }
 
     /** An ordinary call holds the presentation slot only while its permission dialog is open. */
-    private fun permit(
+    internal fun permit(
         id: Long, activation: Long, observed: Long, lease: ExactModuleContext, names: Set<String>,
     ) {
         lease.permission = { name ->
@@ -172,6 +202,7 @@ internal class LocalCalls(context: Activity) {
         for (lease in leases.values) lease.onResume()
         presentation.resume()
     }
+    fun stopCalls(stopped: Boolean) { moduleContext.stopped = stopped }
     fun closeCalls() {
         worker.shutdownNow()
         if (provider.isInitialized()) (entry as? AutoCloseable)?.close()
@@ -205,8 +236,8 @@ internal class LocalCalls(context: Activity) {
         after: CommandTargets?,
     ): ExactCommand = { tag, id, op, args ->
         val key = tag to id
-        val (token, command) = checkNotNull(after?.get(key))
-        before[key]?.let { check(it.first === token) }
+        val (token, command) = after?.get(key) ?: throw ExactTargetGone()
+        before[key]?.let { if (it.first !== token) throw ExactTargetGone() }
         suspendCoroutine { continuation ->
             moduleContext.postMain {
                 continuation.resumeWith(runCatching {
@@ -224,7 +255,15 @@ internal class LocalCalls(context: Activity) {
             val end = frame.position() + size
             val id = frame.long
             if (id < 0L) {
-                retire(-id)
+                if (frame.position() == end) {
+                    retire(-id)
+                } else {
+                    frame.position(end)
+                    leases[-id]?.let {
+                        it.orphaned = true
+                        it.orphan?.invoke()
+                    }
+                }
                 continue
             }
             val activation = frame.long
@@ -271,7 +310,10 @@ internal class LocalCalls(context: Activity) {
                     lease.finishSamples()
                     owner.post {
                         if (retire(id, lease) && !worker.isShutdown && handle() == h) {
-                            complete(h, id, result.getOrNull(), now())
+                            // An answer can already wait here when its screen goes.
+                            val gone = lease.orphaned && lease.orphan != null
+                            val answer = if (gone) ByteArray(0) else result.getOrNull()
+                            complete(h, id, answer, failure(result.exceptionOrNull()), now())
                             drain()
                         }
                     }
@@ -287,9 +329,13 @@ internal class LocalCalls(context: Activity) {
                         try {
                             val permissions = entry.presentation(pkg, op)
                             if (permissions == null) {
-                                entry.prompts(pkg, op)?.let { permit(id, activation, observed, lease, it) }
+                                entry.prompts(pkg, op, ExactPromptSlot(this, id, activation, observed, lease))
                                 invoke.startCoroutine(reply)
                             } else {
+                                lease.orphan = {
+                                    reply.resumeWith(Result.failure(IllegalStateException("The presenting screen is gone")))
+                                }
+                                if (lease.orphaned) lease.orphan?.invoke()
                                 lease.postMain {
                                     val present: suspend () -> ByteArray = {
                                         authorize(id, activation, observed, lease, permissions)

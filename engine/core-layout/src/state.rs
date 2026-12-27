@@ -20,6 +20,7 @@ impl CoreLayoutDriver {
             key_to_slot,
             nodes,
             roots,
+            top_layer: _, // Read from the boxes, and one that has left stays until a commit.
             abs_nodes,
             buttons,
             measurer: _,
@@ -37,6 +38,7 @@ impl CoreLayoutDriver {
             default_viewport: _,
             intrinsic,
             reservations,
+            face_rooms,
             names_titles: _,
             viewport_space,
             viewport_space_before,
@@ -44,13 +46,14 @@ impl CoreLayoutDriver {
             safe_area_before: _,
             env: _,
             env_before: _,
-            covered: _,
+            covered,
             #[cfg(all(target_vendor = "apple", not(exact_no_system_spacing)))]
             spacing,
             asides,
             math,
             math_slot: _,
             inset_changes: _,
+            refused_style: _, // Read after the rollback, for the message of the turn.
             observations: _,
             observations_before: _,
             tables,
@@ -58,6 +61,7 @@ impl CoreLayoutDriver {
             terminal_tables: _,
             native_button_sizing: _,
             dirty_buttons: _,
+            title_insets: _,
             unmounting: _, // Complete before any other call.
             tracks: _,
             typography: _,
@@ -86,7 +90,7 @@ impl CoreLayoutDriver {
             let first_line = (first_line, n.first_baseline);
             let _ = writeln!(
                 out,
-                "box {slot:?} key {:?} parent {:?} kind {:?} text {:?} space {:?} viewport {:?} caption {} children {:?} placed in {:?} at {:?} size {:?} baseline {:?} interior {:?} participates {} first line {first_line:?} published {:?}\n  {:?}",
+                "box {slot:?} key {:?} parent {:?} kind {:?} text {:?} space {:?} viewport {:?} caption {} children {:?} placed in {:?} at {:?} size {:?} baseline {:?} interior {:?} participates {} first line {first_line:?} reported {:?} published {:?}\n  {:?}",
                 n.key,
                 n.parent,
                 n.kind,
@@ -101,6 +105,7 @@ impl CoreLayoutDriver {
                 n.baseline,
                 n.interior,
                 n.participates,
+                n.native_baseline,
                 n.last_delta.as_ref().map(|d| d.to_delta(slot)),
                 n.style,
             );
@@ -125,14 +130,14 @@ impl CoreLayoutDriver {
         rules.sort_by_key(|(key, _)| *key);
         let _ = writeln!(
             out,
-            "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
+            "roots {roots:?}\noutside parent {abs_nodes:?} aside {asides:?} covered {covered:?}\nbuttons {rules:?}\nslots {slots:?}\nturn {txn_active} releafed {releafed:?} undo {} saved {} labels {}",
             undo.len(),
             meta_saved.len(),
             text_saved.len(),
         );
         let _ = writeln!(
             out,
-            "intrinsic {intrinsic:?} reservations {reservations:?} viewport {viewport_space:?} kept {} tables {tables:?} kept {} text_runs {} styles kept {}",
+            "intrinsic {intrinsic:?} reservations {reservations:?} faces {face_rooms:?} viewport {viewport_space:?} kept {} tables {tables:?} kept {} text_runs {} styles kept {}",
             viewport_space_before.is_some(),
             tables_before.is_some(),
             text_runs.len(),
@@ -199,23 +204,17 @@ impl Drop for FlushMarks {
     }
 }
 
-pub(crate) struct Receipts(
-    pub(crate) Vec<(NodeKey, bool, LayoutReceipt)>,
-    pub(crate) FragmentArena,
-);
-impl Drop for Receipts {
-    fn drop(&mut self) {
-        self.1.retire_values(core::mem::take(&mut self.0));
-    }
-}
-
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct PublishedDelta {
     pub(crate) rect: Rect,
     pub(crate) baseline: i32,
     pub(crate) first_line: i32,
+    #[cfg(exact_text_fit)]
+    pub(crate) shrunk: i32,
     pub(crate) interior: Option<Rc<LayoutInterior>>,
     pub(crate) participates: bool,
+    /// Whether the children were published moved by `NodeMeta::travel_left`.
+    pub(crate) left: bool,
 }
 
 const _: () = assert!(core::mem::size_of::<Option<PublishedDelta>>() <= 40);
@@ -227,6 +226,8 @@ impl PublishedDelta {
             rect: self.rect,
             baseline: self.baseline,
             first_line: self.first_line,
+            #[cfg(exact_text_fit)]
+            shrunk: self.shrunk,
             participates: self.participates,
             interior: self.interior.as_deref().copied(),
         }
@@ -241,6 +242,16 @@ pub(crate) struct RootMeta {
 }
 
 impl super::NodeMeta {
+    /// How far a scroll view's content continues to the left of its start, in 1/64 px. A box that
+    /// no host scrolls keeps its start in view.
+    pub(crate) fn travel_left(&self) -> Option<i32> {
+        let Some(LayoutInterior::Scroll(bounds)) = self.interior.as_deref() else {
+            return None;
+        };
+        let travel = bounds.overflow_width.saturating_sub(bounds.width);
+        let scrolls = self.kind == LayoutKind::Scroll && self.style.scrolls_left();
+        (travel > 0 && scrolls).then_some(travel)
+    }
     pub(crate) fn root(
         space: Option<Constraints>,
         viewport: Option<NodeKey>,
@@ -252,6 +263,11 @@ impl super::NodeMeta {
     }
     pub(crate) fn viewport(&self) -> Option<NodeKey> {
         self.root.as_ref().and_then(|root| root.viewport)
+    }
+
+    /// Whether this box is in the top layer: a root that still has a parent.
+    pub(crate) fn in_top_layer(&self) -> bool {
+        self.parent.is_some() && self.viewport().is_some()
     }
     pub(crate) fn root_mut(&mut self) -> &mut RootMeta {
         self.root.get_or_insert_with(Default::default)

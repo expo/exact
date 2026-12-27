@@ -206,6 +206,13 @@ func checkInertTabs(_ host: SessionView, _ number: inout UInt64) {
       add(6, .text, 0, 0, 0, 0, 0, [])
     })
   let group = host.views[2]!
+  // A group that starts to draw itself shows its own buttons again.
+  for custom in [true, false] {
+    snapshot.authored[2] = ExactSceneAuthored(state: custom ? macCustomSegmentsMask : 0)
+    syncMacTabs(host, snapshot, [2])
+    precondition((MacTabStrip.inGroup(group) == nil) == custom)
+    precondition([3, 4].allSatisfy { host.views[$0]!.isHidden != custom })
+  }
   let strip = MacTabStrip.inGroup(group)!
   for inert in [true, false] {
     try! host.apply(
@@ -332,6 +339,8 @@ enum SceneNativeEvent: UInt32 {
   case hoverleave = 8
 }
 
+struct MacHoverRun { let element: UInt32 }
+func macHoverRun(_: NSView, _: NSPoint) -> MacHoverRun? { nil }
 func macHoverControlNode(_ view: NSView) -> UInt32? { nil }
 @MainActor func macScrollIsLive(_ view: NSView) -> Bool {
   (view as? SceneScrollView)?.isLiveScrolling == true

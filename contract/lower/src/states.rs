@@ -76,6 +76,34 @@ pub(crate) enum StateTarget {
     ListRow,
 }
 
+/// Why the platform keeps `state` of such a node to itself; `None` where the state takes `row`.
+pub(crate) fn refused_target(target: StateTarget, state: &str, row: &str) -> Option<String> {
+    let taken = match target {
+        StateTarget::NativeFocusOutline => {
+            state == "focus-visible"
+                && matches!(
+                    row,
+                    "outline"
+                        | "outline-width"
+                        | "outline-style"
+                        | "outline-color"
+                        | "outline-offset"
+                )
+        }
+        StateTarget::NativeControl => false,
+        StateTarget::NativeButton | StateTarget::ListRow => state == "active",
+    };
+    let why = match target {
+        StateTarget::NativeFocusOutline => {
+            "a native control that accepts only a keyboard focus outline"
+        }
+        StateTarget::NativeControl => "a native control",
+        StateTarget::NativeButton => "a native button, whose non-press states are the platform's",
+        StateTarget::ListRow => "a list's row, whose non-press states are the cell's",
+    };
+    (!taken).then(|| format!("a state part on {why}: its states are the platform's; style it with `accent-color`, or a box of your own"))
+}
+
 /// The rows a written active part supplies, including before button admission.
 pub(crate) fn active_target(row: &str) -> Option<tags::AttrTarget> {
     let (_, rows) = ACTIVE_ROWS.iter().find(|(name, _)| *name == row)?;
@@ -87,7 +115,7 @@ pub(crate) fn active_target(row: &str) -> Option<tags::AttrTarget> {
 pub const PRESS_OPACITY_TO: &str = "-exact-press-opacity-to";
 
 /// The four sides' colour rows, top, right, bottom, left.
-const SIDES: [&str; 4] = [
+pub(crate) const SIDES: [&str; 4] = [
     "border-top-color",
     "border-right-color",
     "border-bottom-color",
@@ -179,11 +207,17 @@ pub(crate) fn refusal(state: &str, row: &Attr, values: bool) -> Option<LowerErro
             span: row.span,
         });
     }
+    literal_rows(state)
+        .then(|| look_refusal(state, row, values))
+        .flatten()
+}
+
+/// Why a host cannot apply `row` on its own.
+pub(crate) fn look_refusal(state: &str, row: &Attr, values: bool) -> Option<LowerError> {
     // A look's colour stands in for the node's own, which its subtree takes,
     // so `inherit` and `currentcolor` say nothing there; `:active` refuses
     // them too.
-    let look = literal_rows(state);
-    if look && row.name == "color" {
+    if row.name == "color" {
         if let Expr::Str(value, span) = &row.value {
             if ["inherit", "currentcolor"].contains(&value.trim().to_ascii_lowercase().as_str()) {
                 return Some(LowerError {
@@ -194,7 +228,7 @@ pub(crate) fn refusal(state: &str, row: &Attr, values: bool) -> Option<LowerErro
             }
         }
     }
-    if values && look && !matches!(row.value, Expr::Str(..) | Expr::Number(..) | Expr::Bool(..)) {
+    if values && !matches!(row.value, Expr::Str(..) | Expr::Number(..) | Expr::Bool(..)) {
         return Some(LowerError {
             id: "lower-state-literal",
             message: format!("`{}` in `:{state}` is computed: the host applies its state on its own, with no round trip to the runner, so its rows are literals (a token's name is one)", row.name),
@@ -218,7 +252,7 @@ pub(crate) fn checked_as(state: &str, row: &str) -> String {
 
 /// `row`'s value split into its longhands: a `border-color` its four
 /// sides' (a computed list refused, as on the node), anything else itself.
-fn longhands(row: &Attr) -> Result<Vec<(String, Expr)>, LowerError> {
+pub(crate) fn longhands(row: &Attr) -> Result<Vec<(String, Expr)>, LowerError> {
     if row.name == "outline" {
         return ["outline-width", "outline-style", "outline-color"]
             .iter()
@@ -290,9 +324,37 @@ fn base_of(base: &[Attr], l: &str) -> Result<Option<(Expr, usize)>, LowerError> 
 /// row in some arm leaves the base's. Where `under` reads the name a
 /// `match`'s `some` arm binds, it is bound once beside the `match` under a
 /// name no source spells, so the arm's own binding hides it not.
-fn over(value: Expr, under: &Expr) -> Expr {
+pub(crate) fn over(value: Expr, under: &Expr) -> Expr {
+    // Where the arm's own name would hide one that `under` reads.
+    let hides = |name: &String| {
+        let mut reads = Vec::new();
+        crate::disabled_look::free_reads(under, &mut Vec::new(), &mut reads);
+        reads.contains(name)
+    };
+    let bound = |value: Expr| {
+        let span = value.span();
+        Expr::Let {
+            name: BASE.into(),
+            value: Box::new(under.clone()),
+            body: Box::new(over(value, &Expr::Ident(BASE.into(), span))),
+            span,
+        }
+    };
     match value {
         Expr::None(_) => under.clone(),
+        Expr::Let { ref name, .. } if hides(name) => bound(value),
+        Expr::Match { ref var, .. } if hides(var) => bound(value),
+        Expr::Let {
+            name,
+            value,
+            body,
+            span,
+        } => Expr::Let {
+            name,
+            value,
+            body: Box::new(over(*body, under)),
+            span,
+        },
         Expr::Ternary(c, a, b, span) => Expr::Ternary(
             c,
             Box::new(over(*a, under)),
@@ -305,32 +367,13 @@ fn over(value: Expr, under: &Expr) -> Expr {
             some,
             none,
             span,
-        } => {
-            let mut reads = Vec::new();
-            crate::disabled_look::free_reads(under, &mut Vec::new(), &mut reads);
-            if reads.contains(&var) {
-                let base = Expr::Ident(BASE.into(), span);
-                return Expr::Let {
-                    name: BASE.into(),
-                    value: Box::new(under.clone()),
-                    body: Box::new(Expr::Match {
-                        subject,
-                        var,
-                        some: Box::new(over(*some, &base)),
-                        none: Box::new(over(*none, &base)),
-                        span,
-                    }),
-                    span,
-                };
-            }
-            Expr::Match {
-                subject,
-                var,
-                some: Box::new(over(*some, under)),
-                none: Box::new(over(*none, under)),
-                span,
-            }
-        }
+        } => Expr::Match {
+            subject,
+            var,
+            some: Box::new(over(*some, under)),
+            none: Box::new(over(*none, under)),
+            span,
+        },
         other => other,
     }
 }
@@ -443,35 +486,45 @@ pub(crate) fn row_name(id: exact_kernel_style::StyleId) -> Option<&'static str> 
 
 /// The press row an `:active` row lowers to (LLP 1061 D7). Its `scale` is
 /// CSS's: the value the node takes while pressed. The hosts multiply the
-/// node's own `scale` by the press's, so over a written `scale` other than 1
-/// the row is the target over that base, which Contract computes from two
-/// numbers; any other pair names the fix. Over a `:hover` or
+/// node's own `scale` by the press's one factor, so over a written `scale`
+/// other than 1 the row is the target over that base, which Contract computes
+/// from two literals; any others name the fix. Over a `:hover` or
 /// `:focus-visible` `scale` the page holds the same target, from the press's
 /// progress, whatever the factor.
 fn press_row(row: &Attr, base: &[Attr]) -> Result<Attr, LowerError> {
     if row.name != "scale" {
         return Ok(row.clone());
     }
-    let number = |e: &Expr| match e {
-        Expr::Number(n, _) => Some(*n),
-        Expr::None(_) => Some(1.0),
-        Expr::Str(s, _) if s.trim() == "none" => Some(1.0),
-        Expr::Str(s, _) => s.trim().parse::<f64>().ok(),
+    let factors = |e: &Expr| match e {
+        Expr::Number(n, _) => Some([*n; 2]),
+        Expr::None(_) => Some([1.0; 2]),
+        Expr::Str(s, _) if s.trim() == "none" => Some([1.0; 2]),
+        Expr::Str(s, _) => {
+            exact_kernel_style::style::space::scale(s).map(|pair| pair.map(f64::from))
+        }
         _ => None,
     };
     let own = base.iter().rev().find(|a| a.name == "scale");
-    let Some(own) = own else {
-        return Ok(row.clone());
-    };
-    match (number(&own.value), number(&row.value)) {
-        (Some(base), _) if base == 1.0 => Ok(row.clone()),
-        (Some(base), Some(target)) if base != 0.0 => Ok(Attr {
-            value: Expr::Number(target / base, row.value.span()),
-            ..row.clone()
-        }),
+    let own = own.map_or(Some([1.0; 2]), |a| factors(&a.value));
+    match (own, factors(&row.value)) {
+        (Some([1.0, 1.0]), Some([x, y])) if x != y => err(
+            "lower-attr-value",
+            "`scale` in `:active`: a press scales the node by one factor for both axes; write one number",
+            row.span,
+        ),
+        (Some([1.0, 1.0]), _) => Ok(row.clone()),
+        // Factors written as text are `f32`, so compare the quotients as one.
+        (Some([x, y]), Some([to_x, to_y]))
+            if x != 0.0 && y != 0.0 && (to_x / x) as f32 == (to_y / y) as f32 =>
+        {
+            Ok(Attr {
+                value: Expr::Number(to_x / x, row.value.span()),
+                ..row.clone()
+            })
+        }
         _ => err(
             "lower-attr-value",
-            "`scale` in `:active` over the node's own `scale`: the press scales the node's own scale, so Contract writes their quotient, which it computes from two numbers; write both as numbers (a base of 0 has no quotient), or leave the base at 1",
+            "`scale` in `:active` over the node's own `scale`: the press scales the node's own scale by one factor for both axes, so Contract writes their quotient, which it computes from two numbers; write both as numbers, or as pairs in the same proportion (a base of 0 has no quotient), or leave the base at 1",
             row.span,
         ),
     }
@@ -511,36 +564,11 @@ impl Lowerer<'_> {
             return Ok(None);
         };
         if let Some(target) = target {
-            if let Some((_, row, _)) = parts.iter().find(|(state, row, _)| match target {
-                StateTarget::NativeFocusOutline => {
-                    *state != "focus-visible"
-                        || !matches!(
-                            row.name.as_str(),
-                            "outline"
-                                | "outline-width"
-                                | "outline-style"
-                                | "outline-color"
-                                | "outline-offset"
-                        )
-                }
-                StateTarget::NativeControl => true,
-                StateTarget::NativeButton | StateTarget::ListRow => *state != "active",
-            }) {
-                let why = match target {
-                    StateTarget::NativeFocusOutline => {
-                        "a native control that accepts only a keyboard focus outline"
-                    }
-                    StateTarget::NativeControl => "a native control",
-                    StateTarget::NativeButton => {
-                        "a native button, whose non-press states are the platform's"
-                    }
-                    StateTarget::ListRow => "a list's row, whose non-press states are the cell's",
-                };
-                return err(
-                    "lower-state-target",
-                    format!("a state part on {why}: its states are the platform's; style it with `accent-color`, or a box of your own"),
-                    row.span,
-                );
+            let refused = parts
+                .iter()
+                .find_map(|(state, row, _)| Some((refused_target(target, state, &row.name)?, row)));
+            if let Some((why, row)) = refused {
+                return err("lower-state-target", why, row.span);
             }
         }
         let base: Vec<Attr> = expanded

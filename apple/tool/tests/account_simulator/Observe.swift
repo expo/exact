@@ -7,8 +7,10 @@ import XCTest
 ///
 /// - `activate` brings the app, already launched, to the front, and `launch` launches it cold;
 /// - `wait <label>` waits for an element with that label, and `gone <label>` for its absence;
+/// - `away` waits until the app has left the front, where it may not answer the other steps;
 /// - `tap <label>` taps the button with that label, and `type <label>=<text>` types into the
-///   field with that label;
+///   field with that label, in the front window if several have one;
+/// - `swipe <label>` drags up from just above that element, in the scroller that ends there;
 /// - `sheet` continues past the system's prompt to sign in, when it asks, and `sheet required`
 ///   fails unless it asks;
 /// - `see <name>` prints every label the app shows at once, as `ACCOUNT SEEN <name> <json>`;
@@ -37,17 +39,29 @@ final class Observe: XCTestCase {
       case "launch": app.launch()
       case "wait": done = Observe.labelled(app, rest).waitForExistence(timeout: Observe.bound)
       case "gone": done = Observe.vanished(Observe.labelled(app, rest))
+      case "away": done = Observe.left(app)
       case "tap":
-        let button = app.buttons[rest]
+        let button = app.buttons[rest].firstMatch
         done = button.waitForExistence(timeout: Observe.bound)
         if done { button.tap() }
       case "type":
         let (label, text) = Observe.split(rest, at: "=")
-        let field = app.textFields[label]
+        let field = app.textFields[label].firstMatch
         done = field.waitForExistence(timeout: Observe.bound)
         if done {
           field.tap()
           field.typeText(text)
+        }
+      case "swipe":
+        // XCTest finds only some of the app's scrollers as scroll views.
+        let below = Observe.labelled(app, rest)
+        done = below.waitForExistence(timeout: Observe.bound)
+        if done {
+          let start = below.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: 40, dy: -30))
+          let end = start.withOffset(CGVector(dx: 0, dy: -240))
+          start.press(
+            forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
         }
       case "sheet":
         // https://developer.apple.com/documentation/authenticationservices/aswebauthenticationsession
@@ -60,6 +74,18 @@ final class Observe: XCTestCase {
       case "frames":
         let (name, label) = Observe.split(rest, at: "=")
         done = Observe.frames(app, name, until: label)
+      case "menu":
+        // The menu of the app's icon, which offers a window to an app that supports several scenes.
+        // https://support.apple.com/guide/ipad/open-an-app-window-ipad08c9970c/ipados
+        XCUIDevice.shared.press(.home)
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let icon = board.icons[rest].firstMatch
+        done = icon.waitForExistence(timeout: Observe.bound)
+        if done {
+          icon.press(forDuration: 1.5)
+          done = board.buttons["Options"].firstMatch.waitForExistence(timeout: Observe.bound)
+          print("ACCOUNT SEEN menu \(Observe.json(Observe.labels(board)))")
+        }
       default: done = false
       }
       let elapsed = String(format: "%.1f", Date().timeIntervalSince(started))
@@ -84,6 +110,13 @@ final class Observe: XCTestCase {
     let gone = XCTNSPredicateExpectation(
       predicate: NSPredicate(format: "exists == false"), object: element)
     return XCTWaiter().wait(for: [gone], timeout: bound) == .completed
+  }
+
+  static func left(_ app: XCUIApplication) -> Bool {
+    let away = XCTNSPredicateExpectation(
+      predicate: NSPredicate { app, _ in (app as? XCUIApplication)?.state != .runningForeground },
+      object: app)
+    return XCTWaiter().wait(for: [away], timeout: bound) == .completed
   }
 
   /// Every nonempty label the app shows, read from one snapshot of its tree, in order.

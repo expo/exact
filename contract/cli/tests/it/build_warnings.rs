@@ -193,9 +193,188 @@ component Bounds:
         assert!(error.is_warning() && error.file.is_some());
     }
     assert!(
-        items.message.starts_with("The reply to `items`: nothing limits the resulting rows or list steps at 2 places: app.contract:9:"),
+        items.message.starts_with("On iOS, macOS, Android, Linux and Windows the page can stop updating or show nothing here at about 65,000 rows of `items`; a published web page only gets slow. The reply to `items`: nothing limits the resulting rows or list steps at 2 places: app.contract:9:"),
         "{items}"
     );
     assert!(items.message.contains(", app.contract:10:"), "{items}");
     assert!(more.message.contains(" at app.contract:11:"), "{more}");
+}
+
+#[test]
+fn advice_about_ios_is_for_an_app_that_ships_it() {
+    let app = App::new("ios-advice");
+    let source = super::fixed_beside::route(
+        "list flex=1 min-height=0\n  text \"row\"\nrow\n  text \"320 messages\"",
+    );
+    let path = app.write("app.contract", &source);
+    let found = |hosts: &str| {
+        let manifest =
+            format!(r#"{{"app":{{"id":"example.inbox","name":"Inbox"}},"host":{{{hosts}}}}}"#);
+        app.write("app.json", &manifest);
+        let (plan, warnings) = contract::compile_path_all_warned(&path, false);
+        plan.unwrap_or_else(|e| panic!("{e:?}"));
+        let named = |w: &&contract::CompileError| w.id == "lower-list-beside-fixed";
+        warnings.iter().filter(named).count()
+    };
+    let (mac, ios) = (
+        r#""macos":{"minimumOS":"14.0"}"#,
+        r#""ios":{"minimumOS":"17.0"}"#,
+    );
+    assert_eq!(found(mac), 0);
+    assert_eq!(found(&format!("{mac},{ios}")), 1);
+    // An app that names no host can ship any.
+    assert_eq!(found(""), 1);
+}
+
+#[test]
+fn check_reports_inputs_that_meet_at_the_same_places_in_one_warning() {
+    let app = App::new("render-list-joined");
+    let steps: String = (0..8)
+        .map(|n| format!("  action keep{n}:\n    if kept.split(\"|\").length > {n}:\n      kept = `${{who}}|${{draft}}`\n"))
+        .collect();
+    let presses: String = (0..8)
+        .map(|n| format!("      button \"{n}\" press=keep{n}\n"))
+        .collect();
+    let path = app.write(
+        "app.contract",
+        &format!(
+            r#"component App:
+  state kept = ""
+  state who = ""
+  state draft = ""
+  derive open = kept.split("|").length
+{steps}  action type(v: string):
+    draft = v
+  view:
+    column:
+      input value=draft input=type aria-label="Draft"
+      text `${{open}}`
+      Kept(rows=kept.split("|").slice(0, 16), name="All")
+      Kept(rows=kept.split(",").slice(0, 16), name="Open")
+{presses}component Kept(rows: string[16], name: string):
+  view:
+    column:
+      text name
+      for r in rows key=r:
+        text r
+"#
+        ),
+    );
+    let report = contract::check_path(&path);
+    let bounds: Vec<_> = report.diagnostics.iter().map(|d| &d.error).collect();
+    let [kept] = bounds.as_slice() else {
+        panic!("{bounds:#?}")
+    };
+    // At the derive, where an edit helps, and not at a place that only shows the rows.
+    assert_eq!(kept.span.line, 5, "{kept}");
+    for part in [
+        "Carried state `kept`: nothing limits",
+        " 11 places: app.contract:5:3 derive `open`, app.contract:6:3 action `keep0`, ",
+        ", and 5 more. `split` and `graphemes` can",
+        " These have no limit there either: Carried state `who`, Carried state `draft`, Input `v` to action `type`.",
+    ] {
+        assert!(kept.message.contains(part), "missing {part:?}: {kept}");
+    }
+}
+
+#[test]
+fn check_reports_the_places_that_pass_the_list_step_limit_once_for_each_repeated_derive() {
+    let app = App::new("render-list-worst");
+    let path = app.write(
+        "app.contract",
+        r#"component App:
+  state on = false
+  state rows: string[200] = []
+  state terms: string[450] = []
+  action start:
+    on = !on
+  view:
+    column:
+      button "Start" press=start
+      if on:
+        Desk(rows=rows, terms=terms)
+
+component Desk(rows: string[200], terms: string[450]):
+  derive whole = rows.map(r => r.trim()).join(" ")
+  derive found = terms.filter(t => whole.includes(t))
+  derive pairs = terms.map(t => rows.map(r => r + t).length)
+  view:
+    column:
+      for t in found key=t:
+        text `${t} ${whole.length} ${pairs.length}`
+"#,
+    );
+    let report = contract::check_path(&path);
+    let bounds: Vec<_> = (report.diagnostics.iter().map(|d| &d.error))
+        .filter(|e| e.id == "lower-termination-bound")
+        .collect();
+    let [whole, pairs] = bounds.as_slice() else {
+        panic!("{bounds:#?}")
+    };
+    // Each is full at its worst place and names the others, a named one before the view's.
+    assert_eq!((whole.span.line, pairs.span.line), (15, 16), "{bounds:#?}");
+    for part in [
+        "derive `found` takes 180,450 list steps. The limit is 65,536.",
+        "Derive `whole` is charged again for each item",
+        " Also over the limit: app.contract:19:7 render loop (180,450 steps).",
+    ] {
+        assert!(whole.message.contains(part), "missing {part:?}: {whole}");
+    }
+    assert!(!pairs.message.contains("charged again"), "{pairs}");
+}
+
+/// The place of a derive in a component that is compiled once, beside other derives.
+#[test]
+fn a_derive_of_an_imported_component_is_named_in_its_own_file() {
+    let app = App::new("imported-derive-bounds");
+    app.write(
+        "stage.contract",
+        r#"type Mark = { id: string, x: number }
+component Stage(id: string, extra: number):
+  inject:
+    marks: Mark[1000]
+  derive one = extra + 1
+  derive crowd = marks.filter(m => marks.some(n => n.x == m.x && n.id != m.id)).length + one
+  view:
+    text `${crowd}` testId=id
+"#,
+    );
+    let path = app.write(
+        "app.contract",
+        r#"use Stage, Mark from "./stage.contract"
+source entries() -> Mark[]:
+  url "https://bounds.example/entries"
+
+component App:
+  resource got = entries() else empty()
+  state n = 0
+  derive marks = got.slice(0, 1000)
+  derive a = n + 1
+  derive b = a + 1
+  derive c = b + 1
+  derive d = c + 1
+  derive e = d + 1
+  action bump:
+    n = e
+  provide:
+    marks
+  view:
+    column:
+      button "Bump" press=bump
+      text `${a} ${b} ${c} ${d} ${e}`
+      Stage(id="a", extra=n)
+      Stage(id="b", extra=1)
+"#,
+    );
+    let report = contract::check_path(&path);
+    let bounds: Vec<_> = (report.diagnostics.iter().map(|d| &d.error))
+        .filter(|e| e.id == "lower-termination-bound")
+        .collect();
+    let [bound] = bounds.as_slice() else {
+        panic!("{bounds:#?}")
+    };
+    assert!(bound.message.contains("derive `crowd`"), "{bound}");
+    let file = bound.file.as_ref().expect("a file");
+    assert!(file.ends_with("stage.contract"), "{bound:?}");
+    assert_eq!((bound.span.line, bound.span.col), (6, 3), "{bound:?}");
 }

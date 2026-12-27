@@ -25,12 +25,8 @@ fn publish(attrs: &str, stateful: bool) -> Result<String, String> {
         ),
     )
     .unwrap();
-    let result = crate::build_unmeasured(&crate::Build {
-        app: dir.path().into(),
-        out: dir.path().join("site"),
-        development: false,
-        fragment: None,
-    });
+    let result =
+        crate::build_unmeasured(&crate::tests::options(dir.path(), &dir.path().join("site")));
     if result.exit_code != 0 {
         return Err(format!("{:?}", result.findings));
     }
@@ -128,12 +124,8 @@ fn seeded_eager_hero_emitted_lazy_and_unsaid_priority_are_refused() {
             "routes nav\n  home \"/\" render=build\ncomponent LiveHero\n  state show: bool = true\n  action toggle\n    show = !show\n  view\n    column\n      if show\n        image \"/hero.png\" alt=\"Hero\" fetchpriority=\"high\"\n      button press=toggle\n        text \"Toggle\"\n",
         )
         .unwrap();
-        let res = crate::build_unmeasured(&crate::Build {
-            app: dir.path().into(),
-            out: dir.path().join("site"),
-            development: false,
-            fragment: None,
-        });
+        let res =
+            crate::build_unmeasured(&crate::tests::options(dir.path(), &dir.path().join("site")));
         assert_eq!(res.exit_code, 0, "{:?}", res.findings);
         let html = std::fs::read_to_string(dir.path().join("site/index.html")).unwrap();
         assert!(
@@ -298,7 +290,7 @@ fn decorative_images_cannot_request_focus_or_exposure() {
 }
 
 #[test]
-fn named_buttons_hide_only_their_decorative_symbols() {
+fn a_named_button_hides_the_images_that_describe_nothing() {
     let source = r#"component App:
   view:
     column:
@@ -317,26 +309,58 @@ fn named_buttons_hide_only_their_decorative_symbols() {
     assert_eq!(html.matches(r#"aria-hidden="true""#).count(), 5);
     let files = r#"component App:
   state photo = "/image.svg"
+  state shown = false
+  action change:
+    photo = "/other.svg"
+    shown = true
+  view:
+    column:
+      button aria-label="Save" press=change:
+        image "/image.svg"
+        image photo
+        if shown:
+          image "/late.svg"
+      image "/image.svg" aria-hidden=true
+      image "/image.svg" alt="Harbour"
+"#;
+    let html = crate::expr_tests::build(files).unwrap();
+    let tags: Vec<_> = (html.split("<img ").skip(1))
+        .map(|tag| tag.split('>').next().unwrap())
+        .collect();
+    let empty: Vec<_> = tags.iter().map(|t| t.contains(r#"alt="""#)).collect();
+    assert_eq!(empty, [true, true, false, false], "{tags:?}");
+    assert!(html.contains("alt:''"), "{html}");
+    let mixed = r#"component App:
+  state photo = "/image.svg"
   action clear:
     photo = ""
   view:
     column:
       button aria-label="Save":
-        image "/image.svg"
-        image photo
         image (photo == "" ? "symbol:star" : "/image.svg")
-        image (photo == "" ? "/image.svg" : "symbol:star")
+      button "Clear" press=clear
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(mixed);
+    let findings = crate::check_source(&request.app.join("app.contract"), mixed);
+    let lines: Vec<_> = (findings.iter())
+        .filter(|f| f.message.contains("separate image nodes"))
+        .map(|f| f.range.as_ref().unwrap().line)
+        .collect();
+    assert_eq!((lines, findings.len()), (vec![8], 1), "{findings:?}");
+    let each = r#"component App:
+  view:
+    column:
       for name in ["symbol:star", "/image.svg"] key=name:
         button aria-label="Save":
           image name
-      button "Clear" press=clear
 "#;
-    let (_temp, request) = crate::regressions_tests::fixture(files);
-    let findings = crate::check_source(&request.app.join("app.contract"), files);
-    assert_eq!(findings.len(), 5, "{findings:?}");
-    assert!(findings
-        .iter()
-        .all(|f| f.message.contains("no text alternative")));
+    let html = crate::expr_tests::build(each).unwrap();
+    for drawn in [
+        "<svg viewBox=\"0 0 24 24\" width=\"1em\" height=\"1em\" aria-hidden=\"true\"",
+        "<img alt=\"\"",
+    ] {
+        assert_eq!(html.matches(drawn).count(), 1, "{html}");
+    }
 }
 
 #[test]

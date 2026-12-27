@@ -31,6 +31,7 @@ impl Hooks {
             self.input,
             "controlRun(n,{type:'input',_early:true,stopPropagation(){}},n._input,p);",
         );
+        let start = self.early_start();
         let run_change = pick(
             self.change,
             "if(ch)controlRun(n,{type:'change',_early:true,stopPropagation(){}},n._change,p);",
@@ -64,6 +65,14 @@ impl Hooks {
             self.editable,
             "if(!n._input&&!n._change&&!n.readOnly)continue;",
         );
+        let deliver = format!("{start}{guard}{run_input}{run_change}");
+        let deliver = if self.picks {
+            format!(
+                "const run=()=>{{{deliver}}},pick=r._picks?.get(n);if(pick)pick.run=run;else run();"
+            )
+        } else {
+            deliver
+        };
         // Activation holds at most the focused field it queued, and nothing holds a field
         // later, so only that field listens for the key or blur that releases it.
         format!(
@@ -84,7 +93,7 @@ impl Hooks {
                  deliveries.push({queued});\
                }}\
                if(last)deliveries.push(last);\
-               for(const {fields}of deliveries){{{guard}{run_input}{run_change}}}\
+               for(const {fields}of deliveries){{{deliver}}}\
              }}"
         )
     }

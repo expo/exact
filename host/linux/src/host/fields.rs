@@ -2,7 +2,7 @@
 use super::{Calls, Host, Http};
 use crate::paint::field_content;
 use crate::Rect;
-use exact_core_engine::{CoreEngine, DataPath};
+use exact_core_engine::CoreEngine;
 use exact_scene::{flag, Kind};
 
 impl<
@@ -13,8 +13,6 @@ impl<
         const ROUTES: bool,
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
-where
-    CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     /// Every mounted field in reading order.
     pub fn mounted_fields(&self) -> Vec<u32> {
@@ -59,6 +57,19 @@ where
     /// Scroll an edited field into view, as its editor cannot do that itself.
     pub fn reveal_field(&mut self, node: u32) {
         self.reveal(node);
+    }
+
+    /// The editor reports the caret as fractions of its content box.
+    pub fn reveal_field_caret(&mut self, node: u32, [x, y, height]: [f32; 3]) {
+        let Some(shown) = &self.presented else { return };
+        let Some(control) = shown.controls.iter().find(|c| c.node == node) else {
+            return;
+        };
+        let content = field_content(&self.view(), node, control.rect);
+        let h = content.h as f32;
+        let top = (content.y - control.rect.y) as f32 + y * h;
+        let left = (content.x - control.rect.x) as f32 + x * content.w as f32;
+        self.reveal_part(node, Some([left, top, height * h]));
     }
 
     /// The colour a field's text inherits, in RGBA order.

@@ -186,7 +186,7 @@ fn colour_json(h: Half) -> (Value, Wide, bool) {
     let want = rendered(h);
     let (r, g, b) = match h {
         Half::Legacy(c, _) => (c.r, c.g, c.b),
-        Half::Wide(_) => {
+        Half::Wide(_) | Half::Dial(_) => {
             let c = want.srgb8();
             (c.r, c.g, c.b)
         }
@@ -228,6 +228,7 @@ fn rendered(h: Half) -> Wide {
             Some(Parsed::Wide(read)) => read,
             _ => w,
         },
+        Half::Dial(_) => h.wide(),
         // Its 8-bit bytes and alpha byte, as the plan carries it (`#rrggbbaa`),
         // not the unquantised value.
         Half::Legacy(c, _) => {

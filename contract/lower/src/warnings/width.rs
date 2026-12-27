@@ -132,7 +132,7 @@ fn container(tag: &str) -> bool {
 /// The rows a node is drawn with: its `class`'s style rows, then its own,
 /// which win by coming last. `None` when the class is a choice or names no
 /// style the file declares, which the walk cannot see through.
-pub(super) fn rows<'a>(attrs: &'a [Attr], styles: &'a [StyleDecl]) -> Option<Vec<&'a Attr>> {
+pub(crate) fn rows<'a>(attrs: &'a [Attr], styles: &'a [StyleDecl]) -> Option<Vec<&'a Attr>> {
     match resolve_attrs(attrs, &StyleIndex::Slice(styles))? {
         ResolvedAttrs::Plain(attrs) => Some(attrs.iter().collect()),
         ResolvedAttrs::Merged(rows) => Some(rows),
@@ -210,6 +210,7 @@ fn length(token: &str) -> Is {
 /// A border's width: a length, drawn only with a line style beside it
 /// (`1px solid …`); `none` or no style draws nothing.
 fn border(value: &str) -> Is {
+    let value = value.to_ascii_lowercase();
     let mut first = None;
     let mut styled = false;
     for t in value.split_whitespace() {
@@ -681,8 +682,13 @@ fn proven_width<'a>(
             ceiling = (n, minimum);
         }
     }
-    (ceiling.0.is_finite() && ceiling.0 > 0.0 && ceiling.1.written).then_some(ceiling.1)
+    // A box one pixel wide holds text for a screen reader alone.
+    (ceiling.0 > 1.0 && ceiling.0 < PHONE_WIDTH && ceiling.1.written).then_some(ceiling.1)
 }
+
+/// The width that content must fit without scrolling across, which is a small phone's
+/// (WCAG 2.2, success criterion 1.4.10). Text that grows in a wider box wraps as it does there.
+const PHONE_WIDTH: f64 = 320.0;
 
 #[derive(Clone, Copy, Default)]
 struct TextContext {

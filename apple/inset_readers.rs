@@ -5,7 +5,7 @@ use exact_plan::bytecode::instructions_of;
 use exact_schema::{PropId, StyleId};
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct InsetReaders {
     pub routed: bool,
     pub controller: bool,
@@ -14,6 +14,7 @@ pub struct InsetReaders {
     pub scroll_credit: bool,
     pub dynamic_padding: bool,
     pub reserved: bool,
+    pub keyboard: bool,
 }
 
 pub(crate) fn grouped_section_top(value: &str) -> bool {
@@ -29,6 +30,7 @@ pub fn inset_readers(plan: &exact_plan::Plan) -> InsetReaders {
         reserved: geometry.reserved,
         controller: geometry.reserved || geometry.observations,
         regions: geometry.regions,
+        keyboard: exact_core_plan::reads_resource(plan, "exactViewport", &["keyboardHeight"]),
         ..Default::default()
     };
     let mut transparent_scroll = false;
