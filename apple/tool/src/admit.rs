@@ -724,6 +724,7 @@ pub fn check_ios_plan(
     };
     check(build::sharing::command_refusal(plan, canvas, is_origin));
     if canvas || is_origin {
+        check(selection::unlinked_file_drops(plan));
         check(exact_apple_stamp::classify::unlinked_list_placement(plan));
     }
     if canvas || has_world {

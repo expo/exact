@@ -2342,8 +2342,7 @@ nothing.
 
 These outcomes are replies, so the mutation succeeds. Options that the
 package cannot read fail the call. In Contract, the code is
-`invalidArgument` on iOS and macOS, `error` on Android and `refused` on the
-web.
+`invalidArgument` on iOS, macOS and the web, and `error` on Android.
 
 `create` and `get` need a press and show the system's sheet. Load the
 options before the press, so that the button can pass them on. Load new ones

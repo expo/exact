@@ -562,7 +562,7 @@ test('a development build reports a file that cannot be read, unless a view read
     if (said) for (const end = Date.now() + 5000; !errors.length && Date.now() < end;) await Bun.sleep(20);
     else await app.page.waitForFunction(() => document.querySelector('[data-testid=failed]').textContent === 'failed');
     await Bun.sleep(200);
-    expect(errors).toEqual(Array(said).fill(expect.stringMatching(/^exact: unhandled resource failure \[refused\] .*at most 10 minutes/)));
+    expect(errors).toEqual(Array(said).fill(expect.stringMatching(/^exact: unhandled resource failure \[Unavailable\] .*at most 10 minutes/)));
     await app.page.close();
   }
 }, 60000);
