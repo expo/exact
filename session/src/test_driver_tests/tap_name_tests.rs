@@ -449,7 +449,7 @@ fn a_close_call_ends_the_open_alert_even_when_a_label_shares_its_id() {
       button "Ask" press=ask
       column id="ask" role="alertdialog" popover="manual" aria-label="Delete?" close=finish:
         text "Delete this item?"
-        button "Leave" press=leave
+        button "Leave" press=leave popovertarget="ask" popovertargetaction="hide"
 "#;
     assert_eq!(pressed(app, "  tap \"Ask\"\n  tap \"Leave\"\n"), "finish ");
 }
