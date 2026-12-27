@@ -15,6 +15,7 @@ protocol WidgetChoices: WidgetConfigurationIntent {
 @MainActor private final class PlacedWidgets: NSObject {
   static let key = unsafeBitCast(PlacedWidgets.self, to: UnsafeRawPointer.self)
   weak var view: SessionView?
+  private var accepted: [String: Set<[Data?]>] = [:]
   private var generation = 0
 
   @objc func read() {
@@ -36,7 +37,7 @@ protocol WidgetChoices: WidgetConfigurationIntent {
           }
         }
         let answer = PlacedAnswer(readAt: at, placements: placements)
-        return (kind, (try? JSONEncoder().encode(answer)) ?? Data())
+        return (kind, seen, (try? JSONEncoder().encode(answer)) ?? Data())
       }
       Task { @MainActor in
         guard let self, request == self.generation else { return }
@@ -45,11 +46,17 @@ protocol WidgetChoices: WidgetConfigurationIntent {
     }
   }
 
-  private func take(_ answers: [(String, Data)]) {
-    for (kind, json) in answers {
+  private func take(_ answers: [(String, Set<[Data?]>, Data)]) {
+    for (kind, seen, json) in answers where accepted[kind] != seen {
       guard let view, let session = view.session else { return }
-      let (kind, json) = (Array(kind.utf8), Array(json))
-      if exact_session_placed_widgets(session, kind, kind.count, json, json.count) > 0 {
+      let (name, bytes) = (Array(kind.utf8), Array(json))
+      let status = exact_session_placed_widgets(session, name, name.count, bytes, bytes.count)
+      if status < 0 {
+        view.refuse(view.sessionError())
+        return
+      }
+      accepted[kind] = seen
+      if status > 0 {
         view.take()
       }
     }

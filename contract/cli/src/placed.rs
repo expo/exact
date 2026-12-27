@@ -111,7 +111,8 @@ fn reads(plan: &Plan, ty: TypesId, parameters: &[Parameter]) -> bool {
                 "placements" => elem(field.ty, TypeKind::List).is_some_and(|placement| {
                     let placement = plan.type_(placement);
                     let mut fields = placement.fields.iter().map(|id| plan.field(id));
-                    placement.kind == TypeKind::Record
+                    plan.list_maximum(field.ty).is_none()
+                        && placement.kind == TypeKind::Record
                         && fields.all(|field| {
                             let name = plan.str(field.name);
                             if name == "family" {
@@ -132,7 +133,11 @@ mod tests {
     use serde_json::json;
 
     fn check(call: &str, shape: &str) -> Result<Vec<String>, String> {
-        let source = format!("type Placement = {{ {shape} }}\ntype Placed = {{ readAt: number?, placements: Placement[] }}\ncomponent App:\n  resource placed = {call} as shape Placed\n  view:\n    text `${{placed.placements.length}}`\n");
+        check_list(call, shape, "")
+    }
+
+    fn check_list(call: &str, shape: &str, bound: &str) -> Result<Vec<String>, String> {
+        let source = format!("type Placement = {{ {shape} }}\ntype Placed = {{ readAt: number?, placements: Placement[{bound}] }}\ncomponent App:\n  resource placed = {call} as shape Placed\n  view:\n    text `${{placed.placements.length}}`\n");
         let manifest = Manifest {
             json: json!({"widgets": [
                 {"kind": "forecast", "families": ["systemSmall"], "component": "Card",
@@ -153,6 +158,8 @@ mod tests {
     #[test]
     fn a_resource_reads_the_choices_of_a_widget_that_offers_some() {
         let call = r#"placedWidgets(kind="forecast")"#;
+        let error = check_list(call, "family: string", "1").unwrap_err();
+        assert!(error.contains("placements:"), "{error}");
         for shape in [
             "family: string, city: string?, unit: string",
             r#"unit: enum<"c", "f">"#,
