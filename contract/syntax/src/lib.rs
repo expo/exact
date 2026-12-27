@@ -235,6 +235,8 @@ pub const HOST_COMMANDS: &[&str] = &[
     "navigate",
     "traverseHistory",
     "stopLoading",
+    // `clearStorageData(id)`: the cookies and storage of that frame's partition.
+    "clearStorageData",
     // `replyMessage(e.id, text)` answers the document that sent the `FrameMessage` `e`.
     "replyMessage",
     // @ref LLP 1020.002 D7 — WebDriver BiDi's `browsingContext.captureScreenshot`:

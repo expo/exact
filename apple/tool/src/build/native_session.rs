@@ -399,6 +399,7 @@ impl Host {
         files.swift(hooks.button, "swift/BoxlessControl");
         files.swift(hooks.scroll, "list-placement/ReadingPosition");
         files.swift(hooks.alerts, "swift/AlertUpdate");
+        files.swift(selection::modal_panels(plan), "controls/ModalPanels");
         files.swift(hooks.line_room, "fonts/LineRoom");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {

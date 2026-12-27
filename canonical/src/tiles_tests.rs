@@ -437,3 +437,43 @@ fn textures_come_free_when_a_page_goes() {
         0
     );
 }
+
+/// Core Animation could move what a scroller holds, but not under the opacity of what is around.
+#[test]
+fn a_scroller_in_a_translucent_box_stays_in_the_layer_of_the_box() {
+    let page = |opacity: f32| {
+        let faded = std::sync::Arc::new(Faded {
+            node: 4,
+            opacity,
+            within: None,
+            around: None,
+        });
+        let row = |at| Drawing {
+            rectangle: (8., at as f32 * 50., 200., 40.),
+            within: Some(5),
+            faded: (opacity < 1.).then(|| faded.clone()),
+            ..boxed(filled())
+        };
+        let drawings: Vec<_> = (0..20).map(row).collect();
+        lower(
+            &drawings,
+            &[clipper(5, (0., 0., 256., 640.), 1000.)],
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            1.,
+        )
+        .unwrap()
+    };
+    let nodes = |page: &Page| {
+        let mut window = Window::new(page);
+        window.plan(0);
+        window
+            .layers
+            .iter()
+            .map(|it| it.key.node)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(nodes(&page(1.)), [5]);
+    assert_eq!(nodes(&page(0.5)), [0]);
+}

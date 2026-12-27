@@ -200,7 +200,7 @@ pub(super) struct DialogEntries {
 pub(super) fn dialog_header(header: &mut String, prefix: &str) {
     header.push_str(&format!(
         "bool {prefix}acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t));\n\
-         void {prefix}set_presented_dialogs(void *, const uint32_t *, size_t);\n"
+         void {prefix}set_presented_dialogs(void *, const uint32_t *, size_t, const void *);\n"
     ));
 }
 
@@ -237,7 +237,10 @@ impl DialogEntries {
             dialog_header(header, prefix);
             *swift += &format!(
                 "let takeDialogCommands = {prefix}acknowledge_dialogs\n\
-                 let publishDialogStack = {prefix}set_presented_dialogs\n"
+                 extension DialogHost {{\n\
+                   func publishDialogStack(_ session: UnsafeMutableRawPointer, _ open: UnsafePointer<UInt32>?, _ count: Int) {{\n\
+                     {prefix}set_presented_dialogs(session, open, count, host?.snapshot?.raw)\n\
+                   }}\n}}\n"
             );
         }
     }

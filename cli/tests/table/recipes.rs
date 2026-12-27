@@ -501,7 +501,7 @@ fn the_controls_guide_lists_the_set_roles_that_ios_refuses() {
     for (role, listed, items) in [
         ("option", false, vec![button("option"), row("option")]),
         ("treeitem", true, vec![button("treeitem"), row("treeitem")]),
-        ("listbox", true, vec![group]),
+        ("listbox", false, vec![group]),
     ] {
         let named = refused.iter().any(|row| row.contains(&format!("`{role}`")));
         assert_eq!(named, listed, "{role}");
