@@ -831,7 +831,7 @@ fn compact_pngs(images: &mut api::Images) {
     let mut files: Vec<_> = images
         .files
         .iter_mut()
-        .filter(|(path, _)| path.ends_with(".png"))
+        .filter(|(path, _)| path.to_ascii_lowercase().ends_with(".png"))
         .collect();
     files.sort_unstable_by(|(_, a), (_, b)| (a.len(), a).cmp(&(b.len(), b)));
     let mut groups: Vec<_> = files.chunk_by_mut(|a, b| a.1 == b.1).collect();

@@ -348,6 +348,21 @@ pub struct Bodies {
     pub lower: BodyLink,
 }
 
+impl Bodies {
+    /// A replacement for a single text node can introduce literal table tags.
+    pub const LITERAL_STRINGS: Self = Self {
+        admits: Some(|wire| direct(wire, Opcode::Str).is_some()),
+        lower: |wire| {
+            direct(wire, Opcode::Str).ok_or("expected a literal string")?;
+            exact_core_eval::lower_linked(wire, |op, _| match op {
+                Opcode::Str => Some(exact_core_eval::op::string),
+                Opcode::Return => Some(exact_core_eval::op::finish),
+                _ => None,
+            })
+        },
+    };
+}
+
 /// The immutable plan's decoder and its matching admission check. Keep the
 /// validation entry private so only a PlanView can supply a validated plan.
 #[derive(Clone, Copy)]
@@ -817,6 +832,15 @@ pub fn field_atoms(plan: &Plan) -> bool {
 
 pub fn orientationlock_required(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Orientationlock)
+}
+
+/// Effective binding keys after the host has selected the looks it plays.
+pub fn needs_live_time(has: impl Fn(&str) -> bool) -> bool {
+    has("prop.datetime") || has("prop.start")
+}
+
+pub fn needs_transitions(has: impl Fn(&str) -> bool) -> bool {
+    has("style.transition") || has("style.layout_transition")
 }
 
 pub fn sets_root_font(used: &Counts) -> bool {

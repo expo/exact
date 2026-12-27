@@ -125,6 +125,7 @@ grow = [
   [110, "The core cost bounds are measured under the shipping recipe at 110.17 s; their former command had no reading."],
   [4, "The canonical renderer's Metal pages extend the cold replay by their build and one run."],
   [2, "The canonical renderer's Metal check draws a page of text."],
+  [23, "The UI test of an iOS app with the canonical renderer extends the cold replay on the shared simulator."],
 ]
 
 [shared_writers]
