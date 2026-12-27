@@ -1765,8 +1765,8 @@ controls such as checkboxes and shortcuts, clipboard writes, `exactPage`,
 network requests, remote images and other native modules or views. Without
 collections or `app.ts`, they can use [`readText`](#exactclipboard).
 Standalone iOS apps without
-collections, Canvas drawers or `worlds` support `scheduleLocal`, `cancelLocal`
-and registration with Apple Push Notification service (APNs).
+collections, Canvas drawers or `worlds` support `scheduleLocal`, `cancelLocal`,
+`notificationSettings` and registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1774,8 +1774,32 @@ and registration with Apple Push Notification service (APNs).
 | `cancelLocal` | `id: string` (iOS, macOS, Android and Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
+| `notificationSettings` | none (iOS) | `NotificationSettings` | `notifications.deliver` |
 | `setAppBadge` | `count: int` (iOS, macOS and the web) | none | `notifications.deliver` |
 | `clearAppBadge` | none (iOS, macOS and the web) | none | `notifications.deliver` |
+
+On iOS, call `notificationSettings()` again when the person returns from
+Settings. Each call reads the current choices without asking for permission,
+scheduling a reminder or changing the icon. Before the first decision,
+`authorizationStatus` is `"undetermined"`. The other values are `"authorized"`,
+`"denied"`, `"provisional"` and `"ephemeral"`. Check `alertSetting` and
+`badgeSetting` separately. Each can be `"enabled"`, `"disabled"` or
+`"notSupported"`. A system value the provider does not recognize returns
+`"unknown"` for that field.
+
+```contract
+use NotificationSettings, notificationSettings from "@exact/notifications"
+component App:
+  mutation settings as shape NotificationSettings
+  action refresh:
+    send settings = notificationSettings()
+  view:
+    column:
+      button "Refresh" press=refresh
+      text settings?.authorizationStatus ?? "waiting"
+      text settings?.alertSetting ?? "waiting"
+      text settings?.badgeSetting ?? "waiting"
+```
 
 `PushSubscription` is `{ token: string, apnsEnvironment: string?, provider: string? }`.
 

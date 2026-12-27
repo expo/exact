@@ -423,14 +423,20 @@ fn push_event() -> ShapeDecl {
 /// An icon has no room for more, and every host holds this number.
 const BADGE_MAX: i64 = i32::MAX as i64;
 
-fn badge(name: &str, args: Vec<FieldDecl>, doc: &str) -> OperationDecl {
+fn notification_call(
+    slice: &str,
+    name: &str,
+    args: Vec<FieldDecl>,
+    result: TypeRef,
+    doc: &str,
+) -> OperationDecl {
     OperationDecl {
         name: name.into(),
-        slice: "badge".into(),
+        slice: slice.into(),
         affinity: ExecutionAffinity::Main,
         sync_from_owner: false,
         args,
-        result: TypeRef::Unit,
+        result,
         errors: vec!["PermissionDenied".into(), "Unavailable".into()],
         resources: vec![],
         coordinators: vec![],
@@ -470,7 +476,7 @@ pub fn schema() -> ModuleSchema {
         predicates: vec![],
         receipt_class: ReceiptClass::Unattended,
     };
-    let desktop = "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on Android and the web.";
+    let desktop = "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on Android and the web. Remove notificationSettings() outside iOS.";
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -482,7 +488,16 @@ pub fn schema() -> ModuleSchema {
             name: "user-notification-center".into(),
             policy: CoordinatorPolicy::Share,
         }],
-        shapes: vec![subscription(), push_event()],
+        shapes: vec![subscription(), push_event(), ShapeDecl {
+            name: "NotificationSettings".into(),
+            fields: ["authorizationStatus", "alertSetting", "badgeSetting"].map(|name| FieldDecl {
+                name: name.into(),
+                ty: TypeRef::String { max_bytes: Some(32) },
+                optional: false,
+                doc: String::new(),
+            }).into(),
+            doc: "Current notification authorization and presentation settings.".into(),
+        }],
         enums: vec![],
         slices: vec![
             SliceDecl {
@@ -533,6 +548,18 @@ pub fn schema() -> ModuleSchema {
                 doc: "The number on the app's icon.".into(),
             },
             SliceDecl {
+                name: "settings".into(),
+                link_unit: "exact_pkg_notifications_settings".into(),
+                shared_rust_core: None,
+                host_services: vec![],
+                grants: vec![GrantSpec::Capability {
+                    name: "notifications.deliver".into(),
+                }],
+                contributions: vec![],
+                required_config_keys: vec![],
+                doc: "Read notification settings without prompting.".into(),
+            },
+            SliceDecl {
                 name: "push".into(),
                 link_unit: "exact_pkg_notifications_push".into(),
                 shared_rust_core: Some("exact-pkg-notifications".into()),
@@ -580,35 +607,35 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Ios,
                     "UNUserNotificationCenter",
-                    vec!["local".into(), "dismiss".into(), "push".into(), "badge".into()],
+                    vec!["local".into(), "dismiss".into(), "push".into(), "badge".into(), "settings".into()],
                     "Remove pushEvents() on iOS. Use it on Android and the web.",
                 ),
                 limited(
                     Target::Android,
                     "NotificationManagerFcm",
                     vec!["local".into(), "dismiss".into(), "push".into(), "events".into()],
-                    "Remove setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
+                    "Remove setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications. Remove notificationSettings() outside iOS.",
                 ),
                 limited(
                     Target::Web,
                     "createNotificationsSession",
                     vec!["local".into(), "push".into(), "events".into(), "badge".into()],
-                    "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
+                    "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it. Remove notificationSettings() outside iOS.",
                 ),
                 limited(
                     Target::Macos,
                     "UNUserNotificationCenter",
                     vec!["local".into(), "dismiss".into(), "badge".into()],
-                    "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents().",
+                    "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents(). Remove notificationSettings() outside iOS.",
                 ),
                 limited(
                     Target::Linux,
                     "org.freedesktop.portal.Notification",
                     vec!["local".into(), "dismiss".into()],
-                    "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
+                    "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web. Remove notificationSettings() outside iOS.",
                 ),
                 refused(Target::Windows, desktop),
-                refused(Target::Tvos, "tvOS does not show interactive notification banners."),
+                refused(Target::Tvos, "tvOS does not show interactive notification banners. Remove notificationSettings() outside iOS."),
             ],
             contributions: vec![],
             required_config_keys: vec![],
@@ -733,7 +760,15 @@ pub fn schema() -> ModuleSchema {
                 requires_foreground: false,
                 doc: "Withdraw a local reminder. An unknown id has no effect.".into(),
             },
-            badge(
+            notification_call(
+                "settings",
+                "notificationSettings",
+                vec![],
+                TypeRef::Named { name: "NotificationSettings".into() },
+                "Read current iOS notification settings without prompting.",
+            ),
+            notification_call(
+                "badge",
                 "setAppBadge",
                 vec![FieldDecl {
                     name: "count".into(),
@@ -741,9 +776,10 @@ pub fn schema() -> ModuleSchema {
                     optional: false,
                     doc: "The number to show. Zero clears it.".into(),
                 }],
+                TypeRef::Unit,
                 "Show a number on the app's icon.",
             ),
-            badge("clearAppBadge", vec![], "Clear the number on the app's icon."),
+            notification_call("badge", "clearAppBadge", vec![], TypeRef::Unit, "Clear the number on the app's icon."),
             OperationDecl {
                 name: "subscribePush".into(),
                 slice: "push".into(),

@@ -791,6 +791,7 @@ pub fn apple_provider(
             vec![("local", &[SCHEDULE]), ("dismiss", &[CANCEL]), BADGE];
         if target == Target::Ios {
             allowed.push(("push", &[SUBSCRIBE, UNSUBSCRIBE]));
+            allowed.push(("settings", &[NOTIFICATION_SETTINGS]));
         }
         let schema = linked_slice(
             plan,
@@ -809,6 +810,9 @@ pub fn apple_provider(
         } else {
             vec![folder.join("PushOnly.swift")]
         };
+        if calls(NOTIFICATION_SETTINGS) {
+            sources.push(folder.join("SettingsProvider.swift"));
+        }
         if calls(CANCEL) {
             sources.push(folder.join("CancelProvider.swift"));
         }

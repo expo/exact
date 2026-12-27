@@ -43,6 +43,22 @@
       "slice": "badge"
     },
     {
+      "answers": "NotificationSettings",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "name": "notificationSettings",
+      "options": {},
+      "result": {
+        "kind": "named",
+        "name": "NotificationSettings"
+      },
+      "slice": "settings"
+    },
+    {
       "answers": null,
       "grants": [
         {
@@ -197,6 +213,32 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "NotificationSettings": {
+      "alertSetting": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      },
+      "authorizationStatus": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      },
+      "badgeSetting": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      }
+    },
     "PushEvent": {
       "action": {
         "optional": false,
@@ -298,8 +340,8 @@
       ],
       "linkUnit": "exact_pkg_notifications_badge",
       "targetRefusals": {
-        "android": "Remove setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications.",
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web."
+        "android": "Remove setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications. Remove notificationSettings() outside iOS.",
+        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web. Remove notificationSettings() outside iOS."
       }
     },
     "dismiss": {
@@ -311,7 +353,7 @@
       ],
       "linkUnit": "exact_pkg_notifications_dismiss",
       "targetRefusals": {
-        "web": "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it."
+        "web": "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it. Remove notificationSettings() outside iOS."
       }
     },
     "events": {
@@ -324,8 +366,8 @@
       "linkUnit": "exact_pkg_notifications_events",
       "targetRefusals": {
         "ios": "Remove pushEvents() on iOS. Use it on Android and the web.",
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
-        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents()."
+        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web. Remove notificationSettings() outside iOS.",
+        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents(). Remove notificationSettings() outside iOS."
       }
     },
     "local": {
@@ -358,8 +400,23 @@
         "web.vapidPublicKey"
       ],
       "targetRefusals": {
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web.",
-        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents()."
+        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web. Remove notificationSettings() outside iOS.",
+        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents(). Remove notificationSettings() outside iOS."
+      }
+    },
+    "settings": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_settings",
+      "targetRefusals": {
+        "android": "Remove setAppBadge() and clearAppBadge() on Android. Android has no call that sets the number on an icon: a launcher counts the notifications. Remove notificationSettings() outside iOS.",
+        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush(), pushEvents(), setAppBadge() and clearAppBadge() or use the web. Remove notificationSettings() outside iOS.",
+        "macos": "macOS supports scheduleLocal, cancelLocal, setAppBadge and clearAppBadge. Remove subscribePush(), unsubscribePush() and pushEvents(). Remove notificationSettings() outside iOS.",
+        "web": "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it. Remove notificationSettings() outside iOS."
       }
     }
   },
@@ -423,8 +480,8 @@
     }
   },
   "targetRefusals": {
-    "tvos": "tvOS does not show interactive notification banners.",
-    "windows": "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on Android and the web."
+    "tvos": "tvOS does not show interactive notification banners. Remove notificationSettings() outside iOS.",
+    "windows": "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on Android and the web. Remove notificationSettings() outside iOS."
   },
   "version": "0.1.0",
   "views": {}
