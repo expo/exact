@@ -137,7 +137,8 @@ fn seeded_round_corners_are_smooth_over_any_picture() {
     let frame = button.frame();
     let rim = [(0, 0), (1, 0), (0, 1), (38, 29)].map(|(x, y)| pixel(&frame, x, y));
     assert!(
-        rim.iter().all(|p| p[..3] == [0; 3] && !matches!(p[3], 0 | 255)),
+        rim.iter()
+            .all(|p| p[..3] == [0; 3] && !matches!(p[3], 0 | 255)),
         "{rim:?}"
     );
 }

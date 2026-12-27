@@ -22,6 +22,8 @@ struct Before {
     home: Option<String>,
     /// WebKit has begun with the address of the app.
     left: bool,
+    /// The page there has started.
+    started: bool,
 }
 
 impl Site {
@@ -181,8 +183,9 @@ impl Load {
             asked,
             home,
             left: false,
+            started: false,
         });
-        before.left = false;
+        (before.left, before.started) = (false, false);
         site.turn.set(site.turn.get() + 1);
         let steps = site.steps.replace(Some(Vec::new()));
         for step in steps.into_iter().flatten() {
@@ -277,6 +280,9 @@ impl Load {
                 moves.arrived.set(false);
                 moves.broken.set(false);
                 moves.status.set(0);
+                if let Some(before) = self.site.before.borrow_mut().as_mut() {
+                    before.started = before.left;
+                }
                 if let Some(link) = moves.link.take() {
                     self.tells(Navigate, link, Default::default());
                 }
@@ -324,7 +330,14 @@ impl Load {
         let code = unsafe { (*error.as_ptr()).code };
         if self.ready.get() {
             self.moves.broken.set(true);
-            if !stopped && code == CANCELLED {
+            // Not when a link of the page that is there took the place of the app's page.
+            let dropped = self
+                .site
+                .before
+                .borrow()
+                .as_ref()
+                .is_some_and(|b| b.started);
+            if !stopped && code == CANCELLED && !dropped {
                 // Another step has taken its place.
                 self.moves.busy.set(false);
                 self.moves.arrived.set(false);
@@ -339,9 +352,10 @@ impl Load {
         } else {
             self.refuse(FAILED);
         }
-        match stopped {
-            true => self.stops(),
-            false => self.fails("NetworkError", error.message().into()),
+        match (stopped, code) {
+            (true, _) => self.stops(),
+            (_, CANCELLED) => self.fails("AbortError", "the page took another step".into()),
+            _ => self.fails("NetworkError", error.message().into()),
         }
     }
 

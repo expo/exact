@@ -567,7 +567,11 @@ fn seeded_an_app_moves_a_web_page_and_hears_where_it_goes() {
         browse: Box::new(move |address| list.borrow_mut().push(address.to_owned())),
         ..App::new(None)
     });
-    let went = |path: &str| asked.lock().unwrap().iter().any(|(at, _)| at == path);
+    let times = |path: &str| {
+        let asked = asked.lock().unwrap();
+        asked.iter().filter(|(at, _)| at == path).count()
+    };
+    let went = |path: &str| times(path) > 0;
     glib::MainContext::default().block_on(async {
         let mut tab = Tab::new(app.clone(), &format!("{home}/first"), "allow-scripts");
         let trail = RefCell::new(Vec::new());
@@ -639,11 +643,7 @@ fn seeded_an_app_moves_a_web_page_and_hears_where_it_goes() {
         assert_eq!(tab.address(), format!("{home}/first"));
         // Another one takes the place of a page that has started, which then has no end.
         tab.mount.ask(Ask::Navigate(format!("{away}/slow")));
-        until("a second slow page", || {
-            let asked = asked.lock().unwrap();
-            asked.iter().filter(|(at, _)| at == "/slow").count() == 2
-        })
-        .await;
+        until("a second slow page", || times("/slow") == 2).await;
         tab.mount.ask(Ask::Traverse(1));
         arrives!("AWAY/second", "<");
         // The page can go back too, and is then bound to the site that it left before.
@@ -676,12 +676,29 @@ fn seeded_an_app_moves_a_web_page_and_hears_where_it_goes() {
         .await;
         let place = format!("currententrychange {home}/leave#end <");
         assert_eq!(trail.take(), [place]);
-        // The page cannot leave its site while it waits for the page of the app.
-        const LEAVE: &str = "setInterval(() => document.querySelector('button').click(), 20)";
+
+        // The page gets nowhere while one from another site is on its way for the app.
+        const LEAVE: &str = "setInterval(() => document.links[0].click(), 20)";
         tab.run(LEAVE).await;
-        tab.mount.ask(Ask::Navigate(format!("{home}/late")));
-        arrives!("HOME/late", "<");
-        assert!(!went("/left"), "the other site had a request");
+        tab.mount.ask(Ask::Navigate(format!("{away}/late")));
+        arrives!("AWAY/late", "<");
+        assert!(!went("/other"), "the other site had a request");
+        // Its own link takes the place of one from the same site, and it can go on from there.
+        tab.mount.ask(Ask::Navigate(format!("{away}/slow")));
+        until("a third slow page", || times("/slow") == 3).await;
+        tab.run("document.links[1].click(), 1").await;
+        until("the link", || {
+            told(&tab, &mut trail.borrow_mut());
+            let last = trail.borrow().last().cloned();
+            last.is_some_and(|line| line.starts_with("navigatesuccess"))
+        })
+        .await;
+        let mut lines = vec![
+            fails("AWAY/late", "<", "AbortError"),
+            "navigate AWAY/late < AWAY/next".into(),
+        ];
+        lines.extend(arrives("AWAY/next", "<"));
+        hears(&tab, &Vec::from_iter(lines.iter().map(String::as_str))).await;
         tab.mount.ask(Ask::Navigate(format!("{home}/missing")));
         let missing = "currententrychange HOME/missing <~";
         hears(
