@@ -1980,7 +1980,7 @@ component App
 
 On Android, `frame-sizing="content-height"` needs no permission from the document, whether it is a `data:text/html` page or an HTTPS page. The frame is 150 points tall until the document loads. It then follows changes to the document's width and content. Leave `height` unset. With `max-height`, a longer document scrolls inside the frame. Heights in the document that depend on the window, such as `100vh`, count as zero.
 
-In a standalone iOS app and on macOS, Windows and Linux, omit both `frame-sizing` and `height`. The frame takes the height of the app's document. On the web, use `frame-sizing="content-height"` with a [hosted page that permits it](https://developer.chrome.com/blog/responsive-iframes).
+In a standalone iOS app and on macOS, Windows and Linux, omit both `frame-sizing` and `height`. The frame takes the height of the app's document. On the web, `frame-sizing="content-height"` works with a `data:text/html` document, or with a [hosted page that permits it](https://developer.chrome.com/blog/responsive-iframes). For a bound document such as `message` above, set [`web_previews`](../../@main/contract/reference/APP-JSON.md) to `{"origin": "data:"}`.
 
 On Android and Windows, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
 

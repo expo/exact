@@ -9,10 +9,15 @@ use std::{
 };
 use url::Url;
 
+/// The source of a local document in `frame-src` and in `web_previews`.
+const LOCAL: &str = "data:";
+
 pub struct Previews {
     origins: BTreeSet<String>,
     live: bool,
     messages: bool,
+    /// `preview.js` mounts a local document.
+    local: bool,
 }
 
 /// Tells `preview.js`, which can mount a frame first, that the frame's `message` action is
@@ -102,6 +107,70 @@ fn url_origin(source: &str) -> Option<String> {
         .then(|| url.origin().ascii_serialization())
 }
 
+/// A `data:text/html` page as browsers and the other hosts read it alike, or `None` for another
+/// source. In a browser a `#` ends the page, tabs and line breaks fall out of a URL, and text
+/// without a charset is not UTF-8. The added tag lets `frame-sizing` measure the page, and the
+/// added doctype keeps a short page from filling its frame, as `srcdoc` does. `preview.js` does
+/// the same for a bound page.
+pub(crate) fn local_document(source: &str) -> Option<String> {
+    let (header, body) = source.split_once(',')?;
+    let header = header.to_ascii_lowercase();
+    let kind = header.strip_prefix("data:text/html")?;
+    let bytes = match kind.strip_prefix(";charset=utf-8").unwrap_or(kind) {
+        "" => unescape(body),
+        ";base64" => {
+            use base64::{engine::general_purpose::STANDARD, Engine};
+            STANDARD.decode(body).ok()?
+        }
+        _ => return None,
+    };
+    let html = String::from_utf8(bytes).ok()?;
+    let (doctype, rest) = match doctype_end(&html) {
+        0 => ("<!doctype html>", &html[..]),
+        end => html.split_at(end),
+    };
+    let mut url = String::from("data:text/html;charset=utf-8,");
+    let tag = r#"<meta name="responsive-embedded-sizing" content="allow-origins=*">"#;
+    for c in [doctype, tag, rest].into_iter().flat_map(str::chars) {
+        match c {
+            '%' | '#' | '\t' | '\n' | '\r' => url.push_str(&format!("%{:02X}", c as u32)),
+            _ => url.push(c),
+        }
+    }
+    Some(url)
+}
+
+/// A percent sign that starts no escape stands for itself, as in a browser.
+fn unescape(text: &str) -> Vec<u8> {
+    let (bytes, mut out, mut at) = (text.as_bytes(), Vec::with_capacity(text.len()), 0);
+    while let Some(&byte) = bytes.get(at) {
+        let escaped = (byte == b'%')
+            .then(|| text.get(at + 1..at + 3))
+            .flatten()
+            .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        out.push(escaped.unwrap_or(byte));
+        at += if escaped.is_some() { 3 } else { 1 };
+    }
+    out
+}
+
+/// The length of a doctype with the space and comments before it, or 0.
+fn doctype_end(html: &str) -> usize {
+    let mut rest = html.trim_start_matches('\u{feff}');
+    loop {
+        rest = rest.trim_ascii_start();
+        match rest.strip_prefix("<!--").and_then(|c| c.split_once("-->")) {
+            Some((_, after)) => rest = after,
+            None => break,
+        }
+    }
+    rest.get(..9)
+        .filter(|start| start.eq_ignore_ascii_case("<!doctype"))
+        .and_then(|_| rest.find('>'))
+        .map_or(0, |end| html.len() - rest.len() + end + 1)
+}
+
 fn value<'a>(plan: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str> {
     let row = crate::plan::first_prop(plan, node, prop)?;
     crate::routes::split::literal_value(plan, row.expr)
@@ -118,7 +187,7 @@ pub fn managed(plan: &Plan, node: &NodesRow) -> bool {
 fn declared_origins(policy: &serde_json::Value) -> Result<BTreeSet<String>, &'static str> {
     const FIELDS: &str =
         "Set exactly one of web_previews.origin or a nonempty web_previews.origins list.";
-    const CANONICAL: &str = "Each web_previews origin must be a canonical HTTPS or loopback HTTP origin without a path.";
+    const CANONICAL: &str = "Each web_previews origin must be a canonical HTTPS or loopback HTTP origin without a path, or \"data:\" for local documents.";
     let entries = match (policy.get("origin"), policy.get("origins")) {
         (Some(origin), None) => std::slice::from_ref(origin),
         (None, Some(serde_json::Value::Array(origins))) if !origins.is_empty() => {
@@ -130,8 +199,9 @@ fn declared_origins(policy: &serde_json::Value) -> Result<BTreeSet<String>, &'st
         .iter()
         .map(|entry| {
             let text = entry.as_str().ok_or(CANONICAL)?;
-            url_origin(text)
-                .filter(|origin| origin == text)
+            (text == LOCAL)
+                .then(|| LOCAL.to_string())
+                .or_else(|| url_origin(text).filter(|origin| origin == text))
                 .ok_or(CANONICAL)
         })
         .collect()
@@ -181,10 +251,28 @@ fn frame_origin(
             _ => return Err("A preview frame delivers load and message handlers."),
         }
     }
-    let literal = value(plan, node, PropId::Src)
+    let source = value(plan, node, PropId::Src);
+    let only_local = declared.is_some_and(|o| o.iter().eq([LOCAL]));
+    let local = match source {
+        Some(source) => source
+            .get(..LOCAL.len())
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case(LOCAL)),
+        None => only_local,
+    };
+    if local {
+        // The document inherits the page's policy, which can refuse its scripts.
+        if !tokens.is_empty() {
+            return Err("A local document runs no scripts and sends no forms on the web. Use sandbox=\"\", or a hosted page for a preview that needs them.");
+        }
+        if source.is_some_and(|source| local_document(source).is_none()) {
+            return Err("A local document needs a data:text/html source with UTF-8 text, plain or in base64.");
+        }
+        return Ok(source.map(|_| LOCAL.into()));
+    }
+    let literal = source
         .map(|s| {
             url_origin(s).ok_or(
-                "A preview src must be an absolute HTTPS or loopback HTTP URL without credentials.",
+                "A preview src must be an absolute HTTPS or loopback HTTP URL without credentials, or a data:text/html document.",
             )
         })
         .transpose()?;
@@ -193,7 +281,7 @@ fn frame_origin(
             Err("The preview src must use an origin declared in web_previews.")
         }
         None if literal.is_none() || tokens.contains("allow-same-origin") => {
-            Err("Set web_previews.origin or web_previews.origins in app.json for bound URLs and allow-same-origin frames.")
+            Err("Set web_previews.origin or web_previews.origins in app.json for bound URLs and allow-same-origin frames. For bound data:text/html documents, set web_previews.origin to \"data:\".")
         }
         _ => Ok(literal),
     }
@@ -229,6 +317,7 @@ impl Previews {
             origins: BTreeSet::new(),
             live: false,
             messages: false,
+            local: false,
         };
         for (site, node) in plan
             .view_nodes()
@@ -244,6 +333,7 @@ impl Previews {
                 error.range = crate::provenance::range(map, site, app).ok();
                 Box::new(error)
             })?;
+            frames.local |= managed(plan, &node) && origin.as_deref() == Some(LOCAL);
             match origin {
                 Some(origin) => {
                     frames.origins.insert(origin);
@@ -254,7 +344,9 @@ impl Previews {
             frames.messages |= hears(plan, &node);
         }
         if has_bound_src {
-            frames.origins.extend(declared.into_iter().flatten());
+            let declared = declared.unwrap_or_default();
+            frames.local |= declared.contains(LOCAL);
+            frames.origins.extend(declared);
         }
         Ok(frames)
     }
@@ -268,12 +360,12 @@ impl Previews {
         if self.origins.is_empty() {
             return String::new();
         }
-        let origins = self
-            .origins
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(" ");
+        let list = |local: bool| {
+            let origins = self.origins.iter().map(String::as_str);
+            let listed = origins.filter(|origin| local || *origin != LOCAL);
+            listed.collect::<Vec<_>>().join(" ")
+        };
+        let origins = list(true);
         let mut head =
             format!(r#"<meta http-equiv="Content-Security-Policy" content="frame-src {origins}">"#);
         let marker = crate::sanitize::escape_inline_style(&format!(
@@ -296,7 +388,8 @@ impl Previews {
                 "element.part.add('frame');"
             };
             let source = include_str!("preview.js");
-            let module = crate::routes::select_template(source, "preview.keep", self.messages)
+            let module = crate::routes::select_template(source, "preview.keep", self.messages);
+            let module = crate::routes::select_template(&module, "preview.local", self.local)
                 .replace("/*preview.part*/", part)
                 .replace("/*preview.warn*/", if development { DROPPED } else { "" })
                 .into_bytes();
@@ -304,6 +397,7 @@ impl Previews {
                 "exact-preview.{}.mjs",
                 crate::modules::digest([("", &*module)])
             );
+            let origins = list(self.local);
             head.push_str(&format!(r#"<style>:where(exact-preview[data-exact-preview]){{display:inline-block}}</style><script type="module" src="/{address}" data-preview-origins="{origins}"></script>"#));
             assets.insert(address, module);
         }
