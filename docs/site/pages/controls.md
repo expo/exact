@@ -85,6 +85,23 @@ On macOS, `button "Review now" buttonStyle="bordered-prominent" press=review` is
 
 On macOS, `plain` and `borderless` hide the bezel. AppKit also draws the four glass styles.
 
+On iOS and macOS, `-exact-corner-style="circle"` gives a native button with a single symbol a natural size that is as wide as it is high:
+
+```contract
+component App:
+  state open = true
+  action close:
+    open = false
+  view:
+    button buttonStyle="bordered" aria-label="Close" -exact-corner-style="circle" press=close:
+      image "symbol:close"
+```
+
+- A `column` stretches the button to its own width by default. Add `align-self="flex-start"` to the button there.
+- `exact check` refuses `-exact-corner-style="circle"` on a button with a `text`, without a single symbol `image` or `progress`, or in a `header` or a bottom toolbar (`lower-button-style-attr`).
+- The web, Android, Linux and Windows refuse it too. For a round button there, write `button appearance="none" aria-label="Close" display="flex" align-items="center" justify-content="center" width=44 height=44 border-radius=22`, with a `background-color` and the same `image` inside.
+- An app for both groups of hosts can keep the two buttons in [a file for each platform](contract.md#use-another-file-on-one-platform).
+
 On Android, `filled` and `bordered-prominent` use the accent with a contrasting label. `tinted` and `bordered-tinted` use a lighter wash of the accent, `gray` uses a secondary fill and `bordered` draws an outline. The glass styles use a translucent fill. The other styles show just the caption.
 
 On Linux, `filled`, `bordered-prominent`, `prominent-glass` and `prominent-clear-glass` fill GTK's button with the nearest `accent-color`, with a contrasting label. Without an `accent-color`, the button takes the [`suggested-action`](https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/style-classes.html) look of the system. A disabled one is GTK's disabled button, without the accent, and one with `destructive=true` takes GTK's [`destructive-action`](https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/style-classes.html) look. `plain` and `borderless` hide the face until the pointer is over it, and the other styles are GTK's plain button.
@@ -315,7 +332,24 @@ The options can come from state or a `resource` through a `for`. Give an `option
 
 On iOS and macOS, `option "東京" value="東京" title="とうきょう"` shows the reading on a second line. Type `とう` and choose the row, or highlight it with an arrow key and press Return. Only `東京` goes into the field. On macOS, Escape dismisses the list and keeps the draft. Disabled options remain visible and cannot be chosen. The browser chooses how to show suggestions on the web.
 
-On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Only the web offers suggestions in these pickers. Android, Linux and Windows refuse `list` on a text field. Show a `button` for each suggestion below the field there.
+On the web, `list` also works with `type="date"`, `"time"`, `"datetime-local"` and `"color"`. The browser's picker then offers the options. Write each `value` as the field holds it, such as `option "Christmas Eve" value="2026-12-24"`. Android, Linux and Windows refuse `list` on a text or date field. macOS also refuses it on a date field. Show a `button` for each suggestion below the field there.
+
+On iOS, `list` on a date input puts a dot under each suggested day. To let someone open only days with a reading session, add `-exact-list-only=true` to the date input.
+
+```contract
+component App:
+  state day = "2026-03-12"
+  state history: string[] = ["2026-03-08", "2026-03-12"]
+  view:
+    column:
+      input type="date" list="sessions" -exact-list-only=true bind=day aria-label="Reading history"
+      datalist id="sessions":
+        for d in history key=d:
+          option value=d
+      text `Reading on ${day}`
+```
+
+Each value is a local calendar day in `YYYY-MM-DD` form. Disabled options, invalid dates and days outside `min` and `max` get no dot. Updating `history` while the calendar is open keeps the visible month and selected day and sends no `input` or `change`. Omit `-exact-list-only` to allow any day in range. Only iOS supports this restriction.
 
 ## Edit a record field
 
@@ -456,6 +490,36 @@ component App:
 Give each option its own `value`. Labels can repeat. If the action leaves the state as it was, the browser's selection goes back to it. On the web, a `select` without `value` or `bind` starts at its first enabled option and keeps what a person chooses, also when the action changes something else. `select multiple` takes no `value`, `input` or `bind`. For an `Id<T>`, write `value=formatId(id)`.
 
 `exact check` refuses `select multiple` on every host but the web. There, write a switch (`input type="checkbox" switch`) for each choice, or a `select` of one value.
+
+### Open a long list of choices as a page
+
+On iOS, a `select` opens a menu. When the choices are too many for a menu, write `navigationPresentation="push"` on the `select`. Its row then opens the choices as a page of the navigation stack, with a checkmark on the current one:
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  state voice = "Aria"
+  state voices = ["Aria", "Bruno", "Clara", "Daniel", "Elena", "Felix"]
+  view:
+    main navigationKey=`${top(nav).id}` position="absolute" inset=0:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header:
+            text "Reading" role="heading" aria-level=1
+          list listStyle="grouped" flex=1 min-height=0:
+            section:
+              label:
+                text "Voice"
+                select bind=voice navigationPresentation="push":
+                  for name in voices key=name:
+                    option name value=name
+```
+
+Choosing a voice delivers `change` once and returns to the form. The headings of `optgroup`s and the second lines of options show on the page as they do in the menu. Back returns without a `change`. The page also closes when its `select` leaves the page, turns `disabled` or `inert`, or the app itself goes to another page. In a system tab bar it stays open while the person looks at another tab. The page is no route, so it has no URL and the router's stack does not include it.
+
+The attribute takes only the literal `"push"` (`lower-attr-value`). The `select` keeps its menu where it is outside a navigation stack, such as in a dialog, and on the web, macOS, Linux and Windows. Android refuses a labelled `select`, with or without the attribute. Linux and Windows take fixed options only, so write out each `option` there.
 
 ### Choose one entity by its ID
 
@@ -639,7 +703,7 @@ A `keydown`, `keycapture` or `keyup` action on the group or on an element inside
 
 On macOS, the one stop of a group follows the [Keyboard Navigation setting](accessibility.md#focus) as a single button does. `tabindex=0` on one of its buttons makes the group a stop without that setting.
 
-Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. iOS refuses the two roles in either case. A toolbar with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom) is a native bar and needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
+Android, Linux and Windows do not supply these keys yet, so `exact check` warns `lower-role-keys` there unless you write the `keydown` action. iOS takes `role="grid"` as a named group without these keys, and refuses the rows and cells in it. It refuses `role="toolbar"`, except with [`toolbarPlacement`](navigation.md#put-actions-and-search-at-the-bottom), which makes a native bar that needs no keys. For an app that also ships on one of these four, write `role=(page.platform == "web" || page.platform == "macos" ? "toolbar" : "group")`, with `resource page = exactPage() as shape Page`. In a group, each button is a Tab stop as elsewhere on that host.
 
 ## Press a widget on the web
 
@@ -801,12 +865,12 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 
 | Roles | Refused on |
 | --- | --- |
-| `banner`, `combobox`, `contentinfo`, `figure`, `form`, `log`, `region`, `slider`, `timer`, `treegrid`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
-| `article`, `complementary`, `dialog`, `grid`, `gridcell`, `listbox`, `main`, `meter`, `navigation`, `note`, `row`, `search`, `table`, `toolbar`, `tooltip`, `tree` and `treeitem` | iOS |
+| `banner`, `combobox`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, `treegrid`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
+| `article`, `complementary`, `gridcell`, `main`, `meter`, `navigation`, `note`, `row`, `table`, `toolbar`, `tooltip`, `tree` and `treeitem` | iOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
 | `img` | macOS |
 
-These roles pass on every host: `alert`, `group`, `heading`, `list`, `listitem`, `progressbar`, `radiogroup`, `separator`, `status`, `tablist` and `tabpanel`, and on a button, `button`, `checkbox`, `link`, `radio`, `switch` and `tab`.
+These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `list`, `listbox`, `listitem`, `log`, `progressbar`, `radiogroup`, `search`, `separator`, `status`, `tablist` and `tabpanel`, and on a button, `button`, `checkbox`, `link`, `radio`, `switch` and `tab`. `searchbox` passes on an `input` on every host.
 
 ## Accent colour on controls
 
@@ -826,6 +890,8 @@ component App:
 ```
 
 With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in `app.json`, this app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows. Plain `exact check` and `exact check macos` warn that macOS draws the switch and the slider in the system accent. Without the `host` keys, `exact check` does not warn.
+
+`caret-color` colours the insertion point in the text fields of an element, on the web, iOS, macOS, Android and Linux. On iOS the selection, its handles and the button above the keyboard take the same colour, because UIKit draws them all in the tint of the field.
 
 ## Content helpers
 

@@ -1,3 +1,5 @@
+// Android's own layout of wrapped lines, on an emulator or a phone. README.md beside this file builds and installs it.
+//     adb shell am instrument -w org.exact.lineheight/exact.android.LineHeightTest
 package exact.android
 
 import android.app.Activity
@@ -214,6 +216,108 @@ internal fun checkEditors(
     }
 }
 
+private val gap = Float.fromBits(Int.MIN_VALUE or (4 * 64))
+
+private fun checkSpacing(
+    context: Context, fonts: ExactFontRegistry, draw: CanvasPrimitives, measurer: TextMeasurer,
+    density: Float, failures: MutableList<String>,
+) {
+    val room = (4 * density).toInt()
+    for (family in listOf(0, 8)) {
+        val paint = measurer.paintFor(16f, 400, family, false, false, 0f)
+        fun measure(text: String, line: Float, limit: Int = 0) = FloatArray(3).also {
+            measurer.measure(text, 16f, 400, family, false, line, 0f, false, 300f, limit, it)
+        }
+        fun expect(ok: Boolean, message: String) {
+            if (!ok) failures.add("density=$density family=$family $message")
+        }
+        val canvas = Canvas()
+        val latin = SceneNode(1).apply {
+            text = "Café – don’t"
+            fontSize = 16f
+            fontFamily = family
+        }
+        draw.drawTextFast(canvas, latin, 300 * density, Color.BLACK)
+        expect(latin.cachedLayout == null, "Latin label needed a layout")
+        for (text in listOf("山", "One\n山\nthree")) {
+            val normal = measure(text, 0f)
+            val spaced = measure(text, gap)
+            val count = text.count { it == '\n' }
+            expect(spaced[1] == normal[1] + count * 4 && spaced[2] == normal[2],
+                "gap changed ${normal.toList()} to ${spaced.toList()}")
+            val node = SceneNode(1).apply {
+                kind = KIND_TEXT
+                this.text = text
+                fontFamily = family
+                fontSize = 16f
+                lineHeight = gap
+                width = 300f
+                textAlign = 1
+            }
+            draw.drawTextFast(canvas, node, node.width * density, Color.BLACK)
+            if (family == 8 && Build.VERSION.SDK_INT < 33) continue
+            val layout = node.cachedLayout
+            if (layout == null) {
+                failures.add("missing fallback layout at $density in $family")
+                continue
+            }
+            if (count == 0) {
+                expect(draw.linesOf(node, Color.BLACK) { _, _ -> } === layout, "selection rebuilt the label")
+                val cache = TextMeasurer::class.java.getDeclaredField("drawPaints").apply { isAccessible = true }
+                val paints = cache.get(measurer) as MutableMap<*, *>
+                paints.clear()
+                draw.drawTextFast(canvas, node, node.width * density, Color.BLACK)
+                expect(paints.isEmpty(), "redrawing a cached layout requested another paint")
+            }
+            val reference = StaticLayout.Builder.obtain(text, 0, text.length, paint, layout.width)
+                .setIncludePad(false).setUseLineSpacingFromFallbacks(true).build()
+            val last = layout.getLineBaseline(count)
+            val trimmed = measure(text, gap, Int.MIN_VALUE)
+            expect(trimmed[1] == last / density && trimmed[2] == layout.getLineBaseline(0) / density,
+                "trimmed at ${trimmed.toList()} for last baseline $last")
+            if (family == 0) {
+                expect(normal[1] == ceil(reference.height / density) &&
+                    last == reference.getLineBaseline(count) + count * room, "fallback differs from StaticLayout")
+            } else {
+                val above = maxOf(18, (reference.getLineAscent(count / 2) / -density).roundToInt())
+                val height = count * 25 + above + 7
+                expect(normal[1] == height.toFloat() && layout.height == (height * density).roundToInt() + count * room,
+                    "fallback height ${normal[1]}, expected $height")
+            }
+        }
+        val pair = "H\nH"
+        for (grows in listOf(true, false)) {
+            val node = SceneNode(1).apply {
+                kind = KIND_FIELD
+                flags = FLAG_EDITABLE or FLAG_FIELD_MULTILINE
+                text = pair
+                fontSize = 16f
+                fontFamily = family
+                width = 200f
+                height = measure(pair, gap)[1]
+                fieldHints = FieldHints(if (grows) CONTENT_SIZING_BIT else 0, 0)
+            }
+            val scene = SceneState().apply {
+                roots = intArrayOf(node.id)
+                nodes[node.id] = node
+                editableIds.add(node.id)
+            }
+            val editors = Editors(context, scene, fonts, density)
+            fun lastBaseline(line: Float): Int {
+                node.lineHeight = line
+                scene.revision++
+                editors.layout()
+                val edit = editors.view(node.id)
+                expect(edit.maxLines != 1, "growing=$grows clipped second line in ${edit.height} px")
+                return edit.layout.getLineBaseline(1)
+            }
+            val normal = lastBaseline(0f)
+            val moved = lastBaseline(gap) - normal
+            expect(moved == room && lastBaseline(0f) == normal, "growing=$grows second line moved $moved px")
+        }
+    }
+}
+
 class LineHeightTest : Instrumentation() {
     override fun onCreate(arguments: Bundle?) {
         Native.ensureLoaded()
@@ -229,6 +333,7 @@ class LineHeightTest : Instrumentation() {
                 val nodes = scene.nodes.values.filter { it.kind == KIND_TEXT || it.kind == KIND_FIELD }
                 check(nodes.size == 21)
                 if (registry != null) {
+                    checkSpacing(targetContext, registry, draw, measurer, density, failures)
                     checkNormalLines(draw, nodes, density, failures)
                     checkParagraphs(draw, measurer, density, failures)
                     checkEditors(targetContext, registry, measurer, density, failures)

@@ -86,7 +86,7 @@ fn controls_changed_under_a_page_work_when_it_goes_on_a_worker() {
 
 fn exercise_covered(out: &str, rows: &str) {
     let app = tempfile::tempdir().unwrap();
-    let manifest = r#"{"app": {"name": "Covered", "id": "org.example.covered"}}"#;
+    let manifest = r#"{"app": {"name": "Covered", "id": "org.example.covered"},"host":{"macos":{"keyboardNavigation":true}}}"#;
     std::fs::write(app.path().join("app.json"), manifest).unwrap();
     let source = [include_str!("covered.contract"), rows].concat();
     std::fs::write(app.path().join("app.contract"), source).unwrap();

@@ -128,6 +128,8 @@ pub struct DialogTailRow {
     #[cfg(exact_dialog_backdrop)]
     pub backdrop: Option<[u32; 2]>,
     pub grabber: u8,
+    /// None follows the window's colour scheme.
+    pub panel_dark: Option<bool>,
     /// The first page of a modal route's group, or zero for a dialog.
     #[cfg(any(exact_route_sheets, not(exact_core_product)))]
     pub root: u32,
@@ -592,6 +594,7 @@ fn build_dialog_tail(
             #[cfg(exact_dialog_backdrop)]
             backdrop: backdrop(engine, snapshot, id, _dark),
             grabber: dlg.grabber.min(2) as u8,
+            panel_dark: crate::material::scoped_dark(snapshot, id),
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             root: 0,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
@@ -605,7 +608,7 @@ fn build_dialog_tail(
     // The session keeps stack order. Rows follow the node order of hidden_roots.
     let mut open_stack = state.open_ids();
     open_stack.retain(|id| rows.binary_search_by_key(id, |row| row.node).is_ok());
-    state.add_route_rows(&mut rows, &mut open_stack);
+    state.add_route_rows(snapshot, &mut rows, &mut open_stack);
     DialogTail {
         dialogs: rows,
         open_stack,
@@ -676,7 +679,9 @@ pub(crate) fn encode_dialog_tail(
         #[cfg(exact_popover_anchor)]
         let presentation = presentation + u8::from(row.place.is_some());
         buf.push(presentation);
-        buf.push(row.grabber);
+        // The low two bits hold the grabber, the next two the panel's colour scheme.
+        let scheme = row.panel_dark.map_or(0, |dark| 1 + u8::from(dark));
+        buf.push(row.grabber | (scheme << 2));
         #[cfg(any(exact_route_sheets, not(exact_core_product)))]
         {
             buf.extend_from_slice(&row.root.to_le_bytes());
@@ -740,7 +745,11 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
         let commanded = row.u8().ok().filter(|&value| value <= 2)?;
         let closedby = row.u8().ok()?;
         let presentation = row.u8().ok().filter(|&value| value <= PRESENTATIONS)?;
-        let grabber = row.u8().ok().filter(|&value| value <= 2)?;
+        let panel = row.u8().ok()?;
+        let grabber = panel & 3;
+        if grabber == 3 || panel >> 2 > 2 {
+            return None;
+        }
         #[cfg(any(exact_route_sheets, not(exact_core_product)))]
         let root = row.u32().ok()?;
         Some(DialogTailRow {
@@ -754,6 +763,7 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
             #[cfg(any(exact_popovers, not(exact_core_product)))]
             popover: presentation >= 2,
             grabber,
+            panel_dark: (panel >> 2 != 0).then_some(panel >> 2 == 2),
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]
             root,
             #[cfg(any(exact_route_sheets, not(exact_core_product)))]

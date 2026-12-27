@@ -719,6 +719,7 @@ pub(super) fn supports_open_paint(
     use exact_core_plan::paint::PaintField as F;
     field.is_some_and(F::supports_open_scalar)
         || host == AdmissionHost::AppKit && id == StyleId::PlaceholderColor
+        || host == AdmissionHost::UIKit && field == Some(F::CaretColor)
         || matches!(host, AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
             && matches!(
                 field,
@@ -877,8 +878,9 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                     words.push((key, text.into(), String::new()));
                 }
             }
-            for (head, tail, _) in lengths.terms {
-                words.push((key, head, tail));
+            for term in lengths.terms {
+                let (head, tails) = term.pieces.split_first().expect("a text before the number");
+                words.push((key, head.clone(), tails.join("0")));
             }
             if !by_platform && !lengths.unread.is_empty() {
                 pending.push((key, b, lengths.unread));
@@ -948,7 +950,7 @@ pub fn length_refusals(p: &Plan, links: super::Links) -> impl Iterator<Item = Pr
                 Some(name) if live => (
                     format!("style.{names}"),
                     format!("The product cannot link this computed `{name}()` for {names}."),
-                    "Use one live number, as in `calc(50% - ${gap}px)`. Write a zero length as 0px.",
+                    "Use one live number, as in `calc(50% - ${gap}px)`, or add two in one unit, as in `calc(${a}px + ${b}px)`. Write a zero length as 0px.",
                 ),
                 _ => (COMPUTED.into(), format!("The product cannot read a length computed for {names}."), LENGTH_REPAIR),
             };

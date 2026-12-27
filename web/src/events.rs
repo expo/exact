@@ -901,7 +901,9 @@ fn runtime_for(
     removal.push_if(resize, include_str!("resize.js"));
     let intersect = kinds.contains(&EventKind::Intersect);
     if intersect {
-        removal.push_str(&compact_script(include_str!("intersect.js")));
+        let intersect = include_str!("intersect.js");
+        let intersect = select_template(intersect, "windows", hooks.window_rows);
+        removal.push_str(&compact_script(&intersect));
     }
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
         let owner = pick(pointers, "pointerOwner??");

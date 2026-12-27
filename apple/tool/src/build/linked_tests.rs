@@ -99,6 +99,26 @@ fn a_build_takes_the_last_link_only_while_every_input_is_the_same() {
 }
 
 #[test]
+fn a_provider_reuses_only_the_same_rust_drawing() {
+    let dir = tempfile::tempdir().unwrap();
+    let object = dir.path().join("world-table-isolated.o");
+    fs::write(&object, "first").unwrap();
+    let inputs = || drawing_inputs(true, true, Some(&object));
+    let first = slot(dir.path(), "first");
+    link(&first, &inputs().unwrap(), "executable");
+    let same = slot(dir.path(), "same");
+    assert_eq!(same.restore(&inputs()).unwrap(), None);
+    fs::write(&object, "second").unwrap();
+    let next = slot(dir.path(), "changed");
+    assert_eq!(
+        next.restore(&inputs()).unwrap().as_deref(),
+        Some("the Rust drawing changed")
+    );
+    assert!(drawing_inputs(true, false, Some(&object)).is_err());
+    assert!(drawing_inputs(true, true, None).is_err());
+}
+
+#[test]
 fn a_file_saved_during_the_link_leaves_no_record() {
     let read = |text| Ok(digests(&[("Meter.swift", text)]));
     let denied = || Err("Meter.swift: denied".into());
@@ -186,7 +206,6 @@ fn an_icon_in_a_skipped_folder_is_an_input() {
 fn a_widget_bundles_sources_and_assets_are_link_inputs() {
     let app = tempfile::tempdir().unwrap();
     let mut manifest = contract::Manifest::default();
-    manifest.json = serde_json::json!({"host": {"ios": {"widgetBundle": "ios/Widgets"}}});
     let files = [
         ("ios/Widgets/Widget.swift", "first"),
         ("ios/Widgets/Art.xcassets/Contents.json", "{}"),
@@ -196,9 +215,15 @@ fn a_widget_bundles_sources_and_assets_are_link_inputs() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
     }
-    let mut inputs = Digests::new();
-    widget_inputs(app.path(), &manifest, &mut inputs).unwrap();
-    assert_eq!(inputs, digests(&files));
+    for bundle in [
+        serde_json::json!("ios/Widgets"),
+        serde_json::json!({"folder":"ios/Widgets", "product":"ShelfKit"}),
+    ] {
+        manifest.json = serde_json::json!({"host": {"ios": {"widgetBundle": bundle}}});
+        let mut inputs = Digests::new();
+        widget_inputs(app.path(), &manifest, &mut inputs).unwrap();
+        assert_eq!(inputs, digests(&files));
+    }
 }
 
 #[test]

@@ -151,7 +151,9 @@ final class Snapshot {
     default: return nil
     }
   }
-  func parent(_ id: UInt32) -> Int64 { -1 }
+  func parent(_ id: UInt32) -> Int64 {
+    childIDs.first { $0.value.contains(id) }.map { Int64($0.key) } ?? -1
+  }
   var childIDs: [UInt32: [UInt32]] = [:]
   func children(_ id: UInt32) -> [UInt32] { childIDs[id] ?? [] }
   func firstChild(_ id: UInt32) -> UInt32? { children(id).first }
@@ -165,6 +167,7 @@ final class SessionView: UIView {
   var paintOrderNodes = Set<UInt32>()
   var recyclePool: AnyObject?
   var installedColourScopes = Set<UInt32>()
+  var barChanges = Set<UInt32>()
   var mountedRoots: [UInt32] = []
   var viewportGroundUpdates = 0
   func placement(_ id: UInt32) -> (UIView, CGRect)? {

@@ -12,6 +12,8 @@ use exact_scene::Snapshot;
 mod android_cases;
 #[path = "support/borders.rs"]
 mod borders;
+#[path = "support/clip_choice.rs"]
+mod clip_choice;
 #[path = "support/description_margins.rs"]
 mod description_margins;
 #[path = "support/indexed.rs"]

@@ -40,9 +40,13 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     let label = snapshot.name(id)
     setTitle(label.isEmpty ? "Choose File" : label, for: .normal)
     accessibilityLabel = currentTitle
-    isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
+    isEnabled = node.flags & SceneFlag.disabled == 0
     flags = (snapshot.row(id, .formcontrol) as ExactSceneFormControl?)?.flags ?? 0
     types = PickedFiles.types(snapshot.text(id), owner: host)
+  }
+
+  override var isUserInteractionEnabled: Bool {
+    didSet { if !isUserInteractionEnabled { retire() } }
   }
 
   override func didMoveToSuperview() {

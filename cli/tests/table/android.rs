@@ -1184,7 +1184,7 @@ component App:
         };
         out.findings.iter().map(lines).collect::<Vec<_>>()
     };
-    assert_eq!(warned("exact check android"), [vec![16, 23], vec![17]]);
+    assert_eq!(warned("exact check android"), [[17], [23]]);
     assert!(warned("exact check ios").is_empty());
 }
 

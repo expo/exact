@@ -1159,19 +1159,14 @@ component App:
   view:
     column:
       button "Flip" press=flip
-      Badge(label="First")
-      Badge(label="Second")
       view gesture="pan" animation="fade 1s" translate="9px 0px" transition=(still ? "none" : "translate 1s linear")
       view gesture="pan" translate="9px 0px" scale=2 rotate="90deg" transition="translate 1s linear, scale 2s linear, rotate 3s linear"
       view gesture="pan" translate="9px 0px"
-
-component Badge(label: string):
-  view:
-    text label
 "#;
     let keyframes = cfg!(exact_android_keyframes);
     for (still, first) in [("false", 8), ("true", 32 | 512)] {
         let plan = contract::compile(&source.replace("STILL", still)).unwrap();
+        assert!(plan.component_defs.is_empty());
         let viewport = Viewport {
             width: 390.,
             height: 844.,
@@ -1203,6 +1198,67 @@ component Badge(label: string):
         let gestures = snapshot.rows::<exact_scene::Gesture>();
         assert!(gestures.values().all(|(gesture, _)| gesture.tx == 9.));
     }
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_transforms))]
+#[test]
+fn a_fixed_none_shows_a_write_at_once_and_an_omitted_timing_springs() {
+    use crate::{FixedMeasure, SafeAreaInsets, Session, Viewport};
+    let plan = contract::compile(
+        r#"component App:
+  state x = 0
+  state zoom = 1
+  action place(nx: number, ny: number, scale: number, vx: number, vy: number, vs: number):
+    x = nx
+    zoom = scale
+  action fit(cw: number, ch: number, w: number, h: number):
+    zoom = zoom
+  action move:
+    x = 80
+    zoom = 2
+  view:
+    column:
+      button "Move" press=move
+      view gesture="pan" translate=`${x}px 0px` transition="none"
+      view gesture="pan" translate=`${x}px 0px`
+      view gesture="pan" translate=`${x}px 0px` transition="opacity 1s"
+      view:
+        view id="photo" translate=`${x}px 0px` scale=zoom transition="none":
+          view transformDragFor="photo" transformrelease=place transformgeometry=fit
+"#,
+    )
+    .unwrap();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let insets = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan.encode(), 1, viewport, insets, FixedMeasure).unwrap();
+    session.take_and_acknowledge_delta().unwrap();
+    let snapshot = session.snapshot();
+    let rows = snapshot.rows::<exact_scene::Transform>();
+    // `CanvasMotion.clocks` reads the one flag that these curves give the box.
+    let off = |node: u32| {
+        (snapshot.row::<exact_scene::Transform>(node))
+            .is_some_and(|(t, _)| t.transitions & 7 != 0 && t.scale_timing.curve == u32::MAX)
+    };
+    let boxes: Vec<_> = (snapshot.rows::<exact_scene::Gesture>().values())
+        .filter(|(gesture, _)| gesture.target_depth == 0)
+        .map(|(gesture, _)| off(gesture.node))
+        .collect();
+    assert_eq!(boxes, [true, false, false]);
+    let still = rows.values().filter(|(t, _)| off(t.node)).count();
+    assert_eq!(still, 2, "the first box and the photo");
+
+    let [fixed, omitted] = [NONE, OWN].map(|row| {
+        let mut s = photo();
+        clock(&mut s, [row; 3], 0.);
+        assert!(s.observe_style(8, 0, 80., 0., 0.));
+        s.sample_transform(8, 0.)
+    });
+    assert_eq!((fixed.0[0], fixed.1), (80., false));
+    assert_eq!((omitted.0[0], omitted.1), (0., true));
 }
 
 #[test]

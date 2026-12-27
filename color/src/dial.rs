@@ -2,9 +2,39 @@
 //! numbers left when a design folds, the colour they give at a value of the
 //! dial, and their one CSS text.
 
-use crate::{wrap, Space, Wide};
-use alloc::{borrow::ToOwned, format, string::String};
+use crate::{mix::interpolate, wrap, Interpolation, MixSpace, Parsed, Space, Wide};
+use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 use exact_num::{css_f64, js, push_js};
+
+/// A colour that follows a dial.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Colour {
+    /// An `oklch()` colour.
+    One(Formula),
+    /// A `color-mix()` with one or two of those.
+    Mix(Mix),
+}
+
+/// A `color-mix()` of two colours, at least one of which follows the dial.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mix {
+    /// The space and the way round the hues.
+    pub how: Interpolation,
+    /// The two colours. Both follow the same dial, where both do.
+    pub sides: [MixSide; 2],
+    /// The percentage of each, 0–100. Their sum is above 0, and below 100 it
+    /// is also an opacity (CSS Color 5 §2.1).
+    pub shares: [f64; 2],
+}
+
+/// One colour of a [`Mix`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MixSide {
+    /// A colour that no dial changes, with no missing component.
+    Fixed(Wide),
+    /// A colour that follows the dial.
+    Dial(Formula),
+}
 
 /// An `oklch()` colour whose hue, and perhaps chroma, follow a dial.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -37,6 +67,92 @@ pub enum Hue {
 /// dial's name is a letter or `_`, then letters, digits, `_` and `-`, which
 /// CSS needs no escape for here.
 const PROPERTY: &str = "var(--exact-dial-";
+
+impl Colour {
+    /// The colour where the dial is `v`.
+    pub fn at(&self, v: f64) -> Wide {
+        match self {
+            Colour::One(formula) => formula.at(v),
+            Colour::Mix(mix) => mix.of(mix.sides.map(|side| match side {
+                MixSide::Fixed(colour) => colour,
+                MixSide::Dial(formula) => formula.at(v),
+            })),
+        }
+    }
+
+    /// The canonical CSS text, which [`Colour::parse`] reads back to the
+    /// same bits: the dial `hue` is written `var(--exact-dial-hue)`.
+    pub fn css(&self, dial: &str) -> String {
+        match self {
+            Colour::One(formula) => formula.css(dial),
+            Colour::Mix(mix) => {
+                let mut out = format!("color-mix({}", mix.how.css());
+                for (side, share) in mix.sides.iter().zip(mix.shares) {
+                    let colour = match side {
+                        MixSide::Fixed(colour) => colour.css(),
+                        MixSide::Dial(formula) => formula.css(dial),
+                    };
+                    out += &format!(", {colour} {}%", js(share));
+                }
+                out.push(')');
+                out
+            }
+        }
+    }
+
+    /// The colour and the dial's name in a text [`Colour::css`] wrote of a
+    /// colour within its fields' bounds; no other text is read.
+    pub fn parse(text: &str) -> Option<(Colour, &str)> {
+        if !text.starts_with("color-mix(") {
+            let (formula, dial) = Formula::parse(text)?;
+            return Some((Colour::One(formula), dial));
+        }
+        let (mix, dial) = mix(text)?;
+        let colour = Colour::Mix(mix);
+        (mix.bounded() && colour.css(dial) == text).then_some((colour, dial))
+    }
+}
+
+impl Mix {
+    /// The mix where its two colours are these.
+    pub fn of(&self, [a, b]: [Wide; 2]) -> Wide {
+        let [p, q] = self.shares;
+        let mixed = interpolate(&a, &b, q / (p + q), self.how);
+        let (space, c) = match self.how.space {
+            // A colour is not kept in these two, so it leaves as `srgb`.
+            space @ (MixSpace::Hsl | MixSpace::Hwb) => (
+                Space::Srgb,
+                MixSpace::Srgb.from_linear_srgb(space.to_linear_srgb(mixed.c)),
+            ),
+            space => (space.own(), mixed.c),
+        };
+        let opacity = ((p + q) / 100.0).min(1.0);
+        Wide::new(space, c, (mixed.alpha * opacity).clamp(0.0, 1.0))
+    }
+
+    fn bounded(&self) -> bool {
+        let share = |share: &f64| (0.0..=100.0).contains(share);
+        self.shares.iter().all(share) && self.shares.iter().sum::<f64>() > 0.0
+    }
+}
+
+impl MixSide {
+    /// The colour of a fixed side, as the CSS text of `colour` reads; none
+    /// for a colour that no text gives back.
+    pub fn fixed(colour: Wide) -> Option<Wide> {
+        MixSide::read(&colour.css())
+    }
+
+    fn read(text: &str) -> Option<Wide> {
+        match crate::parse(text)? {
+            // `hsl()` and `hwb()` are legacy forms, read in their own components.
+            Parsed::Wide(read) | Parsed::Legacy(_, read) => {
+                (read.missing == [false; 4]).then_some(read)
+            }
+            Parsed::Current => None,
+        }
+    }
+}
 
 impl Formula {
     /// The colour where the dial is `v`.
@@ -104,18 +220,19 @@ pub fn follows(text: &str) -> bool {
     text.contains(PROPERTY)
 }
 
-/// `text`, a colour or a `light-dark()` pair, with each side that is a
-/// formula replaced by its colour where the dial has the value `at` gives.
-/// None when no side follows a dial.
+/// `text`, a colour or a `light-dark()` pair, with each side that follows a
+/// dial replaced by its colour where the dial has the value `at` gives. None
+/// when no side follows a dial.
 pub fn resolved(text: &str, at: impl Fn(&str) -> Option<f64>) -> Option<String> {
-    replaced(text, |_, formula, dial| Some(formula.at(at(dial)?).css()))
+    replaced(text, |_, colour, dial| Some(colour.at(at(dial)?).css()))
 }
 
-/// [`resolved`] with what `side` gives for each formula, whose dial it is
-/// told. A colour that is no pair, and the light one of a pair, is side 0.
+/// [`resolved`] with what `side` gives for each colour that follows a dial,
+/// whose name it is told. A colour that is no pair, and the light one of a
+/// pair, is side 0.
 pub fn replaced(
     text: &str,
-    mut side: impl FnMut(usize, Formula, &str) -> Option<String>,
+    mut side: impl FnMut(usize, Colour, &str) -> Option<String>,
 ) -> Option<String> {
     if !follows(text) {
         return None;
@@ -124,8 +241,8 @@ pub fn replaced(
         .strip_prefix("light-dark(")
         .and_then(|t| t.strip_suffix(')'))
     else {
-        let (formula, dial) = Formula::parse(text)?;
-        return side(0, formula, dial);
+        let (colour, dial) = Colour::parse(text)?;
+        return side(0, colour, dial);
     };
     let mut depth = 0;
     let comma = pair.find(|c| {
@@ -134,12 +251,43 @@ pub fn replaced(
     })?;
     let mut half = |index, text: &str| {
         let text = text.trim();
-        Formula::parse(text)
-            .and_then(|(formula, dial)| side(index, formula, dial))
+        Colour::parse(text)
+            .and_then(|(colour, dial)| side(index, colour, dial))
             .unwrap_or_else(|| text.to_owned())
     };
     let (light, dark) = (half(0, &pair[..comma]), half(1, &pair[comma + 1..]));
     Some(format!("light-dark({light}, {dark})"))
+}
+
+/// `color-mix(in <space>, <colour> P%, <colour> Q%)` and the name of the dial
+/// that one of its colours reads.
+fn mix(text: &str) -> Option<(Mix, &str)> {
+    let inner = text.strip_prefix("color-mix(")?.strip_suffix(')')?;
+    let (how, mut rest) = inner.split_once(", ")?;
+    let words: Vec<_> = how.split(' ').collect();
+    let (how, _) = Interpolation::parse(&words)?;
+    let mut name = None;
+    let mut next = || {
+        let mut depth = 0;
+        let end = rest.find(|c| {
+            depth += i32::from(c == '(') - i32::from(c == ')');
+            c == ')' && depth == 0
+        })?;
+        let (colour, tail) = rest.split_at(end + 1);
+        let (share, tail) = tail.strip_prefix(' ')?.split_once('%')?;
+        rest = tail.strip_prefix(", ").unwrap_or(tail);
+        let side = if follows(colour) {
+            let (formula, dial) = Formula::parse(colour)?;
+            name = Some(dial);
+            MixSide::Dial(formula)
+        } else {
+            MixSide::Fixed(MixSide::read(colour)?)
+        };
+        Some((side, css_f64(share)?))
+    };
+    let ((a, p), (b, q)) = (next()?, next()?);
+    let (sides, shares) = ([a, b], [p, q]);
+    Some((Mix { how, sides, shares }, name?))
 }
 
 fn is_name(dial: &str) -> bool {

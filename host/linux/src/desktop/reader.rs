@@ -8,7 +8,7 @@ use futures_channel::oneshot;
 use gtk4::{glib, prelude::*, Label, Overlay, Widget};
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     path::PathBuf,
     rc::{Rc, Weak},
     sync::{
@@ -44,14 +44,16 @@ impl crate::Http for Documents {
 
 impl Documents {
     /// Nothing for an app without an `iframe`.
-    pub(super) fn installed(plan: &exact_plan::Plan, images: &mut api::Images) -> Option<Self> {
+    pub(super) fn installed(
+        plan: &exact_plan::Plan,
+        documents: BTreeMap<u32, String>,
+    ) -> Option<Self> {
         exact_core_link::reader::selected(plan).then(|| {
-            let documents = std::mem::take(&mut images.documents).into_iter();
             let page = |(site, html): (u32, String)| {
                 let (html, scripts) = (html.into(), scripts(sandbox(plan, site)));
                 (site, Page::Document { html, scripts })
             };
-            Self(documents.map(page).collect())
+            Self(documents.into_iter().map(page).collect())
         })
     }
 

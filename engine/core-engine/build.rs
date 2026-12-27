@@ -29,6 +29,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_atom_press)");
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_later_rows)");
+    println!("cargo:rustc-check-cfg=cfg(exact_layout_pan)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_side)");
     println!("cargo:rustc-check-cfg=cfg(exact_font_smoothing)");
@@ -66,6 +67,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_own_spinbutton)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_neutral)");
+    println!("cargo:rustc-check-cfg=cfg(exact_select_push)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_thumbless)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
@@ -134,6 +136,9 @@ fn main() {
         println!("cargo:rustc-cfg=exact_markdown_runs");
     }
     if !product || enabled("CORE_DYNAMIC") {
+        if env::var_os("EXACT_ORIGIN_CODE").is_none() {
+            println!("cargo:rustc-cfg=exact_layout_pan");
+        }
         println!("cargo:rustc-cfg=exact_invokers");
         if enabled("NATIVE") && !enabled("HOST_APPKIT") {
             println!("cargo:rustc-cfg=exact_dynamic_slider_text");

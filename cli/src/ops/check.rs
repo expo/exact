@@ -19,12 +19,17 @@ const CANVAS_ROTATION: &str =
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 
-fn direct_profile(request: &Request) -> bool {
+pub(super) fn direct_profile(request: &Request) -> bool {
     request
         .args
         .get("profile")
         .and_then(|_| request.string("profile"))
         .is_none_or(|value| value.eq_ignore_ascii_case("direct"))
+}
+
+pub(super) fn uses_swift_provider(plan: &exact_plan::Plan) -> bool {
+    use exact_apple_tool::build::native_views::local;
+    local::has_calls(plan) || local::has_views(plan)
 }
 
 /// What a build says of `host.ios.minimumOS`. An app linked from a checkout can go lower than
@@ -65,9 +70,17 @@ fn check_standalone(
     let release = flag("release");
     let direct = direct_profile(request);
     let source_ios = standalone && direct && arg("sign-identity").is_none();
-    let prebuilt = |name| {
+    let prebuilt = |name: &str| {
         format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
     };
+    if host == "ios" && linked && !release && !source_ios && uses_swift_provider(plan) {
+        if let Some(key) = map
+            .admitted_manifest()
+            .and_then(|(m, _)| m.rust_drawing_keys().next())
+        {
+            return Err(prebuilt(&format!("A Swift provider alongside `{key}`")));
+        }
+    }
     let root = map.compiled_app_root();
     let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
     if keeps {
@@ -1122,6 +1135,18 @@ fn check_report(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
+        if host != "ios" {
+            for (id, key) in exact_core_plan::native_tables::media_parts(&plan, true) {
+                let name = key.trim_start_matches("prop.");
+                let hint = format!("Remove `{name}` from the audio or build a standalone iOS app.");
+                refuse(
+                    format!("The `{host}` host cannot play part of an audio file. {hint}"),
+                    Some(key.into()),
+                    Some(hint),
+                    [AdmissionSite::Binding(id)].into(),
+                );
+            }
+        }
         if matches!(host, "linux" | "windows") {
             for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
                 let name = key.trim_start_matches("prop.");

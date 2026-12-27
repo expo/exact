@@ -74,7 +74,7 @@ export function destroy() {}
 `;
 
 function publish(name, {title = 'One', offline = true, flags = [], source = pages(title, name === 'requests'),
-  modules = {'index.js': view}} = {}) {
+  modules = {'index.js': view}, assets = {}} = {}) {
   const app = join(dir, name + '-app'), out = join(dir, name);
   mkdirSync(join(app, 'modules/web'), {recursive: true});
   mkdirSync(join(app, 'assets'), {recursive: true});
@@ -85,6 +85,7 @@ function publish(name, {title = 'One', offline = true, flags = [], source = page
     mkdirSync(join(app, 'modules/web', file, '..'), {recursive: true});
     writeFileSync(join(app, 'modules/web', file), text);
   }
+  for (const [file, bytes] of Object.entries(assets)) writeFileSync(join(app, 'assets', file), bytes);
   writeFileSync(join(app, 'assets/mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>');
   const built = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app, '--out', out, '--json', ...flags], {cwd: root});
   expect(built.exitCode, built.stdout.toString() + built.stderr).toBe(0);
@@ -135,6 +136,8 @@ async function origin(host = null) {
 
 /** A browser that keeps what a site stored when it closes, and starts with an empty HTTP cache. */
 async function browser(name, engine = 'chromium') {
+  // Bun can close the pipe of an earlier browser when it collects it, after a new one has the same descriptor.
+  Bun.gc(true);
   const profile = join(dir, name + '-profile');
   for (const cache of httpCaches) rmSync(join(profile, cache), {recursive: true, force: true});
   const context = await playwright[engine].launchPersistentContext(profile, engine === 'chromium'
@@ -390,11 +393,11 @@ test('the worker leaves the app\'s own requests alone', async () => {
     const stored = await page.evaluate(async () => (await (await caches.open('exact-offline')).keys()).map(({url}) => new URL(url).pathname));
     expect(stored).not.toContain('/api');
 
-    // A part of a file and a request for a fresh answer ask the server while there is one.
+    // A request for a fresh answer asks the server while there is one.
     const file = '/' + Object.keys(known(join(dir, 'requests'))).find(name => name.endsWith('.svg'));
     const whole = readFileSync(join(dir, 'requests', file), 'utf8');
     const given = options => page.evaluate(async ([url, options]) => (await fetch(url, options)).text(), [file, options]);
-    for (const options of [{headers: {range: 'bytes=0-3'}, cache: 'reload'}, {cache: 'no-store'}]) {
+    for (const options of [{headers: {range: 'bytes=0-3'}, cache: 'no-store'}, {cache: 'no-store'}]) {
       site.requests.length = 0;
       await given(options);
       expect(site.requests).toContain(file);
@@ -521,6 +524,170 @@ test('a file left out is not kept when the host changes it', async () => {
     changed = false;
     expect(await words(context, site)).toBe('Words: apple');
     await until('the words are stored', async () => await storedWords(page) === 1);
+  } finally {
+    await context.close();
+    await site.stop();
+  }
+}, 120000);
+
+/** Half a minute of a tone, more than a browser loads ahead, as 16-bit PCM. */
+function tone() {
+  const rate = 44100, samples = rate * 30, out = Buffer.alloc(44 + samples * 2);
+  out.write('RIFF', 0);
+  out.writeUInt32LE(36 + samples * 2, 4);
+  out.write('WAVEfmt ', 8);
+  [16, 1 | 1 << 16, rate, rate * 2, 2 | 16 << 16].forEach((word, i) => out.writeUInt32LE(word, 16 + i * 4));
+  out.write('data', 36);
+  out.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) out.writeInt16LE(Math.round(9000 * Math.sin(i / 16)), 44 + i * 2);
+  return out;
+}
+const player = {
+  // `film.mp4` shows a picture for four seconds.
+  assets: {'talk.wav': tone(), 'film.mp4': readFileSync(join(import.meta.dir, 'fixtures/video-part/assets/numbers.mp4'))},
+  source: `component App:
+  state paused = true
+  action toggle:
+    paused = !paused
+  view:
+    column:
+      audio "assets/talk.wav" id="talk" paused=paused
+      video "assets/film.mp4" paused=paused muted=true width=128 height=32
+      button "Play" press=toggle
+`,
+};
+/** The published address and bytes of the sound. */
+const talk = site => {
+  const file = Object.keys(known(site)).find(file => file.endsWith('.wav'));
+  return ['/' + file, readFileSync(join(site, file))];
+};
+const storedSounds = (page, type = '.wav') => page.evaluate(async type =>
+  (await (await caches.open('exact-offline')).keys()).filter(({url}) => url.includes(type)).length, type);
+/** Whether the sound, or the film, goes on by itself from this second. */
+const playsFrom = (page, second, tag = 'audio') => page.evaluate(async ([second, tag]) => {
+  const sound = document.querySelector(tag);
+  sound.currentTime = second;
+  for (const end = performance.now() + 8000; performance.now() < end; await new Promise(done => setTimeout(done, 25))) {
+    if (sound.error) return sound.error.message;
+    if (!sound.seeking && sound.currentTime > second + 0.2) return true;
+  }
+  return `stands at ${sound.currentTime}`;
+}, [second, tag]);
+const part = (page, url, range, options) => page.evaluate(async ([url, range, options]) => {
+  const reply = await fetch(url, {...options, headers: {range}}).catch(() => null);
+  if (!reply) return null;
+  const bytes = new Uint8Array(await reply.arrayBuffer()), {status, headers} = reply;
+  return {status, range: headers.get('content-range'), type: headers.get('content-type'), length: headers.get('content-length'),
+    size: bytes.length, start: [...bytes.subarray(0, 100)]};
+}, [url, range, options]);
+
+for (const engine of engines) for (const [kind, offline] of [['stored', true], ['left-out', {except: ['assets/talk.wav', 'assets/film.mp4']}]])
+  test(`${engine} a sound and a film that are ${kind} play and seek without a connection`, async () => {
+    const name = `${engine}-sound-${kind}`, left = kind !== 'stored';
+    // Firefox does not finish storing a site while its page holds a sound that came in parts.
+    const site = await origin(engine === 'firefox' && !left ? plain : null);
+    const out = publish(name, {...player, offline}), [url, bytes] = talk(out);
+    site.publish(out);
+    let context = await browser(name, engine);
+    try {
+      const page = await open(context, site.url + '/');
+      await worker(page, 'active');
+      // The worker answers for the player from the next load on.
+      await page.reload();
+      await page.waitForFunction(() => document.querySelector('audio').readyState > 2);
+      // What the player has not read is not fetched for it. WebKit reads all of this sound at once.
+      if (engine !== 'webkit') expect(await storedSounds(page)).toBe(left ? 0 : 1);
+      await page.getByRole('button', {name: 'Play'}).click();
+      expect(await playsFrom(page, 1)).toBe(true);
+      if (left) {
+        // The rest comes in two parts, the end before the middle.
+        expect(await playsFrom(page, 20)).toBe(true);
+        await page.evaluate(() => { document.querySelector('audio').playbackRate = 16; });
+        await page.waitForFunction(() => document.querySelector('audio').ended);
+        await page.getByRole('button', {name: 'Play'}).click();
+        await page.getByRole('button', {name: 'Play'}).click();
+        await until('the sound and the film are stored',
+          async () => await storedSounds(page) === 1 && await storedSounds(page, '.mp4') === 1);
+        await page.evaluate(() => { document.querySelector('audio').playbackRate = 1; });
+      }
+      // The connection goes while the sound plays.
+      await site.stop();
+      expect(await playsFrom(page, 27)).toBe(true);
+      expect(await playsFrom(page, 15)).toBe(true);
+      await saved(name, engine);
+      await context.close();
+
+      context = await browser(name, engine);
+      const again = await open(context, site.url + '/');
+      await again.getByRole('button', {name: 'Play'}).click();
+      expect(await playsFrom(again, 0)).toBe(true);
+      expect(await playsFrom(again, 25)).toBe(true);
+      expect(await playsFrom(again, 2, 'video')).toBe(true);
+      const size = bytes.length;
+      for (const [range, from, to] of [['bytes=0-1', 0, 1], ['bytes=500000-500099', 500000, 500099],
+        [`bytes=${size - 9}-`, size - 9, size - 1], ['bytes=-5', size - 5, size - 1], [`bytes=${size - 3}-${size + 40}`, size - 3, size - 1]]) {
+        expect(await part(again, url, range), range).toEqual({status: 206, range: `bytes ${from}-${to}/${size}`,
+          type: webContentType(url), length: `${to - from + 1}`, size: to - from + 1, start: [...bytes.subarray(from, to + 1)]});
+      }
+      for (const range of [`bytes=${size}-`, 'bytes=-0'])
+        expect(await part(again, url, range), range).toMatchObject({status: 416, range: `bytes */${size}`, size: 0});
+      // A server may answer other forms with the whole file.
+      expect(await again.evaluate(async url => {
+        const reply = await fetch(url, {headers: {range: 'bytes=0-1,4-5'}});
+        return [reply.status, (await reply.arrayBuffer()).byteLength];
+      }, url)).toEqual([200, size]);
+    } finally {
+      await context.close();
+      await site.stop();
+    }
+  }, 120000);
+
+for (const engine of engines) test(`${engine} a file that comes in parts is kept once it is whole and right`, async () => {
+  let kind = 'no-store';
+  const site = await origin((dist, req, res) => {
+    const file = join(dist, new URL(req.url, 'http://host').pathname), range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+    if (!range || !file.endsWith('.wav')) return plain(dist, req, res);
+    const bytes = readFileSync(file), from = Number(range[1]), last = bytes.length - 1;
+    if (kind === 'changed') bytes[last] ^= 1;
+    const to = Math.min(kind === 'part' ? from + 99 : last, Number(range[2] || last));
+    // This host does not know the type of the file.
+    res.writeHead(206, {'content-range': `bytes ${from}-${to}/${bytes.length}`,
+      ...(kind === 'no-store' && {'cache-control': 'no-store'})}).end(bytes.subarray(from, to + 1));
+  });
+  const out = publish(engine + '-parts', {...player, offline: {except: ['assets/talk.wav']}}), [url, bytes] = talk(out);
+  site.publish(out);
+  const context = await browser(engine + '-parts', engine), said = [];
+  context.on('serviceworker', worker => worker.on('console', message => said.push(message.text())));
+  try {
+    const page = await open(context, site.url + '/');
+    await worker(page, 'active');
+    // The worker takes over the page that installed it.
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    kind = 'part';
+    for (const range of ['bytes=0-', 'bytes=100-199']) expect((await part(page, url, range)).size).toBe(100);
+    kind = 'no-store';
+    expect((await part(page, url, 'bytes=0-')).size).toBe(bytes.length);
+    kind = 'whole';
+    expect((await part(page, url, 'bytes=0-', {cache: 'no-store'})).size).toBe(bytes.length);
+    kind = 'changed';
+    expect((await part(page, url, 'bytes=0-')).size).toBe(bytes.length);
+    // Only Chromium shows what a worker writes to the console.
+    if (engine === 'chromium') await until('the worker says so', () => said.some(text => /talk.*: it is not as the build wrote it/.test(text)));
+    expect(await storedSounds(page)).toBe(0);
+    await site.stop();
+    expect(await part(page, url, 'bytes=0-99')).toBeNull();
+    await site.start();
+    kind = 'whole';
+    // The parts overlap and come in any order.
+    for (const range of ['bytes=1500000-', 'bytes=0-499999', 'bytes=1000000-1500999']) await part(page, url, range);
+    expect(await storedSounds(page)).toBe(0);
+    await site.stop();
+    expect(await part(page, url, 'bytes=0-99')).toBeNull();
+    await site.start();
+    await part(page, url, 'bytes=400000-1000000');
+    await until('the sound is stored', async () => await storedSounds(page) === 1);
+    await site.stop();
+    expect(await part(page, url, 'bytes=100-199')).toMatchObject({type: null, start: [...bytes.subarray(100, 200)]});
   } finally {
     await context.close();
     await site.stop();

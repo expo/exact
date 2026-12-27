@@ -432,6 +432,10 @@ impl Session {
                     add_mask(id, MASK_META_STR);
                 }
                 for &id in &inv.scheme {
+                    #[cfg(exact_dialogs)]
+                    if self.dialogs.has_own_window(id) {
+                        self.dialogs.projection_dirty = true;
+                    }
                     add_mask(id, MASK_PAINT | MASK_TEXT_STYLE | MASK_META_STR);
                 }
                 #[cfg(exact_dynamic_colours)]
@@ -1400,7 +1404,7 @@ impl Session {
         );
         #[cfg(all(exact_native, exact_gradients))]
         self.encode_gradient_tail(&mut buf, whole, _rev, node_entries, ignore_colour_scope);
-        #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+        #[cfg(all(exact_native, any(exact_markdown_labels, exact_field_decorations)))]
         {
             let changes = crate::schemed_rows::Changes {
                 whole,
@@ -1409,7 +1413,7 @@ impl Session {
                 dark: self.dark,
                 ignore_colour_scope,
             };
-            #[cfg(exact_inline_atoms)]
+            #[cfg(exact_markdown_labels)]
             self.encode_atom_tail(&mut buf, &changes);
             #[cfg(exact_field_decorations)]
             self.encode_decoration_tail(&mut buf, &changes);
