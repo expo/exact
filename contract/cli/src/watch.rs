@@ -377,19 +377,20 @@ pub(crate) fn compile_loaded_watch(
     Ok(compiled)
 }
 
-fn declaration(app: &Path, file: &str, name: &str) -> String {
-    let line = || {
-        let source = crate::read_source(&app.join(file)).ok()?;
-        let parsed = contract_syntax::parse(&source).ok()?;
-        let binding = parsed
-            .components
-            .first()?
-            .states
-            .iter()
-            .find(|state| state.name == name)?;
-        Some(binding.span.line)
-    };
-    line().map_or_else(|| file.to_owned(), |n| format!("{file}:{n}"))
+fn declaration(app: &Path, file: &str, name: &str) -> Option<String> {
+    let path = app.join(file);
+    let source = crate::read_source(&path).ok()?;
+    let root = crate::app_root(&app.join("app.json")).ok()?;
+    let (parsed, sources) = crate::sources::load(&path, &source, &root).ok()?;
+    let binding = parsed
+        .components
+        .first()?
+        .states
+        .iter()
+        .find(|state| state.name == name)?;
+    let file = sources.path(binding.span);
+    let relative = file.strip_prefix(app).ok()?;
+    Some(format!("{}:{}", relative.display(), binding.span.line))
 }
 
 fn check_sync(
@@ -430,7 +431,11 @@ fn check_sync(
         {
             let phone = declaration(app, "app.contract", name);
             let watch = declaration(app, &entry.source, name);
-            errors.push(format!("watch.sync names `{name}`, whose type differs between {phone} and {watch}. Declare it with one type"));
+            let entries = match (phone, watch) {
+                (Some(phone), Some(watch)) => format!("{phone} and {watch}"),
+                _ => "the phone and watch entries".into(),
+            };
+            errors.push(format!("watch.sync names `{name}`, whose type differs between {entries}. Declare it with one type"));
         }
         for action in &receiver.actions {
             if action
@@ -612,7 +617,11 @@ pub(crate) mod tests {
         let kept = "state day-plan = [8, 12] persist";
         let copies = "shown = day-plan.length";
         let check = |phone: &str, watch: &str, back: bool| {
-            let app = App::new(&[("app.contract", phone), ("watch.contract", watch)]);
+            let app = App::new(&[
+                ("app.contract", phone),
+                ("watch.contract", watch),
+                ("sets.contract", "members A\n  state day-plan = 8 persist\n"),
+            ]);
             let entry = crate::manifest::WatchEntry {
                 source: "watch.contract".into(),
                 component: "A".into(),
@@ -649,6 +658,12 @@ pub(crate) mod tests {
         let mismatch = check(&counts, &watch, true);
         assert!(
             mismatch[0].contains("app.contract:2 and watch.contract:2"),
+            "{mismatch:?}"
+        );
+        let external = source(r#"members "./sets.contract""#, "shown = day-plan");
+        let mismatch = check(&external, &watch, true);
+        assert!(
+            mismatch[0].contains("sets.contract:2 and watch.contract:2"),
             "{mismatch:?}"
         );
         let writes = source(kept, "day-plan = [1]");

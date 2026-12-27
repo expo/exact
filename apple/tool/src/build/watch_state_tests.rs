@@ -44,3 +44,25 @@ fn an_app_with_its_own_id_embeds_its_watch_app_and_links_the_declared_states() {
     let both = serde_json::json!({"app": app, "watch": watch, "background_tasks": tasks});
     assert!(link(path(true), both).is_err());
 }
+
+#[test]
+fn a_canvas_drawer_cannot_receive_watch_state() {
+    let action = BuildAction::LinkSimulatorApp;
+    let mut own = Selected::of(&action);
+    let manifest = contract::Manifest {
+        json: serde_json::json!({
+            "app": {"id":"dev.exact.workout","name":"Workout"},
+            "watch": {"source":"watch.contract","component":"Workout","sync":{"watchState":["finished"]}}
+        }),
+        ..Default::default()
+    };
+    own.select_watch(&action, &manifest).unwrap();
+    let plan = contract::compile(
+        "component App\n  state finished = 0 persist\n  view\n    text \"Workout\"\n",
+    )
+    .unwrap();
+    let error = own
+        .configure_plan_providers(&plan, &manifest.json, (true, false, false))
+        .unwrap_err();
+    assert!(error.to_string().contains("watch.sync"));
+}

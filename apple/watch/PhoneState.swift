@@ -35,8 +35,10 @@ import WatchConnectivity
   // The view opens its session later in this launch turn.
   DispatchQueue.main.async {
     let key = unsafeBitCast(PhoneState.self, to: UnsafeRawPointer.self)
-    let state = objc_getAssociatedObject(UIApplication.shared.delegate!, key) as? PhoneState
-    state?.follow(view)
+    guard let delegate = UIApplication.shared.delegate,
+      let state = objc_getAssociatedObject(delegate, key) as? PhoneState
+    else { return }
+    state.follow(view)
   }
 }
 

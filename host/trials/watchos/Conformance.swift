@@ -20,30 +20,47 @@ nonisolated(unsafe) private var wrong = 0.0
 private func snapshots() throws {
   let now = Date(timeIntervalSince1970: 1)
   let values = ["finished": "[8,12]"]
-  let first = try WatchSnapshot.make(["finished": "[8]"], after: 0, now: now)
-  let last = WatchSnapshot.revision(first)
-  let later = try WatchSnapshot.make(values, after: last + 2, now: now)
-  let read = { (context: [String: Any], revision: Int) in
-    WatchSnapshot.read(context, names: ["finished"], after: revision)
-  }
-  let next = read(later, last)!
-  precondition(next.states == values && next.revision == last + 3)
-  precondition(read(first, next.revision) == nil && read(later, next.revision) == nil)
-  precondition(WatchSnapshot.read(later, names: ["routine"], after: 0) == nil)
+  let first = try WatchSnapshot.make(["finished": "[8]"], install: "a", after: 0, now: now)
+  let last = WatchSnapshot.read(first, names: ["finished"])!
+  let later = try WatchSnapshot.make(values, install: "a", after: last.revision + 2, now: now)
+  let next = WatchSnapshot.read(later, names: ["finished"], after: last)!
+  precondition(next.states == values && next.revision == last.revision + 3)
+  precondition(WatchSnapshot.read(later, names: ["finished"], after: next) == nil)
   // Reopen the saved context after an interrupted turn or a receiver reinstall.
   let bytes = try PropertyListSerialization.data(
-    fromPropertyList: later, format: .binary, options: 0)
+    fromPropertyList: next.inbox, format: .binary, options: 0)
   let saved = try PropertyListSerialization.propertyList(from: bytes, format: nil) as! [String: Any]
-  precondition(read(saved, 0)?.states == values)
-  let fresh = try WatchSnapshot.make(values, after: 0, now: now.addingTimeInterval(1))
-  precondition(read(fresh, next.revision) != nil)
+  precondition(WatchSnapshot.read(saved, names: ["finished"])?.states == values)
+  let renamed = WatchSnapshot.read(saved, names: ["sets"])!
+  precondition(renamed.states.isEmpty)
+  let older = try WatchSnapshot.make(["sets": "[8]"], install: "a", after: 1, now: now)
+  precondition(WatchSnapshot.read(older, names: ["sets"], after: renamed) == nil)
+  let fresh = try WatchSnapshot.make(values, install: "b", after: 0, now: now)
+  let reinstalled = WatchSnapshot.read(fresh, names: ["finished"], after: next)!
+  precondition(reinstalled.revision == 1 && reinstalled.states == values)
+  let reopened = WatchSnapshot.read(reinstalled.inbox, names: ["finished"])
+  precondition(WatchSnapshot.read(later, names: ["finished"], after: reopened) == nil)
+
+  var sender = WatchSender()
+  let large = ["finished": String(repeating: "1", count: 65_536)]
+  var sends = 0
+  func send(_ states: [String: String]) throws {
+    try sender.send(states, install: "b", previous: later) { context in
+      precondition(WatchSnapshot.revision(context) == 1)
+      sends += 1
+    }
+  }
   do {
-    _ = try WatchSnapshot.make(
-      ["finished": String(repeating: "1", count: 65_536)], after: 0, now: now)
+    try send(large)
     preconditionFailure("Sent an oversized snapshot")
   } catch let error as WatchSnapshot.TooLarge {
     precondition(error.bytes > 65_536)
   }
+  sender.reactivate()
+  try send(large)
+  try send(values)
+  try send(values)
+  precondition(sends == 1)
 }
 
 @main

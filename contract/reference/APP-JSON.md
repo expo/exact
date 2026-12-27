@@ -547,7 +547,7 @@ Each side sends its latest saved values together. A new snapshot replaces any pe
 the phone can receive several sets at once. Until the first delivery each side shows its own
 initial values. The last delivery stays available offline. Copy any targets that must stay
 fixed during a workout. A snapshot over 65,536 bytes including its encoding stays local and
-the system log gives its size. Keep secrets out of synced state. An app with a
+the system log gives its size. Keep secrets out of synced state. An app with its own Canvas drawer or a
 [collection](../../docs/site/pages/sign-in.md#keep-records-per-account) cannot sync state.
 
 An iPhone app cannot use both `watch.sync` and [`background_tasks`](#background-tasks-on-ios).

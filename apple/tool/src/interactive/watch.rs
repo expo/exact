@@ -68,6 +68,7 @@ struct Installed {
     plan: Vec<u8>,
     info: serde_json::Value,
     sync: Vec<String>,
+    watch_state: Vec<String>,
     carried: bool,
 }
 
@@ -133,6 +134,7 @@ impl WatchApp {
             plan: plan.encode(),
             info: watch::simulator_info(&given),
             sync: entry.sync.clone(),
+            watch_state: entry.watch_state.clone(),
             carried: carried.is_some(),
         };
         if self.installed.as_ref() != Some(&wanted) {
