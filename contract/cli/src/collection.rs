@@ -15,9 +15,17 @@ pub(crate) fn drags_tiles(target: &str) -> bool {
 }
 
 pub(crate) fn grid_refusal(target: &str, span: Span) -> contract_lower::LowerError {
+    let remedy = match target {
+        "windows" => "Use buttons to move tiles earlier or later",
+        "linux" => "Use a vertical `list virtualized=true` with a height and `box` handles",
+        _ => "Use a vertical `list virtualized=true` with a height and no grid or flex layout",
+    };
     contract_lower::LowerError {
-        id: "lower-reorder-collection", span,
-        message: format!("`{target}` cannot drag tiles with `reorderdrop`. Use a vertical `list virtualized=true` with a height and no grid or flex layout, or target Android or web."),
+        id: "lower-reorder-collection",
+        span,
+        message: format!(
+            "`{target}` cannot drag tiles with `reorderdrop`. {remedy}, or target Android or web."
+        ),
     }
 }
 

@@ -165,7 +165,12 @@ fn mounted_grid_reorder_requires_one_keyed_tile_and_a_host_that_moves_it() {
     for target in ["android", "web"] {
         contract::compile_path_ported_for_target(&path, target).unwrap();
     }
-    for target in ["ios", "macos", "linux", "windows"] {
+    for (target, remedy) in [
+        ("ios", "virtualized=true"),
+        ("macos", "virtualized=true"),
+        ("linux", "`box` handles"),
+        ("windows", "buttons"),
+    ] {
         let errors = contract::compile_path_ported_for_target(&path, target)
             .err()
             .expect("native grid drag needs horizontal sibling offsets");
@@ -174,12 +179,7 @@ fn mounted_grid_reorder_requires_one_keyed_tile_and_a_host_that_moves_it() {
             (e.id.as_str(), e.span.line),
             ("lower-reorder-collection", 7)
         );
-        for hint in [
-            target,
-            "reorderdrop",
-            "virtualized=true",
-            "target Android or web",
-        ] {
+        for hint in [target, "reorderdrop", remedy, "target Android or web"] {
             assert!(e.message.contains(hint), "{e}");
         }
     }
