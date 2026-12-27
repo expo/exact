@@ -67,6 +67,7 @@ reason = "A comparison (min, max, clamp) evaluates each term in single precision
 "evaluate" = "local 1, call 2"
 "flatten" = "local 1, call 1"
 "fmt" = "local 1"
+"has_nan" = "local 1, call 1"
 "header" = "named 2, cast 1, constant 1"
 "impl" = "named 2"
 "insert_value" = "named 1, local 1, call 4, constant 1, field 3"

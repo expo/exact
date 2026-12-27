@@ -367,6 +367,8 @@ pub struct Session {
     pub(crate) live_native_views: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_native_views))]
     pub(crate) live_native_view_flags: BTreeMap<u32, (bool, bool)>,
+    #[cfg(all(exact_native, exact_native_views))]
+    pub(crate) native_view_colours: native_views::Colours,
     #[cfg(all(exact_native, exact_geometry_observers))]
     sizes: sizes::Sizes,
     /// The last answer of `take_shown_surfaces`.
@@ -729,6 +731,8 @@ impl Session {
             live_native_views: BTreeSet::new(),
             #[cfg(all(exact_native, exact_native_views))]
             live_native_view_flags: BTreeMap::new(),
+            #[cfg(all(exact_native, exact_native_views))]
+            native_view_colours: BTreeMap::new(),
             #[cfg(all(exact_native, exact_geometry_observers))]
             sizes: Default::default(),
             #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
@@ -1053,6 +1057,25 @@ impl Session {
                 true,
             );
             return self.post_one(Event::Observed { record, value }, now_ms);
+        }
+        // How a reveal ended: its ticket, a space and the outcome. The ticket names the reveal,
+        // whatever revision the canvas shows by now.
+        #[cfg(all(exact_native, any(not(exact_core_product), exact_reveal_results)))]
+        if wire_kind == NativeEvent::RevealEnd as u32 {
+            let Some((ticket, outcome)) = value.split_once(' ') else {
+                return false;
+            };
+            let Ok(request) = ticket.parse() else {
+                return false;
+            };
+            let shown = self.snapshot.header.revision;
+            let event = Event::Native {
+                target: Target::new(shown, node, generation),
+                kind: NativeEvent::RevealEnd,
+                request,
+                value: outcome.into(),
+            };
+            return self.run_displayed(shown, generation, event.into(), now_ms, false);
         }
         #[cfg(exact_native)]
         {

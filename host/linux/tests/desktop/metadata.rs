@@ -20,6 +20,8 @@ fn an_app_with_a_dialog_backdrop_passes_every_admission() {
     decode(&encode(&info, &plan).unwrap()).unwrap();
     let data = r##"{"exact-backdrop-color":"#00000066"}"##;
     exact_linux_api::check_dataset(data, false).unwrap();
+    let unknown = data.replace("color", "other");
+    assert!(exact_linux_api::check_dataset(&unknown, false).is_err());
 }
 
 #[test]

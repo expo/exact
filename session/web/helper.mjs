@@ -18,17 +18,30 @@ let moved=0,clockScript;
 let parkedDecisions=new Map(),restoring=Promise.resolve(),recoveryDocument;
 const session=randomBytes(6).readUIntBE(0,6),emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
 const call=(method,params={},timeoutMs)=>cdp.send(method,params,page,timeoutMs);
+const LEFT='The page shows a document without the app. ';
+const NO_APP=LEFT+(authored?'A test goes on only in the pages of the app.':
+  'Run `exact back web`, or `exact close web` and open a URL again.');
+const NO_SURFACE='The destination has no development session surface; reopen the page';
 async function evaluate(expression,contextId,timeoutMs){
   const result=await call('Runtime.evaluate',{expression,contextId,awaitPromise:true,returnByValue:true},timeoutMs);
+  const why=result.exceptionDetails?.exception?.description;
+  if(why?.startsWith('Error: '+NO_APP))throw new NoApp(NO_APP);
+  if(why?.startsWith('Error: '+NO_SURFACE))throw new NoSurface(NO_SURFACE);
   if(result.exceptionDetails)throw Error(result.exceptionDetails.text+': '+JSON.stringify(result.exceptionDetails.exception));
   return result.result.value;
 }
-const surface='document.body.sessionHost';
+const surface='exactSessionSurface()';
 async function settle(){
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   return evaluate(surface+'.frame()');
 }
-function coldDocument(held,authored){
+function coldDocument(held,authored,origin,noApp,noSurface){
+  self.exactSessionSurface=()=>{
+    const host=document.body?.sessionHost;
+    // A page of the app that did not start is broken. It is not a page outside the app.
+    if(!host)throw Error(location.origin===origin?noSurface:noApp);
+    return host;
+  };
   if(held)self.exactSessionHeld=true;
   self.exactSessionDocument=crypto.randomUUID();
   self.exactSessionCold=true;
@@ -174,8 +187,9 @@ async function fresh(carried=0){
   await call('Runtime.enable');
   await call('Runtime.addBinding',{name:'exactSessionRestore'});
   const held=!!process.env.EXACT_SESSION_HOLD_PRESENTATION;
-  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored})`+
-    (authored?`;(${(await import('./requests.mjs')).holdRequests})()`:'')});
+  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored},`+
+    `${JSON.stringify('http://127.0.0.1:'+server.address().port)},${JSON.stringify(NO_APP)},${JSON.stringify(NO_SURFACE)})`+
+    (authored?`;(${(await import('./work.mjs')).watchWork})();(${(await import('./requests.mjs')).holdRequests})()`:'')});
   clockScript=undefined;
   if(!authored)await carryClock(carried);
   booted=false;documentId=undefined;at={applied:0,presented:0};gesture=undefined;
@@ -187,19 +201,29 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=
   Object.assign(exactRequests,{accounts,calls:waits,local});
   const {setTimeout:later,clearTimeout:cancel}=self,tasks=new Map(),calls=new Map();
   // The browser's own timers count up from 1.
-  let time=0,serial=2**40;
-  function set(task,delay){tasks.set(++serial,{task,at:time+Math.max(0,delay)});return serial;}
-  self.exactClock={timeZone:zone,now:()=>time,set,clear(id){tasks.delete(id);}};
+  let time=0,serial=2**40,started=0;
+  // `own` marks a timer that the app's code set itself.
+  function set(task,delay,at=time+Math.max(0,delay),own){tasks.set(++serial,{task,at,own});return serial;}
+  self.exactClock={timeZone:zone,now:()=>time,set:(task,delay,at)=>set(task,delay,at),clear(id){tasks.delete(id);}};
   // Work that waits for time waits for the test. Work without a delay follows its turn.
-  self.setTimeout=(task,delay,...args)=>delay>0?set(()=>task(...args),delay):later(task,delay,...args);
-  self.clearTimeout=id=>{if(!tasks.delete(id))cancel(id);};
-  function next(){
+  self.setTimeout=(task,delay,...args)=>delay>0?set(()=>task(...args),delay,undefined,true):later(task,delay,...args);
+  self.setInterval=(task,delay,...args)=>{
+    const every=Math.max(1,Number(delay)||0),id=set(run,every,undefined,true);
+    function run(){
+      tasks.set(id,{task:run,at:time+every,own:true});
+      task(...args);
+    }
+    return id;
+  };
+  self.clearTimeout=self.clearInterval=id=>{if(!tasks.delete(id))cancel(id);};
+  function next(own){
     let first;
-    for(const [id,task] of tasks)if(!first||task.at<first.at)first={id,...task};
+    for(const [id,task] of tasks)if((!own||task.own)&&(!first||task.at<first.at))first={id,...task};
     return first;
   }
   // Call a function of the app, and remember it until it ends.
   function run(name,call){
+    started++;
     const reply=call();
     if(reply instanceof Promise){
       const end=()=>calls.delete(reply);
@@ -211,16 +235,19 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=
   self.exactCase={
     run,
     busy:()=>calls.size>0,
-    // Wait for the app calls that can finish without another reply.
+    // Wait for the app calls that can finish without another reply or a move of the clock. Returns
+    // why a call can do neither. A `task` runs an action, so its timer does not let a call go on.
     async calls(){
-      const start=performance.now();
+      const start=performance.now(),resting=exactWork();
       while(calls.size&&!exactRequests.waiting()&&!exactRequests.open()){
-        if(performance.now()-start>10000){
-          const unanswered=exactRequests.unanswered().join(', ');
-          throw Error('`'+[...calls.values()][0]+'` did not finish in 10 seconds'+
-            (unanswered&&'. These requests have no reply: '+unanswered));
-        }
-        await new Promise(requestAnimationFrame);
+        const rest=await resting(),due=next(true);
+        if(rest&&due)return;
+        if(performance.now()-start<10000)continue;
+        const unanswered=exactRequests.unanswered().join(', ');
+        return '`'+[...calls.values()][0]+'` did not finish in 10 seconds. '+(
+          unanswered?'These requests have no reply: '+unanswered:
+          due?'The page stayed busy. Its next timer is at +'+Math.ceil(due.at-time)+' ms.':
+          'It waits for nothing that the test can see: no request without a reply, and no timer from `setTimeout` or `setInterval`.');
       }
     },
     read:()=>({now:time,next:next()?.at??null,fired:0,done:true}),
@@ -237,11 +264,12 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=
         fired++;
         time=Math.max(time,due.at);
         tasks.delete(due.id);
-        const {refusals}=__exactTest,before=refusals.length;
+        const {refusals}=__exactTest,before=refusals.length,begun=started;
         try{due.task();}catch(error){return report({refused:error.message});}
         await new Promise(resolve=>later(resolve));
         if(refusals.length>before)return report({refused:refusals[before]});
-        if(calls.size||exactRequests.waiting())return report({done:false});
+        // The app's own update leaves alone a call that waits.
+        if(exactRequests.waiting()||calls.size&&(due.own||started>begun))return report({done:false});
       }
     },
   };
@@ -325,6 +353,8 @@ async function stop(){
   }
   closing=true;
 }
+class NoSurface extends Error {}
+class NoApp extends NoSurface {}
 class InputRefusal extends Error {
   constructor(verb,id,reason,missing){
     super(verb+' `'+id+'`: '+reason);
@@ -390,7 +420,11 @@ function browserInput(host,verb,id,motion,testing){
     }
     for(const kind of ['pointerdown','mousedown','pointerup','mouseup','click','beforeinput','input']){
       addEventListener(kind,event=>{
-        if(!event.isTrusted)return;
+        // A styled editor cancels the browser's edit, makes it itself and sends one `input` before
+        // the browser's event ends. An event that has ended has no phase.
+        const own=kind==='input'&&receipt.beforeinput?.eventPhase&&event.target===node&&node._styled;
+        if(!event.isTrusted&&!own)return;
+        if(own)delete receipt.beforeinput;
         const blocked=obstruction(event.target);
         if(blocked){
           event.preventDefault();
@@ -399,7 +433,7 @@ function browserInput(host,verb,id,motion,testing){
           return;
         }
         if(kind==='click')receipt.origin=event.target.dataset.testid;
-        else receipt[kind]=true;
+        else receipt[kind]=event;
         if(kind==='input'){
           receipt.secure||=node.type==='password';
           receipt.delivered=node.value;
@@ -493,20 +527,30 @@ function readCheck(host,question,textGeometry){
   return {found:{Ok:kind==='name'||node===document.activeElement}};
 }
 async function check(question){
-  const {found,unavailable}=await observe('check',question);
-  if(question.name===undefined||found.Err)return {found,unavailable};
-  const {result}=await call('Runtime.evaluate',{expression:`${surface}.node(${JSON.stringify(question.name)})`});
-  try{
-    const {nodes:[{ignored,name}]}=await call('Accessibility.getPartialAXTree',{objectId:result.objectId,fetchRelatives:false});
-    return {found:!ignored&&name?.value?{Ok:name.value}:
-      {Err:'no accessible control has test ID '+JSON.stringify(question.name)}};
-  }finally{await call('Runtime.releaseObject',{objectId:result.objectId});}
+  const id=JSON.stringify(question.name);
+  for(let attempt=0;attempt<8;attempt++){
+    const {found,unavailable}=await observe('check',question);
+    if(question.name===undefined||found.Err)return {found,unavailable};
+    const {result:{objectId}}=await call('Runtime.evaluate',{expression:`${surface}.node(${id})`});
+    if(!objectId)continue;
+    try{
+      const tree=await call('Accessibility.getPartialAXTree',{objectId,fetchRelatives:false}).catch(error=>({error}));
+      // The name belongs to the target only if the page still shows this node.
+      const {result:{value:current}}=await call('Runtime.callFunctionOn',{objectId,
+        functionDeclaration:`function(){return exactSessionSurface().node(${id})===this}`,returnByValue:true});
+      if(!current)continue;
+      if(tree.error)throw tree.error;
+      const [{ignored,name}]=tree.nodes;
+      return {found:!ignored&&name?.value?{Ok:name.value}:{Err:'no accessible control has test ID '+id}};
+    }finally{await call('Runtime.releaseObject',{objectId});}
+  }
+  throw Error('The page replaced the node with test ID '+id+' during each of 8 readings');
 }
 
 // Take the reading synchronously with the revision that qualifies it. Wait
 // for presentation, never for a particular assertion value.
 async function presented(documentId,op,value,check,textGeometry){
-  const host=document.body.sessionHost;
+  const host=exactSessionSurface();
   // Even a synchronous export needs its module graph on first use.
   if(host.waitForAppModule)await host.waitForAppModule();
   for(let attempt=0;attempt<8;attempt++){
@@ -545,7 +589,7 @@ async function presented(documentId,op,value,check,textGeometry){
       const node=value&&host.node(value);
       if(!node)return {at,missing:true};
       if(node.type==='password')return {at,secure:node.value?'value present':'empty'};
-      if(node.matches('input,textarea'))return {at,texts:[node.value]};
+      if(node.matches('input,textarea')||node._styled)return {at,texts:[node.value]};
       const mounted=node.querySelector('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[data-exact-editor]');
       const field=mounted?(mounted.dataset.testid||mounted.id||mounted.localName):host.declaredFieldUnder(value);
       if(field)return {at,field};
@@ -680,8 +724,8 @@ async function keepEdit(op,value){
   const selection=value.held_selection?selectedFrame:null;
   selectedFrame=undefined;
   awaitingEdit={id:value.offer,document:documentId};
-  const applied=await evaluate(`(()=>{const host=document.body?.sessionHost;
-    if(self.exactSessionDocument!==${JSON.stringify(documentId)}||!host)return false;
+  const applied=await evaluate(`(()=>{const host=${surface};
+    if(self.exactSessionDocument!==${JSON.stringify(documentId)})return false;
     const entry=navigation.currentEntry?.id;
     if(${!!value.held_selection}){
       const selected=${JSON.stringify(selection??null)},at=host.selectionRevision();
@@ -689,7 +733,10 @@ async function keepEdit(op,value){
         ||selected.at.applied!==at.applied||selected.at.presented!==at.presented)return false;
     }
     host.setTokens(${JSON.stringify(styles)},${JSON.stringify(sites)},${awaitingEdit.id},${JSON.stringify(css)},${JSON.stringify(dialSites)});
-    return {entry};})()`);
+    return {entry};})()`).catch(error=>{
+      if(error instanceof NoSurface)awaitingEdit=undefined;
+      throw error;
+    });
   if(!applied){
     awaitingEdit=undefined;
     if(value.held_selection){
@@ -712,7 +759,8 @@ async function nextRequest({rest}){
   const read=()=>evaluate('exactRequests.next()');
   let found=await read();
   if(!found&&rest){
-    await evaluate('exactCase.calls()');
+    const why=await evaluate('exactCase.calls()');
+    if(why)throw Error(why);
     await observe('requests');
     found=await read();
   }
@@ -864,7 +912,9 @@ async function settleTraversal(destination){
     }catch(error){if(!documentMoved(error))throw error;}
     await new Promise(resolve=>setTimeout(resolve,10));
   }
-  throw Error('The destination has no development session surface; reopen the page');
+  // A timer can lead out of the app.
+  if(!destination)await evaluate(surface+'.frame()');
+  throw new NoSurface(NO_SURFACE);
 }
 // `false` if the app has no entry so far from the current one.
 async function traverse(by){
@@ -887,8 +937,7 @@ async function selectNode(candidate){
   if(!booted)return {at,result:{Ok:{selection_read:{Err:'not_mounted'}}}};
   selectedFrame=undefined;
   const picked=await evaluate(`(async()=>{
-    const host=document.body?.sessionHost;
-    if(!host)return null;
+    const host=${surface};
     const before=host.selectionRevision();
     if(before.applied!==before.presented)
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -1063,7 +1112,7 @@ async function act(record,receipt){
     const {verdict}=await evaluate(surface+'.frame()');
     return {input:{verdict,through:'platform'}};
   }
-  const kind=op==='type'?'input':'click',before=(await evaluate(surface+'.frame()')).input?.[kind]?.serial||0;
+  const kind=op==='type'?'input':'click',before=op==='back'?0:(await evaluate(surface+'.frame()')).input?.[kind]?.serial||0;
   let secureType;
   switch(op){
     case 'scroll': {
@@ -1085,7 +1134,12 @@ async function act(record,receipt){
       break;
     }
     case 'back': {
-      if(!await traverse(-1))return {input:{verdict:'Accepted',through:{engine:'No previous app entry exists in browser history; no input was dispatched'}}};
+      if(!await traverse(-1)){
+        await evaluate(surface+'.frame()').catch(error=>{
+          throw error instanceof NoApp?new NoApp(LEFT+'The browser history has no page of the app before it. Run `exact close web` and open a URL again.'):error;
+        });
+        return {input:{verdict:'Accepted',through:{engine:'No previous app entry exists in browser history; no input was dispatched'}}};
+      }
       break;
     }
     case 'selected': return evaluate(`(${readSelected})(${surface},${JSON.stringify(value)},
@@ -1362,7 +1416,7 @@ try{
       if(closing)break;
     }catch(error){
       if(error instanceof InputRefusal)emit({inputRefusal:error.message,missingInput:error.missing,at,...receipt});
-      else emit({error:String(error),setting:error.setting,at,recoveryPending:error.recoveryPending||undefined,staleSelection:error.staleSelection||undefined,...receipt});
+      else emit({error:String(error),noApp:error instanceof NoApp||undefined,setting:error.setting,at,recoveryPending:error.recoveryPending||undefined,staleSelection:error.staleSelection||undefined,...receipt});
     }
   }
 }catch(error){emit({error:String(error)});process.exitCode=1;}

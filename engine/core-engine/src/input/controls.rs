@@ -704,6 +704,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (Some((Kind::File, _)), Some(mount)) = (site, self.focusable_mount(id)) else {
             return Dropped;
         };
+        if self.aria_disabled(&session.reader(), id) {
+            return Dropped;
+        }
         let props = session.reader().get(id).expect("visible mount").properties;
         if props.flag(PropId::Editable as u16) == Some(false) {
             return Dropped;

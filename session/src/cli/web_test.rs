@@ -183,6 +183,11 @@ fn input<'a>(step: &Step, root: &Path) -> Option<Result<Action<'a>, String>> {
     Some(Ok(Action::Input(record, name)))
 }
 
+/// Whether the page of a test can open with this preference.
+fn opens_with(preference: &str) -> bool {
+    ["prefers-color-scheme", "prefers-reduced-motion", "pointer"].contains(&preference)
+}
+
 fn preflight<'a>(
     source: &str,
     test: &'a TestDecl,
@@ -238,15 +243,7 @@ fn preflight<'a>(
             | Step::TimeZone { .. }
             | Step::Locale { .. }
             | Step::Stored { .. } => continue,
-            Step::Prefer { name, .. }
-                if index < launch.len()
-                    && matches!(
-                        name.as_str(),
-                        "prefers-color-scheme" | "prefers-reduced-motion" | "pointer"
-                    ) =>
-            {
-                continue
-            }
+            Step::Prefer { name, .. } if index < launch.len() && opens_with(name) => continue,
             Step::Burst { steps: inputs, .. } => {
                 steps.push((step.span(), Action::Burst(true)));
                 for step in inputs {
@@ -274,6 +271,11 @@ fn preflight<'a>(
                 }
                 if let Some(why) = step.host_refusal("web") {
                     return Err((span, why));
+                }
+                if let Step::Prefer { name, value, .. } = step {
+                    if opens_with(name) {
+                        return Err((span, format!("`prefer {name} {value}` sets how the page opens. Move it to the launch lines, above the first input, check or other step of the test.")));
+                    }
                 }
                 let line = source
                     .lines()
@@ -1125,6 +1127,7 @@ impl<'a> Action<'a> {
                 browser
                     .ask(&json!({"resize":{"width":width,"height":height}}))
                     .map_err(|why| Problem::browser("resize", why))?;
+                journal.resized(width, height);
                 inputs.push(format!("resize {width}x{height}"));
                 requests.serve(browser, journal, true)?;
             }

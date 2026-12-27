@@ -584,14 +584,6 @@ final class KeyboardHost: NSObject {
   @MainActor func publishesLayout(_ host: SessionView) -> Bool {
     KeyboardHost.observer(for: host)?.fitting == true
   }
-
-  @MainActor func joinLayout(_ host: SessionView, _ change: () -> Void) {
-    guard host.joinsLayout else { return change() }
-    let enabled = UIView.areAnimationsEnabled
-    UIView.setAnimationsEnabled(true)
-    defer { UIView.setAnimationsEnabled(enabled) }
-    change()
-  }
 #endif
 
 #if FIELD && SCROLL

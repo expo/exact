@@ -22,7 +22,14 @@ if playback == '1':
     xml = xml.replace('</application>', '<service android:name="exact.android.PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="false" android:stopWithTask="true" /></application>')
 if cleartext == '1':
     xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
-if icon:
+# `with_television` in the verifier makes the same edit for a relinked host.
+if icon and Path(icon, 'drawable-xhdpi').exists():
+    features = ''.join(f'<uses-feature android:name="android.{name}" android:required="false" />\n    '
+                       for name in ['hardware.touchscreen', 'software.leanback'])
+    launcher = '<category android:name="android.intent.category.LAUNCHER" />'
+    xml = xml.replace('<application', features + '<application android:banner="@drawable/exact_tv_banner"', 1)
+    xml = xml.replace(launcher, launcher + launcher.replace('LAUNCHER', 'LEANBACK_LAUNCHER'), 1)
+if icon and Path(icon, 'mipmap-anydpi-v26').exists():
     xml = xml.replace('<application', '<application android:icon="@mipmap/exact_app_icon"', 1)
 Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
 PYEOF
@@ -70,26 +77,8 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
         shutil.copyfile(full, dest)
 PYEOF
 fi
-# The files that `assets` in app.json lists, of any type. Contract has checked that they exist.
-python3 - "$app_dir" "$stage/assets" <<'PYEOF'
-import json, sys
-from pathlib import Path
-from shutil import copyfile
-app, stage = map(Path, sys.argv[1:])
-manifest = app / "app.json"
-def stage_file(file):
-    if file.is_dir():
-        for child in file.iterdir():
-            if not child.name.startswith("."):
-                stage_file(child)
-        return
-    # The host names the app's `assets` folder `app_assets`.
-    to = stage / f"app_{file.relative_to(app).as_posix()}"
-    to.parent.mkdir(parents=True, exist_ok=True)
-    copyfile(file, to)
-for name in json.loads(manifest.read_text()).get("assets", []) if manifest.exists() else []:
-    stage_file(app / name)
-PYEOF
+# The files that `assets` in app.json lists for Android, of any type, without those of other hosts.
+host_tool exact-android-tool stage-assets "$app_dir" "$stage/assets"
 delivery_assets
 if [ -d "$nv_stage/src/META-INF/services" ]; then
     cp -R "$nv_stage/src/META-INF" "$stage/"

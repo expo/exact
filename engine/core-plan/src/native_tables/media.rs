@@ -182,6 +182,11 @@ pub fn buffer_event(event: EventKind) -> bool {
     BUFFER_EVENTS.iter().any(|row| row.0 == event)
 }
 
+/// Only video elements support these events on Apple hosts.
+pub(crate) const SEEK_EVENT: (EventKind, &str) = (EventKind::Seeked, "handlers.event.seeked");
+pub(crate) const SPEED_EVENT: (EventKind, &str) =
+    (EventKind::Ratechange, "handlers.event.ratechange");
+
 /// The events of a video that floats above other apps, with their handler keys.
 pub const PICTURE_EVENTS: [(EventKind, &str); 3] = [
     (
@@ -261,7 +266,11 @@ pub fn media_parts(
 pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
     let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
     node.node_type == NodeType::Video as u8
-        && events.any(|event| event == EventKind::Error || player_event(event))
+        && events.any(|event| {
+            event == EventKind::Error
+                || player_event(event)
+                || (event == SPEED_EVENT.0 || event == SEEK_EVENT.0) && !is_audio(plan, node)
+        })
 }
 
 /// Whether a video or an audio of the app has a handler.
@@ -280,7 +289,6 @@ pub(crate) fn unmoved_audio(plan: &Plan, node: &NodesRow) -> bool {
 
 /// Only an app that is built for this plan can carry the foreground player.
 pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
-    use crate::vocab::PropId::*;
     let portable = cfg!(not(any(target_os = "ios", target_os = "android")));
     (portable || cfg!(exact_audio))
         && node
@@ -288,17 +296,25 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
             .iter()
             .map(|id| plan.handler(id).event)
             // The host checks support for each event separately from the audio element.
-            .all(|event| event == EventKind::Error || player_event(event) || buffer_event(event))
-        && node_bindings(plan, node).all(|b| {
-            b.kind != BindingKind::Prop
-                || match crate::vocab::PropId::from_wire(b.id) {
-                    Some(
-                        SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume
-                        | PlaybackRate | CurrentTime | StartTime | EndTime | Id | TestId
-                        | AccessibilityLabel | MediaTitle | MediaArtist | MediaAlbum | MediaArtwork,
-                    ) => true,
-                    Some(Controls) => !requests_playback_controls(plan, &b),
-                    _ => false,
-                }
-        })
+            .all(|event| {
+                matches!(event, EventKind::Error | EventKind::Seeked)
+                    || player_event(event)
+                    || buffer_event(event)
+            })
+        && node_bindings(plan, node).all(|b| audio_takes(plan, &b))
+}
+
+/// Whether a player takes this binding. `preload` is a hint that HTML lets a player ignore.
+pub fn audio_takes(plan: &Plan, b: &BindingsRow) -> bool {
+    use crate::vocab::PropId::*;
+    b.kind != BindingKind::Prop
+        || match crate::vocab::PropId::from_wire(b.id) {
+            Some(
+                SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume | PlaybackRate
+                | CurrentTime | StartTime | EndTime | Id | TestId | AccessibilityLabel | MediaTitle
+                | MediaArtist | MediaAlbum | MediaArtwork | Preload,
+            ) => true,
+            Some(Controls) => !requests_playback_controls(plan, b),
+            _ => false,
+        }
 }

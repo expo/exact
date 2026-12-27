@@ -450,7 +450,7 @@
       "x-ios-impact": "metadata-only"
     },
     "web_previews": {
-      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages.",
+      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages. data: stands for bound data:text/html documents.",
       "oneOf": [
         {
           "type": "object",
@@ -963,7 +963,7 @@
       "x-ios-impact": "native-binary"
     },
     "assets": {
-      "description": "Files and folders under assets/ that a module of the app reads and Contract does not name. Each build packages them.",
+      "description": "Files and folders under assets/ that a module of the app reads and Contract does not name. Each build packages them. The files of host.<host>.assets go to that host only.",
       "type": "array",
       "items": { "type": "string", "pattern": "^assets(/[^./\\\\][^/\\\\]*)*$" },
       "x-ios-impact": "stamp-payload"
@@ -1611,7 +1611,27 @@
                     "web"
                   ]
                 },
-                "description": "The doors that offer it. Defaults to every door, or apple alone for a destroys tool."
+                "description": "The doors that offer it. Defaults to every door, or apple alone for a destroys tool, which can add web with `confirm`."
+              },
+              "confirm": {
+                "type": "object",
+                "required": [
+                  "message"
+                ],
+                "additionalProperties": false,
+                "description": "What a web page asks the person before a destroys tool runs. The approving button has the tool's title.",
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The question. The page shows the call's arguments under it."
+                  },
+                  "cancel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The label of the button that refuses. Defaults to Cancel."
+                  }
+                }
               }
             }
           }
@@ -1882,6 +1902,7 @@
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "assets": { "$ref": "#/properties/assets" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnWeb" },
             "head": {
               "description": "Extra script, style, link and meta tags in every web document, in order after Exact's tags. Use text for script and style content.",
@@ -2065,6 +2086,7 @@
               ],
               "x-ios-impact": "stamp-payload"
             },
+            "assets": { "$ref": "#/properties/assets", "x-ios-impact": "stamp-payload" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile", "x-ios-impact": "metadata-only" },
             "keychainGroups": {
               "description": "Additional Keychain access groups for the iOS app and its extensions, in order after each bundle's own group.",
@@ -2199,6 +2221,7 @@
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "assets": { "$ref": "#/properties/assets" },
             "mcpHttp": {
               "description": "Let the native store serve local MCP clients over HTTP at this URL.",
               "type": "string",
@@ -2262,6 +2285,7 @@
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "assets": { "$ref": "#/properties/assets" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" },
             "applicationId": {
               "type": "string",
@@ -2299,6 +2323,20 @@
                 }
               },
               "description": "The channels on which scheduleLocal can post."
+            },
+            "television": {
+              "type": "object",
+              "required": ["banner"],
+              "additionalProperties": false,
+              "properties": {
+                "banner": {
+                  "type": "string",
+                  "pattern": "^assets/.+\\.png$",
+                  "x-hint": "Name a .png file under assets/.",
+                  "description": "The 320 by 180 pixel PNG that a TV's home screen shows for the app. Include the app's name in the picture."
+                }
+              },
+              "description": "Offer the app on Android TV. The APK is listed on a TV's home screen and needs no touchscreen."
             },
             "notificationIcon": {
               "type": "string",

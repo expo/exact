@@ -771,6 +771,7 @@ grow = [
   [192, "Zoom scroll content on the web and Android."],
   [14, "Show a fallback page for an unmatched address and reorder web lists inside routes and rows."],
   [35, "Omit unused row lists from routed web functions."],
+  [2077, "Show request failures, keep early edits and presses in order, tell taps, drags and swipes apart, fit wrapped text, and keep text and saved ranges through edits."],
 ]
 
 [[piece]]
@@ -1066,6 +1067,7 @@ grow = [
   [12, "Play a selected part of a video in standalone iOS and macOS apps."],
   [4, "Prepare iCloud Documents entitlements for an external Mac signer."],
   [7, "Check Live Activity requirements in iOS apps."],
+  [713, "Give editor hints, point module compiler errors to the app source, and check scripts that call modules and HTTP on Linux."],
 ]
 
 [[piece]]
@@ -1076,6 +1078,7 @@ interface = "diag/src/lib.rs"
 ceiling = 903
 grow = [
   [5, "Every printed finding starts its message with its code, so a reader who looks for one form misses none."],
+  [11, "Point module compiler errors to the app source."],
 ]
 
 [[piece]]
@@ -1149,6 +1152,7 @@ grow = [
   [5, "Run frame timers at the display's rate and move long lists faster."],
   [3, "Move image tier generation into its own file."],
   [7, "Zoom scroll content on the web and Android."],
+  [196, "Let a menu, popover or dialog in a page's header take input, and carry what a press was meant for."],
 ]
 
 [[piece]]
@@ -1269,6 +1273,7 @@ grow = [
   [9, "Show local HTML documents in a standalone iOS app."],
   [8, "Play a selected part of a video in standalone iOS and macOS apps."],
   [1, "Prepare iCloud Documents entitlements for an external Mac signer."],
+  [38, "Prepare CloudKit signing on macOS, and sign memory requests and image copies."],
 ]
 
 [[piece]]
@@ -2511,6 +2516,7 @@ grow = [
   [9, "Prepare iCloud Documents entitlements for an external Mac signer."],
   [524, "Show Live Activities on the iPhone Lock Screen and Dynamic Island."],
   [10, "Restore the starting value when iOS cancels a slider drag."],
+  [5511, "Open menus and accept drops on native tabs, offer datalist suggestions, open a long select as a page, stream from Rust modules, configure widgets, show Live Activities, and share with the app's sign-in."],
 ]
 
 [[piece]]
@@ -2667,6 +2673,7 @@ grow = [
   [6, "Say what a build, a saved state or a long test leaves out."],
   [15, "Name the element that blocks a scroll drag in a hostless test."],
   [4, "Align stacked values with the grouped row inset on iOS."],
+  [427, "Answer streams, uploads and local requests in browser tests, and explain a wrong app or check there."],
 ]
 
 [[piece]]
@@ -3961,6 +3968,7 @@ grow = [
   [29, "Retire queued dialog closes and build routed pickers on Mac."],
   [381, "Move the window tests for saved state into their own file."],
   [96, "Show Live Activities on the iPhone Lock Screen and Dynamic Island."],
+  [2988, "Read the display's corner radius, adapt panes to a fold, draw press and focus looks on Linux, name what a press was meant for, save a canvas as a picture, and keep unchanged rows."],
 ]
 
 [[piece]]
@@ -3997,6 +4005,7 @@ grow = [
   [2, "Admit the example canvas app to the game workspace. The queue checks each change with the checker of `main`, and that checker refuses a member of the game workspace outside the folders it knows."],
   [24, "Leave line counts out of the checks before landing."],
   [2, "Leave the lock that the Apple build joins out of the lock check."],
+  [22, "Give Apple catalogue publishers and readers the same Xcode selection."],
 ]
 
 [[piece]]
@@ -4123,6 +4132,7 @@ grow = [
   [53, "Keep app.ts secrets in the iOS Keychain."],
   [1, "Copy sanitized HTML and mark sensitive clips on Android."],
   [24, "Locate missing grants and apply Mac build checks to the plan."],
+  [214, "Read a response as it arrives in a data actor, carry large byte arrays, and keep secrets on Android."],
 ]
 
 [[piece]]
@@ -4265,6 +4275,7 @@ grow = [
   [14, "The launch file and the exchanges tell a host how long a source allows."],
   [10, "Follow declared event streams on iOS and macOS."],
   [31, "Read declared event streams on Android."],
+  [3, "Sort through one shared body."],
 ]
 
 [[piece]]
@@ -4273,6 +4284,9 @@ check = "cargo test -p exact-painted"
 seeded = "cargo test -p exact-painted seeded_"
 interface = "painted/src/lib.rs"
 ceiling = 600
+grow = [
+  [57, "Hand the canonical renderer text, pictures, vectors and scrolling, and leave out what is not displayed."],
+]
 
 [[piece]]
 path = "canonical"
@@ -4280,6 +4294,9 @@ check = "cargo test -p exact-canonical --lib"
 seeded = "cargo test -p exact-canonical --lib seeded_"
 interface = "canonical/src/lib.rs"
 ceiling = 600
+grow = [
+  [3280, "Draw boxes, clips, text, pictures and vectors the same on every GPU, keep a page as tiles that the window system moves, and measure the renderer beside AppKit."],
+]
 
 [[piece]]
 path = "canonical/text"
@@ -4287,6 +4304,9 @@ check = "cargo test -p exact-canonical-text"
 seeded = "cargo test -p exact-canonical-text seeded_"
 interface = "canonical/text/src/lib.rs"
 ceiling = 450
+grow = [
+  [47, "Draw vectors beside text, use Inter's open digits, and start right-to-left text at the right."],
+]
 
 [[piece]]
 path = "studio"
@@ -4340,6 +4360,7 @@ grow = [
   [4, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
   [3, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
   [48, "Leave the panic symbolizer out of shipping iOS and Mac apps. The prebuilt standard library links code that names stack frames after a panic."],
+  [245, "Build an app's own surfaces for Android."],
 ]
 
 [[piece]]
@@ -4366,6 +4387,7 @@ grow = [
   [13, "Draw the accent colour of the app on iOS and macOS."],
   [34, "Let an SVG shape follow data on Android."],
   [10, "Animate an SVG ring on Android."],
+  [5, "Change the hue of an Android or Windows app."],
 ]
 
 [[piece]]
@@ -4445,6 +4467,7 @@ grow = [
   [240, "Expose visible GPU grid rows to Apple screen readers."],
   [17, "Replace the Android game's old Vulkan buffers on a window resize."],
   [14, "Keep Android's Vulkan calls in the FFI folder and count them."],
+  [159, "Present the canonical renderer's tiles, and pass boolean arguments and visibility changes to surfaces."],
 ]
 
 [[piece]]
@@ -4626,6 +4649,7 @@ grow = [
   [78, "Time selected game producers without attributing the whole scene to one draw range."],
   [55, "Keep measuring consecutive held draws when GPU timing slots fill."],
   [9, "Time selected producers in shared multisampled game passes."],
+  [101, "Start web games under a content policy, and draw live macOS games in the window's pixel format."],
 ]
 
 [[piece]]
@@ -4896,6 +4920,7 @@ grow = [
     [-172, "Move the stream controller into the shared game host (LLP 1227 D3)."],
   [37, "An Android app can play, schedule and change its own short sounds."],
   [187, "Give a game every finger on Android and the web."],
+  [153, "Draw an app's own surfaces on Android."],
 ]
 
 [[piece]]
@@ -5100,6 +5125,7 @@ grow = [
   [1, "Update vertical text and grid lanes when the containing box changes."],
   [1, "Resize a column around an image with a percentage height."],
   [38, "Discard cached layout from a rolled-back turn."],
+  [478, "Find the records of a text edit without a search, and lay fewer boxes out again after edits and resizes."],
 ]
 
 [[piece]]
@@ -5139,6 +5165,7 @@ grow = [
   [1, "Typeset a text in the language of its nearest lang."],
   [7, "Typeset and speak a text in the language of its nearest lang on iOS and macOS."],
   [27, "Keep lines above a float in place when laying out a paragraph."],
+  [11, "Start right-to-left text at the right."],
 ]
 
 [[piece]]
@@ -5268,6 +5295,7 @@ grow = [
   [2, "Link computed lengths in more forms in iOS, macOS and Android apps."],
   [8, "Close dialogs with their screens, handle Mac switch shortcuts and warn about missing borders."],
   [36, "Keep plain list text within the readable guide on iOS."],
+  [210, "Set small capitals and filled symbols, change the hue of an app, and do less work for a box that only moved."],
 ]
 
 [[piece]]
@@ -5462,6 +5490,7 @@ grow = [
   [4, "Tell an Android app that the person refused the microphone."],
   [90, "Record video with sound in an Android app."],
   [36, "Prepare iCloud Documents entitlements for an external Mac signer."],
+  [1737, "Encode captured windows with hardware HEVC, write to running commands on Linux, read notification settings, and pick postal addresses."],
 ]
 
 [[piece]]
@@ -5708,6 +5737,7 @@ grow = [
   [4, "Show the Android video poster until the first frame arrives."],
   [19, "Select across paragraphs in an Android container."],
   [19, "Place an Android gesture box by percentage and check its scale easing."],
+  [760, "Keep secrets in the Keystore, draw an app's own surfaces, and draw layered gradients and elliptical corners."],
 ]
 
 [[piece]]
@@ -5822,6 +5852,7 @@ grow = [
   [87, "Record video with sound in an Android app."],
   [13, "Keep Android clocks, saved state and requests in sync with the window."],
   [1, "Show the Android video poster until the first frame arrives."],
+  [804, "Build an app's own surfaces, save a canvas as a picture, refresh open apps on push, and keep what an app declares for its modules."],
 ]
 
 [[piece]]
@@ -5918,6 +5949,7 @@ grow = [
   [7, "Open several windows in a signed-in Mac app."],
   [34, "Sign in to a Linux app with a user name and password."],
   [73, "Share persisted settings between the windows of an account app."],
+  [99, "Keep preferences per account, and pass translations and streams to Linux windows."],
 ]
 
 [[piece]]
@@ -5951,6 +5983,7 @@ grow = [
   [30, "Protect button releases and axis returns from other controller traffic in both Android queues (LLP 1226.002 D3)."],
   [13, "Check current Android device presence before admitting buffered controller events (LLP 1226.002 D3)."],
   [331, "Let Android apps with a game world choose API 30 and later."],
+  [157, "Host an app's own surfaces on Android."],
 ]
 
 [[piece]]
@@ -6130,6 +6163,7 @@ grow = [
   [1, "The editor over a field follows the text size chosen in the system's settings."],
   [20, "Return in the Windows editor reads the paragraph around the line, so a number within a sentence starts no list."],
   [3, "A draft says whether the app has yet to take an edit, so that the window can tell an answer from a write of the app's own."],
+  [142, "Measure and draw bundled fonts."],
 ]
 
 [[piece]]
@@ -6160,6 +6194,7 @@ grow = [
   [3, "Keep a dragged card inside its Linux app."],
   [2, "Tell an iOS group when the accessibility cursor enters or leaves."],
   [1, "Let Windows users follow links within paragraphs."],
+  [94, "Admit tabindex, bundled fonts and WebSocket streams."],
 ]
 
 [[piece]]
@@ -6180,6 +6215,7 @@ grow = [
   [2, "The interface of a provider names the window calls that the host gives it."],
   [4, "Give a module in Rust the app's window on Windows."],
   [8, "Read declared event streams on Linux and Windows."],
+  [15, "Load bundled fonts and open declared WebSocket streams."],
 ]
 
 [[piece]]
@@ -6395,6 +6431,7 @@ grow = [
   [66, "Deliver keydown to Windows apps."],
   [63, "Show groups and second lines of a select on Android, Linux and Windows."],
   [40, "Let Windows users follow links within paragraphs."],
+  [759, "Measure and draw bundled fonts, and scroll and redraw only the changed parts of a frame."],
 ]
 
 [[piece]]
@@ -6795,6 +6832,7 @@ grow = [
   [180, "Let Windows users follow links within paragraphs."],
   [27, "Start every kind of translated GTK app in the person's language."],
   [86, "Fade a Linux box together with everything in it."],
+  [3658, "Let scripts call modules, HTTP and the local network, open WebSocket streams, name buttons and rows for screen readers, fit text to its box, and open a colour dialog."],
 ]
 
 [[piece]]
@@ -6932,6 +6970,7 @@ grow = [
   [14, "Drag an app's own files from a Linux link."],
   [4, "Tell Android and Linux apps which element the focus moved to."],
   [6, "Keep a dragged card inside its Linux app."],
+  [260, "Follow translations and the viewport, open WebSocket streams, and call modules from scripts."],
 ]
 
 [[piece]]
@@ -7600,6 +7639,7 @@ grow = [
   [117, "Give macOS toolbars and grids one Tab stop and arrow keys."],
   [157, "Show alternate and menu-only Mac commands in the app's language."],
   [16, "Prepare iCloud Documents entitlements for an external Mac signer."],
+  [894, "Offer datalist suggestions in fields and toolbar search, open menus on native tabs, and keep Finder drops on the chosen row."],
 ]
 
 [[piece]]

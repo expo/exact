@@ -176,6 +176,31 @@ fn a_module_that_runs_at_launch_needs_a_standalone_build() {
 }
 
 #[test]
+fn a_reminder_that_opens_a_page_needs_a_standalone_build() {
+    let app = TempDir::new().unwrap();
+    let route = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests/route");
+    fs::copy(route.join("app.json"), app.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(route.join("app.contract")).unwrap();
+    let plain = source.replace(r#", tapUrl=path("batch", id)"#, "");
+    assert_ne!(source, plain);
+    for (source, opens) in [(source, true), (plain, false)] {
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            let plan = classify_template(app.path(), sdk, &HostPackManifest::default_for(sdk));
+            assert_eq!(
+                plan.module_link, !opens,
+                "{sdk:?} {:?}",
+                plan.native_reasons
+            );
+            let named = (plan.native_reasons.iter())
+                .any(|r| r.kind == "reminder_path_unsupported" && r.detail.contains("`tapUrl`"));
+            assert_eq!(named, opens, "{:?}", plan.native_reasons);
+        }
+    }
+}
+
+#[test]
 fn old_module_sdk_names_the_http_source_without_its_url() {
     let app = TempDir::new().unwrap();
     write_hello_app(

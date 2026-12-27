@@ -540,6 +540,7 @@ impl Active {
                 cold.sent() + crate::preview::attached(plan),
                 crate::press_keys::selected(plan),
                 !plan.disabled_fieldsets().is_empty(),
+                cold.inert,
             ));
         }
         let mut attribute_writer = "";
@@ -920,6 +921,17 @@ fn visit_bodies(
     }
     plan.facts.bodies.set(bodies);
 }
+
+/// Whether the evaluation of `root` can run `code`.
+pub(crate) fn walks_through(plan: &Plan, root: Code, code: Code) -> bool {
+    let mut found = false;
+    visit_bodies(plan, vec![root], |_, inputs, pending| {
+        found |= inputs.contains(&code);
+        pending.extend_from_slice(inputs);
+    });
+    found
+}
+
 pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     let key = (code.offset, code.len);
     let cache = &plan.facts.slot_reads;

@@ -22,8 +22,8 @@ final class DialogBackdropTest {
 
     private static void expect(Window window, int color, float dim, int blur, String label) {
         int shown = ((ColorDrawable) window.backgroundForTest).getColor();
-        if (shown != color || window.dimForTest != dim) {
-            throw new AssertionError(label + ": " + Integer.toHexString(shown) + " over " + window.dimForTest);
+        if (shown != color || window.getAttributes().dimAmount != dim) {
+            throw new AssertionError(label + ": " + Integer.toHexString(shown) + " over " + window.getAttributes().dimAmount);
         }
         if (color != 0 && window.elevationForTest != 0f) {
             throw new AssertionError(label + " casts a shadow over the page");
@@ -47,8 +47,13 @@ final class DialogBackdropTest {
                 ExactDialogHost.DialogSpec spec = dialog(new DialogBackdrop(0x80112233, 8f));
                 DialogBackdropKt.dim(window, DIM, spec);
                 expect(window, 0x80112233, 0f, Math.round(8 * density), "a backdrop on API " + level);
+                int writes = window.writesForTest;
+                DialogBackdropKt.dim(window, DIM, spec);
                 DialogBackdropKt.dim(window, DIM / 2, spec);
+                if (window.writesForTest != writes) throw new AssertionError("unchanged window attributes");
                 expect(window, 0x40112233, 0f, Math.round(8 * density), "a Back gesture on API " + level);
+                DialogBackdropKt.dim(window, DIM, dialog(new DialogBackdrop(0x40112233, 0f)));
+                expect(window, 0x40112233, 0f, 0, "blur removed on API " + level);
             });
         }
         System.out.println("DialogBackdropTest passed");

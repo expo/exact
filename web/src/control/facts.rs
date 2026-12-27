@@ -1,7 +1,7 @@
 //! The five facts of a page's structure that select parts of its control writer
 //! (LLP 1172.011.000 §7), and what each selects. The admitted writer, its recorder and the
 //! reference writer read the one rule here.
-use super::{pick, textarea, ColdControls, Hooks, Picks, RowHooks};
+use super::{pick, textarea, ColdControls, Hooks, Inert, Picks, RowHooks};
 use crate::{plan::Plan, projection::props};
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::EventKind::{Change, Input};
@@ -24,64 +24,26 @@ pub(super) fn listened(lowered: &Plan, node: &exact_plan::NodesRow) -> bool {
     })
 }
 
-/// How a script finds that an `inert` part holds a control. An open modal dialog escapes the
-/// `inert` of its ancestors, but not its own
-/// (https://html.spec.whatwg.org/multipage/interaction.html#modal-dialogs-and-inert-subtrees).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum Inert {
-    /// No dialog of the page stands in a part that the app made inert.
-    #[default]
-    Ancestors,
-    /// One can. The selector finds a covered route page, which also blocks the dialogs in it.
-    Modal(Option<&'static str>),
-}
-
 impl Inert {
     pub(crate) fn for_plan(plan: &Plan) -> Self {
-        let authored = crate::plan::has_prop(plan.bindings.iter(), PropId::Inert);
-        if authored && holds_dialog(plan) {
+        let hosted = plan.facts.route_options.hosted;
+        let can_block = hosted || crate::plan::has_prop(plan.bindings.iter(), PropId::Inert);
+        let inert = |id| props::has_prop(plan, id, PropId::Inert);
+        if can_block && holds_dialog(plan, hosted, inert) {
             Self::Modal(crate::focus::pages(plan).map(|pages| pages.covered))
         } else {
             Self::Ancestors
         }
     }
-
-    /// The expression that is true where `inert` blocks `node`.
-    pub(crate) fn blocks(self, node: &str) -> String {
-        let nearest = format!("{node}.closest('[inert],dialog:modal')?.matches('[inert]')");
-        match self {
-            Self::Ancestors => self.closest(node, "[inert]"),
-            Self::Modal(None) => nearest,
-            Self::Modal(Some(covered)) => format!("({nearest}||{node}.closest('{covered}'))"),
-        }
-    }
-
-    /// `node.closest(selector)` as a condition, for a list of selectors that names `[inert]`.
-    pub(crate) fn closest(self, node: &str, selector: &str) -> String {
-        if self == Self::Ancestors {
-            return format!("{node}.closest('{selector}')");
-        }
-        let others = selector.replace("[inert],", "").replace(",[inert]", "");
-        format!("({node}.closest('{others}')||{})", self.blocks(node))
-    }
-
-    /// The expression that is true where control `n` cannot act.
-    pub(crate) fn closes(self, disabled: bool) -> String {
-        match (self, disabled) {
-            (Self::Ancestors, true) => "n.matches(':disabled,[inert],[inert] *')".into(),
-            (Self::Ancestors, false) => "n.matches('[inert],[inert] *')".into(),
-            (_, true) => format!("(n.matches(':disabled')||{})", self.blocks("n")),
-            (_, false) => self.blocks("n"),
-        }
-    }
 }
 
-/// Whether a dialog can stand in a part that the app makes inert.
-fn holds_dialog(plan: &Plan) -> bool {
+/// The host surrounds even a dialog at the root of the plan.
+pub(crate) fn holds_dialog(plan: &Plan, host: bool, within: impl Fn(usize) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         crate::projection::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog")
-            && (crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
-                .any(|id| props::has_prop(plan, id.0 as usize, PropId::Inert))
+            && (host
+                || crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
+                    .any(|id| within(id.0 as usize))
                 || moves(plan, node.arm))
     })
 }

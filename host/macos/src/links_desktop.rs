@@ -386,6 +386,9 @@ extension SceneLinkTextView {
   var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
+    swift_sources!(swift; selected.links && selected.inline_paragraphs && selected.tier2 => [
+        include_str!("../swift/GlyphLinks.swift")
+    ]);
     swift_sources!(swift; selected.link_titles && selected.tooltips && (selected.inline_paragraphs || selected.origin) => [
         include_str!("../swift/InlineToolTips.swift")
     ] else r#"struct MacInlineToolTips {
@@ -452,6 +455,7 @@ struct MacShare {
 }
 "#);
     swift_sources!(swift; selected.fades || selected.press_look => [exact_scene::MOTION_SWIFT]);
+    swift_sources!(swift; selected.fades || selected.transform => [include_str!("../swift/ScaleFactors.swift")]);
     swift_sources!(swift; selected.press_look => [include_str!("../swift/PressLook.swift")] else r#"
 struct MacPress {
   @inline(__always) func refresh(_ host: SessionView) {}
@@ -557,8 +561,8 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
     .map(picture);
     let report = optional(selected.video_reports, "  reportMacVideo(vid, host, id)\n");
     swift_sources!(swift; selected.video_reports => [&format!(
-        "enum MediaPlayback {{ static let videoTicks = {} }}\n",
-        selected.archive_plan.playback.video_ticks
+        "enum MediaPlayback {{ static let videoTicks = {}\n  static let videoSeeked = {} }}\n",
+        selected.archive_plan.playback.video_ticks, selected.archive_plan.playback.video_seeked
     )]);
     swift_sources!(swift; selected.video_controls => [
         &format!("@MainActor func presentMacVideoControls(_ view: SceneVideoView, _ shown: Bool) {{ view.presentPlaybackControls(shown{layer}) }}\n")

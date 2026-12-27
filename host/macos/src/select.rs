@@ -201,6 +201,7 @@ selection_flags! {
             || exact_core_plan::atom_faces(plan)),
         worlds: false,
         tier2: false derived(base.tier2),
+        canonical: false from config.canonical,
         gestures: false,
         tier2_stress_lab: false,
         literal_colours: true from true,
@@ -231,8 +232,10 @@ selection_flags! {
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
         swipe_toggles: true from presentation::has_swipe_toggles(plan),
         text_language: true from exact_core_plan::text_language(plan),
+        apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
+        modal_panels: true from selection::modal_panels(plan),
         popover_anchor: true from selection::mac_popover_anchor(plan),
         background_layers: true from exact_core_link::plan_uses_background_layers(plan),
         mac_split_resize: false,
@@ -591,7 +594,8 @@ selection_flags! {
         document: false from config.document.is_some(),
         workspace_activation: false,
         styled_measure: true,
-        tier2: false from selection::needs_tier2_text(plan),
+        tier2: false from config.canonical || selection::needs_tier2_text(plan),
+        canonical: false => "macosIsCanonical" from config.canonical,
     }
 }
 
@@ -845,6 +849,8 @@ pub(crate) fn select_with_modules(
     // controls need the toolbar.
     s.header_subtitle &= s.native_hints;
     s.archive_plan.title_segments &= s.native_hints;
+    // The row, its reader and the drawing file need the dialog host and the native tables.
+    s.archive_plan.apple_backdrop &= s.dialogs && s.native_hints;
     if s.native_hints && !s.nav_chrome {
         let controls = selection::headers::controls(plan);
         s.nav_chrome = controls.action || controls.search || controls.segments;
@@ -859,10 +865,11 @@ pub(crate) fn select_with_modules(
         None if s.transport => "transport",
         None => "session",
     };
+    // The canonical renderer reads the rows of vectors and of native looks in every app.
     let catalogue = scene_catalogue(
-        s.vectors,
+        s.vectors || s.canonical,
         s.scene_admission,
-        s.native_hints,
+        s.native_hints || s.canonical,
         s.typography,
         images,
     );
@@ -894,7 +901,8 @@ pub(crate) fn select_with_modules(
             part: s.video_part,
             picture: s.video_picture,
             video_reports: s.video_reports,
-            video_ticks: s.video_reports && handles(plan, &[EventKind::Timeupdate]),
+            video_seeked: exact_apple_stamp::classify::video_handles(plan, EventKind::Seeked),
+            video_ticks: exact_apple_stamp::classify::video_handles(plan, EventKind::Timeupdate),
             ..Default::default()
         },
         ..s.archive_plan
@@ -909,6 +917,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !s.canonical
         && release
         && s.scroll
         && !s.no_std

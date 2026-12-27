@@ -617,10 +617,8 @@ fn dynamic_transform_values_are_not_rejected_from_their_initial_values() {
         assert!(eligibility(&source.replace("overflow=clipping", CLIP)).is_empty());
     }
     // Isolate the solver's fixed clip requirement from other dynamic style rows.
-    let clip = eligibility_source("overflow-x=clipping overflow-y=\"hidden\"", FULL).replace(
-        "  state value = 0",
-        "  state value = 0\n  state clipping = \"hidden\"",
-    );
+    let choice = "overflow-x=(value == 0 ? \"hidden\" : \"auto\")";
+    let clip = eligibility_source(&format!("{choice} overflow-y=\"hidden\""), FULL);
     let plan = contract::compile(&clip).unwrap();
     assert_eq!(
         plan.bindings
@@ -637,9 +635,9 @@ fn dynamic_transform_values_are_not_rejected_from_their_initial_values() {
         "/",
     )
     .err()
-    .expect("an open overflow binding cannot select the clip axes");
+    .expect("an open choice cannot make a box scroll");
     assert!(error.contains(r#""style-binding.computed": 1"#), "{error}");
-    let fixed = clip.replace("overflow-x=clipping", "overflow-x=\"hidden\"");
+    let fixed = clip.replace(choice, "overflow-x=\"hidden\"");
     Runner::boot(
         contract::compile(&fixed).unwrap(),
         NoData,

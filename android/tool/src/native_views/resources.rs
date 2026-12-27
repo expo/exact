@@ -297,6 +297,7 @@ impl Receipt {
                 name == "resources.arsc"
                     || name == super::network::FILE
                     || name.contains("/exact_app_icon.")
+                    || name == crate::hybrid_verify::TV_BANNER
                     || name.starts_with(&sounds)
                     || name.contains(&icon)
                     || name.contains(&nested)

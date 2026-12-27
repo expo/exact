@@ -267,6 +267,22 @@ fn copy_dex(source: &Path, payload: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// List the app on a TV's home screen, with its banner, and require no touchscreen
+/// (<https://developer.android.com/training/tv/get-started/create>).
+pub(crate) fn with_television(manifest: &str) -> String {
+    const LAUNCHER: &str = r#"<category android:name="android.intent.category.LAUNCHER" />"#;
+    let leanback = LAUNCHER.replace("LAUNCHER", "LEANBACK_LAUNCHER");
+    manifest
+        .replacen(
+            "<application",
+            r#"<uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <application android:banner="@drawable/exact_tv_banner""#,
+            1,
+        )
+        .replacen(LAUNCHER, &format!("{LAUNCHER}{leanback}"), 1)
+}
+
 fn link(
     sdk: &Sdk,
     dir: &Path,
@@ -295,16 +311,22 @@ fn link(
         app.ok_or("Missing Android app directory")?,
         &dir.join("icon"),
     )?;
+    if manifest.television() {
+        xml = with_television(&xml);
+    }
     if icon {
         let named = r#"<application android:icon="@mipmap/exact_app_icon""#;
         xml = xml.replacen("<application", named, 1);
+    }
+    let resources = icon || manifest.television();
+    if resources {
         let mut compile = sdk.command(&sdk.aapt2);
         compile.current_dir(dir).args(["compile", "--dir", "icon"]);
         run(compile.args(["-o", "icon.zip"]), "compile the app icon")?;
     }
     write_manifest(dir, &xml)?;
     let mut command = manifest_link(sdk, dir);
-    command.args(icon.then_some("icon.zip"));
+    command.args(resources.then_some("icon.zip"));
     if let Some(code) = version.code {
         command.arg("--version-code").arg(code);
     }
