@@ -201,3 +201,36 @@ fn a_blank_alternative_is_found_at_the_call_that_passes_it() {
         }
     }
 }
+
+/// One image can be wrong in one way for one call and in another way for the next.
+#[test]
+fn each_call_is_refused_for_the_alternative_that_it_passes() {
+    for calls in [2, 12] {
+        for first in ["", " "] {
+            let second = if first.is_empty() { " " } else { "" };
+            let labels = [first, second];
+            let mut source = String::from("component App:\n  view:\n    column:\n");
+            for i in 0..calls {
+                let label = labels.get(i).unwrap_or(&"A harbour");
+                source += &format!("      Photo(label=\"{label}\")\n");
+            }
+            source += "component Photo(label: string):\n  view:\n    column:\n      image \"/a.png\" alt=label tabindex=0\n";
+            for target in ["ios", "web"] {
+                let (_, found) = found(&source, Some(target));
+                let mut said: Vec<_> = (found.iter())
+                    .map(|e| {
+                        let at: Vec<_> = e.related.iter().map(|r| r.span.line).collect();
+                        (e.message.contains("only whitespace"), at)
+                    })
+                    .collect();
+                said.sort();
+                let (empty, blank) = if first.is_empty() { (4, 5) } else { (5, 4) };
+                assert_eq!(
+                    said,
+                    [(false, vec![empty]), (true, vec![blank])],
+                    "{calls} calls, {target}: {found:?}"
+                );
+            }
+        }
+    }
+}

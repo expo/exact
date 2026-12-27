@@ -325,3 +325,35 @@ fn each_element_that_shares_a_referenced_id_is_warned_of() {
         assert_eq!(lines(&body), expected, "{body}");
     }
 }
+
+/// From eight calls on, the type pass expands only one call of a plain component.
+#[test]
+fn an_id_that_one_of_many_calls_repeats_names_nothing() {
+    use crate::compiled_components::{boot, find_by_test_id};
+    for calls in [2, 8, 60] {
+        for same in [0, calls - 1] {
+            let mut source = String::from("component App:\n  view:\n    column:\n      text \"A\" id=\"t\"\n      input aria-labelledby=\"t\" aria-label=\"Own\" testId=\"field\"\n");
+            for i in 0..calls {
+                let id = if i == same {
+                    "t".into()
+                } else {
+                    format!("t{i}")
+                };
+                source += &format!("      Row(label=\"L{i}\", id=\"{id}\")\n");
+            }
+            source += "component Row(label: string, id: string):\n  view:\n    column:\n      text label id=id\n";
+            let (plan, warnings) = contract::compile_warned(&source);
+            let runner = boot(plan.unwrap()).unwrap();
+            let field = find_by_test_id(&runner, "field").unwrap();
+            let props = &runner.kernel().node(field).unwrap().props;
+            let name = props.str(exact_kernel_style::PropId::AccessibilityLabel);
+            let repeated = warnings.iter().filter(|w| w.id == "lower-repeated-id");
+            let lines: Vec<_> = repeated.map(|w| w.span.line).collect();
+            assert_eq!(
+                (name, lines),
+                (Some("Own"), vec![4, 9 + calls]),
+                "call {same} of {calls}"
+            );
+        }
+    }
+}

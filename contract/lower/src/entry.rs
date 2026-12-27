@@ -602,7 +602,7 @@ fn lower_expanded<'a>(
             || result.is_ok() && !cx.titled_alerts.contains(&error.span)
     });
     let (described, calls): (Vec<_>, _) = described
-        .map(|(error, calls)| (error.clone(), (error.span, calls)))
+        .map(|(error, calls)| (error.clone(), ((error.span, error.message.clone()), calls)))
         .unzip();
     cx.unnamed_calls = calls;
     if let Some(cap) = capture_out {

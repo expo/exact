@@ -57,12 +57,42 @@ impl crate::Lowerer<'_> {
     }
 }
 
-/// Whether the title of a control can be in a body that the type pass left unexpanded. Its
-/// control cannot: a component with an `aria-` attribute is always expanded.
+/// Whether the title of a control, or another element with its ID, can be in a body that the type
+/// pass left unexpanded. The control cannot: a component with an `aria-` attribute is always
+/// expanded. The page has one call of such a component expanded, which shows the IDs that the body
+/// writes, but not those that the other calls pass.
 pub(crate) fn is_hidden(file: &File, full: &Expanded, describes: bool) -> bool {
     full.unexpanded.iter().any(|name| writes_id(file, name))
         && has_reference(&full.root.view, describes)
-        && Calls::read(&[], &BTreeSet::new(), full, describes).missing
+        && (passes_id(file, &referenced(&full.root.view, describes))
+            || Calls::read(&[], &BTreeSet::new(), full, describes).missing)
+}
+
+/// Whether a call passes one of these IDs as a literal.
+fn passes_id(file: &File, ids: &BTreeSet<&str>) -> bool {
+    let is = |a: &Attr| matches!(untyped(&a.value), Expr::Str(id, _) if ids.contains(id.as_str()));
+    (file.components.iter())
+        .flat_map(|c| Node::walk(&c.view))
+        .any(|node| matches!(node, Node::Use { args, .. } if args.iter().any(is)))
+}
+
+/// The literal IDs that the elements in the view refer to.
+fn referenced(nodes: &[Node], describes: bool) -> BTreeSet<&str> {
+    Node::walk(nodes)
+        .filter_map(|node| match node {
+            Node::Element { attrs, .. } => Some(attrs),
+            _ => None,
+        })
+        .flat_map(|attrs| {
+            let described = attr(attrs, "aria-describedby").filter(|_| describes);
+            attr(attrs, "aria-labelledby").into_iter().chain(described)
+        })
+        .filter_map(|e| match untyped(e) {
+            Expr::Str(ids, _) => Some(ids.split_ascii_whitespace()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
 }
 
 /// Whether the component or one that it calls writes an `id`.

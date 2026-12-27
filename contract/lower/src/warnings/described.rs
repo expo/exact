@@ -39,10 +39,11 @@ pub(super) type Body<'a> = Rc<(&'a str, Call<'a>)>;
 /// Where an element stands: the instance of the expanded root, or the body that holds it.
 pub(super) type Place<'a> = (u32, Option<Body<'a>>);
 
-/// The findings of one walk, each with every place that has it.
+/// The findings of one walk, each with every place that has it. One element can have several, as
+/// each call of a shared component can pass another alternative.
 #[derive(Default)]
 pub(super) struct Described<'a> {
-    found: BTreeMap<Span, (LowerError, BTreeSet<Place<'a>>)>,
+    found: BTreeMap<(Span, String), (&'static str, BTreeSet<Place<'a>>)>,
     calls: BTreeMap<Body<'a>, BTreeSet<(Span, Place<'a>)>>,
 }
 
@@ -72,15 +73,14 @@ impl<'a> Described<'a> {
         } else {
             return;
         };
-        let error = LowerError { id, message, span };
-        let (_, places) = (self.found.entry(span)).or_insert((error, BTreeSet::new()));
+        let (_, places) = (self.found.entry((span, message))).or_insert((id, BTreeSet::new()));
         places.insert(place.clone());
     }
 
     pub(super) fn findings(self, instances: &[Instance]) -> Vec<Finding> {
         let Self { found, calls } = self;
-        (found.into_values())
-            .map(|(error, places)| {
+        (found.into_iter())
+            .map(|((span, message), (id, places))| {
                 let mut spans = BTreeSet::new();
                 let mut seen = places.clone();
                 let mut pending: Vec<_> = places.into_iter().collect();
@@ -97,6 +97,7 @@ impl<'a> Described<'a> {
                         }
                     }
                 }
+                let error = LowerError { id, message, span };
                 (error, spans.into_iter().collect())
             })
             .collect()
