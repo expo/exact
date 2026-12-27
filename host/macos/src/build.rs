@@ -656,7 +656,7 @@ fn build_compiled(
     let mut selected = compiled.select(&mut config, options.release);
     let live = queries.is_some();
     if live {
-        reject_if!(use_pack => exact_apple_tool::build::queries::MAC_STANDALONE);
+        reject_if!(use_pack => BuildError::Admission(exact_apple_tool::build::queries::MAC_STANDALONE.into()));
         selected.archive_plan.ibex_carrier = false;
         selected.archive_plan.queries = queries;
     }
