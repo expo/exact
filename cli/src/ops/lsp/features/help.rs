@@ -301,7 +301,8 @@ impl Server {
         let word = token.text(row);
         let left = row[..token.start as usize].trim_end();
         let right = row[token.end as usize..].trim_start();
-        if context == "view" && (token.kind == RawKind::Str || right.starts_with('=')) {
+        let string = matches!(token.kind, RawKind::Str | RawKind::Template);
+        if context == "view" && (string || right.starts_with('=')) {
             let parent = completion::parents(&text[..offset], indent)
                 .next()
                 .filter(|s| completion::open(s));

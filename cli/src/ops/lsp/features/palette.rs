@@ -64,20 +64,45 @@ impl Palette {
     }
 }
 
+/// The inline `theme` at its lines in `text`. It is parsed alone, because the
+/// parser keeps no declarations when the root component has a syntax error.
+fn live_theme(text: &str) -> Option<ThemeDecl> {
+    let start = if text.starts_with("theme") {
+        0
+    } else {
+        text.find("\ntheme")? + 1
+    };
+    let mut block = "\n".repeat(text[..start].matches('\n').count());
+    for (i, line) in text[start..].split_inclusive('\n').enumerate() {
+        if i > 0 && !line.starts_with(char::is_whitespace) && !line.starts_with("//") {
+            break;
+        }
+        block.push_str(line);
+    }
+    completion::parse(&block)?.theme
+}
+
 impl Server {
-    /// The tokens of the app at `root`, with the packages that `entry` uses.
-    pub(super) fn palette(&mut self, root: &Path, entry: &Path) -> Palette {
+    /// The tokens that `file` can name. The app at `root` may not use the file
+    /// yet, so the file's own packages join the app's.
+    pub(super) fn palette(&mut self, root: &Path, file: &Path) -> Palette {
         let design = self
             .design_path(root)
             .and_then(|path| Some((path.clone(), self.text(&path)?)));
         let theme = self
-            .indexed_text(root)
-            .and_then(|text| completion::parse(&text)?.theme);
-        let mut packages = self
-            .compiler
-            .source_graph_base(entry)
-            .map(|graph| graph.package_designs())
-            .unwrap_or_default();
+            .text(root)
+            .and_then(|text| live_theme(&text))
+            .or_else(|| completion::parse(&self.indexed_text(root)?)?.theme);
+        let mut packages: Vec<DesignSource> = Vec::new();
+        for entry in std::iter::once(root).chain((file != root).then_some(file)) {
+            if let Ok(graph) = self.compiler.source_graph_base(entry) {
+                for package in graph.package_designs() {
+                    if !packages.iter().any(|p| p.path == package.path) {
+                        packages.push(package);
+                    }
+                }
+            }
+        }
         for package in &mut packages {
             if let Some(path) = canonical(Path::new(&package.path)) {
                 if let Some(open) = self.designs.get(&path) {
@@ -97,14 +122,8 @@ impl Server {
     /// Hover text or the declaration's location for the token `name`.
     pub(super) fn token(&mut self, file: &Path, name: &str, show: bool) -> Option<Value> {
         let root = self.root(file);
-        let mut palette = self.palette(&root, &root);
-        let mut found = palette.declaration(&mut self.compiler, name);
-        if found.is_none() && root != file {
-            // The app may not use this file yet, and so not its packages.
-            palette = self.palette(&root, file);
-            found = palette.declaration(&mut self.compiler, name);
-        }
-        let found = found?;
+        let palette = self.palette(&root, file);
+        let found = palette.declaration(&mut self.compiler, name)?;
         if show {
             let kind = palette.tokens().kind(name)?.name();
             return Some(help::hover(format!(

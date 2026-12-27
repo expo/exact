@@ -10,7 +10,7 @@ Hover over a tag, attribute or style property to see its type or accepted values
 
 Inside a standard function, a compiler intrinsic such as `path`, your own `fn` or a component call, ask for signature help. The editor highlights the current argument even before you type the closing parenthesis. Try `formatNumber(42, ` or a named prop such as `Row(title=`.
 
-Try **Go to Definition** on a state read, then **Find References**. Definitions also work across files for components, props, styles and record types. They also work for design tokens from the app's Forma file, its inline `theme` and its packages. In `border="1px solid tone.brand"`, hover over `tone.brand` to see its kind and value, or go to its declaration. If the editor also sends its open `.forma` files to the server, as the VS Code extension does, you see values that you have not saved yet.
+Try **Go to Definition** on a state read, then **Find References**. Definitions also work across files for components, props, styles and record types. They also work for design tokens from the app's Forma file, its inline `theme` and its packages. In `border="1px solid tone.brand"`, hover over `tone.brand` to see its kind and value, or go to its declaration. If the editor also sends its open `.forma` files to the server, as the VS Code extension does, you see values that you have not saved yet. Errors follow unsaved edits to the app's own Forma file, but use the saved Forma files of its packages.
 
 You can also list document symbols, rename a symbol, format the file or apply a quick fix from `exact fix`. While a file has a syntax error, navigation can use its last parseable text. Repair the error before renaming. In a file that the app does not use, you can rename only the names it declares.
 

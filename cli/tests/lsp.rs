@@ -844,6 +844,8 @@ fn vocabulary_hover_and_design_token_locations_follow_the_live_line() {
         "Broken(co|lor=x)",
         "Broken(\n      ti|tle=x)",
         "text Item(co|lor=x)",
+        "Broken(color=`tone.br|and`)",
+        "text Item(color=`${n} tone.br|and`)",
     ]
     .into_iter()
     .enumerate()
@@ -852,11 +854,17 @@ fn vocabulary_hover_and_design_token_locations_follow_the_live_line() {
         assert!(hover.is_null(), "{hover}");
     }
     let button = format!("{view}button(\n      co|lor=\"red\")");
-    let hover = editor.at("hover", &app, 10, false, &button);
+    let hover = editor.at("hover", &app, 12, false, &button);
     assert!(hover["contents"]["value"]
         .as_str()
         .unwrap()
         .starts_with("style property color"));
+    let button = format!("{view}button(\n      color=`tone.br|and`)");
+    let hover = editor.at("hover", &app, 13, false, &button);
+    assert_eq!(
+        hover["contents"]["value"],
+        "token tone.brand: color = #123456"
+    );
     editor.quit();
 }
 
@@ -958,6 +966,25 @@ fn a_token_in_a_composite_style_shows_its_unsaved_declaration() {
         found["range"],
         json!({"start":{"line":2,"character":2},"end":{"line":2,"character":5}})
     );
+    // The declaration moves with the text also while the file has a syntax error.
+    let source = format!("\n\n{source}    text color=\n");
+    let found = ask(&mut editor, "definition", &source);
+    assert_eq!(
+        found["range"],
+        json!({"start":{"line":4,"character":2},"end":{"line":4,"character":5}})
+    );
+
+    // The last theme that parsed serves while its block is edited.
+    let source = format!("{used}theme:\n  ink=\n{view} color=\"i|nk\"\n");
+    let shown = ask(&mut editor, "hover", &source);
+    assert_eq!(shown["contents"]["value"], "token ink: color = #333333");
+
+    // The app does not use this file, whose package tokens still apply.
+    let part = uri(&dir.path().join("part.contract"));
+    editor.edit(&app, 100, "component App:\n  view:\n    text \"x\"\n");
+    let source = format!("{used}component Part:\n  view:\n    column color=\"|\"\n");
+    let offered = labels(&editor.complete(&part, 1, false, &source));
+    assert!(offered.iter().any(|l| l == "reading.ink"), "{offered:?}");
     editor.quit();
 }
 

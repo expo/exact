@@ -202,7 +202,7 @@ impl Server {
                     written: true,
                     value: Expr::Str(String::new(), span),
                 };
-                let tokens = self.palette(&root, &root).tokens();
+                let tokens = self.palette(&root, file).tokens();
                 for token in tokens.for_attribute(&attr) {
                     add(token, 12, true);
                 }
