@@ -31,27 +31,43 @@ internal class VideoPart(private val look: () -> Unit) : Runnable {
     private var next: Span? = null
     /** What the app set last. */
     private var asked = WHOLE
+    private var warned = false
+    val whole get() = span == WHOLE && next == null
 
     val start get() = (span ?: WHOLE).start
     /** The app set another part than the one that plays last. */
     val changed get() = asked != (next ?: span)
 
-    /** Takes the times off the end of `raw`, where the engine puts their bits. Times that select nothing change nothing. */
+    /** Remove the two trailing times, leaving the source and any background metadata. */
     fun take(raw: String?): String {
-        if (raw == null) {
-            asked = WHOLE
-            return ""
-        }
+        asked = WHOLE
+        if (raw == null) return ""
         val fields = raw.split('\u0000')
-        val (from, to) = fields.takeLast(2).map { bits ->
-            if (bits.isEmpty()) null else Double.fromBits(java.lang.Long.parseUnsignedLong(bits, 16))
+        if (fields.size < 3) return fields.first()
+        val source = fields.dropLast(2).joinToString("\u0000")
+        fun time(bits: String) = bits.toULongOrNull(16)?.let { Double.fromBits(it.toLong()) }
+        val from = fields[fields.size - 2]
+        val to = fields.last()
+        val start = if (from.isEmpty()) 0.0 else time(from) ?: return source
+        val end = if (to.isEmpty()) Double.POSITIVE_INFINITY else time(to) ?: return source
+        if (!start.isFinite() || end.isNaN()) return source
+        val first = (start * 1000).roundToInt()
+        asked = if (start < 0 || end <= start || first == Int.MAX_VALUE) {
+            Span(0, 0)
+        } else {
+            Span(first, (end * 1000).roundToInt().coerceAtLeast(first + 1))
         }
-        val start = from ?: 0.0
-        if (start >= 0 && (to == null || to > start)) {
-            val first = (start * 1000).roundToInt()
-            asked = Span(first, to?.let { (it * 1000).roundToInt().coerceAtLeast(first + 1) } ?: Int.MAX_VALUE)
+        return source
+    }
+
+    /** The duration first becomes available when the player is prepared. */
+    fun validate(length: Int) {
+        if (asked.end > asked.start && (length <= 0 || asked.start < length)) return
+        asked = WHOLE
+        if (VIDEO_PART_DIAGNOSTICS && !warned) {
+            warned = true
+            android.util.Log.w("Exact", "Playing the whole video. Set startTime before both endTime and the file end.")
         }
-        return fields.dropLast(2).joinToString("\u0000")
     }
 
     /** A player of [of] is ready. Another file starts with the part that the app set. */
@@ -62,25 +78,30 @@ internal class VideoPart(private val look: () -> Unit) : Runnable {
         next = null
     }
 
-    /** True for the first times of a video that played [of] without any. It plays the whole file until then. */
-    fun joins(of: Any): Boolean {
-        if (span != null) return false
+    /** The video was playing the whole file when the app first selected a part. */
+    fun joins(of: Any) {
+        if (span != null) return
         file = of
         span = WHOLE
-        return true
     }
 
     /** Whether the part that the app set starts now. While the video [plays], it waits for the end of this one. */
     fun turns(plays: Boolean): Boolean {
         next = null
         if (asked == span) return false
-        if (plays) next = asked else span = asked
+        if (plays) {
+            next = asked
+        } else {
+            rest()
+            span = asked
+        }
         return !plays
     }
 
     /** Goes to the part that follows, if there is one, and answers whether it starts where this one ends. */
     fun advance(): Boolean? {
         val to = next ?: return null
+        rest()
         val joined = span!!.meets(to)
         span = to
         next = null
@@ -96,6 +117,7 @@ internal class VideoPart(private val look: () -> Unit) : Runnable {
     /** Where a move to [ms] ends. A move into the part that follows starts that part. */
     fun within(ms: Int, length: Int): Int {
         next?.let { if (ms >= it.start && ms < it.end) advance() }
+        if (whole) return ms
         val end = end(length)
         return maxOf(start, if (end > 0) minOf(ms, end - 1) else ms)
     }

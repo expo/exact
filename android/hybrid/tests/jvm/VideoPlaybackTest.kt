@@ -18,6 +18,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 
+internal const val VIDEO_PART_DIAGNOSTICS = true
+
 /** Sends `EXVD` rows to the video host and checks what its player is told. */
 internal object VideoPlaybackTest {
     private const val PAUSED = 1
@@ -53,7 +55,7 @@ internal object VideoPlaybackTest {
             show()
         }
 
-        private fun show() {
+        fun show() {
             scene.roots = intArrayOf(1)
             host.sync()
             val shown = layout.getChildAt(0)
@@ -139,6 +141,7 @@ internal object VideoPlaybackTest {
         whilePlaying()
         afterTheEnd()
         replayFromTheEnd()
+        seekDuringReplay()
         beforePreparation()
         fastSeeks()
         fastSeeksWithoutAPlayer()
@@ -155,6 +158,12 @@ internal object VideoPlaybackTest {
             oneAfterAnother()
             partsOffScreen()
             partsAtRest()
+            unusablePart()
+            removePart()
+            resetParts()
+            shortPartRow()
+            partAtFileEnd()
+            partControls()
         }
         if (VIDEO_POSTER) posters()
         if (ExactVideoControls.ENABLED) {
@@ -647,6 +656,108 @@ internal object VideoPlaybackTest {
         }
     }
 
+    private fun unusablePart() {
+        for (part in listOf(70.0..80.0, 60.0..70.0, 4.0..3.0, 2.0..2.0)) {
+            val clip = partClip(LOOP, part)
+            clip.told("volume 1.0,1.0 start", "a loop outside the file $part")
+            check(clip.player.isLooping && clip.waits == null)
+            clip.host.onDestroy()
+        }
+    }
+
+    private fun removePart() {
+        val clip = partClip(LOOP, 2.0..5.0)
+        clip.player.finishSeek(2_000)
+        clip.player.take()
+        clip.row(LOOP or TICKS)
+        check(!clip.player.isLooping)
+        clip.reach(4_960)
+        clip.told("pause seek 0", "the whole file follows the part")
+        clip.player.finishSeek(0)
+        check(clip.player.isLooping && clip.waits == null) { "the player should loop the whole file" }
+        clip.row(PAUSED or LOOP or TICKS, part = 3.0..6.0)
+        clip.player.finishSeek(3_000)
+        clip.row(LOOP or TICKS, part = 3.0..6.0)
+        check(!clip.player.isLooping && clip.waits != null)
+        clip.row(PAUSED or LOOP or TICKS)
+        check(clip.player.isLooping && clip.waits == null) { "removing a part while pausing kept its timer" }
+        clip.host.onDestroy()
+    }
+
+    private fun resetParts() {
+        val clip = partClip(PLAYING, 2.0..5.0)
+        clip.player.finishSeek(2_000)
+        clip.row(TICKS, part = 6.0..7.0)
+        clip.host.resetAll()
+        check(clip.waits == null) { "the old part still has a timer" }
+        clip.row(LOOP, whole = true)
+        clip.show()
+        clip.player.prepare()
+        check(clip.player.isLooping)
+        clip.host.onDestroy()
+    }
+
+    private fun shortPartRow() {
+        for (file in listOf("clip.mp4", "clip.mp4\u0000", "clip.mp4\u0000bad!\u0000")) {
+            val clip = Clip { row(LOOP or PART, file = file) }
+            clip.player.prepare()
+            check(clip.player.source == "https://example.org/clip.mp4" && clip.player.isLooping)
+            clip.host.onDestroy()
+        }
+    }
+
+    private fun partAtFileEnd() {
+        for (flags in listOf(LOOP, PLAYING)) {
+            val clip = partClip(flags, 50.0..60.0)
+            clip.player.finishSeek(50_000)
+            clip.player.take()
+            clip.row(flags or TICKS, part = 2.0..5.0)
+            clip.player.complete()
+            clip.told("seek 2000 closest", "a queued part at the file end")
+            clip.player.finishSeek(2_000)
+            clip.told("start", "the queued part starts")
+            clip.host.onDestroy()
+        }
+    }
+
+    private fun partControls() {
+        val clip = partClip(PAUSED or CONTROLS, 2.0..5.0)
+        val bar = ExactVideoControls.latest
+        bar.onTogglePlayPause()
+        bar.onSeekTo(1_000)
+        bar.onTogglePlayPause()
+        clip.player.finishSeek(2_000)
+        clip.player.finishSeek(3_000)
+        clip.told("volume 1.0,1.0 seek 2000 closest seek 3000 closest", "Pause while the player moves")
+        check(bar.readDurationMs() == 3_000 && bar.readPositionMs() == 1_000)
+        bar.onSeekTo(3_000)
+        clip.player.finishSeek(4_999)
+        check(bar.readCompleted())
+        bar.onTogglePlayPause()
+        clip.told("seek 4999 closest seek 2000 closest", "Play at the end of a part")
+        clip.player.finishSeek(2_000)
+        clip.told("start", "replay the part")
+        clip.host.onDestroy()
+    }
+
+    private fun seekDuringReplay() {
+        val clip = heardClip(PAUSED)
+        clip.player.finishSeek(0)
+        clip.seek(60_000)
+        clip.player.finishSeek(60_000)
+        clip.player.take()
+        clip.row(TICKS)
+        clip.seek(10_000)
+        clip.host.onPause()
+        clip.host.onResume()
+        clip.player.finishSeek(0)
+        clip.told("seek 0 seek 10000 closest", "a move during replay")
+        clip.player.finishSeek(10_000)
+        clip.told("start", "the last move wins")
+        clip.heard.expect("durationchange 60.0, timeupdate 60.0, play, timeupdate 10.0", "the last move wins")
+        clip.host.onDestroy()
+    }
+
     private fun partsAtRest() {
         val clip = partClip(PAUSED, 2.0..5.0)
         clip.told("volume 1.0,1.0 seek 2000 closest", "a paused video shows its start")
@@ -661,7 +772,10 @@ internal object VideoPlaybackTest {
         clip.told("start", "a new part with Play")
         clip.row(PLAYING or TICKS, part = 4.0..3.0)
         clip.reach(2_960)
-        clip.told("pause", "times that select nothing")
+        clip.told("pause seek 0", "an empty part selects the whole file")
+        clip.player.finishSeek(0)
+        clip.told("start", "the whole file")
+        clip.row(PAUSED or TICKS)
         clip.row(PLAYING or TICKS, part = 20.0..30.0)
         clip.player.finishSeek(20_000)
         clip.player.take()
@@ -1083,7 +1197,7 @@ internal object VideoPlaybackTest {
             val part = partClip(PAUSED or CONTROLS, 2.0..5.0)
             part.player.take()
             ExactVideoControls.latest.onSeekTo(0)
-            ExactVideoControls.latest.onSeekTo(4_000)
+            ExactVideoControls.latest.onSeekTo(2_000)
             // The picture before 4 s from which a player can start may lie before the part.
             part.told("seek 2000 closest seek 4000 closest", "a scrub in a part")
             part.host.onDestroy()
@@ -1175,8 +1289,8 @@ internal class ExactVideoControls(
     val readPlaying: () -> Boolean?,
     readMuted: () -> Boolean,
     val readCompleted: () -> Boolean,
-    readPositionMs: () -> Int,
-    readDurationMs: () -> Int,
+    val readPositionMs: () -> Int,
+    val readDurationMs: () -> Int,
 ) : VideoTouch {
     var alpha = 1f
         private set

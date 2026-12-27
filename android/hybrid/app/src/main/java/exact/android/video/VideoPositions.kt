@@ -1,5 +1,72 @@
 package exact.android
 
+import android.media.MediaPlayer
+import android.view.Surface
+import android.view.TextureView
+import exact.android.ExactVideoHost.VideoSpec
+
+internal class VideoBinding(
+    val nodeId: Int,
+    val view: TextureView,
+    var generation: Int,
+) {
+    var player: MediaPlayer? = null
+    var surface: Surface? = null
+    var controls: ExactVideoControls? = null
+    var userPausedOverride: Boolean? = null
+    var userMutedOverride: Boolean? = null
+    var prepared: Boolean = false
+    var completed: Boolean = false
+    var videoWidth: Int = 0
+    var videoHeight: Int = 0
+    /** The `object-fit` of a stacked video, which the canvas applies to each half. */
+    var fitX: Float = 1f
+    var fitY: Float = 1f
+    var spec: VideoSpec = VideoSpec(1, 0, "")
+    var appliedLoop: Boolean = false
+    var appliedMuted: Boolean = false
+    var appliedRate: Float = 1f
+    /** The host asked for playback. On a stream `isPlaying` can lag behind a pause. */
+    var started: Boolean = false
+    /** Playback finished. A seek can move the playhead, but the video still waits for Play. */
+    var ended: Boolean = false
+    var moves: PlayerMoves? = null
+    val rewinds get() = moves?.waitToStart == true
+    var appliedPaused: Boolean = true
+    var appliedLifecyclePaused: Boolean = false
+    var hasAppliedPlayback: Boolean = false
+    var place: MediaPlace? = null
+    val widthPx get() = place?.width ?: -1
+    val heightPx get() = place?.height ?: -1
+    val clipRect get() = place?.clip
+    var radiusPx: Float = -1f
+    var alpha: Float = 1f
+    /** A stretched list draws the video, so its view behind the canvas stays out of sight. */
+    var recorded = false
+    var inRow = false
+        set(value) {
+            if (field == value) return
+            field = value
+            applyAlpha()
+            // The bar has the opacity of the view.
+            if (EXACT_VIDEO_CONTROLS_ENABLED) controls?.syncGeometry(view, clipRect)
+        }
+    var scale: Float = 1f
+    var scaleY: Float = 1f
+    var rotation: Float = 0f
+    var surfaceReady: Boolean = false
+    /** Its small window was closed, so it has no player until the person comes back. */
+    var closed: Boolean = false
+    /** The player has drawn a frame. */
+    var framed: Boolean = false
+    /** The video has played or was moved, which ends HTML's poster. */
+    var begun: Boolean = false
+
+    fun applyAlpha() {
+        view.alpha = if (inRow) 0f else alpha
+    }
+}
+
 internal fun atEnd(positionMs: Int, durationMs: Int) = durationMs > 0 && positionMs >= durationMs
 
 internal class SavedPlaybackPosition(

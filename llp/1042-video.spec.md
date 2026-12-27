@@ -13,6 +13,10 @@ A `poster` shows in the video's box, with the video's `object-fit`, until the vi
 
 On the web and in standalone iOS, macOS and Android apps, `startTime` and `endTime` select a part of a video in seconds. The end is exclusive. A playing video takes a new part at the next boundary unless a seek into it starts it sooner. When the parts touch, the Apple player extends the end of the same item and reports the boundary without seeking. A repeat stays inside the part and sends no `ended` until it gives way to another part or stops at the end. The Android player has no end to set and reports none of its frames. The host reads the position, pauses 42 ms before the end, because Android hands frames to the display two refreshes early, and starts the first part, the next one or the repeat after the player has arrived there. Parts that touch play on without a pause. `VideoPlaybackTest` checks the calls to the player and the events. The Apple tests `a_video_plays_one_part_of_its_file_and_then_the_next` read the numbers in decoded frames and count events.
 
+On Android an empty part or a start at or past the file end selects the whole file. A development build warns once per video. Removing both bounds restores the player’s own loop. The control bar measures time from the start of the playing part. App seeks and events stay in file time.
+
+On Android, Play after moving a paused `audio` or `video` to its end waits for the player to return to the start. A seek during that return wins. An `audio` that opens for playback with its first position at the end also starts at zero.
+
 In standalone iOS apps an `audio` takes the same times in seconds. A new range replaces the playing range immediately. Seeks stay within it, Play after completion starts it again and a loop repeats it. Without a loop the player stops at the exclusive end and sends one `ended`. Omitting both times restores the whole file.
 
 Its public text has not been written. Cite it by number, and do not rely on content it does not yet have.

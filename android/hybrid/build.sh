@@ -1230,6 +1230,11 @@ for f in "$host_dir"/*.kt; do
     done
     set -- "$@" "$f"
 done
+if [ "$has_video_part" = 1 ]; then
+    [ "$profile" = host-dev ] && diagnostics=true || diagnostics=false
+    printf 'package exact.android\ninternal const val VIDEO_PART_DIAGNOSTICS = %s\n' "$diagnostics" > "$stage/VideoDiagnostics.kt"
+    set -- "$@" "$stage/VideoDiagnostics.kt"
+fi
 if [ "$has_markdown" = 1 ]; then
     set -- "$@" "$host_dir/atoms/TextRuns.kt"
 fi
