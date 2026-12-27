@@ -17,12 +17,15 @@ share-handler = ["dep:exact-js-ibex", "dep:exact-js-api", "dep:exact-js-value"]
 event-streams = ["exact-core-plan/app-modules"]
 gestures = ["dep:exact-motion"]
 tier2-text = ["dep:exact-text-coretext", "dep:exact-text", "dep:exact-layout"]
+# The canonical renderer draws the text, so layout measures its font (LLP 1172.023.007 D4).
+canonical-text = ["tier2-text", "dep:exact-canonical-text"]
 tier2-stress-lab = ["tier2-text", "dep:exact-text-typeset"]
 
 [dependencies]
 sha2 = { version = "0.10", optional = true }
 exact-js-value = { path = "../js/value", optional = true }
 exact-pkg-clipboard = { path = "../modules/packages/clipboard", optional = true }
+exact-canonical-text = { path = "../canonical/text", optional = true }
 exact-canvas = { path = "../canvas", optional = true }
 exact-engine-carrier = { path = "../engine/carrier", optional = true }
 exact-js-api = { path = "../js/api", optional = true }

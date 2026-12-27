@@ -209,6 +209,17 @@ fn headings_and_descriptions() {
 }
 
 #[test]
+#[ignore = "samples the panel in an offscreen AppKit window"]
+fn dialog_backdrop() {
+    exercise_list_fixture(
+        false,
+        "DialogBackdrop",
+        include_str!("../../../../apple/tool/tests/alerts/backdrop.contract"),
+        include_str!("DialogBackdrop.swift"),
+    );
+}
+
+#[test]
 #[ignore = "sends keys to the editor in a route sheet and to its presenter on return"]
 fn sheet_return() {
     for worker in [false, true] {

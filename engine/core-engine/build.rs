@@ -35,6 +35,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_font_smoothing)");
     println!("cargo:rustc-check-cfg=cfg(exact_popover_anchor)");
     println!("cargo:rustc-check-cfg=cfg(exact_dialog_backdrop)");
+    println!("cargo:rustc-check-cfg=cfg(exact_apple_backdrop)");
     println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");

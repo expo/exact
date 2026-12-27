@@ -73,7 +73,7 @@ function write(root,source,manifest={}){
 }
 
 /** Publish `source`, serve it with event streams under `/rooms/`, and drive the page. */
-async function rooms(source,drive,{dev=false,socket=false,script,streams,init,status=()=>200,media='text/event-stream'}={}){
+async function rooms(source,drive,{dev=false,socket=false,script,streams,init,answers,status=()=>200,media='text/event-stream'}={}){
   const root=mkdtempSync(join(tmpdir(),'exact-rooms-')),out=join(root,'site');
   const calls=[],refused=[],errors=[];
   let browser,serve;
@@ -86,6 +86,7 @@ async function rooms(source,drive,{dev=false,socket=false,script,streams,init,st
       if(pathname.startsWith('/rooms/')){
         const call={room:decodeURIComponent(pathname.split('/')[2]),token:req.headers.get('x-token')??searchParams.get('token'),
           from:searchParams.get('from'),accept:req.headers.get('accept'),closed:false};
+        await answers?.(refused.length+calls.length);
         const code=status(refused.length+calls.length);
         if(code!==200){refused.push(code);return new Response(null,{status:code});}
         if(socket)return srv.upgrade(req,{data:call})?undefined:new Response(null,{status:400});
@@ -498,19 +499,46 @@ test('a silent connection is replaced, and a closed gate ends the wait',()=>room
   await show('ends','0');
 },{...again,streams:{event:{...again.streams.event,idle_ms:300}}}),30000);
 
-test('a connection that lasted 30 seconds starts the delay again',()=>rooms(roomApp(),async({page,call})=>{
-  const lasts=async(n,ms)=>{const c=await call(n);await page.evaluate(ms=>window.later+=ms,ms);c.end();};
-  await page.evaluate(()=>{
-    const now=performance.now.bind(performance);
-    window.later=0;
-    performance.now=()=>now()+window.later;
-  });
-  await lasts(0,0);
-  await lasts(1,30000);
-  await lasts(2,29000);
-  await call(3);
-  expect(await page.evaluate(()=>window.waits)).toEqual([1000,1000,2000]);
-},again),30000);
+for(const socket of [false,true])
+test('a connection that lasted 30 seconds starts the delay again, socket='+socket,()=>{
+  let asked=-1,answer;
+  const answers=n=>new Promise(resolve=>{asked=n;answer=resolve;});
+  return rooms(roomApp(socket?{source:'  url "ORIGIN/rooms/{id}/socket?token={token}"'}:{}),async({page,call,show})=>{
+    const pass=ms=>page.evaluate(ms=>{window.now+=ms;},ms);
+    const lasts=async(n,ms)=>{
+      await until(()=>asked===n,'request '+n);
+      // The time that the server takes to answer does not count.
+      await pass(30000);
+      answer();
+      const c=await call(n);
+      await show('opens',String(n+1));
+      await pass(ms);
+      c.end(1012);
+    };
+    for(const [n,ms] of [0,29999,30000,29999].entries())await lasts(n,ms);
+    await until(()=>asked===4,'the last request');
+    answer();
+    expect(await page.evaluate(()=>window.waits)).toEqual([1000,2000,1000,2000]);
+  },{...again,socket,answers,init:`(${quickWaits})();window.now=0;performance.now=()=>window.now;`});
+},30000);
+
+for(const socket of [false,true])
+test('a development page keeps the last status of a stream and not its reader, socket='+socket,()=>rooms(
+  roomApp(socket?{source:'  url "ORIGIN/rooms/{id}/socket?token={token}"'}:{}),async({page,call,show,press})=>{
+  const status=n=>page.evaluate(n=>document.body.exact.status(n),n);
+  const first=await call(0);
+  await show('opens','1');
+  expect(await status(0)).toBe('Pending');
+  await press('Toggle');
+  await until(()=>first.closed,'the gate to close');
+  expect(await status(0)).toBe('Cancelled');
+  await press('Toggle');
+  const second=await call(1);
+  await show('opens','2');
+  second.end(1000);
+  await show('ends','1');
+  expect([await status(0),await status(1)]).toEqual(['Cancelled','Consumed']);
+},{dev:true,socket}),30000);
 
 for(const socket of [false,true])
 test('a server that answers late and refuses is asked less and less often, socket='+socket,()=>rooms(roomApp(

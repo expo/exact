@@ -765,6 +765,11 @@ impl Web {
                 return Ok(self.refused_for(id, message.into(), verb));
             }
             if let Some(error) = reply["error"].as_str() {
+                if reply["noApp"] == true {
+                    let verb = record.verb().unwrap_or("show");
+                    let why = error.trim_start_matches("Error: ").to_owned();
+                    return Ok(self.refused_for(exact_diag::ids::SESSION_REFUSED, why, verb));
+                }
                 return Err(error.into());
             }
             let edit_id = reply["offer"].as_u64();

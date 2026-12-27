@@ -17,7 +17,8 @@ internal object ExitMotionStub {
     val recording get() = false
     fun read(scene: SceneState, buf: ByteBuffer) {}
     fun commit(scene: SceneState, whole: Boolean) = false
-    fun step(scene: SceneState) = false
+    fun step(scene: SceneState, canvas: ExactCanvasView) = false
+    fun paint(canvas: ExactCanvasView) {}
     fun records(node: SceneNode) = false
     fun drawField(fields: ExactFieldHost?, canvas: Canvas, node: SceneNode) {}
     fun holds(parent: Int) = false

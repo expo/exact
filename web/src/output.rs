@@ -595,7 +595,9 @@ pub(crate) fn publish_recorded(
         }
     }
     let check_replaceable = || match &receipt {
-        _ if !out.exists() => Ok(None),
+        _ if !out.exists() || out.read_dir().is_ok_and(|mut files| files.next().is_none()) => {
+            Ok(None)
+        }
         Some(receipt) => receipt.check_replaceable(out).map(Some),
         None => Err("This build keeps no record".into()),
     };
@@ -727,6 +729,8 @@ pub(crate) fn publish_recorded(
         }
         let _ = std::fs::remove_file(record);
     } else {
+        // A rename does not replace a folder on every system. This removes only an empty one.
+        let _ = std::fs::remove_dir(out);
         std::fs::rename(stage.path(), out).map_err(publish_error())?;
     }
     stage.disable_cleanup(true);

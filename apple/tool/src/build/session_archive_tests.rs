@@ -181,6 +181,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             access_options: false,
             access_focus: false,
             press_detail: mask & 2048 != 0,
+            apple_backdrop: false,
             modal_panels: false,
             popover_side: false,
             popover_anchor: false,
@@ -360,6 +361,7 @@ fn resident_rust_flags_match_the_uikit_host() {
         for development in [false, true] {
             let flags = recipe.rust_flags(development, None);
             assert!(flags.contains("exact_apple_markdown"));
+            assert!(flags.contains("exact_apple_backdrop"));
             assert!(flags.contains("exact_popover_side"));
             assert!(flags.contains("exact_popover_anchor"));
             assert!(flags.contains("exact_popovers"));

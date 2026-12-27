@@ -521,7 +521,10 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         }
         // These sections lie inside the others, so they are chosen first.
         let reconnects = replies.streams.values().any(|s| s.reconnect);
-        let select = |script| select_template(&sections(plan, script), "reconnect", reconnects);
+        let select = |script| {
+            let script = select_template(script, "development", development);
+            select_template(&sections(plan, &script), "reconnect", reconnects)
+        };
         if sockets {
             let socket = select(include_str!("socket.js"));
             js.push_str(&select_template(&socket, "send", replies.sends));
@@ -529,8 +532,6 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         let events = select(include_str!("event_stream.js"));
         let events = select_template(&events, "socket", sockets);
         let events = select_template(&events, "ndjson", replies.reads_ndjson());
-        // `exact test web` holds requests, and only this mark tells it which ones stay open.
-        let events = select_template(&events, "development", development);
         js.push_str(&select_template(
             &events,
             "sse",
@@ -575,7 +576,10 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
                     "commands",
                     moves,
                 ));
-                js.push_if(replies.handles(), include_str!("block-handles.js"));
+                if replies.handles() {
+                    let inert = crate::control::Inert::for_plan(plan);
+                    js.push_str(&inert.guard(include_str!("block-handles.js")));
+                }
             }
             if !replies.markdown_editor && replies.sites.is_empty() {
                 include_bytes!(concat!(env!("OUT_DIR"), "/plain.wasm"))

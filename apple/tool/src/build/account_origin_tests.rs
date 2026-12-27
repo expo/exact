@@ -261,6 +261,7 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             access_focus: false,
             press_detail: false,
             context_events: false,
+            apple_backdrop: false,
             popover_side: false,
             popover_anchor: false,
             background_layers: false,

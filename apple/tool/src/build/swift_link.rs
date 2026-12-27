@@ -44,7 +44,10 @@ struct NowPlayingArtwork {
 }
 
 impl swift_hooks::SwiftHooks {
-    pub(super) fn link_popover_side(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+    pub(super) fn link_dialog_fields(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
+        if self.apple_backdrop {
+            *bridge += "#define EXACT_APPLE_BACKDROP 1\n";
+        }
         if self.popover_side {
             *bridge += "#define EXACT_POPOVER_SIDE 1\n";
             sources.swift(self.alerts, "swift/PopoverSide");
@@ -129,6 +132,7 @@ impl swift_hooks::SwiftHooks {
         sources: &mut Vec<PathBuf>,
     ) -> bool {
         let enabled = required
+            || self.apple_backdrop
             || self.colour_scopes
             || self.hover
             || self.context_events
@@ -438,6 +442,7 @@ pub(super) fn select_opt_in_hosts(
         video,
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
+        apple_backdrop: own.config.apple_backdrop,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         background_layers: own.config.background_layers,
@@ -842,7 +847,7 @@ pub(super) fn compile_and_link(
     if ctx.own.links.is_some() && !ctx.own.config.field_length {
         bridge += "#define EXACT_NO_FIELD_LENGTH\n";
     }
-    hooks.link_popover_side(&mut bridge, &mut sources);
+    hooks.link_dialog_fields(&mut bridge, &mut sources);
     hooks.link_background_layers(&mut bridge, &mut sources);
     if !reference {
         bridge += "#include \"Session.h\"\n#include \"Links.h\"\n";

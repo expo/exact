@@ -375,6 +375,7 @@ final class MacDialogHost {
       if let scrim = openBackgroundOverlays[id], let content = host?.views[id],
         let card = content.superview
       {
+        updateMacDialogBackdrop(scrim, snapshot, id, self)
         let height = opening.height.resolve(
           content: CGFloat(node.height), available: availableHeight(in: surface))
         let frame = sheetCardFrame(scrim.bounds, sheetWidth(CGFloat(node.width)), height)
@@ -663,6 +664,7 @@ final class MacDialogHost {
       scrim.layer?.backgroundColor = NSColor(white: 0, alpha: 0.36).cgColor
       scrim.layer?.zPosition = 9_999
       scrim.addSubview(backgroundCard(content, cardFrame: sheetCardFrame(surface.bounds, w, h)))
+      updateMacDialogBackdrop(scrim, snapshot, dialogId, self)
       surface.addSubview(scrim)
       openBackgroundOverlays[dialogId] = scrim
       return focusInitialField()

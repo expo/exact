@@ -28,6 +28,35 @@ extension DialogHost {
     dialogPanelMode(host, id, modal)
   }
 
+  func text(_ id: UInt32) -> String {
+    guard let s = host?.snapshot else { return "" }
+    return stringBytes {
+      exact_snapshot_side_text(s.raw, SceneTable.dialog.rawValue, UInt64(id), $0)
+    }
+  }
+  func parts(_ id: UInt32) -> [ExactSceneDialogPart] {
+    guard let s = host?.snapshot else { return [] }
+    let parts: [ExactSceneDialogPart] = s.subtree([id]).compactMap { s.row($0, .dialogpart) }
+    return parts.filter { $0.owner == id }
+  }
+
+  #if DEVELOPMENT || ACCEPTANCE
+    func texts(_ id: UInt32) -> [String]? {
+      if let alert = controllers[id] as? UIAlertController {
+        guard alert.presentingViewController != nil else { return [] }
+        return [alert.title, alert.message].compactMap { $0 }.filter { !$0.isEmpty }
+          + alert.actions.compactMap { $0.title }
+      }
+      guard let part: ExactSceneDialogPart = host?.snapshot?.row(id, .dialogpart),
+        let alert = controllers[part.owner] as? UIAlertController
+      else { return nil }
+      guard alert.presentingViewController != nil else { return [] }
+      let actions = parts(part.owner).filter { $0.part == 4 }
+      guard let index = actions.firstIndex(where: { $0.node == id }) else { return nil }
+      return index < alert.actions.count ? [alert.actions[index].title ?? ""] : nil
+    }
+  #endif
+
   func alertActions(_ id: UInt32) -> [ExactSceneDialogPart] { parts(id).filter { $0.part == 4 } }
 
   /// The system's own word for Cancel, in the person's language.

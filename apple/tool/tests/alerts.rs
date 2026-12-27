@@ -1360,6 +1360,30 @@ fn shared_component_body_slot_mounts_twice_in_renderer_and_is_refused() {
 }
 
 #[test]
+#[ignore = "samples dialog pixels and taps beside the panel on an iPhone"]
+fn a_backdrop_follows_the_open_dialog() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "dialog-backdrop",
+        &root().join("apple/tool/tests/alerts/backdrop.contract"),
+    )?;
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut device = Simulator::named_for_automation(&format!("backdrop-{}", std::process::id()))?;
+    device.install(&product)?;
+    observer::observe(
+        &device.id,
+        tmp.path(),
+        &include_str!("alerts/Backdrop.swift").replace("BUNDLE_ID", &product.identifier),
+        "Backdrop",
+    )?;
+    device.delete()
+}
+
+#[test]
 #[ignore = "checks the same dialog under an inert parent as a sheet and as a popover"]
 fn modal_popover() -> Result<()> {
     let out = tempfile::tempdir().map_err(|error| error.to_string())?;
