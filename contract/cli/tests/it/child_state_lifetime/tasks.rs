@@ -161,3 +161,53 @@ component Clock(step: number):
     press(&mut r, "clock").unwrap();
     assert_eq!(r.timer_due_ms(), None);
 }
+
+#[test]
+fn a_fixed_tab_panel_defers_its_view_but_keeps_its_childs_work() {
+    let src = r#"type P = { n: number }
+routes nav:
+  tab home "/"
+  tab draft "/draft"
+component App:
+  action show(tab: string):
+    nav = select(nav, tab)
+  view:
+    main navigationKey=nav.tab:
+      column role="tabpanel" id="panel-home":
+        column navigationKey="home":
+          text "Home"
+      column role="tabpanel" id="panel-draft":
+        Editor()
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=show("home")
+        button "Draft" role="tab" aria-controls="panel-draft" aria-selected=(nav.tab == "draft") press=show("draft")
+component Editor:
+  state n = 0
+  resource rows = items() when n > 0 as shape P[]
+  mutation saved as shape P[]
+  action save:
+    send saved = wait()
+  action tick:
+    n = n + 1
+  task refresh mount:
+    every(1000, tick)
+  view:
+    column navigationKey="draft":
+      button "Save" press=save testId="save"
+      text `${n}|${rows.length}|${pending(saved)}` testId="editor"
+"#;
+    let mut r = boot(src);
+    assert!(texts(&r, "editor").is_empty());
+    r.advance_timed(1_000.0);
+    r.act("show", vec![Value::str("draft")]).unwrap();
+    assert_eq!(text(&r, "editor"), "1|2|false");
+    press(&mut r, "save").unwrap();
+    r.act("show", vec![Value::str("home")]).unwrap();
+    r.advance_timed(2_000.0);
+    r.act("show", vec![Value::str("draft")]).unwrap();
+    assert_eq!(text(&r, "editor"), "2|2|true");
+
+    // A resource alone also needs the state its gate reads at launch.
+    let without_timer = src.replace("  task refresh mount:\n    every(1000, tick)\n", "");
+    contract::compile(&without_timer).unwrap();
+}

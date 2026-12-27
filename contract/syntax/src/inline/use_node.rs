@@ -968,16 +968,23 @@ fn prepare_use<'a>(
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
-    // Only lifted timers need slots that the root can reach.
     let row_task = !c.tasks.is_empty()
         && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
-        && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
+        && !ctx
+            .gates
+            .iter()
+            .any(|g| matches!(g, Gate::Local | Gate::Panel))
         && c.supports_frame_tasks(true);
     if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
     let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);
-    let state_owner = if lift_tasks { Owner::Instance } else { owner };
+    let panel_work = ctx.fixed_panel() && (lift_tasks || !data_resources.is_empty());
+    let state_owner = if lift_tasks || panel_work {
+        Owner::Instance
+    } else {
+        owner
+    };
     let mutations = ctx.extra_mutations.len();
     let mut callbacks = Vec::new();
     if !owned.is_empty() {
@@ -992,8 +999,12 @@ fn prepare_use<'a>(
             state_owner,
             ctx,
         )?;
-        ctx.requests
-            .extend(owned.values().map(|r| (r.clone(), (owner, instance))));
+        let request_owner = if panel_work { Owner::Instance } else { owner };
+        ctx.requests.extend(
+            owned
+                .values()
+                .map(|r| (r.clone(), (request_owner, instance))),
+        );
     }
     let mut child = Subst::new(&child_subst, records)
         .with_value_only(&value_names)
