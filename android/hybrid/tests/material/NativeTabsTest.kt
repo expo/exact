@@ -11,6 +11,8 @@ import android.graphics.RenderNode
 import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
+import android.text.Spanned
+import android.text.style.LocaleSpan
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -117,6 +119,10 @@ class NativeTabsTest {
         hint.text = "Next week"
         root.sync()
         check(view.tooltipText == "Next week")
+        hint.language = "fr"
+        root.sync()
+        val words = view.createAccessibilityNodeInfo().tooltipText as Spanned
+        assertEquals("fr", words.getSpans(0, words.length, LocaleSpan::class.java).single().locale?.language)
         tab.forgetInterest()
         root.sync()
         check(view.tooltipText == "Week")

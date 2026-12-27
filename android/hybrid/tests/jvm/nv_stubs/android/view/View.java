@@ -332,7 +332,11 @@ public class View {
     public boolean dispatchTouchEvent(MotionEvent ev) {
         return (touchListener != null && touchListener.onTouch(this, ev)) || onTouchEvent(ev);
     }
-    public boolean onTouchEvent(MotionEvent ev) { return false; }
+    public java.util.List<Float> touchForTest;
+    public boolean onTouchEvent(MotionEvent ev) {
+        if (ev.getAction() == MotionEvent.ACTION_UP) touchForTest = java.util.Arrays.asList(ev.getX(), ev.getY());
+        return false;
+    }
     public boolean dispatchHoverEvent(MotionEvent ev) { return false; }
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
         int a = ev.getActionMasked();

@@ -35,18 +35,23 @@ internal fun SceneState.hint(node: SceneNode): String? =
 /** The runs of a paragraph follow each other. Separate elements have a space between them. */
 private fun SceneState.wordsOf(id: Int): String {
     val part = nodes[id] ?: return ""
+    if (part.isCovered || part.opacity <= 0f) return ""
     val parts = part.children.map(::wordsOf)
     return part.text + if (part.kind == KIND_TEXT) parts.joinToString("") else parts.filter(String::isNotBlank).joinToString(" ")
 }
 
-/** Beside a name, a screen reader gets one text: the description, or else the hint. */
+internal fun SceneState.spokenHint(node: SceneNode): CharSequence? {
+    val words = hint(node) ?: return null
+    return if (TEXT_LANGUAGE) nodes.getValue(node.hintId).spoken(words) else words
+}
+
+/** Give a screen reader the hint only when the control has no description. */
 internal fun SceneState.describeHint(info: AccessibilityNodeInfo, node: SceneNode) {
-    if (info.tooltipText != null) return
-    val words = hint(node) ?: return
-    info.tooltipText = if (TEXT_LANGUAGE) nodes.getValue(node.hintId).spoken(words) else words
+    if (info.tooltipText == null) info.tooltipText = spokenHint(node)
 }
 
 abstract class InterestCanvas(context: Context) : SurfaceCanvas(context) {
+    // A hold waiting to open or a lifted hint waiting to leave.
     internal var pendingHint: Runnable? = null
     internal var hintAnchor: HintAnchor? = null
 }
@@ -107,7 +112,7 @@ private fun ExactCanvasView.anchorHint(node: SceneNode): HintAnchor? {
 internal fun ExactCanvasView.hoverHint(event: MotionEvent) {
     val node = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) null
         else invoker(hitTest(event.x / density, event.y / density))
-    if (hintAnchor?.let { it.node === node && it.isMounted } == true) return
+    if (pendingHint == null && hintAnchor?.let { it.node === node && it.isMounted } == true) return
     endHint()
     if (node != null) anchorHint(node)
 }
@@ -119,19 +124,26 @@ internal fun ExactCanvasView.holdHint(hit: CanvasHitResult, event: MotionEvent) 
         hit.gestures.any { id -> scene.nodes[id]?.let { it.isReorderHandle || "long-press" in it.gestureSpec } == true }
     ) return
     val token = node.inputIdentity()
-    val down = MotionEvent.obtain(event)
+    val x = event.x
+    val y = event.y
+    val source = event.source
+    val time = event.downTime
     val hold = Runnable {
         pendingHint = null
         if (!isShown || !isAnnouncementSurfaceActive() || node.inputToken !== token ||
-            invoker(hitTest(down.x / density, down.y / density)) !== node || scene.hint(node) == null) return@Runnable
+            invoker(hitTest(x / density, y / density)) !== node || scene.hint(node) == null) return@Runnable
         cancelActivePress()
         val anchor = anchorHint(node) ?: return@Runnable
-        // Android puts the tooltip above a finger that is down on the view. The hold is over, so it must not time another.
-        down.offsetLocation(-anchor.place.left.toFloat(), -anchor.place.top.toFloat())
-        anchor.onTouchEvent(down)
-        anchor.performLongClick(down.x, down.y)
-        anchor.cancelLongPress()
-        down.recycle()
+        // Only a completed hold needs a touch on the anchor. Android uses its source to place the tooltip.
+        val down = MotionEvent.obtain(time, time, MotionEvent.ACTION_DOWN, x - anchor.left, y - anchor.top, 0)
+        try {
+            down.source = source
+            anchor.onTouchEvent(down)
+            anchor.performLongClick(down.x, down.y)
+            anchor.cancelLongPress()
+        } finally {
+            down.recycle()
+        }
     }
     pendingHint = hold
     postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
@@ -139,8 +151,19 @@ internal fun ExactCanvasView.holdHint(hit: CanvasHitResult, event: MotionEvent) 
 
 /** The finger is up. Android leaves the tooltip for a moment. */
 internal fun ExactCanvasView.liftHint(event: MotionEvent) {
-    if (pendingHint != null) endHint()
-    hintAnchor?.onTouchEvent(event)
+    if (pendingHint != null) return endHint()
+    val anchor = hintAnchor ?: return
+    val up = MotionEvent.obtain(event)
+    try {
+        up.offsetLocation(-anchor.left.toFloat(), -anchor.top.toFloat())
+        anchor.onTouchEvent(up)
+    } finally {
+        up.recycle()
+    }
+    // Android posts its hide callback on lift. Remove the anchor after the same 1.5 s delay.
+    val remove = Runnable { endHint() }
+    pendingHint = remove
+    postDelayed(remove, 1500L)
 }
 
 /** End an open hint whose element has other words, has left or has moved. */

@@ -43,7 +43,7 @@ private class Presser(create: (SceneState, (Int) -> Unit, Heard) -> ExactCanvasV
     val canvas = create(scene, { told += "press $it" }, { id, kind, value -> told += "$id $kind $value" })
 
     /** [past] is the height of an earlier point in the same batch. */
-    fun touch(action: Int, x: Int, y: Int, button: Int = 0, past: Int? = null) {
+    fun touch(action: Int, x: Int, y: Int, button: Int = 0, past: Int? = null): MotionEvent {
         time += 20
         val event = MotionEvent.obtain(1L, time, action, x * 2f, y * 2f, 0)
         event.javaClass.getMethod("setButtonForTest", Int::class.java).invoke(event, button)
@@ -51,6 +51,7 @@ private class Presser(create: (SceneState, (Int) -> Unit, Heard) -> ExactCanvasV
         if (past != null) batch.invoke(event, x * 2f, past * 2f)
         check(canvas.onTouchEvent(event)) { "unhandled touch $action" }
         event.recycle()
+        return event
     }
 
     fun down(x: Int, y: Int) = touch(MotionEvent.ACTION_DOWN, x, y)
@@ -98,14 +99,24 @@ internal fun testContextPresses(create: (SceneState, (Int) -> Unit, Heard) -> Ex
     up(30, 210)
     expect("tap with a hint and a menu", "press $BACK")
     button.contextMenu = 0
-    down(30, 210)
+    val tap = down(30, 210)
     check(canvas.pendingHint != null)
     up(30, 210)
     check(canvas.pendingHint == null && canvas.hintAnchor == null)
     expect("tap cancels the hint", "press $BACK")
-    down(30, 210)
+    val aborted = down(30, 210)
+    button.forgetInterest()
     checkNotNull(canvas.pendingHint).run()
-    up(30, 210)
+    touch(MotionEvent.ACTION_CANCEL, 30, 210)
+    button.hintId = NOTE
+    val held = down(30, 210)
+    checkNotNull(canvas.pendingHint).run()
+    val lift = up(30, 210)
+    val copies = tap.javaClass.getField("liveCopies")
+    val retained = listOf(tap, aborted, held, lift).map(copies::getInt)
+    val anchor = checkNotNull(canvas.hintAnchor)
+    val point = anchor.javaClass.getField("touchForTest").get(anchor) as List<*>
+    requireHybridEquals(listOf(0, 0, 0, 0) to listOf(20f, 20f), retained to point, "retained events and lift in the button")
     requireHybridEquals("Copy this note", canvas.hintAnchor?.tooltipText, "Android hides the hint of a long press")
     expect("a long press consumes the tap")
     button.contextMenu = HISTORY

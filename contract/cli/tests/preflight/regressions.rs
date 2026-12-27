@@ -1081,13 +1081,20 @@ fn android_interestfor_hints_show_text_only() {
         contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android")
     };
     hint("p:\n          text \"Save \"\n          strong \"all\"").unwrap();
-    let errors = hint(r#"button "More""#).err().unwrap();
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.span.line == 6 && e.message.contains("text only")),
-        "{errors:?}"
-    );
+    for content in [
+        r#"button "More""#,
+        r#"text "More" contextPopover="choices"
+      column id="choices" popover="auto" role="menu":
+        button "More" role="menuitem""#,
+    ] {
+        let errors = hint(content).err().expect("accepted an interactive hint");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.span.line == 6 && e.message.contains("text only")),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]

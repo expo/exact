@@ -137,6 +137,7 @@ class HintTest {
     }
 
     @Test fun aHeldTooltipIsBesideItsButtonAndOutlastsTheFinger() {
+        val children = canvas.childCount
         hold(420f)
         // It is above the finger, and in the middle of the narrow button.
         val at = checkNotNull(shown())
@@ -147,6 +148,8 @@ class HintTest {
         assertTrue(shown() != null)
         rest(200)
         assertNull(shown())
+        assertEquals(children, canvas.childCount)
+        assertNull(canvas.hintAnchor)
         assertEquals(emptyList<Int>(), pressed)
         touch(MotionEvent.ACTION_DOWN, 420f)
         rest(50)
@@ -154,6 +157,14 @@ class HintTest {
         rest(long())
         assertNull(shown())
         assertEquals(listOf(REPORT), pressed)
+    }
+
+    @Test fun aHoverCanFollowALongPressOnTheSameButton() {
+        hold(220f)
+        touch(MotionEvent.ACTION_UP, 220f)
+        hover(220f)
+        rest(HIDDEN_AFTER_LIFT + 100)
+        assertEquals(240, checkNotNull(shown()).y - top)
     }
 
     @Test fun theLastTooltipDoesNotHideTheNextOne() {
@@ -262,6 +273,9 @@ class HintTest {
         node(31, 30, KIND_TEXT, 0f, 0f) { text = "Save " }
         node(32, 30, KIND_TEXT, 0f, 0f) { text = "all" }
         node(33, DRAFT + 1, KIND_TEXT, 0f, 0f) { text = "Twice" }
+        node(34, DRAFT + 1, KIND_BOX, 0f, 0f) { flags = FLAG_COVERED }
+        node(35, 34, KIND_TEXT, 0f, 0f) { text = "Hidden" }
+        node(36, 30, KIND_TEXT, 0f, 0f) { text = "Invisible"; opacity = 0f }
         assertEquals("Save all Twice", scene.hint(scene.nodes.getValue(DRAFT)))
     }
 
