@@ -137,6 +137,7 @@ fn video_controls_require_a_dedicated_development_host() {
 
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
+    let backdrop = include_str!("../../../apple/tool/tests/alerts/backdrop.contract");
     let panel = include_str!("../tests/menus/sides.contract");
     let named = include_str!("../tests/menus/anchors.contract");
     let words = include_str!("../tests/words/app.contract");
@@ -157,6 +158,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&words.replace(reading, ""), &config, true, false),
         (&no_action, &config, false, true),
         (words, &config, true, true),
+        (backdrop, &hello, false, false),
         (panel, &hello, false, false),
         (named, &hello, false, false),
     ] {
@@ -178,6 +180,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
         }
         for (flag, enabled) in [
+            ("exact_apple_backdrop", source == backdrop),
             ("exact_mac_type_select", type_select),
             ("exact_popover_side", source == panel || source == named),
         ] {
@@ -185,6 +188,10 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             let define = format!("#define {}", flag.to_ascii_uppercase());
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
+        assert_eq!(
+            read("Links.swift").contains("class MacDialogBackdrop"),
+            source == backdrop
+        );
         let flag = args.iter().any(|arg| arg.contains("exact_popover_anchor"));
         let linked = read("Links.swift").contains("private func macBox(");
         assert_eq!((flag, linked), (source == named, source == named));

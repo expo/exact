@@ -552,7 +552,7 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | --- | --- | --- | --- | --- | --- |
 | `::placeholder` | Yes | Yes | Yes | Yes | Yes |
 | `::selection`, `::slider-*` | Yes | Not yet | Not yet | Not yet | Refused |
-| `::backdrop` | Yes | Painted panels | Refused | Yes | The colour |
+| `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
 
 "Not yet" means that `exact check` accepts the part, but the host does not draw it. A terminal app draws a hint in its `::placeholder` colour, or the nearest one that the terminal has.
@@ -581,13 +581,15 @@ The backdrop follows the dialog’s colour scheme. Switching to dark changes the
 
 On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 
-- iOS draws the backdrop when the dialog has a visible background colour and no sheet detents or explicit grabber. Any positive blur uses the system’s thinnest material under the colour. Reduce Transparency leaves the colour alone.
+- iOS draws the backdrop when the dialog has a visible background colour and no sheet detents or explicit grabber.
+- macOS sheets keep the system’s dimming. The panel preview draws the backdrop over the document.
+- On both Apple hosts, any positive blur uses the system’s thinnest material under the colour. Reduce Transparency leaves the colour alone.
 - Android 12 and later blur the page by the radius. An older version, or a device that has window blurs turned off, shows the colour alone. A `backdrop-filter` without a colour goes over Android's own dimming.
 - Linux draws the colour and no blur. `exact check linux` accepts the `backdrop-filter` row and says so.
 - Alerts, action sheets, page sheets and popovers keep their system appearance. `exact check` explains this at the block.
 - For a native backdrop, use a hex, `rgb()` or `hsl()` colour, a `light-dark()` pair of them, or a token with such a value. `exact check` refuses any other, such as `oklch()`.
 
-macOS and Windows open a dialog over their own dimming, and `exact check` refuses the block there.
+Windows opens a dialog over its own dimming. `exact check windows` refuses this block.
 
 ## Style or press words in a paragraph
 

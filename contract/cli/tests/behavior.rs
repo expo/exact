@@ -498,7 +498,7 @@ component App:
     for &host in contract::MODULE_TARGETS {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "web" | "ios" | "android" | "linux") {
+        if matches!(host, "web" | "ios" | "macos" | "android" | "linux") {
             built.unwrap();
             checked.unwrap();
             continue;
@@ -510,7 +510,7 @@ component App:
             "`{host}` cannot paint a dialog's `::backdrop` yet"
         )));
         assert!(
-            message.contains("target web, iOS, Android or Linux"),
+            message.contains("target web, iOS, macOS, Android or Linux"),
             "{message}"
         );
         let checked = checked
@@ -557,7 +557,7 @@ fn a_native_backdrop_takes_the_colours_that_the_host_reads() {
         }
         contract::check_plan_target(&plan, host, Some(&map), path).err()
     };
-    for host in ["ios", "android", "linux"] {
+    for host in ["ios", "macos", "android", "linux"] {
         for color in ["veil", "#0006", "rgb(0 0 0 / 40%)", "light-dark(red, blue)"] {
             assert_eq!(refused(color, host), None, "{host} {color}");
         }
@@ -592,6 +592,8 @@ fn each_backdrop_block_has_at_most_one_note() {
             "page sheet",
         ),
         ("", both, "ios", 5, "page sheet"),
+        ("", both, "macos", 5, "sheets"),
+        ("popover=\"auto\"", both, "macos", 5, "popover"),
         ("role=\"alertdialog\"", both, "ios", 5, "alert"),
         ("popover=\"auto\"", both, "ios", 5, "popover"),
         ("role=\"alertdialog\"", both, "android", 5, "own dimming"),
