@@ -259,6 +259,10 @@ impl Lowerer<'_> {
             Some((Bare::Drops(written), longhand))
         } else {
             match self.check_native_button(checked, children, span) {
+                Ok(()) if self.fits_own_face(&attrs, children)? => Some((
+                    Bare::Face,
+                    "a `button` with `text-fit` is the platform's own only with a `buttonStyle` or `appearance=\"auto\"`".to_owned(),
+                )),
                 Ok(()) => None,
                 // Only the list of titles is refused, so the button stays native.
                 Err(e) if titles.is_some_and(|a| a.span == e.span) => return Err(e),
@@ -297,6 +301,27 @@ impl Lowerer<'_> {
             bare_reason,
             migrate,
         }))
+    }
+
+    /// Whether a button that names no native look shrinks its title. Every host shrinks a text in a
+    /// box, and only some shrink the title of the platform's button.
+    fn fits_own_face(&self, attrs: &[Attr], children: &[Node]) -> Result<bool, LowerError> {
+        let fits = |attrs: &[Attr]| attrs.iter().any(|a| rows(a).contains(&StyleId::Fit));
+        if attrs.iter().any(|a| a.name == "buttonStyle") {
+            return Ok(false);
+        }
+        if fits(attrs) {
+            return Ok(true);
+        }
+        for node in Node::walk(children) {
+            if let Node::Element { attrs, .. } = node {
+                let class = self.class_rows(attrs)?;
+                if fits(attrs) || class.is_some_and(|(_, rows)| fits(&rows)) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     fn styled_button_face(&self, nodes: &[Node]) -> Result<bool, LowerError> {

@@ -344,19 +344,12 @@ provider_flag() {
 }
 has_inputs=$(provider_flag single_line_inputs)
 has_keyboard=$(provider_flag keyboard)
-child_order=$(provider_flag child_order)
 has_image_data=$(provider_flag image_data)
-material_backdrop=$(provider_flag material_backdrop)
-text_root=$(provider_flag text_root)
-tap_positions=$(provider_flag tap_positions)
-gestures=$(provider_flag gestures)
-bound_shapes=$(provider_flag bound_shapes)
-bound_dashes=$(provider_flag bound_dashes)
-bound_outlines=$(provider_flag bound_outlines)
-vector_loops=$(provider_flag vector_loops)
-field_length=$(provider_flag field_length)
-viewport_scheme=$(provider_flag viewport_scheme)
-shared_streams=$(provider_flag shared_streams)
+for name in child_order material_backdrop text_root tap_positions gestures bound_shapes \
+    bound_dashes bound_outlines vector_loops field_length viewport_scheme shared_streams
+do
+    eval "$name=\$(provider_flag $name)"
+done
 api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
@@ -366,30 +359,18 @@ for name in ExactModules.json ExactResources.json ExactNotices.txt ExactKeep.jso
         cp "$nv_stage/src/$name" "$stage/assets/"
     fi
 done
-has_open_url=0
-if [ -f "$nv_stage/src/url/OpenUrlGrants.kt" ]; then
-    has_open_url=1
-fi
-has_canvas_capture=0
-if [ -f "$nv_stage/src/capture/CaptureGrants.kt" ]; then
-    has_canvas_capture=1
-fi
-has_local_calls=0
-if [ -f "$nv_stage/src/calls.kt" ]; then
-    has_local_calls=1
-fi
-has_clipboard_html=0
-if [ -f "$nv_stage/src/Sanitizer.kt" ]; then
-    has_clipboard_html=1
-fi
-has_audio_level=0
-if [ -f "$nv_stage/src/PlaybackLevel.kt" ]; then
-    has_audio_level=1
-fi
-has_native_views=0
-if [ -f "$nv_stage/src/nv_entry.kt" ]; then
-    has_native_views=1
-fi
+# The file of each row is there when the modules of the app have that part.
+for row in \
+    has_open_url:url/OpenUrlGrants.kt \
+    has_canvas_capture:capture/CaptureGrants.kt \
+    has_local_calls:calls.kt \
+    has_launch:launch.kt \
+    has_clipboard_html:Sanitizer.kt \
+    has_audio_level:PlaybackLevel.kt \
+    has_native_views:nv_entry.kt
+do
+    if [ -f "$nv_stage/src/${row#*:}" ]; then eval "${row%%:*}=1"; else eval "${row%%:*}=0"; fi
+done
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..." >&3
 . "$root/android/hybrid/plan-features.sh"
@@ -432,15 +413,17 @@ fi
 has_app_http=0
 has_app_upload=0
 has_app_download=0
+has_app_secrets=0
 if [ "$app_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
         exit 1
     fi
-    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" >> "$stage/providers.meta"
+    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" "$app_dir" >> "$stage/providers.meta"
     has_app_http=$(provider_flag app_http)
     has_app_upload=$(provider_flag app_upload)
     has_app_download=$(provider_flag app_download)
+    has_app_secrets=$(provider_flag app_secrets)
 else
     rm -f "$stage/assets/app.ibc"
 fi
@@ -688,6 +671,9 @@ fi
 if [ "$has_app_download" = 1 ]; then
     rustflags="--cfg exact_app_download $rustflags"
 fi
+if [ "$has_app_secrets" = 1 ]; then
+    rustflags="--cfg exact_app_secrets $rustflags"
+fi
 if [ "$profile" = host-dev ]; then
     rustflags="--cfg exact_android_diagnostics $rustflags"
 fi
@@ -752,6 +738,7 @@ for option in \
     "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_app_http:http:Java_exact_android_AppHttpNative_*;" \
+    "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
     "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
@@ -767,6 +754,7 @@ for option in \
     "$has_display_corner:corner:Java_exact_android_CornerNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
+    "$has_atoms:atoms:Java_exact_android_AtomNative_tokens;" \
     "$has_key_routes:keys:Java_exact_android_KeyNative_send;" \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
@@ -1218,6 +1206,7 @@ for f in "$host_dir"/*.kt; do
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
+        "$has_launch:launch/LaunchingApplication.kt" \
         "$has_native_views:ExactNativeViewHostStub.kt" \
         "$has_delivery:DeliveryStub.kt"
     do
@@ -1228,6 +1217,9 @@ for f in "$host_dir"/*.kt; do
     done
     set -- "$@" "$f"
 done
+if [ "$has_atoms" = 1 ]; then
+    set -- "$@" "$host_dir/atoms/FieldAtoms.kt"
+fi
 case "$has_gradients$has_background_layers" in
     10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
     11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;
@@ -1282,6 +1274,11 @@ if [ "$has_video$has_audio" != "00" ]; then
 fi
 if [ "$has_ibc" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
+    if [ "$has_app_secrets" = 1 ]; then
+        set -- "$@" "$host_dir/ibex/KeptSecrets.kt"
+    else
+        set -- "$@" "$host_dir/ibex/KeptSecretsStub.kt"
+    fi
 fi
 if [ "$has_app_upload" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppUpload.kt"

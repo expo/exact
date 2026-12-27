@@ -299,8 +299,11 @@ impl AppHttp {
                     next: AtomicU64::new(1),
                 };
                 let carrier = IbexAppCarrier::from_plan(plan, code, Default::default())
-                    .and_then(|carrier| carrier.with_http_transport(Arc::new(sender)))
-                    .map(IbexAppCarrier::with_local_arrays);
+                    .and_then(|carrier| carrier.with_http_transport(Arc::new(sender)));
+                // A mutation that sends can also keep a secret, so this carrier shares the store.
+                #[cfg(exact_app_secrets)]
+                let carrier = carrier.and_then(crate::kept_secrets::keep);
+                let carrier = carrier.map(IbexAppCarrier::with_local_arrays);
                 let Ok(carrier) = carrier else {
                     drop(events);
                     return wake();
