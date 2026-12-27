@@ -227,3 +227,178 @@ fn computed_scroll_padding_credits_only_the_safe_area() {
         (41., 34., 1)
     );
 }
+
+/// Open the app and press each button in turn, reading one coordinate of the nodes after each step.
+fn trace(
+    mut engine: impl Engine,
+    presses: &[&str],
+    ids: &[&str],
+    read: fn(&Snapshot, Node) -> f32,
+) -> Vec<Vec<f32>> {
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut steps = Vec::new();
+    for press in std::iter::once(None).chain(presses.iter().map(Some)) {
+        if let Some(id) = press {
+            let node = find(&mut engine, id);
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted, "{id}");
+        }
+        drain_scene(&mut engine, &mut scene);
+        steps.push(
+            ids.iter()
+                .map(|id| read(&scene, find(&mut engine, id)))
+                .collect(),
+        );
+    }
+    steps
+}
+
+/// A product keeps the number apart from the written terms, and must add them in the same order
+/// and precision as the parser that reads the finished text.
+#[test]
+fn terms_near_the_largest_number_match_the_full_engine() {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/extreme-math.links.rs"));
+    let plan = include_bytes!(concat!(env!("OUT_DIR"), "/extreme-math.plan"));
+    let plan = Plan::decode(plan).unwrap();
+    let presses = ["small", "uneven", "huge", "negative", "small"];
+    let ids = [
+        "inset",
+        "ordered",
+        "clamped",
+        "undefined",
+        "between",
+        "both",
+        "relative",
+        "infinite",
+        "zeroed",
+        "percent",
+        "below",
+        "signed",
+    ];
+    let top = |scene: &Snapshot, node| scene.item(node).unwrap().node.y;
+    const LARGEST: f32 = 33554432.;
+    let expected = [
+        [16., 0., 40., 0., 0., 23., 0., 0., 5., 19., 20., 4.],
+        [4., 0., 40., 0., 0., 10., 0., 0., 5., 6., 33., 4.],
+        [LARGEST, 0., 40., 0., 0., LARGEST, 0., 0., 5., 39., 2., 4.],
+        [
+            LARGEST, LARGEST, 40., 0., 0., LARGEST, LARGEST, 40., 0., 39., 2., 0.,
+        ],
+        [4., 0., 1., 0., 0., 0., 0., 0., 5., 0., 39., 0.],
+        [4., 0., 40., 0., 0., 10., 0., 0., 5., 6., 33., 4.],
+    ];
+    let full = CoreEngine::new(&plan, 7, measured()).unwrap();
+    assert_eq!(trace(full, &presses, &ids, top), expected);
+    let product = || {
+        CoreEngine::<{ L.data.is_some() }, { edits(&L) }, { routes(&L) }, { L.selection() }>::product(
+            &plan,
+            7,
+            measured(),
+            L,
+        )
+        .unwrap()
+    };
+    assert_eq!(trace(product(), &presses, &ids, top), expected);
+
+    let mut engine = product();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    for step in 0..=presses.len() {
+        drain_scene(&mut engine, &mut scene);
+        let label = find(&mut engine, "count");
+        assert_eq!(
+            scene.name(label).as_deref(),
+            Some(&*format!("Count {step}"))
+        );
+        if let Some(press) = presses.get(step) {
+            let node = find(&mut engine, press);
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted, "{press}");
+        }
+    }
+}
+
+/// The Mac takes `compact` with its ordinary spacing, however the list reaches it.
+#[test]
+fn a_compact_mac_list_keeps_its_top_space_when_a_class_restores_it() {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/compact-top.links.rs"));
+    let plan = include_bytes!(concat!(env!("OUT_DIR"), "/compact-top.plan"));
+    let plan = Plan::decode(plan).unwrap();
+    let product = CoreEngine::<
+        { L.data.is_some() },
+        { edits(&L) },
+        { routes(&L) },
+        { L.selection() },
+    >::product(&plan, 7, measured(), L.in_column(StyleColumn::Web))
+    .unwrap();
+    let top = |scene: &Snapshot, node| {
+        let above = std::iter::successors(Some(node), |&node| scene.parent(node));
+        above.map(|node| scene.item(node).unwrap().node.y).sum()
+    };
+    let steps = trace(product, &["toggle", "toggle"], &["written", "chosen"], top);
+    // Each card is 12 below its list's padding: 23 as written and as restored, or the class's 50.
+    assert_eq!(steps, [[79., 222.], [79., 249.], [79., 222.]]);
+}
+
+/// A generic product reads a chosen theme length in the column that it is emitted for. The hosts
+/// that open one use a column with the same spacing.
+#[test]
+fn a_choice_between_a_theme_length_and_a_live_one_follows_state() {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/theme-or-live.links.rs"));
+    let plan = include_bytes!(concat!(env!("OUT_DIR"), "/theme-or-live.plan"));
+    let plan = Plan::decode(plan).unwrap();
+    let presses = ["toggle", "grow", "toggle"];
+    let ids = ["sum", "number"];
+    let width = |scene: &Snapshot, node| scene.item(node).unwrap().node.width;
+    let expected = [[24., 24.], [11., 10.], [31., 30.], [24., 24.]];
+    for column in [
+        StyleColumn::Web,
+        StyleColumn::Neutral,
+        StyleColumn::Material,
+    ] {
+        let host = || HostInputs {
+            column,
+            ..measured()
+        };
+        let full = CoreEngine::new(&plan, 7, host()).unwrap();
+        assert_eq!(trace(full, &presses, &ids, width), expected, "{column:?}");
+        let product = CoreEngine::<
+            { L.data.is_some() },
+            { edits(&L) },
+            { routes(&L) },
+            { L.selection() },
+        >::product(&plan, 7, host(), L.in_column(column))
+        .unwrap();
+        assert_eq!(
+            trace(product, &presses, &ids, width),
+            expected,
+            "{column:?}"
+        );
+    }
+}
+
+/// One sum can hold two live numbers in one unit.
+#[test]
+fn a_sum_of_two_live_numbers_follows_both() {
+    const L: Links = include!(concat!(env!("OUT_DIR"), "/live-lengths.links.rs"));
+    let plan = include_bytes!(concat!(env!("OUT_DIR"), "/live-lengths.plan"));
+    let plan = Plan::decode(plan).unwrap();
+    let presses = ["first", "second", "both"];
+    let ids = ["sum", "rest", "scaled", "single"];
+    let width = |scene: &Snapshot, node| scene.item(node).unwrap().node.width;
+    let expected = [[10., 4.], [30., 4.], [30., -6.], [12., 8.]].map(|[n, m]| {
+        let rem = 17.;
+        [n + m, 390. - n - m, 2. * (n - m) * rem, n]
+    });
+    let full = CoreEngine::new(&plan, 7, measured()).unwrap();
+    assert_eq!(trace(full, &presses, &ids, width), expected);
+    let product = CoreEngine::<
+        { L.data.is_some() },
+        { edits(&L) },
+        { routes(&L) },
+        { L.selection() },
+    >::product(&plan, 7, measured(), L.in_column(StyleColumn::Web))
+    .unwrap();
+    assert_eq!(trace(product, &presses, &ids, width), expected);
+}

@@ -88,7 +88,7 @@ fn a_shape_without_an_area_leaves_nothing_of_a_loop() {
 fn only_a_drawing_with_a_loop_has_parts_in_its_bytes() {
     let plan = contract::compile(CHART).unwrap();
     let placement = |bytes: &[u8]| bytes[13];
-    for bake in [exact_vector::bake_uikit, exact_vector::bake_appkit] {
+    for bake in [exact_vector::bake_uikit, exact_vector::bake_appkit, exact_vector::bake, exact_vector::bake_android] {
         let bytes = bake(&plan).unwrap();
         assert_eq!(placement(&bytes) & 128, 128);
         assert!(decode_runtime(&bytes[12..]).is_err());

@@ -865,6 +865,33 @@ fn props_only(mut plan: Plan) -> Plan {
     Plan::decode(&plan.encode()).unwrap()
 }
 
+/// An input that nobody listens to does nothing in an app, as on the web: a development app ends
+/// when a turn is refused. A session without a host refuses it.
+#[test]
+fn only_a_hostless_session_refuses_an_input_without_a_handler() {
+    let verdict = match cfg!(exact_native) {
+        true => Verdict::Dropped,
+        false => Verdict::CommitRefused,
+    };
+    let source = r#"component App:
+  view:
+    main:
+      button "Silent" testId="button"
+      input aria-label="Loose" testId="field"
+"#;
+    let mut host = Host::new(&contract::compile(source).unwrap());
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    let [button, node] = ["button", "field"].map(|name| host.node(name));
+    let text = "hi".into();
+    for event in [Event::Press { node: button }, Event::Text { node, text }] {
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), verdict);
+    }
+    // The record still says why, for `exact press`.
+    assert_eq!(host.engine.log.refused.len(), 2);
+}
+
 #[cfg(exact_native)]
 #[test]
 fn secure_field_sites_mask_plain_and_captured_turns() {
@@ -885,10 +912,7 @@ fn secure_field_sites_mask_plain_and_captured_turns() {
         host.engine.open("/").unwrap();
         host.apply(&Op::Present);
         let identity = captured.then(|| host.engine.shown_identity());
-        for (name, verdict) in [
-            ("bound", Verdict::Accepted),
-            ("bare", Verdict::CommitRefused),
-        ] {
+        for (name, verdict) in [("bound", Verdict::Accepted), ("bare", Verdict::Dropped)] {
             let node = host.node(name);
             let text = Event::Text {
                 node,

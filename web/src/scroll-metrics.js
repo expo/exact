@@ -2,8 +2,8 @@ function scrollMetrics(id,key){
   return focusById(id,key,node=>{
     const style=getComputedStyle(node);
     if(!node.getClientRects().length||style.visibility!=='visible')return;
-    const list=typeof windowLists==='undefined'?null:windowLists.get(node);
-    if(list)node=list.port;else/*page{*/ if(node.matches('$page'))node=document.scrollingElement;else/*}else{*//*}page*/ if(!/auto|scroll|hidden/.test(style.overflow))return;
+    /*windows{*/const list=windowLists.get(node);
+    if(list)node=list.port;else/*}else{*//*}windows*//*page{*/ if(node.matches('$page'))node=document.scrollingElement;else/*}else{*//*}page*/ if(!/auto|scroll|hidden/.test(style.overflow))return;
     // A browser rounds the sizes and not the offset, which can stop just before or after the end.
     // https://drafts.csswg.org/cssom-view/#dom-element-scrolltop
     const at=(offset,end)=>offset&&Math.abs(offset)>end-1?Math.sign(offset)*end:offset;

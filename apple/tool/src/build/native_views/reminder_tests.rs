@@ -11,18 +11,36 @@ fn standalone_reminders_and_badges_link_only_the_calls_they_make() {
         let links = |name| sources.iter().any(|path| path.ends_with(name));
         assert_eq!(links("ExactNotifications.swift"), calls("scheduleLocal"));
         assert_eq!(links("CancelProvider.swift"), calls("cancelLocal"));
+        assert_eq!(
+            links("SettingsProvider.swift"),
+            calls("notificationSettings")
+        );
         let badge = calls("setAppBadge");
         assert_eq!(links("BadgeProvider.swift"), badge && host == "ios");
         assert_eq!(links("DockBadge.swift"), badge && host == "macos");
     });
 }
 
-/// Runs `check` for each host on an app that schedules, one that also cancels, one that only
-/// cancels what an earlier version scheduled, one that only shows a number and one that does all.
+/// Exercise each provider alone and in combination on the hosts that support it.
 fn check_reminder_providers(check: impl Fn(&str, &Packages)) {
     let schedule = r#"scheduleLocal(id="review", title="Read", body="Chapter 3", at=due, requestPermission=true)"#;
     let cancel = r#"cancelLocal(id="review")"#;
     let (show, clear) = ("setAppBadge(count=3)", "clearAppBadge()");
+    check_calls(
+        "notificationSettings",
+        &["send settings = notificationSettings()"],
+        &check,
+    );
+    check_calls(
+        "scheduleLocal, setAppBadge, clearAppBadge, notificationSettings",
+        &[
+            schedule,
+            show,
+            clear,
+            "send settings = notificationSettings()",
+        ],
+        &check,
+    );
     check_calls("scheduleLocal", &[schedule], &check);
     check_calls("scheduleLocal, cancelLocal", &[schedule, cancel], &check);
     check_calls("cancelLocal", &[cancel], &check);
@@ -38,12 +56,21 @@ fn check_calls(names: &str, calls: &[&str], check: &impl Fn(&str, &Packages)) {
     use exact_pkg_notifications::PACKAGE_ID;
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
+    let settings = names.contains("notificationSettings");
+    let (shape, mutation) = if settings {
+        (
+            "NotificationSettings, ",
+            "  mutation settings as shape NotificationSettings\n",
+        )
+    } else {
+        ("", "")
+    };
     fs::write(
         &entry,
         format!(
-            r#"use {names} from "{PACKAGE_ID}"
+            r#"use {shape}{names} from "{PACKAGE_ID}"
 component App:
-  state due = 1800000000000
+{mutation}  state due = 1800000000000
   action remind:
     {}
   view:

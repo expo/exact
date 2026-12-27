@@ -105,6 +105,20 @@ test('a mistake is shown in the open file and goes away when it is fixed', async
   expect(edit.newText).toBe(GOOD);
 });
 
+test('an unsaved Forma file declares tokens for the open Contract file', async () => {
+  const design = (name) => `forma palette\ntheme\n  ${name} = #123456 scheme=fixed\n`;
+  const text = GOOD.replace('"Hello"', '"Hello" color="var(--tone.new)"');
+  const dir = folder({ 'app.contract': text, 'app.forma': design('tone.old') });
+  const app = editor(dir, text);
+  expect((await app.shown.next())[0].message).toContain('tone.new');
+  const uri = { toString: () => pathToFileURL(join(dir, 'app.forma')).href, scheme: 'file' };
+  const forma = { uri, languageId: 'plaintext', version: 1, getText: () => design('tone.new') };
+  app.handlers.open(forma);
+  expect(await app.shown.next()).toEqual([]);
+  app.handlers.change({ document: { ...forma, version: 2, getText: () => design('tone.old') } });
+  expect((await app.shown.next())[0].message).toContain('tone.new');
+});
+
 test('the hosts setting adds the checks of a platform', async () => {
   const dir = folder({ 'app.contract': GOOD });
   const app = editor(dir, GOOD);

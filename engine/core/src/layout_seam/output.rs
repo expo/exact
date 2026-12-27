@@ -156,6 +156,8 @@ impl LayoutOutput {
     pub(super) const PINNED_BOTTOM: u8 = 1 << 6;
     /// Keep demand changes visible even when the image frame stays the same.
     pub const IMAGE_SIZE: u8 = 1 << 7;
+    /// Any other node has its clip here, which a state can change without moving a box.
+    const CLIPS: u8 = Self::IMAGE_SIZE;
 
     /// A height change moves the top edge of an absolute box with only a bottom inset.
     #[cfg(exact_native)]
@@ -255,7 +257,8 @@ impl LayoutRow {
             && style.position == 2
             && style.insets[0] == Auto
             && style.insets[2] != Auto;
-        let measure = ANDROID_IMAGE_SIZES && self.kind == LayoutKind::Image;
+        let image = self.kind == LayoutKind::Image;
+        let measure = ANDROID_IMAGE_SIZES && image;
         let (text, font_size) = (style.text, style.font_size);
         #[cfg(exact_text_fit)]
         let (text, font_size) = match self.shrunk {
@@ -287,7 +290,8 @@ impl LayoutRow {
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
                 | self.sticky_flags(style)
                 | (u8::from(pinned_bottom) * LayoutOutput::PINNED_BOTTOM)
-                | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE),
+                | (u8::from(measure && style.needs_image_size()) * LayoutOutput::IMAGE_SIZE)
+                | (u8::from(!image && style.clips()) * LayoutOutput::CLIPS),
             #[cfg(not(exact_packed_flow))]
             relative: style.relative,
             parent: self.parent,

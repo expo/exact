@@ -48,7 +48,11 @@ impl Probe {
 }
 
 impl Surface for Probe {
-    const ARGS: &'static [Arg] = &[Arg::string("name"), Arg::number("tint")];
+    const ARGS: &'static [Arg] = &[
+        Arg::string("name"),
+        Arg::number("tint"),
+        Arg::boolean("focused"),
+    ];
     const PIPELINES: &'static [Pipeline] = &[];
 
     fn new(cx: &mut Cx) -> Result<Self, Refusal> {
@@ -71,7 +75,12 @@ impl Surface for Probe {
 
     fn args(&mut self, args: &Args, cx: &mut Cx) -> Result<(), Refusal> {
         self.tint = args.number("tint")? as f32;
-        cx.send(format!("args {} {}", args.string("name")?, self.tint))?;
+        cx.send(format!(
+            "args {} {} {}",
+            args.string("name")?,
+            self.tint,
+            args.boolean("focused")?
+        ))?;
         Ok(())
     }
 
@@ -81,6 +90,7 @@ impl Surface for Probe {
             Input::Wheel(w) => format!("Wheel {:?} {}", w.delta, w.precise),
             Input::Pinch(p) => format!("Pinch {:?} {:.2}", p.phase, p.scale),
             Input::Key(k) => format!("{} {}", k.code, k.down),
+            Input::Visibility(visible) => format!("visible {visible}"),
             Input::Focus(focused) => format!("focus {focused}"),
             Input::Message(message) => {
                 self.messages += 1;

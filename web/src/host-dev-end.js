@@ -13,7 +13,7 @@
   },
   // Scroll a windowed list to the row with this key. `true` once the row is mounted there.
   revealRow(node,key){
-    const list=typeof windowLists==='undefined'?undefined:windowLists.get(node);
+    const list=/*windows{*/windowLists.get(node)/*}else{*/null/*}windows*/;
     const index=list?.next.findIndex(row=>{
       const item=windowItemKey(row.key);
       return item&&String(JSON.parse(item.slice(0,item.lastIndexOf(':'))))===key;

@@ -72,6 +72,7 @@ pub fn generate_textmate_grammar() -> Value {
             { "include": "#string" },
             { "include": "#directive" },
             { "include": "#pseudo" },
+            { "include": "#color" },
             { "include": "#number" },
             { "include": "#operator" },
             { "include": "#attribute" },
@@ -110,7 +111,8 @@ pub fn generate_textmate_grammar() -> Value {
                                     { "include": "#string" },
                                     { "include": "#number" },
                                     { "include": "#operator" },
-                                    { "include": "#keyword" }
+                                    { "include": "#keyword" },
+                                    { "name": "variable.other.contract", "match": "[A-Za-z_][\\w-]*" }
                                 ]
                             }
                         ]
@@ -124,6 +126,10 @@ pub fn generate_textmate_grammar() -> Value {
             "pseudo": {
                 "name": "entity.other.attribute-name.pseudo.contract",
                 "match": "(?:&?:|::)[a-z][a-z-]*"
+            },
+            "color": {
+                "name": "constant.other.color.contract",
+                "match": "(?<![\\w-])#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3,4})(?![\\w-])"
             },
             "number": {
                 "name": "constant.numeric.contract",
