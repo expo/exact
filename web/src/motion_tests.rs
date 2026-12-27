@@ -195,6 +195,36 @@ fn a_dialog_or_a_popover_warns_that_it_moves_immediately() {
 }
 
 #[test]
+fn a_layout_style_that_dialogs_share_warns_once() {
+    let source = format!(
+        r#"style Slide:
+  {LAYOUT}="1s ease"
+component App:
+  view:
+    column:
+      dialog id="first" class=Slide aria-label="First"
+      box id="second" popover="auto" class=Slide
+      dialog id="own" {LAYOUT}="2s ease" aria-label="Own"
+      Note(id="third")
+      Note(id="fourth")
+component Note(id: string):
+  view:
+    dialog id=id class=Slide aria-label="Note"
+"#
+    );
+    let (_dir, request) = fixture(&source);
+    let check = crate::check_source(&request.app.join("app.contract"), &source);
+    for findings in [check, crate::prepare(&request).unwrap().warnings] {
+        assert!(findings.iter().all(|f| f.id == "web.motion-ignored"));
+        let starts = findings.iter().map(|f| f.range.as_ref().unwrap().start);
+        let mut starts: Vec<_> = starts.collect();
+        starts.sort_unstable();
+        let declared: Vec<_> = source.match_indices(LAYOUT).map(|(at, _)| at).collect();
+        assert_eq!(starts, declared, "{findings:?}");
+    }
+}
+
+#[test]
 fn a_page_has_the_layout_marks_exactly_when_it_has_the_script() {
     let moving = format!("height=20 {LAYOUT}=\"1s ease\"");
     let pages = [
