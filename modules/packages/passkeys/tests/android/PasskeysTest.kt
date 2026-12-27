@@ -1,6 +1,7 @@
 package exact.android
 
 import android.app.Activity
+import android.credentials.PrepareGetCredentialResponse
 import android.credentials.CreateCredentialException
 import android.credentials.CreateCredentialResponse
 import android.credentials.Credential
@@ -39,7 +40,11 @@ private class Session(val android: Activity = Activity()) {
 
     fun send(operation: String, options: String? = null) = apply {
         val arguments = Answer().apply {
-            list(listOfNotNull(options), 1) { record(1) { text(it) } }
+            if (operation == "getClientCapabilities") {
+                list(listOf(options), 1) { record(1) { option(it, ::text) } }
+            } else {
+                list(listOfNotNull(options), 1) { record(1) { text(it) } }
+            }
         }.finish()
         val invoke = suspend { calls.invoke(context, ID, operation, arguments) { _, _, _, _ -> error("view") } }
         invoke.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
@@ -175,7 +180,48 @@ private fun support() {
     Build.VERSION.SDK_INT = 34
 }
 
+private fun capabilities() {
+    fun probe(secure: Boolean = true) = Session().apply {
+        android.keyguard.isDeviceSecure = secure
+        send("getClientCapabilities", "{$KNOWN}")
+        check(manager.created == null && manager.asked == null)
+    }
+    fun Session.expect(secure: Boolean, error: String?, configured: Boolean?) {
+        Arguments(reply().getOrThrow()).run {
+            record(4) {
+                check(option(::boolean) == secure)
+                check(option(::text) == error)
+                check(option(::boolean) == configured)
+                check(option(::boolean) == null)
+            }
+        }
+    }
+    Session().send("getClientCapabilities").expect(true, null, null)
+    probe(false).apply {
+        manager.onPrepare.onResult(PrepareGetCredentialResponse())
+        expect(false, null, null)
+    }
+    val configuration = "androidx.credentials.TYPE_GET_CREDENTIAL_PROVIDER_CONFIGURATION_EXCEPTION"
+    for (type in listOf(configuration, GetCredentialException.TYPE_NO_CREDENTIAL,
+        GetCredentialException.TYPE_USER_CANCELED, GetCredentialException.TYPE_INTERRUPTED, "private")) {
+        probe().apply {
+            manager.onPrepare.onError(GetCredentialException(type, "private"))
+            expect(true, type.takeUnless { it == "private" }, if (type == configuration) false else null)
+        }
+    }
+    probe().apply {
+        context.close()
+        check(manager.signal.isCanceled)
+        manager.onPrepare.onError(GetCredentialException(configuration, null))
+        expect(true, null, null)
+    }
+    Build.VERSION.SDK_INT = 33
+    probe().expect(true, null, null)
+    Build.VERSION.SDK_INT = 34
+}
+
 fun main() {
+    capabilities()
     val calls = GeneratedLocalCalls()
     check(calls.presentation(ID, "create") == emptySet<String>() && calls.presentation(ID, "get") == emptySet<String>())
     check(calls.presentation(ID, "isSupported") == null) { "a question needs no press" }

@@ -2,6 +2,7 @@ import AuthenticationServices
 import CryptoKit
 import ExactAppModules
 import ExactModules
+import LocalAuthentication
 
 // Stand in for the person and the system's sheet. The requests are the system's own.
 @MainActor protocol ASAuthorizationControllerDelegate: AnyObject {
@@ -94,8 +95,20 @@ func check(_ holds: Bool, _ claim: String = "a wrong answer", line: Int = #line)
   if !holds { fatalError("\(claim) at line \(line)") }
 }
 
+struct LAContext {
+  var secure = true
+  func canEvaluatePolicy(_ policy: LAPolicy, error: NSErrorPointer) -> Bool {
+    precondition(policy == .deviceOwnerAuthentication)
+    return secure
+  }
+}
+
 @main struct Main {
   static func main() async throws {
+    for secure in [false, true] {
+      let answer = ExactPasskeysModule.capabilities(LAContext(secure: secure))
+      precondition(answer == PasskeyCapabilities(deviceSecure: secure))
+    }
     if #available(macOS 15, *) { try await Ceremonies.run() }
   }
 }

@@ -109,7 +109,7 @@ Check each package's entry for browser requirements.
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
-| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
+| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -2273,6 +2273,23 @@ setting.
 | `create` | `options: string` | `PasskeyResult` | `passkeys` |
 | `get` | `options: string` | `PasskeyResult` | `passkeys` |
 | `isSupported` | none | `bool` | `passkeys` |
+| `getClientCapabilities` | `options?: string` | `PasskeyCapabilities` | `passkeys` |
+
+Call `getClientCapabilities()` without a press. Each absent field means
+unknown. Keep sign-in available when a fact is unknown.
+
+- On the web, `userVerifyingPlatformAuthenticator` says whether a built-in
+  authenticator can verify the user.
+- On Android, `deviceSecure` reports a secure screen lock. On iOS and
+  macOS it reports whether the system can authenticate the device owner.
+  Neither tells you whether the account has a passkey.
+- Pass the server's request options to let Android 14 or later prepare a
+  request without a sheet. In the [account example](packages/passkeys/tests/account/app.contract),
+  `send capabilities = getClientCapabilities(options=known.options)`
+  does this. An explicit provider configuration error sets
+  `providerConfigured` to `false`. A successful preparation or a missing
+  credential leaves it unknown. `preparationError` carries the recognized
+  error type, such as `android.credentials.GetCredentialException.TYPE_NO_CREDENTIAL`.
 
 A WebAuthn library on your server makes the `options` and checks the
 answer. Both travel as the JSON text that
