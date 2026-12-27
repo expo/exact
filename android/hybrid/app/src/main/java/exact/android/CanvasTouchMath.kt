@@ -289,7 +289,7 @@ internal class ScrollEdges(context: Context) {
     val right = EdgeEffect(context)
     val active get() = !top.isFinished || !bottom.isFinished || !left.isFinished || !right.isFinished
 
-    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as a video. */
+    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as an iframe. */
     var behind: List<(Int) -> Boolean> = emptyList()
 
     /**

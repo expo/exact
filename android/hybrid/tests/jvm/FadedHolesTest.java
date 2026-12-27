@@ -113,9 +113,9 @@ final class FadedHolesTest {
     }
 
     /** The holes in the page, then in each recording, for a view in a faded row of a list on a faded page. */
-    private List<Long> holesOfFadedPage(boolean stretched, boolean still) {
+    private List<Long> holesOfFadedPage(int kind, boolean stretched, boolean still) {
         var view = new SceneNode(4);
-        view.setKind(KIND_NATIVE_VIEW);
+        view.setKind(kind);
         view.setParentId(5);
         view.setWidth(100);
         view.setHeight(40);
@@ -135,6 +135,17 @@ final class FadedHolesTest {
             punch.invoke(target, view, 100f, 40f);
             return Unit.INSTANCE;
         });
+        if (kind == KIND_VIDEO) {
+            canvas.setVideoAncestorCheck(canvas.getNativeViewAncestorCheck$main());
+            canvas.setVideoVisibleCheck$main(id -> true);
+            canvas.setVideoPreLayerPunch(canvas.getNativeViewPreLayerPunch$main());
+            canvas.setNativeViewAncestorCheck$main(id -> false);
+        }
+        var inRow = new ArrayList<Canvas>();
+        canvas.setVideoInRow$main((node, target, w, h) -> {
+            inRow.add(target);
+            return Unit.INSTANCE;
+        });
         if (still) canvas.getEdges$main().setBehind(List.of(id -> id == 3));
         test.drag();
         test.context.edgeStretched = stretched;
@@ -144,14 +155,22 @@ final class FadedHolesTest {
             @Override public void drawRenderNode(RenderNode node) { frame.add(node.recorded); }
         });
         SdkLevel.at(31, () -> canvas.draw(frame.get(0)));
+        test.expect(inRow.equals(kind == KIND_VIDEO && stretched && !still ? List.of(frame.get(1)) : List.of()),
+                "the video is drawn in the stretched rows alone");
         return frame.stream().map(c -> c.ops.stream().filter(op -> op.isClear).count()).toList();
     }
 
     static void stretchedList() {
         // One hole before the page's layer opens, one before the row's, and one for the view.
-        expectHoles(List.of(3L), new FadedHolesTest(new CanvasHandoffTest()).holesOfFadedPage(false, false), "at rest");
-        expectHoles(List.of(0L, 1L), new FadedHolesTest(new CanvasHandoffTest()).holesOfFadedPage(true, false), "stretched");
-        expectHoles(List.of(3L), new FadedHolesTest(new CanvasHandoffTest()).holesOfFadedPage(true, true), "a list that stays still");
+        for (int kind : new int[]{KIND_NATIVE_VIEW, KIND_VIDEO}) {
+            expectHoles(List.of(3L), holes(kind, false, false), kind + " at rest");
+            expectHoles(List.of(0L, kind == KIND_VIDEO ? 0L : 1L), holes(kind, true, false), kind + " stretched");
+            expectHoles(List.of(3L), holes(kind, true, true), kind + " in a list that stays still");
+        }
+    }
+
+    private static List<Long> holes(int kind, boolean stretched, boolean still) {
+        return new FadedHolesTest(new CanvasHandoffTest()).holesOfFadedPage(kind, stretched, still);
     }
 
     private static void expectHoles(List<Long> expected, List<Long> actual, String when) {

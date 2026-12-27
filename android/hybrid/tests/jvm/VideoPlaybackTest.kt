@@ -134,14 +134,32 @@ internal object VideoPlaybackTest {
         println("VideoPlaybackTest passed")
     }
 
-    /** A picture behind the canvas cannot stretch, so its list stays still while it shows one. */
+    /** A list stretches with its video, which draws in the recording of the list. */
     private fun insideAList() {
-        val clip = Clip()
-        clip.scene.nodes.getValue(1).parentId = 2
-        clip.scene.nodes[2] = SceneNode(2).apply { children = intArrayOf(1) }
+        fun list(flags: Int) = Clip { row(flags) }.apply {
+            scene.nodes.getValue(1).parentId = 2
+            scene.nodes[2] = SceneNode(2).apply { children = intArrayOf(1) }
+        }
+        val clip = list(PAUSED)
         val still = clip.canvas.edges.behind.single()
-        check(still(2) && !still(3)) { "the list that shows the video, and no other, stays still" }
-        clip.leaveAndReturn { check(!still(2)) { "a list whose video is off screen stretches" } }
+        check(!still(2)) { "a list that shows a video stays still" }
+        clip.scene.nodes.getValue(1).opacity = 0.5f
+        val row = Canvas()
+        clip.canvas.videoInRow!!(clip.scene.nodes.getValue(1), row, 100f, 100f)
+        check(row.ops.map { it.op } == listOf("saveLayerAlpha", "drawTextureLayer") && row.ops[0].alpha == 128) {
+            "the video as it shows at rest: ${row.ops}"
+        }
+        clip.leaveAndReturn {
+            val left = Canvas()
+            clip.canvas.videoInRow!!(clip.scene.nodes.getValue(1), left, 100f, 100f)
+            check(left.ops.isEmpty()) { "a video off screen draws" }
+        }
+
+        clip.canvas.passThroughUnclaimedTouches = true
+        check(still(2) && !still(3)) { "a world under the canvas would show the video twice" }
+        if (ExactVideoControls.ENABLED) {
+            check(list(PAUSED or CONTROLS).canvas.edges.behind.single()(2)) { "the bar above the canvas cannot stretch" }
+        }
     }
 
     /** The page draws the frame itself, so it needs no layer for a hole and its list can stretch. */

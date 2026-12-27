@@ -93,6 +93,9 @@ class ExactCanvasView(
     /** Draws a stacked video, and without a canvas only says whether the node is one. */
     internal var stackedVideo: ((SceneNode, Canvas?, Float, Float) -> Boolean)? = null
 
+    /** Draws any other video in the recording of a stretched list. The canvas cuts it and restores the save count. */
+    internal var videoInRow: ((SceneNode, Canvas, Float, Float) -> Unit)? = null
+
     private fun isStackedVideo(node: SceneNode) =
         VIDEO_ALPHA && node.kind == KIND_VIDEO && stackedVideo?.invoke(node, null, 0f, 0f) == true
 
@@ -829,6 +832,14 @@ class ExactCanvasView(
             if (s == PUNCH_SKIP_HIDDEN) return
             primitives.punchClearShape(canvas, node, wPx, hPx)
             if (s >= 0) canvas.restoreToCount(s)
+            return
+        }
+        if (EXACT_VIDEO_ENABLED && edges.recording && node.kind == KIND_VIDEO) {
+            val save = canvas.save()
+            // The `object-fit` of a TextureView can reach past its box.
+            canvas.clipPath(primitives.roundPath(node, wPx, hPx))
+            videoInRow?.invoke(node, canvas, wPx, hPx)
+            canvas.restoreToCount(save)
             return
         }
         if (videoVisibleCheck?.invoke(node.id) == true || (WEB_FRAMES && scene.frames?.visible(node.id) == true)) {
