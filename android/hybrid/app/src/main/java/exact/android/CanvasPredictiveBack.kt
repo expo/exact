@@ -1,6 +1,7 @@
 package exact.android
 
 import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 
 // The canvas view's part of a predictive back gesture. Its state stays in the view.
@@ -147,6 +148,32 @@ internal fun ExactCanvasView.onPredictiveBackCancelled() {
         notifyPredictiveBackTransform()
         invalidate()
     }
+}
+
+/** Whether this touch belongs to a Back gesture, so that the page hears none of it. */
+internal fun ExactCanvasView.predictiveBackTakes(event: MotionEvent): Boolean {
+    val action = event.actionMasked
+    if (swallowingTouchForPredictiveBack) {
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            swallowingTouchForPredictiveBack = false
+        }
+        return true
+    }
+    val pb = predictiveBack
+    if (pb != null && pb.isActive && action != MotionEvent.ACTION_CANCEL) {
+        if ((pb.phase == ExactPredictiveBack.Phase.SETTLING_CANCEL ||
+                pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) &&
+            action == MotionEvent.ACTION_DOWN
+        ) {
+            cancelPredictiveBackImmediate()
+        } else {
+            if (action == MotionEvent.ACTION_DOWN) {
+                swallowingTouchForPredictiveBack = true
+            }
+            return true
+        }
+    }
+    return false
 }
 
 internal fun ExactCanvasView.onPredictiveBackInvoked(): Long {

@@ -1103,28 +1103,7 @@ class ExactCanvasView(
             if (LAYOUT_PANS) gestures.cancelLayoutPan()
             gestures.rememberTouchOrigin(event)
         }
-        if (ExactPredictiveBack.ENABLED) {
-            if (swallowingTouchForPredictiveBack) {
-                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    swallowingTouchForPredictiveBack = false
-                }
-                return true
-            }
-            val pb = predictiveBack
-            if (pb != null && pb.isActive && action != MotionEvent.ACTION_CANCEL) {
-                if ((pb.phase == ExactPredictiveBack.Phase.SETTLING_CANCEL ||
-                        pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) &&
-                    action == MotionEvent.ACTION_DOWN
-                ) {
-                    cancelPredictiveBackImmediate()
-                } else {
-                    if (action == MotionEvent.ACTION_DOWN) {
-                        swallowingTouchForPredictiveBack = true
-                    }
-                    return true
-                }
-            }
-        }
+        if (ExactPredictiveBack.ENABLED && predictiveBackTakes(event)) return true
         if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
         if (SCROLL_ZOOM && action != MotionEvent.ACTION_DOWN && scene.touchZoom(this, event)) return true
         if (TEXT_SELECTION && action != MotionEvent.ACTION_DOWN && scene.touchSelection(this, event)) return true
