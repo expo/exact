@@ -1244,4 +1244,11 @@ fn a_press_waits_for_the_knee_and_ends_there_for_good() {
     s.step_pointer(1, 0, 0., 0., 0., 100., 100., &[1]);
     let slanted = s.step_pointer(1, 1, 6., 5.5, 1., 100., 100., &[1]);
     assert_eq!(slanted, began | WAITS);
+    // A hold during the drag takes the press at its deadline, without a sample.
+    let mut s = HybridGestureSession::new(8.);
+    s.register_dsl(1, &format!("{KNEE}; long-press; simultaneous(0, 1)"));
+    s.step_pointer(1, 0, 0., 0., 0., 100., 100., &[1]);
+    s.step_pointer(1, 1, 9., 0., 0.01, 100., 100., &[1]);
+    assert_eq!(s.advance(0.1) & WAITS, WAITS);
+    assert_eq!(s.advance(1.) & WAITS, 0);
 }

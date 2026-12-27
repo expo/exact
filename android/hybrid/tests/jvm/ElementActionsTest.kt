@@ -102,6 +102,25 @@ private fun testClosedRows() = listOf(false, true).forEach { rtl ->
     expectEqual(listOf(23), presses, "only the second row, once")
     scene.nodes[23]!!.flags = FLAG_PRESSABLE or FLAG_DISABLED
     expectEqual(0, actions(21).size, "a disabled Delete")
+    // An element in the first row also names a button outside it. A row without children offers nothing.
+    NativeViewHostTest.addNode(scene, 30, 1, KIND_BUTTON, y = 150f, w = 80f, h = 40f, flags = FLAG_PRESSABLE).label = "Undo"
+    val record = ByteBuffer.allocate(9).order(ByteOrder.LITTLE_ENDIAN).put(0x23).putInt(1).putInt(30)
+    record.flip()
+    scene.readElementActions(scene.nodes[12]!!, record)
+    presses.clear()
+    expectEqual(listOf("Undo", "Delete"), actions(12).map { it.label.toString() }, "the text's own action and the row's")
+    // What the scene says about the actions of the row's scroll leaves its Delete alone.
+    record.rewind()
+    scene.readElementActions(scene.nodes[10]!!, record)
+    for (action in listOf(first.id, actions(12).first().id)) expectEqual(true, ax.performAction(12, action, null), "run")
+    expectEqual("Delete", actions(11).single().label.toString(), "the row after its text was read")
+    expectEqual(true, ax.performAction(11, first.id, null), "delete from the row")
+    expectEqual(listOf(13, 30, 13), presses, "each action presses its own button")
+    val row = scene.nodes[10]!!
+    val parts = row.children
+    row.children = SceneNode.EMPTY_INTS
+    expectEqual(0, actions(11).size, "a row without children")
+    row.children = parts
     // Once the row is open, a tap at its edge meets Delete, which offers no action to press itself.
     fun tap(x: Float) = hitTestScene(scene, 0, { null }, x, 20f).pressableId
     expectEqual(11, tap(if (rtl) 20f else 180f), "a tap on the closed row, rtl $rtl")

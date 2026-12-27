@@ -19,13 +19,15 @@ internal class ElementActions {
 /** The buttons whose presses `aria-actions` or a row with `delete=` offers on other elements (LLP 1114.008). */
 open class ElementActionOwner : ContextOwner() {
     internal val elementActions = HashMap<SceneNode, ElementActions>()
+
+    /** The Delete of each row, by the row's scroll. The scene sends no record for it. */
+    internal val rowDeletes = HashMap<SceneNode, ElementActions>()
 }
 
 internal fun SceneState.readElementActions(node: SceneNode, buf: ByteBuffer) {
     val tag = buf.get(buf.position()).toInt()
     if (tag != 0x23) {
-        // An action that a screen reader holds stays valid when only the row's scroll changes.
-        if (!node.isSwipeRow) forgetElementActions(node)
+        elementActions.remove(node)
         return
     }
     buf.get()
@@ -36,6 +38,7 @@ internal fun SceneState.readElementActions(node: SceneNode, buf: ByteBuffer) {
 
 internal fun SceneState.forgetElementActions(node: SceneNode) {
     elementActions.remove(node)
+    rowDeletes.remove(node)
 }
 
 /** The actions of an element and the Delete of the row around it, unless the element is that Delete. */
@@ -46,9 +49,9 @@ private fun SceneState.actionsOn(owner: SceneNode): List<ElementActions> {
     repeat(MAX_SCENE_DEPTH) {
         val parent = nodes[child.parentId] ?: return found
         if (parent.isSwipeRow) {
-            val delete = (if (PAINT_ORDER) parent.readingChildren else parent.children).last()
-            if (child.id != delete) {
-                found.add(elementActions.getOrPut(parent, ::ElementActions).apply { buttons = intArrayOf(delete) })
+            val delete = (if (PAINT_ORDER) parent.readingChildren else parent.children).lastOrNull()
+            if (delete != null && child.id != delete) {
+                found.add(rowDeletes.getOrPut(parent, ::ElementActions).apply { buttons = intArrayOf(delete) })
             }
             return found
         }

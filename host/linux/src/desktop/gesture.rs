@@ -419,6 +419,8 @@ pub(super) fn attach(
         let Some((parent, widget)) = row(g) else {
             return;
         };
+        // GTK moves the widget at its next layout, so a button in it still hears this release at the
+        // place where the drag shows it.
         drag.restore(&parent, &widget);
         let Some(event) = g.current_event() else {
             return;

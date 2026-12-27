@@ -1097,6 +1097,10 @@ class ExactCanvasView(
         val pan = LAYOUT_PANS && gestures.hasActivePan
         val route = action != MotionEvent.ACTION_DOWN && !pan && gestures.hasGestures()
         val owner = if (route) gestures.handoffPointerId else -1
+        // The swipe moved the control with the finger and can put it back during the lift.
+        val lifted = if (action == MotionEvent.ACTION_UP && gestures.pressWaits) {
+            hitTest(gestures.touchX(event) / density, gestures.touchY(event) / density).pressableId
+        } else 0
         val decision = if (route) {
             gestures.onTouchEvent(event, SceneNode.EMPTY_INTS, activeScrollId)
         } else TouchDecision.PASS_THROUGH
@@ -1127,8 +1131,8 @@ class ExactCanvasView(
             dragging = false
             if (!gestures.pressWaits) cancelActivePress()
             else if (action == MotionEvent.ACTION_UP) {
-                // The swipe moved the control with the finger, so its new place decides instead of the slop.
-                if (hitTest(event.x / density, event.y / density).pressableId != downTargetId) cancelActivePress()
+                // The place of the moved control decides instead of the slop.
+                if (lifted != downTargetId) cancelActivePress()
                 releasePress(event, index, x, y, Float.MAX_VALUE)
             }
             lastX = x

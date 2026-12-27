@@ -385,25 +385,21 @@ impl HybridGestureSession {
             self.press = KneePress::default();
         }
         let res = self.runtime.step_host(sample, hit_chain, &mut self.engine);
-        let state = match res {
-            Ok(evs) => {
-                self.press.step(&evs, &self.runtime);
-                self.record_events(evs)
-            }
-            Err(_) => STATE_POSSIBLE,
-        };
-        state | u32::from(self.press == KneePress::Waits) * PRESS_WAITS
+        self.answer(res.ok())
     }
 
-    /// Advances active recognizer deadlines to `now_s`.
+    /// Advances active recognizer deadlines to `now_s` and returns what [`Self::step_pointer`] does.
     pub fn advance(&mut self, now_s: f64) -> u32 {
-        match self.runtime.advance(now_s, &mut self.engine) {
-            Ok(evs) => {
-                self.press.step(&evs, &self.runtime);
-                self.record_events(evs)
-            }
-            Err(_) => STATE_POSSIBLE,
-        }
+        let res = self.runtime.advance(now_s, &mut self.engine);
+        self.answer(res.ok())
+    }
+
+    fn answer(&mut self, events: Option<Vec<GestureProgramEvent>>) -> u32 {
+        let state = events.map_or(STATE_POSSIBLE, |events| {
+            self.press.step(&events, &self.runtime);
+            self.record_events(events)
+        });
+        state | u32::from(self.press == KneePress::Waits) * PRESS_WAITS
     }
 
     /// Returns the earliest active recognizer deadline in seconds, or `-1.0` when idle.

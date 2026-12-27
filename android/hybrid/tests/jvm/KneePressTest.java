@@ -43,9 +43,40 @@ final class KneePressTest {
         check("a swipe without the option", 0, "swipe(both, knee=40)",
                 new int[]{20, 0, BEGAN}, new int[]{20, 0, ENDED});
 
+        for (boolean animates : new boolean[]{true, false}) for (int shift : new int[]{0, 60}) {
+            narrowButton(animates, shift);
+        }
+
         secondFinger("short of the knee", BEGAN | WAITS, 0);
         // The recognizer counts each new finger as a new press.
         secondFinger("past the knee", CHANGED, CHANGED | WAITS);
+    }
+
+    /** The card carries a button of 36 by 45. The canvas can also move under the finger, as with a keyboard. */
+    private static void narrowButton(boolean animates, int shift) {
+        String why = "a narrow button, animations " + animates + ", canvas moved by " + shift;
+        var touch = begin("swipe(both, knee=64, cancel-press=knee)", BEGAN | WAITS, ENDED | WAITS);
+        touch.list.setX(62);
+        touch.list.setWidth(36);
+        android.animation.ValueAnimator.enabled = animates;
+        Native.style = new double[]{45, 0, 1, 0, 1, Double.NaN, 0, 0, 1};
+        Native.landsOnLift = true;
+        try {
+            for (int action : new int[]{ACTION_MOVE, ACTION_UP}) {
+                var event = android.view.MotionEvent.obtain(1L, touch.time += 20, action, 125, 300, 0);
+                event.setPointerIdForTest(7);
+                event.setLocation(125 - shift, 300);
+                touch.canvas.onTouchEvent(event);
+                event.recycle();
+            }
+            touch.expect((Native.style[0] == 0) != animates, why + ": the card after the lift");
+            touch.expect(touch.presses.size() == 1, why + ": " + touch.presses.size() + " presses");
+        } finally {
+            android.animation.ValueAnimator.enabled = true;
+            Native.style = null;
+            Native.landsOnLift = false;
+            Native.steps.clear();
+        }
     }
 
     /** A second finger comes and goes during the drag. The first then moves back and lifts. */

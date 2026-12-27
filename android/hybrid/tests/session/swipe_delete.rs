@@ -20,7 +20,7 @@ fn contrast(a: u32, b: u32) -> f64 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// The error colours are Material's own, which a palette without a wallpaper has.
+/// The error colours are those of Material's baseline palette, which a phone without a wallpaper palette has.
 #[test]
 fn delete_is_readable_in_both_schemes() {
     for list in [GROUPED, PLAIN, CARDS] {

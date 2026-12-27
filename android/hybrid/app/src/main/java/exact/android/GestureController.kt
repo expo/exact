@@ -1284,9 +1284,7 @@ class GestureController(
         val step = Native.gestureStepPointer(
             h, pointerId, phase, relX, relY, timeS, leading, trailing, hitNodes, reducedMotion(),
         )
-        // A second finger ends the press.
-        pressWaits = (step and PRESS_WAITS) != 0 && activePointerIds.size <= 1
-        val state = step and PRESS_WAITS.inv()
+        val state = readState(step)
         deliverGestures()
         if (phase == PHASE_CANCEL || phase == PHASE_UP) {
             for (id in activeHitChain) {
@@ -1298,6 +1296,12 @@ class GestureController(
         return state
     }
 
+    /** Takes [PRESS_WAITS] out of an answer of the session. A second finger ends the press. */
+    private fun readState(step: Int): Int {
+        pressWaits = (step and PRESS_WAITS) != 0 && activePointerIds.size <= 1
+        return step and PRESS_WAITS.inv()
+    }
+
     private var pendingDeadlineS = -1.0
     private val deadlineRunnable = Runnable {
         val h = handle
@@ -1306,7 +1310,7 @@ class GestureController(
         if (h == 0L || target < 0.0) return@Runnable
         val advanceS = maxOf(nowSeconds(), target)
         lastNowS = advanceS
-        val st = Native.gestureAdvance(h, advanceS, reducedMotion())
+        val st = readState(Native.gestureAdvance(h, advanceS, reducedMotion()))
         if (st == STATE_BEGAN || st == STATE_CHANGED) {
             gestureRecognized = true
         }

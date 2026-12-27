@@ -30,13 +30,15 @@ const SOURCE: &str = r#"component App
       button press=act appearance="none" padding=0 width=240 height=60
         column width=240 height=60 gesture="swipe(both, knee=40, commit=110, cancel-press=knee)" swipeleft=act swiperight=act
           text "Around"
+      column width=240 height=60 gesture="swipe(both, knee=40, commit=110, cancel-press=knee)" swipeleft=act swiperight=act
+        button "x" press=act appearance="none" padding=0 margin-left=85 width=30 height=60
 "#;
 
 #[gtk4::test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_a_gesture_inside_a_button_takes_its_press() {
     let host: Host =
-        Host::boot(contract::compile(SOURCE).unwrap(), "/", (), (), (240, 420)).unwrap();
+        Host::boot(contract::compile(SOURCE).unwrap(), "/", (), (), (240, 480)).unwrap();
     let mut frames = replies_with::<true>(host, [Action::End], Options::default());
     let frame = frames.swap_remove(0);
     let receipt = Rc::new(Cell::new(frame.receipt));
@@ -155,6 +157,13 @@ fn seeded_a_gesture_inside_a_button_takes_its_press() {
             assert_eq!(act(row, &steps), expected, "row {row}: {xs:?}");
             assert_eq!(held.get(), looks, "row {row} looks pressed: {xs:?}");
         }
+    }
+    // The button is narrower than the drag, which carries it along, and is back for the next press.
+    for _ in 0..2 {
+        assert_eq!(
+            act(7, &[(0, "0.05"), (12, "0.05"), (38, "0.05")]),
+            ["press"]
+        );
     }
     // Place the scaled photo’s top edge at the pointer. In local coordinates
     // GTK can round the starting point just above the photo.
