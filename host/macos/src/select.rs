@@ -544,6 +544,7 @@ selection_flags! {
         // A field, Tab or a bound list answers a key after the app, which can prevent it.
         held_keys: true,
         key_capture: true from handles(plan, &[Keycapture]),
+        list_delete: true from handles(plan, &[Delete]),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
         video: true [hint] from exact_core_link::plan_uses_video(plan),
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),

@@ -122,6 +122,7 @@ mod library_rules;
 mod line_gap;
 mod link_runs;
 mod lint;
+mod list_delete;
 mod listed_assets;
 mod lists;
 mod live_time;
