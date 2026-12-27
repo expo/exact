@@ -991,7 +991,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       appearance: drawing, tint: tint, paint: symbolPaintConfiguration,
       direction: userInterfaceLayoutDirection)
     if symbolDrawing == next && hasPicture && replace == imageLayer.isHidden
-      && !needsMeasurement && natural != .zero
+      && !(replace && needsMeasurement) && natural != .zero
     {
       return displayImage(natural)
     }
