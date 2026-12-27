@@ -339,6 +339,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_file_input",
         "exact_file_cancel",
         "exact_slider_neutral",
+        "exact_select_push",
         "exact_slider_thumbless",
         "exact_slider_limits",
         "exact_suggestions",

@@ -3676,7 +3676,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes. Range uses bit 3 for a thumbless slider, bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
+        "flags": "On a Box this row marks the enclosing label of one control. On a control, bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date, Time and DateTimeLocal use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. DateTimeLocal counts days as Date does, with the minute of the day for min in bits 10 to 20 and for max in bits 21 to 31. File uses bit 5 for multiple selection, bit 6 for a cancel handler, bit 8 for a copy error handler and the node text for its accept list. Switch uses bit 7 for a press handler. Select uses bit 8 for search scopes and bit 9 for options that open as a page of the navigation stack. Range uses bit 3 for a thumbless slider, bit 9 for a neutral value and bits 10 to 31 for its place on the track, from 0 at min to 4194303 at max."
       }
     },
     {
@@ -3805,7 +3805,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "caret": "AppKit uses the same inherit, auto and rgba tags as accent. Auto stops inheritance and restores the system insertion point colour.",
+        "caret": "AppKit and UIKit use the same inherit, auto and rgba tags as accent. Auto stops inheritance and gives a field its own insertion point back: the system colour on AppKit, the tint of the field on UIKit.",
         "scheme": "An authored light or dark applies to the node and its descendants. An omitted or inherited value and a bound normal follow the surrounding scheme, ultimately that of the window. The bits above the low two hold font smoothing, which only AppKit receives: 0 inherits, 1 is auto and 2 is antialiased.",
         "accent": "An authored colour gives the node and its descendants their tint. Auto reads the window tint. Omission and inherit follow the enclosing view's tint."
       }
@@ -6733,6 +6733,10 @@
     [
       "playing",
       72
+    ],
+    [
+      "file-error",
+      73
     ]
   ],
   "geometry_events": [

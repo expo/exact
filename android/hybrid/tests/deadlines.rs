@@ -428,8 +428,6 @@ fn android_deadline_wake_source_contracts_p9_selection_and_line_caps_hold() {
     for needle in [
         "Native.nextDeadline(handle, scratch)",
         "Native.wakeDeadline(h, token, elapsedMs())",
-        "Native.setClockPaused(h, true)",
-        "Native.setClockPaused(h, false)",
         "lifecycleGen++",
         "isGenerationActive(expectedGen)",
         "if (armedAtMs == atMs && pendingRunnable != null)",
@@ -454,10 +452,8 @@ fn android_deadline_wake_source_contracts_p9_selection_and_line_caps_hold() {
     assert!(
         native_kt.contains("fun wakeDeadline(handle: Long, token: Long, loaderNowMs: Long): Int")
     );
-    assert!(native_kt.contains("fun setClockPaused(handle: Long, paused: Boolean)"));
     assert!(jni_rs.contains("Java_exact_android_Native_nextDeadline"));
     assert!(jni_rs.contains("Java_exact_android_Native_wakeDeadline"));
-    assert!(jni_rs.contains("Java_exact_android_Native_setClockPaused"));
 }
 
 /// Only the canvas host admits a sound.
@@ -489,9 +485,8 @@ component Pad:
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     let button = mirror.by_test_id("hit").unwrap();
     let generation = mirror.nodes[&button].generation;
-    // The clock stands still, so each hit is due 100 ms after the time that the host reads.
-    session.set_clock_paused_for_test(true);
     for monotonic in [50_000., 52_000.] {
+        session.set_test_clock_ms(monotonic - 49_000.);
         assert!(session.press(mirror.revision, button, generation, 0));
         let records = session.take_sounds(Some(monotonic), false).records;
         assert_eq!(records.len(), 56, "one hit");

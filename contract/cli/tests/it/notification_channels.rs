@@ -94,6 +94,37 @@ fn a_reminder_has_one_time_that_a_clock_shows() {
 }
 
 #[test]
+fn an_android_build_needs_the_file_of_the_notification_icon() {
+    let dir = folder("icon");
+    fs::write(dir.join("assets/bell.png"), "PNG").unwrap();
+    let read = |path: &str| {
+        let json = format!(
+            r#"{{"app":{{"id":"test.icon","name":"Icon"}},"host":{{"android":{{"notificationIcon":"{path}"}}}}}}"#
+        );
+        fs::write(dir.join("app.json"), json).unwrap();
+        let manifest = Manifest::read(&dir)?;
+        manifest.check_files(&dir, "ios").unwrap();
+        manifest.check_files(&dir, "android")?;
+        let icon = manifest.notification_icon(&dir)?;
+        Ok::<_, String>(icon.map(|(extension, bytes)| (extension.to_string(), bytes)))
+    };
+    let icon = read("assets/bell.png").unwrap();
+    assert_eq!(icon, Some(("png".into(), b"PNG".to_vec())));
+    for (path, reason) in [
+        (
+            "assets/none.png",
+            "the notification icon \"assets/none.png\" cannot be read",
+        ),
+        ("assets/bell.svg", "Name a .png or .webp picture"),
+        ("bell.png", "under assets/"),
+    ] {
+        let error = read(path).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_android_build_reads_each_channel_and_its_sound() {
     let dir = folder("read");
     fs::write(dir.join("assets/ring.ogg"), "OggS").unwrap();

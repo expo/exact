@@ -397,7 +397,7 @@ release window and a virtualized list on the worker.
    - A scripted probe waits for the engine to finish publishing, the window to apply the revision and the local app to answer before reading its next target or the final scene. Recheck on the main queue so those replies can run. Refuse the probe if local work stays pending for five seconds at one step. Keep the repeats in a single `bench-press` burst together on a direct engine. For a worker, post 32 repeats at a time and wait as above between groups, because its input queue holds 64. A burst of 32 or fewer has no wait inside it. On a direct engine that calls packages, return to the main queue after each step and each repeat, because a call starts and answers there and an action may have 64 calls waiting. Scripts still specify waits for timers and remote work. Both mailbox exercises switch inboxes, move the selection, reveal controls and change a slider in the packaged app without inserting waits.
    - A scripted `press` counts as a step and contributes a timing only when the host accepts it. Record a refused press in `script.missed` and continue. A mounted button can still be disabled. Each repeat of `bench-press:<testId>:<count>` follows the same rule. Record the burst once in `script.missed` if any repeat finds no target or is refused, or if the count is not an integer from 1 to 5000. A press can disable the button for later repeats in the burst. A worker can receive repeats before the host sees the change. Once each group settles, subtract the presses the engine dropped, including dialog activations, internal links and toolbar Back. Count only inputs posted by the group. A click during the wait belongs to the user. `seeded_probe_waits_only_for_the_named_mount` checks a disabled button, a missing target, a button that disables itself and invalid counts, followed by an accepted press. `slice1b_verifies_tier2_exgl_fields_and_virtualized_list_work_laws` compares the steps with the app's own count on a worker, including 5000 repeats, a button that disables itself and a link that disappears.
    - Script timings cover the work on the main thread. A worker runs the engine's turn elsewhere, so its report adds `script.timing: "host"`, and the timings leave out that turn. They include presses that the engine later dropped. Without the key, a timing covers the engine's turn too. Compare timings only between reports that agree on the key.
-   - A native view can schedule a callback beyond the last local turn. In `--exact-script`, `wait-for:<testId>:<milliseconds>` checks the same mounted target as `press` before yielding and on main run-loop turns. Require a nonempty identifier and an integer from 1 to 60000 ms. Invalid steps and expired waits enter `script.missed`. `script.reasons` gives each missed step, of any kind, with a sentence that says what to change. Write the same to stderr. With `--exact-exit-after-probe`, end the app as usual so that it saves its state, then exit with status 1. A `back` step takes the same path as the toolbar's Back button and is missed when the page has nothing to go back to. Only expirations add `script.timeouts` entries with `test_id` and elapsed `waited_ms`. Continue the script in either case. Plans without identifiers need only the deadline. `seeded_probe_waits_only_for_the_named_mount` checks a queued mount, a refused press on a mounted button and a timeout in a packaged app.
+   - A native view can schedule a callback beyond the last local turn. In `--exact-script`, `wait-for:<testId>:<milliseconds>` checks the same mounted target as `press` before yielding and on main run-loop turns. The pages of other tabs and the pages under the top one stay mounted and can repeat an identifier. A step and a control request take the element of the open page. If only a hidden page has the identifier, they are missed and say so. Check with `seeded_probe_takes_the_element_of_the_open_tab`. Require a nonempty identifier and an integer from 1 to 60000 ms. Invalid steps and expired waits enter `script.missed`. `script.reasons` gives each missed step, of any kind, with a sentence that says what to change. Write the same to stderr. With `--exact-exit-after-probe`, end the app as usual so that it saves its state, then exit with status 1. A `back` step takes the same path as the toolbar's Back button and is missed when the page has nothing to go back to. Only expirations add `script.timeouts` entries with `test_id` and elapsed `waited_ms`. Continue the script in either case. Plans without identifiers need only the deadline. `seeded_probe_waits_only_for_the_named_mount` checks a queued mount, a refused press on a mounted button and a timeout in a packaged app.
    - A probe requires `--exact-probe <report.json>`. An optional `--exact-snapshot-png <image.png>` uses a distinct path. Check the paths before running the script. Replace the PNG atomically, then replace the report atomically so readers can use the new report as the completion signal. A capture or write failure leaves the previous report intact. Print a diagnostic and keep interactive sessions open. With `--exact-exit-after-probe`, remove the control socket and exit with status 1. Metal pixel availability remains a separate field under LLP 1258.000 D3. At launch, refuse an argument that starts with `--exact-` and names no flag. Print the flag with the longest common prefix and exit with status 1. `seeded_probe_failures_do_not_claim_a_capture` checks invalid destinations, a misspelled flag and a successful capture.
    - If a context action leaves a menu without a choice, wait for the first one in a later scene. A loading text or a separator is not a choice. Cancel the wait on another click, a key, loss of key status or replacement of the request or its owner. A button that opens or toggles another menu supplies a submenu, also when that menu is authored inside this one. A row that toggles its own menu stays a choice. Before dispatch, check the leaf and each invoker against the current scene. The deferred menu exercises cover both session owners, including a disabled invoker and a lost key window.
    - A loaded module can present a context menu or selection popup (LLP 1172.008.003 D5). Preserve AppKit tracking on refusal. Match an option by its original item so equal titles can carry different values.
@@ -1772,18 +1772,21 @@ clip at 360.
 
 #### Reading across a width change
 
-When a resting list changes width away from either end, keep its first
-visible text at the same height in the viewport. For a paragraph that
+When a resting list changes width away from its start, keep its first
+visible text at the same height in the viewport. A windowed list at
+its end stays there. In a plain list keep the distance into the label,
+up to its last visible pixel. In a windowed list, if a paragraph
 starts above the clip, follow the character near the horizontal centre
-of the first visible line through wrapping. Use the label's own layout.
-Ignore nested scroll views, and leave a position that the inspector
-reader holds to that reader. Only restore the same mounted label with
-unchanged text and row count. Apply authored positions and explicit
-reveals afterward.
+of the first visible line through wrapping. Use the label's own
+layout. Ignore nested scroll views, and leave a position that the
+inspector reader holds to that reader. Only restore the same mounted
+label with unchanged text and row count. Apply authored positions and
+explicit reveals afterward.
 
-The Mail placement tests narrow and widen one row, rewrap a plain and a
-shaped paragraph, then resize at the end. Check the text position and the
-end on both session owners.
+The Mail placement tests narrow a plain list seven points into a row,
+widen it from a point past the end of the shorter row, rewrap a plain
+and a shaped paragraph in windowed lists, then resize both kinds of list
+at the end. Check the text position and the end on both session owners.
 
 #### Jumping to the end of a list
 

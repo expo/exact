@@ -41,6 +41,9 @@ extension CALayer {
   }
 }
 
+private func sharePagePan(_: some UIScrollView, _: CGPoint, _ hit: UIView?, _: UIEvent?) -> UIView?
+{ hit }
+
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
   var hasClipMask = false
@@ -120,7 +123,7 @@ final class SceneScroll: SceneScrollBase {
     }
   }
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    sceneHit(self, point, event)
+    sharePagePan(self, point, sceneHit(self, point, event), event)
   }
   private var searchesForFocus: Bool {
     hasReorderGrips(self)

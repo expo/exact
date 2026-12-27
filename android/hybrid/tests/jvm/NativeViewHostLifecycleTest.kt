@@ -955,7 +955,7 @@ internal object NativeViewHostLifecycleTest {
                 val radii = floatArrayOf(tl, tl, tr, tr, br, br, bl, bl)
                 borderCont.setCornerRadiiPx(radii, drawViaPath = false)
                 borderCont.setBorder(4f, 4f, 4f, 4f, ink, ink, ink, ink)
-                drawBoxBorders(refCanvas, 120f, 80f, 4f, 4f, 4f, 4f, ink, ink, ink, ink, radii, path, strokeP, fillP)
+                drawBoxBorders(refCanvas, 120f, 80f, 4f, 4f, 4f, 4f, ink, ink, ink, ink, radii.copyOf(), path, strokeP, fillP)
             }
             repeat(2) { frame ->
                 val drawn = Canvas().also(borderCont::draw)

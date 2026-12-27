@@ -785,3 +785,40 @@ fn only_a_smooth_reveal_of_a_row_links_the_motion_that_follows_it() {
         );
     }
 }
+
+#[test]
+fn only_sibling_scrollers_or_a_reloadable_host_link_page_pans() {
+    let one =
+        "component App:\n  view:\n    row:\n      scroll height=120:\n        text \"Page\"\n";
+    let two = format!("{one}      scroll height=120:\n        text \"Sidebar\"\n");
+    for (source, reloadable, selected) in
+        [(one, false, false), (one, true, true), (&two, false, true)]
+    {
+        let plan = contract::compile(source).unwrap();
+        for scroll_touch in [true, false] {
+            let mut owner = crate::build::swift_hooks::owner_policy(&plan);
+            owner.reloadable = reloadable;
+            let mut links = String::new();
+            SwiftHooks {
+                scroll: true,
+                scroll_touch,
+                owner,
+                ..Default::default()
+            }
+            .emit(&mut links);
+            assert_eq!(
+                links.contains("class ChainScroll: ChainScrollBase"),
+                selected
+            );
+            if selected {
+                let base = if scroll_touch {
+                    "SceneTapScroll"
+                } else {
+                    "UIScrollView"
+                };
+                assert!(links.contains(&format!("typealias ChainScrollBase = {base}")));
+                assert!(links.contains("typealias PlatformScroll = ChainScroll"));
+            }
+        }
+    }
+}

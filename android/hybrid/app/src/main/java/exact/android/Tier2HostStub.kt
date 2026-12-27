@@ -11,7 +11,7 @@ import java.util.concurrent.Executor
 internal class Tier2Host {
     fun attachFonts(registry: ExactFontRegistry?) {}
 
-    fun createShaper(): Any? = null
+    fun createShaper(density: Float): Any? = null
 
     fun clear() {}
 

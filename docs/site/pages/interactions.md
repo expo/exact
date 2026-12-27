@@ -75,8 +75,8 @@ component Search:
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.
 - `maxlength` limits what a person can type or paste into an `input` or `textarea`, in UTF-16 code units. If a server counts bytes, [set a third of its limit or count the bytes](contract.md#send-a-mutation). The web, iOS, Android, macOS, Linux and [terminal apps](platforms/terminal.md) cut a paste to fit. They keep both halves of a UTF-16 surrogate pair together, so a single scalar such as `😀` stays whole. A cut can still separate a letter from its accent, an emoji from its skin tone or the two parts of a flag. Text that an input method composes is cut when it is committed. An action can still assign a longer value. Windows takes a limit from 1 to 4,096 and refuses a whole edit that does not fit. A field with `type="email" multiple=true` has no limit on iOS, Android or macOS.
 - On iOS and macOS, write `textarea maxlength=2 -exact-maxlength-boundary="grapheme"` to keep only whole graphemes from each insertion. The budget stays at two UTF-16 units. Pasting `A` followed by `か` and its combining mark (U+3099) into an empty field inserts just `A`. Pasting `👍🏽` or `🇯🇵` inserts nothing. This also works on a text `input` with a fixed type and a single value.
-- The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. The `select` event is web only. For text that arrives later, such as a transcript, [replace the range it was asked for](contract-grammar.md#replace-a-range-later).
-- Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android and the web. The `text` can hold elements with a background or a press. On Android, put it on a `column` to let readers drag between paragraphs. **Select all** takes the group and **Copy** puts a line break between paragraphs. Set `user-select="none"` on a text or box to skip it. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text).
+- The web, iOS, macOS and Linux accept [commands to select or replace text](contract-grammar.md#focus-and-selection). A field can report `selectionchange` on the web, iOS and macOS. A `text` with `user-select="text"` can report it on the web, macOS and Android, for the part of the selection that is inside it. The `select` event is web only. For text that arrives later, such as a transcript, [replace the range it was asked for](contract-grammar.md#replace-a-range-later).
+- Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android and the web. The `text` can hold elements with a background or a press. On Android, put it on a `column` to let readers drag between paragraphs. **Select all** takes the group and **Copy** puts a line break between paragraphs. Set `user-select="none"` on a text or box to skip it. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text). iOS and macOS accept `user-select="none"` on a separate text, box or button. On iOS you cannot exclude a run inside a selectable paragraph.
 
 ### Dismiss the keyboard with a drag
 
@@ -149,7 +149,7 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 - The web, macOS, iOS and Android send `keydown` and `keyup`.
 - iOS sends hardware keyboard presses to the focused editor, `canvas` or box, or to a page listener. It runs `keycapture` from the outside in, then `keydown` from the target out. UIKit still handles native editing.
 - On iOS, macOS and Android, `keyup` runs at the element that heard the press, then at the elements around it. It comes once for each held key, also when a sheet covers that element, the focus moves or the app leaves the foreground. An action can therefore hide on `keyup` what it showed on `keydown`. If the element is gone by then, no action runs. On the web, `keyup` goes to the element that has the focus when the key comes up, and no `keyup` follows when the window loses the focus.
-- Android sends the keys of a hardware keyboard to the focused text field, or to a focused `canvas` or `view` with `tabindex`. `keycapture` runs first, from the outside in, then `keydown` from that element out. An element needs its own `keydown` or `keyup`, or a `keycapture` around it if it is a field. A `keydown` around a field that has none does not run. A field’s action runs before the key edits the text, and `preventDefault()` does not keep the key from the field. The software keyboard sends no key from a field, so use `input` and `submit` there. TalkBack also sends the arrow keys to a [spinbutton](accessibility.md#build-a-stepper) that it adjusts. `exact check android` warns about each handler that never runs and lists every place that uses it.
+- Android sends the keys of a hardware keyboard to the focused text field, or to a focused `canvas` or `view` with `tabindex`. `keycapture` runs first, from the outside in, then `keydown` from that element out. A `canvas` or `view` needs its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture` or a `keycapture` around it. A `keydown` around a field that has none does not run. A field’s action runs before the key edits the text, and `preventDefault()` does not keep the key from the field. The software keyboard sends no key from a field, so use `input` and `submit` there. TalkBack also sends the arrow keys to a [spinbutton](accessibility.md#build-a-stepper) that it adjusts. `exact check android` warns about each handler that never runs and lists every place that uses it.
 - `exact check linux` accepts all three too, but an ordinary window sends none of them. An app with a `canvas` drawer sends `keydown` from the focused field, for a key pressed without Control, Alt or Meta, and `preventDefault()` does not keep the key from the field. Use `submit` for Enter in a field and `aria-keyshortcuts` for a shortcut.
 - Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. `exact check windows` refuses `keyup`, `keycapture` and `stopPropagation()`. An action that takes only the key's name and does not call `preventDefault()` keeps the key from the elements around it.
 
@@ -753,6 +753,8 @@ component App:
 
 Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. If the named box is off screen when the calendar opens, the button takes its place. On iOS, macOS, Linux and Android, an open popover also moves to the button when the box leaves the page. If the button does not show either, an Apple or Android panel moves to the middle of the window. An iOS menu always opens from its button, because UIKit chooses its place. Development builds for the web log a missing anchor.
 
+On iOS, add `navigationDetent="auto"` to a named popover to let it open as a standard sheet in a compact window. For example, write `column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":` for a definition. When the window widens, the same definition returns to its anchor. To choose the sheet heights, use `navigationDetent="medium large"`. Omit `navigationDetent` on a palette that should stay a popover at every width.
+
 **Position.** Use `position-area="inline-end"` to open a definition beside a word on the web, iPad and Mac. It prefers the right in a left-to-right layout and the left in a right-to-left layout. Use `position-area="right"` to keep the same preference in both. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android centers a panel on the screen unless it has a `position-anchor`. It then reads both words of `position-area`, which must be a literal, and opens below the box if you omit it. A `role="alertdialog"` popover is a system alert there and takes no `position-anchor`.
 
 On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both flips. Native hosts refuse `position-try-fallbacks`. Apple popovers already try the opposite side automatically.
@@ -792,6 +794,7 @@ component Chapters:
 ```
 
 - Every host except Windows sends `scroll` and `scrollend`. Windows refuses both. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+- `scroll` runs each time the position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. Windows refuses the keyed form. The Android presenter handles both.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
 - A `testId` does not replace the `id`, except on Linux and Windows. `exact check` warns when `scrollIntoView`, `focus` or `showModal` names an `id` that nothing in the app has.
@@ -881,6 +884,36 @@ component Photos:
 - If the list leaves the page during the drag, no `scrolldragend` runs.
 
 A standalone iOS app sends `scrolldragstart` only. The web, macOS, Linux and Windows send neither, and `exact check` names the event it refuses.
+
+### Follow until a person scrolls
+
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On iOS and Android, `scrolldragstart` can, because only a finger sends it:
+
+```contract
+component Transcript:
+  state line = 0
+  state following = true
+  action jump(to: number):
+    scrollIntoView("lines", to, block="center")
+  action show(next: number):
+    line = next
+    if following:
+      jump(next)
+  action grabbed:
+    following = false
+  action follow:
+    following = true
+    jump(line)
+  view:
+    column height=400:
+      button "Next line" press=show(line + 1)
+      button "Follow" press=follow disabled=following
+      list id="lines" virtualized=true flex=1 min-height=0 scrolldragstart=grabbed:
+        for n in range(200) key=n:
+          text `Line ${n}` font-weight=(n == line ? 700 : 400)
+```
+
+The web and macOS have no such event. There, set a state before `scrollIntoView`, clear it in `scrollend`, and take a `scroll` that runs while it is clear as the person's. If the element is already in place, nothing moves and no `scrollend` runs, so the state stays set until the next scroll ends.
 
 ### How a reveal ended
 
@@ -1275,6 +1308,35 @@ component Queue:
 - `disabled=true` beside `delete` turns only Delete off.
 - The swipe clips the card. Its own `box-shadow` still shows, but the outer shadow of a state such as `:hover` does not.
 
+### Give a row swipe actions of your own
+
+On iOS, macOS and the web, a `scroll` can hold a row and the buttons that a swipe shows. `swipeContent` names the row by its `id`, and `swipeTrailing` names the buttons:
+
+```contract
+component App:
+  state words: string[64] = ["Apple", "Pear"]
+  state picked = ""
+  action pick(word: string):
+    picked = word
+  action archive(word: string):
+    words = words.filter(w => w != word)
+  view:
+    scroll width="100%" height="100%":
+      column:
+        text `Picked: ${picked}`
+        for word in words key=word:
+          scroll swipeContent="word" swipeTrailing=SwipeActions(ids=["archive"]):
+            button id="word" width="100%" height=52 flex-shrink=0 press=pick(word):
+              text word
+            button id="archive" width="5rem" flex-shrink=0 press=archive(word):
+              text "Archive"
+```
+
+- Write each `id` as literal text and give every action button a `press`. The next row can use the same names. The first name in `ids` is the outermost button.
+- On iOS and macOS, `swipeLeading` names buttons for the other side. With `SwipeActions(ids=["archive"], allowsFullSwipe=true)`, a full swipe presses the outermost button if it is enabled. Without it, a full swipe only shows the buttons.
+- The web takes only `swipeTrailing`. A full swipe there shows the buttons and presses none, and `exact check web` refuses `allowsFullSwipe=true`.
+- Android, Linux and Windows refuse `SwipeActions`. Give the row visible buttons there.
+
 ### Know when a row shows Delete
 
 On iOS, Android and macOS, `toggle` on a row or card with `delete` runs an action when Delete opens and again when it has closed. `newState` says which:
@@ -1654,12 +1716,12 @@ component App:
 
 `exact check` refuses such an item, and a `dragend` action that takes a `DragEvent`, on the other hosts. There, add `text` for a copy that other apps can also take, or offer a Move button.
 
-On macOS, a target with `dropAccept="x-exact/file"` receives regular files from Finder, without a drag source in the app:
+On macOS, use `dropAccept` to receive regular files from Finder. Give the target the same file types as the Open button. Each file must match at least one entry. For example, `text/csv,.csv` takes a file with the CSV media type or a name ending in `.csv` in any case. A CSV and an EPUB together leave the target alone.
 
 ```contract
 component App:
   state over = false
-  state status = "Drop files here"
+  state status = "Drop CSV files here"
   action hover:
     over = true
   action leave:
@@ -1667,10 +1729,15 @@ component App:
   action receive(e: DragEvent):
     over = false
     status = (e.files.length == 1 ? "Received 1 file" : `Received ${e.files.length} files`)
+  action failed(reason: string):
+    over = false
+    status = "Could not import the files. Try again."
   view:
-    column padding=24 dropAccept="x-exact/file" dragover=hover dragleave=leave drop=receive:
+    column padding=24 dropAccept="text/csv,.csv" dragover=hover dragleave=leave drop=receive error=failed:
       text (over ? "Release to import" : status)
 ```
+
+Use `files`, `*/*` or `x-exact/file` to take any regular file. To import into a row, pass its key to the action with `drop=receive(deck.id)` and declare `action receive(id: string, e: DragEvent)`. Scrolling during the copy keeps the original row as long as it stays mounted and accepts the drop. The [file input](contract-grammar.md#records-and-lists) and the drop target can share the same `error` action.
 
 [Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the records in `e.files` and the selections that macOS refuses. iOS and Linux do not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on iOS, macOS or Linux. `exact check macos` refuses a file input in an app with an `origin` collection.
 
@@ -1694,7 +1761,7 @@ component App:
         text `${file.name}: ${file.size} B`
 ```
 
-An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. The other hosts refuse lists and take one type of your app.
+An action that reads the files needs a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources). The other words in `dropAccept` are `files` for any file, and `text/plain` and `text/uri-list` for text and links, whose data arrives in `e.items`. The web refuses `dragover` and the types of your own app. On iOS, Android and Linux, name one type of your app.
 
 An element hears only a drag that it takes, and the pointer shows whether it does. The list must match every file. Moving over the element’s own children sends nothing. If two targets are nested, the inner one decides, and the outer one does not take what the inner one refuses. When the inner target takes the drop, it receives `drop` and the outer one receives `dragleave`.
 

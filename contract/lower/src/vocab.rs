@@ -18,10 +18,10 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
         PropId::AudiovisualBackgroundPlaybackPolicy => Some(r#""automatic", "pauses" or "continuesIfPossible""#),
         PropId::LiftInset => Some("inset(<px>) with an optional round <px> radius"),
         PropId::LiftBackground => Some("auto, transparent, or an Exact background or grouped background role"),
-        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or on the web a list of file types"),
+        PropId::DropAccept => Some("one literal x-exact/<name> with a drop action, or a list of file types on macOS and the web"),
         PropId::TextReservation => Some(r#"a list of strings, as in ["Hide", "Reveal character"]"#),
         PropId::DropReject => Some("a list of local item ids excluded by dropAccept"),
-        PropId::NavigationDetent => Some("space-separated large, medium, finite positive point heights, or percentages of the sheet's maximum height above 0% and at most 100%; fit-content alone or as fit-content large; otherwise ascending, point heights and percentages (or medium) not mixed, large last"),
+        PropId::NavigationDetent => Some("auto alone on an iOS popover for the system sheet heights, or space-separated large, medium, finite positive point heights, or percentages of the sheet's maximum height above 0% and at most 100%; fit-content alone or as fit-content large; otherwise ascending, point heights and percentages (or medium) not mixed, large last"),
         PropId::Target => Some("empty, _blank, _self, _parent or _top (HTML's keywords, in any case), or a window's name, which does not start with _ and is not window-<n> (the agent's label for a window without a name)"),
         PropId::ParagraphDirs => Some("ltr, rtl or auto, HTML's dir words: written, one word for every line; bound, one per source line in order, separated by white space, a line past the last word taking the last"),
         _ => None,
@@ -44,7 +44,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
             r#"`text-overflow="-exact-middle"` puts the ellipsis in the middle of a line that is too long, so the end of a file name or an address stays in view. iOS, macOS, Android and Linux support it on a `text` that has a literal `white-space="nowrap"`, `overflow="hidden"` and no elements inside it. Screen readers and copied text have the whole line. On the web, on Windows and in the terminal, give the ending a `text` of its own or write `ellipsis`."#,
         ),
         "line-height" => Some(
-            r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS and macOS support it. On the other targets write a height for every line, such as `line-height=1.5`."#,
+            r#"`line-height="-exact-gap(4px)"` puts 4 px between one line and the next, and every line keeps the height that its text style or font gives. One line is as high as without it, and three lines are 8 px higher, at every text size. iOS, macOS and Android support it. On the other targets write a height for every line, such as `line-height=1.5`."#,
         ),
         "border-radius" => Some(
             r#"`border-radius="-exact-concentric"` gives a corner the radius of the box around it less the distance between the two edges, so both arcs have one centre. The nearest box with a round corner counts, also the card of a grouped list. `border-radius="max(6px, -exact-concentric)"` sets a least radius. iOS, macOS, Android, Linux and Windows support it. On the web and in the terminal, write the difference, such as `border-radius=16` in a card with `border-radius=24 padding=8`. `env(-exact-display-corner-radius, 0px)` is the corner radius of the display on Android 12 and later, alone or in `calc()` and `max()`. iOS refuses it, and elsewhere the fallback applies."#,
@@ -78,6 +78,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "-exact-neutral-value" => Some(
             "Where the fill of an `input type=\"range\"` starts on iOS and macOS 26, such as 1 for a playback speed from 0.5 to 2. The fill runs from there to the value, and at the neutral value there is none. The value, its bounds, its step and what VoiceOver reads stay the same. Earlier systems fill from `min`.",
+        ),
+        "navigationPresentation" => Some(
+            r#"On a route, how it opens: `"modal"`, `"fullscreen"` or `"popover"`; without it the route is pushed. On a `select`, `navigationPresentation="push"` opens the options on iOS as a page of the navigation stack the `select` is in, with the chosen one checked. Back closes the list without a `change`. The list is no route: it has no URL. Outside a stack and on the other targets the `select` is the usual pop-up menu."#,
         ),
         "-exact-scroll-clip-margin" => Some(
             r#"How many pixels, from 0 to 64, a `scroll` shows past its edges, for the shadows of its cards. `scroll overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8` shows 8 above and 8 below. Its size, its snap positions and the area that takes touches stay the same, and a box around it that clips still does. The web and Android support it. On the web the cards are the scroll's own children, in `display="flex" flex-direction="row"` with `scrollbar-width="none"`. On the other targets leave room inside the scroll, such as `padding-top=8 padding-bottom=8`."#,
@@ -155,8 +158,8 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,
         accepts: r#"a literal "auto" or "content-height""#,
-        only: "an `iframe` on web and Android",
-        note: "With content-height, the frame is as tall as its document. On web the document must permit the embedding origin. Leave height unset and use max-height to set a limit. The default is auto.",
+        only: "an `iframe` on web, Android, macOS and standalone iOS",
+        note: "With content-height, the frame is as tall as its document. Leave height unset and use max-height to set a limit. The default is auto. On iOS and macOS, auto also fits a local document when height is unset. On web the document must permit the embedding origin.",
     },
     CompileAttr {
         name: "class",

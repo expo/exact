@@ -210,16 +210,17 @@ impl NavPlace {
                     .map_or(span, |a| a.span),
             );
         }
-        // Only a route is presented. gradebook wrote `navigationPresentation="modal"` on the
-        // root of a form component its stack drew with no `navigationKey`: every host drew
-        // the form in place, and on iOS its header sat under the status bar, where Save and
-        // Cancel got no touches.
+        // Only a route is presented, or the list of a `select` (`controls::pushed_select`). A
+        // form drawn in place with no `navigationKey` would put its header under the status
+        // bar, where its buttons get no touches.
         if let Some(a) = attrs
             .iter()
             .rev()
             .find(|a| a.name == "navigationPresentation")
             .filter(|a| {
-                !has("navigationKey") && !matches!(&a.value, Expr::Str(s, _) if s.is_empty())
+                tag != "select"
+                    && !has("navigationKey")
+                    && !matches!(&a.value, Expr::Str(s, _) if s.is_empty())
             })
         {
             return err(

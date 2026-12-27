@@ -99,6 +99,24 @@ fn structure_remaps_table_and_bytecode_strings_independently_of_interning_order(
 }
 
 #[test]
+fn a_formula_over_a_dial_is_a_design_value_and_another_property_is_structure() {
+    let plan = |value: &str| {
+        let mut b = PlanBuilder::new(0, 0);
+        b.theme_entry("ink", "", value);
+        b.finish().unwrap()
+    };
+    let dial = |name: &str| plan(&format!("oklch(0.6 0.1 var(--{name}hue))"));
+    let fixed = plan("#112233");
+    let edited = dial("exact-dial-");
+    let live = fixed.with_design(&edited).unwrap();
+    assert_eq!(
+        live.str(live.theme[0].value),
+        edited.str(edited.theme[0].value)
+    );
+    assert!(fixed.with_design(&dial("")).is_none());
+}
+
+#[test]
 fn design_edits_cannot_replace_a_string_in_an_overlapping_body() {
     let mut b = PlanBuilder::new(0, 0);
     let ty = b.primitive(TypeKind::String);
