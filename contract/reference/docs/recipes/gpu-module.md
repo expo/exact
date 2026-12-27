@@ -531,7 +531,9 @@ that `device` makes everything again.
   the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
   values. It gets no fingers and no keys, and no description reaches TalkBack.
-- `cx.glyphs()` draws each character as a box. Bring your own rasterizer for text.
+- `cx.glyphs()` uses Android’s fonts and your Contract’s `font` declarations. The grid measures
+  `0` at the display density. Each `grid.upload` draws up to 64 new clusters. Return its
+  `Next` from `draw` so the grid can finish filling the atlas on later frames.
 - The app can mount one surface at a time. A second one raises `error`.
 - Choose either `surfaces` or `worlds`. An app with surfaces cannot use Android signed updates.
 - `exact check android` checks the manifest and canvas names. The build links the surface crate

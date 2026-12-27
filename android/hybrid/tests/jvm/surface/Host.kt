@@ -4,6 +4,8 @@ import android.app.Activity
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+class SurfaceGlyphs(activity: Activity)
+
 abstract class KeyCanvas(context: android.content.Context) : android.view.View(context) {
     var paint: (android.graphics.Canvas) -> Unit = {}
     override fun draw(canvas: android.graphics.Canvas) = paint(canvas)

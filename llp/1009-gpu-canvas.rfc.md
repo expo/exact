@@ -168,6 +168,13 @@ On Apple platforms `game/os-text` implements it with Core Text:
 - A character that the font lacks comes from Core Text's fallback fonts. One that no font has gives no
   bitmap, and the grid leaves its cell blank.
 
+On Android the surface's frame thread measures `0` and draws each cluster with the same `Paint`.
+The font size includes the display density. The page's font registry resolves Contract families,
+and Android supplies installed faces and fallback. A white mask gives coverage. Other ink keeps
+the premultiplied RGBA pixels from `Canvas`. Each grid upload draws at most 64 new clusters,
+so a cold grid of 80 by 24 cells repeating 94 printable characters fills in two uploads.
+An unfinished row keeps its places and asks for the next frame. A full atlas waits for a change.
+
 In a browser a 2D canvas in the surface's worker draws the text. The worker does not see the page's
 fonts, so it loads the Contract's faces itself before `new`. A browser imitates a style that a family
 lacks, so the worker picks the nearest face by the rule above and asks for that face's own style.
@@ -203,7 +210,7 @@ no gap between them.
 | iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
 | Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
 | Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
-| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=` and `exactSurface`, and no touches, keys, described text or glyphs yet: `cx.glyphs()` draws each cluster as a box. An app has `surfaces` or `worlds`, not both. |
+| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=` and `exactSurface`. It draws glyphs (D11). It receives no touches or keys and supplies no described text. An app has `surfaces` or `worlds`, not both. |
 | Windows | `exact check` refuses `surfaces` by name |
 
 **D16. On Linux the surfaces are a library beside the app.** The window's program comes from the

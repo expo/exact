@@ -36,7 +36,7 @@ class ExactWorldSurface {
 
 public final class AppSurfaceTest {
     public static void main(String[] args) {
-        ExactAppSurface app = new ExactAppSurface(null, "meter", null, null);
+        ExactAppSurface app = new ExactAppSurface(null, "meter", null, null, null);
         assert app.insets == Insets.NONE;
         SurfaceTexture a = new SurfaceTexture();
         if (args[0].equals("empty")) {

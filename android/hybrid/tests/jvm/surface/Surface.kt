@@ -46,7 +46,7 @@ open class ExactWorldSurface(activity: Activity, val name: String, val listener:
     }
 }
 
-class ExactAppSurface(activity: Activity, name: String, listener: Listener, private val heard: Runnable) :
+class ExactAppSurface(activity: Activity, name: String, listener: Listener, private val heard: Runnable, glyphs: Any) :
     ExactWorldSurface(activity, name, listener) {
     private val messages = ArrayDeque<String>()
 

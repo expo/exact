@@ -251,7 +251,7 @@ internal class ExactWorldHost {
             }
         }
         next.report.take = { next.surface.takeMessage() }
-        next.surface = ExactAppSurface(activity, row.name, listener, hear)
+        next.surface = ExactAppSurface(activity, row.name, listener, hear, SurfaceGlyphs(activity))
         next.surface.setArgs(row.args)
         val texture = TextureView(activity)
         texture.surfaceTextureListener = next.surface
