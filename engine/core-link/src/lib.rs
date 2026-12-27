@@ -368,7 +368,10 @@ fn link_product<const EMIT: bool>(
     if p.has_dials() {
         out.push_str(exact_plan::code_links::DIALS);
     }
-    let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
+    let labels = matches!(
+        host,
+        AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Gtk
+    );
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
         out.push_str(exact_plan::code_links::RUN_ROOM);
     }
@@ -740,6 +743,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
+            || host == AdmissionHost::UIKit && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)
                 && (plan_uses_element_scroll(p)

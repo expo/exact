@@ -1,5 +1,13 @@
 use super::*;
 
+// These cases use copyText to require a link against the module SDK.
+fn without_writer(sdk: SdkTarget) -> HostPackManifest {
+    let mut pack = HostPackManifest::default_for(sdk);
+    pack.hosts[0].clipboard_writer = false;
+    pack.hosts[0].clipboard_pictures = false;
+    pack
+}
+
 const MENU: &str = r#"column:
       button "Add" popovertarget="picker"
       column id="picker" popover="auto" role="menu":
@@ -34,7 +42,7 @@ component App:
         );
         fs::write(app.path().join("app.contract"), source).unwrap();
         for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-            let mut host = HostPackManifest::default_for(sdk);
+            let mut host = without_writer(sdk);
             // A pack can carry a template with every reader beside an older module SDK.
             for (template, module) in [(true, true), (true, false), (false, true), (false, false)] {
                 host.hosts[0].gesture_bridge = template;
@@ -180,7 +188,10 @@ fn a_reminder_that_opens_a_page_needs_a_standalone_build() {
     let app = TempDir::new().unwrap();
     let route = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../modules/packages/notifications/tests/route");
-    fs::copy(route.join("app.json"), app.path().join("app.json")).unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(route.join("app.json")).unwrap()).unwrap();
+    manifest["quiet_push_when_shown"] = false.into();
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
     let source = fs::read_to_string(route.join("app.contract")).unwrap();
     let plain = source.replace(r#", tapUrl=path("batch", id)"#, "");
     assert_ne!(source, plain);
@@ -221,7 +232,7 @@ component App:
     )
     .unwrap();
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-        let mut host = HostPackManifest::default_for(sdk);
+        let mut host = without_writer(sdk);
         assert!(classify_template(app.path(), sdk, &host).module_link);
         host.hosts[0].module_readers = false;
         let result = classify_template(app.path(), sdk, &host);
@@ -305,7 +316,7 @@ fn module_link_names_readers_that_require_a_standalone_build() {
     )] {
         fs::write(app.path().join("app.contract"), contract).unwrap();
         for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
-            let host = HostPackManifest::default_for(sdk);
+            let host = without_writer(sdk);
             let result = classify_template(app.path(), sdk, &host);
             assert!(!result.module_link);
             assert!(
@@ -390,7 +401,7 @@ fn native_tabs_run_on_both_hosts_with_and_without_a_module_link() {
             write_hello_app(app.path(), manifest);
             let source = TABS.replace("COPY", call);
             fs::write(app.path().join("app.contract"), source).unwrap();
-            let mut wire = serde_json::to_value(HostPackManifest::default_for(sdk)).unwrap();
+            let mut wire = serde_json::to_value(without_writer(sdk)).unwrap();
             let host = serde_json::from_value(wire.clone()).unwrap();
             let result = classify_template(app.path(), sdk, &host);
             let reasons = &result.native_reasons;
@@ -435,5 +446,39 @@ fn seeded_the_webs_app_sources_needs_no_native_binary() {
                 "{sdk:?}"
             );
         }
+    }
+}
+
+#[test]
+fn push_registration_needs_a_standalone_build() {
+    let app = TempDir::new().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests/push-route");
+    fs::copy(
+        fixture.join("app.contract"),
+        app.path().join("app.contract"),
+    )
+    .unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.join("app.json")).unwrap()).unwrap();
+    manifest
+        .as_object_mut()
+        .unwrap()
+        .remove("quiet_push_when_shown")
+        .unwrap();
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let plan = classify_template(app.path(), sdk, &HostPackManifest::default_for(sdk));
+        assert!(
+            !plan.stampable
+                && !plan.module_link
+                && plan
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "push_unsupported" && r.detail.contains("subscribePush")),
+            "{sdk:?} link={} {:?}",
+            plan.module_link,
+            plan.native_reasons
+        );
     }
 }

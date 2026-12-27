@@ -50,7 +50,11 @@ pub(super) fn fields(list: &List, child: Child) -> Vec<(Field, Option<Value>)> {
 }
 
 pub(super) fn view(list: &List, child: Child, children: Vec<Node<Value>>) -> Node<Value> {
-    container(list.key(child), fields(list, child), children)
+    let mut wrapper = container(list.key(child), fields(list, child), children);
+    if matches!(child, Child::Row(_)) && list.options.percentage_height {
+        wrapper.kind = LayoutKind::VirtualRow;
+    }
+    wrapper
 }
 
 /// The space of rows that are not in the scene.

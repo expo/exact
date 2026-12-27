@@ -1126,6 +1126,9 @@ internal class ExactVideoHost(
                     if (PLAYER_REPORTS && binding.player === player) reports?.arrives(binding.nodeId)
                 }
             }
+            if (PLAYER_REPORTS) mp.setOnMediaTimeDiscontinuityListener { player, at ->
+                if (binding.player === player && at.mediaClockRate > 0f) reports?.starts(binding.nodeId)
+            }
             mp.setOnCompletionListener { player ->
                 if (binding.player !== player || destroyed) return@setOnCompletionListener
                 if (!binding.spec.loop) {

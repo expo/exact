@@ -1468,7 +1468,7 @@ fn reads_percent_inside(
         }
         // No sibling that shares the column's height reads it, so this one keeps its own.
         let same_height = keeps_height
-            && (fills || cs.flex_basis.is_auto())
+            && (fills || cs.flex_basis.is_auto() || cs.flex_basis.is_zero_px())
             && (full || cs.size[1].is_auto())
             && cs.max_size[1].is_auto();
         if depth == 0 || reads_percent_inside(tree, &info, axis, same_height, depth - 1) {
