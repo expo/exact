@@ -974,7 +974,7 @@ must be listed. An import used only for its type brings in no provider.
   Except on the web, declare the resource of a stream in the root component.
   `provide` its value there for a screen in an `outlet` to `inject`, or pass
   it as a prop to a component inside a `for`.
-  On every host but Linux and tvOS a stream can take arguments, as in
+  On every host but tvOS a stream can take arguments, as in
   `stream observeDeck(deck: string, search: string): DeckPage latest-value`.
 - A view has typed props, events with zero or one payload, and commands.
   Give each command target a literal `id`. Call
@@ -1360,7 +1360,7 @@ The first page now shows “blue jay”. Changing an operation from `async`
 to `read` changes the module interface and requires a new app build.
 
 Android, the web and Linux use their own [provider entries](#implement-the-same-member-on-each-host)
-with the same Contract. Linux supports required scalar arguments.
+with the same Contract.
 
 ## Give a module a server address
 
@@ -1638,7 +1638,8 @@ directory first. On Windows, `context.app_window()` is the app’s window, for
 [a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
 
 Arguments and results are those of a Linux operation, as in
-`type Page = { rows: Row[], best: Row? }`. A result has no enums.
+`type Page = { rows: Row[], best: Row? }`. A result has no enums. Only Linux and
+Windows take lists and optional values as arguments.
 
 On Android, `bytes` can also be an argument, a result, or part of a result,
 as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
@@ -1650,8 +1651,8 @@ under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
 operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
 a module, because `app.ts` cannot call a module there.
 
-A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android and
-Windows. On iOS and macOS, streams need Swift. Views, published values and
+A provider in Rust can [send a stream](#send-a-stream-from-rust) on Android,
+Linux and Windows. On iOS and macOS, streams need Swift. Views, published values and
 `present` operations need a provider in the host’s own folder on every host.
 
 The build needs [Rust](https://rustup.rs) and the target
@@ -1737,9 +1738,9 @@ version of the library or raise the app minimum and rebuild.
 
 ### Send a stream from Rust
 
-On Android and Windows, a provider in `rust/` can keep one connection open and
-send what arrives to the page. On iOS and macOS, write the stream in Swift.
-Linux has no streams. The check names a stream that a host refuses.
+On Android, Linux and Windows, a provider in `rust/` can keep one connection
+open and send what arrives to the page. On iOS and macOS, write the stream in
+Swift. The check names a stream that a host refuses.
 
 Declare the stream in `modules/room/module.contract`, with what happens when
 messages arrive faster than the page takes them:

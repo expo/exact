@@ -374,7 +374,6 @@ extern "C" fn no_window() -> *mut c_void {
     std::ptr::null_mut()
 }
 
-/// Every host builds the provider as Windows does, the one that takes its streams.
 #[test]
 #[ignore = "hourly: builds a module's library with Cargo"]
 fn a_rust_provider_sends_streams_from_its_own_library() {

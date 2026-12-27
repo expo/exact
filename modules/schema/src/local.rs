@@ -493,9 +493,9 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        // The adapters of Linux and tvOS do not read them.
-        let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
-        let keyed = keyed.find(|_| matches!(target, Target::Linux | Target::Tvos));
+        // The adapter of tvOS does not read them.
+        let mut keyed = schema.streams.iter().filter(|_| target == Target::Tvos);
+        let keyed = keyed.find(|st| !st.args.is_empty());
         let files = if let Some(st) = keyed {
             let remedy = match target {
                 Target::Linux => {
@@ -504,9 +504,8 @@ fn add_sources(
                 _ => "Replace it with a parameterless revision stream and a keyed `read`",
             };
             refusal = Some(format!(
-                "`{}` cannot take stream arguments on {}. {remedy}.",
-                st.name,
-                target.as_str()
+                "`{}` cannot take stream arguments on tvos. Replace it with a parameterless revision stream and a keyed `read`.",
+                st.name
             ));
             vec![]
         } else if let Some((view, command)) = answering.filter(|_| target.is_apple()) {
