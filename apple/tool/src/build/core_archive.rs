@@ -65,7 +65,6 @@ fn core_archive_args(directory: &str, target: &str, piece: &str) -> Vec<String> 
 
 fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>) -> Vec<String> {
     let target = &plan.target;
-    let catalogue = &plan.catalogue;
     let piece = plan.piece.as_str();
     let mut args = core_archive_args(directory, target, piece);
     let text = if plan.tier2_stress_lab {
@@ -115,12 +114,28 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if !features.is_empty() {
         args.extend(["--features".into(), features.join(",")]);
     }
+    if plan.product(links.is_some()) {
+        args.push("--config".into());
+        args.push("profile.release.panic=\"abort\"".into());
+    }
+    if let Some(links) = links {
+        force(&mut args, "EXACT_CORE_LINKS", links);
+    }
+    push_rustflags(&mut args, &rustflags(plan, links.is_some()));
+    // Cargo compiles the app's own library apart, and rustc refuses two builds of `std` in one link.
+    if plan.mac_store_package.is_none() {
+        push_own_std(&mut args, target, plan.development);
+    }
+    args
+}
+
+fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
     let mut flags: Vec<&str> = Vec::new();
-    let product = links.is_some() || plan.text_root || plan.mac_dynamic(links);
+    let product = plan.product(linked);
     if product {
         flags.extend(REMAP);
     }
-    catalogue_flags(&mut flags, catalogue, plan.images);
+    catalogue_flags(&mut flags, &plan.catalogue, plan.images);
     // AppKit module packs need these callbacks even without a per-plan links file.
     flags.extend(cfgs([
         (plan.app_http, "exact_app_http"),
@@ -128,8 +143,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.app_download, "exact_app_download"),
         (plan.app_secrets, "exact_app_secrets"),
         (plan.worlds, "exact_apple_world"),
-        (actor, "exact_data_actor"),
-        (streams, "exact_event_streams"),
+        (!plan.data_actor.is_empty(), "exact_data_actor"),
+        (!plan.event_streams.is_empty(), "exact_event_streams"),
         (
             super::streams::sockets(&plan.event_streams),
             "exact_socket_streams",
@@ -227,21 +242,11 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.sounds, "exact_sounds"),
             (plan.uses_no_std(), NO_STD),
         ]));
-        args.push("--config".into());
-        args.push("profile.release.panic=\"abort\"".into());
-    }
-    if let Some(links) = links {
-        force(&mut args, "EXACT_CORE_LINKS", links);
     }
     flags.extend(plan_cfgs(plan));
-    flags.extend(host_cfgs(plan, links));
-    flags.extend_from_slice(release_size_flags(target, plan.development));
-    push_rustflags(&mut args, &flags);
-    // Cargo compiles the app's own library apart, and rustc refuses two builds of `std` in one link.
-    if plan.mac_store_package.is_none() {
-        push_own_std(&mut args, target, plan.development);
-    }
-    args
+    flags.extend(host_cfgs(plan, linked));
+    flags.extend_from_slice(release_size_flags(&plan.target, plan.development));
+    flags
 }
 
 /// Cargo's arguments for the stampable `dev-device` dynamic-core archive (LLP 1242 D2.2):
@@ -588,6 +593,22 @@ pub(super) fn keyed_translation(plan: &exact_plan::Plan) -> bool {
 }
 
 impl CoreArchivePlan {
+    /// The literal session can decode only the tables of a single fixed label.
+    pub fn fixed_text_root(plan: &exact_plan::Plan) -> bool {
+        exact_core_plan::plain_text_root(plan)
+            && plan.populated_tables_mask() & !exact_plan::input::TEXT_ROOT_TABLES == 0
+    }
+
+    fn product(&self, linked: bool) -> bool {
+        linked || self.text_root || self.mac_dynamic(linked)
+    }
+
+    /// The switches for a product with generated links, including the
+    /// hostless measurements that use a different executable profile.
+    pub fn product_rustflags(&self) -> Vec<&'static str> {
+        rustflags(self, true)
+    }
+
     /// Read the stacking requirement from the same selection the engine will open.
     pub fn emit_links(
         &mut self,
@@ -621,8 +642,8 @@ impl CoreArchivePlan {
     }
 
     /// Whether a macOS archive built with `links` reads its links from the plan it opens.
-    fn mac_dynamic(&self, links: Option<&str>) -> bool {
-        self.appkit_host && self.development && links.is_none()
+    fn mac_dynamic(&self, linked: bool) -> bool {
+        self.appkit_host && self.development && !linked
     }
 
     /// The minimal generated session omits styled text, identifier and window entry points.
@@ -659,7 +680,7 @@ pub fn core_archive_recipe(
 ) -> Result<Vec<String>> {
     admit(plan.development, &plan.catalogue, &plan.piece)?;
     let screen = plan.wakelock || plan.uikit.orientationlock;
-    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.uikit.field_decorations || plan.inline_atoms) =>
+    reject_if!(links_path.is_none() && !plan.mac_dynamic(links_path.is_some()) && (plan.playback.needs_own_app() || plan.uikit.hatches || screen || plan.sounds || plan.reader || plan.uikit.shortcut_rows || plan.uikit.field_decorations || plan.inline_atoms) =>
         "Generate per-app links for media playback, hatches, shortcuts, field decorations, atom faces, an iframe, sounds, wakelock or orientationlock.".into());
     let mut args = recipe_for_plan(directory, plan, links_path);
     if plan.debug_info {
@@ -713,10 +734,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     ])
 }
 
-fn host_cfgs(
-    plan: &CoreArchivePlan,
-    links_path: Option<&str>,
-) -> impl Iterator<Item = &'static str> {
+fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'static str> {
     let inputs = plan.piece == "inputs";
     let calls = inputs && (plan.ibex_carrier || plan.mac_store.is_some());
     let mac = plan.appkit_host;
@@ -724,15 +742,9 @@ fn host_cfgs(
         (!mac && plan.development, IOS_DEVELOPMENT),
         (plan.uikit.remote_tab_icons, "exact_tab_images"),
         (plan.mac_store.is_some(), "exact_mac_store"),
-        (plan.mac_dynamic(links_path), DYNAMIC),
-        (
-            plan.development && links_path.is_some(),
-            "exact_core_development",
-        ),
-        (
-            mac && plan.development && links_path.is_none(),
-            "exact_names_issuers",
-        ),
+        (plan.mac_dynamic(linked), DYNAMIC),
+        (plan.development && linked, "exact_core_development"),
+        (mac && plan.development && !linked, "exact_names_issuers"),
         (plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.copy_image, "exact_copy_image"),
@@ -828,7 +840,7 @@ pub(super) fn archive_command(
     let generated = links_source
         .map(|source| core_links(out, source))
         .transpose()?;
-    let directory = match plan.mac_dynamic(links_source) {
+    let directory = match plan.mac_dynamic(links_source.is_some()) {
         true => out.join(DYNAMIC_DIRECTORY),
         false => core_directory(out, plan.tier2),
     };

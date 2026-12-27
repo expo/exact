@@ -528,8 +528,7 @@ impl Selected {
             && !self.packages.selected()
             // The text session has no part of any feature that the app or its host selects.
             && self.config == CoreArchivePlan::default()
-            && exact_core_plan::plain_text_root(plan)
-            && plan.populated_tables_mask() & !exact_plan::input::TEXT_ROOT_TABLES == 0
+            && CoreArchivePlan::fixed_text_root(plan)
     }
 
     pub(super) fn base_session(&mut self, plan: &exact_plan::Plan) -> &'static str {

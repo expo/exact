@@ -713,6 +713,8 @@ fn build_compiled(
         use_pack,
     )
     .map_err(BuildError::Admission)?;
+    // A signed update can replace the label with a different plan.
+    selected.archive_plan.text_root &= delivery_json.is_none();
     let pack_dir = stage_root.join(prebuilt::DIRECTORY);
     let world_archive = if selected.origin {
         None

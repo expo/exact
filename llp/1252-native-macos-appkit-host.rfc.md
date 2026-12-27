@@ -77,6 +77,13 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
 
 ### D1. Crate Boundary (`host/macos/`) & Shared Single-Archive Selector (`P9`, `P11`)
 
+A release that uses the minimal session and shows one fixed label selects
+the same text root as the iPhone archive. Both hosts check the root and
+its populated plan tables before omitting the general scene readers. A
+development host or an app that accepts signed updates keeps those readers
+because a replacement plan can change the scene.
+
+
 1. **Standalone `host/macos/` outside `apple/swift/`:**
    - Share one list of required Swift files across release builds, development
      builds and signed window exercises. A window exercise substitutes its

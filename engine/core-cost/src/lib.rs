@@ -2,6 +2,8 @@
 //! LLP 1190 C9): the same plans, inputs, measurer and counter `engine/cost` uses on the
 //! current engine, through `engine/api`.
 #![forbid(unsafe_code)]
+// Only the measuring process needs the dynamic engine and the compiler.
+#![cfg(not(exact_core_product))]
 pub mod calibrate;
 pub mod classes;
 pub mod drive;
