@@ -272,7 +272,7 @@ const SENDER: &str = r#"component App:
   view:
     column:
       text (failed(done) ? "lost" : pending(done) ? "asking" : match done { case some(text) => text, case none => "" }) testId="done"
-      for way in ["upload", "endless", "xhr", "late", "drop", "sync", "beacon"] key=way:
+      for way in ["upload", "endless", "xhr", "late", "drop", "sync", "beacon", "local", "file", "local-xhr"] key=way:
         button way press=go(way) testId=way
 "#;
 
@@ -390,4 +390,80 @@ test "a beacon that nothing answers":
         unmatched.contains("No reply for POST https://api.test/log"),
         "{unmatched}"
     );
+}
+
+/// The page loads its own files from the same origin.
+#[test]
+#[ignore = "launches a browser"]
+fn a_step_answers_a_path_that_the_page_also_publishes() {
+    let greeting = "    column:\n      text t(\"greeting\") testId=\"greeting\"\n";
+    let app = SENDER.replace("    column:\n", greeting);
+    let module = r#"
+export const grants = 'net.fetch https://api.test';
+export const act = async (way: string): Promise<string> => {
+  if (way === 'local-xhr') return new Promise(resolve => {
+    const xhr = new XMLHttpRequest();
+    xhr.onload = () => resolve(xhr.responseText.slice(0, 15));
+    xhr.open('GET', '/index.html');
+    xhr.send();
+  });
+  if (way === 'beacon') return String(navigator.sendBeacon('/visit', '{"left":true}'));
+  const url = way === 'file' ? 'https://api.test/index.html' : '/index.html#top';
+  return (await (await fetch(url)).text()).slice(0, 15).toLowerCase();
+};
+"#;
+    let suite = r#"test "the published file":
+  tap "local"
+  expect text "done" == "<!doctype html>"
+  expect text "done" == "x" // wrong
+test "a reply at its path":
+  answer fetch "/index.html" with 200 "mock"
+  tap "local"
+  expect text "done" == "mock"
+  expect request GET "/index.html"
+  expect fetch "/index.html" times == 1
+  tap "local-xhr"
+  expect text "done" == "mock"
+  expect fetch "/" times == 2
+  pass fetch "/index.html"
+  tap "local"
+  expect text "done" == "<!doctype html>"
+  expect text "done" == "x" // wrong
+test "another origin and another method":
+  answer fetch "https://api.test/index.html" with 200 "remote"
+  answer fetch "/index.html" method POST with 200 "mock"
+  tap "file"
+  expect text "done" == "remote"
+  tap "local"
+  expect text "done" == "<!doctype html>"
+  expect text "done" == "x" // wrong
+test "a lost connection and the texts of the page":
+  locale "fr-FR"
+  fail fetch "/"
+  expect text "greeting" == "Bonjour"
+  tap "local"
+  expect text "done" == "lost"
+  expect text "done" == "x" // wrong
+test "a beacon to the page's origin":
+  answer fetch "/visit" with 204
+  tap "beacon"
+  expect text "done" == "true"
+  expect request POST "/visit" {"left":true}
+  pass fetch "/visit"
+  tap "beacon" // wrong
+"#;
+    let files: super::super::Files = &[
+        ("app.json", MANIFEST),
+        ("app.contract", app.as_bytes()),
+        ("app.ts", module.as_bytes()),
+        ("app.test.contract", suite.as_bytes()),
+        ("strings/en.json", br#"{"greeting":"Hello"}"#),
+        ("strings/fr.json", br#"{"greeting":"Bonjour"}"#),
+    ];
+    let (out, _) = run("exact test web", files);
+    let lines: Vec<_> = (out.findings.iter())
+        .filter(|f| f.severity == exact_diag::Severity::Error)
+        .map(|f| (f.id.as_str(), f.range.as_ref().map_or(0, |r| r.line)))
+        .collect();
+    assert_eq!(lines, wrong_lines(suite), "{:#?}", out.findings);
 }

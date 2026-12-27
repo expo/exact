@@ -780,6 +780,20 @@ fn held_calls(test: &TestDecl, plan: Option<&Plan>) -> Value {
     json!(names.collect::<Vec<_>>())
 }
 
+/// The paths of the page's own origin that the case answers. The page holds only these requests of
+/// `app.ts`, because it also loads its own files.
+fn local_answers(test: &TestDecl) -> Value {
+    let paths = test.steps.iter().filter_map(|step| match step {
+        Step::AnswerFetch { prefix, method, .. } => Some((prefix, method.as_ref())),
+        Step::FailFetch { prefix, .. } => Some((prefix, None)),
+        _ => None,
+    });
+    let paths = paths.filter(|(prefix, _)| prefix.starts_with('/'));
+    paths
+        .map(|(prefix, method)| json!({"prefix":prefix,"method":method}))
+        .collect()
+}
+
 fn settings(browser: &dyn Browser, launch: &[Step]) -> Result<Value, (Span, Problem)> {
     let mut config = json!({});
     let mut media = Vec::new();
@@ -893,6 +907,10 @@ pub(super) fn run(
                 let calls = held_calls(test, browser.plan().ok());
                 if calls != json!([]) {
                     settings["calls"] = calls;
+                }
+                let local = local_answers(test);
+                if local != json!([]) {
+                    settings["local"] = local;
                 }
                 settings
             }

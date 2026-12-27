@@ -912,15 +912,15 @@ A [trusted browser source](../../@main/web/DATA.md#trusted-browser-sources) can 
 
 ```contract-test
 test "Save a note and log the visit" on web:
-  answer fetch "https://api.example.com/note" method POST with 201 {"id":"1"}
+  answer fetch "/api/note" method POST with 201 {"id":"1"}
   answer fetch "https://log.example.com/visit" with 204
   tap "save"
-  expect request POST "https://api.example.com/note" {"title":"Tea"}
+  expect request POST "/api/note" {"title":"Tea"}
   expect fetch "https://log.example.com/visit" times == 1
 ```
 
 - **Another origin:** the request needs a reply. Without one the function gets a lost connection, and the test fails and names the method and URL. If `app.ts` asks while it loads, the test fails once a function has waited ten seconds.
-- **The page’s own origin:** a request gets what the published files give.
+- **The page’s own origin:** name the path. The step then replaces a published file at that path, and any other request gets the published files. `"/"` leaves the page’s files in `/assets/` and `/exact-texts/` alone.
 - **A `ReadableStream` as the body:** the request counts once the app has sent the last chunk, and `expect request` compares the whole body.
 - **`XMLHttpRequest`:** its `timeout` runs on the test’s clock. A synchronous request throws a `NetworkError`.
 - **`navigator.sendBeacon`:** it returns at once. It is `false` for more than 64 KiB, and such a beacon counts for no check. A beacon that no step answers fails the test, whichever origin it goes to.

@@ -22,6 +22,10 @@ export function holdRequests(){
     return call(name,()=>({state:'signed-out',subject:'',error:''}),
       {get target(){return record?.target??'';},get ticket(){return record?.ticket;},live:()=>!record||requests().some(w=>w.ticket===record.ticket)});
   }
+  // Whether a step of the test answers this path of the page's origin. A folder of files that the
+  // publisher made takes a prefix inside it, so that `"/"` leaves the texts and images alone.
+  const answered=(method,path)=>exactRequests.local.some(rule=>path.startsWith(rule.prefix)&&(!rule.method||rule.method===method)&&
+    rule.prefix.startsWith(/^\/(assets|exact-texts)\//.exec(path)?.[0]??'/'));
   function add(row){
     if(!row.upload)return rows.push(row);
     // The test reads a streamed body whole, so the request waits here until its last chunk.
@@ -39,8 +43,10 @@ export function holdRequests(){
       const record=stream||script?undefined:claim(method,href),own={ticket:calls++};
       if(record)return add({...row,record});
       if(stream)return add({...row,record:own,at:exactClock.now()});
-      if(!beacon&&(origin===location.origin||!protocol.startsWith('http')))return row.send();
-      add({...row,record:own,bare:{awaited:beacon||!!self.exactCase?.busy()}});
+      const local=origin===location.origin,url=local?href.slice(origin.length).split('#')[0]:row.url;
+      if(!beacon&&(local?!answered(method,url):!protocol.startsWith('http')))return row.send();
+      // Without a step, a request to the page's origin goes to the published files.
+      add({...row,url,published:local&&!beacon,record:own,bare:{awaited:beacon||!local&&!!self.exactCase?.busy()}});
     });
   }
   async function collect(body,signal){
@@ -59,6 +65,8 @@ export function holdRequests(){
     // The addresses that sign a person in and out, and the calls that wait: each one, or named sources.
     accounts:[],
     calls:[],
+    // The paths of the page's origin that the test answers.
+    local:[],
     // The oldest request the test has not read.
     async next(){
       const row=rows[next];
@@ -74,7 +82,11 @@ export function holdRequests(){
     },
     waiting:()=>next<rows.length,
     open:()=>open().length>0,
-    skip(ticket){rows.find(r=>r.record?.ticket===ticket).bare.skipped=true;},
+    skip(ticket){
+      const row=rows.find(r=>r.record?.ticket===ticket);
+      row.bare.skipped=true;
+      if(row.published)row.send();
+    },
     unanswered:()=>[...rows.filter(r=>r.stream||r.bare?.skipped),...uploads].map(r=>r.method+' '+r.href),
     // Empty if the app cancelled the request.
     url(ticket){
