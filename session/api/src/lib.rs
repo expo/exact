@@ -398,6 +398,10 @@ pub enum Answer {
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
     TestPointerMount(Option<u32>),
+    TestScrollBlocked {
+        node: u32,
+        role: String,
+    },
     TestScrollPort {
         horizontal: bool,
     },

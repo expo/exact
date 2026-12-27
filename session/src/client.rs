@@ -6,7 +6,7 @@ use exact_engine_api::{
     Ticket, Turn, Verdict, Viewport, Work,
 };
 use std::cell::RefCell;
-use std::io::{self, BufReader};
+use std::io::{self, BufRead, BufReader};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 pub struct Client {
@@ -49,14 +49,14 @@ impl Client {
         };
         let seq = line.seq;
         api::send(&mut line.to, &Request { seq, op }).map_err(closed)?;
-        let reply: api::Reply = match api::receive(&mut line.from) {
-            Ok(Some(reply)) => reply,
-            Ok(None) => return Err(closed(io::ErrorKind::UnexpectedEof.into())),
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-                return Err(Refused::new(Code::Malformed, e.to_string()))
-            }
-            Err(e) => return Err(closed(e)),
-        };
+        // A long test's record passes the limit on a host's reply. Stopping inside a line
+        // would leave its rest to be read as the next reply.
+        let mut text = Vec::new();
+        if line.from.read_until(b'\n', &mut text).map_err(closed)? == 0 {
+            return Err(closed(io::ErrorKind::UnexpectedEof.into()));
+        }
+        let reply: api::Reply = serde_json::from_slice(&text)
+            .map_err(|e| Refused::new(Code::Malformed, e.to_string()))?;
         if reply.seq != seq && reply.result.is_ok() {
             let message = format!("the reply to request {} came for {seq}", reply.seq);
             return Err(Refused::new(Code::OutOfOrder, message));

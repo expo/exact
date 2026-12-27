@@ -759,6 +759,11 @@ object AndroidHybridRegressionTest {
         requireHybridTrue(activity.filterNot(Char::isWhitespace) in rules.filterNot(Char::isWhitespace)) {
             "R8 must keep the document activity and its public constructor"
         }
+        // Reordering the key and timestamp sends a clock value to JNI as a string reference.
+        val key = "-keep class exact.android.KeyNative { public static native <methods>; }"
+        requireHybridTrue(key.filterNot(Char::isWhitespace) in rules.filterNot(Char::isWhitespace)) {
+            "R8 must preserve the argument order of KeyNative.send"
+        }
         // JNI looks these methods up by name. R8 sees no caller in a plain app.
         fun checkMethod(owner: Class<*>, name: String) {
             val method = owner.declaredMethods.single { it.name == name }

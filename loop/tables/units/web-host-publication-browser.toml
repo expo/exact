@@ -88,6 +88,8 @@ paths = [
     "web/tests/shared-answers-browser.test.mjs",
     "web/tests/sign-out-windows-browser.test.mjs",
     "web/tests/support/browser.mjs",
+    "web/tests/support/maplibre.js",
+    "web/tests/support/media-apps.mjs",
     "web/tests/support/published-pages.mjs",
     "web/tests/tx-split-adoption-browser.test.mjs",
     "web/tests/tx_split_adoption.rs",

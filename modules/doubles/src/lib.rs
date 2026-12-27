@@ -828,6 +828,19 @@ pub fn compare_door_traces(
     double_trace: &[DoorTraceEvent],
     reference_trace: &[DoorTraceEvent],
 ) -> Result<(), String> {
+    // Normalization erases the binding. A double cannot be its own reference.
+    fn admissions(trace: &[DoorTraceEvent]) -> impl Iterator<Item = Binding> + '_ {
+        trace.iter().filter_map(|event| match event {
+            DoorTraceEvent::CallAdmitted { binding, .. } => Some(*binding),
+            _ => None,
+        })
+    }
+    if admissions(double_trace).any(|b| b != Binding::Double) {
+        return Err("expected a double for every admitted call in the double trace".into());
+    }
+    if admissions(reference_trace).any(|b| !matches!(b, Binding::Fixture | Binding::Real)) {
+        return Err("expected a fixture or real binding for every admitted reference call".into());
+    }
     let a = normalize_door_trace(double_trace);
     let b = normalize_door_trace(reference_trace);
     if a != b {
