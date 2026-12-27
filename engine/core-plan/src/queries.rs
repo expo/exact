@@ -61,7 +61,7 @@ pub fn frame_command(name: &str, arity: usize) -> bool {
         (
             "navigate" | "traverseHistory" | "reload" | "replyMessage",
             2
-        ) | ("stopLoading", 1)
+        ) | ("stopLoading" | "clearStorageData", 1)
     )
 }
 

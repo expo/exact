@@ -40,6 +40,8 @@ impl Collecting {
         /// Record the host's currently presented modal dialog stack on the inner engine.
         #[cfg(exact_native)]
         pub fn set_presented_dialogs(&mut self, open: &[Node]);
+        #[cfg(exact_native)]
+        pub fn report_modal_panels(&mut self, panels: &[(Node, u32)]);
         /// Read the most recent native event decision (e.g. `request-close` / `preventDefault()`).
         #[cfg(exact_native)]
         pub fn native_decision(&self) -> exact_scene::NativeDecision;

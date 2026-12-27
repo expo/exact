@@ -9,13 +9,6 @@ extension ExactSceneTransform {
     CGFloat(axis_z < 0 ? -angle : angle).remainder(dividingBy: 360)
   }
 
-  /// AppKit cannot mirror a view. A computed pair with opposite signs shows unmirrored.
-  var factors: CGPoint {
-    let mirrored = scale * scale_y < 0
-    return CGPoint(
-      x: CGFloat(mirrored ? abs(scale) : scale), y: CGFloat(mirrored ? abs(scale_y) : scale_y))
-  }
-
   /// The way from the frame's origin to the centre of a box drawn at `factors`.
   func centre(_ size: CGSize, at factors: CGPoint) -> CGPoint {
     let half = CGPoint(x: size.width / 2 * factors.x, y: size.height / 2 * factors.y)

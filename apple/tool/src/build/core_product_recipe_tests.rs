@@ -1417,24 +1417,26 @@ fn list_selection_links_only_for_bound_uikit_lists() {
 }
 
 #[test]
-fn only_a_text_with_a_popover_links_its_layout() {
-    for (tip, linked) in [
-        ("text \"More\"", false),
-        ("text \"More\" id=\"tip\" popover=\"auto\"", true),
-        (
-            "column id=\"tip\" popover=\"auto\":\n        text \"More\"",
-            false,
-        ),
+fn popovers_link_text_layout_and_modal_state_independently() {
+    for (tip, text, modal) in [
+        (r#"text "More""#, false, false),
+        (r#"text "More" id="tip" popover="auto""#, true, false),
+        (r#"column id="tip" popover="auto""#, false, false),
+        (r#"dialog id="tip""#, false, false),
+        (r#"dialog id="tip" popover="manual""#, false, true),
     ] {
-        let source = format!("component App:\n  view:\n    column:\n      {tip}\n");
+        let content = ":\n        text \"More\"";
+        let child = if tip.starts_with("text") { "" } else { content };
+        let source = format!("component App:\n  view:\n    column:\n      {tip}{child}\n");
         let plan = contract::compile(&source).unwrap();
         let mut own = Selected::of(&BuildAction::Link);
         own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
             .unwrap();
         let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
-        let has = args.iter().any(|a| a.contains("exact_text_popover"));
-        assert_eq!(has, linked, "{source}");
+        let has = |flag: &str| args.iter().any(|a| a.contains(flag));
+        assert_eq!(has("exact_text_popover"), text, "{source}");
+        assert_eq!(has("exact_popovers"), modal, "{source}");
     }
 }
 

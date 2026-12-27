@@ -208,8 +208,9 @@ Run `exact check web app.contract --json` in the app directory before porting a 
 | Static web | Refused | Refused |
 | Android | Refused | Refused |
 | iOS | Qualification build only | Admitted by the account build |
-| macOS | Admitted by the native host | Refused |
+| macOS | Admitted by the native host | Admitted by the account build (unverified for distribution) |
 | Linux | Admitted by the native host | Admitted by the account build |
+| Windows | Refused | Refused |
 
 A static web build cannot open a collection. Both `exact check web` and `exact --static-web build` report `web.input-invalid` at the collection's declaration, and the build publishes no site.
 
