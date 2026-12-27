@@ -842,6 +842,33 @@ final class FieldChecks {
         }
       }
     }
+    await checkSpaces(host)
+  }
+
+  /// Pastes a word between two letters and cuts it again, as the field's setting comes and goes.
+  @MainActor private func checkSpaces(_ host: SessionView) async {
+    let field = host.views.values.compactMap { $0 as? UITextField }.first {
+      $0.accessibilityLabel == "Plain"
+    }
+    guard let field, field.becomeFirstResponder() else { return failures.append("missing Plain") }
+    func select(_ start: Int, _ length: Int) {
+      field.selectedTextRange = field.textInputRange(NSRange(location: start, length: length))
+    }
+    for (setting, pasted, cut) in [
+      (UITextSmartInsertDeleteType.default, "x word y", "x y"), (.no, "xwordy", "xy"),
+      (.default, "x word y", "x y"),
+    ] {
+      await expect("Plain takes its spaces") { field.smartInsertDeleteType == setting }
+      field.text = "xy"
+      select(1, 0)
+      UIPasteboard.general.string = "word"
+      field.paste(nil)
+      await expect("Plain pastes \(pasted)") { field.text == pasted }
+      select((pasted as NSString).range(of: "word").location, 4)
+      field.cut(nil)
+      if field.text != cut { failures.append("Plain cut to \(field.text ?? "")") }
+      press("Help")
+    }
   }
 
   private func finish() {

@@ -43,6 +43,8 @@ impl Options {
             drain_on_close: true,
             #[cfg(feature = "commands")]
             commands: _commands.then(|| commands::Policy::read(_plan)),
+            #[cfg(feature = "commands")]
+            slider: exact_core_plan::needs_slider(_plan),
             #[cfg(feature = "tray")]
             tray: tray::Spec::read(_id, _plan),
             ..Default::default()
@@ -499,6 +501,8 @@ impl Display {
                 typed: &self.typed,
                 #[cfg(feature = "slider")]
                 slider: None,
+                #[cfg(feature = "slider")]
+                suggestions: None,
                 pictures: &self.pictures,
                 #[cfg(feature = "artwork")]
                 artwork: None,

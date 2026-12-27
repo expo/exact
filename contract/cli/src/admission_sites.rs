@@ -846,7 +846,7 @@ impl SourceMap {
         for (word, &span) in &sites.list_looks {
             errors.extend(list_look_error(target, word, span));
         }
-        for only in &crate::module_targets::APPLE_ONLY {
+        for only in crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
         if let Some(span) = sites
@@ -886,16 +886,6 @@ impl SourceMap {
             .and_then(|span| crate::module_targets::max_zoom_refusal(target, span))
         {
             errors.push(error);
-        }
-        // A browser moves its own keyboard, so a shared editor needs no change there.
-        if let Some(span) = sites
-            .textarea_dismissal
-            .filter(|_| !matches!(target, "ios" | "web"))
-        {
-            errors.push(refusal(
-                "lower-attr-tag", span,
-                format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
-            ));
         }
         if let Some(error) = sites
             .list_action
@@ -1338,6 +1328,7 @@ impl SourceMap {
             ins.op == Opcode::Command
                 && match name {
                     _ if clipboard => exact_core_plan::clipboard_command(plan, called),
+                    "scrollBy" => called == name && arity == 3,
                     "scrollBy.page" => called == "scrollBy" && arity == 2,
                     "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
                     "scrollIntoView.then" => called.starts_with(exact_plan::REVEAL_THEN),

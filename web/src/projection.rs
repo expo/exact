@@ -417,6 +417,8 @@ pub(crate) fn project_plan<'p>(
     page.cold.inert = crate::control::Inert::for_plan(plan);
     if crate::control::admission::outside(plan) {
         page.cold.leave(context.census.large);
+        page.cold.reopens =
+            page.cold.routed && crate::routes::reopens(plan).map_err(unsupported)?;
     } else {
         let fragment = context.census.fragment.is_some();
         page.cold.fragment = fragment;
@@ -489,11 +491,12 @@ pub(crate) fn project_plan<'p>(
     if active && live {
         submit::document(plan, &mut page, context.census, runner);
     }
+    page.cold.late = page.boot.startup.is_some();
     let pressed = optional(page.cold.queued, || {
         crate::control::large_presses::pressed(plan)
     });
-    let chosen = optional(page.cold.picks.is_some(), || {
-        crate::control::large_presses::chosen(plan)
+    let recorder = optional(page.cold.picks.is_some(), || {
+        crate::control::large_presses::recorder(plan, page.cold)
     });
     crate::control::cold_doors(
         &mut page.html,
@@ -501,7 +504,7 @@ pub(crate) fn project_plan<'p>(
         &page.media,
         &page.cold_unread,
         &pressed,
-        &chosen,
+        &recorder,
         active,
         page.activation_module,
         crate::control::retain_focus(plan),

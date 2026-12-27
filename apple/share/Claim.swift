@@ -29,16 +29,37 @@ extension SessionView: ExactShareReceiver {
     shareClaim = nil
     return true
   }
+
+  func openNextShare(while live: @escaping @MainActor () -> Bool) async throws -> Bool? {
+    guard shareClaim == nil else { return nil }
+    return try await openOldestShare(while: live)
+  }
+
+  // Not detached, so that `live` sees the cancellation of the caller's task.
+  private nonisolated func openOldestShare(
+    while live: @escaping @MainActor () -> Bool
+  ) async throws -> Bool? {
+    let inbox = try ShareInbox.shared(shareGroup)
+    var delivery: ShareDelivery?
+    try await inbox.deliver { text, file in
+      guard let value = shareValue(text) else { return false }
+      delivery = await MainActor.run { live() ? self.presentShare(value, file) : .retry }
+      return false
+    }
+    if let delivery { return delivery == .claimed ? true : nil }
+    // Another delivery can hold the oldest file's lock.
+    return try inbox.pending().isEmpty ? false : nil
+  }
 }
 
 @MainActor func awaitingShareAcknowledgement(_ view: SessionView) -> Bool {
   view.shareClaim != nil
 }
 
-@MainActor func openShare(_ view: SessionView, _ location: String, _ file: URL) -> Bool {
-  guard let claim = ShareClaim(file) else { return false }
+@MainActor func openShare(_ view: SessionView, _ location: String, _ file: URL) -> ShareDelivery {
+  guard let claim = ShareClaim(file) else { return .retry }
   let separator = location.contains("?") ? "&" : "?"
   view.open(location + separator + "shareId=" + claim.id)
   if view.failure == nil { view.shareClaim = claim }
-  return false
+  return .claimed
 }
