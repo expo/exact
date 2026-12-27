@@ -83,9 +83,9 @@ internal class Host(pkg: String) {
         owner.submit { run(open(server, idle, wait, 1)) }.get()
     }
 
-    fun start(url: String, idle: Int, vararg headers: String) {
+    fun start(url: String, idle: Int, vararg headers: String, wait: Int = 0) {
         val request = listOf(url, "X-Token", "a b", *headers).joinToString("\u0000")
-        owner.submit { run(open(request, idle, 0, 1)) }.get()
+        owner.submit { run(open(request, idle, wait, 1)) }.get()
     }
 
     fun send(text: String) {

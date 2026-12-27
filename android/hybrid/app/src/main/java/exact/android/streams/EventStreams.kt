@@ -168,7 +168,8 @@ internal abstract class StreamConnection(
             hear()
             thread(isDaemon = true, name = "ExactStream", block = ::follow)
         }
-        host.later(timer, next(due - SystemClock.elapsedRealtime()))
+        val left = due - SystemClock.elapsedRealtime()
+        host.later(timer, if (started) next(left) else left)
     }
 
     fun read() {

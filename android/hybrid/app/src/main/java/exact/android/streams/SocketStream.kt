@@ -135,13 +135,15 @@ internal class SocketStream(
     private fun connect(name: String, port: Int) {
         val addresses = InetAddress.getAllByName(name)
         for ((at, address) in addresses.withIndex()) {
+            // A socket that failed cannot connect again.
+            if (at > 0) tcp = Socket()
+            // A stop closes only the socket that it finds.
+            if (cancelled) throw EOFException()
             try {
                 return tcp.connect(InetSocketAddress(address, port), idle / addresses.size)
             } catch (error: IOException) {
                 tcp.close()
-                if (at == addresses.lastIndex || cancelled) throw error
-                // A socket that failed cannot connect again.
-                tcp = Socket()
+                if (at == addresses.lastIndex) throw error
             }
         }
     }

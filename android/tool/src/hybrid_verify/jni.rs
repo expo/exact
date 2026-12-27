@@ -65,13 +65,27 @@ pub(crate) fn surfaces(required: bool, dex: &HashSet<String>, symbols: &str) -> 
     Ok(())
 }
 
-/// The reader of `event_streams` is in an app that carries rows for it, and in no other.
-pub(crate) fn streams(required: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
-    let fix = if required { "add" } else { "remove" };
-    let class = "exact.android.StreamNative";
-    if dex.contains(class) != required {
-        return Err(format!("{fix} DEX class {class} for event_streams"));
+/// The reader of `event_streams` is in an app that carries `rows` for it, and in no other. Its
+/// WebSocket client is in an app with a row that ends in `socket`, and in no other.
+pub(crate) fn streams(
+    rows: Option<&crate::verify::Entry>,
+    dex: &HashSet<String>,
+    symbols: &str,
+) -> Result<()> {
+    let required = rows.is_some();
+    let mut text = Vec::new();
+    if let Some(rows) = rows {
+        rows.extract(&mut text)?;
     }
+    let sockets = (text.split(|&byte| byte == b'\n')).any(|row| row.ends_with(b" socket"));
+    for (name, required) in [("StreamNative", required), ("SocketStream", sockets)] {
+        let class = format!("exact.android.{name}");
+        if dex.contains(&class) != required {
+            let fix = if required { "add" } else { "remove" };
+            return Err(format!("{fix} DEX class {class} for event_streams"));
+        }
+    }
+    let fix = if required { "add" } else { "remove" };
     for method in ["declare", "take", "input"] {
         let name = format!("Java_exact_android_StreamNative_{method}");
         let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);

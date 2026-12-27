@@ -1,11 +1,13 @@
 //! An app's own surfaces on Android (LLP 1009): what `app.json` may say, the crate of their
 //! library, and what the package holds.
 use crate::hybrid_verify::{jni, resolve_expectations, HybridExpectation, HybridVerifyOptions};
+use crate::verify::Entry;
 use crate::world_table::surfaces;
 use crate::{check_manifests, stage_hybrid, workspace};
 use serde_json::json;
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 
 const METER: &str = "meter_view::Meter";
@@ -166,24 +168,65 @@ fn a_canvas_needs_its_type_in_app_json_and_only_a_surface_raises_errors() {
     check_manifests(&compile("meter(level=1) error=failed"), &sample, 33).unwrap();
 }
 
+/// Checks a package whose `assets/event-streams` holds `rows`, compressed as `aapt2` leaves it.
+fn check_streams(rows: Option<&str>, classes: &[&str], calls: &[&str]) -> Result<(), String> {
+    let mut deflated = flate2::write::DeflateEncoder::new(vec![], flate2::Compression::best());
+    let mut crc = flate2::Crc::new();
+    deflated
+        .write_all(rows.unwrap_or_default().as_bytes())
+        .unwrap();
+    crc.update(rows.unwrap_or_default().as_bytes());
+    let deflated = deflated.finish().unwrap();
+    let entry = rows.map(|rows| Entry {
+        name: "assets/event-streams",
+        method: 8,
+        crc: crc.sum(),
+        uncompressed_len: rows.len(),
+        data: &deflated,
+    });
+    let dex = (classes.iter().map(|name| format!("exact.android.{name}"))).collect();
+    let symbols: String = (calls.iter())
+        .map(|name| format!("0000000000001000 T Java_exact_android_StreamNative_{name}\n"))
+        .collect();
+    jni::streams(entry.as_ref(), &dex, &symbols)
+}
+
+const STREAM_CALLS: [&str; 3] = ["declare", "take", "input"];
+
 #[test]
 fn a_package_holds_the_reader_and_the_rows_of_streams_or_neither() {
-    let dex: HashSet<_> = ["exact.android.StreamNative".to_owned()].into();
-    let calls = ["declare", "take", "input"]
-        .map(|n| format!("0000000000001000 T Java_exact_android_StreamNative_{n}\n"));
-    let none = HashSet::new();
-    jni::streams(true, &dex, &calls.concat()).unwrap();
-    jni::streams(false, &none, "").unwrap();
+    let rows = Some("event record - - 60000 0 1");
+    let reader = &["StreamNative"];
+    check_streams(rows, reader, &STREAM_CALLS).unwrap();
+    check_streams(None, &[], &[]).unwrap();
     let why =
-        |required, dex, calls: &[String]| jni::streams(required, dex, &calls.concat()).unwrap_err();
-    assert!(why(true, &none, &calls).starts_with("add DEX"));
-    assert!(why(false, &dex, &[]).starts_with("remove DEX"));
-    assert!(why(false, &none, &calls[1..2]).contains("remove JNI export"));
-    for absent in 0..calls.len() {
-        let mut kept = calls.to_vec();
-        kept.remove(absent);
-        assert!(why(true, &dex, &kept).starts_with("add JNI export"));
+        |rows, classes: &[&str], calls: &[&str]| check_streams(rows, classes, calls).unwrap_err();
+    assert!(why(rows, &[], &STREAM_CALLS).starts_with("add DEX"));
+    assert!(why(None, reader, &[]).starts_with("remove DEX"));
+    assert!(why(None, &[], &["take"]).contains("remove JNI export"));
+    for absent in STREAM_CALLS {
+        let kept: Vec<_> = STREAM_CALLS.into_iter().filter(|n| *n != absent).collect();
+        assert!(why(rows, reader, &kept).starts_with("add JNI export"));
     }
+}
+
+#[test]
+fn a_package_holds_the_websocket_client_only_for_a_socket_row() {
+    let lines = "line record - - 60000 0 1";
+    let sockets = format!("{lines}\nchat record - - 60000 1 socket\nevent record - - 60000 0 0");
+    let check = |rows, classes: &[&str]| check_streams(Some(rows), classes, &STREAM_CALLS);
+    check(lines, &["StreamNative"]).unwrap();
+    check(&sockets, &["StreamNative", "SocketStream"]).unwrap();
+    let extra = check(lines, &["StreamNative", "SocketStream"]).unwrap_err();
+    assert!(
+        extra.starts_with("remove DEX class exact.android.SocketStream"),
+        "{extra}"
+    );
+    let missing = check(&sockets, &["StreamNative"]).unwrap_err();
+    assert!(
+        missing.starts_with("add DEX class exact.android.SocketStream"),
+        "{missing}"
+    );
 }
 
 #[test]

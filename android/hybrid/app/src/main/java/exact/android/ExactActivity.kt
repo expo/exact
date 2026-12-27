@@ -140,7 +140,7 @@ open class ExactActivity : CaptureActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val appHost = application as? ExactAppHost
-        if (EXACT_OPEN_URL && appHost == null) {
+        if (OWNS_APP && appHost == null) {
             check(!ROOT_SETTINGS) { "Persisted state requires a shared Android app session" }
         }
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
@@ -190,7 +190,7 @@ open class ExactActivity : CaptureActivity() {
         if (appHost != null) {
             windowSessionId = appHost.nextSessionId()
             appHost.registerActivity(windowSessionId, this)
-        } else if (EXACT_OPEN_URL) {
+        } else if (OWNS_APP) {
             windowSessionId = 1L
         }
         val primaryArg = isPrimaryWindow
@@ -231,7 +231,8 @@ open class ExactActivity : CaptureActivity() {
         postBoot {
             val h = openRelease { plan, start ->
                 if (owner.isClosed()) return@postBoot false
-                val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
+                val ownApp = if (EVENT_STREAMS && appHost == null) Native.appCreate(plan) else null
+                val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan) ?: ownApp)
                 appHandle = sharedApp
                 if (EVENT_STREAMS) declareStreams(sharedApp, assets)
                 val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
@@ -1424,7 +1425,7 @@ open class ExactActivity : CaptureActivity() {
             val h = sessionHandle
             sessionHandle = 0L
             if (h != 0L) Native.destroy(h)
-            if (EXACT_OPEN_URL && application !is ExactAppHost) {
+            if (OWNS_APP && application !is ExactAppHost) {
                 val app = appHandle
                 appHandle = 0L
                 if (app != 0L) Native.appDestroy(app)
@@ -1436,6 +1437,8 @@ open class ExactActivity : CaptureActivity() {
     }
 
     internal companion object {
+        /** An activity whose application is no [ExactAppHost] makes an app of its own for these features. */
+        private const val OWNS_APP = EXACT_OPEN_URL || EVENT_STREAMS
         const val EXTRA_EXACT_URL = "exact_url"
         const val EXTRA_EXACT_ROOTED = "exact_rooted"
         const val EXTRA_INTERNAL_TOKEN = "exact_launch_token"

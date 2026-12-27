@@ -17,7 +17,7 @@ pub(crate) struct LocalCalls {
     sequences: BTreeMap<u64, u64>,
     account_change: Option<u64>,
     #[cfg(exact_event_streams)]
-    account_read: Option<u64>,
+    account_reads: Vec<u64>,
     /// What the streams brought while the account is being read.
     #[cfg(exact_event_streams)]
     pub(crate) heard: VecDeque<crate::streams::Heard>,
@@ -179,7 +179,13 @@ impl Session {
                     }
                     #[cfg(exact_event_streams)]
                     if call.source == "exactAccount" {
-                        self.local_calls.account_read = Some(id);
+                        let LocalCalls {
+                            account_reads,
+                            active,
+                            ..
+                        } = &mut self.local_calls;
+                        account_reads.retain(|id| active.contains_key(id));
+                        account_reads.push(id);
                     }
                     continue;
                 }
@@ -242,9 +248,10 @@ impl Session {
     /// Whether the app still shows the account from before a sign-in or a sign-out.
     #[cfg(exact_event_streams)]
     pub(crate) fn reads_account(&self) -> bool {
-        let read = self.local_calls.account_read;
-        read.and_then(|id| self.local_calls.active.get(&id))
-            .is_some_and(|cap| self.engine.check_reply_admitted(cap).is_ok())
+        let calls = &self.local_calls;
+        (calls.account_reads.iter())
+            .filter_map(|id| calls.active.get(id))
+            .any(|cap| self.engine.check_reply_admitted(cap).is_ok())
     }
 
     /// The nearest mount around a press that its own turn left in place. That turn can

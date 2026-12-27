@@ -114,6 +114,18 @@ fn a_stream_reaches_the_engine_in_order_and_each_seed_is_refused() {
             "0..Int.MAX_VALUE",
         ),
         (
+            "redialing",
+            "a socket tries each address of its host until it is stopped",
+            "            if (cancelled) throw EOFException()\n            try",
+            "            try",
+        ),
+        (
+            "restless",
+            "a socket that waits to open sets no timer for a ping",
+            "if (started) next(left) else left",
+            "next(left)",
+        ),
+        (
             "exposed",
             "a cleartext socket needs the permission of the app",
             "!secure && !Net",
@@ -137,6 +149,13 @@ fn a_stream_reaches_the_engine_in_order_and_each_seed_is_refused() {
         for (file, text) in &sources {
             let copy = text.replacen(from, to, usize::from(name != "real"));
             let copy = copy.replacen("package exact.android\n", &package, 1);
+            // The test names the addresses of a host and can act before a later one is dialed.
+            let copy = copy
+                .replace("InetAddress.getAllByName(", "Dial.addresses(")
+                .replace(
+                    "if (at > 0) tcp = Socket()",
+                    "if (at > 0) tcp = Dial.again()",
+                );
             let staged = stage.path().join(format!("{name}{file}"));
             fs::write(&staged, copy).unwrap();
             compile.arg(staged);
@@ -187,6 +206,22 @@ fn a_stream_reaches_the_engine_in_order_and_each_seed_is_refused() {
     );
     let receipt = format!("EventStreamsTest passed; refused {} seeds", seeds.len() - 1);
     assert!(stdout.lines().any(|line| line == receipt), "{stdout}");
+}
+
+/// Another application can start the activity, which then has no shared app to give the rows to.
+#[test]
+fn an_activity_without_a_shared_app_makes_and_ends_its_own() {
+    let host = repo_root().join("android/hybrid").join(HOST);
+    let activity = fs::read_to_string(host.join("ExactActivity.kt")).unwrap();
+    for step in [
+        "const val OWNS_APP = EXACT_OPEN_URL || EVENT_STREAMS",
+        "if (EVENT_STREAMS && appHost == null) Native.appCreate(plan) else null",
+        "urlApp(plan, appHost?.sharedAppHandle(plan) ?: ownApp)",
+        "if (OWNS_APP && appHost == null) {\n            check(!ROOT_SETTINGS)",
+        "if (OWNS_APP && application !is ExactAppHost) {",
+    ] {
+        assert!(activity.contains(step), "ExactActivity.kt lacks `{step}`");
+    }
 }
 
 /// The activity compiles against either file, so both declare the same functions.

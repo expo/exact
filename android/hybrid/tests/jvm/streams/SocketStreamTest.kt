@@ -1,11 +1,15 @@
 package exact.android
 
 import java.io.DataInputStream
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketAddress
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 
 private const val TEXT = 0x81
@@ -13,6 +17,34 @@ private const val BINARY = 0x82
 private const val CLOSE = 0x88
 private const val PING = 0x89
 private const val PONG = 0x8a
+
+/** Gives `pair.test` two addresses, of which only the second has a server. */
+internal object Dial {
+    @Volatile var before = {}
+    @Volatile var dialed = false
+    @Volatile var closed = CountDownLatch(1)
+
+    fun addresses(name: String): Array<InetAddress> =
+        if (name == "pair.test") arrayOf("::1", "127.0.0.1").map(InetAddress::getByName).toTypedArray() else InetAddress.getAllByName(name)
+
+    /** The socket for the second address. */
+    fun again(): Socket {
+        dialed = false
+        closed = CountDownLatch(1)
+        before()
+        return object : Socket() {
+            override fun connect(endpoint: SocketAddress?, timeout: Int) {
+                dialed = true
+                super.connect(endpoint, timeout)
+            }
+
+            override fun close() {
+                super.close()
+                closed.countDown()
+            }
+        }
+    }
+}
 
 /** The server's end of a WebSocket. */
 private class Peer(val socket: Socket, accept: String? = null, more: String = "") {
@@ -178,6 +210,32 @@ internal val socketCases = mapOf<String, (Host) -> Unit>(
                 peer.closes(1009)
             }
         }
+    },
+    "a socket tries each address of its host until it is stopped" to { host ->
+        serving { server ->
+            host.start(server.address("pair.test"), 60_000)
+            server.accept().use {
+                Peer(it)
+                host.expect(OPEN, 101)
+            }
+            host.expect(FAILED)
+        }
+        val gone = ServerSocket(0).use { it.address("pair.test") }
+        val stopped = CountDownLatch(1)
+        Dial.before = { host.stop(); stopped.countDown() }
+        try {
+            host.start(gone, 60_000)
+            check(stopped.await(3, TimeUnit.SECONDS) && Dial.closed.await(3, TimeUnit.SECONDS))
+        } finally {
+            Dial.before = {}
+        }
+        check(!Dial.dialed) { "it dialed after its end" }
+        host.silent()
+    },
+    "a socket that waits to open sets no timer for a ping" to { host ->
+        host.start("ws://127.0.0.1:1/", 1_000, wait = 60_000)
+        check(host.remaining() > 1_000) { "it wakes in ${host.remaining()} ms" }
+        host.stop()
     },
     "a cleartext socket needs the permission of the app" to { host ->
         host.start("ws://secure.test/", 60_000)

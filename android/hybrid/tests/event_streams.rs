@@ -292,6 +292,17 @@ component App:
         assert!(app.session.complete_local_call(ticket, Some(reply), 1));
     }
 
+    /// The calls of a frame: a length, a ticket and the rest of each.
+    fn tickets(mut frame: &[u8]) -> Vec<u64> {
+        let mut found = Vec::new();
+        while let Some((size, rest)) = frame.split_first_chunk() {
+            let (call, rest) = rest.split_at(u32::from_le_bytes(*size) as usize);
+            found.push(u64::from_le_bytes(call[..8].try_into().unwrap()));
+            frame = rest;
+        }
+        found
+    }
+
     fn account(app: &mut App, subject: &str) {
         let state = if subject.is_empty() {
             "signed-out"
@@ -349,6 +360,34 @@ component App:
         assert_eq!(commands(&mut app.session, 1), [Command::Stop(1)]);
         hear(&mut app, 1, 1, 0, "data: \"later\"\n\n");
         assert_eq!(app.shown(), " ann got a|");
+    }
+
+    #[test]
+    fn a_late_record_waits_for_every_read_of_the_account() {
+        let read = "  resource account = exactAccount() as shape Account\n";
+        let second = read.replace("account =", "again =");
+        let mut app = App::with(&FEED.replace(read, &format!("{read}{second}")), EVENTS);
+        let person = |app: &mut App, ticket, subject: &str| {
+            let reply = Value::record(vec![subject.into(), "signed-in".into()]);
+            let reply = Some(reply.to_bytes());
+            assert!(app.session.complete_local_call(ticket, reply, 1));
+        };
+        for ticket in tickets(&app.session.take_local_calls()) {
+            person(&mut app, ticket, "ann");
+        }
+        assert_eq!(commands(&mut app.session, 0), [start(1, 0, "ann")]);
+        hear(&mut app, 1, 0, 200, "text/event-stream");
+        changes(&mut app, "login", "exactSignIn");
+        let [first, last] = tickets(&app.session.take_local_calls())[..] else {
+            panic!("each resource reads the account");
+        };
+        person(&mut app, last, "bob");
+        hear(&mut app, 1, 1, 0, "data: \"late\"\n\n");
+        assert_eq!(app.shown(), " ");
+        person(&mut app, first, "bob");
+        let replaced = [Command::Stop(1), start(2, 0, "bob")];
+        assert_eq!(commands(&mut app.session, 1), replaced);
+        assert_eq!(app.shown(), " ");
     }
 
     #[test]

@@ -839,6 +839,7 @@ pub(crate) fn verify_hybrid_with(
     let mut dex_entries = Vec::new();
     let mut resources = native_views::resources::Receipt::default();
     let mut notices = None;
+    let mut stream_rows = None;
     let mut services = native_views::Services::new();
     let mut natives = BTreeMap::new();
     let mut library_assets = BTreeMap::new();
@@ -893,7 +894,11 @@ pub(crate) fn verify_hybrid_with(
                 item.stored_asset("aapt2 -0 .plan")?;
                 sizes.plan += len;
             }
-            HYBRID_ADMISSION | STREAMS_ASSET => sizes.plan += len,
+            HYBRID_ADMISSION => sizes.plan += len,
+            STREAMS_ASSET => {
+                stream_rows = Some(item);
+                sizes.plan += len;
+            }
             HYBRID_VECTORS => {
                 item.stored_asset("aapt2 -0 .bin")?;
                 sizes.resources += len;
@@ -1251,8 +1256,7 @@ pub(crate) fn verify_hybrid_with(
         &dex_classes,
         &android_dynsym,
     )?;
-    let streams = payload(STREAMS_ASSET).is_some();
-    jni::streams(streams, &dex_classes, &android_dynsym)?;
+    jni::streams(stream_rows.as_ref(), &dex_classes, &android_dynsym)?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {
