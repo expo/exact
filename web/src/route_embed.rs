@@ -122,7 +122,8 @@ pub fn shadow_css(css: &str) -> String {
 /// Wraps stylesheet rules in `@scope ([data-exact-app="<hash>"]) to ([data-exact-app])`
 /// for concurrent light-DOM (`shadow: false`) mounts (`LLP 1212.002` D4).
 pub fn light_scope_css(app_hash: &str, css: &str) -> String {
-    let scoped = rooted_css(css, ":scope");
+    // In the sheet of a scope only `:scope` names its root.
+    let scoped = rooted_css(css, ":scope").replace("[data-exact-app]", ":scope");
     format!("@scope ([data-exact-app=\"{app_hash}\"]) to ([data-exact-app]){{{scoped}}}")
 }
 

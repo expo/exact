@@ -162,9 +162,17 @@ fn sanitize_embed_body(
             "",
         )),
         // The browser cannot target a shadow child or a prefixed light DOM id.
-        HistoryMode::Document => {
-            rules.push(("current()!==fresh", "current()!==fresh||location.hash"))
-        }
+        HistoryMode::Document => rules.extend([
+            ("current()!==fresh", "current()!==fresh||location.hash"),
+            // The offsets of a `scroll document` begin where the app does (`page-embed.js`).
+            ("page=document.scrollingElement", "page=__page"),
+            ("port=page?document.scrollingElement", "port=page?__page"),
+            ("node=document.scrollingElement", "node=__page"),
+            (
+                "page?._offsets?.scrollTop??top",
+                "saved?top:__page.at(page?._offsets?.scrollTop)",
+            ),
+        ]),
     }
 
     rewrite_code(raw_js, &rules)
@@ -304,6 +312,8 @@ pub(crate) fn bundle_module(
         raw_body.to_mut().push_str(include_str!("retry-masks.js"));
     }
     let mut sanitized_body = sanitize_embed_body(&raw_body, &page.shape_data, embed.history)?;
+    let [page_port, page_bar] = crate::page_scroll::embed_scripts(plan);
+    raw_body.to_mut().push_str(&page_bar);
     // A mount that refuses its first address still holds listeners, and the hash of the window.
     let address = match embed.history {
         HistoryMode::Document => "location.pathname+location.search",
@@ -479,6 +489,7 @@ export function mount(host,opts={{}}){{\n\
     else signal.addEventListener('abort',()=>routeEmbedAc.abort(signal.reason),{{once:true,signal:routeEmbedAc.signal}});\n\
   }}\n\
   const __obs=[],__chans=[],__timers=new Set();\n\
+  {page_port}\
   const __RO=typeof ResizeObserver==='function'?class extends ResizeObserver{{constructor(cb){{super(cb);__obs.push(this);}}}}:class{{observe(){{}}disconnect(){{}}}};\n\
   const __MO=typeof MutationObserver==='function'?class extends MutationObserver{{constructor(cb){{super(cb);__obs.push(this);}}}}:class{{observe(){{}}disconnect(){{}}}};\n\
   {intersections}const __BC=typeof BroadcastChannel==='function'?class extends BroadcastChannel{{constructor(n){{super(n);__chans.push(this);}}}}:class{{postMessage(){{}}close(){{}}}};\n\
