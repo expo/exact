@@ -964,11 +964,7 @@ impl<
             answer
         };
         #[cfg(feature = "script-worker")]
-        let answer = {
-            let mut answer = answer;
-            answer.target = Some((call.target.clone(), call.capability.info().kind));
-            answer
-        };
+        let answer = answer.issued_for(call.target.clone(), call.capability.info().kind);
         let mut reader = exact_plan::bytes::Reader::new(&call.args);
         let decoded = match Value::decode(&mut reader) {
             Ok(value) => value,

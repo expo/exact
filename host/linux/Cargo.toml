@@ -377,6 +377,12 @@ required-features = ["origin", "script"]
 test = false
 
 [[bin]]
+name = "exact-linux-origin-script-http"
+path = "src/origin_script_http_main.rs"
+required-features = ["origin", "script-http"]
+test = false
+
+[[bin]]
 name = "exact-linux-origin-commands"
 path = "src/origin_commands_main.rs"
 required-features = ["origin", "commands"]

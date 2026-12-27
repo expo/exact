@@ -170,6 +170,8 @@ pub(super) fn package_for<const MOTION: bool>(
         let queries =
             || api::live::decode(&bytes, &path.with_file_name(api::live::FILE), provider).map(drop);
         match provider {
+            #[cfg(feature = "script-http")]
+            p if p.app_http() => return Ok(Some((Package(bytes), false, entry))),
             #[cfg(feature = "origin")]
             p if p.base() == api::Provider::Origin => super::origin::decode(&bytes, p).map(drop)?,
             #[cfg(feature = "activities")]
@@ -185,8 +187,6 @@ pub(super) fn package_for<const MOTION: bool>(
             api::Provider::Queries => queries()?,
             #[cfg(feature = "query-clock")]
             api::Provider::TimedQueries => queries()?,
-            #[cfg(feature = "script-http")]
-            p if p.app_http() => return Ok(Some((Package(bytes), false, entry))),
             #[cfg(feature = "script")]
             p if matches!(p.base(), api::Provider::Script | api::Provider::Documents) => {
                 let (app, _) = api::script::decode_window::<MOTION>(&bytes, p)?;

@@ -418,7 +418,7 @@ fn needs_verification(provider: api::Provider, extended_origin: bool) -> bool {
     use api::Provider::*;
     can_prelaunch(provider)
         || matches!(provider.base(), Account | Providers | Documents)
-        || matches!(provider, OriginCommands | OriginScript)
+        || matches!(provider, OriginCommands | OriginScript | OriginScriptHttp)
         || (provider == Origin && extended_origin)
 }
 

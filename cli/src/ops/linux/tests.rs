@@ -143,6 +143,7 @@ fn presenter_verification_and_handoff_keep_their_scopes() {
     let verify_only = [
         AccountScript,
         OriginScript,
+        OriginScriptHttp,
         Account,
         Providers,
         Documents,
@@ -575,6 +576,7 @@ fn open(app: &super::api::App, plan: &exact_plan::Plan, worker: &Path) -> Result
         }
         Origin | OriginCommands => api::origin::decode(&bytes).map(drop),
         OriginScript => api::origin::decode_script(&bytes).map(drop),
+        OriginScriptHttp => api::origin::decode_sending(&bytes).map(drop),
         Account | AccountCommands | AccountScript => api::account::decode(&bytes).map(drop),
         Providers => api::providers::decode(&bytes, Sha256::digest(&bytes).into()).map(drop),
         Activities => api::activity::decode(&bytes).map(drop),
@@ -726,6 +728,20 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             twice,
         ),
         (
+            "exact-linux-origin-script-http",
+            read(&format!("{origin}/app.contract"))
+                .replace(
+                    "  resource wall",
+                    "  mutation reply as shape string\n  resource wall",
+                )
+                .replace(
+                    "  action add:",
+                    "  action go:\n    send reply = ask()\n  action add:",
+                ),
+            origin,
+            sends,
+        ),
+        (
             "exact-linux-account-script",
             with_script(account),
             account,
@@ -856,6 +872,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-origin", "field action"),
         ("exact-linux-origin-commands", "text command"),
         ("exact-linux-origin-script", "text command"),
+        ("exact-linux-origin-script-http", "text command"),
         ("exact-linux-provider", "translation"),
         ("exact-linux-reads-transfer", "drag"),
         ("exact-linux-script", "context menu"),
@@ -914,8 +931,18 @@ export const heading: TypeScriptSources["heading"] = preview;"#;
 export const grants = "net.fetch https://a.test";
 export const heading = (s: string) => s + fetch("https://a.test/", {}).status;"#;
     fs::write(root.join("app.ts"), sends).unwrap();
-    let refusal = build().err().unwrap();
-    assert!(refusal.contains("without a collection"), "{refusal}");
+    match runner {
+        "exact-linux-origin-script" => {
+            let (app, plan, _) = build().unwrap();
+            let presenter = app.provider(&plan);
+            assert_eq!(presenter.runner(), "exact-linux-origin-script-http");
+            assert!(super::debian_dependencies(&app, &plan, false).contains("ca-certificates"));
+        }
+        _ => {
+            let refusal = build().err().unwrap();
+            assert!(refusal.contains("without an account"), "{refusal}");
+        }
+    }
     fs::write(root.join("app.ts"), script).unwrap();
     fs::write(
         &module,

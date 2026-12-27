@@ -154,7 +154,9 @@ pub fn run_providers(
                     font,
                     channels,
                     dev,
-                    Some(calls),
+                    Some(Box::new(|_, input| {
+                        Ok(script::CollectionCalls::linked(calls, input))
+                    })),
                 )
             });
         }
