@@ -1436,15 +1436,13 @@ component Reader:
   derive current = words().filter(w => w.at <= now).length
   action toggle:
     paused = !paused
-  action started:
-    moving = true
-    heardAt = performanceNow()
   action stopped:
     moving = false
   action finished:
     moving = false
     paused = true
-  action hear(seconds: number):
+  action hear(starts: bool, seconds: number):
+    moving = moving || starts
     heard = seconds
     heardAt = performanceNow()
     now = seconds
@@ -1454,16 +1452,18 @@ component Reader:
     every(30, step)
   view:
     column padding=24 gap=12:
-      audio "assets/talk.m4a" paused=paused play=started pause=stopped ended=finished timeupdate=hear
+      audio "assets/talk.m4a" paused=paused playing=hear(true) timeupdate=hear(false) pause=stopped ended=finished
       button (paused ? "Play" : "Pause") press=toggle
       row gap=4:
         for w in words() key=w.id:
           text w.text background-color=(w.id == current ? "Highlight" : "transparent")
 ```
 
+`playing` runs when the sound begins to run: after a start, a wait for data and a move. It carries the second from which the sound goes on, so the count starts there and not at the next `timeupdate`. Do not start the count at `play`, which can come while the sound still loads.
+
 `min` limits the count to half a second after the last report. If you set `playbackRate`, multiply the counted time by it.
 
-On the web and in a standalone iOS app, replace `play=started` with `waiting=stopped playing=started` to freeze the highlight as soon as the player waits for data. Keep `pause=stopped`. A slow start sends `play`, then `waiting`, then `playing`. Each later stall fires `waiting` once. When the sound resumes, `playing` restarts the timer.
+On the web and in a standalone iOS app, add `waiting=stopped` to stop the highlight as soon as the player waits for data. A slow start sends `play`, then `waiting`, then `playing`. Each later stall fires `waiting` once, and `playing` starts the count again.
 
 An AAC encoder puts a short silence before the sound, often 2,112 samples, which is 176 ms at 12 kHz. A player skips it if the file has an edit list. Some encoders, such as `afconvert` on a Mac, only note the silence in a comment. iOS reads that comment. In Firefox, and in Chrome after a seek, such a sound comes late by the length of the silence. `ffmpeg` writes the edit list. The first command encodes a recording, and the second adds the list to an `.m4a` file without encoding it again:
 
@@ -1943,7 +1943,8 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `load` | `image`, `iframe` | `ImageLoadEvent` on an `image` (web only) | All five on an `image`. On an `iframe`, Android, web previews, local iOS and macOS documents, Windows and Linux. Android, Windows and Linux send one event per successful main document. |
 | `error` | `image`, `video`, `audio`, `canvas`, a file `input`, a Finder drop target | `message: string` | All five on an `image`. Web, standalone iOS and Android on a `video` or `audio`. Standalone macOS on a `video`. Web, iOS, macOS, Android and Linux on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Web on a `canvas` that shows a game listed under `web_worlds` in `app.json`. Linux and macOS on a [file `input`](#records-and-lists). macOS on a [Finder drop target](#drag-drop-and-reorder). |
 | `play`, `pause`, `ended` | `video`, `audio` | | Web, standalone iOS, Android. Standalone macOS on a `video`. |
-| `waiting`, `playing` | `video`, `audio` | | Web. Standalone iOS on an `audio`. |
+| `waiting` | `video`, `audio` | | Web. Standalone iOS on an `audio`. |
+| `playing` | `video`, `audio` | `currentTime: number` (optional), the second from which it runs | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `seeked` | `video`, `audio` | | Web. Standalone iOS and macOS on a `video` when a `fastSeek` or `currentTime` move finishes, even while paused. A newer seek or a change of `src` cancels the pending event. |
 | `loadedmetadata`, `canplay`, `seeking`, `volumechange` | `video`, `audio` | | Web |
 | `timeupdate` | `video`, `audio` | `currentTime: number`, about [four times a second](#line-up-text-with-a-sound) | Web, standalone iOS, Android. Standalone macOS on a `video`. |

@@ -161,18 +161,16 @@ pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
 }
 
 /// The events of a player, with their handler keys.
-pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
+pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 6] = [
     (EventKind::Play, "handlers.event.play"),
+    (EventKind::Playing, "handlers.event.playing"),
     (EventKind::Pause, "handlers.event.pause"),
     (EventKind::Ended, "handlers.event.ended"),
     (EventKind::Timeupdate, "handlers.event.timeupdate"),
     (EventKind::Durationchange, "handlers.event.durationchange"),
 ];
 
-pub const BUFFER_EVENTS: [(EventKind, &str); 2] = [
-    (EventKind::Waiting, "handlers.event.waiting"),
-    (EventKind::Playing, "handlers.event.playing"),
-];
+pub const BUFFER_EVENTS: [(EventKind, &str); 1] = [(EventKind::Waiting, "handlers.event.waiting")];
 
 pub(crate) fn player_event(event: EventKind) -> bool {
     PLAYER_EVENTS.iter().any(|row| row.0 == event)
