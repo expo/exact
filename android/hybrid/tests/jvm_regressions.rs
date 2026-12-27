@@ -724,6 +724,9 @@ object PlainStubParityTest {
                 // Only a class reference has the name's length before it.
                 "\0\u{19}exact/android/AtomsStubKt",
                 "\0\u{1e}exact/android/ScrollClipStubKt",
+                // An inlined call leaves its name inside a longer one.
+                "\0\u{b}takePalette",
+                "\0\u{b}bootSession",
                 "dispatchWheel",
                 "holdForWheel",
                 "getScaledVerticalScrollFactor",
@@ -1417,6 +1420,12 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
 #[ignore = "compiles the installed MIDI provider against controllable Android devices"]
 fn midi_notes_keep_their_time_across_split_and_running_messages() {
     provider::run("midi", "Midi");
+}
+
+#[test]
+#[ignore = "compiles the installed microphone provider against a controllable recorder"]
+fn microphone_samples_keep_their_time_across_drops_and_pauses() {
+    provider::run("microphone", "Microphone");
 }
 
 #[test]
