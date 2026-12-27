@@ -167,7 +167,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-window, documents, global-shortcuts, maps, microphone, midi, process, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis, storage or window-capture."
+                "Choose audio, camera, contacts, desktop-window, documents, global-shortcuts, group-storage, maps, microphone, midi, process, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis, storage or window-capture."
                     .into(),
             )
         }
@@ -213,4 +213,42 @@ suspend fun read(context: ExactModuleContext): String = "ready"
         (format!("macos/{class}.swift"), swift),
         (format!("android/{class}.kt"), kotlin),
     ]
+}
+
+pub(super) fn group_id(grant: &str) -> Option<&str> {
+    let id = grant.strip_prefix("group:")?.strip_suffix('/')?;
+    let mut parts = id.strip_prefix("group.")?.split('.');
+    parts
+        .all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        .then_some(id)
+}
+
+pub fn group_files(manifest: &serde_json::Value) -> Result<Vec<(String, String)>, String> {
+    let mut grants = super::grant_lines(manifest).filter(|s| s.starts_with("group:"));
+    let Some(id) = grants
+        .next()
+        .and_then(group_id)
+        .filter(|_| grants.next().is_none())
+    else {
+        return Err("Add one App Group root to app.json grants, for example \"group:group.org.example.shared/\".".into());
+    };
+    Ok([
+        (
+            "module.contract",
+            include_str!("install/group-storage/module.contract"),
+        ),
+        (
+            "ios/Provider.swift",
+            include_str!("install/group-storage/Provider.swift"),
+        ),
+        (
+            "ios/Files.swift",
+            include_str!("install/group-storage/Files.swift"),
+        ),
+    ]
+    .into_iter()
+    .map(|(path, source)| (path.into(), source.replace("GROUP_ID", id)))
+    .collect())
 }
