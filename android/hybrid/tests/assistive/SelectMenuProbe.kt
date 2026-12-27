@@ -74,19 +74,21 @@ internal fun CanvasProbe.checkSelectMenu() {
                 window = option.windowId
                 val shown = Rect()
                 val deadline = SystemClock.uptimeMillis() + 5000
-                // During the opening animation Android clips the row to an empty rectangle.
+                val bottom = origin[1] + (180 - 100 + 44) * density
+                val near = 24 * density
+                // Android can report a visible row before the popup reaches the dialog.
                 while (true) {
                     option.getBoundsInScreen(shown)
-                    if (!shown.isEmpty) break
-                    check(SystemClock.uptimeMillis() < deadline) { "The menu never opened" }
+                    if (!shown.isEmpty && abs(shown.top - bottom) < near) break
+                    check(SystemClock.uptimeMillis() < deadline) {
+                        "The menu is at $shown, expected top=$bottom, dialog=$inDialog"
+                    }
                     SystemClock.sleep(50)
                     check(option.refresh())
                 }
                 val edge = if (rtl) shown.right else shown.left
                 val start = origin[0] + (if (rtl) 280 else 40) * density
-                val bottom = origin[1] + (180 - 100 + 44) * density
-                val near = 24 * density
-                check(abs(edge - start) < near && abs(shown.top - bottom) < near) {
+                check(abs(edge - start) < near) {
                     "The menu is at $shown, expected start=$start top=$bottom, rtl=$rtl dialog=$inDialog"
                 }
                 return option
