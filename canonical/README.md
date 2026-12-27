@@ -26,14 +26,14 @@ window system that takes no textures is given whole frames, from `Renderer`.
 `text/` holds the font (Inter 4.1 with its `ss01` and `ss03` letters, SIL Open Font License), the
 shaper that layout measures with and the rasterizer. The engine publishes glyph lines only when it
 is built with `--cfg exact_tier2_text`, and pictures with `--cfg exact_typography --cfg
-exact_canvas_images`, and vectors with `--cfg exact_vectors`, so every build that uses this renderer
-sets all four.
+exact_canvas_images`, vectors with `--cfg exact_vectors`, and opacities with `--cfg exact_native`, so
+every build that uses this renderer sets all five.
 
 ## Checks
 
 `cargo test -p exact-canonical --lib` and `cargo test -p exact-canonical-text` need no GPU. The pixel
 tests draw on one, and need `export RUSTFLAGS='--cfg exact_tier2_text --cfg exact_typography --cfg
-exact_canvas_images --cfg exact_vectors'`.
+exact_canvas_images --cfg exact_vectors --cfg exact_native'`.
 
 On a Mac with Xcode:
 

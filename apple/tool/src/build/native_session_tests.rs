@@ -641,6 +641,14 @@ fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
     let bindings = host_without("").emit(&plan(ALERT)).unwrap();
     let path = crate::root().join("apple/swift/AlertUpdate.swift");
     assert!(bindings.required_sources.contains(&path));
+    let panels = crate::root().join("apple/controls/ModalPanels.swift");
+    assert!(!bindings.required_sources.contains(&panels));
+    let panel = plan(
+        r#"dialog id="warn" popover="manual" aria-label="Review":
+      text "Review""#,
+    );
+    let linked = host_without("").emit(&panel).unwrap();
+    assert!(linked.required_sources.contains(&panels));
 }
 
 #[test]

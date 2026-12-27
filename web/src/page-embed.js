@@ -4,7 +4,7 @@ const __page={
   get scrollTop(){return Math.max(0,Math.min(scrollY-this.top,this.scrollHeight-this.clientHeight));},
   set scrollTop(n){document.scrollingElement.scrollTop=this.at(n);},
   get scrollLeft(){return scrollX;},
-  set scrollLeft(n){document.scrollingElement.scrollLeft=n;},
+  scrollTo({left,top,behavior}){document.scrollingElement.scrollTo({left,top:top===undefined?top:this.at(top),behavior});},
   get scrollWidth(){return document.scrollingElement.scrollWidth;},
   get scrollHeight(){return Math.max(r.offsetHeight,this.clientHeight);},
   get clientWidth(){return document.scrollingElement.clientWidth;},

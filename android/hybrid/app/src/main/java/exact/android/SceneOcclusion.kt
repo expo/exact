@@ -1,6 +1,7 @@
 package exact.android
 
 import android.graphics.Matrix
+import android.graphics.Rect
 import kotlin.math.roundToInt
 
 internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Boolean {
@@ -13,7 +14,27 @@ internal fun GestureController.TransformState?.occlusionAlpha(node: SceneNode, f
 
 /** A scroll [offset] in dp, moved to the whole pixel where the canvas draws it. Without a [density] it stays. */
 internal fun wholePixels(offset: Float, density: Float): Float =
-    if (EXACT_NATIVE_VIEWS_ENABLED && density > 0f) (offset * density).roundToInt() / density else offset
+    if (EXACT_HOLES_ENABLED && density > 0f) (offset * density).roundToInt() / density else offset
+
+/**
+ * The whole pixels of the window where a video or a web page lies. The canvas draws the box of an
+ * [upright] one from the same pixels, [dx] and [dy] from its place in the layout, and rounds each
+ * edge as it does for other boxes. That box can be a pixel smaller than the view, which keeps its
+ * size, so that a moving page is not laid out again.
+ */
+internal class MediaPlace(
+    val upright: Boolean,
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int,
+    val dx: Float,
+    val dy: Float,
+    val boxWidth: Int,
+    val boxHeight: Int,
+    /** What its box and the boxes around it leave of the view, from the view's corner, or null for all of it. */
+    val clip: Rect?,
+)
 
 /**
  * Whether a later opaque sibling of [id] or of one of its ancestors (or an opaque node
@@ -39,6 +60,7 @@ internal fun SceneState.coveredByLaterSibling(
     // while `ExactCanvasView` paints the opaque overlay above the punch-hole.
     requirePointerOpaque: Boolean = false,
     hiddenReorderRowId: Int = 0,
+    density: Float = 0f,
 ): Boolean = coveredByLaterSiblingWithScanner(
     id = id,
     l = l,
@@ -55,6 +77,7 @@ internal fun SceneState.coveredByLaterSibling(
     initialScratchInv = null,
     initialScratchPts = null,
     visitCounter = null,
+    density = density,
     scanLater = null,
 )
 

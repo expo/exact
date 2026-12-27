@@ -635,8 +635,13 @@ final class SessionView: SessionViewBase {
     case 10...15, 53, 83: sharing.apply(self, kind, arg)
     case 16...52, 54...56, 100...101, Float.leastNormalMagnitude.bitPattern...:
       reveal.apply(self, arg, kind)
-    case 2: focusMacNodeById(arg, notifyEngine: true)
-    case 60: selectMacFieldText(self, arg)
+    case 2, 60:
+      if routeSheets.holdFocus(self, arg, selectAll: kind == 60) { return }
+      if kind == 60 {
+        selectMacFieldText(self, arg)
+      } else {
+        focusMacNodeById(arg, notifyEngine: true)
+      }
     case 66: clearMacDocumentSelection(self)
     case 80...85: videoSeek.apply(self, kind, arg)
     case 86...89, 103: frameCommands.apply(self, kind, arg)

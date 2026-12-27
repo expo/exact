@@ -204,6 +204,8 @@ component App:
       // A list that follows the window has the page's offsets.
       await page.evaluate(() => view.navigate('/list'));
       await page.getByTestId('list').waitFor();
+      // The route places the window in the next frame.
+      await frames(page);
       await page.evaluate(() => scrollTo(0, 1500));
       await frames(page);
       await press(page, 'Compare');

@@ -210,7 +210,7 @@ fn harness(capacity: usize, slow: bool, seed: Seed) -> Harness {
                     probe.record(format!("insets {} {}", v.width, safe.top))
                 }
             }
-            WindowEvent::PresentedDialogs(stack) => probe.record(format!("dialogs {stack:?}")),
+            WindowEvent::PresentedDialogs(stack, _) => probe.record(format!("dialogs {stack:?}")),
         }),
     )
     .unwrap();

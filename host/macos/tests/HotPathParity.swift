@@ -4,6 +4,11 @@
 
 // Host shims for isolated production Applier/Controls/Borders/Scroll/WorkspaceRules testing.
 let macosHasScroll = true
+let macosIsCanonical = false
+@MainActor func applyMacCanonical(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot) {
+}
+@MainActor func showMacCanonical(_ host: SessionView) {}
+@MainActor func scrollMacCanonical(_ host: SessionView, _ node: UInt32, _ to: CGPoint) {}
 let macosHasHrefs = false
 let macosHasLinks = false
 let macosHasRouter = false

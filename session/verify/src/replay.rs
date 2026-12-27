@@ -153,6 +153,10 @@ fn drive(
 }
 
 pub(crate) fn observe(client: &mut Client, ctx: &Context<'_>) -> Result<key::Observed, String> {
+    let provider = match &ctx.native {
+        Some(sessions) => sessions.state_key()?,
+        None => None,
+    };
     let url = client.url();
     let writes = client.turns(0).into_iter().flat_map(|t| t.writes);
     let work: Work = (client.outstanding().into_iter())
@@ -172,7 +176,7 @@ pub(crate) fn observe(client: &mut Client, ctx: &Context<'_>) -> Result<key::Obs
     let shown = revision.and_then(|r| ctx.schema.snapshot(r, images));
     // The key is all a replay reads; what the state offers is the walk's.
     let writes = writes.map(|w| (w.slot, w.value));
-    key::observe(url, shown, writes, work, None, ctx.router, vec![])
+    key::observe(url, shown, writes, work, provider.as_deref(), ctx.router, vec![])
 }
 
 pub(crate) fn test_steps(inputs: &[String]) -> Result<Vec<String>, String> {

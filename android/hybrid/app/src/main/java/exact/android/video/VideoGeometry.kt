@@ -7,12 +7,16 @@ import android.view.View
 import android.view.ViewOutlineProvider
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+/** The pixels that cover [size] dp at any place. A size that is whole but for the error of a float gets no pixel more. */
+internal fun mediaPixels(size: Float, density: Float) = ceil(size * density - 0.01f).toInt().coerceAtLeast(1)
 
 internal class VideoProjection(
     val leftDp: Float,
@@ -31,7 +35,23 @@ internal class VideoProjection(
     val scale: Float,
     val scaleY: Float,
     val rotationDeg: Float,
-)
+) {
+    fun place(density: Float): MediaPlace {
+        val upright = scale == 1f && scaleY == 1f && rotationDeg == 0f
+        val left = (leftDp * density).roundToInt()
+        val top = (topDp * density).roundToInt()
+        val width = mediaPixels(widthDp, density)
+        val height = mediaPixels(heightDp, density)
+        fun x(at: Float) = (if (upright) ((leftDp + at) * density).roundToInt() - left else (at * density).roundToInt()).coerceIn(0, width)
+        fun y(at: Float) = (if (upright) ((topDp + at) * density).roundToInt() - top else (at * density).roundToInt()).coerceIn(0, height)
+        val clip = Rect(x(localClipLeftDp), y(localClipTopDp), x(localClipRightDp), y(localClipBottomDp))
+        val whole = clip.left == 0 && clip.top == 0 && clip.right == width && clip.bottom == height
+        return MediaPlace(
+            upright, left, top, width, height, left - leftDp * density, top - topDp * density,
+            x(widthDp).coerceAtLeast(1), y(heightDp).coerceAtLeast(1), clip.takeUnless { whole },
+        )
+    }
+}
 
 internal class VideoAffine2D {
     // Column-vector 2D affine matrix: x' = a*x + c*y + tx, y' = b*x + d*y + ty
@@ -98,12 +118,14 @@ internal class VideoAffine2D {
 /**
  * Project a media surface through the same ancestor transforms, scroll offsets and clips
  * as `ExactCanvasView`. A poster may attach to a box before a player exists.
+ * A [density] moves scroll offsets to whole pixels, as the canvas does.
  * Returns `null` when covered, zero-opacity, zero-sized, or clipped completely out of view.
  */
 internal fun projectMediaGeometry(
     scene: SceneState,
     node: SceneNode,
     hiddenReorderRowId: Int = 0,
+    density: Float = 0f,
     transformFor: (Int) -> GestureController.TransformState? = { null },
 ): VideoProjection? {
     if (node.isCovered || node.isDialogRoot || node.opacity <= 0f || node.shownWidth <= 0f ||
@@ -163,7 +185,7 @@ internal fun projectMediaGeometry(
         if (i == 0) break
         if (p.isScrollable) {
             m.mapRectBounds(0f, 0f, p.shownWidth, pH, bounds)
-            m.preTranslate(-p.scrollX, -scene.shownScrollY(p))
+            m.preTranslate(-wholePixels(p.scrollX, density), -wholePixels(scene.shownScrollY(p), density))
         } else if (p.clipEnabled) {
             m.mapRectBounds(p.clipX, p.clipY, p.clipX + p.shownClipW, p.clipY + p.shownClipH, bounds)
         } else {
@@ -184,8 +206,8 @@ internal fun projectMediaGeometry(
     val poster = node.kind != KIND_VIDEO
     if (poster && (node.isScrollable || node.clipEnabled)) {
         val scroll = node.isScrollable
-        val x = if (scroll) node.scrollX else node.clipX
-        val y = if (scroll) scene.shownScrollY(node) else node.clipY
+        val x = if (scroll) wholePixels(node.scrollX, density) else node.clipX
+        val y = if (scroll) wholePixels(scene.shownScrollY(node), density) else node.clipY
         val w = if (scroll) node.shownWidth else node.shownClipW
         val h = if (scroll) effH else node.shownClipH
         if (scroll) m.preTranslate(-x, -y)

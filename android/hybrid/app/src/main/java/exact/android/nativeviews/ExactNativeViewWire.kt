@@ -25,6 +25,25 @@ internal data class NativeViewSpec(
     val propsJson: String,
 )
 
+/** The colours of a native view, as [ExactNativeInstance.setColors] gets them. */
+internal data class NativeColours(val dark: Boolean, val accent: Int?)
+
+internal const val NATIVE_COLOURS_TAIL_MAGIC: Int = 0x45584E43 // "EXNC"
+
+/** Read an `EXNC` block at the position of [buf], or nothing when another one is there. */
+internal fun parseNativeColours(buf: ByteBuffer): Map<Int, NativeColours> {
+    if (buf.remaining() < 4 || buf.getInt(buf.position()) != NATIVE_COLOURS_TAIL_MAGIC) return emptyMap()
+    buf.int
+    val count = buf.int
+    check(count >= 0 && count * 9L <= buf.remaining()) { "invalid EXNC count $count" }
+    return List(count) {
+        val id = buf.int
+        val flags = buf.get().toInt()
+        val accent = buf.int
+        id to NativeColours(flags and 1 != 0, accent.takeIf { flags and 2 != 0 })
+    }.toMap()
+}
+
 /** Parsed `EXNV` tail block (`android/hybrid/src/native_views.rs`). */
 internal data class ParsedNativeViewTail(
     val whole: Boolean,
@@ -338,6 +357,7 @@ internal class SharedNativeModuleState(
     var sizes = NativeSizes()
     val specs = LinkedHashMap<Int, NativeViewSpec>(4)
     val validatedSpecs = HashMap<Int, Pair<String, String>>(4)
+    val colours = HashMap<Int, NativeColours>(4)
     val mountedViews = IdentityHashMap<View, Any>(4)
     val mountedInstances = IdentityHashMap<ExactNativeInstance, Any>(4)
     var specsVersion: Long = 0L

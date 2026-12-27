@@ -277,7 +277,8 @@ pub(super) fn apply_window(
             };
         }
         #[cfg(exact_native)]
-        WindowEvent::PresentedDialogs(open) => {
+        WindowEvent::PresentedDialogs(open, panels) => {
+            core.loaded.engine.report_modal_panels(&panels);
             core.loaded.engine.set_presented_dialogs(&open);
             return Verdict::Accepted;
         }
@@ -669,6 +670,7 @@ worker_ffi! {
         &mut session,
         nodes: *const u32,
         count: usize,
+        snapshot: *const c_void,
     ) -> i32 {
         session.post_window("dialog stack", (0, -1), |worker| {
             let open = if count == 0 {
@@ -676,7 +678,7 @@ worker_ffi! {
             } else {
                 slice::from_raw_parts(nodes, count).to_vec()
             };
-            worker.set_presented_dialogs(open)
+            worker.present_dialogs(open, exact_apple_session::modal_panels(snapshot).to_vec())
         })
     }
 }
