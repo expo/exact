@@ -41,8 +41,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let support = |a: &mut Admission, duplicate_layout: bool| {
         let control_host = controls().then_some(host);
         for (key, &n) in &a.used {
+            // The page draws a dial's colours. Its value is a slot and a derive here.
+            if DOCUMENT && key == "table.dials" {
+                continue;
+            }
             if (duplicate_layout && key == "style-binding.duplicate-computed")
-                || (apple && key == "command.stopPropagation" && code::non_key_stop(p))
+                || (host != AndroidCanvas
+                    && key == "command.stopPropagation"
+                    && code::non_key_stop(p))
                 || code::conditional_wheel_veto(p, host, key)
                 || !links.supports::<DATA, SELECT>(key, &lookup, p.router.is_some(), control_host)
             {
@@ -805,15 +811,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     Some("handlers.selectionchange-target")
                 }
                 #[cfg(not(exact_core_no_std))]
-                E::Toggle if matches!(host, UIKit | AppKit) && presentation::has_swipe(p, &n) => {
-                    Some("handlers.swipe-toggle")
-                }
-                #[cfg(not(exact_core_no_std))]
                 E::Toggle if host == AndroidCanvas && !presentation::has_swipe(p, &n) => {
                     Some("handlers.toggle-target")
                 }
-                // UIKit reports the search of a header, and no popover.
-                E::Toggle if uikit && name != Some("TextInput") => Some("handlers.toggle-target"),
+                // UIKit reports the search of a header and a row's swipe, and no popover.
+                E::Toggle
+                    if uikit && name != Some("TextInput") && !crate::swipes::has_swipe(p, &n) =>
+                {
+                    Some("handlers.toggle-target")
+                }
                 E::Submit
                     if has_submit
                         && name != Some("NativeView")
@@ -825,6 +831,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             })) =>
                 {
                     Some("handlers.submit-target")
+                }
+                // Only GTK reports a failed import. A session without a presenter takes any plan.
+                #[cfg(any(not(exact_core_product), target_os = "linux"))]
+                E::Error if sites::file_input(p, &n) => {
+                    (host != AdmissionHost::Gtk && !preview).then_some("handlers.file-error")
                 }
                 #[cfg(feature = "desktop-audio")]
                 E::Error
@@ -1155,7 +1166,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         || runs::native_paragraph(
                             &opt_outs.mounts,
                             node_id,
-                            uikit,
+                            host,
                             &mut glyph_sites,
                         )))
                 && !((apple || host == AdmissionHost::AndroidCanvas)
@@ -1163,11 +1174,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     && selection_binding(p, &b)
                     && selectable_text::<SELECT>(p, node_id, host)
                     && (is_leaf(i)
+                        || host == AdmissionHost::AndroidCanvas && crate::reads_runs(p, node_id)
                         || host == AppKit
                             && !split
                                 .get_or_insert_with(|| runs::split_paragraphs(&opt_outs.mounts))
                                 .contains(&node_id))
-                    && runs::native_paragraph(&opt_outs.mounts, node_id, uikit, &mut glyph_sites))
+                    && runs::native_paragraph(&opt_outs.mounts, node_id, host, &mut glyph_sites))
             {
                 mark(location, &format!("value.{bname}"), true);
             }
@@ -1229,13 +1241,15 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         a.count(ordinal("node", catalog::NODES, ty as u16), count, true);
     }
     a.count_str("nodes.arm", arm_nodes, true);
-    // The web's page takes the click and plays the cue itself. A portable engine presents no gesture.
+    // `PressClaim` decides about the press on iOS and macOS. The web's page takes the click and
+    // plays the cue itself. A portable engine presents no gesture.
     #[cfg(not(any(exact_core_product, exact_core_no_std)))]
     {
         use presentation::{cancels_presses, swipe_cue, swipe_haptic, CANCEL_PRESS, SWIPE_HAPTIC};
-        use AdmissionHost::{AppKit, Gtk, Portable, UIKit};
+        use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
         type Has = fn(&str) -> bool;
-        let press = (host != Portable).then_some((CANCEL_PRESS, cancels_presses as Has));
+        let press = matches!(host, Gtk | AndroidCanvas | AndroidHybrid)
+            .then_some((CANCEL_PRESS, cancels_presses as Has));
         let haptic = match host {
             UIKit => Some((SWIPE_HAPTIC, swipe_haptic as Has)),
             // A swipe plays no cue here, which is what `haptic=none` asks for.

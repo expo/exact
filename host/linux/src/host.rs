@@ -48,6 +48,8 @@ pub mod headless;
 pub mod height;
 mod menus;
 mod mount;
+#[cfg(feature = "pointer-events")]
+mod mouse;
 #[cfg(feature = "pages")]
 pub mod pages;
 #[cfg(feature = "pointing")]
@@ -66,6 +68,8 @@ pub mod status;
 use stage::Aim;
 mod typing;
 
+#[cfg(feature = "pointer-events")]
+pub use mouse::{Button, DRAG};
 pub use pointer::TOUCH_SLOP;
 
 /// Committed form state and the increments used by the keyboard.
@@ -106,6 +110,12 @@ pub trait Calls {
     }
 
     fn cancel(&mut self, _key: u64) {}
+
+    /// The streams that the app's package declares.
+    #[cfg(feature = "event-streams")]
+    fn event_streams(&self) -> Option<crate::event_streams::Declared> {
+        None
+    }
 
     /// A person picked a file, and `name` is these bytes of the window's `copy`.
     #[cfg(feature = "app-http")]
@@ -350,8 +360,10 @@ pub struct Host<
     http: H,
     #[cfg(feature = "loopback")]
     loopback: Option<Box<crate::Loopback>>,
+    #[cfg(feature = "event-streams")]
+    pub(crate) streams: Option<Box<crate::event_streams::Connections>>,
     /// What reaches the session from other threads, until a pass delivers it.
-    mailbox: Arc<Mailbox>,
+    pub(crate) mailbox: Arc<Mailbox>,
     #[cfg(feature = "paired-arrows")]
     defer_replies: bool,
     /// The calls asked and not yet answered, by the number each answer carries.
@@ -385,6 +397,8 @@ pub struct Host<
     across: HashMap<u32, f32>,
     #[cfg(feature = "pointing")]
     pointing: pointing::Pointing,
+    #[cfg(feature = "pointer-events")]
+    mouse: mouse::Mouse,
     #[cfg(feature = "follow-end")]
     follow: follow::Follow,
     typed: HashMap<u32, String>,
@@ -705,7 +719,12 @@ impl<
                 Some(s) => s.release(&mut self.engine),
                 None => self.engine.take_work(),
             };
-            if C::cancellable() {
+            // The engine stops a retired stream when it hands out the cancelled work.
+            #[cfg(feature = "event-streams")]
+            let streams_run = self.streams.is_some();
+            #[cfg(not(feature = "event-streams"))]
+            let streams_run = false;
+            if C::cancellable() || streams_run {
                 for retired in self.engine.take_cancelled() {
                     // An action can cancel the call that it has just sent.
                     calls.retain(|call| call.capability.ticket() != retired);
@@ -719,6 +738,8 @@ impl<
                 }
             }
             let called = !calls.is_empty();
+            #[cfg(feature = "event-streams")]
+            let called = self.run_streams() || called;
             #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
             if press && turn == 0 {
                 for (earlier, text) in self.engine.take_ordered_clipboard_writes(&mut calls) {
@@ -763,6 +784,8 @@ impl<
                             _resume = s.deliver(&mut self.engine, batch);
                         }
                     }
+                    #[cfg(feature = "event-streams")]
+                    Mail::Streamed(id, heard) => self.hear_stream(id, heard),
                     Mail::Called(call, reply) => {
                         if let Some(capability) = self.asked.remove(&call) {
                             self.engine.deliver(&capability, Reply::Called(reply));
@@ -971,13 +994,17 @@ impl<
             return;
         };
         #[cfg(feature = "providers")]
-        if let Some(cmd) = self.calls.view_command(&call.source, args) {
+        if let Some(mut cmd) = self.calls.view_command(&call.source, args) {
             if self.view_commands.len() >= 32 {
                 return answer.give(Err("too many pending Linux view commands".into()));
             }
+            let unit = cmd.hold(answer);
             self.view_commands.push(cmd);
             self.stale = true;
-            return answer.give(Ok(Value::Unit));
+            if let Some(answer) = unit {
+                answer.give(Ok(Value::Unit));
+            }
+            return;
         }
         self.calls.call(&call.source, args, answer);
     }

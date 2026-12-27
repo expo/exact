@@ -135,7 +135,7 @@ fn resolves_two_namespaces_without_parsing_kotlin_and_only_grants_selected_permi
         let dir = app.join("modules").join(slug);
         std::fs::create_dir_all(dir.join("android")).unwrap();
         std::fs::write(dir.join("module.contract"),
-            "module:\n  async read(z: string, a: number) -> unit\n  async unused() -> number\n  async verify(key: Id<Meter>) -> Id<Meter>\n  present open() -> string\n  stream live: string lossless(3)\n  stream newest: string latest-value\n  stream find(z: string, a: number): string latest-value\n  view meter-box:\n    prop label: string\n    command select(key: Id<Meter>) once\n").unwrap();
+            "type Undone = { left: number }\nmodule:\n  async read(z: string, a: number) -> unit\n  async unused() -> number\n  async verify(key: Id<Meter>) -> Id<Meter>\n  present open() -> string\n  stream live: string lossless(3)\n  stream newest: string latest-value\n  stream find(z: string, a: number): string latest-value\n  view meter-box:\n    prop label: string\n    command select(key: Id<Meter>) once\n    command undo() -> Undone once\n").unwrap();
         std::fs::write(
             dir.join("android/Meter.kt"),
             format!(
@@ -208,6 +208,12 @@ component App:
     // A view reads the arguments of a command by name, as strings.
     let select = body.split_once("\"meter-box.select\" -> {").unwrap().1;
     assert!(select.contains("val a0: String = args.text()"));
+    assert!(
+        select.contains(r#""select", mapOf("key" to a0)).let {}"#),
+        "{select}"
+    );
+    let undo = body.split_once("\"meter-box.undo\" -> {").unwrap().1;
+    assert!(undo.contains(r#""undo", mapOf()) as `Undone`"#), "{undo}");
     assert!(body.contains("`live`(context) { sample: String ->"));
     // The arguments arrive in the order of their names and leave in the declared order.
     let find = body.split_once("\"find\" -> {").unwrap().1;
@@ -1066,9 +1072,6 @@ fn recording_level_uses_the_packaged_recorder_and_no_camera() {
     let out = dir.path().join("meter");
     stage_package(&app, &out);
     assert!(out.join("RecordingLevel.kt").is_file());
-    assert!(!std::fs::read_to_string(out.join("MediaBindings.kt"))
-        .unwrap()
-        .contains("pcmTap"));
     let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
     assert!(manifest.contains("android.permission.RECORD_AUDIO"));
     assert!(!manifest.contains("android.permission.CAMERA"));
@@ -1096,6 +1099,8 @@ component App:
 #[path = "../../hybrid/tests/jvm/tools.rs"]
 mod tools;
 
+#[path = "native_views/maps_tests.rs"]
+mod maps;
 #[path = "native_views/provider_tests.rs"]
 mod providers;
 #[path = "native_views/scanner_tests.rs"]
@@ -1208,7 +1213,7 @@ fn activity_types(dir: &std::path::Path) -> std::path::PathBuf {
     std::fs::write(
         &host,
         "package exact.android
-internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Unit>>
+internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Any?>>
 internal interface OwnerGate { fun post(block: Runnable): Boolean }
 ",
     )

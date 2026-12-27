@@ -19,11 +19,14 @@ pub(crate) enum OriginCollection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OriginArchive {
     pub list_selection: bool,
+    /// The app hears `resize` or `intersect`.
+    pub geometry: bool,
     pub collection: OriginCollection,
     pub code: exact_plan::code_links::Archive,
     pub localized: bool,
     pub bundle_version: bool,
     pub system_spacing: bool,
+    pub text_language: bool,
 }
 
 impl OriginArchive {
@@ -33,7 +36,9 @@ impl OriginArchive {
             localized: exact_origin_state::time::reads_region(opened.plan()),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(opened.plan()),
             system_spacing: exact_core_plan::needs_system_spacing(opened.plan()),
+            text_language: exact_core_plan::text_language(opened.plan()),
             list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
+            geometry: exact_apple_stamp::classify::unlinked_geometry(opened.plan()).is_some(),
             code: exact_core_link::archive_code(opened.plan()),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
         })

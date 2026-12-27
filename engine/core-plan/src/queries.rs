@@ -16,6 +16,11 @@ pub fn uses_media_seek(plan: &Plan) -> bool {
     any_command(plan, |name, _| name == "fastSeek")
 }
 
+/// Whether an action skips the transitions of its update with `motion(transition="none")`.
+pub fn uses_motion_transaction(plan: &Plan) -> bool {
+    any_command(plan, |name, _| name == "motion")
+}
+
 /// Whether an Android host links the key route and the elements that take keys.
 pub fn routes_keys(p: &Plan) -> bool {
     crate::key_surfaces(p, &[EventKind::Key]).next().is_some()
@@ -191,6 +196,20 @@ pub fn direct_dialog_commands_required(plan: &Plan) -> bool {
         && any_command(plan, |name, argc| {
             candidate(name) && (name != "close" || argc != 0)
         })
+}
+
+/// Whether the plan has a dialog with `bind` (LLP 1259.003).
+pub fn binds_dialog(plan: &Plan) -> bool {
+    plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
+}
+
+/// Whether the handler clears the item of a dialog with `bind` (LLP 1259.003).
+/// `contract_syntax::BOUND_DIALOG_CLOSE` names the action.
+pub fn closes_bound_dialog(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
+    handler.event == EventKind::Close
+        && plan
+            .str(plan.action(handler.action).name)
+            .contains("@__dialog_close_")
 }
 
 /// Whether the text of a binding can pass `test`. A computed text can.

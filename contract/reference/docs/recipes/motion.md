@@ -64,16 +64,20 @@ component App:
   Leaving restores it.
 - **Keyframes:** literals or app `fn` on constants.
 - **Exit:** an `if` arm or `for` row leaves layout at once, inert; siblings use their layout
-  transitions. The exit must end. Unsupported in a screen being popped, and on Linux.
+  transitions. The exit must end. An element in a screen being popped plays none.
 - **Layout:** moves/resizes the surface; children take their final layout and ride with it, unscaled.
   Give the style to each neighbour that moves too.
 - **Shared element:** one `sharedElement` name on an element of each screen, or of each `if` arm.
-  Android flies it from the old box to the new one. iOS and macOS show the new box at once, and check warns.
+  Android flies it from the old box to the new one. A `text` with `-exact-layout-transition`
+  moves without scaling; put the style in both arms. iOS and macOS show the new box at once, and check warns.
   The web, Linux and Windows refuse it.
   Put the row id in the name: a name that two visible elements share does not fly.
 - **Expand/collapse:** keep content mounted in a clipped wrapper; toggle `height` between `"0px"` and `"auto"`. An `if` row appears at full size; siblings slide over it.
 - **JS target:** bound exit/layout values must be binding literals.
-- **Stagger:** use delays. After motion, use gated `after(ms, action)`.
+- **Stagger:** use delays. 
+- **After a motion:** `motion("card", then=advance)` in the action that starts it runs `advance`
+  once, also when nothing plays, and never after another action turns the motion around. Web only.
+  On another host use gated `after(ms, action)`.
 - **Reduced motion:** gate on `exactViewport()`; drive `prefer prefers-reduced-motion reduce`.
 - **Check:** `clock settle` ends it; `screenshot .exact/m.png over 600 every 50` films it.
 

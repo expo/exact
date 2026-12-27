@@ -73,7 +73,7 @@ component App:
 }
 
 #[test]
-fn only_the_web_and_apple_targets_read_an_event_stream() {
+fn a_target_without_a_stream_reader_refuses_the_declaration() {
     let app = App::new("event-stream-target");
     let source = r#"source updates() -> string:
   url "https://example.test/updates"
@@ -93,8 +93,8 @@ component App:
         ("ios", true),
         ("macos", true),
         ("android", false),
-        ("linux", false),
-        ("windows", false),
+        ("linux", true),
+        ("windows", true),
     ] {
         let mut args = PLAIN.to_vec();
         args.extend(["--target", target]);
@@ -115,6 +115,42 @@ component App:
     let errors = diagnostics(&app.run(&args), 1);
     let message = errors[0]["message"].as_str().unwrap();
     assert!(message.contains("must select one declared root resource"));
+}
+
+#[test]
+fn the_accept_header_of_a_stream_selects_ndjson_and_nothing_else() {
+    let app = App::new("event-stream-accept");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},
+          "event_streams":{"value":{"on_event":"record"}}}"#,
+    );
+    let rows = |header: &str| {
+        let source = format!(
+            r#"source updates(kind: string) -> string:
+  url "https://example.test/updates"
+{header}component App:
+  resource value = updates("application/x-ndjson") as shape string else empty()
+  state count = 0
+  action record:
+    count = count + 1
+  view:
+    text `${{count}} ${{value}}`
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        contract::Manifest::read(&app.0)
+            .unwrap()
+            .native_streams(&plan, true)
+    };
+    assert_eq!(rows("").unwrap(), "value record - - 60000 0 0");
+    let ndjson = rows("  header \"accept\" \"Application/X-NDJSON\"\n");
+    assert_eq!(ndjson.unwrap(), "value record - - 60000 0 1");
+    // The build chooses the reader, so an argument cannot name the format.
+    for value in ["application/json", "{kind}"] {
+        let refusal = rows(&format!("  header \"Accept\" \"{value}\"\n")).unwrap_err();
+        assert!(refusal.contains("`application/x-ndjson`"), "{refusal}");
+    }
 }
 
 #[test]
@@ -141,7 +177,11 @@ fn typescript_requires_tools_and_names_the_entry_that_refuses_the_module() {
     let errors = diagnostics(&run(), 1);
     assert_eq!(errors[0]["id"], "contract-ts-tools-missing");
     let msg = errors[0]["message"].as_str().unwrap();
-    assert!(msg.contains("EXACT_TS_TOOLS_DIR") && msg.contains("bin/exact-ts-build"));
+    let install = format!(
+        "cargo install --locked --path js/ts-build --root \"{}\"",
+        app.0.join("missing").display()
+    );
+    assert!(msg.ends_with(&install), "{msg}");
     assert!(!msg.contains("toolchain install"));
     // A widget whose kind happens to be "watch" is still a snapshot.
     app.write(
@@ -759,7 +799,7 @@ component App:
         [("@exact/maps".into(), "core".into())]
     );
     contract::check_plan_target(&plan, "ios", None, &file).unwrap();
-    for target in ["android", "linux", "windows", "tvos"] {
+    for target in ["linux", "windows", "tvos"] {
         let saved = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
         assert_eq!(saved[0].id, "contract-module-target-unsupported");
         let errors = diagnostics(&build(target), 1);
@@ -781,9 +821,12 @@ component App:
           map-marker id="b" coordinate=MapCenter(latitude=10, longitude=21) label="$250""#,
     );
     app.write("app.contract", &layers);
-    assert!(String::from_utf8_lossy(&build("web").stdout).contains("styleUrl"));
+    for target in ["android", "web"] {
+        let said = String::from_utf8(build(target).stdout).unwrap();
+        assert!(said.contains("styleUrl"), "{target}: {said}");
+    }
     app.write("app.json", r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#);
-    for target in ["ios", "macos", "web"] {
+    for target in ["ios", "macos", "android", "web"] {
         diagnostics(&build(target), 0);
     }
     let placed = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
@@ -875,7 +918,7 @@ component App:
         });
         checked.map_or_else(|errors| errors[0].to_string(), |()| String::new())
     };
-    for target in ["ios", "macos", "web"] {
+    for target in ["ios", "macos", "android", "web"] {
         assert_eq!(refusal(source, target), "", "{target}");
     }
     for (from, to, says) in [
@@ -907,7 +950,9 @@ component App:
     }
     let muted = source.replace("markers=old", "markers=old mapType=\"muted\"");
     assert_eq!(refusal(&muted, "ios"), "");
-    assert!(refusal(&muted, "web").contains("styleUrl"));
+    for target in ["android", "web"] {
+        assert!(refusal(&muted, target).contains("styleUrl"), "{target}");
+    }
 }
 
 fn conditional_markers(name: &str, declarations: &str, members: &str) {

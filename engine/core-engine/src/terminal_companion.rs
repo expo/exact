@@ -321,6 +321,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Frame(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_audio_reports, exact_media_seek))]
                     SeekMedia(..) => continue,
+                    #[cfg(exact_motion_transaction)]
+                    StillTransitions => continue,
+                    #[cfg(exact_motion_results)]
+                    AwaitMotion(..) => continue,
                     #[cfg(any(not(exact_core_product), exact_video_picture))]
                     FloatVideo(_) => continue,
                     #[cfg(any(not(exact_core_product), exact_reveal_results))]
@@ -383,6 +387,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Desktop input has a key name, separate Shift, Control, Alt and Meta
     /// states, and a repeat flag. A terminal supplies one encoded chord.
+    ///
+    /// The key goes from the focused element out, as on macOS (`dispatch_routed_key`).
     pub fn dispatch_display_key(
         &mut self,
         node: Option<u32>,
@@ -390,35 +396,70 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         key: &str,
         stroke: Option<([bool; 4], bool)>,
     ) -> Result<bool, String> {
-        let Some(session) = self.session.as_mut() else {
+        let Some(session) = self.session.as_ref() else {
             return Ok(false);
         };
         let reader = session.reader();
         let resolve = |n| self.view.numbers.resolve(&reader, n);
         let modal = modal_node.and_then(resolve);
-        let handles = |slot| session.handler(slot, EventKind::Key).is_some();
+        let handler = |slot| Some((slot, session.handler(slot, EventKind::Key)?));
+        let target = node.and_then(resolve);
+        let mut route = Vec::new();
+        if let Some(id) = target {
+            let dialog = reader.ancestor(id, |slot| {
+                route.extend(handler(slot).filter(|_| !self.view.slot_disabled(&reader, slot)));
+                Some(slot) == modal
+            });
+            // The focus can still be in the page when a dialog opens over it.
+            if modal.is_some() && dialog.is_none() {
+                route.clear();
+            }
+        }
         // A modal bounds the search and takes keys when it has no focused child.
-        let target = node
-            .and_then(resolve)
-            .and_then(|id| reader.ancestor(id, |slot| Some(slot) == modal || handles(slot)));
-        let roots = &self.view.sites.roots;
-        let chosen = match target.or(modal) {
-            Some(id) => handles(id).then_some(id),
-            None => roots.iter().copied().find(|&id| handles(id)),
-        };
-        let Some(slot) = chosen else { return Ok(false) };
+        if route.is_empty() {
+            let mut roots = self.view.sites.roots.iter().copied();
+            let outermost = match modal {
+                Some(id) => handler(id),
+                None => roots.find_map(handler),
+            };
+            route.extend(outermost.filter(|&(slot, _)| self.takes_keys(&reader, slot)));
+        }
+        if route.is_empty() {
+            return Ok(false);
+        }
+        if route.len() > 1 {
+            #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
+            let passes = exact_core_plan::bubbling_keys(&self.plan);
+            #[cfg(not(any(not(exact_core_product), exact_host_appkit, exact_key_routes)))]
+            let passes = alloc::collections::BTreeSet::new();
+            let last = route
+                .iter()
+                .position(|(_, action)| !passes.contains(action));
+            route.truncate(last.map_or(route.len(), |at| at + 1));
+        }
         let cmds_before = session.commands().len();
         let font_before = session.root_font_preference();
         let modals_before = session.open_modals().map(<[String]>::to_vec);
         let work_before = session.queued_terminal_work_count();
-        let changed = session
-            .dispatch_terminal_key(slot, key, || match stroke {
-                Some((held, repeat)) => {
-                    crate::carried::keyboard_record(key, held, ("", repeat, false))
-                }
-                None => crate::carried::keyboard_event(key, None).1,
-            })
-            .map_err(|e| format!("key dispatch failed: {e:?}"))?;
+        let mut changed = Vec::new();
+        for (at, (slot, _)) in route.into_iter().enumerate() {
+            if at > 0 && !self.key_goes_on(target, slot, modals_before.as_deref()) {
+                break;
+            }
+            let turn = self
+                .session
+                .as_mut()
+                .expect("a session delivers the key")
+                .dispatch_terminal_key(slot, key, || match stroke {
+                    Some((held, repeat)) => {
+                        crate::carried::keyboard_record(key, held, ("", repeat, false))
+                    }
+                    None => crate::carried::keyboard_event(key, None).1,
+                })
+                .map_err(|e| format!("key dispatch failed: {e:?}"))?;
+            changed.extend(turn);
+        }
+        let session = self.session.as_ref().expect("a session delivered the key");
         let acted = !changed.is_empty()
             || session.root_font_preference() != font_before
             || session.commands().len() > cmds_before
@@ -428,6 +469,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             self.after_companion_event(&changed);
         }
         Ok(acted)
+    }
+
+    /// Whether a key reaches `next` after an action heard it. An action that calls
+    /// `stopPropagation()`, opens or closes a dialog, or takes the focused element away ends it.
+    fn key_goes_on(&self, target: Option<SlotId>, next: SlotId, modals: Option<&[String]>) -> bool {
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
+        if session.stopped_key() {
+            return false;
+        }
+        let reader = session.reader();
+        let takes = |id| reader.get(id).is_some() && self.takes_keys(&reader, id);
+        session.open_modals() == modals && takes(next) && target.is_none_or(takes)
+    }
+
+    fn takes_keys(&self, reader: &exact_core::scene_delta::ReaderProjection, id: SlotId) -> bool {
+        !self.view.slot_disabled(reader, id) && !self.slot_inert(reader, id)
     }
 
     /// Programmatically close an open modal `id` without firing `EventKind::Cancel`.
@@ -444,6 +504,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn terminal_dialog_event(&mut self, node: u32, cancel: bool) -> Result<(), String> {
         use EventKind::{Cancel, Close};
         self.companion_event(node, if cancel { Cancel } else { Close }, None)
+    }
+
+    /// Whether an item opens the dialog (LLP 1259.003).
+    pub fn binds_dialog(&self, node: u32) -> bool {
+        let close = self
+            .mounted_node(node)
+            .and_then(|(session, id)| session.handler_row(id, EventKind::Close));
+        close.is_some_and(|row| exact_core_plan::closes_bound_dialog(&self.plan, &row))
     }
 
     pub fn terminal_handles_field(&self, node: u32, action: &FieldAction) -> bool {
@@ -642,6 +710,36 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     pub fn terminal_hover(&mut self, node: u32, entered: bool) -> Result<(), String> {
         self.companion_event(node, EventKind::Hover, Some(Value::Bool(entered)))
+    }
+
+    /// Send a mouse event to the element that the host chose.
+    #[cfg(feature = "pointer-events")]
+    pub fn terminal_pointer(
+        &mut self,
+        node: u32,
+        event: EventKind,
+        sample: PointerSample,
+    ) -> Result<(), String> {
+        let button = match event {
+            EventKind::Pointerdown | EventKind::Pointerup | EventKind::Pointercancel => 0.,
+            EventKind::Pointermove => -1.,
+            _ => return Err("invalid companion pointer event".into()),
+        };
+        // A mouse without a pressure sensor reports 0.5 while a button is down.
+        let (buttons, pressure) = if sample.pressed { (1., 0.5) } else { (0., 0.) };
+        let primary = self.plan.names_primary().then_some(Value::Bool(true));
+        let character = self.plan.names_character().then_some(Value::NONE);
+        let record = super::input::pointer_record(
+            "mouse",
+            sample.border.map(f64::from),
+            sample.client.map(f64::from),
+            button,
+            buttons,
+            pressure,
+            sample.modifiers,
+            [primary, character],
+        );
+        self.companion_dispatch(node, event, None, &[record])
     }
 
     /// Runs the action of a canvas for a text that its surface sent, or for why it ended.
@@ -872,6 +970,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                 );
                             }
                             EventKind::Hover => meta.has_hover = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointerdown => meta.pointer.down = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointermove => meta.pointer.moves = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointerup => meta.pointer.up = true,
+                            #[cfg(feature = "pointer-events")]
+                            EventKind::Pointercancel => meta.pointer.cancel = true,
                             #[cfg(feature = "shortcut-menu")]
                             EventKind::Contextmenu => meta.has_context = true,
                             EventKind::Key => meta.has_key = true,

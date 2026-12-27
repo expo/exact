@@ -139,8 +139,9 @@ internal fun fastCoreMask(capacities: List<Int>): Long {
 // A decoded whole frame will sync its dialogs before the UI can draw.
 internal inline fun <T> decodeScene(
     scheme: Boolean?,
+    palette: IntArray?,
     decode: () -> T,
-    show: (dark: Boolean, syncingDialogs: Boolean) -> Unit,
+    show: (scheme: Boolean?, palette: IntArray?, syncingDialogs: Boolean) -> Unit,
     refuse: (Throwable) -> T,
 ): T {
     val commands = try {
@@ -148,7 +149,7 @@ internal inline fun <T> decodeScene(
     } catch (error: Throwable) {
         return refuse(error)
     }
-    if (scheme != null) show(scheme, true)
+    if (scheme != null || palette != null) show(scheme, palette, true)
     return commands
 }
 

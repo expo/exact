@@ -1077,7 +1077,7 @@ final class SessionView: UIView {
             let rect = CGRect(x: 0, y: 0, width: 8, height: 8)
             let host = SessionView(frame: rect, identity: 1, exactApp: nil, isPrimary: true, rooted: true)
             GestureInput().checkLift(in: host, check)
-            checkVoice(s, check)
+            checkTransitions(s, check)
         }
         checkScalePivot(s, check)
         checkScrollHits(window, s, check)

@@ -39,6 +39,7 @@ pub(super) fn field_kind(action: &FieldAction) -> EventKind {
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
+        Files(wire) if wire.is_empty() => EventKind::Error,
         Change(_) | Control(_) | Choose(_) | Files(_) => EventKind::Change,
         Blur => EventKind::Blur,
         Submit => EventKind::Submit,
@@ -348,9 +349,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         kind: exact_scene::NativeEvent,
     ) -> Option<SlotId> {
         use exact_scene::NativeEvent as E;
-        // Finishing a drag or hover needs the original mount, even under a modal.
+        // Finishing a drag, hover or scroll needs the original mount, even under a modal.
         let finish = match kind {
-            E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd => native_kind(kind),
+            E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd | E::ScrollSnapChange => {
+                native_kind(kind)
+            }
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
@@ -826,6 +829,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(any(not(exact_core_product), exact_reveal_results))]
         if kind == NativeEvent::RevealEnd {
+            #[cfg(exact_motion_results)]
+            if let Some(verdict) = self.finish_motion(target.revision, request, value, writes) {
+                return verdict;
+            }
             return self.finish_reveal(request, value, writes);
         }
         #[cfg(any(not(exact_core_product), exact_text_ranges))]
@@ -1067,6 +1074,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::ScrollDragEnd => {
                 self.dispatch_scroll_drag_end(target, request, value, writes)
             }
+            #[cfg(exact_snap_changes)]
+            NativeEvent::ScrollSnapChange => {
+                self.dispatch_snap_change(target, request, value, writes)
+            }
             #[cfg(any(not(exact_core_product), exact_composition))]
             NativeEvent::MarkedInput
             | NativeEvent::CompositionStart
@@ -1277,6 +1288,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         #[cfg(not(exact_core_no_std))]
+        if event == EventKind::Close && self.retires_close(target.node) {
+            return Verdict::Dropped;
+        }
+        #[cfg(not(exact_core_no_std))]
         self.collect_before_cancel(event);
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
@@ -1414,6 +1429,7 @@ mod contact;
 
 #[cfg(any(
     exact_engine_development,
+    feature = "pointer-events",
     feature = "contact-input",
     all(exact_native, any(exact_host_appkit, exact_context_events))
 ))]

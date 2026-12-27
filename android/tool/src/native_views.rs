@@ -122,11 +122,16 @@ fn bindings(
                 .join(", ");
             let operation = &cmd.name;
             let target = fields.len();
-            let call = format!("command(\"{tag}\", a{target}, \"{operation}\", mapOf({pairs}))");
+            let mut call =
+                format!("command(\"{tag}\", a{target}, \"{operation}\", mapOf({pairs}))");
+            call += &match cmd.answers() {
+                true => format!(" as {}", codec(&cmd.result, "", 0)?.0),
+                false => ".let {}".into(),
+            };
             let target = TypeRef::String { max_bytes: None };
             fields.push(("target", Cow::Owned(target)));
             let name = format!("{}.{}", view.name, cmd.name);
-            calls.insert(name, (fields, &TypeRef::Unit, Some(call)));
+            calls.insert(name, (fields, &cmd.result, Some(call)));
         }
     }
     if calls.is_empty() {
@@ -387,6 +392,10 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         | scanner::ID = local::provider_interface(id)
         {
             granted(plan, id, &root)?;
+            continue;
+        }
+        if id == local::MAPS_PROVIDER {
+            maps::style(&crate::hybrid_verify::app_config(app)?, &root)?;
             continue;
         }
         if !local::app_owned(id) {
@@ -677,6 +686,13 @@ pub fn stage_hybrid(
                 sources += 1;
             }
             (schema, scanner::KOTLIN_PACKAGE.into(), Vec::new())
+        } else if id == local::MAPS_PROVIDER {
+            for (name, source) in maps::sources(plan, &config, &root)? {
+                write(dir, name, &*source)?;
+                sources += 1;
+            }
+            let schema = local::maps::projected(local::maps::has_layers(plan));
+            (schema, maps::KOTLIN_PACKAGE.into(), Vec::new())
         } else {
             if ext != id {
                 bail!("invalid local Android binding for {id}");
@@ -759,6 +775,9 @@ pub fn stage_hybrid(
     }
     if scanner::used(plan) {
         scanner::link(&mut libraries, dir, min_sdk)?;
+    }
+    if maps::used(plan) {
+        maps::link(&mut libraries, dir, min_sdk)?;
     }
     let playback =
         exact_core_link::android_background_playback(plan, config["audio_session"].as_str())?;
@@ -986,6 +1005,7 @@ mod channels;
 mod gradle;
 mod libraries;
 pub(crate) mod library;
+mod maps;
 pub(crate) mod network;
 pub(crate) mod protocol;
 pub(crate) mod push;

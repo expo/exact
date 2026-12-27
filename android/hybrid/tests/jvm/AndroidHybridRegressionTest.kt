@@ -96,6 +96,7 @@ object AndroidHybridRegressionTest {
         testOwnerSettleWaiters()
         testClosesWindow()
         testWindowScheme()
+        testPaletteHandover()
         testNativePress()
         testVectorIconReuse()
         testRoundedBoxClips()
@@ -773,7 +774,7 @@ object AndroidHybridRegressionTest {
         scene.nodes[6] = SceneNode(6).apply { kind = KIND_TEXT; text = "hidden"; flags = FLAG_COVERED }
         val painted = buildString { scene.textRuns(paragraph, accessible = false) { run, _ -> append(run.text) } }
         requireHybridEquals("Joined 📚", painted, "paint nested runs in order")
-        requireHybridEquals("Joined", scene.paragraphText(paragraph), "no synthetic spaces or hidden text")
+        requireHybridEquals("Joined", scene.paragraphText(paragraph, accessible = true), "no synthetic spaces or hidden text")
 
         val blue = 0xff0000ff.toInt()
         val run = scene.nodes.getValue(4)

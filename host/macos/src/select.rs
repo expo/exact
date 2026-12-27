@@ -214,14 +214,17 @@ selection_flags! {
         selection_events: true,
         mac_paragraph_menus: true derived(base.text_selection
             && plan.nodes.iter().any(|node| exact_core_plan::paragraph_context_menu(plan, &node))),
-        composition: true [shown] from handles(plan, &[Compositionend]),
+        composition: true [shown] from handles(plan, &[Compositionstart, Compositionend]),
         mac_file_drops: true [shown] derived(base.file_drops),
         paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
+        writing_suggestions: true [hint] from selection::writing_suggestions(plan),
         field_length: true from selection::field_length(plan),
         range_frames: true from exact_core_plan::uses_range_frame(plan),
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),
+        swipe_toggles: true from presentation::has_swipe_toggles(plan),
+        text_language: true from exact_core_plan::text_language(plan),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
         popover_anchor: true from selection::mac_popover_anchor(plan),
@@ -257,7 +260,8 @@ selection_flags! {
         clipboard_writer: true from exact_core_plan::clipboard_writer_required(plan),
         header_default: true [hint] from selection::header_default(plan),
         title_segments: true from selection::headers::controls(plan).segments,
-        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint]),
+        button_hints: true [hint] from selection::native_property(plan, &[PropId::AccessibilityHint, PropId::AccessibilityInputLabels]),
+        access_options: true from exact_core_plan::access_options(plan),
         invokers: true,
         interest: true [input] from selection::native_property(plan, &[PropId::Interestfor]),
         file_picker: true from selection::native(plan, "File"),
@@ -342,7 +346,7 @@ selection_flags! {
         default_focus: true from exact_core_plan::default_focus(plan),
         access_actions: true from exact_core_plan::access_actions(plan),
         access_details: true from exact_core_plan::access_details(plan),
-        speak_as: true from exact_core_plan::speak_as(plan),
+        spoken_ranges: true from selection::spoken_ranges(plan),
         stepper: true from exact_core_plan::needs_stepper(plan),
         range_text: true from exact_core_plan::needs_slider_text(plan),
         own_spinbutton: true from exact_core_plan::own_spinbutton(plan),
@@ -429,6 +433,7 @@ selection_flags! {
         prompt_fields: true,
         alert_default: true [hint] from selection::alert_default(plan),
         critical_alerts: true from exact_core_plan::critical_alert(plan),
+        alert_icon: true,
         alert_checkboxes: true,
         dialog_commands: true from exact_core_link::dialog_commands_required(plan),
         dialog_sheets: true,
@@ -443,6 +448,7 @@ selection_flags! {
         select_text: true,
         field_selection: true,
         textarea_input: true,
+        composition_start: true from handles(plan, &[Compositionstart]),
         document_selection: true,
         label_selection: false,
         range_frame: true derived(base.field && exact_core_plan::uses_range_frame(plan)),
@@ -472,7 +478,9 @@ selection_flags! {
             .any(|b| b.is_prop(PropId::Href) && b.direct_text(plan) != Some(""))
             || ["Button", "Pressable"].iter().any(|kind| selection::native(plan, kind))
             || exact_core_plan::native_tables::listeners(plan, Press)
-                .any(|(_, node)| [NodeType::View as u8, NodeType::Text as u8].contains(&node.node_type)),
+                .any(|(_, node)| [NodeType::View as u8, NodeType::Text as u8].contains(&node.node_type))
+            || exact_core_plan::app_region(plan),
+        app_region: true from exact_core_plan::app_region(plan),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
         links: true => "macosHasLinks" from selection::appkit::links(plan),
         external_links: true from exact_core_plan::plan_uses_hrefs(plan),
@@ -525,13 +533,18 @@ selection_flags! {
                 && (base.tier2 || !exact_core_plan::paragraph_context_menu(plan, &node)))),
         character_ranges: true from plan.names_character(),
         definitions: false from local::shows_definitions(plan),
-        focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout]),
+        focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout])
+            // A field reports its own editing. Any other element is seen by the window alone.
+            || [Focus, Blur].iter().any(|&event| exact_core_plan::native_tables::listeners(plan, event)
+                .any(|(_, node)| node.node_type != NodeType::TextInput as u8)),
         field_keys: true [input] derived(base.key_capture || base.focus_events || handles(plan, &[Key, Keyup, Focus, Blur])),
         key_releases: true from handles(plan, &[Keyup]),
+        modifier_keys: true from handles(plan, &[Key, Keyup, Keycapture]),
         editor_keys: true,
         // A field, Tab or a bound list answers a key after the app, which can prevent it.
         held_keys: true,
         key_capture: true from handles(plan, &[Keycapture]),
+        list_delete: true from handles(plan, &[Delete]),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
         video: true [hint] from exact_core_link::plan_uses_video(plan),
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
@@ -745,6 +758,7 @@ pub(crate) fn select_with_modules(
         || s.archive_plan.interest;
     s.dialog_sheets = s.dialogs && selection::dialog_sheet(plan);
     s.prompt_fields = s.dialogs && s.field && selection::prompt_fields(plan);
+    s.alert_icon = s.dialogs && images && exact_core_plan::alert_icon(plan);
     s.alert_checkboxes = s.dialogs && s.form_controls && exact_core_plan::alert_checkboxes(plan);
     (s.layout_transitions, s.transitions, s.transform) = selection::appkit::motion(plan);
     s.native_chain |= s.auxiliary_areas;

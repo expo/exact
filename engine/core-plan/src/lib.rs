@@ -150,13 +150,14 @@ pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
-    any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
-    dialog_commands_required, direct_dialog_commands_required, document_command,
-    document_commands_required, frame_command, haptic_commands_required, has_app_sources,
-    hears_paste, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
-    open_url_required, opens_find, paste_html_required, root_font_command_required, route_sheets,
-    routes_keys, share_html_required, share_required, shares_stream, shares_streams,
-    sounds_required, surface_resource_reads, uses_media_seek, uses_range_frame,
+    any_command, app_source_names, app_sources, back_guards_required, binds_dialog,
+    closes_bound_dialog, delivery_check_key, dialog_commands_required,
+    direct_dialog_commands_required, document_command, document_commands_required, frame_command,
+    haptic_commands_required, has_app_sources, hears_paste, list_seek_required,
+    modal_back_required, needs_dialogs, never_wakes, open_url_required, opens_find,
+    paste_html_required, root_font_command_required, route_sheets, routes_keys,
+    share_html_required, share_required, shares_stream, shares_streams, sounds_required,
+    surface_resource_reads, uses_media_seek, uses_motion_transaction, uses_range_frame,
     uses_scroll_metrics, FRAME_EVENTS,
 };
 mod button_subtitles;
@@ -175,13 +176,14 @@ pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
 pub use runs::{any_run, inline_pills, pads_runs, run_binds, symbol_runs};
 pub use sites::literal_text;
 pub use sites::{
-    alert_checkboxes, bound_overflow, bound_overflows, button_box, canvas_keyboard, clock_minutes,
-    cuts_middle, disclosures, enclosing_row, file_inputs, follows_box_around, gaps_lines, handles,
-    hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, mount_parents,
-    names_shortcut, needs_clips, needs_date_picker, needs_slider_text, needs_switch,
-    needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title, plain_line,
-    pressed_look, pressed_row, pressed_rows, range_input, range_inputs, scroll_drags,
-    shrinks_one_line, sizing_titles, vertical_input, BindingKey, Site,
+    alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
+    clock_minutes, cuts_middle, disclosures, enclosing_row, file_input, file_inputs,
+    follows_box_around, gaps_lines, handles, hosts_spinbutton, is_own_spinbutton, key_surfaces,
+    keyboard_dismissal, mount_parents, names_shortcut, needs_clips, needs_date_picker,
+    needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
+    own_spinbutton, permanent_title, plain_line, pressed_look, pressed_row, pressed_rows,
+    range_input, range_inputs, scroll_drags, shrinks_one_line, sizing_titles, snap_changes,
+    vertical_input, BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -290,12 +292,12 @@ pub use exact_core_data::viewport as viewport_data;
 pub use links::{
     bound_clips, keyed_regions_with, needs_layout, regions_with, BodyLink, ClipUnit, IntoPlan,
     KeptLinks, LaunchRoute, PlanInput, PlanRef, Product, RegionOccurrence, RegionOccurrences,
-    RegionRender, RegionShape, Repeated, RouteLinks, RouterCheck, RunLink, SourceLinks, ThemeLink,
-    BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CLIPBOARD_WRITER, CLIPS, COMPONENTS, CONTROLS,
-    DECODE_COMPONENTS, DISPLAY_TOGGLE, DYNAMIC_SOURCES, GUARD_CALLS, HIDDEN_TEXT, HOST_COMMANDS,
-    HTTP_SENDS, IMAGES, IMAGE_ERRORS, KEYED_REGIONS, LAUNCH_ROOTED, LISTS, MOUNTED_STYLE,
-    MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK, PAGINATED, PAINT_ORDER,
-    POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES, SCHEDULED,
+    RegionRender, RegionShape, Repeated, RootLists, RouteLinks, RouterCheck, RunLink, SourceLinks,
+    ThemeLink, BORDERS, BOUND_STYLE, CALL_SENDS, CARRIED, CLIPBOARD_WRITER, CLIPS, COMPONENTS,
+    CONTROLS, DECODE_COMPONENTS, DISPLAY_TOGGLE, DYNAMIC_SOURCES, GUARD_CALLS, HIDDEN_TEXT,
+    HOST_COMMANDS, HTTP_SENDS, IMAGES, IMAGE_ERRORS, KEYED_REGIONS, LAUNCH_ROOTED, LISTS,
+    MOUNTED_STYLE, MUTATION_OWNERS, NATIVE_BAR, OPTIONAL_DISPLAY, ORIENTATIONLOCK, PAGINATED,
+    PAINT_ORDER, POSITION_CHOICES, PROPERTY_WORDS, READS, REGIONS, ROOT_FONT, ROUTES, SCHEDULED,
     SCHEDULED_HTTP_SENDS, SCROLL_ACTIONS, SOURCES, STATEFUL, STYLED, STYLE_MASK, TABS, TEXT_ROOT,
     THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
@@ -544,6 +546,15 @@ pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
 }
 
+/// Whether a range, or a text field, names suggestions with `list`.
+pub fn suggests(plan: &Plan, range: bool) -> bool {
+    plan.nodes.iter().any(|n| {
+        let control = n.node_type == exact_schema::NodeType::Control as u8;
+        control == range
+            && (n.bindings.iter()).any(|id| plan.binding(id).is_prop(crate::vocab::PropId::List))
+    })
+}
+
 /// Whether an element offers the presses of other buttons to assistive technology.
 pub fn access_actions(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActions)
@@ -580,14 +591,55 @@ pub fn speak_as(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilitySpeakAs)
 }
 
+/// Whether a box moves the window by its empty space.
+pub fn app_region(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AppRegion)
+}
+
 /// Whether an element can fly in from another place (LLP 1013.000).
 pub fn shared_elements(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::SharedElement)
 }
 
+/// Whether a `:hover` block writes something that a native host draws. It draws no
+/// `box-shadow` and no `outline`.
+pub fn hover_looks(plan: &Plan) -> bool {
+    use crate::vocab::StyleId as S;
+    let looks = plan.looks.iter().filter(|look| look.held() == 1);
+    let rows = looks.flat_map(|look| look.bindings.iter());
+    rows.filter_map(|id| plan.binding(id).style_id()).any(|id| {
+        matches!(
+            id,
+            S::BackgroundColor
+                | S::TextColor
+                | S::Opacity
+                | S::Scale
+                | S::BorderColorTop
+                | S::BorderColorRight
+                | S::BorderColorBottom
+                | S::BorderColorLeft
+        )
+    })
+}
+
 /// Whether an element declares the language of the texts in it.
 pub fn text_language(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::Lang)
+}
+
+/// Whether an element has a setting that only the accessibility of Apple's platforms reads.
+pub fn access_options(plan: &Plan) -> bool {
+    input_labels(plan) || activation_point(plan)
+}
+
+/// Whether a button has other names for Voice Control.
+pub fn input_labels(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityInputLabels)
+}
+
+/// Whether an element says where VoiceOver's touch starts.
+pub fn activation_point(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityActivationPoint)
 }
 
 /// Whether a `scroll` draws its content past the edges beside its axis.
@@ -807,9 +859,10 @@ impl Links {
         let clipboard_writer = self.property_mask & CLIPBOARD_WRITER != 0
             && (host.supports_clipboard()
                 || host == AdmissionHost::Portable && self.clipboard.is_some());
+        let desktop = matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk);
         let routes = appkit
-            || (uikit || host == AdmissionHost::AndroidCanvas)
-                && cfg!(any(not(exact_native), exact_key_routes));
+            || desktop && cfg!(not(exact_core_product))
+            || cfg!(any(not(exact_native), exact_key_routes));
         let players = AUDIO_REPORTS && (apple || host == AdmissionHost::AndroidCanvas);
         let image_errors = apple
             || players
@@ -929,9 +982,8 @@ impl Links {
                 .or_else(|| (SELECT & CARRIED != 0).then(|| support::screen(host, key, self.property_mask)).flatten())
                 .or_else(|| metadata(uikit && key == "handlers.event.selectionchange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.scrolldragstart"))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && key == "handlers.event.scrolldragend"))
-                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
-                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && key == "handlers.event.compositionstart"))
+                .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
+                .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
                 .or_else(|| metadata(RANGE_FRAMES && apple && key == "stdlib.rangeFrame"))
@@ -948,6 +1000,8 @@ impl Links {
                 .or_else(|| metadata((appkit || authored) && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointermove" | "handlers.event.pointerup")))
                 .or_else(|| metadata(authored && key == "handlers.event.pointercancel"))
+                // A list with `bind`, which the other hosts refuse, has it.
+                .or_else(|| metadata((apple || authored) && key == "handlers.event.delete"))
                 // A range tells the start and the end of a press. The walk refuses other elements.
                 .or_else(|| metadata(host == AdmissionHost::Gtk && matches!(key,
                     "handlers.event.pointerdown" | "handlers.event.pointerup" | "handlers.event.pointercancel")))
@@ -956,6 +1010,8 @@ impl Links {
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
                     "command.fastSeek" => (apple && AUDIO_REPORTS) || (support::SEEK_ROWS && host == AdmissionHost::AndroidCanvas),
+                    "command.motion" => support::MOTION_ROWS && host == AdmissionHost::AndroidCanvas,
+                    "command.motion.then" => support::MOTION_RESULTS,
                     "command.requestPictureInPicture" | "command.exitPictureInPicture" => apple && VIDEO_PICTURE,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView.then" | "command.setSelectionRange.then" => apple && REVEAL_RESULTS,
@@ -1154,7 +1210,7 @@ pub use columns::TAB_COLUMNS;
 use exact_core::layout_seam::Constraints;
 pub use state::{
     delivered_interval, delivered_regions, delivered_rows, delivered_tabs, delivering, delivers,
-    DeliveredRegion, DELIVERED,
+    rows_beside, DeliveredRegion, DELIVERED,
 };
 pub use tabs::{tab_panels, tab_regions_with, tab_regions_without_windows, TAB_REGIONS};
 #[cfg(test)]
