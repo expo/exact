@@ -376,6 +376,45 @@ component Card:
     }
 }
 
+/// Each page of this app has a document of its own, which starts from the first values.
+#[test]
+fn a_page_shows_a_state_that_only_another_page_writes() {
+    let app = |view: &str| {
+        format!(
+            r#"routes nav:
+  home "/" render=build
+  other "/other" render=build
+component App:
+  state count = 3
+  action add:
+    count = count + 1
+  view:
+    column:
+{view}"#
+        )
+    };
+    let home = "      if top(nav).name == \"home\":\n        text `Count ${count}`\n";
+    let sources = [
+        app(&format!(
+            "{home}      if top(nav).name == \"other\":\n        button \"Add\" press=add\n"
+        )),
+        // No route reaches the last branch, which has the only writer.
+        app(&format!(
+            "{home}      elif top(nav).name == \"other\":\n        text \"Other\"\n      else:\n        button \"Never\" press=add\n"
+        )),
+    ];
+    for source in &sources {
+        for development in [false, true] {
+            let (_temp, mut request) = crate::regressions_tests::fixture(source);
+            request.development = development;
+            let result = build(&request);
+            assert_eq!(result.exit_code, 0, "{source}\n{:?}", result.findings);
+            let home = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+            assert!(home.contains("Count 3"), "{home}");
+        }
+    }
+}
+
 #[test]
 fn seeded_missing_handlers_are_named_by_place_and_event() {
     let rows: String = (0..13)
