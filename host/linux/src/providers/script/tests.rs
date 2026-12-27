@@ -241,4 +241,14 @@ fn seeded_app_ts_passes_the_checks_that_contract_does() {
     editor.finish(Ok("edited".into()));
     assert!(d.reply().1.unwrap().contains("UserActivationRequired"));
     assert!(rx.try_recv().is_err());
+
+    // The window dismisses its editor when nothing can send it a notice any more.
+    d.call(1, "a", true);
+    let Notice::Open(editor) = rx.recv_timeout(LIMIT).unwrap() else {
+        panic!("expected an editor")
+    };
+    drop(d.services);
+    let ended = rx.recv_timeout(LIMIT).err();
+    assert_eq!(ended, Some(mpsc::RecvTimeoutError::Disconnected));
+    assert!(!editor.live());
 }
