@@ -453,11 +453,11 @@ impl Slide {
             for &at in marks {
                 self.widget.add_mark(at, gtk4::PositionType::Bottom, None);
             }
-            // Marks make the slider taller, and layout gives it the height of a plain one.
+            // Put the spare padding above the thumb. The marks already leave room below it.
             let padding = if marks.is_empty() {
                 ""
             } else {
-                "padding-top: 2px; padding-bottom: 2px;"
+                "padding-top: 4px; padding-bottom: 0;"
             };
             self.padding
                 .borrow_mut()

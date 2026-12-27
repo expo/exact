@@ -534,6 +534,8 @@ async fn fit_thumbs() {
         "{boxes:?} {needs:?}"
     );
     assert_eq!(boxes[2], 20.);
+    let ticks = parts(hand.0.upcast_ref(), "indicator");
+    assert_eq!(ticks[1].len(), 3);
     for level in [0, 100] {
         if level == 100 {
             hand.click("1", "Most").await;
@@ -543,7 +545,10 @@ async fn fit_thumbs() {
             let room = room(slider);
             let mut parts = Vec::<Widget>::new();
             all(slider.upcast_ref(), &mut parts);
-            for part in parts.iter().filter(|w| w.css_name() == "slider") {
+            for part in parts
+                .iter()
+                .filter(|w| matches!(w.css_name().as_str(), "slider" | "indicator"))
+            {
                 let at = part.compute_bounds(slider).unwrap();
                 assert!(room.contains_rect(&at), "{at:?} in {room:?}");
             }
