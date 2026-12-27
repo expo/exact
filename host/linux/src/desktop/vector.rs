@@ -282,4 +282,4 @@ impl Graphic {
 
 #[cfg(test)]
 #[path = "vector_tests.rs"]
-mod tests;
+pub(super) mod tests;

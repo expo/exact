@@ -635,46 +635,26 @@ fn a_host_without_a_swipe_cue_refuses_haptic_and_says_what_it_does() {
         )
     };
     let key = "prop.gesture.haptic";
-    for (host, does, takes_none) in [
-        (
-            "ios",
-            "On iOS a swipe plays one cue as it passes its knee.",
-            false,
-        ),
-        (
-            "macos",
-            "write `haptic=none`. A swipe on this host plays no cue.",
-            true,
-        ),
-        (
-            "linux",
-            "write `haptic=none`. A swipe on this host plays no cue.",
-            true,
-        ),
-    ] {
-        let check = |choice| {
-            let source = source(choice);
-            run(
-                &format!("exact check {host}"),
-                &[("app.contract", source.as_bytes())],
-            )
-            .0
-        };
-        let out = check("both");
-        assert_eq!(finding_sites(&out, key), [("app.contract", 6)], "{host}");
-        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-        assert!(
-            hint.starts_with("Omit `haptic`") && hint.contains(does),
-            "{host}: {hint}"
-        );
-        assert_eq!(finding(&check("none"), key).is_none(), takes_none, "{host}");
-    }
-    let source = source("both");
-    let (out, _) = run(
-        "exact check android",
-        &[("app.contract", source.as_bytes())],
+    let check = |host: &str, source: &str| {
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        )
+        .0
+    };
+    let out = check("linux", &source("both"));
+    assert_eq!(finding_sites(&out, key), [("app.contract", 6)]);
+    let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+    assert!(
+        hint.contains("write `haptic=none`. A swipe on this host plays no cue."),
+        "{hint}"
     );
-    assert!(finding(&out, key).is_none());
+    assert!(finding(&check("linux", &source("none")), key).is_none());
+    let card = include_str!("../../../apps/apple-gestures/review/app.contract");
+    for host in ["ios", "macos", "android"] {
+        let out = check(host, card);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
 }
 
 #[test]

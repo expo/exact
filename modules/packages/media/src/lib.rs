@@ -440,7 +440,7 @@ pub fn schema() -> ModuleSchema {
                 result: TypeRef::String {
                     max_bytes: Some(1024),
                 },
-                errors: vec!["CameraUnavailable".into()],
+                errors: vec!["CameraUnavailable".into(), "PermissionDenied".into()],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "camera")],
                 coordinators: vec![],
                 contention: ContentionPolicy::Queue,

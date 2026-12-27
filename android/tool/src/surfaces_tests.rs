@@ -86,6 +86,52 @@ fn the_library_holds_the_types_of_app_json_and_no_game() {
     assert!(!out.exists());
 }
 
+/// Cargo stops at a crate without source, after the bake has written its program.
+#[test]
+fn the_library_and_the_bake_take_a_changed_app_lock_and_keep_an_unchanged_one() {
+    let root = workspace().unwrap();
+    let surfaces = app(json!({"surfaces": {"meter": METER}}));
+    let dir = surfaces.path();
+    fs::write(dir.join("Cargo.toml"), "[package]\nname = 'meter-view'\n").unwrap();
+    let plan = dir.join("app.plan");
+    let saved = json!({"digest": "", "role": "app", "importer": "", "packages": {}});
+    fs::write(contract::package_admission_path(&plan), saved.to_string()).unwrap();
+    let game = app(json!({"worlds": {"world": "exact-game-plant-life"}}));
+
+    let table = dir.join("table");
+    let world = game.path().join("table");
+    let locks = [&table, &table.join("bake-meter_view"), &world].map(|at| at.join("Cargo.lock"));
+    let build = |version: &str| {
+        let lock =
+            format!("version = 4\n\n[[package]]\nname = \"pinned\"\nversion = \"{version}\"\n");
+        for app in [dir, game.path()] {
+            fs::write(app.join("Cargo.lock"), &lock).unwrap();
+        }
+        assert!(surfaces::generate(&root, dir, &table).unwrap());
+        let why = surfaces::bake(&root, dir, &plan, &table, &dir.join("built")).unwrap_err();
+        assert!(why.contains("meter_view must also build"), "{why}");
+        crate::generate_world_table(&root, game.path(), &world)
+            .unwrap()
+            .unwrap();
+        lock
+    };
+    let first = build("1.0.0");
+    // Cargo adds the packages of the written crate.
+    let resolved = format!("{first}\n[[package]]\nname = \"added\"\nversion = \"0.1.0\"\n");
+    for lock in &locks {
+        assert_eq!(fs::read_to_string(lock).unwrap(), first);
+        fs::write(lock, &resolved).unwrap();
+    }
+    build("1.0.0");
+    for lock in &locks {
+        assert_eq!(fs::read_to_string(lock).unwrap(), resolved, "{lock:?}");
+    }
+    let second = build("2.0.0");
+    for lock in &locks {
+        assert_eq!(fs::read_to_string(lock).unwrap(), second, "{lock:?}");
+    }
+}
+
 #[test]
 fn a_canvas_needs_its_type_in_app_json_and_only_a_surface_raises_errors() {
     let compile = |canvas: &str| {

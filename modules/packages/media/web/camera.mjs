@@ -129,7 +129,10 @@ export function createCameraMediaSession(context = {}) {
       };
       signal?.addEventListener("abort", end, { once: true });
       try {
-        mine.stream = await mediaDevices.getUserMedia({ audio: false, video: true });
+        mine.stream = await mediaDevices.getUserMedia({ audio: false, video: true }).catch((err) => {
+          if (err?.name !== "NotAllowedError") throw err;
+          throw makeError("PermissionDenied", "Allow the camera for this page in the browser");
+        });
         ensureCurrent();
         const blob = await captureFrameBlob(mine.stream, { ImageCaptureCtor, doc });
         ensureCurrent();

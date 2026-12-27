@@ -195,13 +195,14 @@ for (const engine of Object.keys(ENGINES)) {
   }, 180_000);
 }
 
-const EXPECTED_CHECKS = 176;
+const EXPECTED_CHECKS = 179;
 
 /** One guard removed from a served adapter, and the check written for it. */
 const SEEDS = [
   { tag: "browser-opener", file: "in-app-browser/web/in-app-browser.mjs", edits: [["tab.opener = null;", ""]], fails: "in-app-browser: the tab has no opener" },
   { tag: "browser-listener", file: "in-app-browser/web/in-app-browser.mjs", edits: [['signal?.removeEventListener("abort", cancel);', ""]], fails: "in-app-browser: destroy leaves no listener or interval" },
   { tag: "contacts-cause", file: "contacts/web/contacts.mjs", edits: [["if (!contacts?.select)", "if (false)"]], fails: "contacts: a browser without a picker says so" },
+  { tag: "contacts-lacks", file: "contacts/web/contacts.mjs", edits: [[".catch(error => explain(contacts, properties, error))", ""]], fails: "contacts: a picker without addresses is named" },
   { tag: "contacts-abort", file: "contacts/web/contacts.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "contacts: an abort ends a waiting call" },
   { tag: "location-denied", file: "location/web/location.mjs", edits: [['1: "denied"', '1: "unavailable"']], fails: "location: error 1 answers denied without a position" },
   { tag: "location-abort", file: "location/web/location.mjs", edits: [['signal?.addEventListener("abort", cancel, {once: true});', ""]], fails: "location: an abort cancels a waiting request" },

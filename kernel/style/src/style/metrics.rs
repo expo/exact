@@ -276,6 +276,10 @@ mod tests {
                     "{}",
                     m.name
                 );
+            } else if m.name == "grouped-cell-min-height" {
+                assert_eq!(m.ios, Text("-exact-list-cell-height"));
+                assert_eq!(m.web, Number(52.));
+                assert_eq!(m.macos, Number(36.));
             } else if m.name == "grouped-list-bottom" {
                 assert_eq!(m.ios, Number(20.0));
                 assert_eq!(
@@ -485,7 +489,7 @@ mod tests {
             assert_eq!(m.length, by_name, "{}", m.name);
             marked += usize::from(m.length);
         }
-        assert_eq!(marked, 62);
+        assert_eq!(marked, 63);
         // A `length` row is a length too; a `number` row is not.
         assert!(METRICS
             .iter()

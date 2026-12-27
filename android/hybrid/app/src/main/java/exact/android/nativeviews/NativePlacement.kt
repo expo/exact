@@ -161,10 +161,7 @@ internal class NativeBinding(
     var topPx: Int = Int.MIN_VALUE
     var widthPx: Int = -1
     var heightPx: Int = -1
-    var rTLPx: Float = -1f
-    var rTRPx: Float = -1f
-    var rBRPx: Float = -1f
-    var rBLPx: Float = -1f
+    var radiiPx: FloatArray? = null
     var alpha: Float = 1f
     var scale: Float = 1f
     var scaleY: Float = 1f
@@ -288,8 +285,8 @@ internal class NativeBinding(
         val h = heightPx.toFloat()
         val alpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
         val save = if (alpha < 255) canvas.saveLayerAlpha(0f, 0f, w, h, alpha) else canvas.save()
-        if (maxOf(rTLPx, rTRPx, rBRPx, rBLPx) > 0.5f) {
-            val radii = floatArrayOf(rTLPx, rTLPx, rTRPx, rTRPx, rBRPx, rBRPx, rBLPx, rBLPx)
+        val radii = radiiPx
+        if (radii != null) {
             canvas.clipPath(Path().apply { addRoundRect(0f, 0f, w, h, radii, Path.Direction.CW) })
         } else {
             canvas.clipRect(0f, 0f, w, h)
