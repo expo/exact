@@ -90,7 +90,7 @@ pub mod forms;
 mod host_commands;
 #[cfg(all(
     exact_native,
-    any(exact_android_frames, exact_mac_frames),
+    any(exact_android_frames, exact_document_commands),
     not(exact_core_no_std)
 ))]
 pub use host_commands::FrameCommand;

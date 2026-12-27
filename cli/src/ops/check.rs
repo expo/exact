@@ -558,6 +558,7 @@ fn check_report(
             return None;
         }
         let compiled = session.check_target(&path, request.host, &mut report.files);
+        let mut account = false;
         let (plan, map, is_origin) = match compiled {
             Ok(Ordinary(plan, map)) if host == "ios" => {
                 match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
@@ -579,6 +580,7 @@ fn check_report(
                 }
             }
             Ok(Collection(coll)) => {
+                account = coll.plan.account_partition().is_some();
                 let admission = match host {
                     "linux" => {
                         super::linux::collection(&coll.map, coll.envelope, &coll.plan, false, false)
@@ -622,6 +624,21 @@ fn check_report(
                 None
             }
         }?;
+        let untold = match host {
+            "ios" if is_origin => Some("An iPhone app with a collection"),
+            "macos" if account => Some("A Mac app with an account collection"),
+            _ => None,
+        };
+        if let Some(app) = untold {
+            let ctx = admit::AdmissionContext {
+                plan: &plan,
+                map: &map,
+                // The loop below reads the files of these findings from the app's folder.
+                cwd: map.compiled_app_root(),
+                host,
+            };
+            target_findings.extend(admit::untold_languages(&ctx, app));
+        }
         if host == "macos"
             && (!direct_profile(request) || request.flags.get("unsigned") == Some(&true))
         {
@@ -1034,6 +1051,18 @@ fn check_report(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
+        if matches!(host, "linux" | "windows") {
+            for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
+                let name = key.trim_start_matches("prop.");
+                let hint = format!("Remove `{name}` or use a video on the web, iOS or macOS.");
+                refuse(
+                    format!("The `{host}` host cannot play part of a video. {hint}"),
+                    Some(key.into()),
+                    Some(hint),
+                    [AdmissionSite::Binding(id)].into(),
+                );
+            }
+        }
         if host == "windows" {
             for refusal in super::windows::check(app_dir, map, &plan) {
                 refuse(

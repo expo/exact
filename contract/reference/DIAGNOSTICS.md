@@ -8818,6 +8818,13 @@ component A:
 4:7 [lower-scroll-unbounded] `scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column
 ```
 
+### `lower-scroll-zoom-child`
+
+```text
+`…` moves and scales this element, so `…` cannot be on it. Put it on an element inside, or remove `…`
+`…` zooms one child. Put the photo alone in the `scroll`, or put everything that zooms in one `column`
+```
+
 ### `lower-search-tab-last`
 
 ```contract
