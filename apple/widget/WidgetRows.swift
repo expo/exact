@@ -16,9 +16,9 @@ private func saved(_ kind: String) -> [SavedRow] {
 
 /// The build writes one type for each kind.
 protocol WidgetRow: AppEntity where ID == String {
-  static var kind: String { get }
+  static func kind() -> String
   /// The name of one row, which stands for a row that the list no longer has.
-  static var name: String { get }
+  static func name() -> String
   init(id: String, title: String, detail: String?)
 }
 
@@ -29,7 +29,7 @@ extension WidgetRow {
 
   /// The rows within `parent`, or all without one, that hold `text`.
   static func offered(_ text: String = "", within parent: String? = nil) -> [Self] {
-    let rows = saved(kind).filter { row in
+    let rows = saved(kind()).filter { row in
       let texts = [row.title, row.description].compactMap(\.self)
       return (parent == nil || row.within == nil || row.within == parent)
         && (text.isEmpty || texts.contains { $0.localizedStandardContains(text) })
@@ -39,15 +39,15 @@ extension WidgetRow {
 
   /// iOS asks for a chosen row again, and forgets the choice without an answer.
   static func chosen(_ ids: [String]) -> [Self] {
-    let rows = saved(kind)
+    let rows = saved(kind())
     return ids.map { id in
-      rows.first { $0.id == id }.map(Self.init) ?? Self(id: id, title: name, detail: nil)
+      rows.first { $0.id == id }.map(Self.init) ?? Self(id: id, title: name(), detail: nil)
     }
   }
 
   /// The chosen `id`, or nil when the app's list has it within another parent.
   static func kept(_ id: String?, within parent: String?) -> String? {
-    guard let id, let parent, let other = saved(kind).first(where: { $0.id == id })?.within
+    guard let id, let parent, let other = saved(kind()).first(where: { $0.id == id })?.within
     else { return id }
     return other == parent ? id : nil
   }

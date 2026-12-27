@@ -54,8 +54,8 @@ pub(super) fn entity(kind: &EntityKind, widgets: &[&Widget]) -> String {
         "struct Row_{row}: WidgetRow {{\n\
          \x20 static let typeDisplayRepresentation: TypeDisplayRepresentation = {title}\n\
          \x20 static let defaultQuery = Rows_{row}()\n\
-         \x20 static let kind = {kind}\n\
-         \x20 static let name = {title}\n\
+         \x20 static func kind() -> String {{ {kind} }}\n\
+         \x20 static func name() -> String {{ {title} }}\n\
          \x20 let id, title: String\n\
          \x20 let detail: String?\n\
          \x20 var displayRepresentation: DisplayRepresentation {{ rowTitle(title, detail) }}\n\
