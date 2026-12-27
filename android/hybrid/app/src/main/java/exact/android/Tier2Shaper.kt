@@ -206,6 +206,12 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
             }
         }
 
+        // A left-to-right run draws the marks of these scripts before their base.
+        fun marksLead(i: Int) = when (Character.getDirectionality(context.codePointAt(i))) {
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> true
+            else -> false
+        }
+
         val measured = widths()
         val offsets = IntArray(x.size)
         // Give the width to the glyph at the cluster origin. A point may come
@@ -240,8 +246,9 @@ class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
 
                 // A trailing mark can sit on or past the next edge. In है दी the
                 // vowel and the space start there. Keep the last glyph for the space.
+                // Before Hebrew or Arabic, a glyph past the edge is the next letter's mark.
                 var mark = start + index - 1
-                while (!rtl && mark > source && glyph + 1 < x.size &&
+                while (!rtl && mark > source && glyph + 1 < x.size && !marksLead(start + index) &&
                     x[glyph + 1] <= maxOf(edge + 0.5f, x[glyph]) &&
                     Character.getType(context[mark]) == Character.NON_SPACING_MARK.toInt()
                 ) {

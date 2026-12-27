@@ -178,6 +178,18 @@ internal fun testGlyphUnits() {
         "🌱 \u05E9\u05C1\u05B8\u05DC", floatArrayOf(0f, 91f, 134.66f, 109f, 162f),
         floatArrayOf(91f, 0f, 18f, 53f, 0f, 0f, 39f), 0, 2, 3, 3, 6,
     )
+    // The emoji glyph already includes its variation selector. The next glyph is the shin's point.
+    check(
+        "❤\uFE0F\u05E9\u05C1\u05B8\u05DC", floatArrayOf(0f, 113.66f, 88f, 141f),
+        floatArrayOf(88f, 0f, 53f, 0f, 0f, 39f), 0, 2, 2, 5,
+    )
+    check("❤\uFE0F\u200Bz", floatArrayOf(0f, 88f, 88f), floatArrayOf(88f, 0f, 0f, 35f), 0, 3, 3)
+    // One glyph can also draw a composed letter, or a bet with its dagesh.
+    check("e\u0301\u05E9\u05C1", floatArrayOf(0f, 61f, 35f), floatArrayOf(35f, 0f, 53f, 0f), 0, 2, 2)
+    check(
+        "🌱\u05D1\u05BC\u05E9\u05C1", floatArrayOf(0f, 88f, 156f, 118f),
+        floatArrayOf(88f, 0f, 30f, 0f, 53f, 0f), 0, 2, 4, 4,
+    )
     val empty = shaper.glyphUnits("...\u200B", 3, 1, 0, false, floatArrayOf(), floatArrayOf(), 0f) {
         error("measured an empty run")
     }
