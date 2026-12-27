@@ -769,10 +769,10 @@ impl Drop for MacosRunner {
 }
 
 fn report_ios_error(request: &Request, error: exact_apple_tool::Failure) {
-    use exact_apple_tool::Failure::{DevelopmentHost, Internal, ResidentSwift};
+    use exact_apple_tool::Failure::{Admission, DevelopmentHost, Internal, ResidentSwift};
     if matches!(
         error,
-        DevelopmentHost(_) | ResidentSwift { .. } | Internal(_)
+        Admission(_) | DevelopmentHost(_) | ResidentSwift { .. } | Internal(_)
     ) {
         for refusal in ios_refusals(request, error) {
             eprint!("{}", exact_diag::render(&refusal));
@@ -782,8 +782,8 @@ fn report_ios_error(request: &Request, error: exact_apple_tool::Failure) {
     }
 }
 
-/// For a construct that the host cannot run, print the findings of `exact check ios`. They name
-/// the line and the repair.
+/// For an app that the target cannot run, give the findings of `exact check ios`. They name the
+/// line and the repair. The host knows only that it cannot run the app.
 fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
     let app = &request.cwd;
     if let exact_apple_tool::Failure::Internal(log) = &error {
@@ -791,16 +791,20 @@ fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diag
             return vec![d];
         }
     }
-    let exact_apple_tool::Failure::DevelopmentHost(named) = error else {
+    use exact_apple_tool::Failure::{DevelopmentHost, Environment, ResidentSwift, Usage};
+    if matches!(error, Environment(_) | ResidentSwift { .. } | Usage(..)) {
         return vec![launch_refusal(app, error)];
-    };
+    }
     let argv = ["check", "ios"].map(String::from);
     let mut found = crate::parse::parse(&crate::grammar(), &argv, app)
         .map(|(op, request)| (op.handler)(&request).findings)
         .unwrap_or_default();
     found.retain(|finding| finding.severity == exact_diag::Severity::Error);
     if found.is_empty() {
-        found = named;
+        found = match error {
+            DevelopmentHost(named) => named,
+            error => vec![launch_refusal(app, error)],
+        };
     }
     found
 }

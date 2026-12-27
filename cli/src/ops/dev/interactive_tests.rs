@@ -681,3 +681,36 @@ fn ios_names_the_other_booted_simulators() {
         None
     );
 }
+
+/// The prebuilt host has no sound at all, and an app of its own plays one without controls.
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_refuses_audio_controls_as_the_check_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.radio","name":"Radio"}}"#,
+    );
+    write(
+        "app.contract",
+        "component App:\n  view:\n    audio \"assets/a.mp3\" controls=true\n",
+    );
+    fs::create_dir(dir.path().join("assets")).unwrap();
+    write("assets/a.mp3", "sound");
+    let findings = |line: &str| {
+        let argv: Vec<_> = line.split(' ').map(String::from).collect();
+        let (op, request) = crate::parse::parse(&crate::grammar(), &argv, dir.path()).unwrap();
+        let messages = (op.handler)(&request)
+            .findings
+            .into_iter()
+            .map(|f| f.message);
+        messages.collect::<Vec<_>>()
+    };
+    let refused = findings("dev ios --once");
+    assert!(
+        refused.iter().any(|m| m.contains("without controls")),
+        "{refused:?}"
+    );
+    assert_eq!(refused, findings("check ios"));
+}
