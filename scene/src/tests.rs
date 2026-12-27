@@ -262,17 +262,18 @@ fn appkit_inherits_native_controls_and_adds_desktop_controls() {
     for host in [Host::Uikit, Host::Appkit] {
         assert_eq!(Kind::WebView.presented(host), Kind::Video.presented(Host::Uikit));
     }
-    assert!(Role::Dialog.presented(Host::Appkit) && !Role::Dialog.presented(Host::Uikit));
-    assert!(Role::Listbox.presented(Host::Appkit));
-    assert!(!Role::Listbox.presented(Host::Uikit));
     assert!(Role::Listbox.contains().contains(&Role::Option));
     assert!(Role::Option.presented(Host::Appkit));
     assert!(Role::Menu.presented(Host::Appkit) && Role::Menu.presented(Host::Uikit));
     assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));
     assert!(Role::Toolbar.presented(Host::Appkit) && Role::Toolbar.presented(Host::Uikit));
     // Desktop landmarks and widgets AppKit presents and UIKit does not (Core-AAM 1.2's AX API).
-    for role in [Role::Navigation, Role::Complementary, Role::Search, Role::Tree] {
+    for role in [Role::Navigation, Role::Complementary, Role::Tree] {
         assert!(role.presented(Host::Appkit) && !role.presented(Host::Uikit), "{role:?}");
+    }
+    for role in [Role::Dialog, Role::Grid, Role::Listbox, Role::Log, Role::Search, Role::Searchbox]
+    {
+        assert!(role.presented(Host::Appkit) && role.presented(Host::Uikit), "{role:?}");
     }
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).
     for kind in [Kind::Box, Kind::Text, Kind::Button, Kind::Checkbox, Kind::Switch, Kind::Range] {
@@ -942,4 +943,23 @@ fn switch_role_uses_optional_accessibility_traits_without_growing_core_traits() 
     assert!(
         ACCESSIBILITY_SWIFT.contains("if #available(iOS 17.0, *) { t.formUnion([.toggleButton]) }")
     );
+}
+
+/// A container is no element, so what it holds stays reachable. Only `modal` hides the page beside it.
+#[test]
+fn uikit_presents_search_and_widget_roles_as_these_containers_and_traits() {
+    let group = "element: false, traits: [], container: .semanticGroup, named: true";
+    for (role, access) in [
+        ("dialog", group),
+        ("grid", group),
+        ("log", group),
+        ("listbox", "element: false, traits: [], container: .list, named: false"),
+        ("search", "element: false, traits: [], container: .landmark, named: true"),
+        ("searchbox", "element: true, traits: [.searchField], container: .none, named: false"),
+    ] {
+        let case = format!(
+            "\n        case .`{role}`: return SceneAccess({access}, modal: false, percent: false)\n"
+        );
+        assert!(ACCESSIBILITY_SWIFT.contains(&case), "{role} is not{case}");
+    }
 }

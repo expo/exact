@@ -221,7 +221,9 @@ pub(crate) fn prepare_for(
                     let (manifest, _) = map.admitted_manifest().expect("a published manifest");
                     admission::auth::lower(&mut plan, &manifest.json);
                     let auth = contract::web_auth(&manifest.json).ok().flatten();
-                    (Box::new(plan), auth)
+                    let streams = map.event_streams().into_iter().flatten();
+                    let streams = streams.map(|(name, _)| name.to_string()).collect();
+                    (Box::new(plan), auth, streams)
                 });
             }
             Ok(prepared)

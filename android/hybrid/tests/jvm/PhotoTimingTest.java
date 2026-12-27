@@ -89,6 +89,18 @@ final class PhotoTimingTest {
         CanvasMotionKt.readGestureStyles(scene, row.flip());
     }
 
+    private void opacity() {
+        var box = scene.getNodes().get(owner);
+        box.setOpacity(0.5f);
+        var row = ByteBuffer.allocate(33).order(ByteOrder.LITTLE_ENDIAN);
+        row.putInt(1).putInt(owner).put((byte) 8).putFloat(0).putFloat(0).putFloat(1);
+        row.putFloat(0).putFloat(0.5f).putFloat(0);
+        CanvasMotionKt.readGestureStyles(scene, row.flip());
+        sync();
+        // The canvas already applies the paint's opacity to the group.
+        expect(owner + " " + FIRST, clocks(owner, OWN, OWN, OWN));
+    }
+
     private void ownGesture() {
         motion(PHOTO, 0, 0, 1, 5);
         pose(12, 2);
@@ -239,6 +251,7 @@ final class PhotoTimingTest {
     static void run() {
         long start = SystemClock.uptimeMillis();
         try {
+            new PhotoTimingTest(PHOTO).opacity();
             new PhotoTimingTest(PHOTO).ownGesture();
             new PhotoTimingTest(HANDLE).handle();
             new PhotoTimingTest(HANDLE).offset();

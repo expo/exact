@@ -18,6 +18,7 @@
 -keep class exact.android.MaterialBackdrop
 -keep class exact.android.BoundShapes
 -keep class exact.android.BoundDashes
+-keep class exact.android.VectorLoops
 -keep class exact.android.GestureController$StyleSlot
 -keep class exact.android.ProgressKt
 -keep class exact.android.TogglesKt
@@ -76,9 +77,9 @@
 -keep class exact.android.SchemeNative {
     public static native <methods>;
 }
--keep class exact.modules.exact_clipboard.ExactClipboardSanitizer {
-    public static native byte[] sanitizeHtml(byte[]);
-    public static native byte[] plainText(byte[]);
+# Keep the names that JNI finds, of the methods that the app calls.
+-keepclasseswithmembernames class exact.modules.exact_clipboard.ExactClipboardSanitizer {
+    native <methods>;
 }
 -keep class exact.android.ClipboardNative {
     public static native <methods>;

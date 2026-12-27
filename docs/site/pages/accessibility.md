@@ -194,7 +194,7 @@ component App:
 
 A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected. macOS presents these roles without the numbers below.
 
-iOS [refuses most of these roles](controls.md#accessible-names-and-roles). There, use `role="list"` and `role="listitem"` with a `button` in each item that has `aria-selected`.
+iOS presents a list box as a list and each `option` in it as a button that says whether it is selected. It takes `role="grid"` as a named group only, and [refuses a tree and the rows and cells of a grid](controls.md#accessible-names-and-roles). In place of those, use `role="list"` and `role="listitem"` with a `button` in each item that has `aria-selected`.
 
 On the web, a `list virtualized=true` with no role numbers its rows for you. So does one with a fixed `listbox`, `menu`, `tree`, `tablist`, `radiogroup`, `feed`, `grid` or `treegrid` role. For these roles, put the matching role, such as `option`, `article` or `row`, on the root of each row. See the [virtualized listbox example](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists).
 
@@ -232,6 +232,8 @@ Contract has no announce command. A screen reader speaks when the text of a live
 | Both | Browser decides | Speaks | Speaks | Speaks | Speaks |
 
 When an unfinished polite text changes several times in quick succession, iOS and Android announce about three changes a second. The last text is announced if it is still visible and differs from the one announced before it. A finished sentence is announced at once: a text that ends with the sentence mark of any script, such as `.`, `。` or `؟`, or with a line break.
+
+On iOS, `role="log"` with an `aria-label` names a group of messages, and VoiceOver reads each message on its own. It does not announce a new one.
 
 Show the result on screen as well. For an error, use `role="alert" aria-live="assertive"`, which interrupts what the screen reader is saying:
 
@@ -296,7 +298,7 @@ On macOS, buttons, links and form controls without text, such as a checkbox or a
 
 A link inside a paragraph is a stop too, and the focus ring follows the link's words. Tab skips a link that is completely hidden behind an ellipsis, but still stops at one that is only partly cut off.
 
-On Android, Tab reaches the text fields. In an app with a slider, or with a `canvas` or `view` that takes keys, it also reaches those and the buttons, in reading order.
+On Android, Tab reaches the text fields. In an app with a slider, a `canvas` or `view` that takes keys, or a text field with its own `keydown`, `keyup` or `keycapture` (or a `keycapture` around it), it also reaches those and the buttons, in reading order.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 

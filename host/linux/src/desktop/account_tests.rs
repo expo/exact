@@ -568,6 +568,15 @@ fn session(
     let field = target(&next, "New note").expect("first account screen has its rows");
     assert_ne!(field.visit, sign_in.visit);
     send(Action::Presented(held.receipt.id));
+    // The profile's reply paints this page once more. A check names the frame that it answers, so
+    // it starts from the last one.
+    let next = match target(&next, "Profile north") {
+        Some(_) => next,
+        None => {
+            send(Action::Presented(next.receipt.id));
+            wait_for(&input, &mut pages, |f| target(f, "Profile north").is_some())
+        }
+    };
     send(Action::Presented(next.receipt.id));
     #[cfg(feature = "script")]
     if script.is_some() {
@@ -1179,7 +1188,7 @@ fn seeded_text_commands_ignore_a_retired_account() {
         assert!(resized.aim.is_empty());
         input.send(Action::Presented(resized.receipt.id)).unwrap();
         input.send(Action::Press(press)).unwrap();
-        let command = page(pages);
+        let command = wait_for(input, pages, |f| !f.aim.is_empty());
         use crate::host::Aimed;
         use exact_core_engine::EditorCommand;
         let [(node, Aimed::Edit(EditorCommand::Replace(edit)))] = command.aim.as_slice() else {
@@ -1234,7 +1243,9 @@ fn seeded_account_script_restarts_for_the_same_login_and_keeps_the_saved_note() 
         let preview = wait_for(input, pages, |f| target(f, "Preview Fir").is_some());
         send(Action::Presented(preview.receipt.id));
         send(Action::Press(target(&preview, "Add note").unwrap()));
-        let saved = wait_for(input, pages, |f| target(f, "Fir").is_some());
+        let saved = wait_for(input, pages, |f| {
+            target(f, "Fir").is_some() && target(f, "Adding…").is_none()
+        });
         send(Action::Presented(saved.receipt.id));
         send(Action::Press(target(&saved, "Sign out").unwrap()));
         let outside = wait_for(input, pages, |f| target(f, "Sign in").is_some());
@@ -1243,9 +1254,11 @@ fn seeded_account_script_restarts_for_the_same_login_and_keeps_the_saved_note() 
         send(Action::Presented(outside.receipt.id));
         send(Action::Press(target(&outside, "Sign in").unwrap()));
         let again = wait_for(input, pages, |f| {
-            target(f, "Fresh").is_some() && target(f, "Profile north").is_some()
+            ["Fresh", "Profile north", "Fir"]
+                .map(|name| target(f, name))
+                .iter()
+                .all(Option::is_some)
         });
-        assert!(target(&again, "Fir").is_some());
         assert_ne!(target(&again, "New note").unwrap().visit, field.visit);
     });
 }

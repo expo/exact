@@ -14,6 +14,7 @@ and the names of two Edge Functions. The app holds only a login identifier.
 | `choosePhoto` | Opens the system photo picker. Returns a name for the photo, or an empty string if the person closed the picker. |
 | `uploadPhoto` | Uploads the photo of that name. |
 | `listPhotos`, `removePhoto` | Lists the newest 100 photos, or removes one. |
+| `photoUrl` | Returns an address that shows one photo for an hour. |
 | `summarizeNotes`, `describePhoto` | Calls an Edge Function and returns its text. |
 
 A note body has 1 to 2,048 UTF-16 units. A photo is a JPEG, PNG, WebP or
@@ -89,6 +90,15 @@ Deno.serve(async (request) => {
   return Response.json({ text: `${(await notes.json()).length} notes` });
 });
 ```
+
+## Show a photo
+
+The bucket is private, so the plain address of a photo is refused. `photoUrl`
+asks for a [signed address](https://supabase.com/docs/guides/storage/serving/downloads#authenticated-downloads),
+which an `image` loads without the user's token. Anyone who has the address
+can see the photo until it ends, so do not store or share it. When an image
+fails, [the screen](app.contract) asks for new addresses, once until that
+image loads.
 
 ## Retry a request
 

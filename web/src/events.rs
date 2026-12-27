@@ -105,6 +105,7 @@ const TRANSFORM_GEOMETRY_ARGS: &[&str] =
 const PAN_RELEASE_ARGS: &[&str] = &["e.detail[0]", "e.detail[1]", "e.detail.slice(2,5)"];
 const MEDIA_TIME_ARGS: &[&str] = &["Number.isFinite(e.target?.currentTime)?e.target.currentTime:0"];
 const MEDIA_DURATION_ARGS: &[&str] = &["Number.isFinite(e.target?.duration)?e.target.duration:0"];
+const MEDIA_RATE_ARGS: &[&str] = &["(e._media??e.target).playbackRate"];
 const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.target)"];
 // Dispatch on the handler so the browser inverts the entire transform chain,
 // even when a descendant received the click.
@@ -162,7 +163,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Waiting => Disposition::Lowered(Lowered { dom: "waiting", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Seeking => Disposition::Lowered(Lowered { dom: "seeking", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Seeked => Disposition::Lowered(Lowered { dom: "seeked", inline: false, carried: Carried::None, attachment: Attachment::Media }),
-        E::Ratechange => Disposition::Lowered(Lowered { dom: "ratechange", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Ratechange => Disposition::Lowered(Lowered { dom: "ratechange", inline: false, carried: Carried::Fixed(MEDIA_RATE_ARGS), attachment: Attachment::Media }),
         E::Volumechange => Disposition::Lowered(Lowered { dom: "volumechange", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Error => Disposition::Lowered(Lowered { dom: "error", inline: false, carried: Carried::Fixed(MEDIA_ERROR_ARGS), attachment: Attachment::Media }),
         E::Canplay => Disposition::Lowered(Lowered { dom: "canplay", inline: false, carried: Carried::None, attachment: Attachment::Media }),
@@ -342,8 +343,10 @@ pub(crate) fn on_node(
     if matches!(kind, EventKind::Copy | EventKind::Cut) && html() {
         row.carried = Carried::Fixed(COPY_HTML_ARGS);
     }
-    if kind == EventKind::Error && exact_core_plan::file_input(plan, &node) {
-        return Err("the web copies no files for a file input, so it reports no `error` for one. Remove `error` here, and report a failed read where the app's web module reads the files".into());
+    if kind == EventKind::Error
+        && (exact_core_plan::file_input(plan, &node) || handles(plan, &node, EventKind::Drop))
+    {
+        return Err("the web copies no files for a file input or drop, so it reports no `error` for either. Remove `error` here and report a failed read where the app's web module reads the files".into());
     }
     if kind == EventKind::Load && node.node_type == exact_kernel_style::NodeType::Image as u8 {
         row.carried = Carried::Fixed(IMAGE_LOAD_ARGS);
@@ -899,7 +902,9 @@ fn runtime_for(
     removal.push_if(resize, include_str!("resize.js"));
     let intersect = kinds.contains(&EventKind::Intersect);
     if intersect {
-        removal.push_str(&compact_script(include_str!("intersect.js")));
+        let intersect = include_str!("intersect.js");
+        let intersect = select_template(intersect, "windows", hooks.window_rows);
+        removal.push_str(&compact_script(&intersect));
     }
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
         let owner = pick(pointers, "pointerOwner??");
@@ -1365,6 +1370,14 @@ fn runtime_for(
     }
     // The attachments finish first.
     out.push_str(&hooks.early_media);
+    // The two rate setters can queue two events for one speed. Replay starts
+    // at the HTML default, since the element may already reflect a later choice.
+    out.push_if(
+        kinds.contains(&EventKind::Ratechange),
+        "if(row.event[0]==='ratechange'){const initial=n._initialRate??n.playbackRate;let rate;\
+         n.addEventListener('ratechange',e=>{const next=(e._media??n).playbackRate;\
+         rate??=e._media?1:initial;if(rate!==next){rate=next;run(e)}});return;}",
+    );
     out.push_str("n.addEventListener(row.event[0],");
     // A short key handler stops propagation implicitly. A stopped key still
     // gets its default action unless the handler canceled it.

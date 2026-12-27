@@ -171,6 +171,8 @@ pub(crate) struct LowerCx {
     pub reads: Option<LowerReads>,
     /// The manifest's `lang`.
     pub page_language: Option<String>,
+    /// The app chose the renderer that draws its controls ([`crate::drawn`]).
+    pub drawn_controls: bool,
     pub activity_states: BTreeMap<String, String>,
     /// Shipped targets for the app being lowered.
     pub targets: Vec<IconTarget>,

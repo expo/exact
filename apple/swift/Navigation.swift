@@ -159,7 +159,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     var stacks: [UInt32: [UIViewController]] = [:]
     for (outlet, group) in groups {
       prepareTabStack(self, outlet, group)
-      stacks[outlet] = group.map(modalEntryController)
+      stacks[outlet] = withChoices(group.map(modalEntryController), on: navigation[outlet])
     }
     // Decide before retiring visits. A replacement can look like a push after removal.
     let mainUncovered =
@@ -197,7 +197,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
           continue
         }
       }
-      let retained = nav.viewControllers.filter((stacks[outlet] ?? []).contains)
+      let desired = stacks[outlet] ?? []
+      let retained = nav.viewControllers.filter { page in
+        desired.contains { $0 === routePage(page) }
+      }
       if retained != nav.viewControllers {
         worked("navigation-stack", outlet)
         nav.setViewControllers(retained, animated: false)
@@ -404,7 +407,8 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
     let make = { (index: Int, registered: UINavigationController?) -> UINavigationController in
       let item = desired[index]
-      let stack = item.entries.map { self.modalEntryController($0) }
+      let stack = withChoices(
+        item.entries.map { self.modalEntryController($0) }, on: registered)
       let nav =
         registered ?? makeSystemBarStack(self, item.outlet)
         ?? self.makeNavigationController(outlet: item.outlet)
@@ -925,7 +929,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         var target = placed?.0 ?? self
         if navigationAncestors[outlet] == nil {
           var backing: UIView?
-          let destination = pendingPops[outlet] ?? nav.topViewController
+          let destination = pendingPops[outlet] ?? routePage(nav.topViewController)
           if let snapshot {
             var ancestors = Set<UInt32>()
             var at = Int64(destination?.view.tag ?? 0)
@@ -956,7 +960,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
               (layers[UInt32($0.tag)]?.backgroundColor ?? $0.layer.backgroundColor)?.alpha
             } == 1
           let backingEntry = destination
-          for entry in nav.viewControllers {
+          for entry in nav.viewControllers where routePage(entry) === entry {
             if pendingPops[outlet] != nil && entry === nav.topViewController
               && entry !== backingEntry
             {
@@ -964,7 +968,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             }
             let content = entry.view!
             let fill = routeGround(self, UInt32(clamping: content.tag))
-            let clear = clear && entry === backingEntry && fill == nil
+            let clear =
+              clear && entry === backingEntry && fill == nil
+              && !hidesTitle(self, content, backing)
             let background: UIColor = fill ?? (clear ? .clear : .systemBackground)
             if content.backgroundColor != background {
               content.backgroundColor = background
@@ -1141,6 +1147,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
     let stack = installing ? nil : popStack(nav)
     historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }
+    followShownPage(self, nav, page)
     #if NAV_CHROME
       preparePopChrome(nav, page, stack: stack, animated: animated)
     #else
@@ -1154,6 +1161,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       }
     #endif
     guard let (outlet, entries) = stack else { return }
+    leaveChoices(nav, page)
     // A Back tap commits before the slide ends. A swipe can still cancel after lift.
     guard animated, let change, !isInteractiveTransition(change), !change.isCancelled,
       postedPops[id] == nil, interactiveDivergedNavs[id] == nil,
@@ -1191,7 +1199,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       }
     #endif
     refreshSystemBars(self)
-    guard !posted, let (outlet, entries) = popStack(navigationController) else { return }
+    guard !posted, routePage(viewController) === viewController,
+      let (outlet, entries) = popStack(navigationController)
+    else { return }
     // Compare the shown platform destination with the entries; the native array is never the stack.
     guard let top = entries.last, controllers[top.visit] !== viewController else { return }
     if let history { return history.finish(self, outlet, entries, viewController) }
@@ -1259,6 +1269,13 @@ private func usesOwnerViewport(_: some UIView) -> Bool { false }
 private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 private func searchCoversSelection(_: some UIView, _: [ExactSceneEntry]) -> Bool { false }
 func searchDetailBase(_: (some UIViewController)?) -> UInt64? { nil }
+/// The page itself, or the page that a pushed list of options belongs to.
+@MainActor func routePage<T: UIViewController>(_ page: T?) -> UIViewController? { page }
+/// The stack of the entries, with the list of options that is open on its last page.
+@MainActor func withChoices(_ stack: [UIViewController], on _: (some UINavigationController)?)
+  -> [UIViewController]
+{ stack }
+@MainActor private func leaveChoices(_: some UINavigationController, _: UIViewController) {}
 @MainActor private func makeRoutePage(_: some UIView) -> UIViewController { UIViewController() }
 private func routeTransition(_: some UIView, _: ExactSceneEntry, _: UIViewController) {}
 private func flySharedElements(_: some UIView, _: UINavigationController) {}
@@ -1286,6 +1303,10 @@ private func routeInitialDetent(_: some UIView, _: UInt32) -> UISheetPresentatio
   .Identifier?
 { nil }
 private func isRefreshControlHook(_: some UIView, _: UIView) -> Bool { false }
+private func hidesTitle(_: some UIView, _: UIView, _: UIView?) -> Bool { false }
+@MainActor private func followShownPage(
+  _: some UIView, _: UINavigationController, _: UIViewController
+) {}
 
 func searchDetailStack(_: some UINavigationController, _: [UIViewController]) -> [UIViewController]?
 { nil }

@@ -66,7 +66,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     var last: NSEvent
     var dragged = false
     var ending = false
-    let touch: UInt32
+    var touch: UInt32
     var panning = false
     var delivered: NSPoint
     var velocity: NSPoint = .zero
@@ -176,10 +176,20 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       send(host, c.target, .pan, "\((p.x - previous.x) / scale),\((previous.y - p.y) / scale)")
     }
     guard ending, held === c, live(c, host)?.pointerTarget.touch == c.touch else { return }
+    finishPan(
+      host, c, interrupted ? .zero : NSPoint(x: c.velocity.x / scale, y: c.velocity.y / scale),
+      interrupted)
+  }
+
+  private func finishPan(
+    _ host: SessionView, _ c: Contact, _ velocity: NSPoint, _ interrupted: Bool
+  ) {
+    guard c.panning else { return }
+    c.panning = false
     if interrupted && c.touch & 16 != 0 {
       send(host, c.target, .pancancel, "")
     } else if c.touch & 8 != 0 {
-      send(host, c.target, .panrelease, "\(c.velocity.x / scale),\(c.velocity.y / scale)")
+      send(host, c.target, .panrelease, "\(velocity.x),\(velocity.y)")
     }
   }
 
@@ -229,7 +239,13 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
 
   func revalidate(_ host: SessionView) {
-    if let c = held ?? pending, live(c, host) == nil { cancel() }
+    guard let c = held ?? pending else { return }
+    guard let box = live(c, host) else { return cancel() }
+    guard c === held, c.touch & 4 != 0, box.pointerTarget.touch & 4 == 0 else { return }
+    // A pointer listener can still own this contact. A pan needs a new down.
+    c.touch &= ~4
+    if !box.pointerTarget.listens { cancel() }
+    finishPan(host, c, .zero, true)
   }
 
   func cancel() {

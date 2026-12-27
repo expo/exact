@@ -7,6 +7,11 @@ use exact_kernel_style::style::sides::is_padding;
 use exact_plan::{BindingsRow, EventKind, NodesRow, Plan};
 use exact_schema::{ControlKind, NodeType, PropId, StyleId};
 
+pub(crate) fn suggestions(plan: &Plan) -> bool {
+    use exact_core_plan::{suggests, SuggestionKind};
+    suggests(plan, SuggestionKind::Text) || suggests(plan, SuggestionKind::Date)
+}
+
 /// Whether this Apple product needs date or time input.
 pub fn date_picker(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
     DatePickers::select(plan, canvas, all_controls).any()
@@ -34,6 +39,12 @@ impl DatePickers {
     pub fn any(self) -> bool {
         self.day || self.time || self.date_time
     }
+}
+
+pub(crate) fn caret_color(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::CaretColor))
 }
 
 pub(crate) fn field_insets(plan: &Plan) -> bool {
@@ -332,4 +343,24 @@ pub fn header_default(plan: &Plan) -> bool {
         }
     });
     selected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::caret_color;
+
+    #[test]
+    fn only_a_caret_colour_selects_the_code_that_tints_fields() {
+        let selects = |attribute: &str| {
+            let plan = contract::compile(&format!(
+                "component App:\n  view:\n    textarea aria-label=\"Note\" {attribute}\n"
+            ))
+            .unwrap();
+            (caret_color(&plan), super::super::appearance(&plan))
+        };
+        assert!(selects("caret-color=\"#123456\"").0);
+        assert!(!selects("accent-color=\"#123456\"").0);
+        // UIKit has no handle to resize a text view, so `none` selects nothing.
+        assert_eq!(selects("resize=\"none\""), (false, false));
+    }
 }

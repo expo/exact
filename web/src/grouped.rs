@@ -799,6 +799,21 @@ fn stylesheet(plan: &Plan, leaves_copies: bool) -> String {
             skip.push_str(&sibling(&step, hidden));
         }
     }
+    // A chevron marks a row that is a link, so its texts have no underline, as in native lists.
+    // The card would cut off a focus ring around the row, so the ring stands inside.
+    let link = |(site, n): (usize, NodesRow)| {
+        let swiped = |row: NodesId| props::has_prop(plan, row.0 as usize, PropId::SwipeTrailing);
+        props::has_prop(plan, site, PropId::Href)
+            && (marked(plan, &n) || crate::mode::parent(plan, &n).is_some_and(swiped))
+    };
+    if included(plan).any(link) {
+        let swipe = crate::swipes::ATTRIBUTE;
+        write!(
+            css,
+            "@layer{{a[{ROW}],[{ROW}][{swipe}]>a{{text-decoration:none;outline-offset:-3px}}}}"
+        )
+        .unwrap();
+    }
     let row = format!("{card} [{ROW}]");
     let eligible = if wrapped {
         format!(":is({card}>{adjacent}[{ROW}],{card}>[{WRAP}]{adjacent}>[{ROW}])")

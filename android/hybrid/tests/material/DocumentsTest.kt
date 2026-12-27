@@ -24,6 +24,7 @@ import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit.SECONDS
@@ -220,7 +221,7 @@ class DocumentsTest {
     }
     private fun pickFolder(name: String): ChosenDocument {
         answer = Intent().setData(DocumentsContract.buildTreeDocumentUri(AUTHORITY, name))
-        return call(::openFolder).single()
+        return call { openFolder(it) }.single()
     }
 
     @Test
@@ -257,7 +258,7 @@ class DocumentsTest {
         call { openDocuments(it, listOf("text/plain", ".unknown-ending"), false) }
         assertEquals("*/*", asked.last().type)
         assertFalse(asked.last().hasExtra(Intent.EXTRA_MIME_TYPES))
-        assertEquals(emptyList<ChosenDocument>(), call(::openFolder))
+        assertEquals(emptyList<ChosenDocument>(), call { openFolder(it) })
         assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, asked.last().action)
 
         answer = Intent().apply {
@@ -269,6 +270,40 @@ class DocumentsTest {
         assertEquals("a.md", call { createDocument(it, "Note.md", "text/markdown") }.single().name)
         assertEquals("Note.md", asked.last().getStringExtra(Intent.EXTRA_TITLE))
         assertEquals("text/markdown", asked.last().type)
+    }
+
+    @Test
+    fun `a picker opens in a folder that the app can still reach`() {
+        file("notes/deep/a.md"); file("notes/online.sheet"); file("secret/b.md"); file("near.md")
+        val folder = pickFolder("notes")
+        val (deep, online) = call { listFolder(it, folder.id) }.documents.sortedBy { it.name }
+        val near = pick("near.md")
+        val pickers = listOf<suspend (ExactModuleContext, String?) -> List<ChosenDocument>>(
+            { context, place -> openDocuments(context, emptyList(), false, place) },
+            { context, place -> openFolder(context, place) },
+            { context, place -> createDocument(context, "Note.md", "text/markdown", place) },
+        )
+        answer = null
+        fun starts(place: String?) = pickers.map { picker ->
+            assertEquals(emptyList<ChosenDocument>(), call { picker(it, place) })
+            @Suppress("DEPRECATION")
+            asked.last().getParcelableExtra<Uri>(DocumentsContract.EXTRA_INITIAL_URI)?.toString()
+        }
+        for (place in listOf(folder.id, deep.id, online.id, near.id)) assertEquals(List(3) { place }, starts(place))
+        assertEquals(List(3) { folder.id }, starts("${folder.id}?other=1#part"))
+        val nowhere = List(3) { null }
+        assertEquals(nowhere, starts(null))
+        val secret = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "secret")
+        val stranger = DocumentsContract.buildDocumentUriUsingTree(secret, "secret").toString()
+        for (place in listOf(stranger, "", "nowhere")) assertEquals(place, nowhere, starts(place))
+        refused { listFolder(it, stranger) }
+
+        File(shelf.root, "notes").deleteRecursively()
+        assertEquals(nowhere, starts(folder.id))
+        // After a relaunch the app has only what it kept.
+        relaunch()
+        assertEquals(nowhere, starts(near.id))
+        refused { readText(it, near.id) }
     }
 
     @Test
@@ -305,6 +340,111 @@ class DocumentsTest {
         shelf.size = (16L shl 20) + 1
         shelf.send = { it.writeText("x") }
         assertEquals("The document is longer than 16 MiB", refused { readBytes(it, chosen.id) }.message)
+    }
+
+    @Test
+    fun `a long document is copied into the app and out again`() {
+        val long = ByteArray(20 shl 20) { (it * 31 shr 7).toByte() }
+        val chosen = pick(file("film.bin").apply { writeBytes(long) }.name)
+        refused { readBytes(it, chosen.id) }
+        assertTrue(call { importDocument(it, chosen.id, "app:/data/films/one.bin") })
+        val copy = File(activity.filesDir, "data/films/one.bin")
+        assertArrayEquals(long, copy.readBytes())
+        val target = file("copy.bin", "old")
+        val other = pick("copy.bin")
+        assertTrue(call { exportDocument(it, other.id, "app:/data/films/one.bin") })
+        assertArrayEquals(long, target.readBytes())
+        // A file that is not there must not empty the document.
+        refused { exportDocument(it, other.id, "app:/data/films/two.bin") }
+        assertArrayEquals(long, target.readBytes())
+    }
+
+    @Test
+    fun `a copy that breaks off keeps the file that was there`() {
+        val kept = File(activity.filesDir, "data/cloud.md").apply { parentFile!!.mkdirs(); writeText("kept") }
+        val chosen = pick(file("cloud.md").name)
+        shelf.piped = "cloud.md"
+        shelf.send = { it.writeText("x".repeat(300_000)) }
+        shelf.failure = "offline"
+        fun copies() = File(activity.filesDir, "exact-documents").listFiles()!!.toList()
+        assertEquals("offline", refused { importDocument(it, chosen.id, "app:/data/cloud.md") }.message)
+        assertEquals("offline", refused { exportDocument(it, chosen.id, "app:/data/cloud.md") }.message)
+        assertEquals("kept", kept.readText())
+        assertEquals(emptyList<File>(), copies())
+
+        // Nobody waits for the rest of a copy once its page has closed.
+        shelf.failure = null
+        val begun = CountDownLatch(1)
+        shelf.send = {
+            FileOutputStream(it).use { out ->
+                runCatching { while (true) { out.write(65); begun.countDown(); Thread.sleep(20) } }
+            }
+        }
+        val page = lease()
+        val copied = start(page) { importDocument(it, chosen.id, "app:/data/cloud.md") }
+        assertTrue(begun.await(20, SECONDS))
+        page.retire()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(copied().isFailure)
+        assertEquals("kept", kept.readText())
+        assertEquals(emptyList<File>(), copies())
+    }
+
+    @Test
+    fun `a copy does not depend on the app's cache`() {
+        val chosen = pick(file("cloud.md").name)
+        shelf.piped = "cloud.md"
+        // Android can clear the cache at any time, and can count it as storage that no rename leaves.
+        shelf.send = { pipe ->
+            FileOutputStream(pipe).use { out ->
+                out.write(65)
+                val part = { activity.dataDir.walk().any { it.isFile && it.name.startsWith("document") } }
+                repeat(500) { if (!part()) Thread.sleep(10) }
+                assertTrue(part())
+                activity.cacheDir.walk().filter { it.name.startsWith("document") }.forEach { it.delete() }
+                out.write(66)
+            }
+        }
+        val left = File(activity.filesDir, "exact-documents/left.tmp").apply { parentFile!!.mkdirs(); writeText("x") }
+        assertTrue(call { importDocument(it, chosen.id, "app:/data/cloud.md") })
+        assertEquals("AB", File(activity.filesDir, "data/cloud.md").readText())
+        assertFalse("the part that an earlier run left", left.exists())
+    }
+
+    @Test
+    fun `an export waits for the import of the same document`() {
+        val chosen = pick(file("cloud.md").name)
+        shelf.piped = "cloud.md"
+        val opened = CountDownLatch(1)
+        val send = CountDownLatch(1)
+        shelf.send = { FileOutputStream(it).use { out -> opened.countDown(); send.await(); out.write(65) } }
+        val first = start { importDocument(it, chosen.id, "app:/data/cloud.md") }
+        assertTrue(opened.await(20, SECONDS))
+        val second = start { exportDocument(it, chosen.id, "app:/data/cloud.md") }
+        send.countDown()
+        assertTrue(first().getOrThrow())
+        assertTrue(second().getOrThrow())
+        assertEquals("A", shelf.received.poll(20, SECONDS))
+    }
+
+    @Test
+    fun `a copy stays in the app's data folder`() {
+        val chosen = pick(file("note.md", "text").name)
+        val data = File(activity.filesDir, "data").apply { mkdirs() }
+        val outside = File(activity.filesDir, "secret").apply { writeText("secret") }
+        Files.createSymbolicLink(File(data, "link").toPath(), outside.toPath())
+        Files.createSymbolicLink(File(data, "up").toPath(), activity.filesDir.toPath())
+        val paths = listOf("", "app:/data/", "app:/data/../secret", "app:/data//a", "app:/data/./a", "app:/data/link",
+            "app:/data/up/secret", "app:/data/a%2fb", "app:/tmp/a", "app:/database/a", outside.path, "secret")
+        for (path in paths) {
+            assertTrue(path, refused { importDocument(it, chosen.id, path) } is SecurityException)
+            assertTrue(path, refused { exportDocument(it, chosen.id, path) } is SecurityException)
+        }
+        assertEquals("secret", outside.readText())
+        assertEquals("text", File(shelf.root, "note.md").readText())
+        val secret = single(file("secret.md").name).toString()
+        assertTrue(refused { importDocument(it, secret, "app:/data/a") } is SecurityException)
+        assertFalse(File(data, "a").exists())
     }
 
     @Test

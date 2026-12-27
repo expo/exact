@@ -174,8 +174,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Ok(());
         }
         match event {
-            AudioEvent::RateChanged => {
-                self.companion_event(track.node, EventKind::Ratechange, None)
+            AudioEvent::RateChanged(rate) => {
+                self.companion_event(track.node, EventKind::Ratechange, Some(Value::Number(rate)))
             }
             AudioEvent::RateRefused => self.companion_event(
                 track.node,

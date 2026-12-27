@@ -1510,6 +1510,7 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-layout",
  "exact-loader",
+ "exact-markdown",
  "exact-motion",
  "exact-origin-state",
  "exact-pkg-clipboard",
@@ -2067,11 +2068,13 @@ dependencies = [
 name = "exact-canonical"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "exact-canonical-text",
  "exact-gpu-device",
  "exact-layout",
  "exact-painted",
  "exact-scene",
+ "exact-vector",
 ]
 
 [[package]]
@@ -2794,6 +2797,7 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-schema",
  "libc",
  "serde",
  "serde_json",
@@ -4682,6 +4686,7 @@ dependencies = [
  "exact-kernel-style",
  "exact-motion",
  "exact-plan",
+ "exact-scene",
  "exact-svg-parse",
  "serde",
  "serde_json",
