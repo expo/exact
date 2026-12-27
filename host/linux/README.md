@@ -48,12 +48,13 @@ fn main() -> Result<(), String> {
 - **`advance`** moves the app's clock by exactly the time that you give. Timers, transitions and keyframes follow it, and nothing reads the computer's clock. On one computer, two runs with the same steps give the same bytes.
 - **`frame`** lends the pixels until the next call. `damage` holds every change since the last `frame`, and is `None` when nothing changed.
 - **`press(x, y)`** takes a pixel of the frame, **`key(name, held)`** a `KeyboardEvent.key` name, **`open_path(path)`** a route, and **`act(action, arguments)`** a root action.
+- **`take_links`** gives the addresses of the links to other sites that were pressed since the last call, for your program to open. A link to one of the app's routes goes there in the frame.
 - **`scale`** is the number of frame pixels in a layout pixel. Use 2 to draw the same layout twice as dense.
 - **`pictures`** takes a function that gives the pixels for an image's `src`.
 - **`open_with`** takes your `Calls` and `Http` for an app that asks for data. Their answers can come from any thread, and `poll` shows those that have arrived.
 
 Each `Frames` has a session of its own, so one program can hold several. A `Frames` stays on the thread that opened it.
 
-Frames draw boxes, text, images and buttons, and animate `opacity`, `translate` and `background-color`. `translate` moves in whole layout pixels. Round corners are smooth, also where a box clips its content, and straight edges fall on whole pixels. `open` refuses anything else by name: scrolling, text fields, dialogs, `scale`, `rotate`, `persist` and native modules, for example. A `transition` names the properties that it moves, because a frame cannot animate `all` of them. A press on a link to another site does nothing.
+Frames draw boxes, text, images and buttons, and animate `opacity`, `translate` and `background-color`. `translate` moves in whole layout pixels. Round corners are smooth, also where a box clips its content, and straight edges fall on whole pixels. `open` refuses anything else by name: scrolling, text fields, dialogs, `scale`, `rotate`, `persist` and native modules, for example. A `transition` names the properties that it moves, because a frame cannot animate `all` of them.
 
 The CPU draws the picture, so a program that composites on a GPU uploads it. With a 900 by 140 pixel caption over a clear 1920 by 1080 frame, a step in which one number changes takes about 0.7 ms on one core of a laptop processor, and a step in which nothing changes takes less than 0.01 ms.

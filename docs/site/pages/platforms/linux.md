@@ -227,7 +227,7 @@ The CPU draws the picture. A program that composites on a GPU uploads it to a te
 
 Frames show boxes, text, images and buttons, and animate `opacity`, `translate` and `background-color`. `Frames::open` refuses an app that needs more, and names what to remove. [The host's README](https://github.com/expo/exact/blob/main/host/linux/README.md#draw-an-app-into-your-own-frame) has a complete program and the rest of the interface: presses, keys, routes, actions, images and data.
 
-The round corners of a box blend into your picture.
+The round corners of a box blend into your picture. When someone presses a link to another site, `frames.take_links()` gives your program its address to open. A link to one of the app's routes goes there in the frame.
 
 ## Show large photos
 

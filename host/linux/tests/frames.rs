@@ -435,3 +435,40 @@ fn open_error(source: &str) -> String {
         .err()
         .unwrap_or_else(|| panic!("opened {source}"))
 }
+
+#[test]
+fn seeded_pressed_link_to_another_site_is_the_callers_to_open() {
+    let source = r#"routes nav:
+  home "/"
+  next "/next"
+component App
+  view
+    column width="100%" height="100%" background-color=(top(nav).name == "next" ? "red" : "white")
+      link "Site" href="https://a.example/x?y=1" width=30 height=10
+      link "Next" href="/next" width=30 height=10
+      link "File" href="file:///etc/passwd" width=30 height=10
+"#;
+    let mut frames = open(source);
+    let site = ["https://a.example/x?y=1"];
+    assert_eq!(frames.take_links(), [""; 0]);
+    for _ in 0..2 {
+        frames.press(5, 5).unwrap();
+        assert_eq!(frames.take_links(), site);
+        frames.advance(STEP).unwrap();
+        frames.poll().unwrap();
+        assert_eq!(frames.take_links(), [""; 0]);
+    }
+    // Presses between two calls wait in their order.
+    frames.press(5, 5).unwrap();
+    frames.press(5, 5).unwrap();
+    assert_eq!(frames.take_links(), [site[0]; 2]);
+    let mut keys = open(source);
+    keys.key("Tab", Held::default()).unwrap();
+    keys.key("Enter", Held::default()).unwrap();
+    assert_eq!(keys.take_links(), site);
+    frames.press(5, 25).unwrap();
+    assert_eq!(frames.take_links(), [""; 0]);
+    frames.press(5, 15).unwrap();
+    assert_eq!(frames.take_links(), [""; 0]);
+    assert_eq!(pixel(&frames.frame(), 60, 40), [0, 0, 255, 255]);
+}
