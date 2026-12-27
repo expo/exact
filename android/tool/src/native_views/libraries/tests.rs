@@ -1235,6 +1235,31 @@ atexit.register(lambda: print(tracemalloc.get_traced_memory()[1], file=sys.stder
 }
 
 #[test]
+fn seeded_a_text_entry_that_java_cannot_unpack_is_refused() {
+    const ARCHIVE: &str = r#"
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    z.writestr('AndroidManifest.xml', '<manifest package="example.widgets"/>', int(sys.argv[2]))
+"#;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("lib.aar");
+    // Stored, deflated, bzip2 and LZMA.
+    for (method, refused) in [("0", false), ("8", false), ("12", true), ("14", true)] {
+        finish(
+            std::process::Command::new("python3")
+                .args(["-I", "-c", ARCHIVE])
+                .arg(&path)
+                .arg(method),
+        );
+        let errors = refusals(&path, &tmp.path().join("absent.jar"));
+        let expected = refused.then(|| {
+            format!("lib.aar: AndroidManifest.xml has the compression method {method}, which Java cannot read. Supply a valid JAR or AAR.")
+        });
+        assert_eq!(errors, Vec::from_iter(expected), "{method}");
+    }
+}
+
+#[test]
 fn seeded_rule_folders_name_a_strict_version_and_need_no_installed_r8() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().join("lib.jar");

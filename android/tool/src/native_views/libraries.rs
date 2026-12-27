@@ -1042,6 +1042,9 @@ def read_text(z, entry):
     limit = 1 << 20
     if entry.file_size > limit:
         raise ValueError(f'{entry.filename} is {entry.file_size} bytes, more than the limit of 1 MiB')
+    # Some versions of zipfile unpack data of other methods whole, whatever the limit of the read.
+    if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        raise ValueError(f'{entry.filename} has the compression method {entry.compress_type}, which Java cannot read')
     with z.open(entry) as f:
         # Without a limit, zipfile unpacks all the data before it compares the size.
         return f.read(limit)
