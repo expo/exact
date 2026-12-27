@@ -67,9 +67,8 @@ fn release_post_binary_links_zero_naga_and_zero_wgsl() {
     let post_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let game_dir = post_dir.parent().unwrap();
     let render_core_dir = game_dir.join("render-core");
-    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| game_dir.join("target"))
+    let target_dir = game_dir
+        .join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
         .join("post-baked-probe");
     // A stable manifest and link map let Cargo reuse the probe across runs.
     let scratch = target_dir.join("probe-src");
