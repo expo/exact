@@ -21,6 +21,7 @@ internal object ExitMotionStub {
     fun records(node: SceneNode) = false
     fun drawField(fields: ExactFieldHost?, canvas: Canvas, node: SceneNode) {}
     fun holds(parent: Int) = false
+    fun cuts(node: SceneNode) = false
     fun forEachParent(visit: (Int) -> Unit) {}
     fun draw(scene: SceneState, canvas: Canvas, parent: Int, density: Float) {}
     fun clear() {}

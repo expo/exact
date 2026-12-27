@@ -543,6 +543,32 @@ fn style_refusals(
         .collect()
 }
 
+// Source and saved plans report reminders and route results at different positions.
+// Keep the checks on either side in the same order in both callers.
+fn check_layout_and_press(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+    errors: &mut Vec<CompileError>,
+) {
+    errors.extend(writing_mode_refusals(plan, target, map));
+    errors.extend(column_refusals(plan, target, map));
+    errors.extend(pressed_child_refusal(plan, target, map));
+    errors.extend(second_press_refusal(plan, target, map));
+}
+
+fn check_node_features(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+    errors: &mut Vec<CompileError>,
+) {
+    errors.extend(value_refusals(plan, target, map));
+    errors.extend(group_drop_refusals(plan, target, map));
+    errors.extend(status_place_refusals(plan, target, map));
+    errors.extend(drag_refusals(plan, target, map));
+}
+
 pub(crate) fn check_saved_host_support(
     plan: &Plan,
     target: &str,
@@ -551,17 +577,11 @@ pub(crate) fn check_saved_host_support(
 ) -> Result<(), Vec<CompileError>> {
     let mut errors = image_refusals(plan, target, None);
     errors.extend(crate::dials::refusals(plan, target, None));
-    errors.extend(writing_mode_refusals(plan, target, None));
-    errors.extend(column_refusals(plan, target, None));
-    errors.extend(pressed_child_refusal(plan, target, None));
-    errors.extend(second_press_refusal(plan, target, None));
+    check_layout_and_press(plan, target, None, &mut errors);
     errors.extend(middle_ellipsis_refusals(plan, target, None));
     errors.extend(crate::share::refusals(plan, target, None));
     errors.extend(route_result_refusal(plan, target, None));
-    errors.extend(value_refusals(plan, target, None));
-    errors.extend(group_drop_refusals(plan, target, None));
-    errors.extend(status_place_refusals(plan, target, None));
-    errors.extend(drag_refusals(plan, target, None));
+    check_node_features(plan, target, None, &mut errors);
     if exact_core_plan::lists::uses_section_reorder(plan) {
         errors.extend(section_reorder_error(target, Span::default()));
     }
@@ -606,7 +626,7 @@ fn route_result_refusal(
     sites: Option<&contract_lower::Sites>,
 ) -> Option<CompileError> {
     let row = plan.route_results.first()?;
-    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows")).then(|| contract_lower::LowerError {
+    (!matches!(target, "ios" | "macos" | "android" | "linux" | "windows" | "web")).then(|| contract_lower::LowerError {
         id: "route-result-target",
         message: format!("`{target}` cannot deliver `result=` on push or back. Open a visit-local `dialog` and pass the action directly."),
         span: sites.and_then(|s| s.actions.get(row.action.0 as usize)).map_or(Span::default(), |a| a.span),
@@ -719,17 +739,11 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::dials::refusals(full, target, Some(map)));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
-        errors.extend(writing_mode_refusals(full, target, Some(map)));
-        errors.extend(column_refusals(full, target, Some(map)));
-        errors.extend(pressed_child_refusal(full, target, Some(map)));
-        errors.extend(second_press_refusal(full, target, Some(map)));
+        check_layout_and_press(full, target, Some(map), &mut errors);
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
         errors.extend(crate::share::refusals(full, target, Some(map)));
-        errors.extend(value_refusals(full, target, Some(map)));
-        errors.extend(group_drop_refusals(full, target, Some(map)));
-        errors.extend(status_place_refusals(full, target, Some(map)));
-        errors.extend(drag_refusals(full, target, Some(map)));
+        check_node_features(full, target, Some(map), &mut errors);
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
@@ -771,7 +785,10 @@ impl SourceMap {
         for only in &crate::module_targets::APPLE_ONLY {
             errors.extend((only.site)(sites).and_then(|span| only.refusal(target, span)));
         }
-        if let Some(span) = sites.dialog_bind.filter(|_| target != "web") {
+        if let Some(span) = sites
+            .dialog_bind
+            .filter(|_| !crate::module_targets::can_bind_dialog(target))
+        {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
         }
         if let Some(error) = sites
@@ -792,7 +809,11 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
+        // A browser moves its own keyboard, so a shared editor needs no change there.
+        if let Some(span) = sites
+            .textarea_dismissal
+            .filter(|_| !matches!(target, "ios" | "web"))
+        {
             errors.push(refusal(
                 "lower-attr-tag", span,
                 format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
@@ -1233,6 +1254,7 @@ impl SourceMap {
                     "requestFullscreen.window" => called == "requestFullscreen" && arity == 0,
                     "scrollIntoView.then" => called.starts_with(exact_plan::REVEAL_THEN),
                     "setSelectionRange.then" => called.starts_with(exact_plan::SELECTION_THEN),
+                    "motion.then" => called.starts_with(exact_plan::MOTION_THEN),
                     "openURL.reply" => called == "openURL" && arity == 2,
                     "setSelectionRange.direction" => called == "setSelectionRange" && arity == 4,
                     _ if host == "macos" && AppKit.is_text_export(plan, called, arity) => {

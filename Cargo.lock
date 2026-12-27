@@ -2002,6 +2002,7 @@ dependencies = [
  "exact-origin-state",
  "exact-partition-writer",
  "exact-plan",
+ "exact-plan-observe",
  "exact-secrets",
  "exact-store-api",
  "exact-store-file-host",
