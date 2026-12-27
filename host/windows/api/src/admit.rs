@@ -441,6 +441,7 @@ const STANDARD: &[&str] = &[
     "textarea",
     "shapes that follow state",
     "pointer targets",
+    "groups and second lines in a select",
     "key targets",
     "event streams",
 ];
@@ -621,6 +622,12 @@ impl Report<'_> {
                 if place.is_none() {
                     self.refuse(PLACE.into(), Some(site));
                 }
+                continue;
+            }
+            // The compiler marks an option with two texts by its rows.
+            if binding.is_prop(PropId::Rows)
+                && exact_core_plan::option_lines(self.plan).any(|option| option == id)
+            {
                 continue;
             }
             match STATUS.iter().find(|p| binding.is_prop(**p)) {
@@ -895,18 +902,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let leaf = exact_core_plan::leaf_test(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node, &leaf);
-    }
-    for id in exact_core_plan::option_groups(plan) {
-        report.refuse(
-            "Windows does not support headings in a select (select.optgroup). Put the options directly in the select.".into(),
-            Some(AdmissionSite::Node(id)),
-        );
-    }
-    for id in exact_core_plan::option_lines(plan) {
-        report.refuse(
-            "Windows does not support a second line of an option (select.option.subtitle). Give the option one text.".into(),
-            Some(AdmissionSite::Node(id)),
-        );
     }
     for id in exact_core_plan::select_mounts(plan).collect::<BTreeSet<_>>() {
         report.refuse(

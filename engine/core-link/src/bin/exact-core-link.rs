@@ -83,6 +83,12 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-motion-transaction",
         features::uses_motion_transaction,
     ),
+    ("--has-option-groups", |plan| {
+        features::option_groups(plan).next().is_some()
+    }),
+    ("--has-option-lines", |plan| {
+        features::option_lines(plan).next().is_some()
+    }),
     ("--has-orientationlock", features::orientationlock_required),
     ("--has-own-spinbutton", features::own_spinbutton),
     ("--has-page", features::host_facts::reads_window_visibility),
@@ -150,6 +156,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-text-language", features::text_language),
     ("--has-text-selection", features::uses_text_selection),
     ("--has-tier2", link::plan_needs_tier2_text),
+    ("--has-tile-reorder", features::lists::uses_tile_reorder),
     ("--has-time-picker", features::needs_time_picker),
     ("--has-toggles", features::needs_toggle),
     ("--has-transforms", link::plan_uses_android_transforms),

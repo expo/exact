@@ -348,3 +348,145 @@ component App:
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
     refuses("check ios", "action");
 }
+
+#[test]
+fn an_app_that_keeps_secrets_needs_a_standalone_ios_link() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.contract"),
+        "component App:\n  resource kept = load() as shape string else empty()\n  view:\n    text kept\n",
+    )
+    .unwrap();
+    let module = |import: &str| {
+        let text =
+            format!("{import}\nexport async function load(): Promise<string> {{ return \"\" }}\n");
+        fs::write(dir.join("app.ts"), text).unwrap();
+    };
+    let keep = r#"import { read } from "exact:secrets"
+export const grants = "secret.keep totp.entries"
+void read"#;
+    make_host_pack(&dir.join("pack"), SdkTarget::Simulator);
+    module(keep);
+    // Two apps without an identity would share one Keychain service.
+    for command in [
+        "check ios",
+        "build ios --sdk simulator --plan",
+        "build ios --sdk simulator",
+        "build ios --release --unsigned --plan",
+    ] {
+        let refused = mobile(dir, command, false);
+        assert_eq!(refused["exit_code"], 1, "{command}: {refused}");
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        let line = r#"`{ "app": { "id": "com.example.app""#;
+        assert!(message.contains(line), "{command}: {message}");
+    }
+    let manifest = r#"{"app": {"id": "org.example.vault", "name": "Vault"}}"#;
+    fs::write(dir.join("app.json"), manifest).unwrap();
+    for sdk in ["simulator", "device --unsigned"] {
+        let checked = mobile(dir, &format!("check ios --sdk {sdk}"), false);
+        assert_eq!(checked["exit_code"], 0, "{checked}");
+        let build = mobile(dir, &format!("build ios --plan --sdk {sdk}"), false);
+        assert_eq!(build["exit_code"], 0, "{build}");
+        assert_eq!(build["result"]["build_mode"], "local-xcode");
+    }
+    let expected = "exact:secrets needs a standalone iOS";
+    for command in [
+        "check ios --host-pack pack --sdk simulator",
+        "check ios --profile app-drop",
+        "check ios --profile app-store",
+        "build ios --host-pack pack --sdk simulator",
+        "build ios --host-pack pack --sdk simulator --plan",
+        "build ios --allow-unpinned-host-pack --sdk simulator",
+        "build ios --profile app-drop --sdk device --unsigned",
+        #[cfg(not(windows))]
+        "build ios --sdk device --sign-identity test --provisioning-profile test.mobileprovision",
+    ] {
+        let refused = mobile(dir, command, false);
+        assert_eq!(refused["exit_code"], 1, "{command}: {refused}");
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains(expected), "{command}: {message}");
+    }
+    let installed = Command::new(exact_bin())
+        .current_dir(dir)
+        .env("EXACT_TOOLCHAIN_ROOT", dir)
+        .args(["check", "ios", "--json"])
+        .output()
+        .unwrap();
+    let refused: serde_json::Value = serde_json::from_slice(&installed.stdout).unwrap();
+    let message = refused["findings"][0]["message"].as_str().unwrap();
+    assert!(message.contains(expected), "{refused}");
+    // A device build has to say who signs it, and the check says so too.
+    for verb in ["check", "build"] {
+        let refused = mobile(dir, &format!("{verb} ios --sdk device"), false);
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("--unsigned"), "{verb}: {refused}");
+    }
+    let group = |release: &serde_json::Value| {
+        let signed = release["result"]["entitlements"].as_str().unwrap();
+        signed.contains("<key>keychain-access-groups</key>")
+            && signed.contains("$(AppIdentifierPrefix)org.example.vault")
+    };
+    let plan = "build ios --release --unsigned --plan";
+    let release = mobile(dir, plan, false);
+    assert!(group(&release), "{release}");
+    module("");
+    let release = mobile(dir, plan, false);
+    let signed = release["result"]["entitlements"].as_str().unwrap();
+    assert!(!signed.contains("keychain-access-groups"), "{release}");
+}
+
+#[test]
+fn a_precompiled_module_is_held_to_its_grants_before_the_link() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.vault", "name": "Vault"},
+        "auth": {
+            "kind": "oauth2-pkce", "issuer": "https://id.example.test",
+            "authorizationEndpoint": "https://id.example.test/authorize",
+            "tokenEndpoint": "https://id.example.test/token", "clientId": "vault",
+            "scopes": ["openid"], "callback": "org.example.vault:/oauth", "secret": "auth.session"
+        }
+    });
+    let source = "component App:\n  resource kept = load() as shape string else empty()\n  view:\n    text kept\n";
+    fs::write(dir.join("app.contract"), source).unwrap();
+    let commands = [
+        "check ios",
+        "build ios --sdk simulator --plan",
+        "build ios --release --unsigned --plan",
+    ];
+    for (grant, reason) in [
+        ("secret.keep totp.entries", None),
+        (
+            "secret.keep auth.session",
+            Some("reserved by app.json auth.secret"),
+        ),
+        (
+            "secret.keep totp.entries user-presence",
+            Some("`user-presence` policy of `totp.entries`"),
+        ),
+        ("secret.hold totp.entries", Some("held for one launch")),
+    ] {
+        let mut app = manifest.clone();
+        if !grant.ends_with("auth.session") {
+            app.as_object_mut().unwrap().remove("auth");
+        }
+        fs::write(dir.join("app.json"), app.to_string()).unwrap();
+        let code = "export function load() { return ''; }";
+        let module = exact_js_ibex_compile::compile_module("app.bundle.mjs", code).unwrap();
+        let bytes = module.with_secret_grants(&[grant.to_owned()]).bytes;
+        fs::write(dir.join("app.ibc"), bytes).unwrap();
+        for command in commands {
+            let out = mobile(dir, command, false);
+            let message = out["findings"][0]["message"].as_str().unwrap_or_default();
+            match reason {
+                None => assert_eq!(out["exit_code"], 0, "{command}: {out}"),
+                Some(reason) => assert!(
+                    out["exit_code"] == 1 && message.contains(reason),
+                    "{command}, {grant}: {out}"
+                ),
+            }
+        }
+    }
+}
