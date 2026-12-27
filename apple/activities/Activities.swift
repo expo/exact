@@ -64,6 +64,11 @@ extension ActivityJSON {
 }
 
 @available(iOS 17.0, *)
+extension ActivityState {
+  fileprivate var finished: Bool { self == .ended || self == .dismissed }
+}
+
+@available(iOS 17.0, *)
 @MainActor private final class LiveActivities {
   private typealias Live = Activity<ExactActivityAttributes>
   static let key = unsafeBitCast(LiveActivities.self, to: UnsafeRawPointer.self)
@@ -121,15 +126,18 @@ extension ActivityJSON {
     for task in following { task.cancel() }
     for tasks in followed.values { for task in tasks { task.cancel() } }
     followed.removeAll()
+    tokens.removeAll()
   }
 
   private func follow(_ activity: Live) {
-    guard followed[activity.id] == nil else { return }
+    guard view != nil, followed[activity.id] == nil, !activity.activityState.finished else {
+      return
+    }
     followed[activity.id] = [
       Task { [weak self] in
         for await state in activity.activityStateUpdates {
           self?.publish()
-          if state == .ended || state == .dismissed { break }
+          if state.finished { break }
         }
         self?.tokens.removeValue(forKey: activity.id)
         let tasks = self?.followed.removeValue(forKey: activity.id)
@@ -157,8 +165,9 @@ extension ActivityJSON {
   }
 
   private func row(_ activity: Live) -> Row? {
+    let status = activity.activityState
     let state =
-      switch activity.activityState {
+      switch status {
       case .active: "active"
       case .stale: "stale"
       case .ended: "ended"
@@ -166,8 +175,12 @@ extension ActivityJSON {
       default: "pending"
       }
     guard let content = try? JSONEncoder().encode(activity.content.state.state) else { return nil }
-    let token =
-      pushed.contains(activity.attributes.kind) ? tokens[activity.id] ?? activity.pushToken : nil
+    let token: Data? =
+      if !status.finished, pushed.contains(activity.attributes.kind) {
+        tokens[activity.id] ?? activity.pushToken
+      } else {
+        nil
+      }
     return Row(
       id: activity.id, kind: activity.attributes.kind,
       state: String(decoding: content, as: UTF8.self),

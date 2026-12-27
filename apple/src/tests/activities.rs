@@ -1,4 +1,4 @@
-//! ActivityKit gives a push-to-start token (LLP 1126.001 WP9).
+//! ActivityKit tokens and activity sends (LLP 1126.001 WP9).
 use super::*;
 use serde_json::{json, Value as Json};
 

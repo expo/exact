@@ -1009,7 +1009,9 @@ activity. An iOS app that declares an origin collection cannot start one yet.
 A server can ask iOS to start a Live Activity while the app is closed. It
 needs the app's push-to-start token and the names of what it starts. Add
 `"push": true` to the entry in `live_activities`, and read both with
-`exactActivities()`.
+`exactActivities()`. Both push examples use the `Fast` type and `FastActivity`
+component [above](#show-a-live-activity). Add the server's origin to
+`grants` in `app.json`, here `"grants": ["https://api.example.com"]`.
 
 ```contract
 type PushStart = {
@@ -1039,14 +1041,13 @@ component App:
   task register when token != "" key=token:
     after(1, save)
   view:
-    text (token == "" ? "No token yet" : "The server has the token")
+    text (token == "" ? "No token yet" : "Token available")
 ```
 
-- `pushToStartToken` is a hex string. iOS 17.2 or later gives it, up to a
-  minute or more after the first launch, and the app reads each new one while
-  it runs. It is absent before that and while Live Activities are off for the
-  app. The task of the example runs again for each new token, so the server
-  always has the last one.
+- On iOS 17.2 or later, `pushToStartToken` is a hex string. It can take a
+  minute or more to arrive on first launch. It is absent until then and
+  while Live Activities are off for the app. The task runs again for each
+  new token.
 - `pushToStartActivities` has one item for each entry with `"push": true`.
   `shape` changes when a field of the entry's `state` type changes, and
   `generation` when anything that the activity draws changes.
@@ -1058,14 +1059,17 @@ component App:
 The server sends [a push of type
 `liveactivity`](https://developer.apple.com/documentation/activitykit/starting-and-updating-live-activities-with-activitykit-push-notifications)
 to the token, with the topic `<bundle id>.push-type.liveactivity`. Copy an
-item of `pushToStartActivities` into `attributes`. `state` holds every field
-of the state type, with `null` for an absent one:
+item of `pushToStartActivities` into `attributes`. On iOS 18 or later,
+`"input-push-token": 1` in the start requests a token for later updates.
+Omit that key on iOS 17. `state` holds every field of the
+state type, with `null` for an absent one.
 
 ```json
 {
   "aps": {
     "timestamp": 1767052800,
     "event": "start",
+    "input-push-token": 1,
     "attributes-type": "ExactActivityAttributes",
     "attributes": {
       "kind": "fast",
@@ -1093,9 +1097,11 @@ test "The server gets the push-to-start token"
 
 ### Update an activity by push on iOS
 
-For an entry with `"push": true`, iOS gives each running activity a token.
-The server can use it to update or end that activity while the app is closed.
-This example sends the server the id, token and state shape for one fast.
+For an entry with `"push": true`, read `activities[].token` from
+`exactActivities()` whether the app or a push started the activity.
+Once the server has this token, it can update or end that activity while
+the app is closed. This example sends the server the id, token and state
+shape for one fast.
 
 ```contract
 type PushStart = { kind: string, generation: string, shape: string }
@@ -1133,13 +1139,14 @@ component App:
     text (token == "" ? "No token yet" : "Token available")
 ```
 
-The token is a hex string. It can take time to arrive and can change while
-the activity runs. The task runs each time a new token arrives. An entry
+The token is absent until ActivityKit issues it. The task sends each new
+hex token to the server. Replace the previous token for that id. An entry
 without `"push": true` has no token.
 
 Send the push to this token with the same topic and push type as for a start.
 Use the `shape` from the installed app and include every field of the state.
-To update the progress bar halfway through a seven-hour fast, send
+Set `timestamp` to the current Unix time in seconds. Here the progress bar
+is halfway through a seven-hour fast.
 
 ```json
 {
@@ -1163,7 +1170,7 @@ On macOS, Android and Linux, and in an iOS app that declares an origin
 collection, both tokens are absent and `pushToStartActivities` is empty. Linux
 refuses an app that also calls a URL source, and Windows refuses `exactActivities()`.
 `exact dev` reads neither token, and a prebuilt host pack refuses an app
-with `live_activities`: run `exact build ios`.
+with `live_activities`. Run `exact build ios`.
 
 To test registration, supply the id and token of a running activity.
 
@@ -1172,7 +1179,7 @@ answer fetch "https://api.example.com/activities" with 200 true
 test "The server gets the update token"
   answer source "exactActivities" with {"activities":[{"id":"one","kind":"fast","activityState":"active","token":"a1"}],"pushToStartActivities":[{"kind":"fast","generation":"g","shape":"s"}]}
   clock +10
-  expect fetch "https://api.example.com/activities" method POST times == 1
+  expect request POST "https://api.example.com/activities" {"id":"one","token":"a1","shape":"s"}
 ```
 
 ## Read a game world
