@@ -8,10 +8,20 @@ extension SessionView {
     return view
   }
 
-  func clipboardPNG(_ id: UInt32) -> Data? {
+  func clipboardPictureView(_ id: UInt32) -> NSView? {
     guard let owner = macInputWindow(self), let view = mountedPictureView(id, in: owner) else {
       return nil
     }
+    var parent: NSView? = view
+    while let next = parent {
+      if next.alphaValue <= 0 { return nil }
+      parent = next.superview
+    }
+    return view
+  }
+
+  func clipboardPNG(_ id: UInt32) -> Data? {
+    guard let view = clipboardPictureView(id) else { return nil }
     return picturePixels(view)?.representation(using: .png, properties: [:])
   }
 }

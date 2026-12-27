@@ -24,7 +24,25 @@ func drainClipboardWrites(_ view: SessionView) {
   #if canImport(UIKit)
     // A picture needs the views of the revision that copied it. The take after the pending
     // acknowledgement drains the whole batch, so text keeps its place among the pictures.
-    if clipboardPicturesLinked(), view.applyingRevision || view.acknowledgement != nil { return }
+    if clipboardPicturesLinked(),
+      view.publication.unapplied || view.applyingRevision || view.acknowledgement != nil
+    {
+      return
+    }
+    #if NAVIGATION
+      // A fullscreen presentation can attach the new page after its revision is acknowledged.
+      if clipboardPicturesLinked(),
+        let page = view.modals.navigation.values.first(where: { $0.isBeingPresented }),
+        let change = page.transitionCoordinator,
+        change.animate(
+          alongsideTransition: nil,
+          completion: { [weak view] _ in
+            DispatchQueue.main.async { if let view { drainClipboardWrites(view) } }
+          })
+      {
+        return
+      }
+    #endif
   #endif
   typealias Writes = [(String?, UInt32, UInt32)]
   var writes: Writes = []
@@ -52,11 +70,7 @@ func drainClipboardWrites(_ view: SessionView) {
         UInt64(header.session) == sessionId, UInt64(header.generation) == generation
       else { return false }
       #if canImport(UIKit)
-        var window = view.window
-        #if NAVIGATION
-          window = window ?? view.modals.presentedWindow
-        #endif
-        return window?.windowScene?.activationState == .foregroundActive
+        return view.clipboardWindow?.windowScene?.activationState == .foregroundActive
       #else
         guard !view.retired, let window = macInputWindow(view) else { return false }
         return NSApp.isActive && window.isVisible && !window.isMiniaturized
@@ -69,7 +83,13 @@ func drainClipboardWrites(_ view: SessionView) {
       writer.input.yield(.write(text))
     } else if clipboardPicturesLinked() {
       let mounted: @MainActor @Sendable () -> Bool = { [weak view] in
-        view?.snapshot?.node(node)?.generation == generation && view?.views[node]?.window != nil
+        guard let view, view.snapshot?.node(node)?.generation == generation else { return false }
+        #if canImport(UIKit)
+          guard let window = view.clipboardWindow else { return false }
+          return view.mountedPictureView(node, in: window) != nil
+        #else
+          return view.clipboardPictureView(node) != nil
+        #endif
       }
       writer.input.yield(
         .image(
@@ -82,6 +102,20 @@ func drainClipboardWrites(_ view: SessionView) {
 }
 
 extension SessionView {
+  #if canImport(UIKit)
+    fileprivate var clipboardWindow: UIWindow? {
+      #if NAVIGATION
+        window ?? modals.presentedWindow
+      #else
+        window
+      #endif
+    }
+    @inline(__always) fileprivate func mountedPictureView<T>(_: T, in _: UIWindow) -> UIView? {
+      nil
+    }
+  #else
+    @inline(__always) fileprivate func clipboardPictureView<T>(_: T) -> NSView? { nil }
+  #endif
   @inline(__always) fileprivate func clipboardPNG<T>(_: T) -> Data? { nil }
 }
 

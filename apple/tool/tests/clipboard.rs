@@ -90,6 +90,7 @@ component App:
     after(200, reveal)
   action present:
     nav = push(nav, "/results")
+    copyImage("#results")
   action previous:
     nav = back(nav)
   action copy:
@@ -151,7 +152,7 @@ final class ClipboardTests: XCTestCase {
 
   func testCopy() {
     app.launch()
-    tap("open")
+    copies("open")
     copies("copy")
     tap("done")
     copies("show")

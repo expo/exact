@@ -3,8 +3,10 @@ import ExactModules
 
 @MainActor private var active = true
 @MainActor private var activityChecks = 0
+@MainActor private var onActivityCheck: (() -> Void)?
 @MainActor var fixtureAppActive: Bool {
   activityChecks += 1
+  onActivityCheck?()
   return active
 }
 let fixtureBoardName = "org.example.copy.\(ProcessInfo.processInfo.processIdentifier)"
@@ -59,6 +61,20 @@ extension ExactMacAppDelegate {
       let bottom = image.colorAt(x: 5, y: 230 * scale)?.usingColorSpace(.sRGB),
       top.redComponent > 0.9, bottom.blueComponent > 0.9
     else { fail("picture lost the chart bounds or the marker below the scroll port") }
+    guard let id = host.testIds.first(where: { $0.value == "chart" })?.key,
+      let chart = host.views[id]
+    else { fail("missing chart") }
+    // Each write checks activity before starting and before publishing. Hide the chart
+    // at the last check, after the text has landed and the PNG has been sanitized.
+    let publish = activityChecks + 4
+    onActivityCheck = { if activityChecks == publish { chart.isHidden = true } }
+    press("picture")
+    until("hidden chart") { chart.isHidden }
+    onActivityCheck = nil
+    guard board.string(forType: .string) == "Before image" else {
+      fail("copied a chart hidden after capture")
+    }
+    chart.isHidden = false
     var changes = board.changeCount
     press("repeat")
     until("text after the picture") { board.string(forType: .string) == "Again" }

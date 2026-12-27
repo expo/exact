@@ -62,7 +62,7 @@ fn committed_text_reaches_the_pasteboard() {
       button "Remove" press=remove testId="remove"
       scroll width=160 height=80:
         if shown:
-          column id="chart" width=160 height=240 flex-shrink=0 background-color="#ff0000":
+          column id="chart" testId="chart" width=160 height=240 flex-shrink=0 background-color="#ff0000":
             row height=220
             row height=20 background-color="#0000ff"
       button "Copy" press=save testId="copy"
