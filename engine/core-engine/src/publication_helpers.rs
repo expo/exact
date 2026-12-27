@@ -570,8 +570,29 @@ impl<const SELECT: u32> Sites<SELECT> {
                 && !next.children.is_empty()
                 && (old.node.x, old.node.y) != (new.x, new.y)
         };
-        if held.snapports.is_empty() || !items.iter().any(moved) {
+        if held.snapports.is_empty() {
             return true;
+        }
+        // A window's rule reads its mounted targets even when no wrapper moved.
+        if !items.iter().any(moved) {
+            let window = |owner| {
+                numbers
+                    .id(owner)
+                    .and_then(|id| core.list_total_count(id))
+                    .is_some()
+            };
+            return !rows.snapareas.values().any(|(area, _)| window(area.owner))
+                && !removals.iter().any(|r| {
+                    r.table == exact_scene::Table::SnapArea as u32
+                        && held
+                            .snapareas
+                            .get(&r.key)
+                            .is_some_and(|(area, _)| window(area.owner))
+                })
+                && !rows
+                    .scroll_extents
+                    .keys()
+                    .any(|key| held.snapports.contains_key(key) && window(*key as u32));
         }
         let reader = core.reader();
         let mut now = exact_scene::Sides::default();

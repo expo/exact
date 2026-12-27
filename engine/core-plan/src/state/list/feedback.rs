@@ -97,6 +97,16 @@ impl<'a> WindowReader<'a> {
     pub(crate) fn snap_rows(self, core: &CoreSession, id: SlotId) -> Option<String> {
         use core::fmt::Write;
         use exact_core::style_ir::literal;
+        fn inner_target(reader: &exact_core::scene_delta::ReaderProjection, id: SlotId) -> bool {
+            let children = reader.child_order(id);
+            (0..children.len()).any(|i| {
+                let child = children.get(i).unwrap();
+                reader
+                    .extended(child)
+                    .is_some_and(|e| literal::scroll_snap_align_along(e.snap >> 4, true) != 0)
+                    || inner_target(reader, child)
+            })
+        }
         let list = self.get(id)?.0;
         let index = list.index.borrow();
         let reader = core.reader();
@@ -117,7 +127,7 @@ impl<'a> WindowReader<'a> {
             }
             let snap = reader.extended(root)?.snap;
             let align = literal::scroll_snap_align_along(snap >> 4, true);
-            if align == 0 {
+            if align == 0 || inner_target(&reader, root) {
                 return None;
             }
             let [top, _, bottom, _] = crate::native_tables::scroll_edges(core, root, true);
@@ -135,7 +145,8 @@ impl<'a> WindowReader<'a> {
             }
         }
         let (align, stop, top, bottom) = rule?;
-        let first = core.scroll_port(id)?.padding[0] - top as f32 / 64.;
+        let port = core.scroll_port(id)?;
+        let first = port.top + port.padding[0] - top as f32 / 64.;
         let extra = (top as f32 + bottom as f32) / 64.;
         let mut rows = alloc::format!("{align} {stop} {first} {extra}");
         let mut start = 0;

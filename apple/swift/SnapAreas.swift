@@ -24,13 +24,22 @@ struct SnapAreas {
     ) {
       let middle = near + edge - CGFloat(area.y)
       let excess = CGFloat(area.height) - length
-      let shift = area.y_align == 1 ? 0 : area.y_align == 2 ? excess : excess / 2
-      let at = Int(max(0, min(CGFloat(count - 1), (middle - shift) / stride)))
-      for i in max(0, at - 1)...min(count - 1, at + 2) { visit(first + i, row(first + i)) }
+      func around(_ shift: CGFloat) {
+        let at = Int(max(0, min(CGFloat(count - 1), (middle - shift) / stride)))
+        for i in max(0, at - 1)...min(count - 1, at + 2) { visit(first + i, row(first + i)) }
+      }
+      if excess > 0 {
+        around(0)
+        around(excess)
+      } else {
+        around(area.y_align == 1 ? 0 : area.y_align == 2 ? excess : excess / 2)
+      }
     }
   }
 
   private var lists: [UInt32: [Run]] = [:]
+
+  func hasRows(_ id: UInt32) -> Bool { lists[id] != nil }
 
   mutating func list(_ id: UInt32, _ text: String) {
     lists[id] = nil

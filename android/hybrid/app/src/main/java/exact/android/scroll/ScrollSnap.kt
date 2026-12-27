@@ -25,39 +25,54 @@ open class ScrollSnapHost : ScrollZoomHost() {
         )
 
         // The neighbours of the projection and origin include the nearest and first intervening stops.
-        inline fun candidates(edge: Float, length: Float, near: Float, visit: (Int, Area) -> Unit) {
+        fun candidates(edge: Float, length: Float, near: Float, visit: (Int, Area) -> Unit) {
             val excess = area.height - length
-            val shift = when (area.yAlign) {
-                1 -> 0f
-                2 -> excess
-                else -> excess / 2
+            fun around(shift: Float) {
+                val at = ((near + edge - area.y - shift) / step).toInt().coerceIn(0, count - 1)
+                for (i in maxOf(0, at - 1)..minOf(count - 1, at + 2)) {
+                    visit(-1 - first - i, row(first + i))
+                }
             }
-            val at = ((near + edge - area.y - shift) / step).toInt().coerceIn(0, count - 1)
-            for (i in maxOf(0, at - 1)..minOf(count - 1, at + 2)) {
-                visit(-1 - first - i, row(first + i))
+            if (excess > 0f) {
+                around(0f)
+                around(excess)
+            } else {
+                around(when (area.yAlign) {
+                    1 -> 0f
+                    2 -> excess
+                    else -> excess / 2
+                })
             }
         }
     }
 
     private fun readRuns(buf: ByteBuffer): List<Run> {
-        val bytes = ByteArray(buf.int)
-        buf.get(bytes)
-        val fields = bytes.decodeToString().split(' ').iterator()
-        val align = fields.next().toInt()
-        val stop = fields.next() == "1"
-        var y = fields.next().toDouble()
-        val extra = fields.next().toDouble()
+        check(buf.remaining() >= 4)
+        val size = buf.int
+        check(size in 0..buf.remaining())
+        val fields = ByteArray(size).also { buf.get(it) }.decodeToString().split(' ')
+        check(fields.size >= 6 && fields.size % 2 == 0)
+        fun number(i: Int) = checkNotNull(fields[i].toDoubleOrNull()?.takeIf { it.toFloat().isFinite() })
+        val align = checkNotNull(fields[0].toIntOrNull())
+        check(align in 1..3 && (fields[1] == "0" || fields[1] == "1"))
+        val stop = fields[1] == "1"
+        var y = number(2)
+        val extra = number(3)
         val runs = ArrayList<Run>()
         var first = 0
-        while (fields.hasNext()) {
-            val count = fields.next().toInt()
-            val step = fields.next().toDouble()
+        for (i in 4 until fields.size step 2) {
+            val count = checkNotNull(fields[i].toIntOrNull())
+            val step = number(i + 1)
+            check(count in 1..Int.MAX_VALUE - first && step >= 0)
             if (step > 0) {
-                val area = Area(0, align, stop, 0f, y.toFloat(), 0f, maxOf(0f, (step + extra).toFloat()))
+                val height = maxOf(0f, (step + extra).toFloat())
+                check(height.isFinite() && step.toFloat() > 0)
+                val area = Area(0, align, stop, 0f, y.toFloat(), 0f, height)
                 runs.add(Run(first, count, step.toFloat(), area))
             }
             first += count
             y += count * step
+            check(y.toFloat().isFinite())
         }
         return runs
     }
@@ -86,8 +101,7 @@ open class ScrollSnapHost : ScrollZoomHost() {
     private var glideEnd = Float.NaN
 
     /** How far the content has shifted along y during the fling, like `SceneNode.glideX`. */
-    internal var glideY = 0f
-        private set
+    private var glideY = 0f
 
     internal fun clearSnap() {
         snapPorts.clear()
@@ -163,6 +177,10 @@ open class ScrollSnapHost : ScrollZoomHost() {
         glideEnd = (if (dragAcross) scroller.finalX else scroller.finalY) / density
         glideY = 0f
     }
+
+    // A placed list draws the gesture offset minus its translated start.
+    internal fun glideShift(node: SceneNode, start: Float) =
+        if (start != 0f && snapPorts[node.id]?.runs != null) glideY + start else glideY
 
     internal fun endGlide() {
         glideEnd = Float.NaN
@@ -270,8 +288,11 @@ open class ScrollSnapHost : ScrollZoomHost() {
                 return (at + shift).coerceIn(0f, maximum)
             }
             val x = place(true, rest.x)
-            // A list that measures its rows again moves the offset with them.
-            val y = if (placed(node)) node.scrollY else place(false, rest.y)
+            // Placement keeps the visible rows still. A distant stop can move independently.
+            val y = if (placed(node)) {
+                if (rest.y < 0 && drags(node, false) && !glideEnd.isNaN()) place(false, rest.y)
+                node.scrollY
+            } else place(false, rest.y)
             if (x == node.scrollX && y == node.scrollY) continue
             if (node.moveScroll(x, y)) kept[id] = ScrollOwner(node, settled = true)
             moved(node)
@@ -393,9 +414,10 @@ internal class SnapSettles(private val view: ExactCanvasView, private val scene:
 
     /** Takes over a fling as it runs. Returns whether the scroller has to reach a stop. */
     fun carry(node: SceneNode?, across: Boolean, fling: OverScroller, gesture: Any?): Boolean {
+        if (node == null) return false
         val settle = settle(node, across, gesture) ?: return false
         settle.scroller = fling
-        settle.shift = scene.glideY
+        settle.shift = scene.glideShift(node, scene.scrollStart(node, false))
         stepNext()
         return true
     }
