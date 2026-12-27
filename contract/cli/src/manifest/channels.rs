@@ -1,4 +1,4 @@
-//! The notification channels that `app.json` declares for Android.
+//! The notification channels and the icon that `app.json` declares for Android.
 
 use super::Manifest;
 use serde_json::Value;
@@ -23,6 +23,16 @@ impl Manifest {
 
     pub(crate) fn channel_ids(&self) -> impl Iterator<Item = &str> {
         self.channel_rows().filter_map(|row| row["id"].as_str())
+    }
+
+    /// The extension and the bytes of `host.android.notificationIcon`.
+    pub fn notification_icon(&self, app_dir: &Path) -> Result<Option<(&str, Vec<u8>)>, String> {
+        let Some(path) = self.json["host"]["android"]["notificationIcon"].as_str() else {
+            return Ok(None);
+        };
+        let bytes = Self::read_app_file(app_dir, path)
+            .map_err(|why| format!("app.json: the notification icon {path:?} {why}"))?;
+        Ok(Some((path.rsplit('.').next().unwrap_or_default(), bytes)))
     }
 
     /// The declared channels with their sounds, read from the app's folder.

@@ -576,7 +576,7 @@ pub fn vertical_input(plan: &Plan, node: &NodesRow) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(PropId::TextAxis))
 }
 
-pub(super) fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
+pub fn editor_sizing(plan: &Plan, node: &NodesRow, binding: &BindingsRow) -> bool {
     let textarea = crate::native_tables::editor(plan, node, false);
     if !textarea && !vertical_input(plan, node) {
         return false;
@@ -927,6 +927,14 @@ pub fn needs_stepper(p: &Plan) -> bool {
     controls_of_kind(p, LayoutKind::Stepper).next().is_some()
 }
 
+/// Whether a `select` opens its options as a page of the navigation stack.
+pub fn pushes_select(p: &Plan) -> bool {
+    p.router.is_some()
+        && controls_of_kind(p, LayoutKind::Select).any(|id| {
+            node_bindings(p, &p.node(id)).any(|b| b.is_prop(PropId::NavigationPresentation))
+        })
+}
+
 pub fn needs_color_well(p: &Plan) -> bool {
     p.nodes.iter().any(|n| color_input(p, &n))
 }
@@ -1003,6 +1011,13 @@ pub fn scroll_drags(p: &Plan) -> bool {
     p.handlers
         .iter()
         .any(|h| matches!(h.event, Scrolldragstart | Scrolldragend))
+}
+
+/// Whether an element hears its selection change.
+pub fn selection_events(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Selectionchange)
 }
 
 /// Whether an element hears a pointer go down, move, lift or be taken away.

@@ -108,3 +108,72 @@ fn a_group_marks_its_owner_and_exclusions() {
     }
     assert_eq!(flags("one") & FLAG_SELECTABLE, 0);
 }
+
+#[test]
+fn a_selected_range_reaches_its_action_after_a_newer_scene() {
+    const SELECTION_CHANGE: u32 = 44;
+    let source = r#"component App:
+  state report = "none"
+  action moved(e: Selection):
+    report = `${e.text} ${e.start} ${e.end} ${e.rects.length}`
+  view:
+    column:
+      text user-select="text" selectionchange=moved testId="note":
+        text "Read "
+        text "the \u{1F642}" font-weight=700
+      text report testId="report"
+"#;
+    let mut session = boot(source).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let note = scene.by_test_id("note").unwrap();
+    let (shown, generation) = (scene.revision, scene.nodes[&note].generation);
+    let mut send = |session: &mut Session, value: &str| {
+        session.native_event(
+            shown,
+            note,
+            generation,
+            SELECTION_CHANGE,
+            value.to_owned(),
+            16,
+        )
+    };
+    // The canvas still shows the first scene when it sends the later ranges.
+    for (value, report) in [
+        ("0 4 none change 20 30 40 20\nRead", "Read 0 4 1"),
+        ("5 11 none change\nthe \u{1F642}", "the \u{1F642} 5 11 0"),
+        ("0 0 none change\n", " 0 0 0"),
+    ] {
+        assert!(send(&mut session, value), "{value}");
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let text = &scene.nodes[&scene.by_test_id("report").unwrap()].text;
+        assert_eq!(text, report);
+    }
+    assert!(!send(&mut session, "0 3 none change\nRead"), "other text");
+}
+
+#[test]
+fn only_a_selectable_text_reports_its_selection() {
+    for (view, accepted) in [
+        (
+            r#"text "One" user-select="text" selectionchange=moved"#,
+            true,
+        ),
+        (r#"text "One" selectionchange=moved"#, false),
+        (
+            "column user-select=\"text\":\n      text \"One\" selectionchange=moved",
+            false,
+        ),
+        (r#"input aria-label="Name" selectionchange=moved"#, false),
+    ] {
+        let source = format!(
+            "component App:\n  state count = 0\n  action moved:\n    count = count + 1\n  view:\n    {view}\n"
+        );
+        let error = boot(&source).err().unwrap_or_default();
+        assert_eq!(error.is_empty(), accepted, "{view}: {error}");
+        assert!(
+            accepted || error.contains("handlers.selectionchange-target"),
+            "{error}"
+        );
+    }
+}

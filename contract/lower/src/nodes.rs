@@ -360,7 +360,7 @@ impl Lowerer<'_> {
                 }
                 let has = |name| expanded.iter().any(|a| a.name == name);
                 let styled = atoms::is_markdown(expanded) || has("atompress");
-                if in_text || tag == "textarea" && styled {
+                if tag == "textarea" && styled {
                     sites.apple_atoms.get_or_insert(atoms);
                 }
             }
@@ -540,6 +540,8 @@ impl Lowerer<'_> {
         controls::check_slider_values(kind, expanded)?;
         controls::check_suggestions(tag, kind, expanded)?;
         crate::overflow::check_clip_margin(tag, expanded)?;
+        let popup = controls::pushed_select(tag, expanded, self.cx.ios_target)?;
+        let expanded = popup.as_deref().unwrap_or(expanded);
         controls::check_link_interactions(tag, t.node_type, expanded)?;
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
         controls::check_progress(tag, expanded, children)?;

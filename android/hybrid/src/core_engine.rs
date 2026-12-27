@@ -184,6 +184,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "user-select on a container requires --cfg exact_android_groups"
     } else if cfg!(target_os = "android")
+        && !cfg!(exact_selection_events)
+        && exact_core_plan::selection_events(plan)
+    {
+        "selectionchange requires --cfg exact_selection_events"
+    } else if cfg!(target_os = "android")
         && !cfg!(exact_context_events)
         && link::plan_uses_context_menus(plan)
     {
