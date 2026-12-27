@@ -7,6 +7,9 @@ import android.view.View;
 
 public class TextView extends View {
     private CharSequence text = "";
+    private boolean scrollsHorizontally;
+    public boolean isHorizontallyScrollable() { return scrollsHorizontally; }
+    public void setHorizontallyScrolling(boolean value) { scrollsHorizontally = value; }
     public TextView(Context context) { super(context); }
     public TextView(Context context, AttributeSet attributes, int style) { super(context); }
     public CharSequence getText() { return text; }

@@ -64,6 +64,36 @@ fn native_targets_shrink_one_line_of_plain_text() {
 }
 
 #[test]
+fn a_timer_that_waits_names_the_hosts_that_run_it() {
+    let source = |timer: &str| {
+        format!("component App:\n  state n = 0\n  task beat when n < 9:\n    {timer}\n  action tick:\n    n = n + 1\n  view:\n    text `${{n}}`\n")
+    };
+    for host in ["ios", "android", "macos", "linux"] {
+        let check = |timer: &str| {
+            let source = source(timer);
+            let command = format!("exact check {host}");
+            run(&command, &[("app.contract", source.as_bytes())]).0
+        };
+        for wait in ["frame", "update", "scrollend", "idle"] {
+            let out = check(&format!("after(1, tick, wait={wait})"));
+            if (host, wait) == ("macos", "update") {
+                assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+                continue;
+            }
+            let repair = out.findings[0].expected.as_deref().unwrap_or_default();
+            assert!(
+                repair.contains(&format!("`wait={wait}`")),
+                "{host}: {repair}"
+            );
+        }
+        for instead in ["after(1, tick)", "every(frame, tick)"] {
+            let out = check(instead);
+            assert_eq!(out.exit_code, 0, "{host} {instead}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
 fn a_host_typesets_a_text_in_its_language_or_names_lang() {
     let source = "component App:\n  view:\n    text \"骨\" lang=\"ja\"\n";
     let manifest = br#"{"app":{"id":"org.example.language","name":"Language"}}"#;
