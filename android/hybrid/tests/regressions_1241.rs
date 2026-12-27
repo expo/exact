@@ -267,6 +267,23 @@ fn boot_scroll_listener(source: &str) -> (Session, Mirror) {
 
 #[cfg(exact_native)]
 #[test]
+fn scroll_snap_runs_reach_android_before_the_rows_mount() {
+    let source = r#"component App:
+  view:
+    column width=320 height=640:
+      list virtualized=true listStyle="none" estimated-item-height=100 width=240 height=200 scroll-snap-type="y mandatory" testId="list":
+        for i in range(200) key=i:
+          column width="100%" height=100 scroll-snap-align="start" scroll-snap-stop="always":
+            text `Row ${i}`
+"#;
+    let (_, mirror) = boot_scroll_listener(source);
+    let list = &mirror.nodes[&mirror.by_test_id("list").unwrap()];
+    assert_eq!(list.snap_port, Some((2, 1, [0.; 4])));
+    assert_eq!(list.snap_runs.as_deref(), Some("1 1 0 0 200 100"));
+}
+
+#[cfg(exact_native)]
+#[test]
 fn scroll_snap_targets_reach_android_through_a_row_and_follow_style_changes() {
     let source = r#"component App:
   state stage = 0

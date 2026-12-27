@@ -1,7 +1,7 @@
 use super::{BindingKind, Plan};
 use crate::sites::{node_bindings, BindingKey};
 use exact_core::scene_delta::{columns::Value, Properties};
-use exact_core::{style_ir::literal, CoreSession, SlotId};
+use exact_core::{style_ir::literal, SlotId};
 use exact_core_eval::native_props::string_property;
 use exact_scene::{
     field_capitalization as capitalization, field_keyboard as keyboard,
