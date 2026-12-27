@@ -4525,9 +4525,9 @@ should move up again as the new document fits on one line.
 
 Keep the camera controls and notes on the inner display. Pass only the
 current sentence to a [camera capture accessory](https://developer.apple.com/documentation/swiftui/cameracaptureaccessory).
-On iOS 27.1 or later, iOS decides when to show it and assigns its scene
-role automatically. Leave the scene manifest alone. The accessory needs
-no extra entitlement.
+Build with Xcode 27.1 or later. On iOS 27.1 or later, the system decides
+when to show the accessory. SwiftUI supplies the scene role. Leave the
+scene manifest and entitlements unchanged.
 
 Start with an iOS app and run `exact module install camera`. In
 `app.json`, add `"media.camera"` to `grants` and set
@@ -4564,24 +4564,39 @@ component App:
         button "Start" press=start
 ```
 
-Make these edits in the installed `modules/camera/apple/Provider.swift`
-for an iOS-only app. In `Capture.start`, replace
-`AVCaptureDevice.default(for: .video)` with
-`AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)`.
+Edit the installed `modules/camera/apple/Provider.swift`. In
+`Capture.start`, replace `AVCaptureDevice.default(for: .video)` with
+`previewCamera()`. This selects the rear camera on iPhone and keeps
+the default camera on Mac.
 
-Add this view at file scope. The label reports availability to the
+Add these definitions at file scope. The label reports availability to the
 operator. Only the content inside `CameraCaptureAccessory` goes outside.
 Keep the registration in place while unavailable so iOS can report when
 it becomes available again.
 
 ```swift
+private func previewCamera() -> AVCaptureDevice? {
+  #if os(iOS)
+    return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+  #else
+    return AVCaptureDevice.default(for: .video)
+  #endif
+}
+
+#if os(iOS)
 import SwiftUI
 
+@MainActor
+private final class PromptModel: ObservableObject {
+  @Published var sentence = ""
+}
+
 private struct Prompt: View {
-  let sentence: String
+  @ObservedObject var model: PromptModel
   @State private var available = false
 
   var body: some View {
+    let sentence = model.sentence
     if #available(iOS 27.1, *) {
       Text(available ? "Outer display available" : "Outer display unavailable")
         .padding(6)
@@ -4595,13 +4610,16 @@ private struct Prompt: View {
     }
   }
 }
+#endif
 ```
 
 Add these members inside `Surface`. Attach the hosting controller to the
 camera view's nearest controller while the preview is in a window.
 
 ```swift
-  let prompt = UIHostingController(rootView: Prompt(sentence: ""))
+  #if os(iOS)
+  let model = PromptModel()
+  lazy var prompt = UIHostingController(rootView: Prompt(model: model))
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -4623,24 +4641,27 @@ camera view's nearest controller while the preview is in a window.
       prompt.didMove(toParent: parent)
     }
   }
+  #endif
 ```
 
-In `Feed`, add this method and put
-`surface.prompt.rootView = Prompt(sentence: "")` first in `destroy()`
-to clear the sentence before the camera stops asynchronously.
+In `Feed`, add this method. Each mount keeps one model and hosting
+controller. Changing the sentence leaves the availability observer in
+place. The installed `destroy()` requests that capture stop on its queue.
 
 ```swift
+  #if os(iOS)
   override func update(_ props: Props) {
-    surface.prompt.rootView = Prompt(sentence: props.sentence)
+    surface.model.sentence = props.sentence
   }
+  #endif
 ```
 
 If a router keeps the camera screen mounted, set `active` to false
 when leaving it. In a recorder, mount the accessory on the existing
 camera view so both use one session.
 
-Build with Xcode 27.3. The simulator can check the inner screen and the
-unavailable state. Verify presentation on a fully open iPhone Duo with
+The simulator can check the inner screen and the unavailable state.
+Verify presentation on a fully open iPhone Duo with
 the app full screen on the inner display. Start the rear camera, press
 **Next** and check that only the sentence changes outside. Check that
 the prompt disappears when availability ends, on **Stop** and on leaving

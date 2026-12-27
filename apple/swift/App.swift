@@ -52,6 +52,7 @@ final class AppDelegate: LaunchAppDelegate, UIApplicationDelegate {
     _ application: UIApplication, configurationForConnecting session: UISceneSession,
     options: UIScene.ConnectionOptions
   ) -> UISceneConfiguration {
+    guard ownsScene(session) else { return session.configuration }
     let configuration = UISceneConfiguration(name: "Exact", sessionRole: session.role)
     configuration.delegateClass = appSceneDelegate(SceneDelegate.self)
     return configuration
@@ -556,6 +557,9 @@ class ScreenController: WindowScreen {
     #endif
   }
 #endif
+
+@inline(__always)
+private func ownsScene(_ session: some AnyObject) -> Bool { true }
 
 @inline(__always)
 private func appSceneDelegate<T: UIResponder>(_ ordinary: T.Type) -> AnyClass { ordinary }
