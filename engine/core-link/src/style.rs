@@ -1314,6 +1314,17 @@ pub(super) enum Missing<'a> {
     Template(&'a str),
 }
 
+/// Whether a text that can reach the `translate` of `binding` holds a percentage.
+pub(super) fn moves_by_percent(plan: &Plan, index: usize, binding: &BindingsRow) -> bool {
+    let id = StyleId::TranslatePercent;
+    binding.is_style(id)
+        && open_results(plan, binding.expr, index, id)
+            .into_iter()
+            .any(|(source, _)| {
+                matches!(source, Source::Literal(id) | Source::Part(id) if plan.str(id).contains('%'))
+            })
+}
+
 /// A choice can return a complete literal on one arm and a live calculation
 /// on another. Check and emit both with the same readers.
 pub(super) fn open_lengths<'a>(
