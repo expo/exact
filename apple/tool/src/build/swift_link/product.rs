@@ -266,7 +266,7 @@ pub(super) fn link_and_finalize(
     let mut opts = publication::plist_options(
         ctx.identifier,
         &names.product,
-        !ctx.app_worlds.is_empty(),
+        !ctx.app_worlds.is_empty() || ctx.hooks.frame_timers,
         ctx.multiple_scenes,
         ctx.hooks.app_fonts.clone(),
         ctx.manifest,
