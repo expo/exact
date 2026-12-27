@@ -209,6 +209,11 @@ pub use sites::{
 pub use sites::{editor_sizing, literal_text};
 pub use sites::{needs_color_well, needs_slider, needs_stepper, pushes_select};
 pub mod visibility;
+
+pub use computed::math_px_sum;
+pub use links::chosen_clips;
+pub use sites::clip_choice;
+
 pub use exact_scroll_placement::{
     Ack as PlacementAck, Payload as PlacementPayload, Request as PlacementRequest,
 };
@@ -1140,8 +1145,8 @@ impl Links {
                     "send.commitTextRange" | "completion.commitTextRange" => apple && TEXT_RANGES,
                     // A test answers it. No native host can yet.
                     "send.@share" | "completion.@share" => authored && !cfg!(exact_native),
-                    "command.scrollIntoView" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" => apple,
+                    "command.scrollIntoView" | "command.selectText" | "command.setSelectionRange" => apple || host == AdmissionHost::AndroidCanvas,
+                    "command.format" | "command.scrollBy" | "command.setRangeText" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" | "command.replyMessage" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openFind" => apple && support::FIND_ROWS,
                     "command.openURL" => url_opener(host, apple, preview),

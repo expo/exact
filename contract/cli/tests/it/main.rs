@@ -59,6 +59,7 @@ mod docs;
 mod document;
 mod drag_files;
 mod drag_timelines;
+mod drawn_controls;
 mod enum_prop_literals;
 #[path = "../support/core_runner.rs"]
 pub(crate) mod exact_runner;
@@ -272,5 +273,6 @@ mod fonts;
 mod modules;
 mod nested_steps;
 mod persist_records;
+mod row_motion;
 mod saved_size;
 mod speak_as;

@@ -167,6 +167,7 @@ final class SessionView: UIView {
   var paintOrderNodes = Set<UInt32>()
   var recyclePool: AnyObject?
   var installedColourScopes = Set<UInt32>()
+  var barChanges = Set<UInt32>()
   var mountedRoots: [UInt32] = []
   var viewportGroundUpdates = 0
   func placement(_ id: UInt32) -> (UIView, CGRect)? {

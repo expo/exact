@@ -5,7 +5,7 @@ import AppKit
   emitChange: Bool = true
 ) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
-    let node = snapshot.node(nodeId)
+    !snapshot.inert(nodeId), let node = snapshot.node(nodeId)
   else { return false }
   let target = ExactSceneTarget(
     revision: snapshot.header.revision, node: nodeId, generation: node.generation)
@@ -61,6 +61,10 @@ class MacFormView: NSView, MacFormControl {
   required init?(coder: NSCoder) { preconditionFailure("create form controls programmatically") }
 
   override var isFlipped: Bool { true }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    control.refusesFirstResponder ? nil : super.hitTest(point)
+  }
 
   override func layout() {
     super.layout()
@@ -191,7 +195,7 @@ class SceneSelectView: MacFormView {
     }
     return Choice(
       title: title.isEmpty ? name ?? "" : title, value: value, name: name,
-      enabled: !off && node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id), line: line)
+      enabled: !off && node.flags & (SceneFlag.disabled | SceneFlag.authoredInert) == 0, line: line)
   }
 
   func menuChoices(_ snapshot: Snapshot) -> [Choice] {
@@ -209,7 +213,7 @@ class SceneSelectView: MacFormView {
         if let choice = option(id, snapshot) { list.append(choice) }
         continue
       }
-      let off = node.flags & SceneFlag.disabled != 0
+      let off = node.flags & (SceneFlag.disabled | SceneFlag.authoredInert) != 0
       let held = snapshot.children(id).compactMap { option($0, snapshot, off) }
       guard !held.isEmpty else { continue }
       heading(snapshot.name(id))
@@ -251,7 +255,8 @@ class SceneSelectView: MacFormView {
   func accepts(_: Choice) -> Bool { true }
 
   func present() -> Bool {
-    guard let host, host.isWindowKey, popup.isEnabled, let menu = popup.menu,
+    guard let host, host.isWindowKey, !popup.refusesFirstResponder, popup.isEnabled,
+      let menu = popup.menu,
       let generation = host.snapshot?.node(nodeId)?.generation, !choices.isEmpty
     else { return false }
     let id = nodeId
@@ -273,7 +278,7 @@ class SceneSelectView: MacFormView {
   }
 
   func selectValueFromScript(_ value: String) -> Bool {
-    guard popup.isEnabled,
+    guard popup.isEnabled, !popup.refusesFirstResponder,
       let index = choices.firstIndex(where: { $0.enabled && $0.hasValue(value) })
     else { return false }
     popup.selectItem(at: index)
@@ -283,7 +288,8 @@ class SceneSelectView: MacFormView {
 
   @objc private func selectionChanged() {
     let index = popup.indexOfSelectedItem
-    guard popup.isEnabled, choices.indices.contains(index), choices[index].enabled,
+    guard popup.isEnabled, !popup.refusesFirstResponder, choices.indices.contains(index),
+      choices[index].enabled,
       accepts(choices[index])
     else { return }
     host?.selectPicks.insert(nodeId)
@@ -376,7 +382,8 @@ final class SceneSwitchView: MacFormView {
 extension MacRangeControl {
   // Let the engine snap the original value to the authored step before narrowing to Float.
   func setValueFromScript(_ value: String) -> Bool {
-    guard let parsed = Double(value.trimmingCharacters(in: .whitespaces)), parsed.isFinite
+    guard !control.refusesFirstResponder,
+      let parsed = Double(value.trimmingCharacters(in: .whitespaces)), parsed.isFinite
     else { return false }
     send(String(parsed))
     return true
@@ -431,7 +438,7 @@ final class SceneRangeView: MacFormView, MacRangeControl {
   }
 
   @objc private func sliderChanged() {
-    guard !syncing else { return }
+    guard !syncing, !slider.refusesFirstResponder else { return }
     var next = slider.floatValue
     if let row: ExactSceneFormControl = host?.snapshot?.row(nodeId, .formcontrol), row.step > 0 {
       next = RangeSteps(row).snapped(next)
@@ -464,6 +471,7 @@ final class SceneRangeView: MacFormView, MacRangeControl {
 }
 
 @MainActor func scriptMacToggleControl(_ view: NSView) -> Bool {
+  guard (view as? MacFormView)?.control.refusesFirstResponder == false else { return false }
   if let box = view as? SceneCheckboxView {
     box.button.state = box.button.state == .on ? .off : .on
     box.toggled()
@@ -485,10 +493,12 @@ final class SceneRangeView: MacFormView, MacRangeControl {
   _ disabled: Bool, _ inert: Bool, _ testId: String?
 ) -> Bool {
   guard isFormControlSceneKind(node.kind), let form = view as? MacFormControl else { return false }
-  let off = disabled || inert
-  if let control = macFocusTargetView(view) as? NSControl, control.isEnabled == off {
-    host.keyViewLoopDirty = true
+  if let control = macFocusTargetView(view) as? NSControl {
+    if control.isEnabled == disabled || control.refusesFirstResponder != inert {
+      host.keyViewLoopDirty = true
+    }
+    control.setMacInert(inert)
   }
-  form.configure(host, id, snapshot, off, snapshot.name(id), testId)
+  form.configure(host, id, snapshot, disabled, snapshot.name(id), testId)
   return true
 }

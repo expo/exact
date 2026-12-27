@@ -491,6 +491,10 @@ pub(super) fn lower_ops(
                     let mut list = entry(format!("[{}]", items.join(",")), false);
                     list.style_type = values.iter().find_map(|v| v.style_type);
                     list.empty = i.op == Opcode::List && n == 0;
+                    list.picture = values.iter().find_map(|v| {
+                        let text = v.value.as_ref()?.as_str()?;
+                        text.starts_with('#').then(|| text.to_owned())
+                    });
                     if scope.page && n > 0 {
                         list.js = format!("pageValue({})", list.js);
                         materialize(format!("$v{}", i.pc), &mut list, &mut statements);
@@ -548,7 +552,9 @@ pub(super) fn lower_ops(
                         .len()
                         .checked_sub(i.args[2] as usize)
                         .ok_or("send arguments")?;
-                    let args: Vec<_> = stack.split_off(n).into_iter().map(|a| a.js).collect();
+                    let args = stack.split_off(n);
+                    let picture = args.get(3).and_then(|files| files.picture.clone());
+                    let args: Vec<_> = args.into_iter().map(|a| a.js).collect();
                     let key: Option<String> = send_key.take();
                     let keyed = key.as_ref().map_or(String::new(), |key| format!(",{key}"));
                     let name = plan.str(exact_plan::StrId(i.args[1] as u32));
@@ -570,6 +576,9 @@ pub(super) fn lower_ops(
                         statements
                             .push_str(&format!("send({id},{},[{args}]{keyed});", quote(name)));
                     } else if crate::outbound::sent(plan, i) {
+                        if let Some(picture) = picture {
+                            return Err(crate::outbound::picture_refusal(&picture));
+                        }
                         let data = crate::outbound::data(plan, &args)?;
                         // A test can read each argument that the app sent, also one that the
                         // page leaves out.
@@ -999,8 +1008,10 @@ pub(super) fn lower_ops(
                 Opcode::Command => {
                     let count = i.args[1] as usize;
                     let command = plan.str(exact_plan::StrId(id));
-                    let args = stack
-                        .split_off(stack.len().checked_sub(count).ok_or("command arguments")?)
+                    let args =
+                        stack.split_off(stack.len().checked_sub(count).ok_or("command arguments")?);
+                    let picture = args.get(3).and_then(|files| files.picture.clone());
+                    let args = args
                         .into_iter()
                         .map(|mut value| {
                             if matches!(command, "showModal" | "close") {
@@ -1043,6 +1054,9 @@ pub(super) fn lower_ops(
                             &run,
                         )?);
                     } else {
+                        if let ("share", Some(picture)) = (command, picture) {
+                            return Err(crate::outbound::picture_refusal(&picture));
+                        }
                         statements.push_str(&crate::commands::lower(
                             plan,
                             command,
@@ -1102,7 +1116,8 @@ pub(super) fn lower_ops(
                     Some(errors) => {
                         errors.push(CollectedError {
                             message: e,
-                            command_pc: (i.op == Opcode::Command).then_some(i.pc),
+                            command_pc: matches!(i.op, Opcode::Command | Opcode::Send)
+                                .then_some(i.pc),
                         });
                         match i.op {
                             Opcode::StoreSlot

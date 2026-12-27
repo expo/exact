@@ -319,6 +319,40 @@ impl Navigation {
         found.find(|&node| node_in_subtree(reader, numbers, node, root))
     }
 
+    /// A host hides a page by the node of its entry, which is the first root of the page. This
+    /// covers the other roots while another page stands in its place. A sheet leaves the page
+    /// below it in view.
+    fn cover_roots(&self, reader: &ReaderProjection, numbers: &NodeNumbers, sides: &mut Sides) {
+        let entries = || sides.entries.values().map(|(entry, _)| entry);
+        let tabbed = entries().any(|entry| entry.stack().is_some());
+        let hidden = |route: &&NavRoute| {
+            let Some((page, _)) = route.key.and_then(|key| sides.entries.get(&key)) else {
+                return false;
+            };
+            let place = |e: &exact_scene::Entry| (e.outlet, e.column, e.modal_group, e.stack());
+            let over = |e: &exact_scene::Entry| {
+                e.stack_order() > page.stack_order() && place(e) == place(page)
+                    || e.modal_group > page.modal_group
+                        && e.presentation == exact_scene::Presentation::FullScreen as u32
+            };
+            // The navigation root can carry the key of a page inside it.
+            page.node != route.node
+                && (tabbed && page.stack().is_none() || entries().any(over))
+                && numbers
+                    .resolve(reader, route.node)
+                    .is_some_and(|root| !node_in_subtree(reader, numbers, page.node, root))
+        };
+        let hidden: Vec<_> = self
+            .routes
+            .values()
+            .filter(hidden)
+            .map(|r| r.node)
+            .collect();
+        for node in hidden {
+            side(sides, exact_scene::Covered::new(node, 1));
+        }
+    }
+
     pub(super) fn publish(
         &mut self,
         reader: &ReaderProjection,
@@ -331,6 +365,7 @@ impl Navigation {
         sides.chrome_items.clear();
         sides.covered.clear();
         sides.route_sources.clear();
+        self.cover_roots(reader, numbers, sides);
         #[cfg(exact_route_flights)]
         self.shared.publish(reader, numbers, sides);
         self.last_pushed.clone_from(pushed);

@@ -308,6 +308,7 @@ func macSuppressesFocusRing(_ flags: UInt32) -> Bool { false }
 func syncMacFocusRing(_ v: NSView, _ flags: UInt32) {}
 func macHasTitle(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func applyMacTitle(_ v: NSView, _ s: Snapshot, _ id: UInt32) {}
+func macPanChanged(_ view: NSView, _ s: Snapshot, _ id: UInt32) -> Bool { false }
 func macHasPointerTarget(_ s: Snapshot, _ id: UInt32) -> Bool { false }
 func applyMacPointerTarget(_ v: NSView, _ s: Snapshot, _ id: UInt32) {}
 func macWindowRegion(_ s: Snapshot, _ id: UInt32) -> MacWindowRegion { .around }

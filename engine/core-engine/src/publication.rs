@@ -978,12 +978,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         let item = record(flags);
-        if site.clips || flags & super::viewport::SCROLL_OWNERS != 0 {
+        let clips = site.clips.now(computed_style.as_deref());
+        if clips || flags & super::viewport::SCROLL_OWNERS != 0 {
             super::viewport::publish_overflow::<SELECT>(
                 core,
                 sides,
                 &host,
-                site.clips,
+                clips,
                 drags,
                 extended,
                 &item,

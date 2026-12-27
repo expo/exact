@@ -2,6 +2,7 @@ component App:
   state score = 0
   state log = ""
   state rows = ["one", "two", "three"]
+  state still = false
   state place = 0
   state slide = 0
   state follows = false
@@ -28,6 +29,8 @@ component App:
   action widen:
     log = log + "W"
     wide = 600
+  action freeze:
+    still = !still
   action home:
     place = place == 0 ? 30 : 0
   action stop:
@@ -49,7 +52,7 @@ component App:
         box testId="flashcard" width=320 height=40 gesture="swipe(both, knee=64, cancel-press=knee)" swipeleft=note("L") swiperight=note("R"):
           button "Show answer" press=note("A") testId="show" width=320 height=40
         box width=20 height=gap
-        button testId="stay" width=200 height=40 gesture="swipe(both, knee=64, commit=110)" swipeleft=note("L") swiperight=note("R") press=open translate=`${place}px 0px`:
+        button testId="stay" width=200 height=40 gesture="swipe(both, knee=64, commit=110)" swipeleft=note("L") swiperight=note("R") press=open transition=(still ? "none" : "translate 600ms linear") translate=`${place}px 0px`:
           text "Stays"
         box testId="around" width=320 height=50 gesture="swipe(both)" swiperight=note("X"):
           box testId="pan" width=100 height=30 pan=moved:
@@ -61,6 +64,7 @@ component App:
         row gap=8:
           button "Cues" press=change testId="cues"
           button "Home" press=home testId="home"
+          button "Freeze" press=freeze testId="freeze"
           button "Stop" press=stop testId="stop"
           button "Watch" press=watch testId="watch"
         box testId="share" width=wide height=30 gesture="swipe(both, knee=25%)" swiperight=widen:

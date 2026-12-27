@@ -1361,6 +1361,19 @@ impl<
         self.follow_page(changed)
     }
 
+    /// Tell the app whether its window fills the display.
+    #[cfg(feature = "full-screen")]
+    pub fn follow_screen(&mut self, full: bool) -> Result<(), String> {
+        let now = self.engine.viewport_sample().preferences;
+        // The display mode of `exact_plan`'s viewport preferences: 0 is a window, 2 the full screen.
+        let next = now & !(7 << 11) | u32::from(full) << 12;
+        if next == now {
+            return Ok(());
+        }
+        self.engine.resize_preferences(next);
+        self.settle()
+    }
+
     /// Answer `exactViewport()` and the media queries of the app's styles.
     #[cfg(feature = "desktop")]
     pub(crate) fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
