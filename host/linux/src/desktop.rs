@@ -372,6 +372,10 @@ impl WindowState {
             );
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
+            match &self.motion {
+                Some(player) if modal.motion.is_some() => player.fade(modal, card.upcast_ref()),
+                _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),
+            }
         }
         let veil = frame.dialog.as_ref().and_then(|modal| modal.veil);
         self.veil.set(&self.layers.root, &self.body, veil);

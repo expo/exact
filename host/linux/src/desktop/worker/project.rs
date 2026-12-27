@@ -231,7 +231,20 @@ pub(super) fn project<const MOTION: bool>(
         if meta.semantic_tag.as_deref() == Some("dialog") {
             in_dialog = true;
             if top == Some(node) {
+                let motion = meta.motion.take().filter(|_| MOTION);
+                let motion = motion.map(|m| motion::Motion::read(*m, host.engine.plan()));
                 dialog = Some(Modal {
+                    target: Target {
+                        visit: active,
+                        node,
+                        generation: item.node.generation,
+                    },
+                    dark: palette.dark,
+                    opacity: meta.opacity,
+                    motion: motion.transpose().unwrap_or_else(|why| {
+                        unread.get_or_insert(why);
+                        None
+                    }),
                     veil: paint::veil(&host.view, node, palette),
                     material: material(palette, &meta),
                     radius: scene
@@ -242,7 +255,9 @@ pub(super) fn project<const MOTION: bool>(
                     alert: role == Role::Alertdialog,
                 });
             }
-            return false;
+            // The card covers the frame, and shows it while it fades. Its widgets draw all of it.
+            blends.set(true);
+            return true;
         }
         if in_dialog && dialog.is_none() {
             return true;
@@ -278,7 +293,8 @@ pub(super) fn project<const MOTION: bool>(
         } else {
             None
         };
-        let mut moving = meta.has_gesture || meta.height_owner || root || motion.is_some();
+        let mut moving =
+            meta.has_gesture || meta.height_owner || root || motion.is_some() || in_dialog;
         let mut in_port = false;
         let mut top = item.node.y;
         let mut sticky = None;

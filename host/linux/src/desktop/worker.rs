@@ -105,6 +105,10 @@ pub(super) struct Inner {
 }
 
 pub(super) struct Modal {
+    pub target: Target,
+    pub dark: bool,
+    pub opacity: f32,
+    pub motion: Option<Box<motion::Motion>>,
     pub veil: Option<u32>,
     pub material: Option<u32>,
     pub radius: f32,
