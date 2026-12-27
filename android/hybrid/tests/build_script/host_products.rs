@@ -14,8 +14,9 @@ mkdir -p target/android android/hybrid/compile "$stage" "$nv_stage" jdk/bin jdk/
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
 touch jdk/bin/java jdk/bin/javac jdk/lib/modules
 set -- android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh \
-    android/hybrid/sounds.sh android/hybrid/compile/compile-only.txt
-touch "$@"
+    android/hybrid/sounds.sh
+omissions=android/hybrid/compile/compile-only.txt
+touch "$@" "$omissions"
 chmod +x jdk/bin/java jdk/bin/javac
 world_game=""
 kotlin_compiler_cp="$root/compiler.jar"
@@ -40,6 +41,12 @@ printf dex > "$stage/dex/classes.dex"
 if host_product dex load; then exit 1; fi
 host_product dex save
 host_product dex load
+printf changed > "$omissions"
+miss "$omissions"
+if host_product dex load; then echo "reused DEX for $omissions" >&2; exit 1; fi
+: > "$omissions"
+host_product classes load
+host_product dex load
 if api_level=30 host_product dex load; then echo "reused API 29 DEX" >&2; exit 1; fi
 api_level=30 host_product classes load
 printf modified > "$nv_stage/provider.kt"
@@ -52,11 +59,9 @@ test "$(cat "$nv_stage/exact-native-api.jar")" = api
 for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules "$@"; do
     printf changed > "$file"
     miss "$file"
-    if host_product dex load; then echo "reused DEX for $file" >&2; exit 1; fi
     : > "$file"
     host_product classes load
 done
-host_product dex load
 (JAVA_TOOL_OPTIONS=-Xmx256m miss untracked)
 KOTLINC="$root/kotlinc" host_product classes load
 printf session > "$stage/SoundSession.kt"

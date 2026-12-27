@@ -654,24 +654,31 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, []).unwrap();
         }
+        let build = include_str!("../../../../hybrid/build.sh");
+        let start = build
+            .find(r#". "$root/android/hybrid/host-products.sh""#)
+            .unwrap();
+        let (host, _) = build[start..].split_once("\nif host_dex load;").unwrap();
+        let probe = format!(
+            r#"root=$1 stage=$2
+world_game="" android_jar="" kotlin_stdlib=""
+has_frame_tabs=0 has_local_calls=0
+has_image_sizes=0 has_frames=0 has_placement=0
+has_field_commands=0 has_list_reveals=0 has_native_views=0
+{host}
+compile_kotlin() {{ :; }}
+compile_host
+unzip -q "$stage/app-classes.jar" -d "$stage/archive"
+"#
+        );
         let result = Command::new("/bin/sh")
-            .args([
-                "-eu",
-                "-c",
-                r#"
-                root=$1 stage=$2
-                has_image_sizes=0 has_frames=0 has_placement=0
-                has_field_commands=0 has_list_reveals=0 has_native_views=0
-                . "$root/android/hybrid/host-products.sh"
-                omit_compile_only
-            "#,
-                "sh",
-            ])
+            .args(["-eu", "-c", &probe, "sh"])
             .arg(crate::workspace().unwrap())
             .arg(src)
             .status()
             .unwrap();
         assert!(result.success());
+        let classes = src.join("archive/exact/android");
         for name in expected {
             assert!(
                 !classes.join(format!("{name}.class")).try_exists().unwrap(),
