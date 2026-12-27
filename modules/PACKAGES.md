@@ -677,7 +677,7 @@ component App:
   action copy:
     if page.platform == "ios":
       writeText(text="314159", expiresIn=60000, localOnly=true)
-    else if page.platform == "android":
+    elif page.platform == "android":
       writeText(text="314159", sensitive=true)
     else:
       writeText(text="314159", localOnly=true)

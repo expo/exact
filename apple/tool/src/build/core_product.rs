@@ -268,7 +268,7 @@ impl Selected {
         reject_if!(local && !standalone =>
             "Local Swift providers require a standalone UIKit app".into());
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
-        self.config.clipboard_html = exact_module_schema::local::writes_clipboard_html(plan);
+        self.config.clipboard_html = super::native_views::local::writes_clipboard_html(plan);
         let tasks = manifest["background_tasks"].as_array();
         self.background_tasks = tasks.is_some_and(|entries| !entries.is_empty());
         self.module_tasks =
