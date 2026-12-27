@@ -213,6 +213,15 @@ pub fn marked(flag: &str, marker: &str) -> bool {
     enabled
 }
 
+/// A plan with `position="fixed"` needs the standard library.
+#[allow(dead_code)]
+pub fn fixed_boxes() {
+    println!("cargo:rustc-check-cfg=cfg(exact_fixed_boxes)");
+    if std::env::var_os("CARGO_CFG_EXACT_CORE_NO_STD").is_none() {
+        marked("exact_fixed_boxes", code_links::FIXED_BOXES);
+    }
+}
+
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
 pub fn style_readers() -> [bool; 6] {

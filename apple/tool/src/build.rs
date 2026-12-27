@@ -432,7 +432,8 @@ fn build_at(
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
         button_metrics::link_faces(&plan, reloadable, &mut sources);
-        sources.swift(own.config.canonical, "swift/Canonical");
+        sources.swift(own.config.canonical, "canonical/UIKitPages");
+        sources.swift(own.config.canonical, "canonical/Pages");
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");

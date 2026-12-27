@@ -316,6 +316,7 @@ pub fn enable_plan_updates(links: &mut String) {
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
+        FIXED_BOXES,
         TEXT_FIT,
         FACE_OPTIONS,
         TEXT_SIZE_LIMIT,

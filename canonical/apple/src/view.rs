@@ -1,8 +1,6 @@
 //! One view: the scene it is given, and the parts of the page that are drawn of it.
-use crate::{layers::Host, workers::Workers};
-use exact_canonical::{
-    Page, Picture, Pictures, RasterKey, Renderer, Scheme, Tiles, Vectors, lower,
-};
+use crate::{encoded::Encoded, layers::Host, workers::Workers};
+use exact_canonical::{Page, Pictures, RasterKey, Renderer, Scheme, Tiles, Vectors, lower};
 use exact_gpu_device::{Capabilities, Format, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Drawing, Part, Read, SHADOW, VIEWS};
@@ -128,8 +126,12 @@ impl View {
         for surface in self.surfaces.values_mut() {
             surface.changed = true;
         }
-        self.scene.apply(revision).inspect_err(|_| {
+        self.scene.apply(revision).inspect_err(|why| {
             self.scene = Snapshot::default();
+            // The host answers any other failure with a whole scene.
+            if revision.header.whole != 0 {
+                eprintln!("The canonical renderer cannot read the scene: {why}");
+            }
         })
     }
 
@@ -149,8 +151,8 @@ impl View {
         Ok(())
     }
 
-    pub fn picture(&mut self, source: &str, picture: Picture) {
-        let number = self.pictures.insert(source, picture.size);
+    pub fn picture(&mut self, source: &str, picture: Encoded) {
+        let number = self.pictures.insert(source, picture.size());
         self.workers.insert(number, picture);
         self.again();
     }

@@ -1,6 +1,9 @@
 //! The platform owns live offsets. Only a listener or a list window needs a report.
 use super::*;
 pub(super) use crate::snap::{stops, Stops};
+#[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/fixed_tests.rs"]
+mod fixed_tests;
 pub(super) mod surface;
 use exact_engine_api::ScrollPosition;
 use gtk4::{Adjustment, Overlay, ScrolledWindow, Viewport};
@@ -389,6 +392,67 @@ impl Scroll {
             .set(port.quiet.filter(|&(lo, hi)| lo <= y && y < hi));
         self.snap.replace(port.snap.clone());
         self.document.set_size_request(port.extent.0, port.extent.1);
+    }
+}
+
+/// The `position="fixed"` boxes of a window. They stay in place while its page scrolls.
+#[derive(Default)]
+pub(super) struct Pins {
+    widgets: std::cell::RefCell<Vec<glib::WeakRef<Widget>>>,
+    /// How far the page has scrolled, in the whole pixels that its viewport moves it by.
+    at: Cell<(i32, i32)>,
+}
+
+impl Pins {
+    pub fn watch(body: &ScrolledWindow) -> Rc<Self> {
+        let pins = Rc::<Self>::default();
+        let axes = [body.hadjustment(), body.vadjustment()];
+        for axis in &axes {
+            let (pins, axes) = (pins.clone(), axes.clone());
+            axis.connect_value_changed(move |_| {
+                let [x, y] = axes.each_ref().map(|axis| axis.value() as i32);
+                pins.follow((x, y));
+            });
+        }
+        pins
+    }
+
+    fn follow(&self, at: (i32, i32)) {
+        let was = self.at.replace(at);
+        let by = graphene::Point::new((at.0 - was.0) as f32, (at.1 - was.1) as f32);
+        for widget in self.widgets.borrow().iter().filter_map(|w| w.upgrade()) {
+            if let Some(parent) = widget.parent().and_downcast::<Fixed>() {
+                let own = parent.child_transform(&widget).unwrap_or_default();
+                let moved = gsk::Transform::new().translate(&by).transform(Some(&own));
+                parent.set_child_transform(&widget, Some(&moved));
+            }
+        }
+    }
+
+    pub fn clear(&self) {
+        self.widgets.borrow_mut().clear();
+    }
+
+    pub fn shift(&self, rect: &mut crate::Rect) {
+        rect.x += self.at.get().0;
+        rect.y += self.at.get().1;
+    }
+
+    pub fn add(&self, widget: &Widget) {
+        self.widgets.borrow_mut().push(widget.downgrade());
+    }
+}
+
+pub(super) fn place(container: &Fixed, widget: &Widget, rect: crate::Rect) {
+    // A gesture or sticky header can have moved the child since its last layout.
+    let at = (rect.x as f32, rect.y as f32);
+    use gsk::TransformCategory::{_2dTranslate, Identity};
+    let transform = container.child_transform(widget);
+    let placed = transform.map_or(at == (0., 0.), |t| {
+        matches!(t.category(), _2dTranslate | Identity) && t.to_translate() == at
+    });
+    if !placed {
+        container.move_(widget, f64::from(rect.x), f64::from(rect.y));
     }
 }
 

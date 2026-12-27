@@ -28,16 +28,21 @@ pub enum Runner {
     Streams,
     /// Everything in `Streams`, and the client of WebSocket sources (LLP 1016.000 D14).
     Sockets,
+    #[cfg(feature = "video")]
+    /// One bundled MP4, with a Windows frame server (LLP 1042).
+    Video,
 }
 
 impl Runner {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 6 + cfg!(feature = "video") as usize] = [
         Self::Plain,
         Self::Standard,
         Self::Script,
         Self::Web,
         Self::Streams,
         Self::Sockets,
+        #[cfg(feature = "video")]
+        Self::Video,
     ];
 
     pub fn name(self) -> &'static str {
@@ -48,6 +53,8 @@ impl Runner {
             Self::Web => "web",
             Self::Streams => "streams",
             Self::Sockets => "sockets",
+            #[cfg(feature = "video")]
+            Self::Video => "video",
         }
     }
 
@@ -324,7 +331,26 @@ const NODES: &[NodeType] = {
 const IMAGE: &[PropId] = &[PropId::ImageSource, PropId::Loading];
 const VECTOR: &[PropId] = &[PropId::ViewBox, PropId::PreserveAspectRatio];
 
-/// What only an `iframe` reads. [`crate::Art`] checks their values.
+#[cfg(feature = "video")]
+/// The desktop player has no built-in playback controls.
+const VIDEO: &[PropId] = {
+    use PropId::*;
+    &[
+        Src,
+        Paused,
+        Muted,
+        Volume,
+        PlaybackRate,
+        Autoplay,
+        Loop,
+        StartTime,
+        EndTime,
+        CurrentTime,
+        Controls,
+    ]
+};
+
+/// What only an `iframe` reads. [`crate::Art`] checks the values.
 const FRAME: &[PropId] = &[PropId::Src, PropId::Sandbox];
 
 /// What an `iframe` does not draw. Its web view is a square window over the page.
@@ -366,6 +392,16 @@ const CONTROLS: &[&str] = &[
 const FIELDS: &[&str] = &[
     "text", "search", "email", "tel", "url", "number", "password",
 ];
+
+#[cfg(feature = "video")]
+const MEDIA_EVENTS: &[EventKind] = &[
+    EventKind::Ratechange,
+    EventKind::Timeupdate,
+    EventKind::Durationchange,
+    EventKind::Ended,
+];
+#[cfg(feature = "video")]
+const SEEK: (&str, u64) = ("fastSeek", 2);
 
 const EVENTS: &[EventKind] = {
     use EventKind::*;
@@ -454,9 +490,15 @@ const STANDARD: &[&str] = &[
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
-pub(crate) fn digest() -> String {
+pub(crate) fn digest(_runner: Runner) -> String {
     let lists =
         format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{STATUS:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
+    #[cfg(feature = "video")]
+    let lists = if _runner == Runner::Video {
+        format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
+    } else {
+        lists
+    };
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -592,7 +634,10 @@ impl Report<'_> {
         let canvas = kind == NodeType::Canvas && node.surface.is_some();
         #[cfg(not(feature = "surfaces"))]
         let canvas = false;
-        if !canvas && !NODES.contains(&kind) {
+        if !canvas
+            && !NODES.contains(&kind)
+            && !(cfg!(feature = "video") && kind == NodeType::Video)
+        {
             let name = kind.name();
             return self.refuse(format!("Windows does not show `{name}` yet."), Some(site));
         }
@@ -775,6 +820,8 @@ impl Report<'_> {
                 // A slider marks its suggestions. A text field cannot offer any.
                 Some(PropId::List) if on == NodeType::Control => (),
                 Some(prop) if on == NodeType::TextInput && FIELD.contains(&prop) => (),
+#[cfg(feature = "video")]
+                Some(prop) if on == NodeType::Video && VIDEO.contains(&prop) => (),
                 Some(prop) if on == NodeType::Image && IMAGE.contains(&prop) => (),
                 Some(prop) if on == NodeType::Svg && VECTOR.contains(&prop) => (),
                 Some(prop) if on == NodeType::WebView && FRAME.contains(&prop) => (),
@@ -809,7 +856,12 @@ impl Report<'_> {
     fn style(&mut self, on: NodeType, style: StyleId, b: &BindingsRow, site: AdmissionSite) {
         let name = css(style);
         let drawn = |(nodes, styles): &(&[NodeType], &[StyleId])| {
-            styles.contains(&style).then(|| nodes.contains(&on))
+            styles.contains(&style).then(|| {
+                nodes.contains(&on)
+                    || cfg!(feature = "video")
+                        && on == NodeType::Video
+                        && style == StyleId::ObjectFit
+            })
         };
         let unframed = on == NodeType::WebView && UNFRAMED.contains(&style);
         match ONLY.iter().find_map(drawn) {
@@ -969,8 +1021,69 @@ pub fn scrolling(plan: &Plan, app: &App) -> Vec<String> {
     messages.filter(|m| m != OVERFLOW).collect()
 }
 
+#[cfg(feature = "video")]
+/// The player owns the window's picture provider. A repeated declaration
+/// could mount several decoders, even though it names just one source.
+pub fn video_source(plan: &Plan) -> Result<Option<&str>, Refusal> {
+    let videos = || {
+        plan.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.node_type == NodeType::Video as u8)
+    };
+    if let Some((index, _)) =
+        videos().find(|(_, n)| exact_core_plan::native_tables::is_audio(plan, n))
+    {
+        return Err(Refusal {
+            message: "Windows does not play an `audio` in a packaged app yet.".into(),
+            sites: vec![AdmissionSite::Node(NodesId(index as u32))],
+        });
+    }
+    let mut videos = videos();
+    let Some((index, node)) = videos.next() else {
+        return Ok(None);
+    };
+    let refusal = |message: &str| Refusal {
+        message: message.into(),
+        sites: vec![AdmissionSite::Node(NodesId(index as u32))],
+    };
+    if videos.next().is_some() || node.arm.is_some() {
+        return Err(refusal(
+            "Windows plays one video. Place it outside loops, branches and component definitions.",
+        ));
+    }
+    if plan.nodes.iter().any(|n| {
+        matches!(
+            NodeType::from_wire(n.node_type),
+            Some(NodeType::Image | NodeType::Svg)
+        )
+    }) {
+        return Err(refusal(
+            "Use a video without images or drawings in the same Windows app.",
+        ));
+    }
+    if node.bindings.iter().any(|id| {
+        exact_core_plan::native_tables::requests_playback_controls(plan, &plan.binding(id))
+    }) {
+        return Err(refusal(
+            "Give the video your own buttons. Windows does not supply playback controls.",
+        ));
+    }
+    let source = exact_core_plan::literal_text(plan, &node, PropId::Src).unwrap_or_default();
+    if !source.starts_with("assets/")
+        || !exact_plan::is_portable_asset_path(source)
+        || !source.to_ascii_lowercase().ends_with(".mp4")
+    {
+        return Err(refusal(
+            "Use a literal MP4 file from the app’s assets/ folder for Windows video.",
+        ));
+    }
+    Ok(Some(source))
+}
+
 /// Choose the program for a plan, or name everything that it cannot perform.
 pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
+    let surfaces = cfg!(feature = "surfaces") && !plan.surfaces.is_empty();
     let hints = exact_linux_api::hints::named(plan);
     let nodes = plan.nodes.iter().enumerate();
     let tips = nodes
@@ -990,6 +1103,16 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             .collect(),
         hints,
     };
+    #[cfg(feature = "video")]
+    let video = match video_source(plan) {
+        Ok(source) => source.is_some(),
+        Err(error) => {
+            report.refusals.push(error);
+            false
+        }
+    };
+    #[cfg(not(feature = "video"))]
+    let video = false;
     #[cfg(feature = "surfaces")]
     for row in plan.surfaces.iter() {
         let name = plan.str(row.name);
@@ -1012,6 +1135,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         );
     }
     for (index, handler) in plan.handlers.iter().enumerate() {
+        #[cfg(feature = "video")]
+        if video && MEDIA_EVENTS.contains(&handler.event) {
+            continue;
+        }
         if !EVENTS.contains(&handler.event) {
             let owner = plan
                 .nodes
@@ -1110,11 +1237,18 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         } else if !COMMANDS.contains(&(name, arity))
-            && !(cfg!(feature = "surfaces")
-                && name == "postMessage"
-                && arity == 2
-                && !plan.surfaces.is_empty())
+            && !(surfaces && name == "postMessage" && arity == 2)
         {
+            #[cfg(feature = "video")]
+            if (name, arity) == SEEK {
+                if !video {
+                    report.refuse(
+                        "Give `fastSeek` the id of a video in this app.".into(),
+                        None,
+                    );
+                }
+                return false;
+            }
             let known = COMMANDS.iter().any(|(command, _)| *command == name);
             let message = match known {
                 true => format!("Windows does not run `{name}` with these arguments yet."),
@@ -1135,7 +1269,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     for resource in &plan.resources {
         let name = plan.str(resource.source);
         if exact_plan::host_owned_source(name)
-            && !(cfg!(feature = "surfaces") && name == "exactSurface" && !plan.surfaces.is_empty())
+            && !(surfaces && name == "exactSurface")
             && !["exactTime", "exactPage", "exactViewport"].contains(&name)
         {
             let mut message = format!("Windows does not supply `{name}()` yet.");
@@ -1286,7 +1420,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let controls = report.controls;
     // The plain program has no reader for font files.
     let fonts = !plan.faces.is_empty();
-    let page = (cfg!(feature = "surfaces") && !plan.surfaces.is_empty())
+    let page = video
+        || surfaces
         || !plan.fetches.is_empty()
         || fields
         || art
@@ -1302,8 +1437,27 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral)
         .with_clipboard_writer(true)
-        .with_surface_errors(cfg!(feature = "surfaces") && !plan.surfaces.is_empty());
+        .with_surface_errors(surfaces);
+    #[cfg(feature = "video")]
+    let mut links = links;
+    #[cfg(feature = "video")]
+    if video {
+        links.native = Some(
+            &const {
+                exact_core_link::dynamic_desktop(StyleColumn::Neutral)
+                    .native
+                    .unwrap()
+                    .with_video_parts()
+                    .with_media_time(true)
+                    .with_media_seek(true)
+                    .with_media_rate(true)
+                    .with_media_volume(true)
+            },
+        );
+    }
     match supported(links.admit_selected::<true>(plan)) {
+        #[cfg(feature = "video")]
+        Ok(()) if video => Ok(Runner::Video),
         Ok(()) if exact_linux_api::sockets(&app.streams) => Ok(Runner::Sockets),
         Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
         Ok(()) if frames => Ok(Runner::Web),

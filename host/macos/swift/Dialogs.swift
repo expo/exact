@@ -171,6 +171,10 @@ final class MacDialogHost {
   var openDialogIds: Set<UInt32> {
     surfaceCount == 0 ? [] : Set(openSheets.keys).union(openAlerts.keys).union(openPopovers.keys)
   }
+  /// What the sheet in front holds. In the background a card over the page stands for the sheet.
+  var frontSheet: NSView? {
+    stack.last { openSheets[$0.node] != nil }.flatMap { host?.views[$0.node]?.superview }
+  }
   func isOpenDialog(_ id: UInt32) -> Bool {
     openSheets[id] != nil || openAlerts[id] != nil || openPopovers[id] != nil
   }
@@ -504,6 +508,7 @@ final class MacDialogHost {
       spec.kind != 3 || macDialogCanOpen(snapshot, dialogId, modal),
       let dTarget = snapshot.dialogTarget(dialogId)
     else { return }
+    defer { MainActor.assumeIsolated { showMacCanonical(host) } }
 
     let parent = stack.last { openSheets[$0.node] != nil }
     let sheet = background ? nil : parent.flatMap { openSheets[$0.node] }

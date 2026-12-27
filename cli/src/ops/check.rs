@@ -1195,11 +1195,12 @@ fn check_report(
                 );
             }
         }
-        if matches!(host, "linux" | "windows") {
+        if host == "linux" {
             for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
                 let name = key.trim_start_matches("prop.");
-                let hint =
-                    format!("Remove `{name}` or use a video on the web, iOS, macOS or Android.");
+                let hint = format!(
+                    "Remove `{name}` or use a video on the web, iOS, macOS, Android or Windows."
+                );
                 refuse(
                     format!("The `{host}` host cannot play part of a video. {hint}"),
                     Some(key.into()),

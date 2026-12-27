@@ -530,7 +530,7 @@ extension SessionView {
           #else
             return false
           #endif
-        } onBlurSwap: {
+        } onViewSwap: {
           guard !whole else { return }
           gates.insert(id)
           geometry.append(id)

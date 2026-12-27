@@ -22,6 +22,10 @@ pub struct LayoutOutput {
     /// nothing and still change which of two overlapping items is on top.
     #[cfg(exact_item_order)]
     pub(super) order: i32,
+    /// `position: fixed`, outside the layout wire format. A box that takes or loses it can
+    /// stay where it is and still be drawn by another box.
+    #[cfg(exact_fixed_boxes)]
+    pub fixed: bool,
     /// The box's mode, outside the layout wire format: its paint can read it.
     #[cfg(exact_theme_modes)]
     pub mode: u8,
@@ -288,6 +292,8 @@ impl LayoutRow {
                 2 | 4 => 0,
                 _ => style.order(),
             },
+            #[cfg(exact_fixed_boxes)]
+            fixed: style.position == 4,
             #[cfg(exact_theme_modes)]
             mode: style.mode,
             #[cfg(exact_text_limit)]
