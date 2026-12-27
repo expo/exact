@@ -1145,6 +1145,7 @@ impl<P: Into<Motion> + 'static> Backend for Session<P> {
     fn surface(&self) -> Surface<'_> {
         Surface {
             view: View {
+                plan: self.engine.plan(),
                 snapshot: &self.scene,
                 companion: &self.display,
                 menus: None,
