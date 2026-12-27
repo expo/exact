@@ -34,10 +34,10 @@ internal class SwipeRows(private val view: ExactCanvasView, private val scene: S
         scene.interruptScroll(row.id, across = true, glide = false) { stop() }
     }
 
-    /** A press on a row's own action leaves the row to the app. */
-    fun rowTap(pressed: Int) {
-        val row = scene.nodes[pressed]?.let { scene.nodes[it.parentId] }?.takeIf { it.isSwipeRow }
-        closeRows(except = if (row != null && row.children.first() != pressed) row.id else 0)
+    /** A tap on a row's own action leaves the row to the app, also while the action is disabled. */
+    fun rowTap(top: Int) {
+        val row = scene.nodes[top]?.let { scene.nodes[it.parentId] }?.takeIf { it.isSwipeRow }
+        closeRows(except = if (row != null && row.children.first() != top) row.id else 0)
     }
 
     fun closeRows(except: Int = 0) {
@@ -47,6 +47,7 @@ internal class SwipeRows(private val view: ExactCanvasView, private val scene: S
         }
         for (row in open) {
             finishRows()
+            view.takeRow(row)
             closing = ScrollOwner(row)
             at = row.scrollX
             val density = view.density

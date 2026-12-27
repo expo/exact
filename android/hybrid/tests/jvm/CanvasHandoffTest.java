@@ -538,6 +538,7 @@ final class CanvasHandoffTest {
             node.setX(delete ? leftward ? 0 : 400 : leftward ? 96 : 0);
             node.setWidth(delete ? 96 : 400);
             node.setHeight(48);
+            if (delete) node.setBgColor(0xffff0000);
             scene.getNodes().put(child, node);
             scene.readSnap$main(child, 64, ByteBuffer.allocate(23).putInt(id).put((byte) 1).put((byte) 0).put((byte) 0)
                     .putFloat(node.getX()).putFloat(0).putFloat(node.getWidth()).putFloat(48).flip());
@@ -702,6 +703,31 @@ final class CanvasHandoffTest {
         tap(200, 400);
         android.animation.ValueAnimator.enabled = true;
         said("a tap with animations off", shut);
+
+        // A pending mutation turns Delete off, and a second tap on it is no tap elsewhere.
+        openFirst();
+        var delete = scene.getNodes().get(51);
+        delete.setFlags(FLAG_PRESSABLE | FLAG_DISABLED);
+        tap(360, 20);
+        said("a disabled Delete keeps its row");
+        delete.setFlags(FLAG_PRESSABLE);
+        tap(200, 400);
+        scrollFrame(false);
+        said("a tap on the page", shut);
+
+        // A row can still glide to its stop when something else closes it.
+        dragRow(20, 300, 220);
+        sendAt(ACTION_UP, 7, 220, 20, -1, 0, 0, 0);
+        scrollFrame(true);
+        tap(200, 400);
+        expect(said.isEmpty(), "a stopped glide is no rest " + said);
+        scrollFrame(false);
+        said("a tap during the glide", shut);
+        dragRow(20, 300, 220);
+        sendAt(ACTION_UP, 7, 220, 20, -1, 0, 0, 0);
+        expect(TouchedField.takes(this) && !canvas.isScrolling$main(), "the row leaves the finger's scroller");
+        scrollFrame(false);
+        said("a touch on a field during the glide", shut);
     }
 
     // A host without editors loads the class around this one.

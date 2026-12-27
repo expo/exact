@@ -274,9 +274,9 @@ class ExactCanvasView(
         reports.sendPending(renderRootOverride, capturedScroll, movingScroll)
     }
 
-    internal fun scrolledLocally(node: SceneNode, syncOverlays: Boolean = true, keepRipple: Boolean = false) {
+    internal fun scrolledLocally(node: SceneNode, syncOverlays: Boolean = true) {
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
-        if (ripple.targetId != 0 && !keepRipple) ripple.cancel()
+        if (ripple.targetId != 0) ripple.cancel()
         if (syncOverlays) onLocalScroll()
         // Also a move along the axis that `scroll` does not report.
         if (SNAP_CHANGES) snaps?.moved(node)
@@ -470,10 +470,18 @@ class ExactCanvasView(
         reports.flush(renderRootOverride, !isScrolling, capturedScroll)
     }
 
+    /** A row that still glides to its stop leaves that glide. The place where it stopped is no rest. */
+    internal fun takeRow(node: SceneNode) {
+        if ((flinging || wheeling) && activeScrollId == node.id) stopScroll(held = true)
+        reports.slid(node, rested = false)
+    }
+
     /** Moves a row that closes by itself. The tap that closes it can press a control, which keeps its ripple. */
     internal fun slideRow(node: SceneNode, x: Float, rested: Boolean) {
         val report = node.moveScroll(x, node.scrollY)
-        scrolledLocally(node, keepRipple = true)
+        if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
+        onLocalScroll()
+        ax.scrolled(node)
         if (report) reports.offer(node, force = rested)
         reports.slid(node, rested)
         invalidate()
@@ -1125,7 +1133,7 @@ class ExactCanvasView(
         }
         if (SWIPE_ROWS && action == MotionEvent.ACTION_UP && !dragging &&
             !exceededTouchSlop(event.x - downX, event.y - downY, touchSlop.toFloat())
-        ) swipes?.rowTap(downTargetId)
+        ) swipes?.rowTap(downHit?.topId ?: 0)
         if (SLIDERS && action != MotionEvent.ACTION_DOWN && scene.slide(this, event)) return true
         if (SCROLL_ZOOM && action != MotionEvent.ACTION_DOWN && scene.touchZoom(this, event)) return true
         if (TEXT_SELECTION && action != MotionEvent.ACTION_DOWN && scene.touchSelection(this, event)) return true
