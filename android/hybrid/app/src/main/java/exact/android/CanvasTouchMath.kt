@@ -579,13 +579,6 @@ internal fun SceneNode.moveScroll(x: Float, y: Float): Boolean {
     return reportOffset != before
 }
 
-internal fun ExactCanvasView.moveAlong(node: SceneNode, across: Boolean, offset: Float) {
-    val report = if (across) node.moveScroll(offset, node.scrollY) else node.moveScroll(node.scrollX, offset)
-    scrolledLocally(node)
-    if (report) reports.moved(node)
-    if (report) reports.offer(node, force = false)
-}
-
 internal interface VideoTouch {
     val accessibilityView: android.view.View? get() = null
     fun drawOverPoster(canvas: Canvas?) {}
