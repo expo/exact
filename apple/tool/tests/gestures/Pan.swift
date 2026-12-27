@@ -252,6 +252,36 @@ private final class TestPan: LayoutPan {
     gate.retire()
     sample(.ended, 4, 3)
     precondition(moves.count == 6 && releases.count == 3)
+    for policy: UInt32 in [4 | 8 | 16, 4 | 8] {
+      for began in [false, true] {
+        var events: [String] = []
+        let card = UIView()
+        let button = UIButton()
+        card.addSubview(button)
+        var recognizer: LayoutPan!
+        recognizer = LayoutPan { sample in
+          switch sample {
+          case .move: events.append("move")
+          case .cancel:
+            events.append("cancel")
+            recognizer.track(.ended, translation: .zero, velocity: sideways)
+          case .release(let velocity):
+            precondition(velocity == .zero)
+            events.append("zero")
+          }
+        }
+        recognizer.policy = policy
+        card.addGestureRecognizer(recognizer)
+        recognizer.touchDown(.zero, on: button)
+        if began { recognizer.track(.began, translation: sideways, velocity: sideways) }
+        let interrupt = recognizer.retire()
+        card.removeGestureRecognizer(recognizer)
+        interrupt?()
+        recognizer.track(.ended, translation: sideways, velocity: sideways)
+        precondition(events == (began ? ["move", policy & 16 != 0 ? "cancel" : "zero"] : []))
+        precondition(card.subviews.first === button && button.isUserInteractionEnabled)
+      }
+    }
     print("incremental pan passed")
   }
 }

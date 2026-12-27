@@ -30,6 +30,7 @@ pub(crate) struct OriginArchive {
     pub bundle_version: bool,
     pub system_spacing: bool,
     pub text_language: bool,
+    pub conditional_pan: bool,
     pub slider_limits: bool,
     pub suggestions: bool,
 }
@@ -44,6 +45,7 @@ impl OriginArchive {
             root_settings: opened.plan().root_settings_required(),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(opened.plan()),
             system_spacing: exact_core_plan::needs_system_spacing(opened.plan()),
+            conditional_pan: exact_core_plan::presentation::conditional_pan(opened.plan()),
             slider_limits: exact_core_plan::slider_limits(opened.plan()),
             suggestions: exact_core_plan::suggests(
                 opened.plan(),
