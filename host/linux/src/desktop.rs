@@ -195,6 +195,7 @@ struct WindowState {
     body: gtk4::ScrolledWindow,
     card: Rc<native::DialogSlot>,
     card_background: native::Background,
+    veil: native::veil::Veil,
     mounts: native::Mounts,
     return_to: Option<glib::WeakRef<Widget>>,
     back: Option<Button>,
@@ -327,6 +328,9 @@ impl WindowState {
             }
             None => (),
         }
+        if frame.watch_focus {
+            native::hover::follow_focus(self.window.upcast_ref());
+        }
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());
@@ -362,6 +366,8 @@ impl WindowState {
             card.update_property(&[Property::Modal(true), Property::Label(&modal.title)]);
             dialog.content.set_size_request(modal.rect.w, modal.rect.h);
         }
+        let veil = frame.dialog.as_ref().and_then(|modal| modal.veil);
+        self.veil.set(&self.layers.root, &self.body, veil);
         let mut extent = (320, 360);
         let mut mounts = Vec::new();
         let mut order = Vec::new();
@@ -754,6 +760,8 @@ struct Options {
     entry: LaunchUrl,
     system_titlebar: bool,
     skip_theme_row: bool,
+    #[cfg(feature = "commands")]
+    slider: bool,
     #[cfg(feature = "signed-updates")]
     witness: Option<updates::Witness>,
     #[cfg(feature = "signed-live")]
@@ -861,6 +869,8 @@ impl Options {
             surfaces: surface::App::new(app),
             system_titlebar: entry::system_titlebar(plan),
             skip_theme_row: plan.nodes.iter().all(visual),
+            #[cfg(feature = "commands")]
+            slider: exact_core_plan::needs_slider(plan),
             drain_on_close: cfg!(feature = "local") && app.binding.is_some(),
             #[cfg(feature = "commands")]
             commands: (provider.base() == api::Provider::Commands || provider.data_commands())
@@ -1056,6 +1066,13 @@ async fn session(
     let context = window.pango_context();
     let font = text::Font {
         row: text::theme_row(options.skip_theme_row),
+        #[cfg(feature = "commands")]
+        slider: options
+            .slider
+            .then(forms::slider_height)
+            .unwrap_or_default(),
+        #[cfg(not(feature = "commands"))]
+        slider: 0.,
         round: context.is_round_glyph_positions(),
         theme: Some(context.font_description().unwrap_or_default()),
     };
@@ -1135,6 +1152,7 @@ async fn session(
         body: scroll,
         card,
         card_background: native::Background::default(),
+        veil: Default::default(),
         mounts,
         return_to: None,
         back,

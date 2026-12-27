@@ -128,6 +128,18 @@ fn a_list_of_each_style_is_accepted() {
     }
 }
 
+#[test]
+fn only_a_slider_takes_suggestions() {
+    let input = |attributes: &str| {
+        view(&format!(
+            "input {attributes} list=\"goals\" aria-label=\"Goal\"\n      datalist id=\"goals\":\n        option \"20\""
+        ))
+    };
+    assert_eq!(refused(&input("type=\"range\"")), "");
+    let field = "Windows does not support the property List yet.";
+    assert_eq!(refused(&input("")), field);
+}
+
 /// Each construct used to be accepted without being performed.
 /// A page that names the element it grows out of opens as usual here.
 #[test]
@@ -178,6 +190,10 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         ),
         ("text \"a\" font-family=\"Inter, serif\"", "generic font"),
         ("column overflow-y=\"auto\"", "`scroll` or a list"),
+        (
+            "input aria-label=\"Word\" -exact-smart-insert-delete=false",
+            "Omit `-exact-smart-insert-delete`",
+        ),
         ("input type=\"date\" aria-label=\"Day\"", "`date`"),
         ("input type=\"radio\" aria-label=\"Yes\"", "`radio`"),
         ("column transition=\"opacity 1s\"", "`transition"),
@@ -485,6 +501,36 @@ fn seeded_an_iframe_with_scripts_needs_a_message_handler() {
     ] {
         let found = packed(frame).unwrap_err();
         assert!(found.contains(reason), "{frame}: {found}");
+    }
+}
+
+#[test]
+fn seeded_a_list_can_start_with_a_font_that_the_app_declares() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir(folder.path().join("assets")).unwrap();
+    std::fs::write(folder.path().join("assets/clock.ttf"), "").unwrap();
+    let entry = folder.path().join("app.contract");
+    let page = |family: &str| {
+        let source = format!(
+            "font \"Clock\" = \"assets/clock.ttf\"\n\ncomponent App:\n  state on = true\n  action turn:\n    on = !on\n  view:\n    button press=turn:\n      text \"1:22\" font-family={family}\n"
+        );
+        std::fs::write(&entry, source).unwrap();
+        contract::compile_path(&entry).unwrap_or_else(|e| panic!("{e}"))
+    };
+    for family in [
+        r#""Clock""#,
+        r#""clock, Georgia, serif""#,
+        r#"(on ? "Clock, monospace" : "serif")"#,
+    ] {
+        let plan = page(family);
+        assert_eq!(refused(&plan), "", "{family}");
+        // Only this program has a reader for the file.
+        assert_eq!(admit(&plan, &App::default()).unwrap(), Runner::Standard);
+    }
+    // The declared font does not come first, so the page would open in another one.
+    for family in [r#""Georgia, Clock""#, r#"(on ? "Clock" : "Georgia")"#] {
+        let found = refused(&page(family));
+        assert!(found.contains("declares with `font`"), "{family}: {found}");
     }
 }
 
@@ -855,7 +901,7 @@ fn an_app_surface_is_refused_by_the_build() {
     let app = r#"{"app": {"id": "a.b"}, "surfaces": {"meter": "meter_view::Meter"}}"#;
     std::fs::write(dir.path().join("app.json"), app).unwrap();
     let why = describe(dir.path(), false).unwrap_err();
-    assert_eq!(why, "Windows does not draw app surfaces yet. Build this app for iOS, macOS, Linux or the web, or leave the canvas out.");
+    assert_eq!(why, "Windows does not draw app surfaces yet. Build this app for iOS, macOS, Android, Linux or the web, or leave the canvas out.");
 }
 
 #[test]
@@ -1085,6 +1131,16 @@ fn only_an_app_with_a_stream_needs_the_streams_program() {
     let bytes = encode(&app, &feed(header), &Art::default()).unwrap();
     assert_eq!(decode(&bytes, Runner::Streams).unwrap().0, app);
     assert!(decode(&bytes, Runner::Web).is_err());
+    // A WebSocket needs the program that opens one.
+    let socket = plan(
+        "source feed() -> string:\n  url \"wss://example.test/feed\"\nsource say(text: string) -> bool:\n  socket feed\n  body json\ncomponent App:\n  mutation said as shape bool\n  resource event = feed() as shape string else empty()\n  action speak:\n    send said = say(\"more\")\n  view:\n    text event\n",
+    );
+    assert!(refused(&socket).contains("Windows cannot send `GET wss://"));
+    let mut opened = app.clone();
+    opened.streams = "event record - - 60000 0 socket".into();
+    let bytes = encode(&opened, &socket, &Art::default()).unwrap();
+    assert!(decode(&bytes, Runner::Sockets).is_ok());
+    assert!(decode(&bytes, Runner::Streams).is_err());
     let secret = header.replace("Bearer x", "Bearer {secret:token}");
     assert!(admit(&feed(&secret), &app).is_err());
     let rows = exact_linux_api::Binding {

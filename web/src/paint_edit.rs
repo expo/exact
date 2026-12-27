@@ -273,7 +273,7 @@ impl Publication {
                         // Compare the installed canvas script with a fresh projection.
                         return Err("the root background changed opacity");
                     }
-                    if before.paired != after.paired {
+                    if before.sides != after.sides {
                         return Err("the paint binding changes the document scheme");
                     }
                     css.push_str(&after.text);

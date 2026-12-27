@@ -141,6 +141,7 @@ struct View { let safeAreaLayoutGuide = Guide() }
 
 /// The scene of an app with one window, without its views.
 @MainActor class AccountOriginStartup: NSObject {
+  var pageID: UInt64 { 1 }
   let view = View()
   let bodyFont: Float = 17
   var mounted: SessionView?

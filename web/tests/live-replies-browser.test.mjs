@@ -353,6 +353,77 @@ ${keyed?`      for page in [body.length, 42] key=page:
   }
 },30000);
 
+test('the documents of a site share one Markdown reader',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'exact-shared-reader-')),app=join(root,'app'),out=join(root,'site');
+  let browser,server,altered;
+  const errors=[],asked=[];
+  try{
+    mkdirSync(app);
+    writeFileSync(join(app,'app.json'),JSON.stringify({app:{id:'dev.exact.pages',name:'Pages'},name:'Pages',web_live_markdown:true}));
+    writeFileSync(join(app,'app.contract'),`routes nav:
+  home "/"
+  note "/notes/:id"
+  about "/about"
+component App:
+  state draft = "**one**"
+  action edit(text: string):
+    draft = text
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      if top(nav).name == "home":
+        link "About" href="/about"
+        input value=draft input=edit aria-label="Draft"
+        text \`fetch('/assets/reader.x" title="') \${draft.length}\`
+        text draft markup="markdown" testId="preview"
+      if top(nav).name == "note":
+        h1 \`Note \${top(nav).params.id}\`
+        input value=draft input=edit aria-label="Draft"
+        text draft markup="markdown" testId="preview"
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString().slice(0,1300)).toBe(0);
+    writeFileSync(out+'.json',built.stdout);
+    const [reader,...others]=[...new Bun.Glob('assets/reader.*.wasm').scanSync(out)];
+    expect(others).toEqual([]);
+    const serve=staticPublication(out);
+    server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async req=>{
+      const {pathname}=new URL(req.url),{found}=await serve(pathname);
+      asked.push(pathname);
+      if(!found)return new Response('',{status:404});
+      if(pathname==='/'+reader)return new Response(altered??found.body,{headers:{'Content-Type':'application/wasm','Cache-Control':'no-store'}});
+      expect(found.policy).toContain("'wasm-unsafe-eval'");
+      const html=found.body.toString();
+      expect(html.match(/<link rel="preload"[^>]*>/g)).toEqual([`<link rel="preload" as="fetch" href="/${reader}" crossorigin>`]);
+      expect(html).not.toContain('atob(');
+      return new Response(found.body,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':found.policy}});
+    }});
+    browser=await suiteBrowser();
+    const page=await browser.newPage();
+    page.on('pageerror',error=>errors.push(error.message));
+    page.on('console',msg=>{if(['warning','error'].includes(msg.type()))errors.push(msg.text());});
+    page.setDefaultTimeout(4000);
+    for(const path of ['/','/notes/7']){
+      await page.goto(new URL(path,server.url).href);
+      await page.getByLabel('Draft').fill('a *'+path+'* b');
+      await page.getByTestId('preview').getByText(path,{exact:true}).waitFor();
+      expect(await page.getByTestId('preview').textContent()).toBe('a '+path+' b');
+    }
+    // The script takes what the head asked for.
+    expect(asked).toEqual(['/','/'+reader,'/notes/7','/'+reader]);
+    expect(errors).toEqual([]);
+    // An empty custom section leaves a reader that would run, but has another digest.
+    altered=Buffer.concat([readFileSync(join(out,reader)),Buffer.from([0,2,1,0x78])]);
+    await page.goto(server.url.href);
+    await page.getByLabel('Draft').fill('a *b*');
+    await until(()=>errors.some(text=>text.includes('Showing literal text.')),'refusal of the altered reader');
+    expect(await page.getByTestId('preview').textContent()).toBe('a *b*');
+  }finally{
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root,{recursive:true,force:true});
+  }
+},30000);
+
 for(const [dev,styled] of [[false,false],[true,false],[false,true]])test('Markdown editing preserves UTF-16 ranges, undo and safe link sharing dev='+dev+' styled='+styled,async()=>{
   const app=mkdtempSync(join(tmpdir(),'exact-editor-')),out=join(app,'site');
   let browser;
@@ -811,6 +882,83 @@ component LinkTool:
     rmSync(app,{recursive:true,force:true});
   }
 },30000);
+
+test('a link with a formatted label is one Tab stop in fixed and in changing Markdown',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-links-')),out=join(app,'site');
+  const links='[plain **bold** end](https://example.org/one)[**next** one](https://example.org/one)';
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({
+      name:'Links',app:{name:'Links',id:'dev.exact.links'},web_live_markdown:true,data:['markdown-links','markdown-tables']
+    }));
+    writeFileSync(join(app,'app.contract'),`component App:
+  state body = "${links}"
+  action edit(value: string):
+    body = value
+  view:
+    column:
+      textarea value=body input=edit markup="markdown" aria-label="Source"
+      text "${links}" markup="markdown" testId="fixed"
+      text body markup="markdown" data-markdown-links="true" data-markdown-tables="true" testId="live"
+      button "After"
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString()).toBe(0);
+    browser=await suiteBrowser();
+    const page=await browser.newPage(),errors=[];
+    page.setDefaultTimeout(4000);
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.context().route('https://example.org/**',route=>route.fulfill({contentType:'text/html',body:'opened'}));
+    await page.goto('file://'+out+'/index.html');
+    const names=id=>page.getByTestId(id).getByRole('link').evaluateAll(all=>all.map(a=>a.textContent));
+    const live=page.getByTestId('live'),field=page.getByLabel('Source');
+    const labels=['plain bold end','next one'];
+    await until(async()=>await live.locator('a').count()===2,'live links');
+    // Tab goes once to each link, from the field to the button.
+    const walk=async(...expected)=>{
+      await field.focus();
+      for(const text of [...expected,'After']){
+        await page.keyboard.press('Tab');
+        expect(await page.evaluate(()=>document.activeElement.textContent)).toBe(text);
+      }
+    };
+    await walk(...labels,...labels);
+    for(const id of ['fixed','live']){
+      expect(await names(id)).toEqual(labels);
+      const link=page.getByTestId(id).getByRole('link',{name:'plain bold end',exact:true});
+      for(const run of ['plain','bold']){
+        const [opened]=await Promise.all([page.waitForEvent('popup'),link.getByText(run).click()]);
+        expect(opened.url()).toBe('https://example.org/one');
+        await opened.close();
+      }
+    }
+    // Later text leaves the focus on the link.
+    const last=live.getByRole('link',{name:'next one'});
+    await last.focus();
+    await field.evaluate(node=>{node.value+=' and **more**';node.dispatchEvent(new Event('input',{bubbles:true}))});
+    await until(async()=>(await live.textContent()).endsWith('one and more'),'later text');
+    expect(await last.evaluate(node=>node===document.activeElement)).toBe(true);
+    expect(await names('live')).toEqual(labels);
+    // A plain label takes formatting, in a list, a quotation and a table.
+    for(const around of ['- *','> *','| *\n| ---\n| x']){
+      for(const label of ['plain','plain **bold**','plain **bold** `code`']){
+        await field.fill(around.replace('*','['+label+'](https://example.org/guide)'));
+        const text=label.replace(/[*`]/g,'');
+        await until(async()=>JSON.stringify(await names('live'))===JSON.stringify([text]),around+' '+label);
+      }
+    }
+    await field.fill('[[a](https://example.org/a)[b](https://example.org/a)](https://example.org/x)');
+    await until(async()=>await live.textContent()==='ab','nested labels');
+    expect(await names('live')).toEqual(['a','b']);
+    await field.fill('[a **b**](javascript:alert(1))');
+    await until(async()=>await live.textContent()==='a b','refused address');
+    expect(await names('live')).toEqual([]);
+    expect(errors).toEqual([]);
+  }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},60000);
 
 test('a reader grants same-origin workers only with an inventoried app worker', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-owned-worker-'));

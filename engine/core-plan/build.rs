@@ -209,11 +209,14 @@ macro_rules! admission {
             out.push_str("#[cfg(exact_native)] pub(crate) fn native_reader(prop: u16) -> u8 { match prop {\n");
             let field_length = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_FIELD_LENGTH").is_some();
+            let accessory = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+                || env::var_os("CARGO_CFG_EXACT_KEYBOARD_ACCESSORY").is_some();
             let writing = env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                 || env::var_os("CARGO_CFG_EXACT_WRITING_SUGGESTIONS").is_some();
             let readers = |out: &mut String| {
                 $($(if match PropId::$reader {
                     PropId::Maxlength => field_length,
+                    PropId::KeyboardAccessory => accessory,
                     PropId::WritingSuggestions => writing,
                     _ => true,
                 } {
@@ -365,9 +368,11 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
+    println!("cargo:rustc-check-cfg=cfg(exact_keyboard_accessory)");
     println!("cargo:rustc-check-cfg=cfg(exact_writing_suggestions)");
     println!("cargo:rustc-check-cfg=cfg(exact_audio_reports)");
     println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
+    println!("cargo:rustc-check-cfg=cfg(exact_canvas_capture)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
@@ -381,6 +386,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_document_commands)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_export_check)");
     println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
+    println!("cargo:rustc-check-cfg=cfg(exact_copy_image)");
     println!("cargo:rustc-check-cfg=cfg(exact_activities)");
     println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
     println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
@@ -395,6 +401,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_tile_reorder)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_section_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
+    println!("cargo:rustc-check-cfg=cfg(exact_field_graphemes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_type_select)");

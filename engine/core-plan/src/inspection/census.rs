@@ -26,7 +26,7 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
     }
     let mutation_slots: BTreeSet<_> = if DATA {
         resources::inspect::<SELECT>(p, &links, host, site, record);
-        p.mutations.iter().map(|m| m.slot).collect()
+        exact_core::small_set(p.mutations.iter().map(|m| m.slot))
     } else {
         Default::default()
     };
@@ -121,7 +121,9 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
             }
             if i.op == Opcode::Command {
                 let name = p.str(StrId(i.args[0] as u32));
-                let copy = i.args[1] == 1 && admits_clipboard(ClipboardSite::Command(name));
+                let copy = i.args[1] == 1
+                    && admits_clipboard(ClipboardSite::Command(name))
+                    && (apple || name != COPY_IMAGE || p.module_named(name).is_some());
                 match (name, i.args[1]) {
                     // An unreachable write needs no host command.
                     _ if copy && (!writer || controls()) => {}

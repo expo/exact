@@ -1091,7 +1091,7 @@ impl<
         let focus = self.live_focus();
         let modifiers = [held.shift, held.control, held.alt, held.meta];
         self.engine
-            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)))?;
+            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), 0)?;
         self.settle()?;
         Ok(self.prevented || self.closed)
     }

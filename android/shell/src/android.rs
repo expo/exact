@@ -52,6 +52,9 @@ pub struct Boot {
     /// Optional session-scoped OS text shaping & glyph rasterization callbacks
     /// backed by `ExactWorldSurface` (`TextRunShaper` + `Canvas.drawGlyphs`).
     pub os_text: Option<OsTextCallbacks>,
+    /// What an app's `Surface` shares with its view.
+    #[cfg(feature = "surfaces")]
+    pub drawn: Option<crate::Drawn>,
 }
 
 impl Boot {
@@ -75,6 +78,8 @@ struct Activity {
     posts: PostInbox,
     haptics: HapticInbox,
     ndk_events: Option<NdkEvents>,
+    #[cfg(feature = "surfaces")]
+    drawn: Option<crate::Drawn>,
 }
 
 // Only this Activity's private, main-thread callbacks hold the issued handle.
@@ -95,6 +100,9 @@ macro_rules! entry {
     };
 }
 
+#[cfg(feature = "surfaces")]
+#[allow(unsafe_code)]
+mod app_surface;
 #[allow(unsafe_code)]
 mod world_surface;
 
@@ -145,6 +153,8 @@ macro_rules! adapt {
                     record: None,
                     haptics: None,
                     os_text: None,
+                    #[cfg(feature = "surfaces")]
+                    drawn: None,
                 };
                 let (start, _) = start_frame(frame, move |frame| P::run(boot, frame), report)?;
                 Ok(start)
@@ -157,6 +167,8 @@ macro_rules! adapt {
                     posts: PostInbox::new(),
                     haptics: HapticInbox::new(),
                     ndk_events: NdkEvents::find(symbol),
+                    #[cfg(feature = "surfaces")]
+                    drawn: None,
                 })) as jlong
             }))
         });
@@ -254,6 +266,8 @@ pub unsafe fn register<P: Product>(raw: *mut RawJavaVm) -> jint {
         })
         .is_ok();
     let world_ok = unsafe { world_surface::register_world_surface::<P>(&vm, &shared) };
+    #[cfg(feature = "surfaces")]
+    let world_ok = world_ok && unsafe { app_surface::register(&vm) };
     if activity_ok || world_ok {
         ::jni::sys::JNI_VERSION_1_6
     } else {

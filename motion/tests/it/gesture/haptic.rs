@@ -71,8 +71,11 @@ fn replay(line: &str, knee: &str) -> String {
 #[test]
 fn a_swipe_plays_the_cues_it_chooses_and_changes_them_under_the_finger() {
     let table = include_str!("swipe-cues.txt");
-    for knee in ["64", "25%"] {
-        for line in table.lines().filter(|line| !line.starts_with('#')) {
+    for line in table.lines().filter(|line| !line.starts_with('#')) {
+        let own = line.strip_prefix("knee=").and_then(|l| l.split_once(' '));
+        let (knees, line) =
+            own.map_or((vec!["64", "25%"], line), |(knee, line)| (vec![knee], line));
+        for knee in knees {
             assert_eq!(replay(line, knee), line, "knee={knee}");
         }
     }

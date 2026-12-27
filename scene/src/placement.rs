@@ -15,7 +15,9 @@ impl crate::Tables {
         let mut transformed = Frames::new();
         for item in &self.items {
             let node = &item.node;
-            let Some((key, parent, name, [across, down])) = read(node) else { continue };
+            let Some((key, parent, name, [across, down])) = read(node) else {
+                continue;
+            };
             let name = name.filter(|id| !id.is_empty());
             // Only a named node has a frame, and only a parent places others.
             if name.is_none() && item.children.is_empty() {
@@ -67,13 +69,42 @@ impl crate::Snapshot {
                 map.shift(-dx, -dy);
             }
         }
-        let [a, b, c, d] = map.axes;
-        let det = a * d - b * c;
-        let [ox, oy] = map.origin;
-        let (u, v) = (x - ox, y - oy);
+        let [x, y] = map.within([x, y]);
         let [left, top] = self.padding_edge(node);
-        let offset = [(u * d - v * c) / det - left, (v * a - u * b) / det - top];
+        let offset = [x - left, y - top];
         offset.iter().all(|n| n.is_finite()).then_some(offset)
+    }
+
+    /// The innermost element at a point of the border box of `node`. `hears` is whether an
+    /// element takes the pointer.
+    pub fn innermost(
+        &self,
+        node: u32,
+        mut point: [f64; 2],
+        mut travel: impl FnMut(u32) -> [f64; 2],
+        hears: impl Fn(u32) -> bool,
+    ) -> u32 {
+        let mut at = node;
+        while let Some(item) = self.item(at) {
+            if item.node.flags & crate::flag::SCROLLS != 0 {
+                let [dx, dy] = travel(at);
+                point = [point[0] + dx, point[1] + dy];
+            }
+            let under = item.children.iter().filter_map(|&child| {
+                let node = &self.item(child)?.node;
+                let map = self.sides.placement(Some(Placement::at(0., 0.)), node, [0.; 2])?;
+                let local @ [x, y] = map.within(point);
+                let inside =
+                    (0.0..node.width.into()).contains(&x) && (0.0..node.height.into()).contains(&y);
+                (inside && hears(child)).then_some((child, local))
+            });
+            // Of two at the same rank, the later one is in front.
+            let Some(next) = under.max_by_key(|&(child, _)| self.paint_rank(child)) else {
+                break;
+            };
+            (at, point) = next;
+        }
+        at
     }
 }
 
@@ -93,6 +124,15 @@ impl Placement {
     fn vector(&self, x: f64, y: f64) -> [f64; 2] {
         let [a, b, c, d] = self.axes;
         [a * x + c * y, b * x + d * y]
+    }
+
+    /// The place of a point in the axes of this placement.
+    fn within(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let [a, b, c, d] = self.axes;
+        let det = a * d - b * c;
+        let [ox, oy] = self.origin;
+        let (u, v) = (x - ox, y - oy);
+        [(u * d - v * c) / det, (v * a - u * b) / det]
     }
 
     pub fn shift(&mut self, x: f64, y: f64) {

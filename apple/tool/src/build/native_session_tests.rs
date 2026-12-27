@@ -729,6 +729,16 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
     for (attributes, paste, limited) in [
         ("value=text input=edit", false, false),
         ("value=text input=edit maxlength=4", true, true),
+        (
+            r#"value=text input=edit maxlength=4 data-label="exact-maxlength-boundary""#,
+            true,
+            true,
+        ),
+        (
+            r#"value=text input=edit maxlength=4 -exact-maxlength-boundary="grapheme""#,
+            true,
+            true,
+        ),
         ("value=text input=edit readonly=true", true, false),
         ("value=text", true, false),
         ("value=\"fixed\"", false, false),
@@ -742,6 +752,11 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
             .emit(&plan(&format!("input {attributes} aria-label=\"Draft\"")))
             .unwrap();
         let sources = &linked.required_sources;
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("FieldGraphemes.swift")),
+            attributes.contains("grapheme"),
+            "{attributes}"
+        );
         assert_eq!(
             sources.iter().any(|p| p.ends_with("FieldPaste.swift")),
             paste,

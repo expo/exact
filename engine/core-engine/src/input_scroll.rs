@@ -25,8 +25,8 @@ enum Along {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Read the retained host offset after a refused scroll without sending another input.
-    #[cfg(debug_assertions)]
+    /// Read the retained host offset without sending another input.
+    #[cfg(any(debug_assertions, not(exact_core_product)))]
     #[doc(hidden)]
     pub fn probe_window_position(&self, node: u32) -> Option<ScrollPosition> {
         let (session, id) = self.mounted_node(node)?;

@@ -788,11 +788,15 @@ fn each_box_feature_ships_only_its_own_reader() {
 }
 
 #[test]
-fn only_aria_actions_ship_the_actions_of_an_element() {
+fn aria_actions_and_a_rows_delete_ship_the_actions_of_an_element() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (actions, ships) in [("", false), (r#" aria-actions="reset""#, true)] {
+    for (actions, ships) in [
+        ("", false),
+        (r#" aria-actions="reset""#, true),
+        ("\n      row delete=reset:\n        text \"Row\"", true),
+    ] {
         let source = format!(
             r#"component App:
   state quantity = 2
@@ -824,6 +828,7 @@ fn only_an_apps_own_set_ships_its_collection() {
         (r#"role="group""#, false),
         (r#"role="list""#, false),
         (r#"role="tree""#, true),
+        (r#"role="table""#, true),
         (r#"role=(open ? "grid" : "group")"#, true),
         (r#"role="group" aria-roledescription="slide""#, true),
     ] {
@@ -843,6 +848,48 @@ fn only_an_apps_own_set_ships_its_collection() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("controls/AccessSets.kt"), ships, "{attributes}");
         assert_eq!(has("AccessSetsStub.kt"), !ships, "{attributes}");
+    }
+    let table = "table:\n      tr:\n        td:\n          text \"One\"";
+    let sources = Features::for_plan(&hello_plan(app, table))
+        .kotlin_sources(&root, app)
+        .unwrap();
+    assert!(sources
+        .iter()
+        .any(|p| p.ends_with("controls/AccessSets.kt")));
+}
+
+#[test]
+fn only_an_app_with_two_states_ships_their_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (control, ships) in [
+        (r#"text "One""#, false),
+        (r#"button "One" role="tab""#, false),
+        (r#"button "One" role="checkbox" aria-checked=on"#, true),
+        (r#"button "One" role="radio" aria-checked=on"#, true),
+        (
+            r#"button "One" role="custom checkbox" aria-checked=on"#,
+            true,
+        ),
+        (r#"button "One" role="Switch" aria-checked=on"#, true),
+        (r#"button "One" role=(on ? "switch" : "button")"#, true),
+        (r#"input type="radio" value="a" aria-label="One""#, true),
+    ] {
+        let source = format!("component App:\n  state on = true\n  view:\n    {control}\n");
+        write_contract(app, &source);
+        let plan = android::compile(app, Some(app), false).unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, app)
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("controls/StateWords.kt"), ships, "{control}");
+        assert_eq!(has("StateWordsStub.kt"), !ships, "{control}");
+        for (class, right) in [("StateWordsKt", ships), ("StateWordsStubKt", false)] {
+            let dex = [format!("exact.android.{class}")].into();
+            let verdict = crate::hybrid_verify::jni::verify(&plan, false, &dex, "");
+            assert_eq!(verdict.is_ok(), right, "{control}, {class}: {verdict:?}");
+        }
     }
 }
 
@@ -899,13 +946,15 @@ fn only_an_own_spinbutton_ships_its_steps() {
 }
 
 #[test]
-fn only_a_button_with_a_value_ships_its_reader() {
+fn a_value_and_a_description_ship_their_readers() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (attribute, ships) in [
-        ("title=reading", false),
-        ("-exact-accessibility-value=reading", true),
+    for (attribute, value, description) in [
+        ("title=reading", false, false),
+        ("-exact-accessibility-value=reading", true, false),
+        ("aria-describedby=\"note\"", false, true),
+        ("aria-description=reading", false, true),
     ] {
         let source = format!(
             r#"component App:
@@ -913,7 +962,9 @@ fn only_a_button_with_a_value_ships_its_reader() {
   action edit:
     reading = "b"
   view:
-    button "Edit" press=edit {attribute}
+    column:
+      button "Edit" press=edit {attribute}
+      text "Opens the reading" id="note"
 "#
         );
         write_contract(app, &source);
@@ -922,12 +973,17 @@ fn only_a_button_with_a_value_ships_its_reader() {
             .kotlin_sources(&root, app)
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("controls/ButtonValue.kt"), ships);
-        assert_eq!(has("ButtonValueStub.kt"), !ships);
-        for (class, right) in [("ButtonValueKt", ships), ("ButtonValueStubKt", false)] {
-            let dex = [format!("exact.android.{class}")].into();
-            let verdict = crate::hybrid_verify::jni::verify(&plan, false, &dex, "");
-            assert_eq!(verdict.is_ok(), right, "{attribute}, {class}: {verdict:?}");
+        for (class, ships) in [("ButtonValue", value), ("Description", description)] {
+            assert_eq!(has(&format!("controls/{class}.kt")), ships, "{attribute}");
+            assert_eq!(has(&format!("{class}Stub.kt")), !ships, "{attribute}");
+            for (class, right) in [
+                (format!("{class}Kt"), ships),
+                (format!("{class}StubKt"), false),
+            ] {
+                let dex = [format!("exact.android.{class}")].into();
+                let verdict = crate::hybrid_verify::jni::verify(&plan, false, &dex, "");
+                assert_eq!(verdict.is_ok(), right, "{attribute}, {class}: {verdict:?}");
+            }
         }
     }
 }

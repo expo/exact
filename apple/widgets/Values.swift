@@ -3,8 +3,15 @@ import ObjectiveC
 import UIKit
 import WidgetKit
 
-/// Saves the values that `refresh` names. The Home Screen is behind the app, so the values wait
-/// until the app leaves the front. Of several windows, the one with the latest turn saves.
+func widgetFolder() -> URL? {
+  Bundle.main.bundleIdentifier.flatMap {
+    FileManager.default.containerURL(
+      forSecurityApplicationGroupIdentifier: "group.\($0).widgets")
+  }
+}
+
+/// Saves the values that `refresh` and `rows` name. The Home Screen is behind the app, so they
+/// wait until the app leaves the front. Of several windows, the one with the latest turn saves.
 @MainActor private final class WidgetValues: NSObject {
   static let key = unsafeBitCast(WidgetValues.self, to: UnsafeRawPointer.self)
   weak var host: SessionView?
@@ -20,28 +27,25 @@ import WidgetKit
   }
 
   @objc func save() {
-    guard let session = host?.session, let id = Bundle.main.bundleIdentifier,
-      let folder = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: "group.\(id).widgets")
-    else { return }
-    for (kind, names) in widgetValues {
+    guard let session = host?.session, let folder = widgetFolder() else { return }
+    for (name, kinds, names) in widgetValues {
       let names = Array(names.utf8)
       var (bytes, count) = (nil as UnsafePointer<UInt8>?, 0)
       let read = exact_session_widget_values(session, names, names.count, &bytes, &count)
       if read < 0 {
-        NSLog("The widget %@ keeps its last values: it takes 100 dated entries and 256 KiB.", kind)
+        NSLog("%@ keeps its last values: it takes 256 KiB, and 100 dated entries.", name)
       }
       guard read > 0, let bytes else { continue }
       let values = Data(bytes: bytes, count: count)
-      let file = folder.appendingPathComponent("\(kind).values")
+      let file = folder.appendingPathComponent(name)
       if values == (try? Data(contentsOf: file)) { continue }
       do {
         // The Lock Screen shows a widget while the phone is locked.
         try values.write(
           to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        WidgetCenter.shared.reloadTimelines(ofKind: kind)
+        for kind in kinds { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
       } catch {
-        NSLog("The values of the widget %@ were not saved: %@", kind, String(describing: error))
+        NSLog("%@ was not saved: %@", name, String(describing: error))
       }
     }
   }

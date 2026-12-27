@@ -95,19 +95,43 @@ struct Probe {
     precondition(stepper.accessibilityValue == "20 cards")
 
     // Back where it started, there is nothing to save.
+    for end: UIControl.Event in [.touchUpOutside, .touchCancel] {
+      fire(.touchDown)
+      step(25)
+      step(20)
+      fire(end)
+      answer(2)
+      expect(20, ["input 25.0", "input 20.0"], "returned")
+    }
+
+    // Cancellation can arrive before or after the scene shows the preview.
+    for shown in [false, true] {
+      fire(.touchDown)
+      step(25)
+      if shown {
+        scene.form.value = 25
+        scene.valueText = "25 cards"
+        host.syncStepperFace(7)
+        answer(1)
+        precondition(stepper.accessibilityValue == "25 cards")
+      }
+      fire(.touchCancel)
+      expect(20, ["input 25.0", "input 20.0"], "cancelled, preview shown: \(shown)")
+      precondition(host.activations.suffix(2) == [false, false])
+      precondition(stepper.accessibilityValue == "20")
+      scene.form.value = 20
+      scene.valueText = "20 cards"
+      host.syncStepperFace(7)
+      answer(shown ? 1 : 2)
+      precondition(stepper.accessibilityValue == "20 cards")
+    }
+
+    // Lifting outside still commits once, even if the app keeps 20.
     fire(.touchDown)
     step(25)
-    step(20)
     fire(.touchUpOutside)
     answer(2)
-    expect(20, ["input 25.0", "input 20.0"], "returned")
-
-    // The app keeps 20.
-    fire(.touchDown)
-    step(25)
-    fire(.touchCancel)
-    answer(2)
-    expect(20, ["input 25.0", "change 25.0"], "refused")
+    expect(20, ["input 25.0", "change 25.0"], "released outside")
 
     scene.form.value = 25
     host.syncStepperFace(7)
@@ -129,6 +153,54 @@ struct Probe {
     expect(stepper.value, ["input 0.2", "change 0.2"], "reused")
     precondition(abs(stepper.value - 0.2) < 1e-6)
     answer(2)
+
+    /// Mounts another element at the last whole step of its range.
+    func mount(_ low: Float, _ high: Float, by size: Float, at value: Float) {
+      scene.item.generation += 1
+      scene.form = ExactSceneFormControl(
+        node: 7, flags: 4, value: value, min: low, max: high, step: size)
+      host.syncStepperFace(7)
+    }
+    func saves(_ value: Float) -> [String] { ["input \(value)", "change \(value)"] }
+    let ends: [(low: Float, high: Float, step: Float, last: Float, before: Float)] = [
+      (0, 0.3, 0.1, 0.3, 0.2), (-0.3, 0, 0.1, 0, -0.1), (0, 19999, 10000, 10000, 0),
+    ]
+    for end in ends {
+      mount(end.low, end.high, by: end.step, at: end.last)
+      let top = stepper.value
+      stepper.accessibilityIncrement()
+      expect(top, [], "at the end of \(end)")
+      fire(.touchDown)
+      step(top + stepper.stepValue)
+      fire(.touchUpInside)
+      expect(top, [], "pressed at the end of \(end)")
+      guard stepper.maximumValue == top else {
+        print("\(end) reaches \(stepper.maximumValue)")
+        exit(43)
+      }
+      stepper.accessibilityDecrement()
+      expect(stepper.value, saves(end.before), "below the end of \(end)")
+      stepper.accessibilityIncrement()
+      expect(top, saves(end.last), "back at the end of \(end)")
+      answer(4)
+    }
+
+    // Three additions of 0.1 to -0.3 miss 0.
+    mount(-0.3, 0.3, by: 0.1, at: -0.3)
+    fire(.touchDown)
+    for _ in 0..<7 { step(stepper.value + stepper.stepValue) }
+    expect(0.3, [-0.2, -0.1, 0.0, 0.1, 0.2, 0.3].map { "input \($0)" }, "held to the end")
+    fire(.touchUpInside)
+    expect(0.3, ["change 0.3"], "released at the end")
+    answer(7)
+
+    // Without a grid, a step ends at the maximum and keeps the fraction on the way.
+    mount(0, 10.7, by: 0, at: 9.5)
+    stepper.accessibilityIncrement()
+    stepper.accessibilityIncrement()
+    stepper.accessibilityIncrement()
+    expect(10.7, saves(10.5) + saves(10.7), "any step")
+    answer(4)
 
     if #available(iOS 17, *) {
       let sides: [(UInt32, UITraitEnvironmentLayoutDirection)] = [

@@ -4,7 +4,7 @@ use super::*;
 use exact_android::FLAG_SWIPE_ROW;
 
 /// A row in each of the three places that take `delete=`.
-fn app(list: &str, toggle: &str) -> String {
+pub(super) fn app(list: &str, toggle: &str) -> String {
     format!(
         r#"component App:
   state items = ["a", "b", "c"]
@@ -24,23 +24,33 @@ fn app(list: &str, toggle: &str) -> String {
     )
 }
 
-const GROUPED: &str = "list listStyle=\"inset-grouped\" flex=1:\n          section:";
-const PLAIN: &str = "list flex=1:\n          if true:";
-const CARDS: &str = "scroll flex=1:\n          column:";
+pub(super) const GROUPED: &str = "list listStyle=\"inset-grouped\" flex=1:\n          section:";
+pub(super) const PLAIN: &str = "list flex=1:\n          if true:";
+pub(super) const CARDS: &str = "scroll flex=1:\n          column:";
 const TOGGLE: &str = "toggle=changed(i)";
 
-struct App {
+pub(super) struct App {
     session: Session,
-    scene: wire::Mirror,
+    pub(super) scene: wire::Mirror,
     now: u64,
 }
 
 impl App {
-    fn new(source: &str) -> Self {
+    pub(super) fn new(source: &str) -> Self {
+        Self::boot(source, false)
+    }
+
+    pub(super) fn boot(source: &str, dark: bool) -> Self {
         let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
         let viewport = exact_engine_api::DEFAULT_VIEWPORT;
         let insets = SafeAreaInsets::default();
-        let session = Session::boot(&plan.encode(), 1, viewport, insets, FixedMeasure).unwrap();
+        let inputs = exact_android::BootInputs {
+            dark,
+            ..Default::default()
+        };
+        let plan = plan.encode();
+        let session =
+            Session::boot_with_inputs(&plan, 1, viewport, insets, FixedMeasure, inputs).unwrap();
         let mut app = Self {
             session,
             scene: wire::Mirror::default(),
@@ -56,13 +66,31 @@ impl App {
         }
     }
 
+    pub(super) fn set_error(&mut self, light: u32, dark: u32) {
+        let words: [i32; 24] = std::array::from_fn(|i| match i {
+            11 => light as i32,
+            23 => dark as i32,
+            _ => -1,
+        });
+        assert!(self.session.set_dynamic_palette(&words).unwrap());
+        self.show();
+    }
+
+    pub(super) fn press(&mut self, id: u32, generation: u32) -> bool {
+        self.now += 1;
+        let revision = self.scene.revision;
+        let taken = self.session.press(revision, id, generation, self.now);
+        self.show();
+        taken
+    }
+
     fn log(&self) -> String {
         let id = self.scene.by_test_id("log").unwrap();
         self.scene.texts_under(id).concat()
     }
 
     /// The scroll of a row's swipe, with the offsets that show its content and its button.
-    fn swipe(&self, item: &str) -> (u32, f32, f32) {
+    pub(super) fn swipe(&self, item: &str) -> (u32, f32, f32) {
         let id = |suffix| self.scene.by_test_id(&format!("row-{item}{suffix}"));
         let content = &self.scene.nodes[&id("").unwrap()];
         let scroll = &self.scene.nodes[&content.parent];

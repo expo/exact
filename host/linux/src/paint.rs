@@ -57,6 +57,8 @@ pub use offsets::Effects;
 pub use pages::PageBox;
 #[cfg(feature = "slider")]
 pub(crate) use slider::slider_track;
+#[cfg(feature = "slider")]
+pub use slider::Suggestions;
 pub(crate) use words::field_value;
 #[cfg(test)]
 use words::wrapped_for_paint;
@@ -117,18 +119,27 @@ pub struct Scroller {
     pub across: f32,
 }
 
-/// Whether the box of `id` changes under a pointer. A native control then draws the box, and the
-/// canvas leaves it out.
-pub(crate) fn hover_paints(scene: &Snapshot, id: u32) -> bool {
+/// Whether the box of `id` changes under a pointer, with the keyboard's focus or while pressed. A
+/// native control then draws the box, and the canvas leaves it out.
+pub(crate) fn hover_paints(
+    scene: &Snapshot,
+    companion: &exact_core_engine::TerminalCompanion,
+    id: u32,
+) -> bool {
     use exact_scene::motion::hover_flag::{HAS_INK, INK_SIDE_SHIFT};
-    let Some((row, _)) = scene.row::<exact_scene::HoverFeedback>(id) else {
+    let hover = scene.row::<exact_scene::HoverFeedback>(id);
+    let held = companion
+        .held(id)
+        .map_or(0, |h| h.focus.flags | h.press.flags);
+    let flags = hover.map_or(0, |(row, _)| row.flags) | held;
+    if flags == 0 {
         return false;
-    };
-    let inked = row.flags >> INK_SIDE_SHIFT & 15;
+    }
+    let inked = flags >> INK_SIDE_SHIFT & 15;
     let edges = scene
         .row::<Paint>(id)
         .map_or([0.; 4], |(p, _)| [p.top, p.right, p.bottom, p.left]);
-    row.flags & !(HAS_INK | 15 << INK_SIDE_SHIFT) != 0
+    flags & !(HAS_INK | 15 << INK_SIDE_SHIFT) != 0
         || (0..4).any(|side| inked & 1 << side != 0 && edges[side] > 0.)
 }
 
@@ -313,6 +324,9 @@ pub struct View<'a> {
     /// The captured slider and pointer fraction before release.
     #[cfg(feature = "slider")]
     pub slider: Option<(u32, f32)>,
+    /// Reads the marks of a slider.
+    #[cfg(feature = "slider")]
+    pub suggestions: Option<&'a dyn Suggestions>,
     /// The picture the app last gave for each image source.
     pub pictures: &'a HashMap<String, Picture>,
     #[cfg(feature = "artwork")]
@@ -320,9 +334,21 @@ pub struct View<'a> {
     /// The box that holds the topmost alert's buttons.
     #[cfg(feature = "dialogs")]
     pub actions: Option<u32>,
+    /// The tokens that a dialog's `::backdrop` can name.
+    pub plan: &'a exact_plan::Plan,
     #[cfg(feature = "places")]
     pub places: bool,
     pub size: (u32, u32),
+}
+
+/// The `::backdrop` colour of the dialog `id`, whose own palette is `own`. High contrast has none.
+pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette) -> Option<u32> {
+    if own.contrast().is_some() {
+        return None;
+    }
+    let dataset = view.companion.nodes.get(&id)?.dataset.as_deref()?;
+    let backdrop = exact_core_plan::backdrops::backdrop(view.plan, dataset)?;
+    Some(own.pick(backdrop.color?))
 }
 
 /// What a subtree inherits from above it.
@@ -440,13 +466,19 @@ fn ground(frame: &mut Frame, color: u32) {
 }
 
 /// On the first unsupported operation, finish the prefix on the CPU and
-/// keep the remainder of this walk there. No second traversal or reordering.
+/// keep the remainder of this walk there, unless the painter records throughout.
+/// No second traversal or reordering.
 pub fn finish<const HARDWARE: bool>(
     frame: &mut Frame,
     batch: &mut Option<&mut Vec<Quad>>,
     native: &mut impl Native,
 ) {
-    if !native.pending() {
+    if native.records() {
+        if let Some(quads) = batch {
+            native.replay(frame, quads);
+            quads.clear();
+        }
+    } else if !native.pending() {
         flush::<HARDWARE>(frame, batch);
     } else if let Some(quads) = batch.take() {
         ground(frame, GROUND);
@@ -529,7 +561,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     if let Some(quads) = &mut batch {
         quads.clear();
         // A fallback to pixels replays this ground before the other fills.
-        if palette.dark || palette.contrast().is_some() {
+        if !native.records() && (palette.dark || palette.contrast().is_some()) {
             quads.push(Quad {
                 rect: surface,
                 clip: surface,
@@ -538,10 +570,12 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                 rgba: palette.canvas(),
             });
         }
-    } else if let Some(base) = base.take() {
-        frame = base;
-    } else {
-        ground(&mut frame, palette.ground());
+    }
+    if batch.is_none() || native.records() {
+        match base.take() {
+            Some(base) => frame = base,
+            None => ground(&mut frame, palette.ground()),
+        }
     }
     let spare = previous.and_then(|old| old.rows.as_ref());
     let controls = spare.map(|run| std::mem::take(&mut *run.spare.lock().unwrap()));
@@ -645,7 +679,12 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             #[cfg(feature = "places")]
             out.places.clear();
             finish::<HARDWARE>(&mut out.frame, &mut batch, native);
-            out.frame.fill(surface, SQUARE, Clip::to(surface), SCRIM);
+            let own = palette.at(scene, view.companion, Some(id));
+            let veil = veil(view, id, own);
+            if veil.is_none() || !native.veils() {
+                let wash = veil.unwrap_or(SCRIM);
+                out.frame.fill(surface, SQUARE, Clip::to(surface), wash);
+            }
             #[cfg(feature = "pages")]
             pages::retire(&mut out.pages);
             #[cfg(feature = "desktop-video")]
@@ -654,7 +693,6 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             }
             #[cfg(feature = "dialogs")]
             {
-                let own = palette.at(scene, view.companion, Some(id));
                 let parts =
                     card::draw::<HARDWARE>(view, &mut out, &record, own, &mut batch, native);
                 for (id, (x, y)) in parts {
@@ -690,7 +728,9 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             view, &mut out, id, from, true, navigation, native, &mut batch, sample, None,
         );
     }
-    if let Some(quads) = batch {
+    if native.records() {
+        finish::<HARDWARE>(&mut out.frame, &mut batch, native);
+    } else if let Some(quads) = batch {
         if HARDWARE && (!quads.is_empty() || native.pending()) {
             // The device clears its own target. A previous CPU frame can retire.
             out.frame.pixels = Vec::new();
@@ -785,7 +825,7 @@ fn node<'scene, const HARDWARE: bool>(
                 || native.blends()
                 || matches!(kind, Kind::Canvas | Kind::Pressable)
                 || meta.is_some_and(|m| m.has_gesture || m.height_owner || m.motion.is_some())
-                || hover_paints(snapshot, id)));
+                || hover_paints(snapshot, view.companion, id)));
     // The corners of the node's own shape, and its padding edge if it has a border.
     let (mut radii, mut widths) = (SQUARE, [0; 4]);
     #[cfg(feature = "glass")]
@@ -801,6 +841,7 @@ fn node<'scene, const HARDWARE: bool>(
         })
         .and_then(|m| native.glass().map(|glass| (m, glass)))
     {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
         // A material with no colour, border or corners has no paint row.
         let area = grid.rect(rect);
         let corners = grid.radii(fill.map_or(SQUARE, corners));
@@ -842,6 +883,7 @@ fn node<'scene, const HARDWARE: bool>(
         && !delegated
         && alpha != 0
     {
+        finish::<HARDWARE>(&mut out.frame, batch, native);
         out.frame
             .clear(grid.rect(rect), grid.radii(radii), grid.clip(from.clip));
     }
@@ -939,7 +981,7 @@ fn node<'scene, const HARDWARE: bool>(
             above: Vec::new(),
         });
     }
-    if !HARDWARE && (kind.drawn_by_role() || kind == Kind::Text) {
+    if !HARDWARE && !native.records() && (kind.drawn_by_role() || kind == Kind::Text) {
         finish::<HARDWARE>(&mut out.frame, batch, native);
     }
     let content_clip = |radii| {

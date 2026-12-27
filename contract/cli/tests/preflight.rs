@@ -93,6 +93,8 @@ fn root_lexer_refusal_precedes_typescript_imports() {
 fn three_packages_pass_offline_before_build_and_keep_unused_slices_out() {
     let app = App::new();
     app.write("app.ts", "not valid TypeScript !");
+    // macOS scans a newly built program when it first runs, which can take seconds.
+    assert!(app.run(PREFLIGHT, 0).is_empty());
     let start = Instant::now();
     assert!(app.run(PREFLIGHT, 0).is_empty());
     let elapsed = start.elapsed();

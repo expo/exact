@@ -1,10 +1,5 @@
 import UIKit
 
-// Shadows UIKit's, so the probe decides.
-final class UIAccessibility {
-  class var isReduceMotionEnabled: Bool { UserDefaults.standard.bool(forKey: "still") }
-}
-
 @main struct FollowedRow {
   @MainActor static func main() {
     let host = SessionView()
