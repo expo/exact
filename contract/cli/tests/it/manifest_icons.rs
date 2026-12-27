@@ -62,6 +62,9 @@ fn an_android_check_reads_the_tv_banner() {
     };
     draw("tv.png", 320);
     draw("wide.png", 640);
+    let mut damaged = fs::read(dir.join("assets/tv.png")).unwrap();
+    damaged.truncate(60);
+    fs::write(dir.join("assets/damaged.png"), damaged).unwrap();
     fs::write(dir.join("assets/text.png"), "text").unwrap();
     let check = |television: &str| {
         let app_json = format!(
@@ -89,6 +92,10 @@ fn an_android_check_reads_the_tv_banner() {
         (r#"{"banner":"assets/none.png"}"#, "cannot be read"),
         (r#"{"banner":"assets/text.png"}"#, "is not a PNG"),
         (r#"{"banner":"assets/wide.png"}"#, "320 by 180"),
+        (
+            r#"{"banner":"assets/damaged.png"}"#,
+            r#"the TV banner "assets/damaged.png" cannot be decoded"#,
+        ),
     ] {
         let error = check(&format!(r#"{{"television":{television}}}"#)).unwrap_err();
         assert!(error.contains(reason), "{television}: {error}");

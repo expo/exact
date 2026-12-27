@@ -1143,6 +1143,43 @@ fn a_centered_hat_releases_no_directional_key() {
     assert_eq!(buttons(frame.drain().inputs), [(12, true)]);
 }
 
+/// The activity offers an event to other views when the world takes none of it.
+#[test]
+fn a_centered_hat_claims_no_event_that_the_queue_refused() {
+    let (surface, mut frame) = focused();
+    let turn = |device, up| {
+        let axes = |axis| if axis == 16 && up { -1.0 } else { 0.0 };
+        decode_pad_axes(JOYSTICK_SOURCE_BITS, true, device, 9, axes, |input| {
+            surface.main.input(input)
+        })
+    };
+    assert!(!turn(-1, false), "a virtual device");
+    assert!(frame.drain().inputs.is_empty());
+    assert!(
+        (0..INPUT_CAPACITY).any(|_| !turn(19, false)),
+        "a full queue"
+    );
+}
+
+/// `MainHandle::input` is public, so any axis can arrive.
+#[test]
+fn an_axis_past_the_hat_is_no_button() {
+    let (surface, mut frame) = focused();
+    let sample = |axis| {
+        Input::PadAxis(crate::PadAxisSample {
+            device: 19,
+            axis,
+            value: 1.0,
+            at_ns: 9,
+        })
+    };
+    assert!(surface.main.input(sample(10)));
+    assert_eq!(frame.drain().inputs, [sample(10)]);
+    for axis in [32, 255] {
+        assert!(!surface.main.input(sample(axis)), "{axis}");
+    }
+}
+
 fn buttons(inputs: impl IntoIterator<Item = Input>) -> Vec<(u8, bool)> {
     let button = |input| match input {
         Input::PadButton(s) => Some((s.button, s.down)),

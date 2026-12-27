@@ -63,6 +63,35 @@ fn a_phone_app_is_not_listed_on_a_tv() {
     assert_eq!(television_tree(&library, Some(false)).unwrap(), library);
 }
 
+/// Only the entry and the banner that the packager adds are taken out of the tree. The checks that
+/// follow refuse what stays.
+#[test]
+fn a_tv_declaration_in_another_place_is_not_the_packagers() {
+    let moved = PACKAGED
+        .replace("LEANBACK_LAUNCHER", "HOME")
+        .replace("category.LAUNCHER", "category.LEANBACK_LAUNCHER");
+    let banner = PACKAGED.replace("E: application (", "E: instrumentation (");
+    for (tree, lacks) in [(moved, "LEANBACK_LAUNCHER"), (banner, "a banner")] {
+        for declared in [Some(true), None] {
+            let error = television_tree(&tree, declared).unwrap_err();
+            assert!(error.contains(lacks), "{error}");
+        }
+    }
+    let other = PACKAGED
+        .replace("android:banner(", "android:logo(")
+        .replace("category.LAUNCHER", "category.DEFAULT");
+    assert_eq!(television_tree(&other, Some(false)).unwrap(), other);
+}
+
+#[test]
+fn an_apk_checked_without_its_app_declares_all_of_tv_or_none() {
+    let phone = television_tree(PACKAGED, None).unwrap();
+    assert_eq!(television_tree(&phone, None).unwrap(), phone);
+    let partial = PACKAGED.replace("LEANBACK_LAUNCHER", "HOME");
+    let error = television_tree(&partial, None).unwrap_err();
+    assert!(error.contains("LEANBACK_LAUNCHER"), "{error}");
+}
+
 /// A black PNG of 320 by 180 pixels.
 const BANNER: &[u8] = b"\
 \x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x01\x40\x00\x00\

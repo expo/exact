@@ -38,7 +38,7 @@ pub fn stage_icon(app: &std::path::Path, res: &std::path::Path) -> Result<bool> 
             .and_then(|()| std::fs::write(folder.join(name), bytes))
             .map_err(|e| format!("stage {name}: {e}"))
     };
-    if let Some((_, banner)) = manifest.television_banner(app)? {
+    if let Some(banner) = manifest.television_banner(app)? {
         write("drawable-xhdpi", "exact_tv_banner.png", &banner)?;
     }
     let Some(png) = manifest.png_icon(app, "maskable")? else {

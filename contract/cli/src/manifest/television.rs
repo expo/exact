@@ -13,8 +13,8 @@ impl Manifest {
         self.json["host"]["android"]["television"]["banner"].as_str()
     }
 
-    /// The path and bytes of the picture that a TV's home screen shows for the app.
-    pub fn television_banner(&self, app_dir: &Path) -> Result<Option<(String, Vec<u8>)>, String> {
+    /// The picture that a TV's home screen shows for the app.
+    pub fn television_banner(&self, app_dir: &Path) -> Result<Option<Vec<u8>>, String> {
         let Some(path) = self.banner_path() else {
             return Ok(None);
         };
@@ -25,6 +25,7 @@ impl Manifest {
         if image.info().size() != (320, 180) {
             return Err(refuse("must be 320 by 180 pixels"));
         }
-        Ok(Some((path.to_owned(), bytes)))
+        super::decode_png(&bytes).map_err(|why| refuse(&format!("cannot be decoded: {why}")))?;
+        Ok(Some(bytes))
     }
 }

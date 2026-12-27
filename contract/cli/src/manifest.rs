@@ -674,8 +674,8 @@ impl Manifest {
         let packaged = match host {
             "android" => {
                 self.notification_channels(app_dir)?;
-                let icon = self.largest_png(app_dir, "maskable")?;
-                Vec::from_iter(icon.into_iter().chain(self.television_banner(app_dir)?))
+                self.television_banner(app_dir)?;
+                Vec::from_iter(self.largest_png(app_dir, "maskable")?)
             }
             "macos" => Vec::from_iter(self.largest_png(app_dir, "any")?),
             // A stamped app and a site take every listed PNG that is there.
@@ -696,13 +696,9 @@ impl Manifest {
             }
             _ => Vec::new(),
         };
-        let decode = |bytes: &[u8]| -> Result<(), png::DecodingError> {
-            let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
-            while image.next_row()?.is_some() {}
-            Ok(())
-        };
         packaged.iter().try_for_each(|(src, bytes)| {
-            decode(bytes).map_err(|e| format!("app.json: the icon {src:?} cannot be decoded: {e}"))
+            decode_png(bytes)
+                .map_err(|e| format!("app.json: the icon {src:?} cannot be decoded: {e}"))
         })
     }
 
@@ -1198,6 +1194,12 @@ pub(crate) fn previews(file: &contract_syntax::File, name: &str) -> bool {
     let mut resources = file.components.iter().flat_map(|c| &c.resources);
     resources.any(|r| r.placeholder.as_ref().is_some_and(|p| p.source == *name))
         || (file.collections().iter()).any(|c| c.served.as_ref().is_some_and(|s| s.source == *name))
+}
+
+fn decode_png(bytes: &[u8]) -> Result<(), png::DecodingError> {
+    let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info()?;
+    while image.next_row()?.is_some() {}
+    Ok(())
 }
 
 /// Standard base64 with padding, as `keys` validated it.

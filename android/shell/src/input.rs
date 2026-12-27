@@ -545,23 +545,22 @@ impl Inputs {
                 self.push(Input::PadButton(sample));
                 Queued
             }
-            Input::PadAxis(sample)
-                if sample.axis >= HAT_AXES
-                    && self.pads.holds_axis(sample.device, sample.axis)
-                        == (sample.value != 0.0) =>
-            {
-                Repeat
-            }
             Input::PadAxis(mut sample) => {
+                let direction = sample.axis.checked_sub(HAT_AXES).filter(|d| *d < 4);
+                let held = sample.value != 0.0;
+                if direction.is_some() && self.pads.holds_axis(sample.device, sample.axis) == held {
+                    // A centered hat says nothing, so it claims no event.
+                    return if held { Repeat } else { Refused };
+                }
                 if !self.pads.admit(input, self.spare()) {
                     return Refused;
                 }
                 sample.at_ns = sample.at_ns.max(self.last_removal_ns);
-                self.push(match sample.axis.checked_sub(HAT_AXES) {
+                self.push(match direction {
                     Some(direction) => Input::PadButton(PadButtonSample {
                         device: sample.device,
                         button: 12 + direction,
-                        down: sample.value != 0.0,
+                        down: held,
                         at_ns: sample.at_ns,
                     }),
                     None => Input::PadAxis(sample),

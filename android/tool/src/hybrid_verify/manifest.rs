@@ -44,14 +44,20 @@ pub(crate) fn rtl_tree(tree: &str) -> Result<String> {
 }
 
 /// Require the TV declarations of an app that opts in and remove them. Refuse the launcher entry
-/// or banner of one that does not. `None` is an APK checked without its app's folder.
+/// or banner of one that does not. `None` is an APK checked without its app's folder, which has
+/// all of them or neither of those two. A launcher entry that does not follow `LAUNCHER`, and a
+/// banner outside `<application>`, stay in the tree for the checks after this one.
 pub(crate) fn television_tree(tree: &str, declared: Option<bool>) -> Result<String> {
     const FEATURE: &str = "      E: uses-feature ";
     const CATEGORY: &str = "                  E: category ";
     const BANNER: &str = "        A: http://schemas.android.com/apk/res/android:banner(";
     let (mut rest, mut seen) = (String::new(), BTreeSet::new());
+    let mut application = false;
     let mut lines = tree.split_inclusive('\n').peekable();
     while let Some(line) = lines.next() {
+        if line.starts_with("      E: ") {
+            application = line.starts_with("      E: application ");
+        }
         let mut block = line.to_owned();
         let element = [FEATURE, CATEGORY]
             .into_iter()
@@ -70,7 +76,11 @@ pub(crate) fn television_tree(tree: &str, declared: Option<bool>) -> Result<Stri
                 Some("android.software.leanback") if optional => {
                     seen.insert("optional leanback");
                 }
-                Some("android.intent.category.LEANBACK_LAUNCHER") => {
+                Some("android.intent.category.LEANBACK_LAUNCHER")
+                    if rest.lines().next_back().is_some_and(|row| {
+                        row.contains("=\"android.intent.category.LAUNCHER\"")
+                    }) =>
+                {
                     seen.insert("LEANBACK_LAUNCHER");
                 }
                 _ => {
@@ -78,13 +88,15 @@ pub(crate) fn television_tree(tree: &str, declared: Option<bool>) -> Result<Stri
                     continue;
                 }
             }
-        } else if line.starts_with(BANNER) {
+        } else if application && line.starts_with(BANNER) {
             seen.insert("a banner");
         } else {
             rest.push_str(line);
         }
     }
-    if declared == Some(true) {
+    // A library can declare an optional feature.
+    let listed = seen.contains("LEANBACK_LAUNCHER") || seen.contains("a banner");
+    if declared.unwrap_or(listed) {
         for part in [
             "an optional touchscreen",
             "optional leanback",
@@ -92,15 +104,13 @@ pub(crate) fn television_tree(tree: &str, declared: Option<bool>) -> Result<Stri
             "a banner",
         ] {
             reject_if!(!seen.contains(part) =>
-                "app.json declares host.android.television and the APK lacks {part}. Rebuild the APK.");
+                "The APK of an app with host.android.television lacks {part}. Rebuild the APK.");
         }
         return Ok(rest);
     }
-    // A library can declare an optional feature.
-    let listed = seen.contains("LEANBACK_LAUNCHER") || seen.contains("a banner");
-    reject_if!(declared == Some(false) && listed =>
+    reject_if!(listed =>
         "The APK is listed on a TV and app.json has no host.android.television. Rebuild the APK.");
-    Ok(if listed { rest } else { tree.to_owned() })
+    Ok(tree.to_owned())
 }
 
 /// Remove only the three host declarations added after the library manifest preview.
