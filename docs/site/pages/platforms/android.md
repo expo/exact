@@ -40,6 +40,19 @@ adb shell am start -n com.example.myapp/exact.android.ExactActivity
 
 The first build from a source checkout compiles the build tools and the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. This development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
 
+## Test the app on a device
+
+Test what the app does with [`exact test --target android`](../testing.md#run-the-tests-as-another-platform), which needs no device. The commands that drive a running app, such as `exact press`, work on the web and iOS only. On Android, use `adb`:
+
+```sh
+adb shell uiautomator dump /sdcard/page.xml
+adb shell cat /sdcard/page.xml
+adb exec-out screencap -p > page.png
+adb shell input tap 540 1200
+```
+
+The dump lists the texts and controls with their bounds in pixels. A `testId` is the end of the `resource-id`. `uiautomator` waits for a second without a change on the page. While something keeps changing, such as a clock or a marked word, it gives up after ten seconds with `could not get idle state`. Dump the page before you start the motion or after you pause it, and in between take a screenshot and tap at the bounds that you know.
+
 ## Diagnose a style refusal
 
 For `animation` and `-exact-exit-animation`, check and build require a complete literal or a [choice between complete strings](../motion.md#play-a-sequence-with-keyframes). For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`.
