@@ -320,6 +320,70 @@ fn seeded_row_of_a_collection_fades_in_its_place() {
     assert_eq!(stage.player.step(11.), None);
 }
 
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_label_moves_with_its_button_and_fades_on_its_own() {
+    let label = "text \"Card\" opacity=(open ? 1 : 0) transition=\"opacity 2s linear\"";
+    let source = CARD
+        .replace("text \"Card\"", label)
+        .replace("100px 50%", "100px 0")
+        .replace("90deg", "0deg")
+        .replace("2 1", "1 1");
+    let mut stage = Stage::open(&source, "card", 1, true);
+    let button = stage.widget();
+    let labels = stage.state.widgets.values().map(|n| n.widget.clone());
+    let label = labels.into_iter().find(|w| w.is::<Label>()).unwrap();
+    let left = |w: &Widget| w.compute_bounds(&stage.state.fixed).unwrap().x();
+    let (from, inside) = (left(&button), left(&label) - left(&button));
+    stage.next();
+    stage.at(10.);
+    stage.at(10.5);
+    let left = |w: &Widget| w.compute_bounds(&stage.state.fixed).unwrap().x();
+    assert_eq!(left(&button) - from, 50.);
+    assert_eq!(left(&label) - left(&button), inside);
+    assert!((button.opacity() - 0.5).abs() < 0.01 && (label.opacity() - 0.25).abs() < 0.01);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_row_that_replaces_a_moving_one_starts_at_its_own_place() {
+    let source = r##"component App:
+  state step = 0
+  action next:
+    step = step + 1
+  view:
+    column width=400 height=300:
+      button "Next" testId="go" press=next height=40
+      list virtualized=true height=200 estimated-item-height=40:
+        for n in (step < 2 ? ["a", "c"] : ["b", "c"]) key=n:
+          row height=40 testId=`row-${n}` opacity=(step == 1 && n == "a" ? 1 : 0.2) translate=(step == 1 && n == "a" || step == 3 ? "100px 0" : "0 0") transition="translate 1s linear, opacity 1s linear":
+            button n press=next width=100 height=40 appearance="none" background-color="#ff0000"
+"##;
+    let mut stage = Stage::open(source, "row-a", 3, true);
+    let rest = stage.seen();
+    stage.next();
+    stage.at(10.);
+    stage.at(10.5);
+    let half = stage.seen();
+    assert_eq!((half.0 * 10., half.1[0]), (6., rest.1[0] + 50.));
+    let gone = stage.widget();
+    let mut next = stage.frames.as_slice()[0].controls.iter();
+    let new = next.find(|c| c.motion.is_some()).unwrap().target;
+    stage.next();
+    assert!(gone.root().is_none());
+    stage.widget = Some(stage.state.widgets[&new].widget.clone());
+    stage.wait();
+    assert_eq!(stage.seen(), rest);
+    assert_eq!(stage.player.step(10.6), None);
+    assert_eq!(stage.seen(), rest);
+    // Its own change starts from there, on a new clock.
+    stage.next();
+    stage.at(20.);
+    assert_eq!(stage.seen().1, rest.1);
+    stage.at(20.5);
+    assert_eq!(stage.seen().1[0], rest.1[0] + 50.);
+}
+
 const KEYFRAMES: &str = r##"keyframes turn:
   from rotate="0deg" scale=1 translate="0 0" opacity=0 background-color="#000000"
   to rotate="180deg" scale="1.5 0.5" translate="10px 50%" opacity=1 background-color="#ffffff"
