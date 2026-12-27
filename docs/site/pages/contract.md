@@ -1099,7 +1099,7 @@ component App:
 - `Image` is a built-in record with `src`, `width` and `height`. The two numbers are the picture's own size in pixels, and 0 until it arrives. A `type Image` of your own takes its place, and its source answers JSON.
 - `src` is good only while the resource holds the picture. The memory is freed when the item leaves the list, the `when` turns false or another picture replaces it. Read `src` from the resource in the view, and do not copy it to a `state` or save it.
 - For a list, give the resource only the items on screen. Each one is one request, and a picture that comes back into the list is asked for again.
-- A reply that is no picture fails the resource with the code `error`, and one over 16 MiB with `refused`. `failed` and `refresh` work as for any resource.
+- A reply that is no picture, or is an SVG, fails the resource with the code `error`, and one over 16 MiB with `refused`. `failed` and `refresh` work as for any resource.
 - When the reader signs out, make the token empty and the list or the `when` with it. Their pictures leave with them.
 - Your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)): answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.

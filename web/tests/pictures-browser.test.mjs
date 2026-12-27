@@ -146,6 +146,7 @@ test('a refused token fails, a new token shows the pictures, and leaving removes
 for(const [name,reply,failure] of [
   ['HTML',{headers:{...cors,'Content-Type':'text/html'},body:'<html>Sign in</html>'},'error: the reply is no picture'],
   ['HTML that says it is a PNG',{headers:picture.headers,body:'<html>Sign in</html>'},'error: the reply is no picture'],
+  ['SVG, which can run a script',{headers:{...cors,'Content-Type':'image/svg+xml'},body:'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"/>'},'error: the reply is no picture'],
   ['more than 16 MiB',{headers:picture.headers,body:Buffer.concat([png,Buffer.alloc(16777217-png.length)])},'refused: the picture is larger than 16 MiB'],
 ])test(`a reply of ${name} fails the resource`,()=>visit(id=>id===1000?reply:picture,async page=>{
   await reads(page,'failure',failure);
