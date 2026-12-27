@@ -13,10 +13,10 @@ gradle -p android/hybrid/tests/material \
 
 The hourly unit `android-hybrid-jvm` runs the same command.
 
-After a change to how a field ends a composition, or to how the activity follows the system's dark mode,
-also run the command with `-PplainHost`. It links the stubs of `maxlength` and of the schemes, as an app
-without them does. That code also ends compositions and shows a new mode, so only this build shows whether
-the host does so without it. No scheduled unit runs it.
+Run the command again with `-PplainHost` after changing field composition or dark mode.
+That build links the stubs for `maxlength` and colour schemes. No scheduled unit runs it.
+On API 29, `WindowEdgesTest` changes the mode of a paused activity. The plain host shows
+the new mode on resume. The full host samples it and waits for the matching scene.
 
 `MinContentTest` and `LanguageTest` measure text here too, because they need Android's own line
 breaker and fonts.

@@ -13,7 +13,6 @@ import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
-import org.junit.Assume.assumeFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -188,9 +187,8 @@ class WindowEdgesTest {
         assertEquals(0, icons(dark = true))
     }
 
+    @Config(application = ExactApplication::class)
     @Test fun aModeThatChangesInAPauseShowsAfterIt() {
-        // Other apps show the mode after their session took it, and this one has no engine.
-        assumeFalse(VIEWPORT_SCHEME || APP_SCHEME)
         val app = Robolectric.buildActivity(ExactActivity::class.java)
         val shown = app.get().apply { setTheme(android.R.style.Theme_DeviceDefault_Light_NoActionBar) }
         app.create().start().resume()
@@ -200,6 +198,12 @@ class WindowEdgesTest {
         RuntimeEnvironment.setQualifiers("+night")
         assertEquals(false, shown.canvasView.isDarkMode)
         app.resume()
-        assertEquals(true, shown.canvasView.isDarkMode)
+        if (VIEWPORT_SCHEME) {
+            // The window has sampled the new mode but must wait for the scene that uses it.
+            shown.canvasView.primitives.themeState.sampleScheme(true, false) { error("Resume missed night mode") }
+            assertEquals(false, shown.canvasView.isDarkMode)
+        } else {
+            assertEquals(true, shown.canvasView.isDarkMode)
+        }
     }
 }
