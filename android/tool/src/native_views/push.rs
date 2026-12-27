@@ -26,8 +26,11 @@ pub(crate) fn used(plan: &exact_plan::Plan) -> bool {
 /// The clipboard package of an app that copies pictures. Its provider is in the app's manifest.
 fn pictures(plan: &exact_plan::Plan) -> Option<&str> {
     let mut ids = plan.modules.iter().map(|row| plan.str(row.package));
-    ids.find(|id| local::provider_interface(id) == clipboard::PACKAGE_ID)
-        .filter(|_| local::sanitizes_clipboard(plan, clipboard::WRITE_PNG))
+    // The row of a text that the host copies itself names the package without `local/`.
+    ids.find(|id| {
+        id.starts_with("local/") && local::provider_interface(id) == clipboard::PACKAGE_ID
+    })
+    .filter(|_| local::sanitizes_clipboard(plan, clipboard::WRITE_PNG))
 }
 
 /// The packages in the release record: those that link libraries or declare a component.
