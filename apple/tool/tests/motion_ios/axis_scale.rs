@@ -47,6 +47,7 @@ pub(super) fn checks() -> String {
     };
     let reverse = [1, 0, 2, 3].map(|position| stepped(1, position, false, 250.0));
     let alternate = stepped(3, 1, false, 0.0);
+    let onward = [1, 0, 2, 3].map(|position| stepped(2, position, false, 250.0));
     let holds = [
         stepped(1, 1, true, 0.0),
         stepped(1, 1, true, -500.0),
@@ -76,7 +77,7 @@ pub(super) fn checks() -> String {
     let even = wire(&[anim((full, None), (Some([0.5; 2]), None), None)], &[]);
     let exit = |to| wire(&[], &[anim((None, None), (to, None), None)]);
     format!(
-        "checkAxisScale(session, snap, turns: {turns:?}, reverse: {reverse:?}, alternate: {alternate:?}, holds: {holds:?}, shrink: {:?}, turning: {turning:?}, flip: {flip:?}, over: {over:?}, paused: {:?}, even: {even:?}, shrinkExit: {:?}, evenExit: {:?})",
+        "checkAxisScale(session, snap, turns: {turns:?}, reverse: {reverse:?}, alternate: {alternate:?}, onward: {onward:?}, holds: {holds:?}, shrink: {:?}, turning: {turning:?}, flip: {flip:?}, over: {over:?}, paused: {:?}, even: {even:?}, shrinkExit: {:?}, evenExit: {:?})",
         shrink(None),
         shrink(Some(100.0)),
         exit(small),

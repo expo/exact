@@ -411,7 +411,12 @@ fn macos_routes_link_no_loaded_route_table_readers() {
             swift.contains("let exact_session_navigation_clearance = "),
             "{mode}"
         );
-        for name in ["inset_readers", "sheet_preferences", "route_stops"] {
+        for name in [
+            "inset_readers",
+            "sheet_preferences",
+            "route_stops",
+            "page_stops",
+        ] {
             assert!(!header.contains(&format!("_{name}(")), "{name} {mode}");
             assert!(
                 !swift.contains(&format!("exact_session_{name}")),

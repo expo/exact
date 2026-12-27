@@ -831,7 +831,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             let full_min = last(StyleId::MinHeight).filter(|&id| {
                 p.binding(id)
                     .direct_text(p)
-                    .and_then(|s| s.strip_suffix('%'))
+                    .and_then(|s| {
+                        ["%", "dvh", "svh", "lvh", "vh"]
+                            .iter()
+                            .find_map(|unit| s.strip_suffix(unit))
+                    })
                     .and_then(exact_core::style_ir::literal::basis_points)
                     .is_some_and(|n| n >= 10_000)
             });

@@ -15,7 +15,7 @@ private func same(_ a: CATransform3D, _ b: CATransform3D) -> Bool {
 @MainActor
 func checkAxisScale(
   _ session: SessionView, _ snap: Snapshot, turns: [String], reverse: [String], alternate: String,
-  holds: [String], shrink: String, turning: String,
+  onward: [String], holds: [String], shrink: String, turning: String,
   flip: String,
   over: String, paused: String, even: String, shrinkExit: String, evenExit: String
 ) {
@@ -96,6 +96,25 @@ func checkAxisScale(
       same(presented(back, at: time).transform, css(1, 1, angle)), "alternate-reverse at \(time)")
   }
   unmount()
+  // The second pass of `alternate` runs the same intervals backwards. The end callback
+  // settles the fill before the first jump.
+  let passes: [[CGFloat]] = [
+    [0, 0, 0, 60, 60, 60, 60, 60, 0], [0, 60, 60, 120, 120, 120, 120, 120, 60],
+    [0, 0, 0, 120, 120, 120, 120, 120, 0], [0, 40, 40, 80, 80, 80, 80, 80, 40],
+  ]
+  for (wire, expected) in zip(onward, passes) {
+    let layer = mount(wire).layer
+    let times = [-0.05, 0.001, 0.499, 0.5, 0.999, 1.001, 1.499, 1.5, 1.501]
+    for (time, angle) in zip(times, expected) {
+      let shown = presented(layer, at: time).transform
+      check(same(shown, css(1, 1, angle)), "alternate at \(time)s expected \(angle), got \(shown)")
+    }
+    for key in layer.animationKeys() ?? [] {
+      layer.animation(forKey: key)?.delegate?.animationDidStop?(CAAnimation(), finished: true)
+    }
+    check(same(layer.transform, css(1, 1, 0)), "alternate must settle at 0, got \(layer.transform)")
+    unmount()
+  }
   for (wire, angle) in zip(holds, [120, 60, 0, 0] as [CGFloat]) {
     let shown = mount(wire).layer.transform
     check(same(shown, css(1, 1, angle)), "paused step expected \(angle), got \(shown)")
