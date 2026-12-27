@@ -103,7 +103,7 @@ type VersionInput = {
 
 const THEMES = { light: 'github-light', dark: 'github-dark' } as const;
 const WCAG_AA_COLORS = { [THEMES.light]: { '#e36209': '#953800', '#d73a49': '#cf222e', '#22863a': '#1a7f37' }, [THEMES.dark]: { '#6a737d': '#8b949e' } };
-const contractGrammar = JSON.parse(readFileSync(join(SITE, 'constants/exact-contract.tmLanguage.json'), 'utf8'));
+const contractGrammar = JSON.parse(readFileSync(join(REPO, 'editors/vscode/contract.tmLanguage.json'), 'utf8'));
 const highlighter = await createHighlighter({
   themes: [THEMES.light, THEMES.dark],
   langs: ['ts', 'tsx', 'js', 'json', 'rust', 'swift', 'shellscript', { ...contractGrammar, name: 'contract', aliases: ['contract-test', 'forma'] }],

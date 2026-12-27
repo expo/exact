@@ -308,7 +308,7 @@ test('tools/gen.ts builds Latest and archived versions with version-scoped links
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts', '../app.ts', '../markdown-sections.ts', '../constants/search.ts',
-      '../constants/exact-contract.tmLanguage.json',
+      '../../../editors/vscode/contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
       mkdirSync(dirname(dest), { recursive: true });
@@ -479,7 +479,7 @@ test('tools/gen.ts fails loudly on root package.json version mismatch and snapsh
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
-      '../constants/exact-contract.tmLanguage.json',
+      '../../../editors/vscode/contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
       mkdirSync(dirname(dest), { recursive: true });
@@ -766,7 +766,7 @@ test('Exact 3 to Exact 4 cutover with --from-git --next archives @main/ and site
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
-      '../constants/exact-contract.tmLanguage.json',
+      '../../../editors/vscode/contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
       mkdirSync(dirname(dest), { recursive: true });

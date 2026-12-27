@@ -136,7 +136,7 @@ test('get_site_overview serves the loaded build overview without fetching unvers
       '../tools/markdown-headings.ts', '../tools/gen.ts', '../tools/descriptions.ts',
       '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
-      '../constants/exact-contract.tmLanguage.json',
+      '../../../editors/vscode/contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
       mkdirSync(dirname(dest), { recursive: true });
@@ -299,7 +299,7 @@ test('tools/gen.ts catches broken site-page links, escaped @main paths, malforme
       '../tools/markdown-headings.ts', '../tools/gen.ts', '../tools/descriptions.ts',
       '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
-      '../constants/exact-contract.tmLanguage.json',
+      '../../../editors/vscode/contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
       mkdirSync(dirname(dest), { recursive: true });
@@ -385,7 +385,7 @@ test('tools/gen.ts resolves redirected recipe links onto site targets and reject
       '../tools/markdown-headings.ts', '../tools/gen.ts', '../tools/descriptions.ts',
       '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
-      '../constants/exact-contract.tmLanguage.json',
+      '../../../editors/vscode/contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
       mkdirSync(dirname(dest), { recursive: true });
