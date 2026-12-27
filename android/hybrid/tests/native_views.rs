@@ -912,6 +912,7 @@ class ExactFieldHost {
 open class AudioActivity : android.app.Activity()
 class ExactDialogHost
 typealias LabelPaint = android.text.TextPaint
+internal const val FONT_LINES = false
 internal val SceneNode.isRound get() = radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f
 class CanvasPrimitives {
     val themeState = this
@@ -1089,6 +1090,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ExactWindowInsets.kt"))
             .arg(root.join("app/src/main/java/exact/android/DisplayCornerStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/WindowFont.kt"))
+            .arg(root.join("app/src/main/java/exact/android/LineRoomStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ListRevealsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/RevealResultsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/PlacementStub.kt"))
