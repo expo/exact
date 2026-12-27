@@ -992,6 +992,12 @@ internal class CanvasAccessibility(
         return parent.requestSendAccessibilityEvent(view, event)
     }
 
+    /** Press [node], which can be out of sight when it has the keyboard's focus. */
+    internal fun press(node: SceneNode) {
+        onPress(scene.revision, node.id, node.generation)
+        sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
+    }
+
     override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
         when (action) {
             AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> {
@@ -1057,8 +1063,7 @@ internal class CanvasAccessibility(
             if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) return false
             if (KEY_SURFACES && view.focusKeys(node.id) && !node.isPressable) return true
             if (!node.isPressable) return false
-            onPress(scene.revision, node.id, node.generation)
-            sendVirtual(node.id, AccessibilityEvent.TYPE_VIEW_CLICKED)
+            press(node)
             return true
         }
         val atom = if (INLINE_ATOMS) node.atomNamed(action) else null

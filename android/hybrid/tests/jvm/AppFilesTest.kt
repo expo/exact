@@ -18,6 +18,7 @@ object AppFilesTest {
         }
 
         fun path(url: String) = call(appFiles, "path", url)
+        fun target(url: String) = call(appFiles, "target", url)
         fun read(url: String, limit: Int) = call(images(), "read", url, limit) as ByteArray?
 
         /** A fresh image holder keyed by URL, whose decode is the file's first byte. */
@@ -84,6 +85,14 @@ object AppFilesTest {
                 if (copy.path(url) != null) out.add("path not refused: $url")
             }
             if (copy.path("app:/data/big.png") == null) out.add("no path: app:/data/big.png")
+
+            Files.createSymbolicLink(File(data, "gone").toPath(), File(top, "outside/gone").toPath())
+            for (url in refused - listOf("app:/data/missing.png", "app:/data/empty.png", "app:/data/big.png") + "app:/data/gone") {
+                if (copy.target(url) != null) out.add("written: $url")
+            }
+            for ((url, file) in mapOf("app:/data/new/deep/a.png" to "new/deep/a.png", "app:/data/a.png" to "a.png")) {
+                if (copy.target(url) != File(data, file).toPath().parent.toRealPath().resolve("a.png")) out.add("not written: $url")
+            }
 
             var clock: Long? = null
             val images = copy.images { clock ?: System.currentTimeMillis() }

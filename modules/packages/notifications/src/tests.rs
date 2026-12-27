@@ -1182,7 +1182,7 @@ fn ios_router_join_leave_and_delegate_install_run_on_the_main_actor() {
         "  ",
     );
     let leave = position(destroy, "return Task { @MainActor in");
-    assert!(leave < position(destroy, "joined.detach(proxy, from: targetCenter)"));
+    assert!(leave < position(destroy, "self.router.detach(proxy, from: targetCenter)"));
     assert!(position(destroy, "proxy?.detach()") < leave);
     assert!(swift.contains("await destroy().value"));
 }

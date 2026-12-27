@@ -135,6 +135,17 @@ pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
     }
 }
 
+/// The function that reads a mutation's answer. app.ts and HTTP can answer the same mutation, so
+/// its caller says which one did.
+fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
+    use crate::resource::sources::{decode_app, sends_app};
+    let row = &plan.mutations[mutation];
+    let app = sends_app(plan, mutation).then_some("app");
+    let decode = decode_app(plan, row.ty, plan.str(row.name), app)?;
+    let takes = choose(decode.contains("$fields("), "(v,app)", "v");
+    Ok(format!("{takes}=>{decode}"))
+}
+
 /// Emit one mutation row literal (compact form when `newest_only_no_resources`).
 fn mutation_row(
     plan: &Plan,
@@ -146,7 +157,7 @@ fn mutation_row(
 ) -> String {
     if newest_only_no_resources(plan, development) {
         format!(
-            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},pending:false,failure:null,active:[],{handlers},due:Infinity,decode:v=>{dec}}},",
+            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},pending:false,failure:null,active:[],{handlers},due:Infinity,decode:{dec}}},",
         )
     } else {
         let refresh = &plan.mutation_refreshes
@@ -162,7 +173,7 @@ fn mutation_row(
             "retired:0,",
         );
         format!(
-            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{mode},{retired}pending:false,failure:null,active:[],waiting:[],{handlers},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{refs}],decode:v=>{dec}}},",
+            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{mode},{retired}pending:false,failure:null,active:[],waiting:[],{handlers},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{refs}],decode:{dec}}},",
         )
     }
 }
@@ -983,6 +994,8 @@ fn mutation_handler(
     let owner = plan.slot(plan.mutations[index].slot).owner;
     let mut scope = crate::expr::Scope::at_arm(plan, owner);
     scope.instances = owner.is_some();
+    // The handler takes the row list of a routed page. No view function binds `v` around it.
+    scope.flat = scope.uses_route_frames(plan);
     let body = census.action_expression(plan, id, &scope, &format!("mutation:{index}"));
     let params = match (
         plan.action(id).params.len,
@@ -1101,7 +1114,7 @@ pub(crate) fn emit_source_tables(
         if plan.send_key_type(id).is_some() {
             handlers.push_str(",keys:[]");
         }
-        let dec = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
+        let dec = mutation_decoder(plan, mutation_id)?;
         js.push_str(&mutation_row(plan, development, row, slot, &handlers, &dec));
     }
     Ok(reply_source)
@@ -1129,9 +1142,9 @@ pub(crate) fn emit_sibling_mutation_registration(
     let mut muts = Vec::new();
     for m in route.mutations {
         let row = &plan.mutations[m];
-        let dec = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
+        let dec = mutation_decoder(plan, m)?;
         let then_fn = mutation_handler(plan, census, m, row.then);
-        muts.push(format!("[{m},v=>{dec},{then_fn}]"));
+        muts.push(format!("[{m},{dec},{then_fn}]"));
     }
     let mut registration = format!(
         "regionRegisterMutations([{}],[{}]);",
@@ -1146,7 +1159,9 @@ pub(crate) fn emit_sibling_mutation_registration(
         if used.get() && !common.contains(name) {
             let source = include_str!("mutation.js");
             let start = source.find(&format!("function {name}(")).expect("decoder");
-            registration.extend(source[start..].split("/*}else{*/").next());
+            let decoder = source[start..].split("/*}else{*/").next();
+            registration
+                .extend(decoder.map(|js| crate::resource::sources::engine_words(plan, js.into())));
         }
     }
     if registration.contains("urlEncode(") && !common.contains("urlEncode") {

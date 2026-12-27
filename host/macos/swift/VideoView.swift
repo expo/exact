@@ -143,7 +143,8 @@ final class SceneVideoView: NSView, MacBorderSurface {
       flags: playsPart(self) ? flags & ~2 : flags, fit: fit, volume: volume, rate: rate,
       position: position)
     let layoutChanged = previous.fit != fit || previous.showsControls != playback.showsControls
-    let sourceChanged = self.source != source || previous.bundled != playback.bundled
+    let sourceChanged =
+      !self.source.utf8.elementsEqual(source.utf8) || previous.bundled != playback.bundled
     if sourceChanged {
       self.source = source
       rebuildPlayer()
