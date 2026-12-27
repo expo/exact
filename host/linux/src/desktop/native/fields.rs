@@ -99,7 +99,8 @@ pub(super) fn speak_area(view: &TextView, language: Language) {
     if tag.language().as_deref() != Some(language.tag()) {
         tag.set_language(Some(language.tag()));
     }
-    let fonts = fonts_of(&view.pango_context(), language);
+    // The view's own context keeps the previous font until the next frame.
+    let fonts = fonts_of(&view.create_pango_context(), language);
     if tag.family().as_deref() != Some(&*fonts) {
         tag.set_family(Some(&fonts));
     }

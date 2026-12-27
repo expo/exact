@@ -562,6 +562,31 @@ fn seeded_text_typed_into_an_area_takes_its_language() {
     assert!(buffer.start_iter().tags().is_empty());
 }
 
+/// The fonts of a language follow the font of the area.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_an_area_with_a_language_changes_its_font() {
+    let mut frames = replies(note(), [Action::End]);
+    let c = frames[0].controls.iter_mut().find(|c| c.multiline).unwrap();
+    c.title = "Wednesday".into();
+    let (mut native, widget) = mounted_field(c, mpsc::channel().0);
+    let window = Window::builder().child(&native.widget).build();
+    window.present();
+    let view = widget.downcast::<gtk4::TextView>().unwrap();
+    view.set_cursor_visible(false);
+    let mut drawn = |family, language| {
+        c.meta.paragraph.as_mut().unwrap().family = family;
+        c.language = exact_schema::Language::parse(language);
+        native.apply(c, 0, &mut Default::default());
+        picture(&window, &view)
+    };
+    let plain = [5, 3].map(|family| drawn(family, ""));
+    assert!(plain[0] != plain[1]);
+    drawn(5, "ja");
+    assert!(drawn(3, "ja") == plain[1]);
+    window.close();
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_composition_submit_follows_the_current_hint() {
