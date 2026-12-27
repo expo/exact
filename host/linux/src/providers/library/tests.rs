@@ -41,6 +41,12 @@ impl module::Service for Provider {
                 fs::write(self.0.join("runs"), "").map_err(|e| e.to_string())?;
                 Ok(until(|| context.cancelled()).into())
             }
+            "later" => {
+                let name = fields["value"].as_str().unwrap().to_owned();
+                let appears = super::super::tests::appears;
+                let answer = context.later(move |cancelled| appears(name, cancelled));
+                answer.map(module::Json::from)
+            }
             _ => panic!("the module's own fault"),
         }
     }
@@ -48,8 +54,27 @@ impl module::Service for Provider {
 
 impl Drop for Provider {
     fn drop(&mut self) {
+        if self.0.as_os_str().is_empty() {
+            return;
+        }
         let _ = fs::write(self.0.join("closed"), "");
         panic!("a second fault");
+    }
+}
+
+/// The operation `later` of [`Provider`], whatever the call names.
+pub struct Linked(Module);
+
+impl Linked {
+    pub fn open() -> Self {
+        let interface = Box::leak(Box::new(library::interface::<Provider>(BUILD)));
+        Self(unsafe { Module::open(interface, BUILD) }.unwrap())
+    }
+}
+
+impl Service for Linked {
+    fn invoke(&mut self, context: &Context, _: &str, args: &Fields) -> Result<Json, String> {
+        self.0.call(context, "later", args, None)
     }
 }
 
@@ -78,6 +103,8 @@ fn context(folder: Option<&Path>) -> Context {
         data_dir: folder.map(Arc::from),
         cancelled: Arc::default(),
         output: None,
+        owner: None,
+        answers_later: Default::default(),
     }
 }
 

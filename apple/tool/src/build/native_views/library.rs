@@ -186,6 +186,7 @@ impl Library {
             sources: &[
                 ("api.rs", &self.api),
                 ("json.rs", build::JSON),
+                ("later.rs", build::LATER),
                 ("module.rs", build::MODULE),
                 ("worker.rs", WORKER),
             ],

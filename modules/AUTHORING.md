@@ -680,9 +680,9 @@ component App:
         text (entry.stream == "exit" ? `Ended with ${entry.text}` : entry.text)
 ```
 
-`run` waits for the program and answers once. Use it for a command that is
-soon done, because the module's next call waits for it. `start` returns at once
-and streams the lines, and several can run together. Both take these arguments:
+`run` answers once, when the program has ended. `start` streams the lines while
+the program goes on. Several calls of both can run together. They take these
+arguments:
 
 | Argument | Value |
 | --- | --- |
@@ -694,8 +694,9 @@ and streams the lines, and several can run together. Both take these arguments:
 `"minimal"` passes on `HOME`, `USER`, `LANG` and `TMPDIR`, with the system's own
 folders in `PATH`. A tool that the person installed under the home folder is
 often not on that `PATH`. `"login"` asks the person's `$SHELL` for its
-environment, once in each session. If the shell does not answer within five
-seconds, the program gets the minimal environment.
+environment, once in each session. The module's other calls wait for that answer.
+If the shell does not give one within five seconds, the program gets the minimal
+environment.
 
 | Result | Value |
 | --- | --- |
@@ -1906,9 +1907,10 @@ The provider compiles only inside the app, where `super::api` exists. Put
 logic that you want to test with `cargo test` in a crate of its own.
 
 Each session has its own provider, which opens on the first call, runs on
-its own thread and answers one call at a time. Stop long work when
-`context.cancelled()` answers `true`. An `Err` or a panic fails the call
-with the message `native provider declined the request` on iOS and macOS and
+its own thread and answers one call at a time. On Linux and Windows,
+[`context.later`](#answer-while-other-calls-run) lets others run meanwhile.
+Stop long work when `context.cancelled()` answers `true`. An `Err` or a panic
+fails the call with the message `native provider declined the request` on iOS and macOS and
 `Android module operation failed` on Android. On Linux and Windows the
 message is the text of the `Err`, or `provider panicked`. The text of a
 panic goes to the standard error on iOS, macOS, Linux and Windows and to the
@@ -2016,6 +2018,36 @@ minimum against the API bounds alone.
 On Windows, restage the host pack after changing the minimum.
 If a library needs a higher API than the app supports, select a compatible
 version of the library or raise the app minimum and rebuild.
+
+### Answer while other calls run
+
+A call that takes long holds up the module's next call. Give its work to
+`context.later` and return what that gives:
+
+```rust
+fn import(&mut self, context: &Context, args: ImportArgs) -> Result<f64, String> {
+    let rows = self.rows.clone();
+    context.later(move |cancelled| {
+        let mut count = 0.0;
+        for line in std::fs::read_to_string(args.path).map_err(|e| e.to_string())?.lines() {
+            if cancelled() {
+                return Err("cancelled".into());
+            }
+            rows.lock().unwrap().push(line.to_owned());
+            count += 1.0;
+        }
+        Ok(count)
+    })
+}
+```
+
+On Linux and Windows the work gets a thread of its own, and its result is the
+answer of the call. Share what it needs of the provider with an `Arc`, as `rows`
+here. When the call is cancelled or the session ends, `cancelled()` answers
+`true` and the page no longer gets the answer. A panic in the work fails that
+call alone. On iOS, macOS and Android the work runs before `later` returns, so
+the module's next call still waits for it. A function that opens a stream has a
+`Sender` in its place.
 
 ### Send a stream from Rust
 

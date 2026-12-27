@@ -25,7 +25,7 @@ const LINE: usize = 64 << 10;
 /// Between the request to end and the end by force.
 const GRACE: Duration = Duration::from_secs(2);
 const LOGIN: Duration = Duration::from_secs(5);
-/// How soon `run` notices that its call was cancelled.
+/// How soon a call notices that it was cancelled.
 const TICK: Duration = Duration::from_millis(100);
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
@@ -44,25 +44,27 @@ impl Operations for Provider {
         let (variables, env) = self.variables(args.env.as_deref(), &cancelled)?;
         let mut command = command(&args.command, &args.args, args.cwd.as_deref(), variables)?;
         let mut group = Group::spawn(&mut command, self.guard()?)?;
-        let mut texts = [Vec::new(), Vec::new()];
-        let code = group.follow(&cancelled, None, |output, bytes| {
-            texts[output].extend_from_slice(bytes);
-            texts[output].len() <= OUTPUT
-        })?;
-        let code = code.ok_or_else(|| match cancelled() {
-            true => "the call was cancelled".into(),
-            false => format!(
-                "TooLarge: `{}` wrote more than 1 MiB. Read its lines with `start`",
-                args.command
-            ),
-        })?;
-        let [stdout, stderr] = texts.map(|text| String::from_utf8_lossy(&text).into_owned());
-        let env = env.into();
-        Ok(ProcessResult {
-            code,
-            stdout,
-            stderr,
-            env,
+        context.later(move |cancelled| {
+            let mut texts = [Vec::new(), Vec::new()];
+            let code = group.follow(cancelled, None, |output, bytes| {
+                texts[output].extend_from_slice(bytes);
+                texts[output].len() <= OUTPUT
+            })?;
+            let code = code.ok_or_else(|| match cancelled() {
+                true => CANCELLED.into(),
+                false => format!(
+                    "TooLarge: `{}` wrote more than 1 MiB. Read its lines with `start`",
+                    args.command
+                ),
+            })?;
+            let [stdout, stderr] = texts.map(|text| String::from_utf8_lossy(&text).into_owned());
+            let env = env.into();
+            Ok(ProcessResult {
+                code,
+                stdout,
+                stderr,
+                env,
+            })
         })
     }
 
@@ -150,6 +152,8 @@ fn give(waiting: &mut Vec<u8>, mut send: impl FnMut(String) -> bool) -> bool {
     open
 }
 
+const CANCELLED: &str = "the call was cancelled";
+
 impl Provider {
     fn guard(&mut self) -> Result<Arc<Guard>, String> {
         if let Some(guard) = &self.guard {
@@ -175,7 +179,7 @@ impl Provider {
             let guard = self.guard()?;
             let found = login(guard, cancelled);
             if cancelled() {
-                return Err("the call was cancelled".into());
+                return Err(CANCELLED.into());
             }
             self.login = Some(found);
         }
