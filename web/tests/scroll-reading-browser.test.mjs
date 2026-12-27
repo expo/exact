@@ -369,7 +369,7 @@ component App:
     const {site} = publish('mounts', source, ...flags);
     const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
       new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
-        : new Response(`<!doctype html><div id="a"></div><div id="b"></div><script type="module">
+        : new Response(`<!doctype html><div id="ex1-feed"></div><div id="a"></div><div id="b"></div><script type="module">
           import {mount} from '/index.js';
           for (const id of ['a', 'b']) mount(document.getElementById(id), {shadow: false});
         </script>`, {headers: {'content-type': 'text/html'}})});
