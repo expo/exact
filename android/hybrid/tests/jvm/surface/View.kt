@@ -1,10 +1,56 @@
 package android.view
 
-class KeyEvent
+class KeyEvent {
+    companion object { const val META_SHIFT_ON = 1 }
+}
 
-class MotionEvent
+class InputDevice {
+    companion object { const val SOURCE_CLASS_POINTER = 2 }
+}
+
+class ViewConfiguration {
+    val scaledHorizontalScrollFactor = 60f
+    val scaledVerticalScrollFactor = 80f
+    companion object { fun get(context: android.content.Context) = ViewConfiguration() }
+}
+
+class MotionEvent(val actionMasked: Int, vararg val points: Pair<Int, Float>) {
+    val x get() = getX(0)
+    val y get() = getY(0)
+    val actionIndex = if (actionMasked == ACTION_POINTER_DOWN) points.lastIndex else 0
+    val metaState = 0
+    val historySize = 0
+    fun getX(i: Int) = points[i].second
+    fun getY(i: Int) = 80f
+    fun getPointerId(i: Int) = points[i].first
+    fun findPointerIndex(id: Int) = points.indexOfFirst { it.first == id }
+    fun getHistoricalX(i: Int, j: Int): Float = error("no history")
+    fun getHistoricalY(i: Int, j: Int): Float = error("no history")
+    fun getAxisValue(axis: Int) = if (axis == AXIS_VSCROLL) 1f else 0f
+    fun isFromSource(source: Int) = true
+    companion object {
+        const val ACTION_DOWN = 0
+        const val ACTION_UP = 1
+        const val ACTION_MOVE = 2
+        const val ACTION_CANCEL = 3
+        const val ACTION_POINTER_DOWN = 5
+        const val ACTION_POINTER_UP = 6
+        const val ACTION_SCROLL = 8
+        const val AXIS_VSCROLL = 9
+        const val AXIS_HSCROLL = 10
+    }
+}
 
 open class View(val context: android.content.Context) {
+    fun interface OnTouchListener { fun onTouch(view: View, event: MotionEvent): Boolean }
+    var listener: OnTouchListener? = null
+    fun setOnTouchListener(next: OnTouchListener?) { listener = next }
+    open fun dispatchGenericMotionEvent(event: MotionEvent) = false
+    var isFocused = false
+    fun requestFocus(): Boolean {
+        isFocused = true
+        return true
+    }
     open fun draw(canvas: android.graphics.Canvas) {}
     var invalidations = 0
     fun invalidate() { invalidations++ }

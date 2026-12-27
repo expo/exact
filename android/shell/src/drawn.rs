@@ -25,7 +25,20 @@ impl Drawn {
     /// Passes the arguments that the canvas has now. The surface hears them once, before its next
     /// draw, if one differs. The first draw takes the ones from before the mount opened.
     pub fn set_args(&self, args: &[u8]) {
-        if self.link.set_args(args) {
+        self.request_if(self.link.set_args(args));
+    }
+
+    pub fn step(&self, input: exact_gpu_surface::Input<'_>) {
+        self.link.step(input);
+        self.request_if(true);
+    }
+
+    pub fn set_reading(&self, reading: bool) {
+        self.request_if(self.link.read(reading));
+    }
+
+    fn request_if(&self, changed: bool) {
+        if changed {
             if let Some(ask) = self.draw.get() {
                 ask();
             }
@@ -55,5 +68,9 @@ mod tests {
         assert_eq!(asked.load(Ordering::SeqCst), 2);
         assert_eq!(drawn.link.take_args().as_deref(), Some(&b"0.75"[..]));
         assert_eq!(drawn.link.take_args(), None);
+        for reading in [false, true, true, false] {
+            drawn.set_reading(reading);
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 4);
     }
 }

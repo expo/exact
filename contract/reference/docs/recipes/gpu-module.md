@@ -530,7 +530,11 @@ that `device` makes everything again.
   canvas ends the surface and raises `error=` once. To start again after an error, remove
   the canvas and mount it again. Resizing it alone leaves it stopped.
 - The surface gets its arguments and `postMessage`, and sends messages, errors and `exactSurface`
-  values. It gets no fingers and no keys, and no description reaches TalkBack.
+  values. A press gives it physical keys while the page has focus. The soft keyboard and
+  text composition are unavailable. Use `Pointer`, `Pinch` and `Wheel` for gestures.
+- Give the canvas an `aria-label`. TalkBack reads that name and the latest `cx.describe`
+  text on one node. While an accessibility service runs, `grid.upload` supplies the
+  visible lines. Return its `Next` so the reader can hear changes while the grid rests.
 - `cx.glyphs()` draws each character as a box. Bring your own rasterizer for text.
 - The app can mount one surface at a time. A second one raises `error`.
 - Choose either `surfaces` or `worlds`. An app with surfaces cannot use Android signed updates.

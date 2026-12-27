@@ -4,7 +4,15 @@ use super::*;
 const HOST: &str = "app/src/main/java/exact/android/world/ExactSurfaceHost.kt";
 
 /// A fault of the host that the test must refuse: its name, and a text to replace once.
-const SEEDS: [(&str, &str, &str); 40] = [
+const SEEDS: [(&str, &str, &str); 48] = [
+    ("page_key", "focused && page.isFocused", "page.isFocused"),
+    ("index_as_id", "event.findPointerIndex(finger.id)", "0"),
+    ("window_point", "x / page.density, y / page.density", "x, y"),
+    ("scroll_keeps_contact", "if (page.draggingScroll)", "if (false)"),
+    ("pinch_keeps_contact", "            pointers(MotionEvent.ACTION_CANCEL)\n", ""),
+    ("repeated_text", "if (description == text) return", "Unit"),
+    ("old_generation", "page.scene.nodes[row.node]?.let(::matches) == true", "page.scene.nodes[row.node] != null"),
+    ("lost_reader", "surface.setReading(it)", "Unit"),
     ("no_scale", "canvas.scale(width / w, height / h)", "Unit"),
     ("failure_keeps_view", "                    unmount()\n", ""),
     ("cached_parent", "page.scene.markAncestors(row.node, ancestors)", "Unit"),
@@ -144,7 +152,7 @@ fn an_app_surface_and_its_page_hear_each_other_in_order() {
         .arg(std::env::join_paths([&sdk, &stdlib]).unwrap())
         .args(
             [
-                "Android", "Context", "Graphics", "Layout", "Log", "Surface", "View",
+                "Access", "Android", "Context", "Graphics", "Layout", "Log", "Surface", "View",
             ]
             .map(|n| doubles.join(format!("{n}.kt"))),
         );

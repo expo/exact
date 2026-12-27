@@ -2,6 +2,7 @@
 //! `Surface` draws (LLP 1009). `ExactWorldSurface`, which it extends, has every other callback.
 use super::Activity;
 use crate::Drawn;
+use exact_gpu_surface::{Input, Phase, Pinch, Pointer, Wheel};
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JClass, JObject, JString};
 use jni::sys::jlong;
@@ -35,13 +36,86 @@ entry!(take_message(env, activity) -> JString<'local> {
     text.map_or(Ok(JString::null()), |text| env.new_string(text))
 });
 
+entry!(set_reading(_env, activity, reading: jni::sys::jboolean) -> () {
+    if let Some(drawn) = &activity.drawn {
+        drawn.set_reading(reading == jni::sys::JNI_TRUE);
+    }
+    Ok(())
+});
+
+entry!(take_description(env, activity) -> JString<'local> {
+    let text = activity.drawn.as_ref().and_then(|drawn| drawn.link.take_description());
+    text.map_or(Ok(JString::null()), |text| env.new_string(text))
+});
+
+// MotionEvent actions, normalized to the one contact that changed.
+fn phase(action: i32) -> Phase {
+    match action {
+        0 => Phase::Down,
+        1 => Phase::Up,
+        2 => Phase::Move,
+        _ => Phase::Cancel,
+    }
+}
+
+entry!(pointer(_env, activity, action: i32, slot: i32, x: f32, y: f32) -> () {
+    if let Some(drawn) = &activity.drawn {
+        drawn.step(Input::Pointer(Pointer {
+            contact: slot as u8,
+            ..Pointer::new(phase(action), [x, y])
+        }));
+    }
+    Ok(())
+});
+
+entry!(pinch(_env, activity, action: i32, x: f32, y: f32, scale: f32) -> () {
+    if let Some(drawn) = &activity.drawn {
+        drawn.step(Input::Pinch(Pinch { phase: phase(action), at: [x, y], scale }));
+    }
+    Ok(())
+});
+
+entry!(wheel(_env, activity, x: f32, y: f32, dx: f32, dy: f32) -> () {
+    if let Some(drawn) = &activity.drawn {
+        drawn.step(Input::Wheel(Wheel {
+            at: [x, y], delta: [dx, dy], precise: false, phase: None, momentum: false,
+        }));
+    }
+    Ok(())
+});
+
 pub(super) unsafe fn register(vm: &JavaVM) -> bool {
     let methods = unsafe {
         [
             NativeMethod::from_raw_parts(
+                jni_str!("nativePointer"),
+                jni_str!("(JIIFF)V"),
+                pointer as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativePinch"),
+                jni_str!("(JIFFF)V"),
+                pinch as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeWheel"),
+                jni_str!("(JFFFF)V"),
+                wheel as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
                 jni_str!("nativeSetArgs"),
                 jni_str!("(J[B)V"),
                 set_args as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeSetReading"),
+                jni_str!("(JZ)V"),
+                set_reading as *mut c_void,
+            ),
+            NativeMethod::from_raw_parts(
+                jni_str!("nativeTakeDescription"),
+                jni_str!("(J)Ljava/lang/String;"),
+                take_description as *mut c_void,
             ),
             NativeMethod::from_raw_parts(
                 jni_str!("nativeTakeMessage"),

@@ -70,7 +70,7 @@ internal class CanvasHitResult(
     // The hit unwinds from child to parent. An outer policy cannot revoke an inner pan.
     fun include(node: SceneNode) {
         if (HOVER_LOOK) over?.add(node.id)
-        if (SWIPE_ROWS && topId == 0) topId = node.id
+        if ((SWIPE_ROWS || APP_SURFACES) && topId == 0) topId = node.id
         if (TOGGLES) meet(node)
         if (KEY_SURFACES) meetKeys(node)
         if (CONTEXT_MENUS && contextId == 0 && node.asksContext) contextId = node.id
@@ -337,6 +337,11 @@ private fun hitTestNode(
         }
     }
     if (node.inert || !inside || node.isPointerNone) return false
+    if (APP_SURFACES && scene.isSurface(node)) {
+        if (clipped || node.isDisabled || !pointInsideRoundedNativeNode(node, nx, ny, effH)) return false
+        out.include(node)
+        return true
+    }
     // An editor owns its content box even when its background is transparent.
     if (node.isEditable) {
         out.fieldId = node.id

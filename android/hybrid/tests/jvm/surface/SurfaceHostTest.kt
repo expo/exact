@@ -290,11 +290,76 @@ class SurfaceHostTest {
         expect(listOf("args a=1", "focus false"), mounted().calls)
     }
 
+    fun onlyTheVisibleMountAnnouncesChangedText() {
+        val manager = page.context.manager
+        shows(row(4, "meter", ""))
+        val first = mounted()
+        manager.isEnabled = true
+        expect(listOf(false, true), first.readers)
+        first.describe("one")
+        first.describe("two")
+        activity.settle()
+        expect(null, first.description)
+        expect(1, page.ax.changes)
+        first.describe("two")
+        activity.settle()
+        expect(1, page.ax.changes)
+        page.ax.visible = false
+        first.describe("three")
+        activity.settle()
+        expect(1, page.ax.changes)
+        page.ax.visible = true
+        shows(row(4, "meter", "", 2))
+        expect(listOf(true), mounted().readers)
+        first.describe("late")
+        mounted().describe("other generation")
+        activity.settle()
+        expect(1, page.ax.changes)
+        manager.isEnabled = false
+        expect(listOf(true, false), mounted().readers)
+        host.onDestroy()
+        expect(null, manager.listener)
+    }
+
+    fun theCanvasKeepsContactsUntilThePageTakesThem() {
+        shows(row(4, "meter", ""))
+        val key = android.view.KeyEvent()
+        check(!host.dispatchKeyEvent(key))
+        fun touch(action: Int, vararg points: Pair<Int, Float>) =
+            page.listener!!.onTouch(page, android.view.MotionEvent(action, *points))
+        check(touch(0, 8 to 40f))
+        check(host.dispatchKeyEvent(key))
+        touch(5, 8 to 40f, 3 to 80f)
+        touch(6, 8 to 40f, 3 to 80f)
+        touch(2, 3 to 100f)
+        touch(1, 3 to 100f)
+        val events = mounted().events
+        expect(listOf("0/0 10.0,25.0", "0/1 30.0,25.0", "1/0 10.0,25.0", "2/1 40.0,25.0", "1/1 40.0,25.0"), events)
+        events.clear()
+        touch(0, 2 to 40f)
+        touch(5, 2 to 40f, 9 to 80f)
+        touch(2, 9 to 120f, 2 to 40f)
+        touch(3)
+        expect(listOf("3/0 10.0,25.0", "3/1 50.0,25.0", "pinch 0 30.0 1.0", "pinch 2 30.0 2.0", "pinch 3 30.0 1.0"), events.drop(2))
+        check(page.dispatchGenericMotionEvent(android.view.MotionEvent(8, 0 to 40f)))
+        expect("wheel 10.0 -40.0", events.last())
+        page.topId = 7
+        check(!touch(0, 1 to 40f))
+        check(!host.dispatchKeyEvent(key))
+        page.topId = 4
+        shows(ShownSurface(4, 2, "meter", byteArrayOf(), 1))
+        touch(0, 5 to 40f)
+        touch(2, 5 to 80f)
+        expect(listOf("0/0 10.0,25.0", "3/0 10.0,25.0"), mounted().events)
+    }
+
     private fun expect(expected: Any?, actual: Any?) =
         check(expected == actual) { "expected $expected, got $actual" }
 }
 
 fun main() {
+    SurfaceHostTest().theCanvasKeepsContactsUntilThePageTakesThem()
+    SurfaceHostTest().onlyTheVisibleMountAnnouncesChangedText()
     SurfaceHostTest().aCachedParentNeverReplaysTheTexture()
     SurfaceHostTest().theSurfaceTracksTheCanvasAndItsClip()
     SurfaceHostTest().aSurfaceGetsItsArgumentsBeforeWhatThePageSends()

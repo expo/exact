@@ -56,6 +56,20 @@ class ExactAppSurface(activity: Activity, name: String, listener: Listener, priv
 
     fun setArgs(args: ByteArray) = note("args ${String(args)}")
 
+    val events = ArrayList<String>()
+    fun pointer(action: Int, slot: Int, x: Float, y: Float) { events.add("$action/$slot $x,$y") }
+    fun pinch(action: Int, x: Float, y: Float, scale: Float) { events.add("pinch $action $x $scale") }
+    fun wheel(x: Float, y: Float, dx: Float, dy: Float) { events.add("wheel $x $dy") }
+    fun dispatchKeyEvent(event: android.view.KeyEvent) = true
+    val readers = ArrayList<Boolean>()
+    fun setReading(value: Boolean) { readers.add(value) }
+    var description: String? = null
+    fun describe(text: String) {
+        description = text
+        heard.run()
+    }
+    fun takeDescription() = description.also { description = null }
+
     fun takeMessage(): String? = messages.removeFirstOrNull()
 
     /** The app's type sends `text`. */
