@@ -409,6 +409,38 @@ export function read(): string { return words(); }
     assert!(said.contains("`document` in app at app.ts:6:"), "{said}");
 }
 
+/// A native bundle pays nothing for a module or a store that only its web exports use.
+#[test]
+fn the_file_exports_of_the_web_can_use_modules_and_storage() {
+    if resolve_tools_or_skip("the_file_exports_of_the_web").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let entry = r#"import { getCurrentPosition } from "@exact/location";
+import { words } from "./words";
+export async function saveFile(path: string, name: string) {
+  const at = await getCurrentPosition();
+  document.title = name + at.status + (await import.meta.storage.fs.readFile(path)).byteLength;
+}
+export function read(): string { return words(); }
+"#;
+    let words = "export const words = (): string => \"Hi\";\n";
+    let shared = beside_words(dir.path(), entry, words).unwrap();
+    assert_eq!(shared.manifest.exports, ["read"]);
+    assert!(
+        !shared.bundle_mjs.contains("invoke"),
+        "{}",
+        &*shared.bundle_mjs
+    );
+
+    let reads = entry.replace(
+        "read(): string { return words(); }",
+        "read(): string { return import.meta.storage.fs.directories.data; }",
+    );
+    let error = beside_words(dir.path(), &reads, words).err().unwrap();
+    assert!(error.to_string().contains("`import.meta`"), "{error}");
+}
+
 /// An import that both the checker and the bundler cannot resolve is named once.
 /// A bundler error that the checker did not report stays.
 #[test]
