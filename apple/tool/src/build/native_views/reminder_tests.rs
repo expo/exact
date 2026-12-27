@@ -43,6 +43,8 @@ fn only_an_app_with_a_reminder_path_links_the_tap() {
         fs::write(&entry, source).unwrap();
         let plan = contract::compile_path(&entry).unwrap();
         let mut packages = ios(&plan, app.path()).unwrap();
+        // The interface that a reused host compiles against has no provider.
+        assert_eq!(packages.can_register(), expected.is_empty());
         packages.launch = launch.into();
         let mut sources = Vec::new();
         packages.link_notifications(true, &mut String::new(), &mut sources);

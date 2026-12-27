@@ -809,7 +809,8 @@ impl Packages {
             return Ok(Err("the app has no Swift module".into()));
         }
         if !self.can_register() {
-            let uses = "app.launch, background tasks, temporary files or the playback level";
+            let uses =
+                "app.launch, a reminder with tapUrl, background tasks, temporary files or the playback level";
             return Ok(Err(format!("a module uses {uses}")));
         }
         if let Some(shader) = self.graph.shaders.first() {
@@ -1097,6 +1098,8 @@ impl Packages {
     fn can_register(&self) -> bool {
         !self.temporary_files
             && !self.playback_level
+            // The host reaches the provider itself for the path of a tap.
+            && !self.reminder_paths
             // The app links the coordinator that this module reaches.
             && !self.has_module("ExactBackground")
             && self.launch.is_empty()
