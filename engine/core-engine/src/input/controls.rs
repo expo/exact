@@ -439,7 +439,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         drop(reader);
         use exact_engine_api::FieldAction::*;
         match action {
-            Focus | Change(_) | Blur | Submit => {}
+            Focus(_) | Change(_) | Blur(_) | Submit => {}
             #[cfg(feature = "form-controls")]
             Hover(entered) => {
                 let kind = exact_plan::EventKind::Hover;
@@ -473,11 +473,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some((Kind::Field, _)) = self.view.sites.site(session.core(), id) else {
             return Verdict::Dropped;
         };
-        if matches!(action, Focus | Blur) {
+        if let Focus(other) | Blur(other) = action {
             return self.dispatch_focus(
                 id,
-                matches!(action, Focus),
-                None,
+                matches!(action, Focus(_)),
+                self.focus_other(*other),
                 writes,
                 Verdict::Dropped,
             );

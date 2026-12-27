@@ -431,7 +431,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
             let passes = exact_core_plan::bubbling_keys(&self.plan);
             #[cfg(not(any(not(exact_core_product), exact_host_appkit, exact_key_routes)))]
-            let passes = alloc::collections::BTreeSet::new();
+            let passes = alloc::collections::BTreeSet::<exact_plan::ActionsId>::new();
             let last = route
                 .iter()
                 .position(|(_, action)| !passes.contains(action));
@@ -675,12 +675,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.companion_event(node, EventKind::Change, Some(Value::str(text)))
     }
 
-    pub fn terminal_focus(&mut self, node: u32, entered: bool) -> Result<(), String> {
+    /// `other` is the node and generation of the other element of the move.
+    pub fn terminal_focus(
+        &mut self,
+        node: u32,
+        entered: bool,
+        other: Option<(u32, u32)>,
+    ) -> Result<(), String> {
         let Some((_, id)) = self.mounted_node(node) else {
             return Ok(());
         };
         let route = self
-            .focus_route(id, entered, None)
+            .focus_route(id, entered, self.focus_other(other))
             .map_err(|e| format!("invalid focus target: {e:?}"))?;
         for (slot, event, payload) in route {
             if self.focus_listener_live(slot) {

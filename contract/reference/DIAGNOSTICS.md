@@ -10807,7 +10807,7 @@ Only web, iOS, macOS, Linux and Windows builds read event_streams. For Android o
 ### `focus-within-target`
 
 ```text
-`…` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web.
+`…` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`.
 ```
 
 ### `image-load-target`

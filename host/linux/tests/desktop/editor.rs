@@ -48,9 +48,9 @@ fn seeded_focus_cycles_deliver_the_final_edit_once() {
         ..first
     };
     let second = Editor { serial: 2, ..first };
-    host.editor_focus(stale, true).unwrap();
-    host.editor_focus(first, true).unwrap();
-    host.editor_focus(first, true).unwrap();
+    host.editor_focus(stale, true, None).unwrap();
+    host.editor_focus(first, true, None).unwrap();
+    host.editor_focus(first, true, None).unwrap();
     host.frame().unwrap();
     assert_eq!(host.text("trace").as_deref(), Some("Log in ()"));
     host.enter(node, "a".into()).unwrap();
@@ -59,14 +59,14 @@ fn seeded_focus_cycles_deliver_the_final_edit_once() {
     host.frame().unwrap();
     assert_eq!(host.take_native_blur(), Some(first));
     assert_eq!(host.take_native_blur(), None);
-    host.editor_focus(first, false).unwrap();
+    host.editor_focus(first, false, None).unwrap();
     host.frame().unwrap();
     assert_eq!(
         host.text("trace").as_deref(),
         Some("Log in commit[a] out[a] (a)")
     );
-    host.editor_focus(second, true).unwrap();
-    host.editor_focus(first, false).unwrap();
+    host.editor_focus(second, true, None).unwrap();
+    host.editor_focus(first, false, None).unwrap();
     host.frame().unwrap();
     assert_eq!(
         host.text("trace").as_deref(),
@@ -78,7 +78,7 @@ fn seeded_focus_cycles_deliver_the_final_edit_once() {
         host.enter(node, text.into()).unwrap();
         host.frame().unwrap();
     }
-    host.editor_focus(second, false).unwrap();
+    host.editor_focus(second, false, None).unwrap();
     host.frame().unwrap();
     assert_eq!(
         host.text("trace").as_deref(),
@@ -136,12 +136,88 @@ fn seeded_field_groups_receive_the_original_target_in_order() {
             serial: i as u64 + 1,
         };
         for (entering, suffix) in [(true, entered), (false, left)] {
-            host.editor_focus(field, entering).unwrap();
+            host.editor_focus(field, entering, None).unwrap();
             host.frame().unwrap();
             expected.push_str(suffix);
             assert_eq!(host.text("log").as_deref(), Some(expected.as_str()));
         }
     }
+}
+
+/// A column that hears the focus of its two fields, beside a field and a button of the page.
+const PAIRS: &str = r#"component App
+  state log = ""
+  action left(e: FocusEvent)
+    log = log + " -" + e.target + ">" + (e.relatedTarget ?? "none") + (e.within ? "+" : "")
+  action entered(e: FocusEvent)
+    log = log + " +" + e.target + "<" + (e.relatedTarget ?? "none") + (e.within ? "+" : "")
+  view
+    column
+      column focusin=entered focusout=left
+        input id="a" aria-label="First"
+        input id="b" aria-label="Second"
+        button id="in" "Inside"
+      input id="c" aria-label="Third"
+      button id="out" "Outside"
+      text `Log${log}` testId="log"
+"#;
+
+#[test]
+fn seeded_a_group_hears_whether_the_focus_stays_inside_it() {
+    let plan = contract::compile(PAIRS).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host: Host = Host::boot_product(plan, "/", (), (), (420, 400), links).unwrap();
+    host.frame().unwrap();
+    let mut serial = 0;
+    let mut log = "Log".to_string();
+    // Each move is a loss by a field, a gain by a field, or both in this order.
+    for (from, to, heard) in [
+        ("", "a", " +a<none"),
+        ("a", "b", " -a>b+ +b<a+"),
+        ("b", "in", " -b>in+"),
+        ("in", "a", " +a<in+"),
+        ("a", "c", " -a>c"),
+        ("c", "b", " +b<c"),
+        ("b", "out", " -b>out"),
+        ("out", "b", " +b<out"),
+        ("b", "", " -b>none"),
+    ] {
+        let node = |host: &Host, id: &str| {
+            let node = host.find(id)?;
+            Some((node, host.snapshot().item(node).unwrap().node.generation))
+        };
+        let ends = [node(&host, from), node(&host, to)];
+        for (entered, id) in [(false, from), (true, to)] {
+            let own = ends[entered as usize];
+            if let Some((node, generation)) = own.filter(|_| id.len() == 1) {
+                serial += entered as u64;
+                let field = Editor {
+                    node,
+                    generation,
+                    serial,
+                };
+                host.editor_focus(field, entered, ends[!entered as usize])
+                    .unwrap();
+            }
+        }
+        host.frame().unwrap();
+        log.push_str(heard);
+        assert_eq!(host.text("log").unwrap(), log, "{from} to {to}");
+    }
+}
+
+#[test]
+fn seeded_within_requires_a_presenter_that_answers_it() {
+    use exact_linux_api::{describe, encode};
+    let marked = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let bytes = encode(&describe(root.path(), &plan, false).unwrap(), &plan).unwrap();
+        let header = bytes[32..].split(|b| *b == b'\n').next().unwrap();
+        String::from_utf8_lossy(header).contains(r#""focus_within":true"#)
+    };
+    assert!(marked(PAIRS));
+    assert!(!marked(&PAIRS.replace("e.within", r#"e.target == "a""#)));
 }
 
 #[test]

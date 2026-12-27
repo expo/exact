@@ -454,6 +454,7 @@ fn stamp(
         || app.surfaces.is_some()
         || needs_verification(provider, extended_origin)
         || api::field_groups(plan)
+        || plan.reads_focus_within()
     {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
