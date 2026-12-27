@@ -163,7 +163,7 @@ internal object VideoPlaybackTest {
             resetParts()
             shortPartRow()
             partAtFileEnd()
-            partControls()
+            pauseDuringPartSeek()
         }
         if (VIDEO_POSTER) posters()
         if (ExactVideoControls.ENABLED) {
@@ -720,20 +720,18 @@ internal object VideoPlaybackTest {
         }
     }
 
-    private fun partControls() {
-        val clip = partClip(PAUSED or CONTROLS, 2.0..5.0)
-        val bar = ExactVideoControls.latest
-        bar.onTogglePlayPause()
-        bar.onSeekTo(1_000)
-        bar.onTogglePlayPause()
+    private fun pauseDuringPartSeek() {
+        val part = 2.0..5.0
+        val clip = partClip(PAUSED, part)
+        clip.row(TICKS, part = part)
+        clip.seek(3_000)
+        clip.row(PAUSED or TICKS, part = part)
         clip.player.finishSeek(2_000)
         clip.player.finishSeek(3_000)
         clip.told("volume 1.0,1.0 seek 2000 closest seek 3000 closest", "Pause while the player moves")
-        check(bar.readDurationMs() == 3_000 && bar.readPositionMs() == 1_000)
-        bar.onSeekTo(3_000)
+        clip.row(PAUSED or TICKS, position = 5f, part = part)
         clip.player.finishSeek(4_999)
-        check(bar.readCompleted())
-        bar.onTogglePlayPause()
+        clip.row(TICKS, position = 5f, part = part)
         clip.told("seek 4999 closest seek 2000 closest", "Play at the end of a part")
         clip.player.finishSeek(2_000)
         clip.told("start", "replay the part")
@@ -1197,7 +1195,7 @@ internal object VideoPlaybackTest {
             val part = partClip(PAUSED or CONTROLS, 2.0..5.0)
             part.player.take()
             ExactVideoControls.latest.onSeekTo(0)
-            ExactVideoControls.latest.onSeekTo(2_000)
+            ExactVideoControls.latest.onSeekTo(4_000)
             // The picture before 4 s from which a player can start may lie before the part.
             part.told("seek 2000 closest seek 4000 closest", "a scrub in a part")
             part.host.onDestroy()
@@ -1289,8 +1287,8 @@ internal class ExactVideoControls(
     val readPlaying: () -> Boolean?,
     readMuted: () -> Boolean,
     val readCompleted: () -> Boolean,
-    val readPositionMs: () -> Int,
-    val readDurationMs: () -> Int,
+    readPositionMs: () -> Int,
+    readDurationMs: () -> Int,
 ) : VideoTouch {
     var alpha = 1f
         private set

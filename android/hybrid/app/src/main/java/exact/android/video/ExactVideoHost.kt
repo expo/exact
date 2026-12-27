@@ -883,12 +883,11 @@ internal class ExactVideoHost(
     private fun handleControlSeekTo(binding: VideoBinding, targetMs: Int) {
         if (destroyed || bindings[binding.nodeId] !== binding) return
         withPreparedPlayer(binding, Unit) { mp ->
-            val start = controlStart(binding)
-            val end = endOf(binding, mp.duration)
-            val at = if (end > start) start + targetMs.coerceIn(0, end - start) else targetMs.coerceAtLeast(0)
-            // A key frame can lie before the part.
+            val dur = mp.duration
+            val clamped = if (dur > 0) targetMs.coerceIn(0, dur) else targetMs.coerceAtLeast(0)
+            // The frame before that place from which a player can start may lie before the part.
             val exact = VIDEO_PART && partOf(binding) != null
-            seek(binding, mp, at, if (exact) MediaPlayer.SEEK_CLOSEST else MediaPlayer.SEEK_PREVIOUS_SYNC)
+            seek(binding, mp, clamped, if (exact) MediaPlayer.SEEK_CLOSEST else MediaPlayer.SEEK_PREVIOUS_SYNC)
         }
     }
 
@@ -989,8 +988,6 @@ internal class ExactVideoHost(
         return maxOf(part.start, if (end > 0) minOf(mp.currentPosition, end) else mp.currentPosition)
     }
 
-    private fun controlStart(binding: VideoBinding) = if (VIDEO_PART) partOf(binding)?.start ?: 0 else 0
-
     private fun syncControlsAttachment(binding: VideoBinding, spec: VideoSpec) {
         if (spec.controls) {
             if (binding.controls == null) {
@@ -1006,12 +1003,8 @@ internal class ExactVideoHost(
                     readPlaying = { withPreparedPlayer<Boolean?>(binding, null) { binding.started } },
                     readMuted = { effectiveMuted(binding) },
                     readCompleted = { binding.completed },
-                    readPositionMs = {
-                        withPreparedPlayer(binding, 0) { (it.currentPosition - controlStart(binding)).coerceAtLeast(0) }
-                    },
-                    readDurationMs = {
-                        withPreparedPlayer(binding, 0) { (endOf(binding, it.duration) - controlStart(binding)).coerceAtLeast(0) }
-                    },
+                    readPositionMs = { withPreparedPlayer(binding, 0) { it.currentPosition.coerceAtLeast(0) } },
+                    readDurationMs = { withPreparedPlayer(binding, 0) { it.duration.coerceAtLeast(0) } },
                 )
             }
         } else if (binding.controls != null) {

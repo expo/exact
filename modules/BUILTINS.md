@@ -838,9 +838,8 @@ action sets the idle part as the next one, so the character never stops.
 Both are positions in the file, in seconds. The part starts with the
 picture that the file shows at `startTime` and ends with the last one
 before `endTime`. Without `startTime` the part starts with the file, and
-without `endTime` it ends with it. Android's `controls` show the elapsed
-time and duration of the part. On other hosts the controls show the
-whole file. App seeks and events always use time in the file.
+without `endTime` it ends with it. Do not add `controls`, because they
+show the whole file.
 
 Use finite times with `0 <= startTime < endTime`. The web reports
 `invalid-value` for a negative start or an end at or before the start.
