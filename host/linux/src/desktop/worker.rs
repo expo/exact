@@ -51,8 +51,7 @@ pub(super) struct Control {
     pub sticky: Option<scroll::Sticky>,
     pub material: Option<u32>,
     pub background: Option<exact_scene::Paint>,
-    /// The line at the foot of a grouped row.
-    pub line: Option<lines::Line>,
+    pub row: Option<lines::Row>,
     /// For a presenter that composes every box, and for GTK text areas.
     pub inner: Option<Box<Inner>>,
     /// The width its text was measured with, before it moved to whole pixels.
@@ -305,7 +304,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut displayed = paint::Palette::default();
         let mut last_positions = None;
         let mut watch = intersect::Watch::default();
-        let mut drawn_lines = HashMap::new();
+        let mut drawn_lines = None;
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
         #[cfg(feature = "reader")]
@@ -524,9 +523,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 changed = transfers.lifts_changed(surface.engine);
             }
             // A border that only hides a line changes no box and no paint.
-            if can_stage && !changed && !host.stale() && grouped == Some(lines::Rows::Computed) {
+            let read_lines = || {
                 let images = surface.media.map_or(&[][..], |m| m.images.as_slice());
-                changed = lines::read(&surface, palette, images) != drawn_lines;
+                lines::read(&surface, palette, images)
+            };
+            let mut checked = None;
+            if can_stage && !changed && !host.stale() && grouped == Some(lines::Rows::Computed) {
+                checked = Some(read_lines());
+                changed = checked != drawn_lines;
             }
             if can_stage
                 && (ground.is_some() || host.stale() || changed || positions != last_positions)
@@ -610,12 +614,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 let has_lines = || lines::Rows::of(surface.engine.plan());
                 let lines = match *grouped.get_or_insert_with(has_lines) {
-                    lines::Rows::None => HashMap::new(),
-                    _ => lines::read(&surface, palette, rows),
+                    lines::Rows::None => None,
+                    _ => Some(checked.unwrap_or_else(read_lines)),
                 };
-                if grouped == Some(lines::Rows::Computed) {
-                    drawn_lines.clone_from(&lines);
-                }
                 let mut fills = Vec::new();
                 let (staged, controls, dialog) = project::<MOTION>(
                     &mut fills,
@@ -642,7 +643,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             };
                             installed.get_or_init(read).as_ref()
                         }),
-                        lines,
+                        lines: lines.as_ref(),
                         drawings,
                         photos,
                         images: rows,
@@ -650,6 +651,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "world-trial")]
                     &mut receipt,
                 )?;
+                if grouped == Some(lines::Rows::Computed) {
+                    drawn_lines = lines;
+                }
                 #[cfg(feature = "commands")]
                 let controls = pickers.stage(controls, active);
                 let mut controls = controls;

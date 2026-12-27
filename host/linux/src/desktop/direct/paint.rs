@@ -440,7 +440,6 @@ impl Model {
             }
             let state = self.state(c);
             let draws = c.background.is_some()
-                || c.line.is_some()
                 || c.photo.is_some()
                 || !c.title.is_empty()
                 || program.is_some()
@@ -552,20 +551,6 @@ impl Model {
             face = Face::platform(device, c, scale);
         }
         face.draw(ctx);
-        if let Some(line) = c.line {
-            let r = line.rect(p.rect.w, p.rect.h);
-            let place = grid.rect(Rect::new(p.rect.x + r.x, p.rect.y + r.y, r.w, r.h));
-            if !place.is_empty() {
-                color(ctx, line.colour);
-                ctx.rectangle(
-                    place.x.into(),
-                    place.y.into(),
-                    place.w.into(),
-                    place.h.into(),
-                );
-                ctx.fill().map_err(failed)?;
-            }
-        }
         let art = studio
             .kept
             .get_mut(&c.target)

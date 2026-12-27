@@ -334,11 +334,12 @@ unsafe impl IsSubclassable<fading::FadingData> for Group {}
 impl WidgetImpl for GroupData {
     fn snapshot(&self, frame: &gtk4::Snapshot) {
         #[cfg(feature = "glass-trial")]
-        if glass::snapshot(&self.obj(), frame).is_some() {
-            return;
+        if glass::snapshot(&self.obj(), frame).is_none() {
+            self.parent_snapshot(frame);
         }
-        draw_line(self.obj().upcast_ref(), frame, self.line.get());
+        #[cfg(not(feature = "glass-trial"))]
         self.parent_snapshot(frame);
+        draw_line(self.obj().upcast_ref(), frame, self.line.get());
     }
 
     fn contains(&self, x: f64, y: f64) -> bool {
@@ -743,7 +744,9 @@ impl Native {
                 gtk4::Image::from_icon_name(c.symbol.unwrap()).upcast()
             }
             _ => {
-                let button = if c.kind == Kind::Pressable && c.role == Role::Button && !c.group {
+                let button = if c.kind == Kind::Pressable
+                    && (c.row.is_some() || c.role == Role::Button && !c.group)
+                {
                     revealed.map_or_else(|| mounts.button(), |w| w.downcast::<Button>().unwrap())
                 } else {
                     Button::builder().has_frame(c.kind == Kind::Button).build()
@@ -860,6 +863,7 @@ impl Native {
     #[allow(deprecated)]
     pub fn apply(&mut self, c: &Control, ack: u64, sources: &mut raster::Sources) {
         let w = &self.widget;
+        let line = c.row.and_then(|row| row.line);
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));
         }
@@ -871,7 +875,7 @@ impl Native {
             }
             group.imp().passive.set(c.passive);
             group.imp().single.set(false);
-            if group.imp().line.replace(c.line) != c.line {
+            if group.imp().line.replace(line) != line {
                 group.queue_draw();
             }
             // Fixed clips by default, including a child's shadow and focus ring.
@@ -889,7 +893,7 @@ impl Native {
         let mut properties = String::new();
         let pressable = w.downcast_ref::<Pressable>();
         if let Some(button) = pressable {
-            if button.imp().line.replace(c.line) != c.line {
+            if button.imp().line.replace(line) != line {
                 button.queue_draw();
             }
         }

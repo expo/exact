@@ -58,7 +58,6 @@ fn alike(a: &Control, b: &Control) -> bool {
         && a.title == b.title
         && a.runs == b.runs
         && a.background == b.background
-        && a.line == b.line
         && a.inner == b.inner
         && a.enabled == b.enabled
         && a.palette == b.palette

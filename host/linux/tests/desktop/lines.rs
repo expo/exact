@@ -22,7 +22,7 @@ fn lines(frame: &Frame) -> Vec<(String, [i32; 4])> {
         (x, y)
     };
     let drawn = frame.controls.iter().filter_map(|c| {
-        let r = c.line?.rect(c.rect.w, c.rect.h);
+        let r = c.row?.line?.rect(c.rect.w, c.rect.h);
         let (x, y) = place(c);
         let name = c.meta.test_id.clone().unwrap_or_default();
         Some((name, [x + r.x, y + r.y, r.w, r.h]))
@@ -93,9 +93,9 @@ fn a_border_of_the_app_replaces_the_line() {
     let four = |c: &&Control| c.meta.test_id.as_deref() == Some("four");
     let title = frames[0].controls.iter().find(four).unwrap();
     let mut rows = frames[0].controls.iter();
-    let row = rows.find(|c| Some(c.target) == title.parent).unwrap();
+    let control = rows.find(|c| Some(c.target) == title.parent).unwrap();
     assert!(title.rect.x > 36);
-    assert_eq!(row.line.unwrap().left, title.rect.x);
+    assert_eq!(control.row.unwrap().line.unwrap().left, title.rect.x);
 }
 
 /// What the window draws: one line between two rows, in both colour schemes, and none after the
@@ -125,4 +125,46 @@ fn a_window_draws_the_lines_of_its_rows() {
     }
     assert_eq!(previous[0], previous[2]);
     assert_ne!(previous[0], previous[1]);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn lines_show_over_row_content_and_under_buttons_and_links() {
+    let rows = r##"          row height=52 padding=0 testId="parent":
+            view width="100%" height=52 background-color="#00aa44"
+          button press=flip testId="pair":
+            text "Pair"
+            text "Value"
+          link href="https://example.com" testId="link":
+            text "Link"
+          if last:
+            row:
+              text "End"
+"##;
+    let mut state = opacity::window();
+    let frames = frames(rows, ["drop", "drop"]);
+    assert_eq!(frames.len(), 3);
+    let mut link = None;
+    for (frame, count) in frames.into_iter().zip([3, 2, 3]) {
+        let expected = lines(&frame);
+        assert_eq!(expected.len(), count);
+        state.present(frame).unwrap();
+        state.window.present();
+        composition::wait_for_editor_frame(&state.window);
+        let seen = opacity::shot(&state);
+        for (name, [x, y, width, _]) in expected {
+            let (x, y) = ((x + width - 15) as usize, y as usize);
+            if name == "parent" {
+                assert_eq!(seen(x, y - 1), [0, 170, 68]);
+            }
+            if name == "link" {
+                link = Some((x, y));
+            }
+            assert_ne!(seen(x, y), seen(x, y - 1), "{name}");
+        }
+        if count == 2 {
+            let (x, y) = link.unwrap();
+            assert_eq!(seen(x, y), seen(x, y - 1));
+        }
+    }
 }

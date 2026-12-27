@@ -60,7 +60,7 @@ pub(super) struct Pictures<'a> {
     pub documents: Option<&'a reader::Documents>,
     #[cfg(feature = "showcase")]
     pub registry: Option<&'a dyn regions::Registry>,
-    pub lines: HashMap<u32, lines::Line>,
+    pub lines: Option<&'a HashMap<u32, lines::Row>>,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
     pub images: &'a [exact_core_engine::ImageNodeRow],
@@ -269,7 +269,7 @@ pub(super) fn project<const MOTION: bool>(
         let mut photo = photos.remove(&node);
         let mut graphic = drawings.remove(&node);
         let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
-        let line = lines.get(&node).copied();
+        let row = lines.and_then(|rows| rows.get(&node)).copied();
         let mut group = false;
         let mut passive = false;
         let mut port = None;
@@ -597,7 +597,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !(fades && clips);
                 // The root holds a page that has to scroll as a whole.
                 let holds = whole && scene.parent(node).is_none();
-                let holds = holds || fades || meta.anchor_name || line.is_some();
+                let holds = holds || fades || meta.anchor_name || row.is_some();
                 if passive && !holds && native::structure(role).is_none() {
                     return false;
                 }
@@ -740,7 +740,7 @@ pub(super) fn project<const MOTION: bool>(
             sticky,
             material: material(palette, &meta),
             background,
-            line,
+            row,
             inner,
             span: item.node.width,
             target,

@@ -5,6 +5,12 @@ use exact_core_engine::ImageNodeRow;
 use exact_core_plan::presentation::{has_grouped_rows, row_edges, GROUPED_ASKED, GROUPED_TITLE};
 use exact_scene::{flag, Item, Snapshot};
 
+/// A row keeps its widget when its neighbour appears or disappears.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::desktop) struct Row {
+    pub line: Option<Line>,
+}
+
 /// The distance of a line from the left and the right edge of its row, and its colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::desktop) struct Line {
@@ -53,7 +59,7 @@ pub(in crate::desktop) fn read(
     host: &Surface<'_>,
     palette: crate::paint::Palette,
     images: &[ImageNodeRow],
-) -> HashMap<u32, Line> {
+) -> HashMap<u32, Row> {
     let scene = host.view.snapshot;
     let role = (exact_schema::COLOR_ROLES.iter()).find(|role| role.name == "separator");
     let colour = match (palette.contrast(), role) {
@@ -64,23 +70,25 @@ pub(in crate::desktop) fn read(
     let Some(colour) = colour else { return lines };
     let marks = |node| host.engine.grouped_edges(node);
     for card in (0..scene.node_count()).filter_map(|at| scene.item_at(at)) {
-        let mut above = None;
-        for row in shown(scene, card) {
-            let edges = marks(row.node.node);
+        let mut rows = shown(scene, card)
+            .map(|row| (row, marks(row.node.node)))
+            .peekable();
+        while let Some((row, edges)) = rows.next() {
             if edges & ROW == 0 {
-                above = None;
                 continue;
             }
-            if let Some(above) = above.take().filter(|_| edges & OWN_TOP == 0) {
-                let (left, right) = ends(scene, above, images, &marks);
-                let line = Line {
+            let follows = rows
+                .peek()
+                .is_some_and(|(_, next)| next & (ROW | OWN_TOP) == ROW);
+            let line = (edges & OWN_BOTTOM == 0 && follows).then(|| {
+                let (left, right) = ends(scene, row, images, &marks);
+                Line {
                     left,
                     right,
                     colour,
-                };
-                lines.insert(above.node.node, line);
-            }
-            above = (edges & OWN_BOTTOM == 0).then_some(row);
+                }
+            });
+            lines.insert(row.node.node, Row { line });
         }
     }
     lines
