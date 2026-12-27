@@ -284,46 +284,73 @@ component App:
     assert_eq!(app.scroll("days", 100.), "2,3");
 }
 
-/// The compiler cannot compare the keys of a list whose id is computed.
+/// The compiler cannot compare the keys of lists whose ids are computed.
 #[test]
-fn keys_of_another_type_are_left_out_when_the_id_moves_to_another_list() {
-    for (kind, keys) in [("string", ["w0,w1,w2", ""]), ("number", ["", "0,1,2"])] {
-        let mut app = App::source(&format!(
-            r#"type Port = {{ visibleKeys: {kind}[] }}
-type Seen = {{ scroll: Port? }}
+fn computed_ids_check_both_key_types() {
+    let mut app = App::source(
+        r#"type Words = { visibleKeys: string[] }
+type Numbers = { visibleKeys: number[] }
+type Names = { scroll: Words? }
+type Counts = { scroll: Numbers? }
 component App:
-  state first = "seen"
-  state second = "other"
-  resource seen = exactGeometry("seen", threshold=0.5) as shape Seen
+  state first = "counts"
+  state second = "names"
+  resource names = exactGeometry("names", threshold=0.5) as shape Names
+  resource counts = exactGeometry("counts", threshold=0.5) as shape Counts
   action swap:
-    first = first == "seen" ? "other" : "seen"
-    second = second == "seen" ? "other" : "seen"
+    first = first == "names" ? "counts" : "names"
+    second = second == "names" ? "counts" : "names"
   view:
     main width=390 height="100%":
-      text `${{(seen.scroll?.visibleKeys ?? []).join(",")}}` testId="status" height=20
+      text `${(names.scroll?.visibleKeys ?? []).join(",")}|${(counts.scroll?.visibleKeys ?? []).join(",")}` testId="status" height=20
       button "Swap" press=swap testId="swap" height=20
       list id=first virtualized=true height=120 estimated-item-height=40:
-        for i in range(60) key=`w${{i}}`:
+        for i in range(60) key=`w${i}`:
           row height=40 width=200:
             text "Row"
       list id=second virtualized=true height=120 estimated-item-height=40:
         for i in range(60) key=i:
           row height=40 width=200:
             text "Row"
-"#
-        ));
-        let said = |app: &App| app.session.visible_keys_mismatch_for_test();
-        assert_eq!(app.shown(), keys[0], "{kind}");
-        assert_eq!(said(&app).is_some(), keys[0].is_empty());
-        for turn in [1, 0, 1] {
-            assert_eq!(app.press("swap"), keys[turn], "{kind}");
-            let warning = said(&app);
-            assert_eq!(warning.is_some(), keys[turn].is_empty(), "{kind}");
-            let start =
-                format!("`visibleKeys` is declared `{kind}[]`, and the rows of the list \"seen\"");
-            assert!(warning.is_none_or(|text| text.starts_with(&start)));
-        }
+"#,
+    );
+    assert_eq!(app.shown(), "|");
+    #[cfg(exact_android_diagnostics)]
+    eprintln!("before swap");
+    for _ in 0..2 {
+        assert_eq!(app.press("swap"), "w0,w1,w2|0,1,2");
+        assert_eq!(app.press("swap"), "|");
     }
+}
+
+/// The host writes its development log to stderr off device. Capture just this session.
+#[cfg(all(exact_android_diagnostics, not(target_os = "android")))]
+#[test]
+fn visible_keys_warnings_arrive_together_and_only_once() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "visible_keys::computed_ids_check_both_key_types",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let log = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{log}");
+    let (first, later) = log.split_once("before swap").unwrap();
+    let mut warnings: Vec<_> = first
+        .lines()
+        .filter(|line| line.starts_with("`visibleKeys`"))
+        .collect();
+    warnings.sort_unstable();
+    assert_eq!(
+        warnings,
+        [
+            exact_core_plan::visible_keys_mismatch("counts", "number"),
+            exact_core_plan::visible_keys_mismatch("names", "string"),
+        ]
+    );
+    assert!(!later.contains("`visibleKeys`"), "{later}");
 }
 
 /// Drag as the canvas does: an offset inside the last interval is not reported.
