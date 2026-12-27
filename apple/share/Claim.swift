@@ -4,6 +4,7 @@ import Foundation
   let file: URL
   let id: String
   var removing = false
+  var removed = false
 
   init?(_ file: URL) {
     // The sequence can restart when the inbox empties. The UUID belongs to the save.
@@ -21,18 +22,31 @@ extension SessionView: ExactShareReceiver {
   }
 
   func acknowledgeShare(_ id: String) async throws -> Bool {
-    guard let claim = shareClaim, !claim.removing, id == claim.id else { return false }
+    guard let claim = shareClaim, !claim.removing, !claim.removed, id == claim.id else {
+      return false
+    }
     claim.removing = true
     defer { claim.removing = false }
     let file = claim.file
     try await Task.detached { try FileManager.default.removeItem(at: file) }.value
-    shareClaim = nil
+    claim.removed = true
     return true
+  }
+
+  func openNextShare() async throws -> Bool? {
+    // The app can acknowledge the next share before the delivery returns, so compare the claims.
+    let last = shareClaim
+    await deliverShare(self).value
+    if shareClaim !== last { return true }
+    let empty = try await Task.detached {
+      try ShareInbox.shared(shareGroup).pending().isEmpty
+    }.value
+    return empty ? false : nil
   }
 }
 
 @MainActor func awaitingShareAcknowledgement(_ view: SessionView) -> Bool {
-  view.shareClaim != nil
+  view.shareClaim.map { !$0.removed } ?? false
 }
 
 @MainActor func openShare(_ view: SessionView, _ location: String, _ file: URL) -> Bool {

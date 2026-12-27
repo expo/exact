@@ -62,7 +62,11 @@ func receiveSharedText(_ screen: ScreenController, foreground: Bool) -> Task<Voi
       name: UIScene.didActivateNotification, object: scene)
     return nil
   }
-  return Task.detached { [weak view] in
+  return deliverShare(view)
+}
+
+@MainActor func deliverShare(_ view: SessionView) -> Task<Void, Never> {
+  Task.detached { [weak view] in
     do {
       try await ShareInbox.shared(shareGroup).deliver { text, file in
         guard let value = shareValue(text) else { return false }

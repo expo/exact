@@ -2,6 +2,8 @@ import Foundation
 
 struct CallContext {}
 
+enum ModuleCallError: Error { case busy(resource: String) }
+
 @MainActor struct ExactModuleContext {
   let anchor: AnyObject?
   func sdk(_ call: CallContext) throws -> Self { self }
@@ -58,5 +60,41 @@ let shareNames = ["article", "", ""]
     try await acknowledge(second, id(second), true)
     let empty = try inbox.pending().isEmpty
     precondition(empty)
+
+    // The app asks for each share after the first in the same visit.
+    func openNext(_ view: SessionView) async throws -> Bool {
+      try await ExactModuleContext(anchor: view).openNextShare(for: CallContext())
+    }
+    func busy(_ view: SessionView, _ reason: String) async throws {
+      let count = view.opened.count
+      do {
+        _ = try await openNext(view)
+        fatalError(reason)
+      } catch ModuleCallError.busy {}
+      precondition(view.opened.count == count, reason)
+    }
+    func article(_ view: SessionView) -> String {
+      URLComponents(string: view.opened.last!)!.queryItems![0].value!
+    }
+    let stories = ["A", "B", "C"].map { "https://example.org/\($0)" }
+    for story in stories { try inbox.save("\0\(story)\0\0") }
+    let visit = await launch()
+    let scene = visit.window!.windowScene!
+    for (index, story) in stories.enumerated() {
+      precondition(visit.opened.count == index + 1 && article(visit) == story)
+      try await busy(visit, "a share opened over an unsaved one")
+      scene.activationState = .background
+      try await acknowledge(visit, String(visit.opened.last!.suffix(36)), true)
+      if index < 2 { try await busy(visit, "a share opened behind another app") }
+      scene.activationState = .foregroundActive
+      if index == 1 {
+        visit.refuse = true
+        try await busy(visit, "a refused share counted as open")
+        visit.refuse = false
+      }
+      let more = try await openNext(visit)
+      precondition(more == (index < 2), "the answer must tell whether a share opened")
+    }
+    precondition(visit.opened.count == stories.count)
   }
 }

@@ -360,6 +360,31 @@ func save(context call: CallContext, args: LocalReader_SaveArgs) async throws ->
 
 Only the open share in this session can be acknowledged. The call returns `true` after removal, returns `false` for an ID that has no matching pending claim, and throws if the call has expired or removal fails. Until acknowledgement, the item stays first in the inbox. The app can return to the foreground without interrupting an edit. If it exits, the next launch receives the same ID. Sharing the same article again gives it a new ID. Omit `handle` when using this mode.
 
+To review several shares in one visit, let the provider open the next one when the app asks for it.
+
+```swift
+func next(context call: CallContext, args _: LocalReader_NextArgs) async throws -> Bool {
+  try await context.openNextShare(for: call)
+}
+```
+
+`openNextShare` opens the oldest waiting share on the receiving route and returns `true`. It returns `false` when the inbox is empty. It throws `ModuleCallError.busy` until the open share is acknowledged, and when the next one cannot open, for example while another app is in front. After an acknowledgement, the next foreground entry also opens a share. Acknowledge a share that the user discards too, because later shares wait behind it.
+
+Each share arrives as a navigation to the route. To show it in place of the one before, give the root `navigate=` an action that calls `replace` on this route, and mark the parameter as `identity` so that each share starts a fresh screen.
+
+```contract
+routes nav:
+  home "/" Home
+  inbox "/inbox" ?article: string = "" & shareId: string = "" identity Inbox
+
+component App:
+  action follow(url: string):
+    nav = top(nav).name == "inbox" && url.startsWith("/inbox?") ? replace(nav, url) : go(nav, url)
+  view:
+    main navigate=follow:
+      outlet
+```
+
 Use a single-window app without collections, Canvas drawers or worlds. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
 
 ### Handling text inside the iOS share sheet
