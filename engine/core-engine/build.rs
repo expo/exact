@@ -115,6 +115,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_drags)");
     println!("cargo:rustc-check-cfg=cfg(exact_snap_changes)");
     println!("cargo:rustc-check-cfg=cfg(exact_pointer_events)");
+    println!("cargo:rustc-check-cfg=cfg(exact_pointer_samples)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_image_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_dispatch_receipt)");
     let no_std = enabled("CORE_NO_STD");

@@ -2,8 +2,6 @@
 //! mailbox lock while calling a decoder or delivering a Contract event.
 #[path = "../audio.rs"]
 mod audio;
-#[path = "parts.rs"]
-mod parts;
 #[path = "video.rs"]
 mod video;
 
@@ -26,14 +24,6 @@ use windows::{
     Storage::Streams::IRandomAccessStream,
     Win32::{System::WinRT::*, UI::Shell::SHCreateMemStream},
 };
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct Video {
-    /// The video's box in pixels.
-    pub room: (u32, u32),
-    pub target: Target,
-    pub part: Option<display::VideoPart>,
-}
 
 pub(super) struct Playback {
     state: Arc<Mutex<State>>,
@@ -84,9 +74,9 @@ impl Playback {
                 } else if incoming.recv().is_err() {
                     break;
                 }
-                let (load, track, video, part) = {
+                let (load, track, video) = {
                     let state = shared.lock().unwrap();
-                    (state.load, state.track.clone(), state.video, state.part)
+                    (state.load, state.track.clone(), state.video)
                 };
                 if current.as_ref().is_some_and(|p: &Player| p.load != load) {
                     current = None;
@@ -105,21 +95,12 @@ impl Playback {
                 let latest =
                     |state: &State| state.load == load && state.track.as_ref() == Some(&track);
                 let result = match &mut current {
-                    Some(active) => (|| {
-                        if let Some(part) = part.filter(|_| active.parts.is_none()) {
-                            active.player.Pause()?;
-                            active.parts =
-                                Some(parts::Parts::attach(&active.player, part, opened.clone())?);
-                            shared.lock().unwrap().attached(load);
-                        }
-                        active.update(&shared, wake.as_ref())
-                    })(),
-                    None if track.paused && part.is_none() => Ok(()),
+                    Some(active) => active.update(&shared, wake.as_ref()),
+                    None if track.paused => Ok(()),
                     None => runtime.clone().and_then(|_| {
                         let source = files
                             .source(&track.source, video, || shared.lock().unwrap().reader(load))?;
                         let mut reader = None;
-                        let mut parts = None;
                         let (mailbox, signal) = (shared.clone(), opened.clone());
                         let stop = Arc::new(move |event| {
                             if mailbox.lock().unwrap().stop(load, event) {
@@ -130,10 +111,7 @@ impl Playback {
                         });
                         let mut active = Player::open(load, source, stop, |player| {
                             if timed {
-                                listen(player, load, &shared, &wake, seekable && part.is_none())?;
-                            }
-                            if let Some(part) = part {
-                                parts = Some(parts::Parts::attach(player, part, opened.clone())?);
+                                listen(player, load, &shared, &wake, seekable)?;
                             }
                             if video {
                                 reader = Some(video::attach(
@@ -169,7 +147,6 @@ impl Playback {
                             Ok(())
                         })?;
                         active.reader = reader;
-                        active.parts = parts;
                         active.update(&shared, wake.as_ref())?;
                         current = Some(active);
                         Ok(())
@@ -223,25 +200,21 @@ impl Playback {
         next: Option<&AudioTrack>,
         volume: Option<f64>,
         rate: Option<f64>,
-        video: Option<Video>,
+        // The size of the box of a video, in pixels.
+        video: Option<((u32, u32), Target)>,
         minimized: bool,
         admission: Option<&Admission>,
         idle: impl FnOnce() -> bool,
     ) -> (Option<AudioEvent>, bool) {
         let mut state = self.state.lock().unwrap();
         state.video = video.is_some();
-        let Video { room, target, part } = video.unwrap_or_default();
+        let (room, target) = video.unwrap_or_default();
         state.room = room;
         let moved = state.place(target);
         let restored = state.minimized && !minimized;
         state.minimized = minimized;
         let changed = state.request_rate(rate) | state.update_playback(next, volume);
-        // A plan can drop both bounds from a running timeline.
-        let part = part.or_else(|| state.part.map(|_| display::VideoPart::default()));
-        let selected = state.part != part;
-        state.part = part;
         if moved
-            || selected
             || restored
             || changed
             || state.ready()
@@ -360,7 +333,6 @@ struct Player {
     volume: Option<f64>,
     released: bool,
     reader: Option<video::Reader>,
-    parts: Option<parts::Parts>,
 }
 
 impl Player {
@@ -383,13 +355,9 @@ impl Player {
             if !validated {
                 return Ok(());
             }
-            let accepted = if let Some(parts) = &self.parts {
-                parts.rate(speed)
-            } else {
-                let session = self.player.PlaybackSession()?;
-                let matches = || session.PlaybackRate().ok() == Some(speed);
-                matches() || session.SetPlaybackRate(speed).is_ok() && matches()
-            };
+            let session = self.player.PlaybackSession()?;
+            let matches = || session.PlaybackRate().ok() == Some(speed);
+            let accepted = matches() || session.SetPlaybackRate(speed).is_ok() && matches();
             if shared
                 .lock()
                 .unwrap()
@@ -402,19 +370,6 @@ impl Player {
         if validated && !self.released && desired() == Some(settings) {
             self.player.SetIsMuted(false)?;
             self.released = true;
-        }
-        if let Some(parts) = &mut self.parts {
-            if validated && desired() == Some(settings) {
-                parts.update(&self.player, self.load, shared, paused, wake)?;
-                if let Some(reader) = &mut self.reader {
-                    if parts.holding_last_frame() {
-                        reader.hold(self.load, shared, wake)?;
-                    } else {
-                        reader.show(&self.player, self.load, shared, wake)?;
-                    }
-                }
-            }
-            return Ok(());
         }
         if self.paused != paused {
             if paused {
@@ -462,7 +417,6 @@ impl Player {
             volume: None,
             released: false,
             reader: None,
-            parts: None,
         };
         let player = &active.player;
         player.SetAutoPlay(false)?;
@@ -489,9 +443,6 @@ impl Drop for Player {
     }
 }
 
-#[cfg(test)]
-#[path = "../../tests/player/parts.rs"]
-mod part_tests;
 #[cfg(test)]
 #[path = "../../tests/player/still.rs"]
 mod still;

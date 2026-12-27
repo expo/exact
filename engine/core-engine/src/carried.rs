@@ -881,6 +881,7 @@ pub(super) fn keyframe_anim_row(
         return Ok(None);
     }
     let map_easing = |e: &AnimEasing| match e {
+        &AnimEasing::Steps { count, position } => WireEasing::Steps { count, position },
         AnimEasing::Linear => WireEasing::Linear,
         AnimEasing::Ease => WireEasing::Ease,
         AnimEasing::EaseIn => WireEasing::EaseIn,

@@ -242,6 +242,20 @@ mod features {
         };
     }
 
+    feature!(pad_press, source r#"component App:
+  state grade = ""
+  action pass:
+    grade = "Good"
+  view:
+    button "Good" aria-keyshortcuts="GamepadA" press=pass
+"#);
+    feature!(pad_release, source r#"component App:
+  state last = ""
+  action release(key: string):
+    last = key
+  view:
+    button "Hint" aria-keyshortcuts="GamepadRightShoulder" keyup=release
+"#);
     feature!(text, source r#"component App:
   view:
     text "Hello"

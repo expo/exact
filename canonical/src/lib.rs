@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 mod atlas;
 mod gradient;
+mod letter;
 mod lower;
 mod outline;
 mod picture;
@@ -17,6 +18,7 @@ mod vector;
 
 pub use exact_canonical_text::{Face, GlyphKey};
 pub use gradient::{Gradient, Ramp};
+pub use letter::{Letter, LetterKey};
 pub use lower::{
     Corners, Fade, Glyph, Group, Image, Item, Outlined, Page, Quad, Scheme, Shape, lower,
 };
