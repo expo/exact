@@ -426,6 +426,11 @@ component App:
           link href="/notes" testId="badge":
             text "Drafts" flex=1 min-width=0
             Badge(label="0", tint=none)
+          link href="/notes" testId="own" text-decoration-line="underline":
+            text "Own"
+          row:
+            text "See" flex=1
+            link "Guide" href="/notes" testId="guide"
 "#
             .into(),
         );

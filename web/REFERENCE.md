@@ -1214,5 +1214,6 @@ a style table.
 | --- | --- |
 | Adjacent images and outer SVGs in a plain block | Inline baseline alignment leaves the text descent below them. |
 | A link with an href in a plain block | The browser supplies inline flow and an underline. |
+| A link that is a row of a grouped list | No underline: a chevron marks it, as in native lists. The focus ring stands inside the row. Write `text-decoration-line="underline"` for an underline. |
 | A horizontal rule | The browser supplies its margins and inset border. |
 | A padded search field with an explicit width | Native search input keeps border-box sizing. |
