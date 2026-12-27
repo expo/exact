@@ -294,6 +294,7 @@ func hasRefreshControl(_: SessionView, _: UIScrollView) -> Bool { false }
 @MainActor func keepsLeavingField(_: SessionView, _: UIView) -> Bool { false }
 @MainActor func openKeyboardMinY(in view: UIView) -> CGFloat? { nil }
 struct ViewportScrollInsets {
+  let routes: [UInt32: Void] = [:]
   var cover = false
   struct Position {
     init(_ scroll: UIScrollView, sameChildren: Bool = true) {}

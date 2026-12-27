@@ -213,7 +213,7 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
         | "navigate"
         | "error"
         | "pictureinpictureerror" => Some("string"),
-        "timeupdate" | "durationchange" | "ratechange" => Some("number"),
+        "playing" | "timeupdate" | "durationchange" | "ratechange" => Some("number"),
         "hover" | "fullscreenchange" | "accessibilityfocuschange" | "truncationchange" => {
             Some("bool")
         }
@@ -224,15 +224,15 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
 
 /// The permitted action parameter counts after an event appends its payload.
 /// `None` means that this event forbids the supplied explicit arguments.
-/// Analysis and lowering share this rule, including the optional payloads of `navigate` and
-/// `ratechange`.
+/// Analysis and lowering share this rule, including the optional payloads of `navigate`,
+/// `playing` and `ratechange`.
 /// A list's edges and a pull to refresh carry no payload, so their action takes
 /// exactly the arguments bound at the site (LLP 1054.000.006).
 pub fn handler_arity(attr: &str, given: usize) -> Option<std::ops::RangeInclusive<usize>> {
     if attr == "navigate" {
         return (given == 0).then_some(0..=1);
     }
-    if attr == "ratechange" {
+    if matches!(attr, "playing" | "ratechange") {
         return Some(given..=given + 1);
     }
     let payload = match attr {
@@ -332,7 +332,7 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
             "bool",
             "whether the text lost words, `truncated`",
         ),
-        ("timeupdate", _) => one("currentTime", "number", "the media's `currentTime`"),
+        ("playing" | "timeupdate", _) => one("currentTime", "number", "the media's `currentTime`"),
         ("durationchange", _) => one("duration", "number", "the media's `duration`"),
         ("ratechange", _) => one("playbackRate", "number", "the media's `playbackRate`"),
         ("select", Some("field")) => one("event", "InputEvent", "the field's `InputEvent`"),
@@ -469,7 +469,7 @@ pub fn handler_arity_message(
             format!("`action {name}({})`", declared.join(", "))
         }
     };
-    if event == "ratechange" {
+    if matches!(event, "playing" | "ratechange") {
         let bound = declare(&declared[..args.len()]);
         return format!(
             "{calls} when the action takes it; declare {bound} or {}",
@@ -562,11 +562,16 @@ pub fn handler_signature(event: &str) -> Option<String> {
         [] => "`action act`".to_string(),
         _ => format!("`action act({})`", params.join(", ")),
     };
-    if event == "ratechange" {
+    if matches!(event, "playing" | "ratechange") {
         return Some(format!(
-            "`{event}=act` calls {}, or {} for the media's `playbackRate`",
+            "`{event}=act` calls {}, or {} for the media's `{}`",
             declare(&[]),
-            declare(&params)
+            declare(&params),
+            if event == "playing" {
+                "currentTime"
+            } else {
+                "playbackRate"
+            }
         ));
     }
     let mut signature = format!("`{event}=act` calls {}", declare(&params));

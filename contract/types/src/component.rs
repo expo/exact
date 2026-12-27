@@ -1021,8 +1021,10 @@ fn refine_element_handlers(
                     | "error"
                     | "pictureinpictureerror" => vec![Ty::String],
                     "timeupdate" | "durationchange" => vec![Ty::Number],
-                    // The action can take the speed or leave it.
-                    "ratechange" if ct.actions[ai].len() > args.len() => vec![Ty::Number],
+                    // The action can take the second or the speed, or leave it.
+                    "playing" | "ratechange" if ct.actions[ai].len() > args.len() => {
+                        vec![Ty::Number]
+                    }
                     "hover"
                     | "fullscreenchange"
                     | "accessibilityfocuschange"

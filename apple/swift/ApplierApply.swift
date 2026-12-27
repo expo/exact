@@ -459,14 +459,12 @@ extension SessionView {
       while at >= 0 && ancestors.insert(UInt32(at)).inserted {
         let aid = UInt32(at)
         if !touched.contains(aid), let v = views[aid] {
-          if paragraphOwner(self, aid) { touched.insert(aid) }
-          let role = snapshot.role(aid)
           #if BUTTON || SELECT_CONTROL
-            if v is UIButton || isSearchSegments(v) { touched.insert(aid) }
+            if v is UIButton || isSearchSegments(v) || isWheelSelect(v) { touched.insert(aid) }
           #endif
-          if role != .none && role != .list && role != .listitem,
-            v.accessibilityLabel != snapshot.name(aid)
-          {
+          let role = snapshot.role(aid)
+          let named = role != .none && role != .list && role != .listitem
+          if paragraphOwner(self, aid) || (named && v.accessibilityLabel != snapshot.name(aid)) {
             touched.insert(aid)
           }
         }
@@ -977,6 +975,7 @@ private func retainDepartingDialogLayers(_: some UIView, replaced _: [UInt32], a
 private func applyKeySurface(_: some UIView, _: UIView, _: ExactSceneNode, enabled _: Bool) {}
 private func applyTextSelection(_: some UIView, _: UInt32, _: UIView, _: Bool) {}
 private func refreshTextSelection(_: some UIView) {}
+private func isWheelSelect(_: some UIView) -> Bool { false }
 private func isSearchSegments(_: some UIView) -> Bool { false }
 private func tracksFieldSwaps(_: some UIView) -> Bool { false }
 private func finishFieldSwap(

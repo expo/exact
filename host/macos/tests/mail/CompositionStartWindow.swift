@@ -50,15 +50,15 @@ extension ExactMacAppDelegate {
         hear("input one two;", name)
         editor.setSelectedRange(NSRange(location: 4, length: 3))
         mark("か")
-        hear("start one two|two;", "\(name) over a selection")
+        hear("start one two|two;input one か;", "\(name) over a selection")
         mark("かな")
-        hear("", "\(name) in the same composition")
+        hear("input one かな;", "\(name) in the same composition")
         editor.insertText("仮名", replacementRange: present)
         hear("input one 仮名;end one 仮名|仮名;", name)
         mark("x")
-        hear("start one 仮名|;", "\(name) in the next composition")
+        hear("start one 仮名|;input one 仮名x;", "\(name) in the next composition")
         mark("")
-        hear("end one 仮名|;", "\(name) after a cancel")
+        hear("input one 仮名;end one 仮名|;", "\(name) after a cancel")
         // An input method can convert text that is already there.
         editor.setMarkedText(
           "one", selectedRange: NSRange(location: 3, length: 0),

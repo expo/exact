@@ -233,6 +233,7 @@ fn appearance_vocab_explains_authored_bars_and_sliders() {
     assert!(out.contains("header button"), "{out}");
     assert!(out.contains("only that button authored"), "{out}");
     assert!(out.contains("-exact-thumbless"), "{out}");
+    assert!(out.contains("-exact-wheel"), "{out}");
     let doc: Value = serde_json::from_str(&stdout(&vocab(&["appearance", "--json"]))).unwrap();
     assert!(doc["attribute"]["note"]
         .as_str()
