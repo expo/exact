@@ -65,14 +65,22 @@ Where this page excludes `worlds`, leave out
   Canvas drawers and `worlds`.
 - Standalone macOS and Android apps without collections can call
   `scheduleLocal` and `cancelLocal`. Those Android apps can also call
-  `subscribePush` and `unsubscribePush`.
+  `subscribePush` and `unsubscribePush`, and
+  [record video with sound](#record-video-on-android).
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit, embed a [browser tab](#exactwebview) and [translate text](#exacttranslation)
-on the device. On iOS, the app must also omit Canvas drawers and `worlds`.
+with MapKit, embed a [browser tab](#exactwebview) and
+[translate text](#exacttranslation) on the device. Standalone iOS apps
+without collections, Canvas drawers or `worlds` can display the map and
+translate text.
+
+Standalone Android apps without collections, and web apps, can display a
+[map](#exactmaps) with MapLibre. Both need a `styleUrl` for `@exact/maps`
+under `config` in `app.json`. A web app also needs the `maplibre-gl` npm
+package.
 
 On **Windows**, Contract cannot call any standard package.
 
@@ -108,7 +116,7 @@ Check each package's entry for browser requirements.
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
