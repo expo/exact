@@ -728,14 +728,12 @@ final class CanvasHandoffTest {
         registerSheet(false);
         registerSheet(true);
         send(ACTION_POINTER_UP | (1 << 8), 11, 100, 7, 260);
-        settled(40);
         send(ACTION_MOVE, 11, 60, -1, 0);
         send(ACTION_CANCEL, 11, 60, -1, 0);
-        settled(40);
         // Sheet coordinates are relative to its center at y=350.
         expect(Native.received.equals(List.of("7:0:-34", "7:3:-90")),
                 "duplicate sheet input " + Native.received);
-        freshTap();
+        settlesOnItsStop();
     }
 
     private void interruptedAfterRemoval() {
@@ -913,21 +911,18 @@ final class CanvasHandoffTest {
         owner(ACTION_MOVE, 320);
         settled(0);
         owner(ACTION_CANCEL, 320);
-        settled(0);
-        freshTap();
+        settlesOnItsStop();
     }
 
     private void cancelledOwnerSnap() {
         enableSnap();
+        VelocityTracker.yForTest.put(7, -1200f);
         drag();
         send(ACTION_POINTER_DOWN, 11, 100, 7, 260);
         cancelPointer(1, 11, 100, 7, 260);
-        expect(canvas.frameForTest == null, "cancelled owner started a snap");
-        settled(40);
         send(ACTION_MOVE, 11, 70, -1, 0);
         send(ACTION_UP, 11, 70, -1, 0);
-        settled(40);
-        freshTap();
+        settlesOnItsStop();
     }
 
     private void cancelledOwnerFling() {
@@ -966,10 +961,17 @@ final class CanvasHandoffTest {
     }
 
     private void cancelledDrag() {
-        enableSnap();
+        VelocityTracker.yForTest.put(7, -400f);
         drag();
         owner(ACTION_CANCEL, 260);
         settled(40);
+        freshTap();
+    }
+
+    // A mandatory list never stays off its stop, and a lost finger has no velocity to give it.
+    private void settlesOnItsStop() {
+        scrollFrame(false);
+        expect(list.getScrollY() == 100 && canvas.frameForTest == null, "off its stop");
         freshTap();
     }
 

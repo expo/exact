@@ -221,7 +221,12 @@ public class View {
     public void postInvalidateOnAnimation() { invalidate(); }
     public boolean hardwareForTest = true;
     public boolean isHardwareAccelerated() { return hardwareForTest; }
-    public void postOnAnimation(Runnable task) { frameForTest = task; }
+    /** Every task that waits for the next frame. `frameForTest` is the last one. */
+    public final java.util.List<Runnable> framesForTest = new java.util.ArrayList<>();
+    public void postOnAnimation(Runnable task) {
+        frameForTest = task;
+        framesForTest.add(task);
+    }
     public void invalidate() { invalidateCount++; }
     public boolean layoutForTest;
     public void requestLayout() {
@@ -282,6 +287,7 @@ public class View {
     }
     public boolean removeCallbacks(Runnable r) {
         if (frameForTest == r) frameForTest = null;
+        framesForTest.remove(r);
         if (delayedForTest == r) delayedForTest = null;
         waitingForTest.remove(r);
         return true;
