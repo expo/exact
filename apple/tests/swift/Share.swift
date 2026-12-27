@@ -95,7 +95,6 @@ let sharePrefix = "/share?text="
     screen.soleSession = session
     await receiveSharedText(screen, foreground: false)?.value
     precondition(session.opened == ["/share?text=a%2Bb"])
-    precondition(openedShare(session) == "/share?text=a%2Bb")
     precondition(receiveSharedText(screen, foreground: false) == nil)
     session.failure = NSObject()
     await receiveSharedText(screen, foreground: true)?.value
@@ -104,7 +103,6 @@ let sharePrefix = "/share?text="
     session.refuse = true
     await receiveSharedText(screen, foreground: true)?.value
     precondition(session.failure != nil)
-    precondition(openedShare(session) == "/share?text=a%2Bb", "a refused share was kept")
     var count = try inbox.pending().count
     precondition(count == 29)
     session.refuse = false

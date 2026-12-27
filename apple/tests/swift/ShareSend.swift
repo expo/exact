@@ -24,6 +24,7 @@ func value(_ key: String) -> Any? { info[key] }
 nonisolated(unsafe) var records: [String: String] = [:]
 /// What the app writes after the extension has read a token slot.
 nonisolated(unsafe) var meanwhile: [String: String?] = [:]
+nonisolated(unsafe) var loginReads = 0
 
 func keychain(_ query: [CFString: Any], _ found: inout CFTypeRef?) -> OSStatus {
   let kept =
@@ -33,6 +34,7 @@ func keychain(_ query: [CFString: Any], _ found: inout CFTypeRef?) -> OSStatus {
     case "com.example.app/exact.secrets/credentials": records
     default: fatalError("another service")
     }
+  if (query[kSecAttrService] as? String)?.hasSuffix("/credentials") == true { loginReads += 1 }
   let name = query[kSecAttrAccount] as? String ?? ""
   if name.hasPrefix("auth.slot.") { for (name, text) in meanwhile { records[name] = text } }
   guard let text = kept[name] else {
@@ -107,6 +109,18 @@ class Controller {
       precondition(bearer(kept) == nil, "the login changed after the token was read")
     }
     meanwhile = [:]
+
+    // The login is read for a header that takes its token, and only then.
+    precondition(bearer(kept) == "Bearer new" && loginReads > 0)
+    for (now, value) in [
+      (records, "{secret:session}"), (records, "plain"),
+      (["auth.session": ended], "{secret:session}"),
+    ] {
+      records = now
+      loginReads = 0
+      precondition(read("https://league.example/", "x-key", value, "", "") != nil, value)
+      precondition(loginReads == 0, "a request without the token read the login")
+    }
     records = ["auth.session": ended]
     let named = ["https://league.example/", "authorization", "{secret:auth.access_token}", "", ""]
     precondition(request(Data(named.joined(separator: "\n").utf8)) == nil, "signed out")

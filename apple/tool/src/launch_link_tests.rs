@@ -403,6 +403,120 @@ fn an_app_with_collections_and_a_sign_in_can_take_shares() {
         .any(|e| e.key.as_deref() == Some("share_target")));
 }
 
+/// The scene of a collection outside an account never opens the inbox.
+#[test]
+fn a_collection_outside_an_account_takes_no_shares() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::write(
+        &source,
+        r#"routes nav:
+  home "/"
+type Score = {
+  id: string,
+}
+collection scores: Score key id origin:
+  order (id)
+component App:
+  view:
+    column:
+      text searchParam(top(nav), "text")
+      list virtualized=true height=384 estimated-item-height=48:
+        for score in scores:
+          row height=48:
+            text score.id
+"#,
+    )
+    .unwrap();
+    let write = |target: bool| {
+        let mut manifest = json!({"app": {"id": "com.example.scores", "name": "Scores"}});
+        if target {
+            manifest["share_target"] = json!({"action": "/", "params": {"text": "text"}});
+        }
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    };
+    // `exact check ios` and the build refuse the collection at its declaration, with one text.
+    write(true);
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported(&source).unwrap()
+    else {
+        panic!("expected collections")
+    };
+    let plan = compiled.plan.plan().clone();
+    let checked = origin::admit_ios_collection(&source, compiled)
+        .err()
+        .unwrap();
+    let built = prepare_simulator(&source);
+    assert_eq!(checked.to_string(), built.to_string());
+    assert!(built.to_string().contains("app.contract:6:1"), "{built}");
+    assert!(built.to_string().contains("partition account keep-sealed"));
+
+    // Origin qualification admits the collection, and refuses the share target.
+    let refused = |target| {
+        write(target);
+        let errors = crate::admit::check_ios_plan(&plan, app.path(), true, true).err();
+        errors.into_iter().flatten().any(|e| {
+            e.key.as_deref() == Some("share_target") && e.message.contains("outside an account")
+        })
+    };
+    assert_eq!([true, false].map(refused), [true, false]);
+}
+
+#[test]
+fn only_a_handler_that_takes_the_token_of_auth_reads_the_login() {
+    let manifest = contract::Manifest {
+        json: json!({"auth": {"secret": "auth.access_token"},
+            "share_target": {"handle": "submit", "params": {"text": "text"}}}),
+        ..Default::default()
+    };
+    let session = |secrets: &[&str]| {
+        let code = share_target::ShareCode {
+            bytecode: vec![],
+            origins: vec!["https://a.example:443".into()],
+            secrets: secrets.iter().map(|name| name.to_string()).collect(),
+        };
+        let mut info = json!({});
+        share_target::handled(&mut info, &manifest, "com.example.club", &code);
+        assert_eq!(info.get("ExactShareSecrets").is_some(), !secrets.is_empty());
+        info.get("ExactShareSession").cloned()
+    };
+    let slot = share_target::session_slot("auth.access_token");
+    for secrets in [&["auth.access_token"][..], &["other", "auth.access_token"]] {
+        assert_eq!(session(secrets), Some(json!(["auth.access_token", slot])));
+    }
+    assert_eq!(session(&["other"]), None);
+    assert_eq!(session(&[]), None);
+}
+
+/// An account app without a share target compiles none of the sources of one.
+#[test]
+fn only_an_account_app_with_a_share_target_takes_the_scene_that_opens_shares() {
+    let scene = "func appSceneDelegate() -> AnyClass { AccountOriginStartup.self }\n";
+    for (manifest, start, scene_after, compiled) in [
+        (json!({}), scene, "AccountOriginStartup.self", false),
+        (
+            json!({"share_target": {"action": "/", "params": {"text": "t"}}}),
+            scene,
+            "AccountShare.self",
+            true,
+        ),
+        (
+            json!({"share_target": {"action": "/", "params": {"text": "t"}}}),
+            "SceneDelegate.self",
+            "SceneDelegate.self",
+            false,
+        ),
+    ] {
+        let (mut registry, mut sources) = (start.to_owned(), Vec::new());
+        share_target::link(&manifest, "com.example.club", &mut registry, &mut sources);
+        assert!(registry.contains(scene_after), "{registry}");
+        let found = sources
+            .iter()
+            .any(|path| path.ends_with("AccountShare.swift"));
+        assert_eq!(found, compiled, "{sources:?}");
+    }
+}
+
 /// The name under which auth/oauth/tests/session.rs finds the access token.
 #[test]
 fn the_share_extension_reads_the_slot_of_the_sign_in() {

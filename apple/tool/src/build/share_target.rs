@@ -8,9 +8,9 @@ const NAME: &str = "ExactShare";
 
 /// The extension's own entry, and what its one request may reach and read.
 pub(crate) struct ShareCode {
-    bytecode: Vec<u8>,
-    origins: Vec<String>,
-    secrets: Vec<String>,
+    pub(super) bytecode: Vec<u8>,
+    pub(super) origins: Vec<String>,
+    pub(super) secrets: Vec<String>,
 }
 
 impl ShareCode {
@@ -85,7 +85,7 @@ pub(crate) fn check(
         )
     };
     reject_if!(!shares || publication::supports_multiple_scenes(plan) =>
-        refuse("a single-window app without Canvas drawers or worlds"));
+        refuse("a single-window app without Canvas drawers, worlds or collections outside an account"));
     let action = target["action"].as_str().unwrap_or_default();
     reject_if!(!action.starts_with('/') || action.starts_with("//") ||
         action.contains(['?', '#', '\\']) || action.chars().any(char::is_control) =>
@@ -114,9 +114,16 @@ pub(crate) fn check(
     Ok(())
 }
 
+/// The scene that `account_origin::startup` names for an account app with one window.
+const ACCOUNT_SCENE: &str = "AccountOriginStartup.self";
+
 pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &mut Vec<PathBuf>) {
     let_or_return!(Some(target) = manifest.get("share_target") => ());
     sources.group("share", &["Inbox", "Receive"]);
+    if registry.contains(ACCOUNT_SCENE) {
+        *registry = registry.replace(ACCOUNT_SCENE, "AccountShare.self");
+        sources.group("share", &["AccountShare"]);
+    }
     let mut prefix = target["action"].as_str().unwrap().to_owned();
     if parts(target).is_empty() {
         prefix += &format!("?{}=", parameter(target, "text").unwrap());
@@ -318,6 +325,37 @@ pub(super) fn package(
     publication::finish_extension(&bundle, &bundle.join(NAME), ctx.options.simulator)
 }
 
+/// What the extension of an app with `share_target.handle` reads from its `Info.plist`.
+pub(super) fn handled(
+    info: &mut Value,
+    manifest: &contract::Manifest,
+    identifier: &str,
+    code: &ShareCode,
+) {
+    info["ExactShareHandler"] = manifest.json["share_target"]["handle"].clone();
+    info["ExactShareField"] = manifest.json["share_target"]["params"]["text"].clone();
+    if !code.origins.is_empty() {
+        info["ExactShareOrigins"] = json!(code.origins);
+    }
+    if !code.secrets.is_empty() {
+        info["ExactShareSecrets"] = json!(code.secrets);
+        info["ExactShareSecretService"] = json!(format!("{identifier}/exact.secrets"));
+        if let Some(name) = manifest.json["auth"]["secret"]
+            .as_str()
+            .filter(|name| code.secrets.iter().any(|kept| kept == name))
+        {
+            info["ExactShareSession"] = json!([name, session_slot(name)]);
+        }
+    }
+    if code
+        .origins
+        .iter()
+        .any(|origin| origin.starts_with("http:"))
+    {
+        info["NSAppTransportSecurity"] = json!({"NSAllowsLocalNetworking": true});
+    }
+}
+
 pub(super) fn link_arguments(
     ctx: &swift_link::SwiftLinkInputs<'_>,
     opts: &PlistOptions,
@@ -327,28 +365,7 @@ pub(super) fn link_arguments(
     let target = &ctx.manifest.json["share_target"];
     let mut info = info(target, opts, app);
     if let Some(code) = ctx.share_code {
-        info["ExactShareHandler"] = target["handle"].clone();
-        info["ExactShareField"] = target["params"]["text"].clone();
-        if !code.origins.is_empty() {
-            info["ExactShareOrigins"] = json!(code.origins);
-        }
-        if !code.secrets.is_empty() {
-            info["ExactShareSecrets"] = json!(code.secrets);
-            info["ExactShareSecretService"] = json!(format!("{}/exact.secrets", ctx.identifier));
-            if let Some(name) = ctx.manifest.json["auth"]["secret"]
-                .as_str()
-                .filter(|name| code.secrets.iter().any(|kept| kept == name))
-            {
-                info["ExactShareSession"] = json!([name, session_slot(name)]);
-            }
-        }
-        if code
-            .origins
-            .iter()
-            .any(|origin| origin.starts_with("http:"))
-        {
-            info["NSAppTransportSecurity"] = json!({"NSAllowsLocalNetworking": true});
-        }
+        handled(&mut info, ctx.manifest, ctx.identifier, code);
     }
     publication::prepare_extension(&bundle, &info)?;
     let mut args = swift_link::optimized_module(NAME, "5", ctx.sdk, ctx.triple);

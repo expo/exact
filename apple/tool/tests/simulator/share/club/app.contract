@@ -30,13 +30,19 @@ component App:
   mutation attempt as shape AuthOutcome
   action signIn:
     send attempt = exactSignIn()
+  action signOut:
+    send attempt = exactSignOut()
+  action home:
+    nav = push(nav, path("home"))
   view:
     main:
       text (top(nav).name == "share" ? searchParam(top(nav), "text") : "Home")
       if account.state == "signed-in":
         text `Signed in as ${account.subject}`
+        button "Sign out" press=signOut
         list virtualized=true height=200 estimated-item-height=40:
           for score in scores:
             text score.title
       else:
         button "Sign in" press=signIn
+        button "Back to scores" press=home

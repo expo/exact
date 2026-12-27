@@ -97,6 +97,8 @@ pub(super) fn admit(
             && app_worlds.is_empty()
             && !selection::app_drawers_requested(&compiled.0, app_dir, compile_only);
         let standalone = shares && origin.is_none();
+        // Only the scene of an account origin opens the inbox.
+        let shares = shares && origin.as_ref().is_none_or(|o| o.account.is_some());
         manifest
             .admit_data_actor(standalone, development)
             .map_err(|why| Failure::finding(why, &fix))?;

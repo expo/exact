@@ -708,6 +708,37 @@ fn every_change_of_login_shows_a_new_mount_and_a_retired_one_is_refused() {
     );
 }
 
+/// The scene of an app that takes shares reads where the signed-out view is before each pump
+/// (`apple/share/AccountShare.swift`): the pump that commits a login takes that view away, and the
+/// login shows its own later.
+#[test]
+fn the_pump_that_commits_a_login_takes_the_signed_out_view_away() {
+    let world = World::local();
+    let mut host = signed_out_cold(&world);
+    let before = host.origin.mount();
+    host.carrier.pick("acct-a");
+    post(host.engine(), "sign-in", None);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut seen = Vec::new();
+    while seen
+        .last()
+        .is_none_or(|(_, mount)| [0, before].contains(mount))
+    {
+        assert!(Instant::now() < deadline, "no view came: {seen:?}");
+        host.origin.pump();
+        let state = host.origin.snapshot().unwrap().state;
+        seen.push((state, host.origin.mount()));
+        seen.dedup();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    use exact_auth_oauth::AccountState::{SignedIn, SignedOut};
+    let after = seen.last().unwrap().1;
+    assert_eq!(
+        seen,
+        [(SignedOut, before), (SignedIn, 0), (SignedIn, after)]
+    );
+}
+
 /// A retired mount's requests in flight: the ids held as it retired, the ids the origin
 /// cancelled, and how many the carrier still holds.
 fn retired_in_flight(world: &World) -> (Vec<u64>, Vec<u64>, usize) {

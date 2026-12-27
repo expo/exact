@@ -43,9 +43,13 @@ extension Controller {
     request.httpMethod = "POST"
     request.httpBody = Data(reply[end.upperBound...])
     request.setValue("text/plain;charset=UTF-8", forHTTPHeaderField: "content-type")
-    let login = login(url)
+    var login: ShareLogin?
+    let token = {
+      login = login ?? Self.login(url)
+      return login?.token
+    }
     for at in stride(from: 1, to: lines.count, by: 2) {
-      guard let value = fill(lines[at + 1], login) else { return nil }
+      guard let value = fill(lines[at + 1], token) else { return nil }
       request.setValue(value, forHTTPHeaderField: lines[at])
     }
     // The app can end, replace or refresh the login while this process reads its token.
@@ -69,12 +73,12 @@ extension Controller {
   }
 
   /// Puts a kept secret where a header names it. The handler never sees the value.
-  private nonisolated static func fill(_ value: String, _ login: ShareLogin?) -> String? {
+  private nonisolated static func fill(_ value: String, _ token: () -> String?) -> String? {
     var filled = ""
     var rest = value[...]
     while let open = rest.range(of: "{secret:") {
       guard let close = rest[open.upperBound...].firstIndex(of: "}"),
-        let secret = secret(String(rest[open.upperBound..<close]), login)
+        let secret = secret(String(rest[open.upperBound..<close]), token)
       else { return nil }
       filled += rest[..<open.lowerBound] + secret
       rest = rest[rest.index(after: close)...]
@@ -82,14 +86,14 @@ extension Controller {
     return filled + rest
   }
 
-  private nonisolated static func secret(_ name: String, _ login: ShareLogin?) -> String? {
+  private nonisolated static func secret(_ name: String, _ token: () -> String?) -> String? {
     guard
       let names = Bundle.main.object(forInfoDictionaryKey: "ExactShareSecrets") as? [String],
       let service = Bundle.main.object(forInfoDictionaryKey: "ExactShareSecretService") as? String,
       names.contains(name)
     else { return nil }
     let session = Bundle.main.object(forInfoDictionaryKey: "ExactShareSession") as? [String]
-    guard let text = session?.first == name ? login?.token : kept(name, service), !text.isEmpty,
+    guard let text = session?.first == name ? token() : kept(name, service), !text.isEmpty,
       !text.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
     else { return nil }
     return text

@@ -106,13 +106,36 @@ final class Observe: XCTestCase {
     expectDraft(score, in: club, from: sender, to: target)
     club.terminate()
 
-    share("Throw", from: sender, to: target)
-    expect(target, present: false)
-    club.launch()
+    let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    func signIn(_ answer: String) {
+      club.buttons["Sign in"].firstMatch.tap()
+      let prompt = system.buttons[answer].firstMatch
+      expect(prompt)
+      prompt.tap()
+    }
+    func openShare() {
+      share("Throw", from: sender, to: target)
+      expect(target, present: false)
+      club.launch()
+      expect(club.staticTexts["Throw"].firstMatch)
+    }
+    // A cancelled sign-in keeps the page and nothing else: a later one opens where it began.
+    openShare()
+    signIn("Cancel")
+    expect(system.buttons["Cancel"].firstMatch, present: false)
     expect(club.staticTexts["Throw"].firstMatch)
-    club.buttons["Sign in"].firstMatch.tap()
-    let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Continue"]
-    if prompt.waitForExistence(timeout: 20) { prompt.tap() }
+    club.buttons["Back to scores"].firstMatch.tap()
+    expect(club.staticTexts["Home"].firstMatch)
+    signIn("Continue")
+    expect(club.staticTexts["Signed in as ada"].firstMatch)
+    expect(club.staticTexts["Home"].firstMatch)
+    XCTAssertFalse(club.staticTexts["Throw"].exists)
+    club.buttons["Sign out"].firstMatch.tap()
+    expect(club.buttons["Sign in"].firstMatch)
+    club.terminate()
+
+    openShare()
+    signIn("Continue")
     expect(club.staticTexts["Signed in as ada"].firstMatch)
     expect(club.staticTexts["Throw"].firstMatch)
     club.terminate()
