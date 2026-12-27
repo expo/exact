@@ -407,7 +407,7 @@ selection_flags! {
         vector_loops: true derived(base.vectors && exact_vector::has_loops(plan)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
-        frame_timers: true from plan.timers.iter().any(|t| t.frame),
+        frame_timers: true from selection::frame_timers(plan),
         heading: true => "macosHasHeading" from plan.bindings.iter().any(|b| {
             b.is_prop(PropId::AccessibilityRole)
                 && b.direct_text(plan).is_none_or(|r| r == exact_scene::Role::Heading.name())
@@ -544,6 +544,7 @@ selection_flags! {
         // A field, Tab or a bound list answers a key after the app, which can prevent it.
         held_keys: true,
         key_capture: true from handles(plan, &[Keycapture]),
+        list_delete: true from handles(plan, &[Delete]),
         focus_ring_override: true [hint] from config.store || exact_core_plan::uses_focus_ring_override(plan),
         video: true [hint] from exact_core_link::plan_uses_video(plan),
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
