@@ -205,6 +205,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "take_transient_decline",
             "truncate_obs",
             "alloc_serial",
+            "renew",
             "set_last_serial",
             "record_obs",
             "record_bookmark",

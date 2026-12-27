@@ -454,6 +454,18 @@ fn compile_loaded_once(
         .manifest
         .as_ref()
         .expect("compiler holds its manifest");
+    if manifest.json["quiet_push_when_shown"] == true {
+        let problem = if file.routes.is_none() {
+            Some("Declare routes or remove quiet_push_when_shown from app.json.")
+        } else if host.is_some_and(|h| h != "ios") || sources.allow_web_options {
+            Some("Only iOS supports quiet_push_when_shown. Remove it from this target's app.json.")
+        } else {
+            None
+        };
+        if let Some(message) = problem {
+            return Err(invalid_manifest(message.into(), &app_root.join("app.json")));
+        }
+    }
     if host == Some("ios") {
         crate::modules::background_tasks(&file, &manifest.json).map_err(|all| {
             all.into_iter()
@@ -657,6 +669,11 @@ fn compile_loaded_once(
     let checking = holes_out.is_some();
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan| -> Result<(), Vec<CompileError>> {
+        if manifest.json["quiet_push_when_shown"] == true
+            && !exact_module_schema::local::subscribes_to_push(plan)
+        {
+            return Err(invalid_manifest("Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.".into(), &app_root.join("app.json")));
+        }
         if matches!(
             host,
             Some("ios" | "macos" | "android" | "linux" | "windows")
