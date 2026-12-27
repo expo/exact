@@ -169,6 +169,9 @@
 -keep class exact.android.app.GeneratedLocalCalls {
     public <init>();
 }
+-keep class exact.android.app.GeneratedLaunch {
+    public <init>();
+}
 -keep class exact.android.app.ExactModuleRelease_*
 -keep class exact.local.*.RustProvider {
     native <methods>;

@@ -133,6 +133,11 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
     );
     let valid = [keep, descriptor];
     verify(&new_plan, &new, &dex, &valid).unwrap();
+    // Its record has no `app.launch`, so nothing may start with the process.
+    let starts = "Lexact/android/app/GeneratedLaunch;";
+    let dex_with_start = multi_class_dex(&[&classes[..], &[starts]].concat());
+    let error = verify(&new_plan, &new, &dex_with_start, &valid).unwrap_err();
+    assert!(error.contains("modules that start with the app"), "{error}");
     for extra in [
         vec![keep],
         vec![descriptor],

@@ -58,6 +58,7 @@ KeySurfaceStubKt.class
 KeyboardDismissalStubKt.class
 KeyboardMotionStubKt.class
 KeyframesStubKt.class
+LaunchingApplicationStubKt.class
 LayoutPanStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class

@@ -26,7 +26,7 @@ use crate::world_table::{
     parse_worlds_value, resolve_world, surfaces, world_stem, Baker, WorldPackage, WorldSpec,
 };
 use crate::{Result, TARGET_SDK};
-use exact_module_schema::{local, Target};
+use exact_module_schema::{local, GrantSpec, Target};
 use exact_toolchain_api::android_sdk;
 use manifest::playback_tree;
 pub(crate) use manifest::{
@@ -84,6 +84,7 @@ const NATIVE_VIEW_MODULE_CLASS: &str = "exact.android.ExactModule";
 const NATIVE_VIEW_INSTANCE_CLASS: &str = "exact.android.ExactNativeInstance";
 const NATIVE_VIEW_EVENTS_CLASS: &str = "exact.android.ExactNativeEvents";
 const NATIVE_VIEW_CONTAINER_CLASS: &str = "exact.android.ExactNativeContainer";
+const LAUNCH_CLASS: &str = "exact.android.app.GeneratedLaunch";
 const NATIVE_VIEW_ENTRY_CLASS: &str = "exact.android.app.GeneratedExactModuleEntry";
 const NATIVE_VIEW_CAPABILITY_SYMBOL: &str =
     "Java_exact_android_ExactNativeViewHost_nativeCapability";
@@ -1073,6 +1074,7 @@ pub(crate) fn verify_hybrid_with(
     let mut routes = BTreeMap::new();
     let mut local_calls = false;
     let mut local_views = false;
+    let mut launches = false;
     if let Some(bytes) = modules {
         let release: local::Release =
             serde_json::from_slice(bytes).map_err(|e| format!("{MODULES}: {e}"))?;
@@ -1094,12 +1096,17 @@ pub(crate) fn verify_hybrid_with(
             reject_if!(expected.as_deref() != Some(bytes) =>
                 "{MODULES} disagrees with current Android provider inputs");
         }
+        launches = release.grants.contains(&GrantSpec::Capability {
+            name: local::LAUNCH.into(),
+        });
         routes = release.protocol_routes;
     } else if !recorded.is_empty() {
         bail!("missing {MODULES} for app-owned providers");
     } else if let Some(app) = options.app_dir.as_deref() {
         routes = local::protocol_routes(app)?;
     }
+    reject_if!(dex_classes.contains(LAUNCH_CLASS) != launches =>
+        "The modules that start with the app disagree with {MODULES}. Rebuild the app.");
     let document = protocol::validate(&decoded_plan, &routes)?;
     reject_if!(dex_classes.contains(protocol::DOCUMENT) != document =>
         "Android protocol routes and windows disagree with the document activity in DEX");

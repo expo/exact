@@ -73,7 +73,7 @@ fn seeded_location_recording_takes_one_grant_on_ios_and_android() {
 }
 
 #[test]
-fn seeded_launch_needs_the_app_its_provider_and_ios() {
+fn seeded_launch_needs_the_app_its_provider_and_a_phone() {
     const LAUNCH: &str = "app.launch";
     let app = App::new();
     let doc = |grants: &[&str]| serde_json::json!({"packages":["local/scanner"], "grants":grants});
@@ -93,10 +93,18 @@ fn seeded_launch_needs_the_app_its_provider_and_ios() {
     for path in ["macos/Scanner.swift", "android/Scanner.kt", "web/index.js"] {
         app.file(&format!("modules/scanner/{path}"), "");
     }
-    for target in [Target::Macos, Target::Android, Target::Web] {
+    for target in [Target::Macos, Target::Web] {
         let error = load(&app.0, "local/scanner", target).unwrap_err();
-        assert!(error.contains("app.launch is iOS only"), "{error}");
+        assert!(
+            error.contains("app.launch requires iOS or Android"),
+            "{error}"
+        );
     }
+    let android = || release_for(&app.0, Target::Android, "map", &["local/scanner"]);
+    android().unwrap();
+    app.file("app.json", &doc(&[]).to_string());
+    let missing = android().unwrap_err();
+    assert!(missing.contains(&format!("Add {LAUNCH} ")), "{missing}");
 }
 
 #[test]

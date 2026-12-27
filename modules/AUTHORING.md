@@ -4869,12 +4869,46 @@ a new instance without a call to `launch()`.
 Return quickly, because the app's first frame waits for `launch()`. Don't ask
 for a permission there: no window can show the prompt. A module that requires
 the grant and has no `launch()` does not compile. Adding the grant requires a
-new binary. `exact check` refuses a module that requires it on other hosts.
+new binary. Android has the same hook, [described below](#run-a-module-at-launch-on-android).
+`exact check` refuses a module that requires the grant on other hosts.
 
 The prebuilt iOS hosts have no launch hook. From an Exact checkout, run
 `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned`
 without a host pack, which links a standalone app. [Sign a device
 build](#sign-externally) separately.
+
+### Run a module at launch on Android
+
+A crash reporter has to start before a page can fail. Declare
+`requires app.launch` in `module.contract`, approve `app.launch` in the app's
+`grants` and add a `launch` function to the module's Kotlin package:
+
+```kotlin
+package exact.local.reporter
+
+import android.app.Application
+import android.content.Context
+
+fun launch(app: Application) {
+    val next = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
+        val saved = app.getSharedPreferences("reporter", Context.MODE_PRIVATE)
+        saved.edit().putString("last", failure.toString()).commit()
+        next?.uncaughtException(thread, failure)
+    }
+}
+```
+
+The app calls it once for each process, on the main thread, from
+[`Application.onCreate`](https://developer.android.com/reference/android/app/Application#onCreate())
+and before any activity. An activity that Android creates again does not call
+it again. Android also starts the process for a service or a push message, where
+no page may follow. If several modules require the grant, each one starts.
+
+Return quickly, because the first page waits. Write the module in Kotlin, and
+use one of its operations, streams or views in the app, because an unused module
+is not linked. Without the grant, `exact check android` refuses the app. A
+module that requires it and has no `launch(app)` does not compile.
 
 ### Read new health samples while the app is closed
 

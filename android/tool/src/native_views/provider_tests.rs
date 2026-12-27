@@ -397,3 +397,70 @@ component App:
         );
     }
 }
+
+/// The class that the builder writes is the one that LaunchTest.kt runs.
+#[test]
+fn a_module_starts_with_the_app_only_when_both_ask_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = &dir.path().join("app");
+    let write = |path: &str, text: &str| {
+        let path = app.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let grant = |grants: &str| {
+        write("app.json", &format!(r#"{{"app":{{"id":"dev.exact.crash","name":"Crash"}},"packages":["local/reporter","local/quiet"],"link":["local/reporter","local/quiet"],"grants":[{grants}]}}"#));
+    };
+    write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Hi\"\n",
+    );
+    for (slug, requires) in [("reporter", "  requires app.launch\n"), ("quiet", "")] {
+        write(
+            &format!("modules/{slug}/module.contract"),
+            &format!("module:\n{requires}  async read() -> string\n"),
+        );
+        write(
+            &format!("modules/{slug}/android/Read.kt"),
+            &format!("package exact.local.{slug}\n"),
+        );
+    }
+    grant("\"app.launch\"");
+    let plan = super::android_plan(app);
+    let refused = |name: &str, reason: &str| {
+        let out = dir.path().join(name);
+        for error in [
+            crate::check_manifests(&plan, app, 29).unwrap_err(),
+            crate::stage_android_native_views(&plan, app, &out).unwrap_err(),
+        ] {
+            assert!(error.contains(reason), "{error}");
+        }
+        assert!(!out.exists());
+    };
+    grant("");
+    refused("ungranted", "Add app.launch to app.json grants");
+    grant("\"app.launch\"");
+    crate::check_manifests(&plan, app, 29).unwrap();
+    let out = dir.path().join("granted");
+    crate::stage_android_native_views(&plan, app, &out).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(out.join("launch.kt")).unwrap(),
+        include_str!("../../../hybrid/tests/material/GeneratedLaunch.kt")
+    );
+
+    write(
+        "modules/reporter/module.contract",
+        "module:\n  async read() -> string\n",
+    );
+    let out = dir.path().join("neither");
+    crate::stage_android_native_views(&plan, app, &out).unwrap();
+    assert!(!out.join("launch.kt").exists());
+
+    write(
+        "modules/reporter/module.contract",
+        "module:\n  requires app.launch\n  async read() -> string\n",
+    );
+    std::fs::remove_dir_all(app.join("modules/reporter/android")).unwrap();
+    write("modules/reporter/rust/lib.rs", "pub struct Provider;\n");
+    refused("rust", "needs a provider written in Kotlin");
+}

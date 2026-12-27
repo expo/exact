@@ -377,6 +377,10 @@ has_local_calls=0
 if [ -f "$nv_stage/src/calls.kt" ]; then
     has_local_calls=1
 fi
+has_launch=0
+if [ -f "$nv_stage/src/launch.kt" ]; then
+    has_launch=1
+fi
 has_clipboard_html=0
 if [ -f "$nv_stage/src/Sanitizer.kt" ]; then
     has_clipboard_html=1
@@ -1219,6 +1223,7 @@ for f in "$host_dir"/*.kt; do
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
+        "$has_launch:launch/LaunchingApplication.kt" \
         "$has_native_views:ExactNativeViewHostStub.kt" \
         "$has_delivery:DeliveryStub.kt"
     do
