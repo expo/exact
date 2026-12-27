@@ -253,3 +253,11 @@ pub const THEME_MODES: &str = "// theme modes\n";
 
 /// A plan with `setLocale` changes its language and keeps the choice.
 pub const LOCALE_CHOICE: &str = "// language choice\n";
+
+/// A plan with a timer and a list that a render can refresh: each row is one box, and code
+/// computes a style.
+pub const LIST_REFRESH: &str = "// list refresh\n";
+
+/// A plan with a timer that computes a `translate`. A row that only moved then publishes just
+/// its offset.
+pub const MOVED_ROWS: &str = "// moved rows\n";
