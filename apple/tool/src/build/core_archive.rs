@@ -203,6 +203,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.slider_neutral, "exact_slider_neutral"),
             (plan.select_push, "exact_select_push"),
             (plan.uikit.slider_thumbless, "exact_slider_thumbless"),
+            (plan.uikit.select_wheel, "exact_select_wheel"),
             (plan.bound_path, "exact_bound_path"),
             (plan.uikit.vector_clips, "exact_vector_clips"),
             (plan.uikit.vector_gradients, "exact_vector_gradients"),
@@ -313,6 +314,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_slider_neutral"),
         (true, "exact_select_push"),
         (true, "exact_slider_thumbless"),
+        (true, "exact_select_wheel"),
         (true, "exact_slider_limits"),
         (true, "exact_suggestions"),
         (true, "exact_composition"),
@@ -413,6 +415,7 @@ pub struct UIKitFeatures {
     pub(super) activities: bool,
     pub(super) button_metrics: bool,
     pub(super) slider_thumbless: bool,
+    pub(super) select_wheel: bool,
     pub(super) access_focus: bool,
     pub(super) sheet_return: bool,
     pub(super) modal_blur: bool,
@@ -604,6 +607,7 @@ impl CoreArchivePlan {
         self.slider_text = hooks.slider_text;
         self.slider_neutral = hooks.slider_neutral;
         self.select_push = hooks.select_push;
+        self.uikit.select_wheel = hooks.select_wheel;
         self.uikit.slider_thumbless = hooks.slider_thumbless;
         self.slider_limits = hooks.slider_limits;
         self.suggestions = hooks.suggestions;

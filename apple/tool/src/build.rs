@@ -715,7 +715,6 @@ fn build_at(
         };
         let reports = enabled(selection::reports);
         let scroll = reloadable || selection::native(&plan, "Scroll");
-        sources.swift(scroll || app == "notes", "list-placement/ReadingPosition");
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
@@ -1250,6 +1249,7 @@ fn build_at(
             &mut registry,
             &mut sources,
         );
+        sources.applier_sources(&hooks, app == "notes");
         hooks.emit(&mut registry);
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);

@@ -892,7 +892,7 @@ fn prepare_inner(
     let account = admission::auth::declared(&plan);
     let split_shell = cache_session && snapshot.is_none() && !uses_sdui;
     census.data_regions = (full_documents || split_shell)
-        && !account
+        && (!account || client_shell)
         && drawing::Drawings::data_blockers(&plan).is_empty()
         && routed
         && !(options.development || census.split_regions || tx_split || census.edit_only)
@@ -1220,8 +1220,11 @@ fn prepare_inner(
         let split = census.split_regions || tx_split || census.data_regions;
         let app_rules = [
             (
-                account,
-                "Cookie sign-in needs every request on the page's first script",
+                account && !client_shell,
+                match census.web_auth.as_ref().and_then(|a| a.pkce.as_ref()) {
+                    Some(_) => "Browser sign-in needs its worker on the page's first script",
+                    None => "Cookie sign-in needs every request on the page's first script",
+                },
             ),
             (uses_sdui, "The app has server-driven views"),
             (snapshot.is_some(), "The build publishes web.snapshots"),
