@@ -26,6 +26,7 @@ fn boxed(paint: Paint) -> Drawing {
         colour: None,
         picture: None,
         drawn_by_role: None,
+        unread: None,
         clip: Clip::Unclipped,
         within: None,
     }
@@ -250,6 +251,7 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         flags: 0,
     };
     refused(&|d| d.drawn_by_role = Some(control), "control");
+    refused(&|d| d.unread = Some("a shadow"), "a shadow");
     let style = |font: FontId, size| FontStyle {
         font,
         size,

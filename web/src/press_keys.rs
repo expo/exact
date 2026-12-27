@@ -1,6 +1,7 @@
 //! Keyboard activation uses the same click as a pointer, and a drag that selects text is no press
 //! (LLP 1172.011 E6).
 use crate::{
+    control_emission::pick,
     plan::Plan,
     projection::{nodes, props},
 };
@@ -23,6 +24,21 @@ pub(crate) fn selected(plan: &Plan) -> bool {
     plan.view_nodes().any(|(_, node)| {
         widget(plan, &node) && crate::regions::included(plan, node.parent, node.arm)
     })
+}
+
+/// What the press of a `label` asks first. The browser answers a click on the text of a label with
+/// a second click on its control, which reaches the label too
+/// (https://html.spec.whatwg.org/multipage/forms.html#the-label-element). Only that one counts.
+pub(crate) fn label(plan: &Plan, node: &NodesRow) -> &'static str {
+    let label = nodes::plan_element(plan, node).is_ok_and(|(tag, _)| tag == "label");
+    let controls = || {
+        let mut nodes = plan.nodes.iter();
+        nodes.any(|n| matches!(n.node_type, t if t == NodeType::Control as u8 || t == NodeType::TextInput as u8))
+    };
+    pick(
+        label && controls(),
+        "{const l=e.target.closest('label'),c=l?.control;if(c&&l.contains(c)&&!c.contains(e.target)&&!c.onclick&&!c.matches(':disabled'))return;}",
+    )
 }
 
 pub(crate) fn install(root: &str) -> String {

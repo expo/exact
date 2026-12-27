@@ -1302,6 +1302,11 @@ fn check_report(
                 warning.range = ranges.next();
                 findings.push(ranges.fold(warning, |w, range| w.related(range, "Here too.")));
             }
+            for (range, message) in map.backdrop_notes(host) {
+                let mut note = Diagnostic::new(ids::CHECK_WARNING, message);
+                note.range = Some(range);
+                findings.push(note);
+            }
         }
     }
 
