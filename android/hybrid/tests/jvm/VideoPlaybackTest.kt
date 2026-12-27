@@ -24,7 +24,7 @@ internal object VideoPlaybackTest {
     private const val LOOP = 1 shl 1
     private const val CONTROLS = 1 shl 5
     private const val BACKGROUND = 1 shl 6
-    private const val TICKS = 1 shl 8
+    private const val TICKS = 1 shl 10
     private const val STACKED = 1 shl 9
 
     class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
@@ -70,18 +70,18 @@ internal object VideoPlaybackTest {
 
         fun row(
             flags: Int, volume: Float = 1f, rate: Float = 1f, position: Float = -1f, whole: Boolean = false,
-            file: String = "clip.mp4", seek: Int? = null,
+            file: String = "clip.mp4", seek: Int? = null, node: Int = 1,
         ) {
             val payload = if (':' in file) file else "https://example.org/$file"
             source = payload.substringBefore('\u0000')
             val src = payload.toByteArray()
             val tail = ByteBuffer.allocate(64 + src.size).order(ByteOrder.LITTLE_ENDIAN)
             tail.putInt(0x45585644).put(if (whole) 1 else 0).putInt(0).putInt(1)
-            tail.putInt(1).putInt(flags).put(0).putFloat(volume).putFloat(rate).putFloat(position)
+            tail.putInt(node).putInt(flags).put(0).putFloat(volume).putFloat(rate).putFloat(position)
             tail.putInt(src.size).put(src).flip()
             host.applyTail(tail)
             check(!tail.hasRemaining()) { "the host left ${tail.remaining()} bytes of the row" }
-            seek?.let { host.seek(1, it) }
+            seek?.let { host.seek(node, it) }
             host.sync()
         }
 

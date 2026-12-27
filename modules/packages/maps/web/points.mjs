@@ -64,16 +64,37 @@ class PointsView extends MapView {
 
   // The first step of the map after it has accepted all props.
   setCamera(...camera) {
-    const before = this.sets;
-    const next = this.sets = this.next;
-    for (const [src, set] of before ?? []) {
-      const now = next.get(src);
-      if (now?.cluster === set.cluster) next.set(src, Object.assign(set, now));
-      else {
-        this.drop(set);
-        if (now && set.points) Object.assign(now, { points: set.points, load: set.load });
+    const next = this.next;
+    // Keep unchanged requests. A replacement can also return to the file still on screen.
+    const previous = new Map();
+    for (const set of this.sets?.values() ?? []) {
+      if (set.points) previous.set(set.src, set);
+      else if (next.has(set.src)) {
+        next.set(set.src, Object.assign(set, next.get(set.src)));
+        if (set.previous && next.has(set.previous.src)) {
+          previous.set(set.previous.src, set.previous);
+          delete set.previous;
+        }
+      } else {
+        set.load.abort();
+        if (set.previous) previous.set(set.previous.src, set.previous);
       }
     }
+    for (const [src, set] of previous) {
+      const now = next.get(src);
+      if (!now) continue;
+      previous.delete(src);
+      if (now.cluster === set.cluster) next.set(src, Object.assign(set, now));
+      else {
+        this.drop(set);
+        Object.assign(now, { points: set.points, load: set.load });
+      }
+    }
+    // Pair the remaining old and new files in declaration order until each new file is valid.
+    const remaining = previous.values();
+    for (const set of next.values()) if (!set.load) set.previous = remaining.next().value;
+    for (const set of remaining) this.drop(set);
+    this.sets = next;
     super.setCamera(...camera);
   }
 
@@ -88,7 +109,13 @@ class PointsView extends MapView {
     try {
       const answer = await fetch(set.url, { signal });
       if (!answer.ok) throw Error('The server answered ' + answer.status);
-      set.points = readPoints(await answer.text());
+      const text = await answer.text();
+      if (signal.aborted) return;
+      set.points = readPoints(text);
+      if (set.previous) {
+        this.drop(set.previous);
+        delete set.previous;
+      }
     } catch (error) {
       if (!signal.aborted) this.events.emit('unavailable', `${set.src}: ${error.message}`);
       return;
@@ -96,12 +123,18 @@ class PointsView extends MapView {
     if (!signal.aborted && this.styleState === 'ready') this.draw();
   }
 
-  draw() {
+  *visible() {
+    for (const set of this.sets.values()) {
+      if (set.points) yield set;
+      else if (set.previous) yield set.previous;
+    }
+  }
+
+  draw(above = 0) {
     super.draw();
     const { map } = this;
     const layers = [];
-    for (const set of this.sets.values()) {
-      if (!set.points) continue;
+    for (const set of this.visible()) {
       const id = 'exact-points-' + set.src;
       const { property } = set.filter ?? {};
       const values = [...new Set(set.filter?.values)].sort();
@@ -131,7 +164,9 @@ class PointsView extends MapView {
       layers.push(id, id + '-count');
     }
     // A line or an area that came later lies above the points.
-    if (map.getLayersOrder().slice(-layers.length || Infinity).join() !== layers.join()) {
+    const order = map.getLayersOrder();
+    const first = order.length - above - layers.length;
+    if (layers.some((id, i) => order[first + i] !== id)) {
       for (const layer of layers) map.moveLayer(layer);
     }
     this.paint();
@@ -139,8 +174,7 @@ class PointsView extends MapView {
 
   // The browser knows the scheme and the accent. A transition tells when one of them changes.
   paint() {
-    for (const set of this.sets.values()) {
-      if (!set.points) continue;
+    for (const set of this.visible()) {
       if (!set.probe) {
         set.probe = this.host.ownerDocument.createElement('i');
         set.probe.style.cssText = 'position:absolute;visibility:hidden;transition:color 1ms';
@@ -186,7 +220,7 @@ class PointsView extends MapView {
 
   // The nearest drawn point or cluster that a finger at the place would touch.
   at({ x, y }) {
-    const layers = [...this.sets.values()].map(set => 'exact-points-' + set.src).filter(id => this.map.getLayer(id));
+    const layers = [...this.visible()].map(set => 'exact-points-' + set.src).filter(id => this.map.getLayer(id));
     if (!layers.length) return;
     const far = ({ geometry }) => {
       const { x: left, y: top } = this.map.project(geometry.coordinates);
@@ -226,7 +260,10 @@ class PointsView extends MapView {
   }
 
   destroy() {
-    for (const set of this.sets?.values() ?? []) this.drop(set);
+    for (const set of this.sets?.values() ?? []) {
+      this.drop(set);
+      if (set.previous) this.drop(set.previous);
+    }
     this.sets = new Map();
     super.destroy();
   }
