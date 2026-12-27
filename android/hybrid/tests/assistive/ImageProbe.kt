@@ -36,7 +36,7 @@ internal fun checkImageBlur() {
     for (i in 0 until 400 * 400) picture.setPixel(i % 400, i / 400, Color.rgb(share(i / 400), share(i % 400), 0))
     for (fit in FIT_FILL..FIT_SCALE_DOWN) for (deviation in listOf(3, 24)) {
         val drawn = if (fit == FIT_NONE) 400 else 200
-        val soft = picture.copy(Bitmap.Config.ARGB_8888, false).blurred(200, 200, fit or (deviation * 16 shl 3))
+        val soft = picture.copy(Bitmap.Config.ARGB_8888, false).blurred(200, 200, blurredFit(fit, deviation.toFloat(), 1f))
         check(soft.width == 400 || fit == FIT_FILL || fit == FIT_COVER) { "Fit $fit draws a picture of ${soft.width} pixels" }
         val shown = Bitmap.createScaledBitmap(soft, drawn, drawn, true)
         for ((deviations, share) in listOf(-1 to 0.16f, 0 to 0.5f, 1 to 0.84f)) {
@@ -50,6 +50,6 @@ internal fun checkImageBlur() {
         check(Color.alpha(shown.getPixel(0, 0)) == 255) { "The blur left the edge of the box translucent at fit $fit" }
     }
     // Drawing a cover takes the proportions of the picture from the reduced one.
-    val cover = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).blurred(100, 80, FIT_COVER or (21 * 16 shl 3))
+    val cover = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).blurred(100, 80, blurredFit(FIT_COVER, 21f, 1f))
     check(abs(cover.width * 200 - cover.height * 300) <= 150) { "A cover of 3 by 2 became ${cover.width} by ${cover.height}" }
 }

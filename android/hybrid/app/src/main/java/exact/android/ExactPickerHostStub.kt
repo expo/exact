@@ -15,5 +15,5 @@ internal fun SceneState.dismissPicker() {}
 internal fun SceneState.isPicker(id: Int) = false
 internal fun SceneState.showPicker(activity: Activity, id: Int, generation: Int, dark: Boolean, commit: (String) -> Unit) = false
 internal fun SceneState.reconcilePicker() {}
-internal fun SceneState.followReader(context: Context) = false
+internal fun ExactActivity.namePickers() {}
 internal fun SceneState.turnPicker(context: Context) {}

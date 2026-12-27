@@ -11,9 +11,10 @@ struct Frame {
     groups: array<Group, 255>,
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
-// The part of a pixel that each kept glyph covers.
-@group(0) @binding(1) var atlas: texture_2d<f32>;
+// The part of a pixel that each kept glyph covers, or the pixels of one picture, premultiplied.
+@group(0) @binding(1) var texels: texture_2d<f32>;
 const NO_MASK = 0xffffffffu;
+const PICTURE = 0xfffffffeu;
 
 struct Quad {
     // Edges are left, top, right, bottom; corners start at the top-left, clockwise.
@@ -24,7 +25,8 @@ struct Quad {
     @location(4) hole_x: vec4f,
     @location(5) hole_y: vec4f,
     @location(6) colour: vec4f,
-    // The texel of the atlas for the first pixel, or NO_MASK: x in the low half, y in the high.
+    // A glyph's texel for the first pixel, x in the low half and y in the high; or NO_MASK or
+    // PICTURE.
     @location(7) mask: u32,
     @location(8) group: u32,
 }
@@ -118,20 +120,25 @@ fn coverage(centre: vec2f, box: vec4f, rx: vec4f, ry: vec4f) -> f32 {
 @fragment
 fn fs_main(in: Fragment) -> @location(0) vec4f {
     let centre = in.position.xy;
+    let first = vec2<u32>(centre - floor(in.outer.xy));
+    // Premultiplied, in steps of 1/255.
+    var ink = vec4<u32>(vec3<u32>(in.colour.rgb * 255.0 + 0.5), 255u);
     var part: f32;
-    if in.mask == NO_MASK {
+    if in.mask == PICTURE {
+        ink = vec4<u32>(textureLoad(texels, first, 0) * 255.0 + 0.5);
+        part = coverage(centre, in.outer, in.outer_x, in.outer_y);
+    } else if in.mask == NO_MASK {
         let hole = coverage(centre, in.hole, in.hole_x, in.hole_y);
         part = in.colour.a * max(coverage(centre, in.outer, in.outer_x, in.outer_y) - hole, 0.0);
     } else {
-        let texel = vec2<u32>(centre - in.outer.xy) + vec2<u32>(in.mask & 0xffffu, in.mask >> 16u);
-        let covered = u32(textureLoad(atlas, texel, 0).r * 255.0 + 0.5);
+        let texel = first + vec2<u32>(in.mask & 0xffffu, in.mask >> 16u);
+        let covered = u32(textureLoad(texels, texel, 0).r * 255.0 + 0.5);
         part = f32((covered * u32(in.colour.a * 255.0 + 0.5) + 127u) / 255u) / 255.0;
     }
     part *= box_coverage(centre, in.clip);
-    // Whole steps of 1/255, premultiplied in integers. A blend of whole steps is a multiple of
+    // Whole steps of 1/255, multiplied in integers. A blend of whole steps is a multiple of
     // 1/255 of a step, and 255 is odd, so no device has a tie to round its own way. The bias
     // keeps the common coverages, such as a half, off a tie here.
     let alpha = u32(part * 255.0 + 0.501953125);
-    let colour = vec3<u32>(in.colour.rgb * 255.0 + 0.5) * alpha;
-    return vec4f(vec3f((colour + 127u) / 255u), f32(alpha)) / 255.0;
+    return vec4f((ink * alpha + 127u) / 255u) / 255.0;
 }
