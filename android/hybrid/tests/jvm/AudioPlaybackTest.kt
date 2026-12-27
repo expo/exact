@@ -107,6 +107,7 @@ internal object AudioPlaybackTest {
         events()
         fastSeeks()
         boundTime()
+        replayAtEnd()
         picture()
         remotePicture()
         println("AudioPlaybackTest passed")
@@ -173,7 +174,8 @@ internal object AudioPlaybackTest {
         heard.expect("play, timeupdate 60.0, ended", "the end")
         room.send(Row(1, PAUSED or TICKS))
         room.send(Row(1, TICKS))
-        heard.expect("play", "Play after the end")
+        song.finishSeek(0)
+        heard.expect("timeupdate 0.0, play", "Play after the end")
         song.fail()
         heard.expect("error", "a failure")
         room.send(Row(1, PAUSED or TICKS))
@@ -219,6 +221,7 @@ internal object AudioPlaybackTest {
         song.complete()
         song.take()
         room.seek(4_000)
+        song.finishSeek(4_000)
         song.told("", "a finished sound waits")
         room.send(Row(1, PAUSED or TICKS))
         room.send(Row(1, TICKS))
@@ -228,17 +231,37 @@ internal object AudioPlaybackTest {
         song.take()
         room.seek(60_000)
         room.press("Play")
-        val calls = song.take()
-        check("seek 60000 closest" in calls && calls.endsWith("seek 0 closest start")) { "Play at the end that a move reached: $calls" }
+        check("seek 0 closest" in song.calls)
+        song.finishSeek(60_000)
+        song.told("", "the first move came to the end")
+        song.finishSeek(0)
+        song.told("start", "system Play after the player returned")
         room.onDestroy()
+    }
 
-        val early = Room()
-        early.send(Row(1))
-        early.seek(60_000)
-        MediaPlayer.latest.prepare()
-        val opened = MediaPlayer.latest.take()
-        check(opened == "seek 60000 closest volume 1.0,1.0 start") { "a sound that plays ends at once: $opened" }
-        early.onDestroy()
+    private fun replayAtEnd() {
+        for (how in listOf("paused", "first bind", "before preparation")) {
+            val room = Room()
+            when (how) {
+                "paused" -> {
+                    val song = room.open(Row(1, PAUSED, position = 60f))
+                    song.finishSeek(60_000)
+                    check("seek 60000 closest" in song.calls)
+                    room.send(Row(1, position = 60f))
+                }
+                "first bind" -> room.open(Row(1, position = 60f))
+                else -> {
+                    room.send(Row(1))
+                    room.seek(60_000)
+                    MediaPlayer.latest.prepare()
+                }
+            }
+            val song = MediaPlayer.latest
+            check("seek 0 closest" in song.calls && "start" !in song.calls) { "$how: ${song.calls}" }
+            song.finishSeek(0)
+            song.told("start", how)
+            room.onDestroy()
+        }
     }
 
     /** `currentTime` moves the sound when its value changes, and neither starts nor stops it. */

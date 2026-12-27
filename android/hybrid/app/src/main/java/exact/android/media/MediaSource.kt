@@ -17,6 +17,8 @@ internal class PlayerMoves {
     private var goal = -1
     private var last = -1
     val underWay get() = goal >= 0
+    /** Starting before the last move arrives could play from the old position. */
+    var waitToStart = false
 
     fun go(to: Int) {
         last = to

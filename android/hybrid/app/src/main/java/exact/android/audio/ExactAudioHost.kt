@@ -79,7 +79,8 @@ internal class ExactAudioHost(
         /** The millisecond that the player goes to when it is ready, or -1. */
         var goal = -1
         /** A move left the stopped sound at its end, where Play starts it over. */
-        var rewinds = false
+        var atEnd = false
+        var seeking: PlayerMoves? = null
 
         fun has(flag: Int): Boolean = flags and flag != 0
         val audible get() = volume > 0f && !has(MUTED)
@@ -163,12 +164,18 @@ internal class ExactAudioHost(
         move(sound)
     }
 
-    private fun move(sound: Sound) {
-        val player = sound.player?.takeIf { sound.prepared && sound.goal >= 0 } ?: return
-        val to = sound.goal
+    private fun move(sound: Sound, restart: Boolean = false) {
+        val player = sound.player?.takeIf { sound.prepared && (restart || sound.goal >= 0) } ?: return
+        val requested = sound.goal
         sound.goal = -1
         try {
-            sound.rewinds = (sound.ended || !sound.wanted) && player.duration in 1..to
+            val length = player.duration
+            val moves = sound.seeking ?: PlayerMoves().also { sound.seeking = it }
+            val replay = restart || length in 1..requested && !sound.started && !sound.stopped
+            val to = if (replay) 0 else requested
+            sound.atEnd = length in 1..to
+            if (replay) moves.waitToStart = true
+            moves.go(if (length > 0) minOf(to, length) else to)
             if (PLAYER_REPORTS) reports?.moves(sound.node, to)
             player.seekTo(to.toLong(), MediaPlayer.SEEK_CLOSEST)
             if (PLAYBACK_LEVEL) sound.moves++
@@ -207,14 +214,24 @@ internal class ExactAudioHost(
         }
         if (MEDIA_SEEK) player.setOnSeekCompleteListener {
             if (sound.player === it) {
-                publish(sound, it)
+                val moves = sound.seeking ?: return@setOnSeekCompleteListener
+                moves.arrive()
                 if (PLAYER_REPORTS) reports?.arrives(sound.node)
+                if (moves.underWay) return@setOnSeekCompleteListener
+                if (moves.waitToStart) {
+                    moves.waitToStart = false
+                    sync(sound)
+                } else {
+                    publish(sound, it)
+                }
             }
         }
         player.setOnCompletionListener {
             if (sound.player === it) {
+                if (MEDIA_SEEK && sound.seeking?.waitToStart == true) return@setOnCompletionListener
                 sound.started = false
                 sound.ended = true
+                if (MEDIA_SEEK) sound.atEnd = true
                 stories.releaseStory(it)
                 if (PLAYER_REPORTS) reports?.ends(sound.node)
             }
@@ -253,7 +270,11 @@ internal class ExactAudioHost(
                 sound.started = false
             } else {
                 if (!sound.started) {
-                    if (MEDIA_SEEK && sound.rewinds) seek(sound.node, 0)
+                    if (MEDIA_SEEK && sound.atEnd) {
+                        move(sound, restart = true)
+                        return
+                    }
+                    if (MEDIA_SEEK && sound.seeking?.waitToStart == true) return
                     player.start()
                 }
                 sound.started = true
@@ -324,6 +345,8 @@ internal class ExactAudioHost(
         sound.player = null
         sound.prepared = false
         sound.started = false
+        sound.seeking = null
+        sound.atEnd = false
         sound.appliedRate = 1f
     }
 
