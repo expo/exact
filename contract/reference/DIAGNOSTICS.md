@@ -2789,6 +2789,23 @@ component A:
 sendGameMessage needs a literal canvas name, a literal nonempty topic and a payload, with an optional string request ID
 ```
 
+### `type-geometry-argument`
+
+```contract
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", 0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:42 [type-geometry-argument] after the element's id, `exactGeometry` takes one more argument, by its name: `threshold=0.5`, the share of a row that has to show before `scroll.visibleKeys` holds its key
+```
+
 ### `type-geometry-outside-action`
 
 ```contract
@@ -2801,6 +2818,23 @@ component A:
 
 ```text
 2:14 [type-geometry-outside-action] `frame` reads layout, which only an action may do: a derive, a view or a `fn` that read it would feed layout back into the tree it lays out
+```
+
+### `type-geometry-threshold`
+
+```contract
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=50) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:42 [type-geometry-threshold] `threshold` is a number from 0 to 1 written in place, such as `threshold=0.5` for half of a row. Without it, any part of a row counts
 ```
 
 ### `type-handler-action`
@@ -9619,6 +9653,23 @@ component App:
 6:7 [lower-virtualized-list-slot] `virtualized=true` `list` only accepts `@rows` and `@empty`; place headers, sticky bars, or footers outside the virtualized `list` or omit `virtualized=true`
 ```
 
+### `lower-visible-keys`
+
+```contract
+type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:3 [lower-visible-keys] `visibleKeys` is declared `number[]`, and the `for` of the list "words" is keyed by a string. Declare `visibleKeys: string[]`
+```
+
 ### `lower-void`
 
 ```text
@@ -9871,7 +9922,7 @@ Remove `…` from scheduleLocal on …, or make the call under `if page.platform
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
-Remove … for `…` or choose a supported target. …
+Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
@@ -10618,6 +10669,8 @@ Remove duplicate ….
 ```text
 Add `… app:/tmp` to grants.
 Add `… …` to `grants` in app.json.
+Add `…` and the programs that the app runs to grants, as in `… git node`.
+Add `…` to `… …` in grants of app.json.
 Add `…` to grants.
 Add one of … to grants.
 ```
@@ -10809,7 +10862,7 @@ This target does not read event_streams. Remove the declaration and read a separ
 ### `focus-within-target`
 
 ```text
-`…` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web.
+`…` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`.
 ```
 
 ### `image-load-target`
@@ -10867,7 +10920,7 @@ component App:
 ### `page-platform-target`
 
 ```text
-Rebuild the plan for … to read exactPage().platform
+This plan is for another platform. Rebuild it for ….
 ```
 
 ### `screenshot-target`

@@ -28,7 +28,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIStepper`, `UIDatePicker`, `UIColorWell` with `UIColorPickerViewController`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSStepper`, `NSDatePicker` (date, time or both), `NSColorWell`, `NSOpenPanel` behind an `NSButton` (file), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) covers the controls marked "Not yet".
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker (a `ListPopupWindow` when an option has a second line), a `DatePickerDialog` for a date, a `TimePickerDialog` for a time, both in turn for a date with a time, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) covers the controls marked "Not yet".
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
@@ -123,6 +123,16 @@ component App:
 - A native button holds one `progress` or one `image`. The `progress` takes only an `aria-label` and a `testId`, and a button without a title needs an `aria-label` of its own.
 - In a navigation bar or a toolbar, the spinner stands alone, as a symbol does there, and the title names the button.
 - Android, Linux and Windows refuse it. Put the `progress` beside the button there.
+
+A native button without a width is as wide as its title. In a narrower one, the title takes more lines or ends with an ellipsis:
+
+| Host | A title that is wider than the button |
+| --- | --- |
+| Web, iOS | It wraps, and the button grows to hold every line, at every text size. |
+| macOS | It keeps one line, as an [AppKit push button](https://developer.apple.com/documentation/appkit/nsbutton/bezelstyle-swift.enum/push) does, and ends with an ellipsis. With `white-space="normal"` on the button, it wraps and the button grows. |
+| Android, Linux, Windows | It keeps one line. Android and Linux end it with an ellipsis. |
+
+A translation or a larger text size can make a title wider, so give a button a `width` only where a second line has room, and none on macOS, Android, Linux and Windows. For one line on iOS too, write `line-clamp=1` or `white-space="nowrap"`. A `height` of your own stays as it is and can cut the title off. For a title that wraps on every host, use `appearance="none"`.
 
 A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
 
@@ -344,7 +354,7 @@ On Linux and Windows, use fixed options and bind a value that matches one of the
 
 ### Group options under headings
 
-On the web, iOS and macOS, put options in an `optgroup` to show them under a heading in the menu:
+Put options in an `optgroup` to show them under a heading in the menu:
 
 ```contract
 component App:
@@ -364,13 +374,13 @@ component App:
       button "Go offline" press=goOffline
 ```
 
-`label` is required, and it can change while the app runs. `disabled` disables every option in the group. A group holds options, directly or through `for`, `if` and `match`, and no other group. Options can also stand before, between and after the groups. The bound value finds its option in any group, so the choice stays when an option moves to another one. The platform draws the heading, which nobody can choose. The menus of iOS and macOS leave out the heading of a group without options.
+`label` is required, and it can change while the app runs. `disabled` disables every option in the group. A group holds options, directly or through `for`, `if` and `match`, and no other group. Options can also stand before, between and after the groups. The bound value finds its option in any group, so the choice stays when an option moves to another one. The platform draws the heading, which nobody can choose. A native menu leaves out the heading of a group without options.
 
-`exact check` refuses a group on Android, Linux and Windows (`select.optgroup`). For those hosts, put the options directly in the `select`.
+This app passes `exact check` on the web, iOS, macOS and Android. Linux and Windows show the same headings and take no `for`, `if` or `match` among the options (`select.options`), so write each option out there.
 
 ### Explain an option under its title
 
-On iOS, macOS and the web, a second `text` in an option stands under its title in the menu:
+A second `text` in an option explains it in the menu:
 
 ```contract
 component App:
@@ -387,11 +397,11 @@ component App:
           text "Transcript on front, audio on back"
 ```
 
-An option holds a string, one `text`, or two (`lower-option-text`). The menu draws both texts, so they take no attributes. An option with two needs a `value` (`lower-option-value`). The closed control shows the title only. VoiceOver reads both in the menu. macOS before 14.4 shows the second text as the option's tooltip.
+An option holds a string, one `text`, or two (`lower-option-text`). The menu draws both texts, so they take no attributes. An option with two needs a `value` (`lower-option-value`). The closed control shows the title only. A screen reader reads both in the menu.
+
+The explanation stands under the title. Windows shows it in a column beside the titles, and macOS before 14.4 as the option's tooltip.
 
 On the web, such a `select` is a [customizable select](https://developer.mozilla.org/en-US/docs/Learn_web_development/Extensions/Forms/Customizable_select): the page draws the menu, in its light or dark scheme, and a phone shows it in place of the system's picker. The closed control keeps the border, padding, font and colours that you write, and it is as wide as the chosen title unless you give it a `width`. A browser without customizable selects, such as Firefox 159, and a `select multiple` show both texts on one line with a space between them.
-
-`exact check` refuses a second text on Android, Linux and Windows (`select.option.subtitle`).
 
 ### Choose several values on the web
 

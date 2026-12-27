@@ -31,6 +31,7 @@ read_plan_features() {
         has_field_commands:--has-field-commands \
         has_field_decorations:--has-field-decorations \
         has_field_sizing:--has-field-sizing \
+        has_focus_pairs:--has-focus-pairs \
         has_font_typography:--has-font-typography \
         has_fonts:--has-fonts \
         has_frame_tabs:--has-frame-tabs \
@@ -60,6 +61,8 @@ read_plan_features() {
         has_media_artwork:--has-media-artwork \
         has_media_seek:--has-media-seek \
         has_motion_transaction:--has-motion-transaction \
+        has_option_groups:--has-option-groups \
+        has_option_lines:--has-option-lines \
         has_orientationlock:--has-orientationlock \
         has_own_spinbutton:--has-own-spinbutton \
         has_page:--has-page \

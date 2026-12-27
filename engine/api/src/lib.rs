@@ -283,9 +283,11 @@ pub enum TouchPhase {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FieldAction {
-    Focus,
+    /// The node and generation of the element that had the focus, if it is known.
+    Focus(Option<(Node, u32)>),
     Change(String),
-    Blur,
+    /// The node and generation of the element that takes the focus, if there is one.
+    Blur(Option<(Node, u32)>),
     Submit,
     Control(ControlEdit),
     /// The start or the end of a press on a shown range.
@@ -388,6 +390,16 @@ pub struct FieldChoice {
     pub title: String,
     pub value: String,
     pub enabled: bool,
+}
+
+impl FieldChoice {
+    /// The title and the line under it. The compiler joins the two with a tab and a line break.
+    pub fn lines(&self) -> (&str, Option<&str>) {
+        match self.title.split_once("\t\n") {
+            Some((title, line)) => (title, Some(line)),
+            None => (&self.title, None),
+        }
+    }
 }
 
 /// Milliseconds on the session clock at input admission.
