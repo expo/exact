@@ -46,9 +46,14 @@ final class LayoutPan: PanSelection {
     previous = nil
   }
 
-  override func retire() {
+  @discardableResult override func retire() -> (() -> Void)? {
+    let callback = deliver
+    let began = previous != nil
     deliver = nil
     clearContact()
+    guard began, let callback, policy & 24 != 0 else { return nil }
+    let sample: Sample = policy & 16 != 0 ? .cancel : .release(.zero)
+    return { callback(sample) }
   }
 
   @objc func changed() {
@@ -63,10 +68,11 @@ final class LayoutPan: PanSelection {
     guard let last = previous else { return }
     let cancelled = phase == .cancelled || phase == .failed || selecting
     let finished = cancelled || phase == .ended
-    previous = finished ? nil : point
+    previous = point
     if !cancelled && point != last {
       deliver?(.move(CGPoint(x: point.x - last.x, y: point.y - last.y)))
     }
+    if finished { previous = nil }
     if cancelled && policy & 16 != 0 {
       deliver?(.cancel)
     } else if finished && policy & 8 != 0 {

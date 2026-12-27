@@ -129,6 +129,11 @@ pub struct Read {
     pub clippers: Vec<Clipper>,
     /// Covered nodes omitted from `display`; only a transition may show them.
     pub covered: Vec<u32>,
+    /// Dialogs and popovers that a command opens, omitted from `display` with what is in them. The
+    /// platform presents each over the page, and only its presenter knows whether it is open.
+    pub layers: Vec<u32>,
+    /// Nodes with `display: none`, omitted from `display` with what is in them.
+    pub hidden: Vec<u32>,
     /// (node, owner) pairs omitted from `display`: the owner is the control that draws their
     /// face, the paragraph whose glyph lines hold their text, or the vector they are parts of.
     pub owned: Vec<(u32, u32)>,
@@ -138,6 +143,8 @@ pub struct Read {
 struct Accum {
     display: Vec<Drawing>,
     covered: Vec<u32>,
+    layers: Vec<u32>,
+    hidden: Vec<u32>,
     owned: Vec<(u32, u32)>,
     empty_text: Option<u32>,
     #[cfg(exact_tier2_text)]
@@ -157,6 +164,19 @@ impl Accum {
     #[cfg(not(exact_tier2_text))]
     fn glyphs(&mut self, _: &Snapshot, _: u32) -> Option<Box<ExglDocument>> {
         None
+    }
+
+    /// Whether the page draws nothing for the node and what is in it.
+    fn omits(&mut self, s: &Snapshot, node: u32) -> bool {
+        let list = if layer(s, node) {
+            &mut self.layers
+        } else if hidden(s, node) {
+            &mut self.hidden
+        } else {
+            return false;
+        };
+        list.push(node);
+        true
     }
 
     fn draw(
@@ -213,6 +233,24 @@ fn unread(s: &Snapshot, node: u32, kind: Kind, held: bool) -> Option<&'static st
         Kind::Video => Some("a video"),
         _ => effect(s, node),
     }
+}
+
+/// Whether a command opens the node over the page.
+#[cfg(exact_native)]
+fn layer(s: &Snapshot, node: u32) -> bool {
+    s.row::<exact_scene::Dialog>(node)
+        .is_some_and(|(dialog, _)| dialog.commanded != 0)
+}
+
+#[cfg(not(exact_native))]
+fn layer(_: &Snapshot, _: u32) -> bool {
+    false
+}
+
+/// Whether the node and what is in it have no boxes. The layout gives none to the shapes of an
+/// `svg` either, and those are drawn.
+fn hidden(s: &Snapshot, node: u32) -> bool {
+    s.display_none(node) && whole_vector(s, node).is_none()
 }
 
 /// Only a scene for a native host carries these.
@@ -397,6 +435,9 @@ fn walk_node(
     let frame = s.window_frame(node).ok_or_else(missing)?;
     let heading = s.row::<Heading>(node).map(|(r, _)| *r);
     let mut control = None;
+    if out.as_deref_mut().is_some_and(|acc| acc.omits(s, node)) {
+        out = None;
+    }
     if let Some(acc) = out.as_deref_mut() {
         let kind = Kind::of(item.node.kind).ok_or_else(missing)?;
         if let Some(index) = owner {
@@ -457,6 +498,9 @@ pub fn read_accessibility(s: &Snapshot) -> Result<Vec<Accessible>, String> {
 }
 
 fn face_text(s: &Snapshot, node: u32, out: &mut Option<String>) {
+    if hidden(s, node) {
+        return;
+    }
     append_text(s, node, out);
     for &child in &s.item(node).unwrap().children {
         face_text(s, child, out);
@@ -465,7 +509,12 @@ fn face_text(s: &Snapshot, node: u32, out: &mut Option<String>) {
 
 fn read_paint_ordered(s: &Snapshot, out: &mut Accum) -> Result<(), String> {
     let mut owners = std::collections::HashMap::new();
+    let mut omitted = std::collections::HashSet::new();
     for node in s.paint_order() {
+        if s.parent(node).is_some_and(|p| omitted.contains(&p)) || out.omits(s, node) {
+            omitted.insert(node);
+            continue;
+        }
         let item = s.item(node).ok_or("missing node; publish the node")?;
         let kind = Kind::of(item.node.kind).ok_or("missing kind; publish its scene kind")?;
         if s.navigation_covered(node) {
@@ -503,7 +552,7 @@ fn read_paint_ordered(s: &Snapshot, out: &mut Accum) -> Result<(), String> {
 }
 
 fn count_display(s: &Snapshot, node: u32) -> usize {
-    if s.navigation_covered(node) {
+    if s.navigation_covered(node) || layer(s, node) || hidden(s, node) {
         return 0;
     }
     let Some(item) = s.item(node) else {
@@ -550,6 +599,8 @@ pub fn read(s: &Snapshot) -> Result<Read, String> {
         clippers: clippers(s, &acc.display),
         display: acc.display,
         covered: acc.covered,
+        layers: acc.layers,
+        hidden: acc.hidden,
         owned: acc.owned,
     })
 }
@@ -680,6 +731,12 @@ impl Read {
         }
         if !self.covered.is_empty() {
             writeln!(out, "covered={:?}", self.covered).unwrap();
+        }
+        if !self.layers.is_empty() {
+            writeln!(out, "layers={:?}", self.layers).unwrap();
+        }
+        if !self.hidden.is_empty() {
+            writeln!(out, "hidden={:?}", self.hidden).unwrap();
         }
         if !self.owned.is_empty() {
             writeln!(out, "owned={:?}", self.owned).unwrap();

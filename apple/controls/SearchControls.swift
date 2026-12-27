@@ -5,7 +5,7 @@ import UIKit
   var binding: (id: UInt32, generation: UInt32) = (0, 0)
 
   override func accessibilityActivate() -> Bool {
-    guard isEnabled else { return false }
+    guard isEnabled, isUserInteractionEnabled else { return false }
     sendActions(for: .touchUpInside)
     return true
   }
@@ -52,7 +52,8 @@ extension SearchEvents {
     button.accessibilityLabel = label.isEmpty ? title : label
     button.setImage(image, for: .normal)
     button.setTitle(image != nil ? nil : title.isEmpty ? label : title, for: .normal)
-    button.isEnabled = scene.acceptsTarget(action, generation: node.generation)
+    button.isEnabled = node.flags & SceneFlag.disabled == 0
+    button.isUserInteractionEnabled = scene.acceptsTarget(action, generation: node.generation)
     button.isSelected = item.flags & 512 != 0
     button.sizeToFit()
   }
