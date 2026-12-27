@@ -940,7 +940,7 @@ across logins. Keep credentials in the account host.
 
 ### Share files between iOS apps
 
-In both apps, name the same [App Group](https://github.com/expo/exact/blob/main/contract/reference/APP-JSON.md#share-files-between-ios-apps)
+In both apps, name the same [App Group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
 and grant its root in `app.json`. The identifier includes the `group.`
 prefix.
 

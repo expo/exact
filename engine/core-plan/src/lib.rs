@@ -546,6 +546,12 @@ pub fn key_shortcuts(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityKeyShortcuts)
 }
 
+/// Whether a slider limits selection independently of its track.
+pub fn slider_limits(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::EnabledMin)
+        || binds_property(plan, crate::vocab::PropId::EnabledMax)
+}
+
 /// Whether a slider's fill starts at a neutral value.
 pub fn slider_neutral(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::NeutralValue)
