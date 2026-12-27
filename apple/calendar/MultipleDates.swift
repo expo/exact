@@ -5,15 +5,44 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
   private var generation: UInt32?
   private var limits: PickerValue?
 
-  // UIKit exposes the month controls and each day separately.
+  private var sceneAlpha: CGFloat = 1
+
+  override var alpha: CGFloat {
+    get { super.alpha }
+    set {
+      sceneAlpha = newValue
+      super.alpha = isUserInteractionEnabled ? newValue : newValue * 0.45
+    }
+  }
+
+  override var isUserInteractionEnabled: Bool {
+    didSet { if oldValue != isUserInteractionEnabled { alpha = sceneAlpha } }
+  }
+
+  // Only an enabled calendar exposes the month controls and individual days.
   override var isAccessibilityElement: Bool {
-    get { false }
+    get { !isUserInteractionEnabled }
     set {}
   }
 
   override var accessibilityTraits: UIAccessibilityTraits {
-    get { [] }
+    get { isUserInteractionEnabled ? [] : .notEnabled }
     set {}
+  }
+
+  @available(iOS 17.0, *)
+  override var automationElements: [Any]? {
+    get { isUserInteractionEnabled ? super.automationElements : [] }
+    set {}
+  }
+
+  @objc nonisolated private func zoneChanged() {
+    Task { @MainActor [weak self] in
+      guard let self, let host, let id = UInt32(exactly: tag), host.views[id] === self else {
+        return
+      }
+      apply(host, id)
+    }
   }
 
   func apply(_ view: SessionView, _ id: UInt32) {
@@ -21,6 +50,10 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
     let bounds: ExactSceneFormControl? = scene.row(id, .formcontrol)
     let value = PickerValue(.day, text: "", bounds: bounds)
     let fresh = host !== view || generation != node.generation
+    if host == nil {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(zoneChanged), name: .NSSystemTimeZoneDidChange, object: nil)
+    }
     host = view
     generation = node.generation
     isUserInteractionEnabled = node.flags & SceneFlag.disabled == 0 && !scene.inert(id)
@@ -30,8 +63,18 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
       isUserInteractionEnabled = false
       return
     }
-    let reset = fresh || limits != value
+    let reset =
+      fresh || availableDateRange != range || limits?.calendar.timeZone != value.calendar.timeZone
+    var page: DateComponents?
     if reset {
+      if !fresh, limits != nil {
+        let shown = visibleDateComponents
+        let month = DateComponents(year: shown.year, month: shown.month)
+        if let start = value.calendar.date(from: month) {
+          page = value.calendar.dateComponents(
+            [.year, .month], from: min(max(start, range.start), range.end))
+        }
+      }
       selectionBehavior = nil
       calendar = value.calendar
       timeZone = value.calendar.timeZone
@@ -50,7 +93,7 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
     }
     if reset {
       visibleDateComponents =
-        days.first
+        page ?? days.first
         ?? value.calendar.dateComponents([.year, .month, .day], from: value.lower ?? value.chosen)
     }
     selection.setSelectedDates(days, animated: false)
@@ -75,11 +118,21 @@ final class SceneMultipleDates: UICalendarView, UICalendarSelectionMultiDateDele
       target.target.generation == generation
     else { return }
     let keys = selection.selectedDates.compactMap(limits.selectedDay)
-    guard keys.count == selection.selectedDates.count else { return }
+    guard keys.count == selection.selectedDates.count else { return apply(host, id) }
     let text = keys.sorted().joined(separator: ",")
     let runs = [SceneNativeEvent.controlinput, .controlchange].count {
       host.postNativeInput(target, $0, value: text)
     }
-    for _ in 0..<runs { host.runPosted(shown: true, activation: true) }
+    // A handler can reject a tap without publishing a new revision.
+    let restore = { [weak self, weak host, weak selection] (_: Bool) in
+      guard let self, let host, let selection, self.selectionBehavior === selection,
+        host.views[id] === self
+      else { return }
+      self.apply(host, id)
+    }
+    guard runs > 0 else { return restore(false) }
+    for turn in 1...runs {
+      host.runPosted(shown: true, activation: true, completion: turn == runs ? restore : nil)
+    }
   }
 }

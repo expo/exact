@@ -29,6 +29,10 @@ final class Observe: XCTestCase {
     app.buttons["Previous Month"].tap()
     wait(march)
     XCTAssertTrue(march.isSelected)
+    let extra = day("March", 9)
+    extra.tap()
+    XCTAssertFalse(extra.isSelected)
+    XCTAssertTrue(march.isSelected)
     march.tap()
     wait(app.staticTexts["Selected 1"])
     XCTAssertTrue(app.staticTexts["2026-04-02"].exists)
@@ -37,5 +41,9 @@ final class Observe: XCTestCase {
     XCTAssertTrue(april.isSelected)
     april.tap()
     wait(app.staticTexts["Selected 0"])
+    app.buttons["Toggle calendar"].tap()
+    XCTAssertFalse(april.exists)
+    app.buttons["Toggle calendar"].tap()
+    wait(april)
   }
 }

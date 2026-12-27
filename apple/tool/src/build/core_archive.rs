@@ -675,7 +675,7 @@ impl CoreArchivePlan {
         self.slider_limits = hooks.slider_limits;
         self.suggestions = hooks.suggestions;
         self.date_picker = hooks.date_picker.any();
-        self.uikit.multiple_dates = hooks.multiple_dates;
+        self.uikit.multiple_dates = hooks.date_picker.multiple;
         self.color_well = hooks.color_well;
     }
 

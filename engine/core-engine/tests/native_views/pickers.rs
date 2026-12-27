@@ -584,6 +584,7 @@ fn multiple_dates_round_trip_local_days_in_range() {
     let [field, chosen] = ids[..] else {
         unreachable!()
     };
+    assert_eq!(scene.item(field).unwrap().node.height, 360.);
     assert_eq!(
         scene
             .row::<exact_scene::FormControl>(field)
@@ -625,4 +626,22 @@ fn multiple_dates_round_trip_local_days_in_range() {
             );
         }
     }
+}
+
+#[test]
+fn multiple_dates_use_the_authored_height() {
+    let plan = contract::compile(
+        r#"style Tall:
+  height=420
+component App:
+  view:
+    column:
+      input type="date" multiple=true class=Tall aria-label="Days off" testId="class"
+      input type="date" multiple=true class=Tall height=400 aria-label="Work days" testId="inline"
+"#,
+    )
+    .unwrap();
+    let (_, scene, ids) = mount(plan, &["class", "inline"]);
+    assert_eq!(scene.item(ids[0]).unwrap().node.height, 420.);
+    assert_eq!(scene.item(ids[1]).unwrap().node.height, 400.);
 }

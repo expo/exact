@@ -533,15 +533,6 @@ impl Bindings<'_> {
                         }
                     }
                     if dates {
-                        if !attrs.iter().any(|a| a.name == "height") {
-                            let span = attrs.iter().find(|a| a.name == "multiple").unwrap().span;
-                            attrs.push(Attr {
-                                name: "height".into(),
-                                value: Expr::Number(360., span),
-                                span,
-                                written: false,
-                            });
-                        }
                         // ISO day keys contain no commas. Keep the existing scene text column.
                         if let Some(value) = attrs.iter_mut().find(|a| a.name == "value") {
                             let span = value.span;

@@ -44,7 +44,10 @@ fn date_picker_release_links_only_for_date_inputs() {
     fs::write(&color, include_str!("color_well.contract")).unwrap();
     let history = dir.path().join("history.contract");
     fs::write(&history, include_str!("date_suggestions.contract")).unwrap();
+    let multiple = dir.path().join("multiple.contract");
+    fs::write(&multiple, include_str!("multiple_dates.contract")).unwrap();
     for (name, entry) in [
+        ("date-multiple", multiple),
         (
             "date-plain",
             exact_apple_tool::root().join("apps/hello/app.contract"),
@@ -88,13 +91,17 @@ fn date_picker_release_links_only_for_date_inputs() {
         }
         assert_eq!(
             symbols.contains("ScenePickerButton"),
-            name != "date-plain",
+            !matches!(name, "date-plain" | "date-multiple"),
             "{name}"
         );
         let wheel = ["time-control", "moment-control"].as_slice();
         let calendar = ["date-control", "date-history"].as_slice();
         for (symbol, products) in [
-            ("UICalendarView", calendar),
+            (
+                "UICalendarView",
+                &["date-control", "date-history", "date-multiple"][..],
+            ),
+            ("SceneMultipleDates", &["date-multiple"]),
             ("SceneDatePicker", calendar),
             ("DateSuggestions", &["date-history"]),
             ("UIDatePicker", wheel),
@@ -204,6 +211,15 @@ fn empty_day_is_unselected_until_chosen() {
     let apple = exact_apple_tool::root().join("apple");
     let main = dir.path().join("main.swift");
     fs::write(&main, include_str!("CalendarProbe.swift")).unwrap();
+    // Advance the clock without changing the simulator's date.
+    let value = fs::read_to_string(apple.join("scene/PickerValue.swift")).unwrap();
+    let clocked = value.replace(
+        "local.startOfDay(for: Date())",
+        r#"local.startOfDay(for: Date().addingTimeInterval(getenv("EXACT_NEXT_DAY") == nil ? 0 : 86400))"#,
+    );
+    assert_ne!(value, clocked);
+    fs::write(dir.path().join("PickerValue.swift"), clocked).unwrap();
+    let multiple = fs::read_to_string(apple.join("calendar/MultipleDates.swift")).unwrap();
     let date = fs::read_to_string(apple.join("swift/DatePicker.swift")).unwrap();
     let file = fs::read_to_string(apple.join("swift/FilePicker.swift"))
         .unwrap()
@@ -260,7 +276,8 @@ fn empty_day_is_unselected_until_chosen() {
     let files = ("FilePicker.swift", file, Some("--files-only"));
     let clock = ("TimePicker.swift", time, None);
     let suggestions = ("DateSuggestions.swift", history, Some("--history-only"));
-    let sources = [&calendar, &files, &clock, &suggestions];
+    let multiple = ("MultipleDates.swift", multiple, Some("--multiple-only"));
+    let sources = [&calendar, &files, &clock, &suggestions, &multiple];
     for (name, source, _) in sources {
         fs::write(dir.path().join(name), source).unwrap();
     }
@@ -273,7 +290,7 @@ fn empty_day_is_unselected_until_chosen() {
                 "-target",
                 "arm64-apple-ios16.0-simulator"
             ])
-            .arg(apple.join("scene/PickerValue.swift"))
+            .arg(dir.path().join("PickerValue.swift"))
             .arg(apple.join("scene/PickedFiles.swift"))
             .arg(apple.join("scene/Suggestions.swift"))
             .arg(apple.join("swift/PickerButton.swift"))
@@ -301,6 +318,7 @@ fn empty_day_is_unselected_until_chosen() {
             "expected {expected}: {log}"
         );
     };
+    probe(multiple.2, "Calendar checks passed");
     probe(None, "Calendar checks passed");
     for ((name, original, only), seed, expected) in [
         (&clock, dismissed, "Dismissed time still owns input"),

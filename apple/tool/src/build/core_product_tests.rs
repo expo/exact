@@ -1046,7 +1046,13 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
     let dir = tempfile::tempdir().unwrap();
     for (element, day, time, date_time) in [
         ("input type=\"date\" aria-label=\"Due\"", true, false, false),
-        ("input type=\"date\" multiple=true aria-label=\"Days\"", true, false, false),
+        ("input type=\"date\" multiple=true aria-label=\"Days\"", false, false, false),
+        (
+            "column:\n      input type=\"date\" aria-label=\"Day\"\n      input type=\"date\" multiple=true aria-label=\"Days\"",
+            true,
+            false,
+            false,
+        ),
         ("input type=\"time\" aria-label=\"Start\"", false, true, false),
         ("input type=\"datetime-local\" aria-label=\"At\"", false, false, true),
         (
@@ -1063,7 +1069,9 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
             false,
         ),
     ] {
-        let expected = day || time || date_time;
+        let button = day || time || date_time;
+        let multiple = element.contains("multiple=true");
+        let expected = button || multiple;
         let app = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
         let mut sources = Vec::new();
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -1079,7 +1087,8 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         .unwrap();
         for (file, linked) in [
             ("DatePicker.swift", day),
-            ("MultipleDates.swift", element.contains("multiple=true")),
+            ("MultipleDates.swift", multiple),
+            ("PickerButton.swift", button),
             ("TimePicker.swift", time || date_time),
             ("DateTimePicker.swift", date_time),
             ("PickerValue.swift", expected),
@@ -1096,7 +1105,7 @@ fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
         for links in [Some("links.rs"), None] {
             let args = core_archive_recipe("out", &plan, links).unwrap().join(" ");
             assert_eq!(args.contains("exact_date_input"), expected, "{element} {links:?}");
-            assert_eq!(args.contains("exact_multiple_dates"), element.contains("multiple=true"));
+            assert_eq!(args.contains("exact_multiple_dates"), multiple);
         }
     }
 }

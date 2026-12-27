@@ -20,6 +20,7 @@ pub fn date_picker(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct DatePickers {
     pub day: bool,
+    pub multiple: bool,
     pub time: bool,
     pub date_time: bool,
 }
@@ -27,7 +28,13 @@ pub(crate) struct DatePickers {
 impl DatePickers {
     pub fn select(plan: &Plan, canvas: bool, all: bool) -> Self {
         Self {
-            day: !canvas && (all || native(plan, "Date")),
+            day: !canvas
+                && (all
+                    || plan.nodes.iter().any(|node| {
+                        super::native_kind(plan, &node) == Some(exact_scene_images::Kind::Date)
+                            && !super::has_prop(plan, &node, PropId::Multiple)
+                    })),
+            multiple: !canvas && (all || exact_core_plan::multiple_dates(plan)),
             time: !canvas && (all || native(plan, "Time")),
             date_time: !canvas && (all || native(plan, "DateTimeLocal")),
         }
@@ -36,8 +43,11 @@ impl DatePickers {
     pub fn wall_time(self) -> bool {
         self.time || self.date_time
     }
+    pub fn button(self) -> bool {
+        self.day || self.wall_time()
+    }
     pub fn any(self) -> bool {
-        self.day || self.time || self.date_time
+        self.button() || self.multiple
     }
 }
 
