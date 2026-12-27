@@ -58,10 +58,11 @@ pub(super) fn bridges(
     let placement = lists::places(plan);
     let settings = plan.root_settings_required();
     let delivery = dex.contains(super::delivery::APPLICATION);
-    let wall_clock = exact_origin_state::time::reads_wall_clock(plan)
+    let wall_clock = exact_core_link::plan_uses_android_wall_clock(plan)
         || exact_core_plan::host_facts::reads_bundle_version(plan);
     let sounds = exact_core_plan::sounds_required(plan);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
+    let picture = exact_core_plan::native_tables::drives_picture(plan);
     let players = exact_core_plan::native_tables::uses_player_events(plan);
     let scheme = exact_core_link::plan_uses_set_scheme(plan);
     let motion = exact_core_link::plan_uses_reduced_motion(plan);
@@ -118,6 +119,9 @@ pub(super) fn bridges(
         ("MotionTransactionStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
         ("VideoAlphaStubKt", false, &[]),
+        ("PictureNative", picture, &["unavailable"]),
+        ("VideoPictureStubKt", false, &[]),
+        ("VideoPosterStubKt", false, &[]),
         ("SchemeNative", scheme, &["take"]),
         ("AppSchemeStubKt", false, &[]),
         ("MotionNative", motion, &["set"]),

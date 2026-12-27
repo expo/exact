@@ -146,7 +146,7 @@ impl Adapter {
             // Android 10 disables timestamps through a window that a retired
             // swapchain no longer owns. Keep frame pacing without timestamps (LLP 1187.001 B5).
             #[cfg(target_os = "android")]
-            if profile.display_timing && super::pacing::device_api_level() < 30 {
+            if profile.display_timing && super::pacing::android_get_device_api_level() < 30 {
                 profile.display_timing = false;
             }
             #[cfg(test)]

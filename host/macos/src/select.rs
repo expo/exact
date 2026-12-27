@@ -163,6 +163,8 @@ macro_rules! selection_flags {
                     target: _, deployment_target: _, catalogue: _, piece: _, playback: _,
                     // The Mac has no shared text session: a fixed text compiles its own record.
                     text_root: _, uikit: _,
+                    // `mac_reader` selects the reader of this host.
+                    reader: _,
                     mac_store, mac_store_package, mac_store_sources, data_actor, event_streams, $($core,)*
                 } = &self.archive_plan;
                 let mut flags = std::collections::BTreeSet::new();
@@ -210,6 +212,7 @@ selection_flags! {
         mac_table: false,
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
+        mac_key_groups: true [hint] from selection::key_groups(plan),
         mac_swipes: false derived(base.swipes),
         font_smoothing: true [shown] from has_style(plan, StyleId::FontSmoothing),
         selection_events: true,
@@ -236,7 +239,7 @@ selection_flags! {
         mac_focus: true derived(base.focus_events),
         mac_characters: true derived(base.character_ranges),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
-        mac_frames: false from exact_core_link::reader::selected(plan)
+        document_commands: false from exact_core_link::reader::selected(plan)
             && exact_core_plan::document_commands_required(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
             || exact_core_plan::declares_text_export(plan)),
@@ -405,8 +408,8 @@ selection_flags! {
         vectors: true from selection::native(plan, "Svg"),
         template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
-        vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan)),
-        vector_loops: true derived(base.vectors && exact_vector::has_loops(plan)),
+        vector_dashes: true derived(base.vectors && exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Appkit)),
+        vector_loops: true derived(base.vectors && exact_vector::has_loops(plan, exact_vector::Catalogue::Appkit)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
         frame_timers: true from selection::frame_timers(plan),
@@ -463,7 +466,7 @@ selection_flags! {
             || plan_uses_window_links(plan),
         named_windows: true => "macosHasNamedWindows" from exact_core_plan::native_tables::plan_uses_named_windows(plan),
         host_commands: true [hint, standard_library] derived(base.reveal || base.share || base.open_url
-            || base.archive_plan.mac_text_export || base.archive_plan.mac_frames || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
+            || base.archive_plan.mac_text_export || base.archive_plan.document_commands || base.video_seeks || base.video_picture || exact_core_link::plan_closes_window(plan) || exact_core_link::plan_uses_host_commands(plan)),
         share: true from exact_core_plan::any_command(plan, |name, _| name == "share"),
         open_url: true from exact_core_plan::open_url_required(plan),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
@@ -552,6 +555,7 @@ selection_flags! {
         video_controls: false derived(base.video && exact_core_link::plan_uses_video_controls(plan)),
         video_seeks: false from exact_core_link::plan_uses_video(plan)
             && exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
+        video_part: false [shown] from exact_core_plan::native_tables::video_parts(plan).next().is_some(),
         video_picture: false [shown] from exact_core_link::plan_uses_video(plan)
             && (exact_core_plan::native_tables::drives_picture(plan)
                 || exact_core_plan::native_tables::picture_button(plan, true)),
@@ -868,6 +872,7 @@ pub(crate) fn select_with_modules(
         },
         playback: exact_apple_tool::admit::Playback {
             video_seek: s.video_seeks,
+            part: s.video_part,
             picture: s.video_picture,
             video_reports: s.video_reports,
             video_ticks: s.video_reports && handles(plan, &[EventKind::Timeupdate]),

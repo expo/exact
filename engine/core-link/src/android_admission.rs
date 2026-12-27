@@ -21,6 +21,10 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     if crate::plan_uses_background_layers(plan) {
         return Err("Android draws a background-image of one linear gradient. Replace the radial gradient or the extra layers, as in background-image=\"linear-gradient(white, black)\".".into());
     }
+    let looks = || plan.looks.iter().flat_map(|look| look.bindings.iter());
+    if looks().any(|id| plan.binding(id).is_style(BoxShadow)) {
+        return Err("Android draws no box-shadow in a state block such as :hover. Set box-shadow on the view itself.".into());
+    }
     let run_binding = |b: BindingsRow| {
         b.is_prop(PropId::Text)
             || b.is_prop(PropId::FontShorthand)
@@ -69,7 +73,7 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
         {
             return b.direct_text(plan).is_some();
         }
-        if b.is_prop(PropId::TestId) {
+        if b.is_prop(PropId::TestId) || b.is_prop(PropId::StatusBarStyle) {
             return b.direct_text(plan).is_some();
         }
         if b.is_prop(PropId::ImageSource) {
@@ -88,7 +92,7 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
             Some(Display | FlexDirection | AlignItems | JustifyContent) => true,
             Some(RowGap | ColumnGap) => true,
             Some(AccentColor | ColorScheme | BackgroundColor) => true,
-            Some(BackgroundImage) => true,
+            Some(BackgroundImage | BoxShadow) => true,
             Some(
                 LineHeight | LineClamp | WhiteSpace | TextAlign | TextWrapStyle | OverflowWrap,
             ) => !paragraphs,
@@ -96,7 +100,8 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
         };
         style
             && exact_core_plan::literal_value(plan, &b).is_some_and(|value| {
-                !b.is_style(BackgroundImage) || crate::parse_style(plan, &b, &value).is_some()
+                !(b.is_style(BackgroundImage) || b.is_style(BoxShadow))
+                    || crate::parse_style(plan, &b, &value).is_some()
             })
     };
     if !plan.nodes.iter().all(|n| {
@@ -114,11 +119,8 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
                     Some(NodeType::View | NodeType::Text | NodeType::Image)
                 )))
             && exact_core_plan::node_bindings(plan, &n).all(|b| supported(b, button, field))
-    }) || !plan.looks.iter().all(|look| {
-        look.bindings
-            .iter()
-            .all(|id| supported(plan.binding(id), false, false))
-    }) || !interactive::supported(plan)
+    }) || !looks().all(|id| supported(plan.binding(id), false, false))
+        || !interactive::supported(plan)
         || !plan.resources.is_empty()
         || !plan.routes.is_empty()
         || !plan.timers.is_empty()
@@ -181,10 +183,13 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         HitSlop,
         InitialColour,
         Input(String),
+        DateStep,
         Frame(String),
         FrameCommand(String),
         Decorations(String),
         Seek,
+        Picture,
+        PictureOptions,
     }
 
     let mut gaps = BTreeMap::<Gap, BTreeSet<_>>::new();
@@ -203,11 +208,22 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
     {
         gaps.entry(Gap::Seek).or_default();
     }
+    let commands = |wrong: fn(&str, u64) -> bool| exact_core_plan::any_command(p, wrong);
+    if commands(|name, n| name == "requestPictureInPicture" && n != 1) {
+        gaps.entry(Gap::PictureOptions).or_default();
+    }
+    if !crate::plan_uses_video(p) && commands(|name, _| name.ends_with("PictureInPicture")) {
+        gaps.entry(Gap::Picture).or_default();
+    }
     let mut record = |gap, site| gaps.entry(gap).or_default().insert(site);
     for (i, node) in p.nodes.iter().enumerate() {
         use exact_core_plan::{native_tables::unsupported_field_type, vocab};
         let control = node.node_type == vocab::NodeType::Control as u8;
         let field = node.node_type == vocab::NodeType::TextInput as u8;
+        if let Some(step) = exact_core_plan::unkept_date_step(p, &node) {
+            let site = AdmissionSite::NodeBinding(NodesId(i as u32), step);
+            record(Gap::DateStep, site);
+        }
         for b in exact_core_plan::node_bindings(p, &node) {
             let kind = if field {
                 unsupported_field_type(p, &b)
@@ -358,6 +374,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 }
                 .into(),
             ),
+            Gap::DateStep => (
+                "host.android.date-step".into(),
+                format!("Android {}.", exact_core_plan::DATE_STEP_REASON),
+                exact_core_plan::DATE_STEP_REPAIR.into(),
+            ),
             Gap::FrameCommand(name) => (
                 format!("command.{name}"),
                 format!("`{name}` needs an `iframe`, and this app has none."),
@@ -367,6 +388,16 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "command.fastSeek".into(),
                 "`fastSeek` needs a `video` or an `audio`, and this app has none.".into(),
                 "Add a player with that `id`, or remove the command.".into(),
+            ),
+            Gap::Picture => (
+                "command.requestPictureInPicture".into(),
+                "Picture in picture needs a `video`, and this app has none.".into(),
+                "Give `requestPictureInPicture` the `id` of a video, or remove the command.".into(),
+            ),
+            Gap::PictureOptions => (
+                "command.requestPictureInPicture".into(),
+                "Android shows only a video in its small window.".into(),
+                "Pass `requestPictureInPicture` the `id` of a video alone. Remove the image window options.".into(),
             ),
             Gap::Frame(message) => (
                 "host.android.iframe".into(),

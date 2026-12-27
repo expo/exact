@@ -64,6 +64,7 @@ pub fn compile(
         None,
     )
     .map(|(bytes, _)| bytes)
+    .map_err(String::from)
 }
 
 /// For a session without a host. Exact's own Ibex carrier runs the calls there, and it
@@ -89,6 +90,7 @@ pub fn compile_hostless(
         kept.filter(|_| actor.is_empty()),
     )
     .map(|(bytes, _)| bytes)
+    .map_err(String::from)
 }
 
 /// As [`compile`]. The window has nothing that answers a module call from the interpreter.
@@ -134,7 +136,7 @@ pub fn compile_app(
     release: bool,
     env: &PublicEnv,
     actor: &[String],
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, BuildError> {
     compile_app_with(dir, declarations, sources, release, env, actor, None)
 }
 
@@ -148,7 +150,7 @@ pub fn compile_app_keeping_secrets(
     env: &PublicEnv,
     actor: &[String],
     reserved: &exact_js_admit::secrets::Reservations,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, BuildError> {
     compile_app_with(
         dir,
         declarations,
@@ -168,8 +170,9 @@ fn compile_app_with(
     env: &PublicEnv,
     actor: &[String],
     kept: Option<&exact_js_admit::secrets::Reservations>,
-) -> Result<Vec<u8>, String> {
-    let publication = publication(sources, actor)?;
+) -> Result<Vec<u8>, BuildError> {
+    let publication = publication(sources, actor)
+        .map_err(|message| BuildError::new("contract-ts-exports", message))?;
     app_bytecode_with_env(
         dir,
         declarations,

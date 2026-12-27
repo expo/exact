@@ -256,7 +256,7 @@ component App:
 ```
 
 - **Keep the region on the page and change its text.** On Linux and macOS, a region that an `if` adds is silent until its text changes, except that macOS speaks a new alert at once. iOS is the opposite: it also speaks a region that already has text when the screen opens.
-- **Put `role="status"` on the `text`,** not on a `column` around it. iOS reads only the element's own text. A `role="alert"` can hold several texts.
+- **Put `role="status"` on the `text` that changes.** On iOS an ordinary status reads only its own text. An alert or a [banner](interactions.md#popovers) can group several texts.
 - **End each message with a full stop,** or your language's own mark. iOS and Android hold back quick changes until a sentence ends or the text rests for about a third of a second.
 - **`aria-live="off"`** silences a region on iOS, Android, Linux and macOS.
 - **In a region with only `aria-live`,** such as a chat history, Linux and macOS speak just the texts that are new or changed. Android reads the whole region.
@@ -273,7 +273,7 @@ On both hosts, it cannot send VoiceOver or TalkBack to a heading or a button. To
 
 The hosts move the screen reader themselves when a screen changes:
 
-- **iOS:** opening a sheet moves VoiceOver into it. Closing it returns to the element that opened it, and scrolls that row back into view if needed.
+- **iOS:** opening a sheet moves VoiceOver into it. Closing it returns to the element that opened it, and scrolls that row back into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens.
 - **Android:** TalkBack goes to the first item of a new sheet. Each screen remembers where TalkBack was and returns there when you come back.
 - **Linux:** closing a dialog returns focus to the control that opened it.
 - **Web:** the browser handles dialogs and popovers.
@@ -291,7 +291,7 @@ On macOS, buttons, links and form controls without text, such as a checkbox or a
 
 A link inside a paragraph is a stop too, and the focus ring follows the link's words. Tab skips a link that is completely hidden behind an ellipsis, but still stops at one that is only partly cut off.
 
-On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids-on-the-web), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
+On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
 A mark such as `text "▸" aria-hidden=true press=open` can give a pointer user a shortcut. You can also write `aria-hidden="true"`. A screen reader skips the mark. Make the same action available on a named control, for example through the tree item’s keys.
 
@@ -315,6 +315,39 @@ component App:
 - Keep the marked element in that first scene. One that appears later, for example after its data loads, is not suggested. Mark a heading that is always there instead.
 - A mark on a container suggests its first item. With several marked elements, the first visible one is used.
 - The web, Android, Linux and Windows refuse the attribute. `exact check` names the line to change.
+
+### Know when VoiceOver is in a group
+
+On iOS, use `accessibilityfocuschange` to keep a row of page controls visible while VoiceOver is on one of its buttons. The event covers controls in the page. In a rasterized list, focus on an item reports its row. Put the listener on the row. Buttons in the system navigation bar and toolbar are outside its scope.
+
+```contract
+component App:
+  state page = 1
+  state reading = false
+  state held = false
+  action hold(within: bool):
+    held = within
+  action turn(by: number):
+    page = page + by
+    reading = true
+  action show:
+    reading = false
+  view:
+    main:
+      if held || !reading:
+        row role="group" aria-label="Pages" accessibilityfocuschange=hold:
+          button "Previous" press=turn(-1)
+          button "Next" press=turn(1)
+      else:
+        button "Show controls" press=show
+      text `Page ${page}`
+```
+
+- The action gets `true` when the accessibility cursor enters the element or one of its descendants. It gets `false` when the cursor leaves the group or both VoiceOver and Switch Control are off. Moving from Previous to Next sends nothing.
+- A single button can listen too. When groups nest, each gets a call only when the cursor crosses its boundary.
+- Keyboard focus and text selection stay where they are. To follow keyboard focus, use `focusin` and `focusout`.
+- A listener that leaves the page hears nothing more. If you remove it while VoiceOver may be in it, set your own state back in that action.
+- The web, macOS, Android, Linux and Windows refuse the event. Keep the controls on screen there.
 
 ## Actions beyond a press
 

@@ -28,7 +28,7 @@ mod backdrop_blur;
 #[cfg(all(exact_native, exact_context_events))]
 mod context;
 mod core_engine;
-#[cfg(any(not(exact_core_product), exact_clock))]
+#[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
 pub mod deadlines;
 mod delta;
 #[cfg(all(exact_native, exact_dialogs))]
@@ -60,6 +60,7 @@ mod jni_measure;
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
 mod layout_motion;
+mod loader;
 #[cfg(exact_local_calls)]
 mod local_calls;
 #[cfg(exact_native)]
@@ -67,6 +68,8 @@ mod material;
 mod measure;
 #[cfg(all(exact_native, exact_native_views))]
 pub mod native_views;
+#[cfg(exact_video_picture)]
+mod picture;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
 #[cfg(all(exact_native, any(exact_video, exact_audio)))]
@@ -115,7 +118,7 @@ pub use sources::{
 
 #[cfg(not(exact_core_product))]
 pub use core_engine::check_colour_boot_admission;
-#[cfg(any(not(exact_core_product), exact_clock))]
+#[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
 pub use deadlines::{ScheduledDeadline, WakeOutcome};
 pub use flight::FlightState;
 pub(crate) use http::QueueTransport;
@@ -157,14 +160,15 @@ const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
 /// sets this bit elsewhere.
 pub const FLAG_TOGGLE_LABEL: u32 = exact_scene::flag::FIELDMULTILINE;
 
-/// On a text, a long press selects a word of it. Only a field, an image or a scroller sets this
-/// bit elsewhere.
+/// A text selects its words. A box owns one selection across its descendants.
 pub const FLAG_SELECTABLE: u32 = exact_scene::flag::FIELDLITERAL;
+/// A passive box or label stops inheriting selection at this boundary.
+pub const FLAG_SELECTION_EXCLUDED: u32 = exact_scene::flag::FIELDCOMPUTED;
 
-/// On a scroller, its drag hides the software keyboard. Only a field or an image sets this bit elsewhere.
+/// On a scroller, its drag hides the software keyboard.
 pub const FLAG_KEYBOARD_ON_DRAG: u32 = exact_scene::flag::FIELDLITERAL;
 
-/// On a scroller, its drag takes the software keyboard along. Only a field sets this bit elsewhere.
+/// On a scroller, its drag takes the software keyboard along.
 pub const FLAG_KEYBOARD_FOLLOWS: u32 = exact_scene::flag::FIELDCOMPUTED;
 
 /// On a scroller, it hears a finger begin and end a drag. Only a field sets this bit elsewhere.
@@ -176,6 +180,10 @@ pub const FLAG_REFRESH: u32 = exact_scene::flag::FIELDINPUT;
 
 /// On a scroller, its refresh indicator stays. Only a field sets this bit elsewhere.
 pub const FLAG_REFRESHING: u32 = exact_scene::flag::FIELDCHANGE;
+
+/// On a scroller, a person zooms its child, and its scroll row ends with the most that it grows.
+/// Only a field sets this bit elsewhere.
+pub const FLAG_SCROLL_ZOOM: u32 = exact_scene::flag::FIELDBLUR;
 
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
@@ -294,7 +302,7 @@ pub struct Session {
     pub(crate) snapshot_selected_orders: Option<core::ops::Range<u32>>,
     #[cfg(all(exact_native, any(exact_back_fence, not(target_os = "android"))))]
     pub(crate) snapshot_back_guarded: bool,
-    #[cfg(any(not(exact_core_product), exact_clock))]
+    #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
     pub(crate) deadline: deadlines::DeadlineState,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub(crate) wall_clock: exact_core_plan::host_facts::HostFacts,
@@ -334,7 +342,8 @@ pub struct Session {
         exact_field_commands,
         exact_android_frames,
         exact_media_seek,
-        exact_motion_transaction
+        exact_motion_transaction,
+        exact_video_picture
     ))]
     host_commands: Vec<exact_core_engine::HostCommand>,
     /// The scene to encode shows its changes without a transition.
@@ -380,6 +389,17 @@ pub struct BootInputs<'a> {
 
 const VIEWPORT_SCHEME: bool = cfg!(any(exact_viewport_scheme, not(exact_core_product)));
 const DARK: u32 = 1 << 4;
+
+fn resize_error(engine: &ActiveEngine, name: &str, verdict: Verdict) -> Option<String> {
+    if matches!(verdict, Verdict::Accepted | Verdict::Idle) {
+        return None;
+    }
+    let why = engine
+        .resize_refusal()
+        .map(|r| r.detail)
+        .unwrap_or_default();
+    Some(format!("{name} refused: {verdict:?} {why}"))
+}
 
 impl Session {
     #[inline]
@@ -519,9 +539,12 @@ impl Session {
             #[cfg(exact_rust_sources)]
             inputs.rust_sources,
         )?;
+        // The window opens without what it refuses, and the host logs why.
+        let mut errors = Vec::new();
         #[cfg(exact_native)]
         if insets != SafeAreaInsets::default() {
-            let _ = engine.resize_with_insets(viewport, insets);
+            let verdict = engine.resize_with_insets(viewport, insets);
+            errors.extend(resize_error(&engine, "resize", verdict));
         }
         #[cfg(not(exact_native))]
         let _ = (viewport, insets);
@@ -548,7 +571,7 @@ impl Session {
             opened => opened?,
         };
         if let Some(bytes) = saved_nav.filter(|b| !b.is_empty()) {
-            let _ = engine.restore_nav_snapshot(bytes);
+            errors.extend(engine.restore_nav_snapshot(bytes).err());
         }
         #[cfg(exact_native)]
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(&mut engine);
@@ -556,7 +579,7 @@ impl Session {
         let dialog_commands_enabled = engine.select_dialog_commands().unwrap_or(false);
         #[cfg(all(exact_native, exact_hrefs))]
         let snapshot_auth_epoch = engine.seen_auth_epoch();
-        #[cfg(any(not(exact_core_product), exact_clock))]
+        #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
         let deadline = {
             let mut d = deadlines::DeadlineState::default();
             let clock = std::rc::Rc::clone(&d.clock);
@@ -635,13 +658,13 @@ impl Session {
             snapshot_selected_orders: None,
             #[cfg(all(exact_native, any(exact_back_fence, not(target_os = "android"))))]
             snapshot_back_guarded: false,
-            #[cfg(any(not(exact_core_product), exact_clock))]
+            #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
             deadline,
             #[cfg(any(exact_wall_clock, not(exact_core_product)))]
             wall_clock,
             #[cfg(exact_android_diagnostics)]
             next_report: 0,
-            error: String::new(),
+            error: errors.join("; "),
             #[cfg(all(feature = "tier2-text", exact_tier2_text))]
             tier2_delta: tier2_text::Tier2DeltaState::default(),
             #[cfg(all(exact_native, exact_video))]
@@ -673,7 +696,8 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
-                exact_motion_transaction
+                exact_motion_transaction,
+                exact_video_picture
             ))]
             host_commands: Vec::new(),
             #[cfg(exact_motion_transaction)]
@@ -764,128 +788,14 @@ impl Session {
     }
 
     fn update_preferences(&mut self, next: u32, name: &str, now_ms: u64) -> bool {
-        match self.engine.resize_preferences(next) {
-            Verdict::Accepted | Verdict::Idle => {
-                // A preference can change requests or timers without changing the scene.
-                self.pump_loader(now_ms);
-                true
-            }
-            verdict => {
-                let why = self
-                    .engine
-                    .resize_refusal()
-                    .map(|r| r.detail)
-                    .unwrap_or_default();
-                self.error = format!("{name} refused: {verdict:?} {why}");
-                false
-            }
-        }
-    }
-
-    pub(crate) fn pump_loader(&mut self, now_ms: u64) {
-        #[cfg(all(exact_native, exact_geometry_observers))]
-        {
-            self.sizes.now_ms = self.sizes.now_ms.max(now_ms);
-        }
-        #[cfg(all(exact_native, exact_dialogs))]
-        {
-            self.dialogs.last_now_ms = self.dialogs.last_now_ms.max(now_ms);
-        }
-        #[cfg(exact_local_calls)]
-        self.pump_with_local_calls(now_ms);
-        #[cfg(all(feature = "ibex-carrier", not(exact_local_calls)))]
-        core_engine::pump_loader_with_ibex(
-            &mut self.engine,
-            &mut self.loader,
-            &mut self.transport,
-            &mut self.ibex,
-            now_ms,
-        );
-        #[cfg(not(any(feature = "ibex-carrier", exact_local_calls)))]
-        let _ = self
-            .loader
-            .pump(&mut self.engine, &mut self.transport, now_ms);
-        let end = self.engine.next_turn_index();
-        #[cfg(exact_android_diagnostics)]
-        for index in std::mem::replace(&mut self.next_report, end)..end {
-            log_warning(turn_warning(&self.engine, index));
-            log_warning(self.engine.next_limit());
-        }
-        self.engine.forget_turns(end);
-        #[cfg(exact_rust_sources)]
-        self.dispatch_sources(now_ms);
-    }
-
-    /// Take newly issued HTTP requests queued by the loader since the previous call.
-    pub fn take_http_requests(&mut self) -> Vec<PendingHttp> {
-        let mut started = std::mem::take(&mut self.transport.started);
-        for request in &mut started {
-            let exchange = self.transport.exchanges.get(&request.id);
-            let asker = exchange.and_then(|x| self.loader.asker(x));
-            let limit = asker.and_then(|cap| self.engine.request_limit(cap));
-            request.limit = limit.unwrap_or(0);
-        }
-        started
-    }
-
-    /// Take IDs of already-dispatched HTTP requests cancelled by the loader (`LLP 1240.001` D4).
-    pub fn take_aborted_http(&mut self) -> Vec<u64> {
-        std::mem::take(&mut self.transport.aborted)
-    }
-
-    /// Take the updated `EXKP` kept-answers image when a committed turn changed a `keep` resource
-    /// (`LLP 1240.002` D4); returns `None` on unrelated turns.
-    pub fn take_kept(&mut self) -> Option<Vec<u8>> {
-        self.engine.take_kept()
-    }
-
-    /// Deliver an HTTP response for a previously issued request.
-    pub fn complete_http(
-        &mut self,
-        id: u64,
-        status: u16,
-        headers: Vec<(String, String)>,
-        body: Vec<u8>,
-        now_ms: u64,
-    ) -> bool {
-        let Some(exchange) = self.transport.exchanges.remove(&id) else {
+        let verdict = self.engine.resize_preferences(next);
+        if let Some(error) = resize_error(&self.engine, name, verdict) {
+            self.error = error;
             return false;
-        };
-        let verdict = self.loader.complete(
-            &exchange,
-            Reply::Response {
-                status,
-                headers,
-                body,
-            },
-            now_ms,
-        );
+        }
+        // A preference can change requests or timers without changing the scene.
         self.pump_loader(now_ms);
-        matches!(verdict, Verdict::Queued | Verdict::Accepted)
-    }
-
-    /// Deliver an HTTP transport failure for a previously issued request.
-    pub fn fail_http(&mut self, id: u64, now_ms: u64) -> bool {
-        self.fail_http_with(id, FailureKind::Network, "network error".into(), now_ms)
-    }
-
-    /// Deliver a typed HTTP transport failure (`Network`, `Refused`, or `Timeout`) with detail
-    /// (`LLP 1240.001` D4).
-    pub fn fail_http_with(
-        &mut self,
-        id: u64,
-        kind: FailureKind,
-        message: String,
-        now_ms: u64,
-    ) -> bool {
-        let Some(exchange) = self.transport.exchanges.remove(&id) else {
-            return false;
-        };
-        let verdict = self
-            .loader
-            .complete(&exchange, Reply::Failed { kind, message }, now_ms);
-        self.pump_loader(now_ms);
-        matches!(verdict, Verdict::Queued | Verdict::Accepted)
+        true
     }
 
     /// Post and run a press interaction against a displayed node.
@@ -1313,6 +1223,9 @@ impl Session {
             let _ = insets;
             self.engine_mut().resize(viewport)
         };
+        if let Some(error) = resize_error(&self.engine, "resize", v) {
+            self.record_resize_error(error);
+        }
         self.pump_loader(now_ms);
         v == Verdict::Accepted
     }

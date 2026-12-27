@@ -389,7 +389,7 @@ if [ "$all_features$profile$installed$has_tier2$world_game$export_kit" = 1host-d
     for feature in $plan_variables; do
         case $feature in
             # These add a permission, a service or a declaration to the manifest, or another activity.
-            has_background_playback | has_frame_tabs | has_media_artwork | has_share | has_tier2) ;;
+            has_background_playback | has_frame_tabs | has_media_artwork | has_share | has_tier2 | has_video_picture) ;;
             has_*) eval "$feature=1" ;;
         esac
     done
@@ -494,6 +494,10 @@ if [ "$has_atoms" = 1 ]; then
     has_paragraphs=1
     rustflags="--cfg exact_inline_atoms --cfg exact_markdown_labels $rustflags"
 fi
+if [ "$has_video_poster" = 1 ]; then
+    has_images=1
+    rustflags="--cfg exact_video_poster $rustflags"
+fi
 if [ "$has_field_decorations" = 1 ]; then
     rustflags="--cfg exact_field_decorations $rustflags"
 fi
@@ -538,6 +542,7 @@ for option in \
     "$has_audio:--cfg exact_audio" \
     "$has_player_events:--cfg exact_audio_reports" \
     "$has_media_seek:--cfg exact_media_seek" \
+    "$has_video_picture:--cfg exact_video_picture" \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
@@ -554,6 +559,7 @@ for option in \
     "$has_tile_reorder:--cfg exact_tile_reorder" \
     "$has_snap_changes:--cfg exact_snap_changes" \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
+    "$has_scroll_zoom:--cfg exact_scroll_zoom" \
     "$has_select:--cfg exact_select_control" \
     "$has_live_options:--cfg exact_live_options" \
     "$has_option_groups:--cfg exact_option_groups" \
@@ -561,6 +567,7 @@ for option in \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
+    "$has_text_groups:--cfg exact_android_groups" \
     "$has_text_selection:--cfg exact_android_selection" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
@@ -733,6 +740,7 @@ for option in \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
+    "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
@@ -1000,6 +1008,7 @@ for f in "$host_dir"/*.kt; do
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         ScrollClipStub.kt) [ "$has_scroll_clip" = 0 ] || f="$host_dir/scroll/ScrollClip.kt" ;;
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
+        TextGroupsStub.kt) [ "$has_text_groups" = 0 ] || f="$host_dir/text/TextGroups.kt" ;;
         TextSelectionStub.kt) [ "$has_text_selection" = 0 ] || f="$host_dir/text/TextSelection.kt" ;;
         ShapedSelectionStub.kt) [ "$has_text_selection$has_tier2" != 11 ] || f="$host_dir/text/ShapedSelection.kt" ;;
         WheelScrollStub.kt)
@@ -1009,6 +1018,7 @@ for f in "$host_dir"/*.kt; do
         TileReorderStub.kt) [ "$has_tile_reorder" = 0 ] || f="$host_dir/gestures/TileReorder.kt" ;;
         PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
         SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;
+        ScrollZoomStub.kt) [ "$has_scroll_zoom" = 0 ] || f="$host_dir/scroll/ScrollZoom.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
@@ -1152,6 +1162,8 @@ for f in "$host_dir"/*.kt; do
         "$has_motion_transaction:motion/MotionTransaction.kt" \
         "$has_audio_level:audio/PlaybackLevel.kt" \
         "$has_video_alpha:video/VideoAlpha.kt" \
+        "$has_video_picture:video/VideoPicture.kt" \
+        "$has_video_poster:video/VideoPoster.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
@@ -1192,6 +1204,9 @@ if [ "$has_video" = "1" ]; then
     else
         set -- "$@" "$host_dir/video/ExactVideoControlsStub.kt"
     fi
+fi
+if [ "$has_video_picture" = 1 ]; then
+    set -- "$@" "$host_dir/video/PictureInsets.kt"
 fi
 if [ "$has_audio" = "1" ]; then
     set -- "$@" "$host_dir/audio/ExactAudioHost.kt"

@@ -297,6 +297,33 @@ fn android_locates_each_input_type_it_cannot_draw() {
 }
 
 #[test]
+fn android_locates_each_date_step_its_calendar_cannot_keep() {
+    let source = r#"component App:
+  state gap = "1"
+  action widen:
+    gap = "7"
+  view:
+    column:
+      input type="date" min="2026-12-07" step="7" aria-label="Week starting"
+      input type="date" step=gap aria-label="Day"
+      input type="date" min="2026-12-07" aria-label="Any day"
+      input type="time" min="09:00" step="900" aria-label="Time"
+      button "Widen" press=widen
+"#;
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, source);
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        assert_eq!(
+            finding_sites(&out, "host.android.date-step"),
+            [("app.contract", 7), ("app.contract", 8)]
+        );
+    }
+}
+
+#[test]
 fn android_takes_both_refresh_attributes() {
     let source = r#"component App:
   state loading = false
@@ -759,43 +786,20 @@ fn native_checks_explain_how_to_float_a_video_or_omit_it() {
     assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
     let error = finding(&out, "host.ios.backgroundModes").unwrap();
     assert!(error.message.contains(r#""backgroundModes": ["audio"]"#));
-    let (out, _) = run("exact check macos", &[app]);
-    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-    for host in ["android", "linux"] {
-        let check = |src: &str| {
-            run(
-                &format!("exact check {host}"),
-                &[("app.contract", src.as_bytes())],
-            )
-            .0
-        };
-        let out = check(source);
-        if host == "linux" {
-            assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
-            let error = finding(&out, "node.video").unwrap();
-            assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
-            assert!(error.message.contains("requestPictureInPicture"));
-            assert!(!error.message.contains('{'));
-            let fixed = check("component App:\n  view:\n    text \"Film\"\n");
-            assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
-            continue;
-        }
-        for key in [
-            "command.requestPictureInPicture",
-            "command.exitPictureInPicture",
-            "handlers.event.enterpictureinpicture",
-            "handlers.event.leavepictureinpicture",
-            "handlers.event.pictureinpictureerror",
-        ] {
-            let error = finding(&out, key).unwrap();
-            assert!(
-                error.range.is_some() && error.message.contains("inline"),
-                "{host}: {error:?}"
-            );
-        }
-        let fixed = check("component App:\n  view:\n    video \"/clip.mp4\" playsinline=true\n");
-        assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+    for host in ["macos", "android"] {
+        let (out, _) = run(&format!("exact check {host}"), &[app]);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
+    let lone = source.replace("video \"/clip.mp4\" id=\"clip\" playsinline=true enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused", "text \"No film\"");
+    let (out, _) = run("exact check android", &[("app.contract", lone.as_bytes())]);
+    let error = finding(&out, "command.requestPictureInPicture").unwrap();
+    assert!(error.message.contains("needs a `video`"), "{error:?}");
+    let (out, _) = run("exact check linux", &[app]);
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    let error = finding(&out, "node.video").unwrap();
+    assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
+    assert!(error.message.contains("requestPictureInPicture"));
+    assert!(!error.message.contains('{'));
 }
 
 #[test]
@@ -1386,5 +1390,54 @@ fn linux_check_accepts_a_stopped_key_and_no_stopped_press() {
         };
         let out = run_app("exact check linux", &source);
         assert_eq!(out.exit_code, code, "{handler}: {:?}", out.findings);
+    }
+}
+
+/// Android records with the options and cannot silence the sound. iOS records without them.
+#[test]
+fn each_host_refuses_the_video_calls_and_options_that_it_lacks() {
+    let clip = include_str!("../../../modules/packages/media/tests/clip/app.contract");
+    let config = include_str!("../../../modules/packages/media/tests/clip/app.json").replace(
+        r#""grants""#,
+        r#""apple": {"permissions": {"NSCameraUsageDescription": "Records you.", "NSMicrophoneUsageDescription": "Hears you."}}, "grants""#,
+    );
+    let config = config.as_bytes();
+    let check = |host: &str, entry: &str, found: &[&[&str]]| {
+        super::clipboard::refuses(&format!("exact check {host}"), config, entry, found);
+    };
+    check("android", clip, &[]);
+    let options = ["facingMode", "frameRate", "height", "maxDuration", "width"].map(|option| {
+        format!("Remove `{option}` from `startVideoRecording` on `ios`: it works on Android")
+    });
+    let options: Vec<_> = options.iter().map(|text| [text.as_str()]).collect();
+    let options: Vec<_> = options.iter().map(|text| &text[..]).collect();
+    check("ios", clip, &options);
+    let (before, after) = clip.split_once("facingMode").unwrap();
+    let plain = format!("{before}{}", &after[after.find(')').unwrap()..]);
+    for host in ["android", "ios"] {
+        check(host, &plain, &[]);
+    }
+    let muted = plain
+        .replace("use start", "use setVideoRecordingMuted, start")
+        .replace(
+            "    startVideoRecording()",
+            "    startVideoRecording()\n    setVideoRecordingMuted(muted=true)",
+        );
+    check("ios", &muted, &[]);
+    check(
+        "android",
+        &muted,
+        &[&[
+            "`setVideoRecordingMuted`",
+            "not available on `android` yet",
+            "works on iOS",
+        ]],
+    );
+    for host in ["web", "macos"] {
+        check(
+            host,
+            clip,
+            &[&["startVideoRecording and stopVideoRecording only in an iOS or Android app"]],
+        );
     }
 }

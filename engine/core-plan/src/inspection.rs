@@ -867,7 +867,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 event if reports && native_tables::player_event(event) => {
                     (!player).then_some("handlers.player-target")
                 }
-                event if VIDEO_PICTURE && apple && native_tables::picture_event(event) => {
+                event
+                    if VIDEO_PICTURE
+                        && (apple || host == AdmissionHost::AndroidCanvas)
+                        && native_tables::picture_event(event) =>
+                {
                     (name != Some("Video")).then_some("handlers.picture-target")
                 }
                 // A player can bring this event to an app that has no images.
@@ -1180,7 +1184,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             if const { SELECT & support::PLAIN_TEXT_NONE != 0 }
                 && rule.is_some()
                 && opt_out(&b) == Some(false)
-                && !(uikit
+                && !((uikit
+                    || host == AdmissionHost::AndroidCanvas && n.node_type == NodeType::View as u8)
                     && links.native.is_some_and(|n| n.selection_groups)
                     && selectable_group(p, node_id, &b, leaf)
                     && (p.node(node_id).node_type != NodeType::Text as u8

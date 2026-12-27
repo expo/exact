@@ -334,7 +334,7 @@ component App:
     stage_package(&voice, &out);
     let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
     // Both files are in one package, which the recorder's file gives its types.
-    assert!(read("MediaSlice.kt").contains("class RecordingOutput("));
+    assert!(read("ExactMedia_types.kt").contains("class RecordingOutput("));
     assert!(!read("PlaybackBindings.kt").contains("class "));
     let calls = read("calls.kt");
     assert!(
