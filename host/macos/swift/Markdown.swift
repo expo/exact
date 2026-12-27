@@ -11,6 +11,7 @@ private struct MacMarkdownStyle: Sendable {
   let spans: [(NSRange, Int, String)]
   let hidden: [[Int]]
   let rules: [NSRange]
+  let code: [NSRange]
 
   init?(_ source: String, _ selection: NSRange?) {
     guard let result = runMarkdown(source, selection.map { [$0] } ?? []),
@@ -21,6 +22,13 @@ private struct MacMarkdownStyle: Sendable {
     self.paragraphs = paragraphs
     self.content = content
     self.hidden = hidden
+    let length = source.utf16.count
+    self.code = paragraphs.compactMap { p in
+      guard p.count == 6, p[2] == 7 else { return nil }
+      // The newline gives a final empty code line its TextKit fragment.
+      let end = p[1] < length ? p[1] + 1 : p[1]
+      return p[0] < end ? NSRange(p[0]..<end) : nil
+    }
     self.rules = replaced.compactMap { row in
       guard row.count == 4, row[2] as? Int == 3,
         let start = row[0] as? Int, let end = row[1] as? Int, start < end
@@ -129,6 +137,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
         storage.setAttributes(base, range: NSRange(location: 0, length: storage.length))
       }
       area.typingAttributes = base
+      area.needsDisplay = true
     }
     area.applyPlainStyle(font, color)
     if enabled {
@@ -171,7 +180,9 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
         }.value
         guard area.formatting === self, !area.hasMarkedText(), let style = result else { return }
         if version != self.generation || !source.utf8.elementsEqual(area.string.utf8) { continue }
-        if self.presented?.1.rules != style.rules { area.needsDisplay = true }
+        if self.presented?.1.rules != style.rules || self.presented?.1.code != style.code {
+          area.needsDisplay = true
+        }
         self.presented = (source, style)
         self.paint(style)
         return
@@ -226,9 +237,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
     storage.removeAttribute(.markdownCode, range: whole)
     storage.addAttributes(base, range: whole)
     for p in style.paragraphs where p.count == 6 {
-      var range = NSRange(p[0]..<p[1])
-      // Include the newline that gives a final empty code line its TextKit fragment.
-      if p[2] == 7, p[1] < storage.length { range.length += 1 }
+      let range = NSRange(p[0]..<p[1])
       guard range.length > 0 else { continue }
       if p[5] > 0 { storage.addAttribute(.foregroundColor, value: secondary, range: range) }
       switch p[2] {
@@ -240,11 +249,13 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
       case 4 where p[3] == 1:
         storage.addAttribute(
           .strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
-      case 6, 7, 9:
+      case 6, 9:
         storage.addAttribute(.font, value: mono, range: range)
-        if p[2] == 7 { storage.addAttribute(.markdownCode, value: true, range: range) }
       default: break
       }
+    }
+    for range in style.code {
+      storage.addAttributes([.font: mono, .markdownCode: true], range: range)
     }
     for (range, bits, href) in style.spans where range.length > 0 {
       if bits & 7 != 0 {

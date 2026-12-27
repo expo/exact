@@ -8,6 +8,13 @@ private final class PasteArea: SceneTextAreaView {
   }
 }
 
+private final class MarkdownPreview: MacMarkdownArea {
+  var requestedDisplay = false
+  override var needsDisplay: Bool {
+    didSet { if needsDisplay { requestedDisplay = true } }
+  }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -348,7 +355,7 @@ extension ExactMacAppDelegate {
     let heading = layout.textLayoutFragment(for: layout.documentRange.location)
     precondition((heading?.layoutFragmentFrame.height ?? 0) > 22.75)
 
-    let preview = MacAreaView(nodeId: 0, frame: NSRect(x: 0, y: 0, width: 200, height: 340))
+    let preview = MarkdownPreview(nodeId: 0, frame: NSRect(x: 0, y: 0, width: 200, height: 340))
     host.addSubview(preview)
     defer { preview.removeFromSuperview() }
     let face = NSFont.systemFont(ofSize: 15)
@@ -392,6 +399,21 @@ extension ExactMacAppDelegate {
         fatalError("Markdown \(marker) wraps at \(next), first word at \(first), panel \(panel)")
       }
     }
+
+    // Change only a fence. A forced bitmap capture would redraw even a stale panel.
+    let fence = "```\n"
+    for insert in [true, false, true] {
+      preview.insertText(
+        insert ? fence : "", replacementRange: NSRange(location: 0, length: insert ? 0 : 4))
+      preview.requestedDisplay = false
+      until("new code range") {
+        (text.attribute(.markdownCode, at: text.length - 1, effectiveRange: nil) != nil) == insert
+      }
+      precondition(preview.requestedDisplay, "the code panel did not request a redraw")
+    }
+    preview.requestedDisplay = false
+    MacMarkdownEditor.configure(preview, face, .labelColor, enabled: false)
+    precondition(preview.requestedDisplay, "switching to plain text left the panel on screen")
 
     let probe = PasteArea(nodeId: id, frame: NSRect(x: 0, y: 0, width: 200, height: 80))
     host.addSubview(probe)
