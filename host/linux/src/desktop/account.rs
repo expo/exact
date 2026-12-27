@@ -9,6 +9,9 @@ use backend::{Backend, Surface};
 use browser::Browser;
 #[path = "account_product.rs"]
 mod product;
+#[cfg(feature = "event-streams")]
+#[path = "account_streams.rs"]
+mod streams;
 use api::account::Transport;
 use exact_auth_door::{
     AccountDoor, DoorCapability, DoorConfig, Exchanged, Phase, Proof, RefreshTicket, Refreshing,
@@ -105,6 +108,8 @@ struct Session<'a, B: LeasedBackend + 'static> {
     dev: bool,
     prompt: u64,
     retry_generation: Option<u64>,
+    #[cfg(feature = "event-streams")]
+    streams: Option<Box<streams::Streams>>,
 }
 
 impl<B: LeasedBackend + 'static> Session<'_, B> {
@@ -154,7 +159,15 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                 self.door.deliver(&capability, reply);
             });
         }
+        #[cfg(feature = "event-streams")]
+        if let Some(streams) = &mut self.streams {
+            streams.hear(&mut self.door);
+        }
         let outbound = self.door.take_outbound();
+        #[cfg(feature = "event-streams")]
+        if let Some(streams) = &mut self.streams {
+            streams.run(&mut self.door, &self.input);
+        }
         let attempt = self.door.attempt();
         if let Some((_, ended)) = self.asking.take_if(|(asked, _)| Some(&*asked) != attempt) {
             ended.cancel();
@@ -496,7 +509,7 @@ fn run<B: LeasedBackend + 'static>(
     store: &SharedStore<B>,
     authorize: Authorize,
     font: text::Font,
-    channels: worker::Channels,
+    #[cfg_attr(not(feature = "event-streams"), allow(unused_mut))] mut channels: worker::Channels,
     size: (u32, u32),
     dev: bool,
     #[cfg(feature = "script")] calls: Option<Calls>,
@@ -506,9 +519,16 @@ fn run<B: LeasedBackend + 'static>(
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
     let row = font.row;
+    #[cfg(feature = "event-streams")]
+    let streams = streams::Streams::new(std::mem::take(&mut channels.streams));
+    #[cfg(feature = "event-streams")]
+    let rows = streams
+        .as_ref()
+        .map_or_else(String::new, |s| s.rows.clone());
     let opener: exact_auth_door::Opener = Rc::new(move |selection, launch| {
         let links = api::account::links(selection.plan().plan());
-        origin::open_collecting(
+        #[allow(unused_mut)]
+        let mut engine = origin::open_collecting(
             selection,
             &font,
             size,
@@ -516,7 +536,10 @@ fn run<B: LeasedBackend + 'static>(
             launch,
             #[cfg(test)]
             |_| {},
-        )
+        )?;
+        #[cfg(feature = "event-streams")]
+        engine.declare_event_streams(&rows);
+        Ok(engine)
     });
     let tx = channels.input.clone();
     let wake = Arc::new(move || {
@@ -546,6 +569,8 @@ fn run<B: LeasedBackend + 'static>(
         dev,
         prompt: 0,
         retry_generation: None,
+        #[cfg(feature = "event-streams")]
+        streams,
     };
     session.settle()?;
     worker::drive::<false, _>(

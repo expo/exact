@@ -102,7 +102,8 @@ impl Account {
         Ok(format!("org.exact3.{role}.p{:x}.{id}", scope.finalize()))
     }
 
-    fn plan(&self) -> Result<Plan, String> {
+    /// `streams` holds the declared streams, a line for each.
+    fn plan(&self, streams: &str) -> Result<Plan, String> {
         let envelope = CollectionPlan::decode_with_account(
             &self.envelope,
             Admission::Open,
@@ -140,6 +141,18 @@ impl Account {
         let profile = format!("{issuer}/api/me");
         let bearer = format!("Bearer {{secret:{}}}", auth.access_secret);
         for request in &plan.fetches {
+            if super::read_url(plan.str(request.url))
+                && super::streams::opened(streams, plan, &request)
+            {
+                let kept = format!("{{secret:{}}}", auth.access_secret);
+                let secret = |value: &str| value.contains("{secret:");
+                let mut values = plan.fetch_parts(request.headers).map(|(_, value)| value);
+                let home = plan.str(request.url).starts_with(&format!("{issuer}/"));
+                if values.any(|v| secret(v) && !home || secret(&v.replace(&kept, ""))) {
+                    return Err("A Linux stream sends only auth.secret, and only to an address at the declared issuer.".into());
+                }
+                continue;
+            }
             if plan.str(request.method) != "GET"
                 || plan.str(request.url) != profile
                 || !plan.str(request.body).is_empty()
@@ -212,6 +225,7 @@ pub fn describe(
         dev,
         #[cfg(feature = "script")]
         None,
+        "",
     )
 }
 
@@ -221,6 +235,7 @@ pub fn prepare(
     auth: AuthConfig,
     dev: bool,
     #[cfg(feature = "script")] module: Option<Vec<u8>>,
+    streams: &str,
 ) -> Result<(App, Plan), String> {
     let project = if dev {
         let path = root.canonicalize().map_err(|e| e.to_string())?;
@@ -238,8 +253,9 @@ pub fn prepare(
         #[cfg(feature = "script")]
         module,
     };
-    let plan = account.plan()?;
-    let app = describe_inner(root, &plan, dev, Some(Payload::Account(Box::new(account))))?;
+    let plan = account.plan(streams)?;
+    let mut app = describe_inner(root, &plan, dev, Some(Payload::Account(Box::new(account))))?;
+    app.streams = streams.into();
     check(&app, get(&app)?.project.as_deref())?;
     Ok((app, plan))
 }
@@ -276,7 +292,7 @@ pub fn decode_with_plan(bytes: &[u8]) -> Result<(App, Plan), String> {
         bytes
     };
     account.envelope = bytes.to_vec();
-    let plan = account.plan()?;
+    let plan = account.plan(&header.app.streams)?;
     check(&header.app, account.project.as_deref())?;
     header.app.payload = Some(Payload::Account(Box::new(account)));
     let app = validate_header::<false, false>(header, &plan)?;

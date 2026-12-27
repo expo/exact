@@ -65,6 +65,10 @@ fn seeded_account_open_observes_close_and_latest_size() {
 }
 
 fn north(step: &SignInStep) -> Result<Proof, AuthError> {
+    granted(step, "north")
+}
+
+fn granted(step: &SignInStep, account: &str) -> Result<Proof, AuthError> {
     let SignInStep::Authorize { url } = step else {
         panic!("Notes signs in through the browser")
     };
@@ -75,7 +79,7 @@ fn north(step: &SignInStep) -> Result<Proof, AuthError> {
         .timeout_global(Some(Duration::from_secs(5)))
         .build()
         .new_agent();
-    let reply = provider.get(url).query("account", "north").call().unwrap();
+    let reply = provider.get(url).query("account", account).call().unwrap();
     let callback = reply.headers()["Location"].to_str().unwrap();
     Ok(Proof::Callback(callback.to_owned()))
 }
@@ -180,6 +184,118 @@ fn a_password_opens_the_account_and_its_sheet_ends_with_the_attempt() {
     assert!(served.iter().all(|r| r.path != "/oauth/authorize"));
     let grants = served.iter().filter(|r| r.path == "/oauth/token");
     assert_eq!(grants.map(|r| r.status).collect::<Vec<_>>(), [400, 200]);
+    send(Action::End);
+    worker.join().unwrap().unwrap();
+}
+
+/// A stream carries the token of the account on the screen. What the last account's connection
+/// still sends reaches nobody.
+#[cfg(feature = "event-streams")]
+#[test]
+fn a_stream_follows_the_account_and_drops_the_last_ones_events() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let server = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let declared = format!(
+        "source edits() -> Profile:\n  url \"http://{}/edits\"\n  header \"Authorization\" \"Bearer {{secret:auth.access_token}}\"\n\ncollection notes",
+        server.local_addr().unwrap()
+    );
+    let source = fixture::NOTES
+        .replacen("collection notes", &declared, 1)
+        .replacen(
+            "  resource wall",
+            "  state log = \"\"\n  resource event = edits() when account.state == \"signed-in\" as shape Profile else empty(subject=\"\")\n  resource wall",
+            1,
+        )
+        .replacen(
+            "  action typeDraft",
+            "  action record:\n    log = log + event.subject + \"|\"\n  action typeDraft",
+            1,
+        )
+        .replacen(
+            "    column gap=8:\n",
+            "    column gap=8:\n      button `Heard ${log}`\n",
+            1,
+        );
+    let fixture = fixture::notebook(&source).unwrap();
+    let issuer = fixture.config.auth.issuer.clone();
+    let (mut channels, mut pages) = origin::tests::channels(
+        Default::default(),
+        #[cfg(feature = "commands")]
+        true,
+    );
+    channels.streams = "event record - - 60000 0 0".into();
+    let input = channels.input.clone();
+    let accounts = Mutex::new(vec!["south", "north"]);
+    let authorize: Authorize = Arc::new(move |step, _| {
+        let account = accounts.lock().unwrap().pop().unwrap();
+        granted(step, account)
+    });
+    let config = fixture.config;
+    let worker = std::thread::spawn(move || {
+        let font = text::Font {
+            row: 20.,
+            round: true,
+            theme: Some(pango::FontDescription::from_string("Sans 12")),
+        };
+        run(
+            config,
+            &SharedStore::new(OAuthMemoryStore::new()),
+            authorize,
+            font,
+            channels,
+            (540, 480),
+            false,
+            #[cfg(feature = "script")]
+            None,
+        )
+    });
+    let agent = reads::agent();
+    // The provider says whose token the connection carries.
+    let connect = |account: &str| {
+        let (mut stream, _) = server.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(8)))
+            .unwrap();
+        let lines = BufReader::new(&stream).lines().map(Result::unwrap);
+        let lines: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+        let bearer = lines.iter().find_map(|line| {
+            let (name, value) = line.split_once(": ")?;
+            name.eq_ignore_ascii_case("authorization").then_some(value)
+        });
+        let profile = agent.get(format!("{issuer}/api/me"));
+        let reply = profile.header("Authorization", bearer.unwrap()).call();
+        let body = reply.unwrap().body_mut().read_to_vec().unwrap();
+        assert!(api::account::profile_matches(&body, account), "{account}");
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+        stream.write_all(head.as_bytes()).unwrap();
+        stream
+    };
+    let event = |text: &str| format!("data: {{\"subject\":\"{text}\"}}\n\n");
+    let send = |action| input.send(action).unwrap();
+    let mut shown = page(&mut pages);
+    let mut until = |shown: &Frame, press: Option<&str>, next: &str| {
+        send(Action::Presented(shown.receipt.id));
+        if let Some(name) = press {
+            send(Action::Press(target(shown, name).unwrap()));
+        }
+        wait_for(&input, &mut pages, |f| target(f, next).is_some())
+    };
+    shown = until(&shown, Some("Sign in"), "Profile north");
+    let mut first = connect("north");
+    for text in ["one", "two"] {
+        first.write_all(event(text).as_bytes()).unwrap();
+    }
+    shown = until(&shown, None, "Heard one|two|");
+    shown = until(&shown, Some("Sign out"), "Sign in");
+    let _ = first.write_all(event("late").as_bytes());
+    // A socket that a shutdown cut off can read as reset.
+    let reset = |e: std::io::Error| e.kind() == std::io::ErrorKind::ConnectionReset;
+    let end = first.read(&mut [0]);
+    assert!(end.map_or_else(reset, |n| n == 0), "it stayed open");
+    shown = until(&shown, Some("Sign in"), "Profile south");
+    let mut second = connect("south");
+    second.write_all(event("three").as_bytes()).unwrap();
+    until(&shown, None, "Heard three|");
     send(Action::End);
     worker.join().unwrap().unwrap();
 }

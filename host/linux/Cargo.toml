@@ -250,7 +250,7 @@ loopback = ["dep:ureq"]
 # The read carrier without a desktop presenter (LLP 1197 D1).
 web-reads = ["http-tls", "dep:exact-linux-api"]
 # The streams that `event_streams` declares (LLP 1016.000 D11).
-event-streams = ["http-tls", "dep:exact-linux-api", "exact-linux-api/event-streams", "exact-core-engine/event-streams"]
+event-streams = ["http-tls", "dep:exact-linux-api", "exact-linux-api/event-streams", "exact-core-engine/event-streams", "exact-engine-origin?/event-streams"]
 # Those that open a WebSocket (LLP 1016.000 D14).
 socket-streams = ["event-streams", "exact-linux-api/socket-streams", "exact-core-engine/socket-streams", "dep:base64", "dep:ring", "dep:rustls", "dep:rustls-platform-verifier"]
 # Writes and sample rows over storage that the host supplies.

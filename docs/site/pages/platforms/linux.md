@@ -62,7 +62,7 @@ An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-decl
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,event-streams,wayland-desktop --bins
 ```
 
-The feature enlarges every app you build. Leave it out if none of your apps declares a stream.
+The feature enlarges every app you build. Leave it out if none of your apps declares a stream. For an app with an account, add `account` to the features. Its stream can [send the sign-in credential](../../../@main/web/DATA.md#follow-a-declared-stream).
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
 

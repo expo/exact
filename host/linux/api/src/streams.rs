@@ -12,7 +12,7 @@ pub const SOCKETS: &str = "+sockets";
 
 pub const SOCKETS_REPAIR: &str = "This presenter was built without WebSocket streams. Install it again with the `socket-streams` Cargo feature.";
 
-const REFUSAL: &str = "This Linux window reads no stream. An app reads none with sample rows, app.ts, a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Leave one of them out on Linux, or remove event_streams.";
+const REFUSAL: &str = "This Linux window reads no stream. An app reads none with sample rows, a collection without an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Leave one of them out on Linux, or remove event_streams.";
 
 /// The declared resources, one on each line. A resource that reads a WebSocket has ` socket` after
 /// its name, as in the rows that the build puts in place of these.
@@ -36,10 +36,15 @@ pub(super) fn admit(app: &App, presenter: Provider) -> Result<(), String> {
     if app.streams.is_empty() {
         return Ok(());
     }
-    if !matches!(
-        presenter.base(),
-        Reads | Sends | ReadsCommands | SendsCommands
-    ) {
+    let reads = match presenter.base() {
+        Reads | Sends | ReadsCommands | SendsCommands => true,
+        #[cfg(feature = "script")]
+        Script | Documents => true,
+        #[cfg(feature = "account")]
+        Account => true,
+        _ => false,
+    };
+    if !reads {
         return Err(REFUSAL.into());
     }
     if cfg!(not(feature = "event-streams")) {
@@ -82,9 +87,32 @@ pub fn declared_url(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
     }
 }
 
-/// Whether only `streams` use this source. The reader of a stream sends its headers. No other
-/// request of a desktop window has any, and none can replace a secret.
+/// Whether `request` opens one of `streams`, and nothing else does.
+#[cfg(any(feature = "script", feature = "account"))]
+pub(super) fn opened(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
+    plan.str(request.method) == "GET"
+        && plan.str(request.body).is_empty()
+        && declared_url(streams, plan, request)
+        && only_streamed(streams, plan, request)
+}
+
+/// Whether each request of `plan` opens one of the app's streams, or is a message on one.
+#[cfg(feature = "script")]
+pub(super) fn only(app: &App, plan: &Plan) -> bool {
+    plan.fetches.iter().all(|r| {
+        socket_message(&app.streams, plan, &r)
+            || opened(&app.streams, plan, &r) && sends_headers(&app.streams, plan, &r)
+    })
+}
+
+/// Whether only `streams` use this source, without a secret. The reader of a stream sends its
+/// headers. No other request of a desktop window has any, and only an account fills a secret.
 pub fn sends_headers(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
+    let mut headers = plan.fetch_parts(request.headers);
+    only_streamed(streams, plan, request) && headers.all(|(_, value)| !value.contains("{secret:"))
+}
+
+fn only_streamed(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
     let Some(source) = plan.sources.get(request.source.0 as usize) else {
         return false;
     };
@@ -102,9 +130,5 @@ pub fn sends_headers(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
             .flatten()
             .any(|i| i.op == Opcode::Send && i.args[1] == u64::from(source.name.0))
     });
-    let mut headers = plan.fetch_parts(request.headers);
-    readers.peek().is_some()
-        && readers.all(|r| streamed(plan.str(r.name)))
-        && !sent
-        && headers.all(|(_, value)| !value.contains("{secret:"))
+    readers.peek().is_some() && readers.all(|r| streamed(plan.str(r.name))) && !sent
 }
