@@ -375,7 +375,18 @@ fn ios_module_refusal(
             calls.insert(format!("`{name}` from `{package}`"));
         }
     }
+    let blur = calls.len() == 1 && calls.contains("`dismiss` from `@exact/keyboard`");
     let calls = calls.into_iter().collect::<Vec<_>>().join(", ");
+    if blur {
+        let repair = "Call `blur()`, which needs no package and works on every host.";
+        let message = format!("The iOS host has no linked provider for {calls}. {repair}");
+        return host_finding(
+            message,
+            Some("modules.send".into()),
+            Some(repair.into()),
+            ranges,
+        );
+    }
     let repair = "Create an app-owned module with `exact module new <slug>`. Implement the operation in `modules/<slug>/ios/` and import it from `local/<slug>`.";
     let message = format!(
         "The iOS host has no linked provider for {calls}. Grants cannot add a provider. {repair}"
