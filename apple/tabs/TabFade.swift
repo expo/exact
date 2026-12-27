@@ -24,7 +24,7 @@ private final class TabVisibility {
       page, TabVisibility.address(), hidden, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
   // A staged pop starts after the applier finishes.
-  return pending != nil || nav.tabBarController?.isTabBarHidden == hidden
+  return pending != nil
 }
 
 @MainActor func prepareTabFade(
@@ -38,6 +38,8 @@ private final class TabVisibility {
   let change = nav.transitionCoordinator
   guard change?.isCancelled != true else { return }
   var hidden = bar.hidden != 0
+  // A link can open a stack before its root has appeared. The scene only gives us
+  // the current bar, so keep it until Back commits if the root has no history.
   if let from = change?.viewController(forKey: .from), !nav.viewControllers.contains(from),
     let previous = objc_getAssociatedObject(page, TabVisibility.address()) as? Bool
   {
@@ -45,17 +47,10 @@ private final class TabVisibility {
   }
   guard tabs.isTabBarHidden != hidden else { return }
   UIView.performWithoutAnimation {
-    let fade = change?.isAnimated == true && !UIAccessibility.isReduceMotionEnabled
-    let ghost = fade && hidden ? tabs.barSnapshot() : nil
-    tabs.setTabBarHidden(hidden, animated: false)
+    let (target, finish) = tabs.beginTabFade(
+      hidden: hidden, animated: change?.isAnimated == true,
+      reduceMotion: UIAccessibility.isReduceMotionEnabled)
     guard let change else { return }
-    let reveal = fade && !hidden ? tabs.barReveal() : nil
-    let target = ghost ?? reveal?.view
-    func finish(_ cancelled: Bool) {
-      ghost?.removeFromSuperview()
-      reveal?.restore()
-      if cancelled { tabs.setTabBarHidden(!hidden, animated: false) }
-    }
     let enabled = UIView.areAnimationsEnabled
     UIView.setAnimationsEnabled(true)
     defer { UIView.setAnimationsEnabled(enabled) }
@@ -69,6 +64,22 @@ private final class TabVisibility {
 }
 
 extension PageTabController {
+  @available(iOS 18, *)
+  func beginTabFade(hidden: Bool, animated: Bool, reduceMotion: Bool) -> (UIView?, (Bool) -> Void) {
+    let fade = animated && !reduceMotion
+    let ghost = fade && hidden ? barSnapshot() : nil
+    setTabBarHidden(hidden, animated: false)
+    let reveal = fade && !hidden ? barReveal() : nil
+    return (
+      ghost ?? reveal?.view,
+      { cancelled in
+        ghost?.removeFromSuperview()
+        reveal?.restore()
+        if cancelled { self.setTabBarHidden(!hidden, animated: false) }
+      }
+    )
+  }
+
   private var outline: CGRect {
     if #available(iOS 27, *) {
       let items = tabs.compactMap { $0.frame(in: view) }.filter { !$0.isEmpty }
@@ -79,6 +90,7 @@ extension PageTabController {
         return buttons.insetBy(dx: -inset, dy: -inset)
       }
     }
+    guard tabBar.superview != nil else { return .zero }
     // Before UIKit exposed tab frames, the glass group itself supplied the outline.
     if #available(iOS 26, *),
       let group = tabBar.subviews.first(where: {
@@ -111,6 +123,7 @@ extension PageTabController {
     guard let page = selectedViewController?.viewIfLoaded else { return nil }
     view.layoutIfNeeded()
     let box = outline
+    guard !box.isEmpty else { return nil }
     if box.width >= box.height {
       // A floating bar on a wide screen can live outside UITabBar.
       let center = CGPoint(x: box.midX, y: box.midY)
@@ -128,8 +141,11 @@ extension PageTabController {
     guard #available(iOS 27, *), let holder = columnHost(), holder.layer.mask == nil else {
       return nil
     }
+    return columnReveal(holder, rect: holder.convert(box, from: view))
+  }
+
+  func columnReveal(_ holder: UIView, rect: CGRect) -> (view: UIView, restore: () -> Void) {
     let mask = UIView(frame: holder.bounds)
-    let rect = holder.convert(box, from: view)
     let path = UIBezierPath(rect: mask.bounds)
     path.append(UIBezierPath(rect: rect))
     let outside = CAShapeLayer()

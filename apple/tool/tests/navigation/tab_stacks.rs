@@ -871,6 +871,36 @@ fn the_bar_fades_with_the_pages() {
                 "bar appeared at once",
             ),
             (
+                "guard",
+                "if !deferred {",
+                "if wasHidden != hidden && !deferred {",
+                "Back ignored the guard",
+            ),
+            (
+                "early-pop",
+                "return pending != nil",
+                "return false",
+                "staged pop revealed the bar early",
+            ),
+            (
+                "cancel",
+                "if cancelled { self.setTabBarHidden",
+                "if false { self.setTabBarHidden",
+                "cancelled swipe kept the preview",
+            ),
+            (
+                "motion",
+                "animated && !reduceMotion",
+                "animated",
+                "Reduce Motion copied the bar",
+            ),
+            (
+                "shared-mask",
+                "outside.fillRule = .evenOdd",
+                "outside.fillRule = .nonZero",
+                "column mask did not isolate the tabs",
+            ),
+            (
                 "misses-back",
                 "hidden = previous",
                 "_ = previous",

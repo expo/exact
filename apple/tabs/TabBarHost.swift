@@ -322,10 +322,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     #endif
     let deferred = rememberTabVisibility(session, bar)
     hidden = bar.hidden != 0
-    if wasHidden != hidden && !deferred {
+    if !deferred {
       if #available(iOS 18.0, *) {
-        tbc.setTabBarHidden(hidden, animated: false)
-      } else {
+        if tbc.isTabBarHidden != hidden { tbc.setTabBarHidden(hidden, animated: false) }
+      } else if tbc.tabBar.isHidden != hidden {
         tbc.tabBar.isHidden = hidden
       }
     }

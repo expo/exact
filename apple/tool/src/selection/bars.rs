@@ -247,13 +247,16 @@ fn in_bar(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 /// The scene hides a native bar when its list or a box around it stops displaying.
-pub fn tab_fade(plan: &Plan) -> bool {
+pub fn tab_fade(plan: &Plan, navigation: bool, reloadable: bool) -> bool {
+    if !navigation || reloadable {
+        return navigation;
+    }
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
     let hides = |id| {
         node_styles(plan, &plan.node(id)).any(|b| {
             b.is_style(StyleId::Display)
-                && literal_string(plan, b.expr).is_none()
+                && (plan.node(id).arm.is_some() || literal_string(plan, b.expr).is_none())
                 && may_return_word(plan, &b, "none")
         })
     };
