@@ -674,13 +674,10 @@ pub fn follows_box_around(p: &Plan, b: &BindingsRow) -> bool {
 
 /// Whether this style can read the display's corner radius.
 pub fn reads_display_corner(p: &Plan, b: &BindingsRow) -> bool {
+    // CSS allows a comment before the name, and its first `-` as an escape.
     let reads = |word: &str| {
         let word = word.to_ascii_lowercase();
-        let mut calls = word.split("env(").skip(1);
-        calls.any(|call| {
-            call.trim_start()
-                .starts_with("-exact-display-corner-radius")
-        })
+        word.contains("env(") && word.contains("exact-display-corner-radius")
     };
     b.kind == BindingKind::Style && can_say(p, b, reads)
 }

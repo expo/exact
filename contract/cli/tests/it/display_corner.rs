@@ -14,6 +14,8 @@ fn ios_names_the_radius_it_does_not_report() {
     for (index, style) in [
         r#"border-radius="env(-exact-display-corner-radius, 0px)""#,
         r#"border-radius="ENV( -exact-display-corner-radius )""#,
+        r#"border-radius="env(/* glass */ -exact-display-corner-radius, 0px)""#,
+        r#"border-radius="env(\\2d exact-display-corner-radius, 0px)""#,
         r#"border-radius="max(16px, env(-exact-display-corner-radius, 0px) - 8px)""#,
         r#"border-top-left-radius="calc(env(-exact-display-corner-radius, 8px) - 8px)""#,
         r#"border-radius=(round ? "env(-exact-display-corner-radius, 0px)" : 0)"#,
@@ -53,15 +55,35 @@ fn ios_names_the_radius_it_does_not_report() {
 }
 
 #[test]
-fn a_terminal_and_a_native_button_take_the_fallback() {
+fn a_terminal_takes_the_fallback() {
     let radius = r#"border-radius="env(-exact-display-corner-radius, 8px)""#;
     contract::compile_terminal(&format!(
         "component App:\n  view:\n    column {radius}:\n      text \"One\"\n"
     ))
     .unwrap();
-    let button = app("").replace(
-        "press=flip",
-        &format!("press=flip appearance=\"auto\" {radius}"),
-    );
-    compile(&button).unwrap();
+}
+
+#[test]
+fn a_native_button_takes_every_radius_that_is_the_same_in_all_corners() {
+    let button = |radius: &str| {
+        let style = format!("press=flip appearance=\"auto\" border-radius=\"{radius}\"");
+        compile(&app("").replace("press=flip", &style))
+    };
+    for radius in [
+        "env(-exact-display-corner-radius, 8px)",
+        "ENV( -exact-display-corner-radius , 8px )",
+        "max(16px, env(-exact-display-corner-radius, 0px) - 8px)",
+        "calc(env(-exact-display-corner-radius, 8px) / 2)",
+    ] {
+        button(radius).unwrap_or_else(|e| panic!("{radius}: {e}"));
+    }
+    for radius in [
+        "8px 4px",
+        "8px/4px",
+        "env(-exact-display-corner-radius, 8px) 4px",
+        "calc(8px / 2) / 4px",
+    ] {
+        let error = button(radius).unwrap_err();
+        assert_eq!(error.id, "lower-button-style-attr", "{radius}: {error}");
+    }
 }

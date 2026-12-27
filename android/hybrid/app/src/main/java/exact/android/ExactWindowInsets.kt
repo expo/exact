@@ -94,8 +94,11 @@ internal open class ExactWindowInsets(
         } else {
             readLegacyInsets(view, insets)
         }
+        // A report of the new size takes the new radius along.
+        val before = current
+        val corner = DISPLAY_CORNER && readCorner(view, insets, density)
         updateSize(view)
-        if (DISPLAY_CORNER && readCorner(view, insets, density)) onResize(current)
+        if (corner && current === before) onResize(current)
     }
 
     protected open fun updateSize(view: View) {

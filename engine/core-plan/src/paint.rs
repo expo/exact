@@ -312,6 +312,11 @@ macro_rules! pair {
     };
 }
 
+/// A percentage of each side of a box, which stays finite.
+fn percent_of(size: [f32; 2], percent: f32) -> [f32; 2] {
+    size.map(|side| (f64::from(side) * f64::from(percent) / 100.).min(f64::from(f32::MAX)) as f32)
+}
+
 macro_rules! corner {
     ($name:ident, $value:ident, $apply:expr) => {
         pub fn $name(i: u8, n: u32) -> Self {
@@ -482,9 +487,7 @@ impl PaintOp {
         out.corners_written = true;
     });
     corner!(percent, Percent, |out, [n, _], [i, _], basis| {
-        out.corners[i as usize] = basis.size.map(|v| {
-            (f64::from(v) * f64::from(f32::from_bits(n)) / 100.).min(f64::from(f32::MAX)) as f32
-        });
+        out.corners[i as usize] = percent_of(basis.size, f32::from_bits(n));
         out.corners_written = true;
     });
     pub fn rem(i: u8, n: f32) -> Option<Self> {

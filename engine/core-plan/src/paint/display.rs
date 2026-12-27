@@ -40,8 +40,8 @@ fn read<const CORNER: usize, const PERCENT: bool>(
     let [least, without] = behind.map(f32::from_bits);
     let reported = basis.core.layout_env().and_then(|env| env.display_corner);
     out.corners[CORNER] = match reported {
-        Some(display) => [(by * display + plus).max(least); 2],
-        None if PERCENT => basis.size.map(|side| side * without / 100.),
+        Some(display) => [(by * display + plus).max(least).min(f32::MAX); 2],
+        None if PERCENT => super::percent_of(basis.size, without),
         None => [without; 2],
     };
     out.corners_written = true;

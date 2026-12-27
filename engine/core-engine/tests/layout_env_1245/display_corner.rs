@@ -69,6 +69,11 @@ fn a_corner_takes_the_fallback_until_the_host_reports_a_radius() {
         ("env(-exact-display-corner-radius, 0px)", [0., 48., 10.]),
         ("env(-exact-display-corner-radius, 0)", [0., 48., 10.]),
         ("env(-exact-display-corner-radius, 25%)", [50., 48., 10.]),
+        ("env(-exact-display-corner-radius, 1e38%)", [2e38, 48., 10.]),
+        (
+            "env(-exact-display-corner-radius, 3e38%)",
+            [f32::MAX, 48., 10.],
+        ),
         ("env(-exact-display-corner-radius)", [0., 48., 10.]),
         (
             "max(12px, env(-exact-display-corner-radius, 7px))",
@@ -196,4 +201,43 @@ fn a_length_reads_the_radius_as_a_corner_does() {
 fn an_app_that_does_not_read_the_radius_publishes_nothing() {
     let mut shown = Shown::open(&card("border-radius=6"));
     assert!(shown.report(Some(48.)).is_empty());
+}
+
+/// A native button without a fill has its radius in its face and no paint row.
+#[cfg(exact_native)]
+#[test]
+fn a_native_button_follows_the_radius_back_and_stays_still_otherwise() {
+    use exact_scene::ButtonFace;
+    let mut shown = Shown::open(
+        r#"      button appearance="auto" width=100 height=40 border-radius="env(-exact-display-corner-radius, 0px)" testId="plain"
+        text "Plain"
+      button appearance="auto" width=100 height=40 border-radius="env(-exact-display-corner-radius, 25%)" testId="wide"
+        text "Wide"
+      view width="calc(env(safe-area-inset-top) + 10px)" height=10 testId="other"
+"#,
+    );
+    let buttons = ["plain", "wide"].map(|id| shown.node(id));
+    let radii = |shown: &Shown| {
+        buttons.map(|id| shown.scene.row::<ButtonFace>(id).unwrap().0.corner_radius)
+    };
+    assert_eq!(radii(&shown), [0., 25.]);
+    for radius in [Some(48.), None, Some(10.), Some(0.), None] {
+        shown.report(radius);
+        let expected = radius.map_or([0., 25.], |n| [n; 2]);
+        assert_eq!(radii(&shown), expected, "{radius:?}");
+        // A change of another box leaves both buttons out of the revision.
+        for top in [20., 0.] {
+            let mut sample = sample_at(390., 844.);
+            sample.safe_area.top = top;
+            assert_eq!(shown.engine.resize_with_sample(sample), Verdict::Accepted);
+            let revision = shown.engine.take_revision().unwrap().unwrap();
+            let header = &revision.header;
+            let ack = Acknowledgement::new(header.session, header.revision, header.generation);
+            shown.scene.apply(&revision).unwrap();
+            assert_eq!(shown.engine.acknowledge(ack), Verdict::Accepted);
+            let sent = revision.nodes.iter().map(|node| node.node);
+            assert!(sent.clone().count() > 0);
+            assert!(sent.clone().all(|id| !buttons.contains(&id)), "{radius:?}");
+        }
+    }
 }
