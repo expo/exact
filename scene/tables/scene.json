@@ -963,7 +963,7 @@
     {
       "name": "selectionMode",
       "uikit": "",
-      "source": "A row exposes a native selection circle while its list is editing (LLP 1172.002 E4)."
+      "source": "A row exposes a native selection circle while its list is editing (LLP 1172.002 E4). On AppKit the list has it while its `delete` has a selection (LLP 1258.001)."
     },
     {
       "name": "defaultFocus",

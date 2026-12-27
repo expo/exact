@@ -2,6 +2,8 @@
 use super::*;
 use crate::{CoreFault, CoreSession, CoreVerdict, RefusalCause};
 
+mod moves;
+
 /// Every box is 100 points wide at its declared height; a scroll box's port is inset
 /// by its layout border.
 #[derive(Default)]
@@ -876,72 +878,6 @@ fn nested_row_deletions_check_each_slot_and_cut_only_contiguous_runs() {
     .unwrap();
     assert_eq!(rows(&s, p), [before[0], before[35]]);
     assert_eq!(rendered(&s, p), [before[0], before[35], tail]);
-}
-
-#[test]
-fn retained_offsets_match_full_cascades_and_restore_on_refusal() {
-    let mut s = CoreSession::new(17);
-    s.set_layout_driver(Some(Box::new(MockDriver::default())));
-    let id = s
-        .turn(|t| {
-            t.layout_node(
-                "",
-                None,
-                LayoutKind::Container,
-                Constraints::new(6400, 6400),
-                StyleSite::default(),
-            )
-        })
-        .unwrap();
-    let px = |v| Some(StyleOperand::Value(StyleValue::Length(v)));
-    let move_to = |t: &mut crate::Turn<'_>, x, y| {
-        t.with_style_run(id, None, 2, |t| {
-            t.set_style_value(id, StylePropId::LEFT, px(x))?;
-            t.set_style_value(id, StylePropId::TOP, px(y))
-        })
-    };
-    s.turn(|t| move_to(t, 90, 25)).unwrap();
-    let initial = s.layout.style(id).unwrap().clone();
-    let before = s.layout.recomputed;
-    s.turn(|t| move_to(t, -31, 17)).unwrap();
-    let retained = s.layout.style(id).unwrap().clone();
-    assert_ne!(initial, retained);
-    assert_eq!(s.layout.recomputed, before);
-    // Seed the same edit outside the block. Each setter runs the full cascade.
-    s.turn(|t| {
-        t.set_style_value(id, StylePropId::LEFT, px(90))?;
-        t.set_style_value(id, StylePropId::TOP, px(25))
-    })
-    .unwrap();
-    assert_eq!(*s.layout.style(id).unwrap(), initial);
-    assert_eq!(s.layout.recomputed, before + 2);
-    s.turn(|t| {
-        t.set_style_value(id, StylePropId::LEFT, px(-31))?;
-        t.set_style_value(id, StylePropId::TOP, px(17))
-    })
-    .unwrap();
-    assert_eq!(*s.layout.style(id).unwrap(), retained);
-    assert!(s.turn(|t| move_to(t, 32, i32::MIN)).is_err());
-    assert_eq!(*s.layout.style(id).unwrap(), retained);
-    let refused = s.turn(|t| {
-        move_to(t, 7, 22)?;
-        Err::<(), _>(CoreFault::BudgetExceeded)
-    });
-    assert!(refused.is_err());
-    assert_eq!(*s.layout.style(id).unwrap(), retained);
-    let before = s.layout.recomputed;
-    s.turn(|t| {
-        t.with_style_run(id, None, 3, |t| {
-            t.set_style_value(id, StylePropId::LEFT, None)?;
-            t.set_style_value(id, StylePropId::TOP, px(50))?;
-            t.set_style_value(id, StylePropId::WIDTH, px(37))
-        })
-    })
-    .unwrap();
-    assert_eq!(s.layout.recomputed, before + 1);
-    let final_style = s.layout.style(id).unwrap();
-    assert_eq!(final_style.insets[3], StyleValue::Auto);
-    assert_eq!(final_style.width, StyleValue::Length(37));
 }
 
 #[test]

@@ -228,7 +228,7 @@ internal class ExactNativeViewHost private constructor(
             b.drawInRow(canvas, canvasView.gestureTransform(nodeId).drawnOpacity(scene.nodes[nodeId]?.opacity ?: 1f))
             return ExactCanvasView.PUNCH_SKIP_HIDDEN
         }
-        return punchClipScratch.clipOutAll(canvas, b.canvasPunchExclusions, density, wPx, hPx)
+        return b.fitHole(canvas, density, punchClipScratch)
     }
 
     /**
@@ -506,12 +506,13 @@ internal class ExactNativeViewHost private constructor(
         val visibleIds = ArrayList<Int>(paintOrder.size)
         val visibleSet = HashSet<Int>(paintOrder.size)
         occlusionCache.clear()
+        occlusionCache.density = density
 
         for (id in paintOrder) {
             val spec = specs[id] ?: continue
             val node = scene.nodes[id] ?: continue
             fun project(transformFor: (Int) -> GestureController.TransformState?) = projectNativeViewGeometry(
-                scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, transformFor,
+                scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, density, transformFor,
             )
             var projection = project(canvasView::gestureTransform) ?: continue
             val ownSurface = !projection.supportsSeparateSurface() && resolveFactory(spec.tag).requiresSeparateSurface()
@@ -1014,11 +1015,7 @@ internal class ExactNativeViewHost private constructor(
                 binding.clipQuadPx = null
                 binding.container.setClipQuadPx(null)
             }
-            val l = (projection.localClipLeftDp * density).roundToInt().coerceIn(0, widthPx)
-            val t = (projection.localClipTopDp * density).roundToInt().coerceIn(0, heightPx)
-            val r = (projection.localClipRightDp * density).roundToInt().coerceIn(l, widthPx)
-            val b = (projection.localClipBottomDp * density).roundToInt().coerceIn(t, heightPx)
-            val nextClip = if (l > 0 || t > 0 || r < widthPx || b < heightPx) Rect(l, t, r, b) else null
+            val nextClip = binding.clipOf(projection, density)
             if (binding.clipRect != nextClip) {
                 binding.clipRect = nextClip
                 binding.container.clipBounds = nextClip
@@ -1027,7 +1024,7 @@ internal class ExactNativeViewHost private constructor(
         }
 
         // A transformed widget pivots around its full, uncut box.
-        val viewportClip = if (projection.scale == 1f && projection.scaleY == 1f && projection.rotationDeg == 0f) binding.clipRect else null
+        val viewportClip = if (projection.isUpright()) binding.clipRect else null
         binding.viewport.place(leftPx, topPx, widthPx, heightPx, viewportClip)
 
         val backdropPlan = resolveNativeBackdropPlan(
@@ -1035,6 +1032,7 @@ internal class ExactNativeViewHost private constructor(
             nodeId = node.id,
             rootOverride = canvasView.renderRootOverride,
             hiddenReorderRowId = hiddenReorderRowId,
+            density = density,
             cache = occlusionCache,
             isVideoUnderlay = canvasView.videoLiveSpecCheck ?: { true },
             transformFor = transformFor,
@@ -1051,7 +1049,7 @@ internal class ExactNativeViewHost private constructor(
         )
         if (BORDER_PATTERNS) binding.container.setBorderPatterns(scene.borderPattern(node))
         val prevExcl = binding.canvasPunchExclusions
-        val nextExcl = backdropPlan.canvasPunchExclusions
+        val nextExcl = binding.fitCovers(projection, backdropPlan.canvasPunchExclusions, density)
         val punchExclChanged = prevExcl.size != nextExcl.size ||
             nextExcl.indices.any { !prevExcl[it].sameAs(nextExcl[it]) }
         binding.canvasPunchExclusions = nextExcl
@@ -1059,7 +1057,7 @@ internal class ExactNativeViewHost private constructor(
             backdropPlan.layers,
             density,
             backdropPlan.needsRootSaveLayer,
-            backdropPlan.finalCutouts,
+            binding.fitCovers(projection, backdropPlan.finalCutouts, density),
         )
         binding.container.contentAlpha = backdropPlan.contentAlpha
         val nextContainerAlpha = backdropPlan.containerAlpha
@@ -1490,10 +1488,10 @@ internal class ExactNativeViewHost private constructor(
 
         fun projectNativeViewGeometry(
             scene: SceneState, node: SceneNode, rootOverride: Int = 0, hiddenReorderRowId: Int = 0,
-            viewHeightDp: Float = 0f, viewWidthDp: Float = 0f,
+            viewHeightDp: Float = 0f, viewWidthDp: Float = 0f, density: Float = 0f,
             transformFor: (Int) -> GestureController.TransformState? = { null },
         ): NativeViewProjection? = projectNativeViewGeometryCore(
-            scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, transformFor,
+            scene, node, rootOverride, hiddenReorderRowId, viewHeightDp, viewWidthDp, density, transformFor,
         )
     }
 }

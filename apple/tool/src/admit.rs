@@ -579,12 +579,12 @@ pub fn check_ios_plan(
     }
     if canvas || has_world {
         check(exact_apple_stamp::classify::unlinked_list_selection(plan));
+        check(exact_apple_stamp::classify::unlinked_geometry(plan));
     }
     if standalone && tier2 {
         check(exact_apple_stamp::classify::tier2_atom_faces(plan));
     }
     if !standalone {
-        check(exact_apple_stamp::classify::unlinked_geometry(plan));
         check(exact_apple_stamp::classify::unlinked_wakelock(plan));
         check(exact_apple_stamp::classify::unlinked_sounds(plan));
         check(exact_apple_stamp::classify::unlinked_field_decorations(

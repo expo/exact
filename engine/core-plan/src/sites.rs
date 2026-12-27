@@ -543,6 +543,13 @@ pub fn handles(p: &Plan, node: &NodesRow, event: EventKind) -> bool {
     node.handlers.iter().any(|id| p.handler(id).event == event)
 }
 
+/// Whether code computes the `translate` of a box.
+pub fn computes_translate(p: &Plan) -> bool {
+    let mut bindings = p.bindings.iter();
+    bindings
+        .any(|b| b.style_id() == Some(StyleId::Translate) && crate::literal_value(p, &b).is_none())
+}
+
 /// Whether layout has to place the boxes of a column by what they are. A plan holds the word
 /// only for a gap: the compiler writes the system's padding as a number.
 pub fn needs_system_spacing(p: &Plan) -> bool {
