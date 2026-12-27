@@ -293,8 +293,19 @@ fi
 if [ "$origin_set" = "1" ]; then
     printf '%s\n%s\n' "$origin_from" "$origin_to" > "$stage/assets/exact-origin.txt"
 fi
+# The rows of `event_streams` in `app.json`, which the engine links. Cargo compiles it again for others.
+EXACT_EVENT_STREAMS=$(host_tool exact-android-tool event-streams "$stage/assets/app.plan" "$app_dir")
+export EXACT_EVENT_STREAMS
+has_event_streams=0
+if [ -n "$EXACT_EVENT_STREAMS" ]; then
+    has_event_streams=1
+    if [ "$installed$export_kit" != 0 ]; then
+        echo "event_streams needs an Android host of its own. Build this app from an Exact checkout without EXACT_ANDROID_EXPORT." >&2
+        exit 2
+    fi
+fi
 host_tool exact-android-tool \
-    gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" >/dev/null
+    gen-launch-exls "$stage/assets/app.plan" "$stage/assets/launch.exls" "$EXACT_EVENT_STREAMS" >/dev/null
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
@@ -504,6 +515,7 @@ fi
 for option in \
     "$has_catalogs:--cfg exact_localized" \
     "$has_wall_clock:--cfg exact_wall_clock" \
+    "$has_event_streams:--cfg exact_event_streams" \
     "$has_page:--cfg exact_page" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_resize:--cfg exact_geometry_observers" \
@@ -527,10 +539,13 @@ for option in \
     "$has_access_sets:--cfg exact_access_sets" \
     "$has_keyboard_dismissal:--cfg exact_keyboard_dismissal" \
     "$has_scroll_drags:--cfg exact_scroll_drags" \
+    "$has_tile_reorder:--cfg exact_tile_reorder" \
     "$has_snap_changes:--cfg exact_snap_changes" \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
     "$has_select:--cfg exact_select_control" \
     "$has_live_options:--cfg exact_live_options" \
+    "$has_option_groups:--cfg exact_option_groups" \
+    "$has_option_lines:--cfg exact_option_lines" \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
@@ -641,7 +656,7 @@ cargo_feature_flags=""
 if [ "$back_to_first_tab" = "1" ]; then
     cargo_feature_flags="--features back-to-first-tab"
 fi
-if [ "$has_native_views$has_local_calls" != "00" ]; then
+if [ "$has_native_views$has_local_calls$has_event_streams" != 000 ]; then
     cargo_feature_flags="$cargo_feature_flags --features app-modules"
     if [ "$profile" != host-dev ] && [ "$shared_streams" = 0 ]; then
         rustflags="--cfg exact_no_shared_streams $rustflags"
@@ -698,6 +713,7 @@ for option in \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
+    "$has_event_streams:streams:Java_exact_android_StreamNative_*;" \
     "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
@@ -973,6 +989,7 @@ for f in "$host_dir"/*.kt; do
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
             ;;
         ScrollDragsStub.kt) [ "$has_scroll_drags" = 0 ] || f="$host_dir/scroll/ScrollDrags.kt" ;;
+        TileReorderStub.kt) [ "$has_tile_reorder" = 0 ] || f="$host_dir/gestures/TileReorder.kt" ;;
         PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
         SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
@@ -1000,7 +1017,15 @@ for f in "$host_dir"/*.kt; do
         BoundDashesStub.kt) [ "$bound_dashes" = 0 ] || f="$host_dir/vectors/BoundDashes.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
         TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
-        SelectMenuStub.kt) [ "$has_select" != 1 ] || f="$host_dir/pickers/SelectMenu.kt" ;;
+        SelectMenuStub.kt)
+            if [ "$has_select" = 1 ]; then
+                groups=OptionGroupsStub lines=OptionLinesStub
+                [ "$has_option_groups" != 1 ] || groups=OptionGroups
+                [ "$has_option_lines" != 1 ] || lines=OptionLines
+                set -- "$@" "$host_dir/pickers/$groups.kt" "$host_dir/pickers/$lines.kt"
+                f="$host_dir/pickers/SelectMenu.kt"
+            fi
+            ;;
         InputEditText.kt) [ "$has_inputs" != 0 ] || f="$host_dir/fields/InputEditTextStub.kt" ;;
     esac
     if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then
@@ -1100,6 +1125,7 @@ for f in "$host_dir"/*.kt; do
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_app_http:ibex/AppHttp.kt" \
+        "$has_event_streams:streams/EventStreams.kt" \
         "$has_frames:ExactFrameHostStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
         "$has_audio:ExactAudioHostStub.kt" \

@@ -392,6 +392,16 @@ pub struct FieldChoice {
     pub enabled: bool,
 }
 
+impl FieldChoice {
+    /// The title and the line under it. The compiler joins the two with a tab and a line break.
+    pub fn lines(&self) -> (&str, Option<&str>) {
+        match self.title.split_once("\t\n") {
+            Some((title, line)) => (title, Some(line)),
+            None => (&self.title, None),
+        }
+    }
+}
+
 /// Milliseconds on the session clock at input admission.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(try_from = "ArrivalRecord", into = "ArrivalRecord")]

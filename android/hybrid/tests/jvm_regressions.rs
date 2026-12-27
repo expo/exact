@@ -26,6 +26,8 @@ mod links;
 mod app_files;
 #[path = "jvm/app_http.rs"]
 mod app_http;
+#[path = "jvm/event_streams.rs"]
+mod event_streams;
 #[cfg(exact_orientationlock)]
 #[path = "jvm/orientation.rs"]
 mod orientation;
@@ -208,6 +210,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/DatePickerTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SelectMenuTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/OptionMenusTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TogglesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SliderTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/TextSelectionTest.kt"));
@@ -283,6 +286,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/ScrollDragsTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/SnapChangesTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PullRefreshTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/TileReorderTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/ExitMotionTest.java"));
     gestures
         .push(root.join("android/hybrid/tests/jvm/gesture_stubs/exact/android/ExitNative.java"));
@@ -292,6 +296,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     gestures.push(root.join("android/hybrid/tests/jvm/CanvasContactTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/PressFeedbackTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/KeyframesTest.java"));
+    gestures.push(root.join("android/hybrid/tests/jvm/PhotoTimingTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/HoverLookTest.java"));
     gestures.push(root.join("android/hybrid/tests/jvm/WindowBarsTest.java"));
     let gesture_cp =
@@ -326,6 +331,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&gesture_run_cp)
             .arg("exact.android.StillUpdateTest"),
         "java StillUpdateTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&gesture_run_cp)
+            .arg("exact.android.OptionMenusTest"),
+        "java OptionMenusTest",
     );
     run_checked(
         jdk.command("java")
@@ -369,6 +381,9 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 | "ImageDataStub.kt"
                                 // It needs the page of an iframe.
                                 | "FrameTabsStub.kt"
+                                // They stand in for parts of SelectMenu.kt.
+                                | "OptionGroupsStub.kt"
+                                | "OptionLinesStub.kt"
                         )
                 })
             }));
@@ -385,6 +400,26 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&stub_classes),
         "kotlinc core stub variant",
     );
+
+    // An app with gestures and no grid of tiles links the full controller, and D8 gets no
+    // TileReorderStubKt.
+    let controller_classes = stage.0.join("controller-classes");
+    let controller_cp = std::env::join_paths([&stub_classes, &android_jar, &stdlib]).unwrap();
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&controller_cp)
+            .arg(format!("-Xfriend-paths={}", stub_classes.display()))
+            .arg(root.join("android/hybrid/app/src/main/java/exact/android/GestureController.kt"))
+            .arg("-d")
+            .arg(&controller_classes),
+        "kotlinc GestureController with stubs",
+    );
+    let controller =
+        fs::read(controller_classes.join("exact/android/GestureController.class")).unwrap();
+    // The length before the name tells a class reference from the source map of an inlined call.
+    let stub = b"\0\x1fexact/android/TileReorderStubKt";
+    assert!(!controller.windows(stub.len()).any(|w| w == stub));
 
     // Compile behavioral plain-app tests against `stub_classes` (`EXACT_NATIVE_VIEWS_ENABLED = false`),
     // then delete the inline-only stub facade class (mirroring `build.sh`) BEFORE executing on `java`
@@ -408,7 +443,7 @@ object PlainStubParityTest {
         check(!MATERIAL_BACKDROPS)
         check(!EXACT_PAGE)
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
-        check(!SCROLL_SNAP && !PULL_REFRESH)
+        check(!SCROLL_SNAP && !PULL_REFRESH && !TILE_REORDER)
         check(!LIST_REVEALS && !FIELD_COMMANDS && !DISCLOSURES)
         check(!CANVAS_SCROLL)
         val measurer = TextMeasurer(1f)
@@ -600,6 +635,7 @@ object PlainStubParityTest {
         "ContextPressStubKt.class",
         "DisclosureStubKt.class",
         "ElementActionsStubKt.class",
+        "EventStreamsStubKt.class",
         "ExactControlsStubKt.class",
         "ExactDynamicPaletteStubKt.class",
         "ExactExternalLinkStubKt.class",
