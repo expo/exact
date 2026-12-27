@@ -36,6 +36,7 @@ impl ReorderSession {
         if !slot.height.is_finite() || slot.height <= 0.0 {
             return Vec::new();
         }
+        let origin_rect = list.slot_rect(pos);
         let next_key = list.next_key(pos);
         let row_node = slot.row_node;
         self.active = Some(ActiveDrag {
@@ -48,7 +49,7 @@ impl ReorderSession {
             origin_key: slot.key.clone(),
             origin_index: slot.logical_index,
             origin_height: slot.height,
-            origin_rect: list.slot_rect(pos),
+            origin_rect,
             group: list.group.clone(),
             row_x: 0.,
             before_drop: list.neighbors(&slot.key, None),

@@ -144,7 +144,7 @@ impl ReorderListDesc {
     }
 
     /// The root-space box of the slot at `pos`. A row is as wide as its list.
-    #[inline]
+    #[inline(always)]
     fn slot_rect(&self, pos: usize) -> [f64; 4] {
         let slot = &self.slots[pos];
         let [x, width] = self
@@ -1229,18 +1229,21 @@ impl ReorderSession {
 
     /// Samples the additive Y displacement offset for `row_node` (`0.0` when idle).
     pub fn sibling_offset(&self, row_node: u64, engine: &Engine) -> f64 {
-        self.sibling_shift(row_node, engine)[1]
+        self.sibling_translation(row_node, engine)
+            .map_or(0., |v| v.y)
     }
 
     /// Samples how far `row_node` has moved on each axis to make room. Only a tile moves sideways.
-    #[inline]
     pub fn sibling_shift(&self, row_node: u64, engine: &Engine) -> [f64; 2] {
-        if !self.seeded_siblings.contains(&row_node) {
-            return [0.0; 2];
-        }
-        engine
-            .value(REORDER_OFFSET_NODE_BIT | row_node, Property::Translate)
+        self.sibling_translation(row_node, engine)
             .map_or([0.0; 2], |v| [v.x, v.y])
+    }
+
+    fn sibling_translation(&self, row_node: u64, engine: &Engine) -> Option<Value> {
+        if !self.seeded_siblings.contains(&row_node) {
+            return None;
+        }
+        engine.value(REORDER_OFFSET_NODE_BIT | row_node, Property::Translate)
     }
 
     /// Whether an item can move sideways to make room.
