@@ -10275,8 +10275,9 @@ No `…` has id `…`
 ```text
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
-Use map-marker, map-polyline, map-polygon or map-points under map. An if or a for can hold them, and nothing can be inside them.
+Use map-marker, map-polyline, map-polygon, map-points or map-user under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.
 `map-points` needs Android or the web. On iOS and macOS, draw the places that `onregionchange` shows, up to about 200, with `map-marker`.
+`map-user` needs the web. On `…`, show the position with a `map-marker`. Use `if page.platform == "web":` with the resource `page = exactPage()` to draw `map-user` only on the web.
 `mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`

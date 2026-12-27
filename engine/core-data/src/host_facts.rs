@@ -111,6 +111,9 @@ pub struct HostFacts {
     #[cfg(any(exact_host_appkit, not(exact_core_product)))]
     pub window_name: Option<String>,
     pub activities_json: Option<String>,
+    /// Whether this device can show a video above other apps.
+    #[cfg(exact_video_picture)]
+    pub floats_video: bool,
     pub surfaces: BTreeMap<String, String>,
 }
 
@@ -132,6 +135,8 @@ impl Default for HostFacts {
             #[cfg(any(exact_host_appkit, not(exact_core_product)))]
             window_name: None,
             activities_json: None,
+            #[cfg(exact_video_picture)]
+            floats_video: true,
             surfaces: BTreeMap::new(),
         }
     }
@@ -267,7 +272,8 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
             "name" => Value::str(window_name),
             "canShare" if NATIVE_SHARE => Value::Bool(true),
             "canSharePictures" if NATIVE_SHARE && !cfg!(exact_android_share) => Value::Bool(true),
-            "pictureInPictureEnabled" if cfg!(exact_video_picture) => Value::Bool(true),
+            #[cfg(exact_video_picture)]
+            "pictureInPictureEnabled" => Value::Bool(facts.floats_video),
             "platform" => Value::str(
                 plan.page_platform()
                     .unwrap_or(exact_plan::page::HOST_PLATFORM),
