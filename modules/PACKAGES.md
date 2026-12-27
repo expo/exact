@@ -459,8 +459,9 @@ The view asks for the camera when it is first active on screen. `unavailable`
 receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
 shown to a person, and its `reason` is `denied` (no permission), `missing` (no
 camera, as in the iOS simulator) or `failed` (the camera did not start, it
-stopped, or it can read none of the `formats`). The camera is then off. Change
-`active` or `facing` to try again. After `denied`, iOS does not ask again.
+stopped, or it can read none of the `formats`). The stopped, or it can read none of the `formats`). The camera is then off. Change
+`active` or `facing` to try again. On the web, returning to the tab or to the
+view does not ask again. After `denied`, iOS does not ask again.
 Android asks again when `active` next becomes `true`, unless the person has
 refused for good. The person can then allow the camera in Settings. Offer a
 text field for the code in these cases.
