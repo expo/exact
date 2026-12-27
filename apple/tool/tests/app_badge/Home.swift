@@ -52,6 +52,29 @@ final class Observe: XCTestCase {
     XCTAssertTrue(banner.waitForExistence(timeout: 20), home.debugDescription, line: line)
   }
 
+  @MainActor func reminderRoute() {
+    for cold in [false, true] {
+      app.launch()
+      XCTAssertTrue(app.buttons["Remind"].waitForExistence(timeout: 30), app.debugDescription)
+      app.buttons["Remind"].tap()
+      if !cold { answer("Allow") }
+      remindsOverTheApp()
+      if cold {
+        app.terminate()
+        home.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.001))
+          .press(
+            forDuration: 0.1,
+            thenDragTo: home.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.85)))
+      }
+      let title = NSPredicate(format: "label CONTAINS %@", "Cards ready")
+      let reminder = home.descendants(matching: .any).matching(title).firstMatch
+      XCTAssertTrue(reminder.waitForExistence(timeout: 15), home.debugDescription)
+      if cold { reminder.swipeRight() } else { reminder.tap() }
+      shows("Import 42")
+      app.terminate()
+    }
+  }
+
   @MainActor func granted() {
     app.launch()
     press("Both")

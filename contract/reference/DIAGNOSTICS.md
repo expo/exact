@@ -10024,7 +10024,7 @@ Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
+Remove tapUrl from scheduleLocal on …. Only iOS, Android and Linux open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
@@ -10710,10 +10710,18 @@ web_routes.transition requires the web publisher. Remove it from this target's a
 `…` has no effect on a stateless TypeScript source. It cannot enable `fetch`. For network reads, declare a `source` with a `url` in Contract.
 ```
 
+### `intents-confirm`
+
+```text
+tool `…`'s `confirm` has blank text, and the person reads its `message` and `cancel`: write what the tool deletes in `message`, and leave `cancel` out for "Cancel"
+tool `…`'s face has `confirm`, which a web page asks before a tool that destroys: remove it, or declare the tool `destroys` and name web in the face's `doors`
+```
+
 ### `intents-destroys-door`
 
 ```text
 tool `…` destroys, and the … door has no confirmation the person answers, so its face may not name it
+tool `…` destroys, so a web page asks the person first: write the question in its face, as `"confirm": { "message": "Remove every item?" }`, or leave web out of the face's `doors`
 ```
 
 ### `intents-door`

@@ -84,6 +84,7 @@ PressDetailStubKt.class
 PressFeedbackStubKt.class
 ProgressStubKt.class
 PullRefreshStubKt.class
+RevealResultsStubKt.class
 RoundedClipsStubKt.class
 RouteSheetsStubKt.class
 RouteZoomStubKt.class

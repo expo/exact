@@ -9,4 +9,4 @@ internal fun snapChanges(scene: SceneState, report: (Int, Int, String) -> Unit) 
 internal val SnapChanges.owes get() = false
 internal fun SnapChanges.noteStarts() {}
 internal fun SnapChanges.moved(node: SceneNode) {}
-internal fun SnapChanges.rested() {}
+internal fun SnapChanges.rested(only: Int = 0) {}

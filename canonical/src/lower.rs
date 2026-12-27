@@ -1,5 +1,5 @@
 use crate::{
-    Outline, Pictures, Vectors,
+    Gradient, Outline, Pictures, Shadow, Vectors,
     picture::{Fit, RasterKey},
 };
 use exact_canonical_text::{Face, GlyphKey, crossing, line_through};
@@ -95,6 +95,8 @@ pub enum Item {
     Glyph(Glyph),
     Outlined(Outlined),
     Image(Image),
+    Gradient(Gradient),
+    Shadow(Shadow),
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -435,6 +437,7 @@ pub fn lower(
             rectangle,
             paint,
             patterns,
+            decor,
             text,
             glyphs: lines,
             font: _,
@@ -484,8 +487,18 @@ pub fn lower(
             return Err(refuse("inside a clip the scene does not state"));
         }
         let group = within.map_or(0, |node| indices[&node]) as u32;
-        if let Some(paint) = paint {
-            fills(*rectangle, paint, *patterns, scheme, scale, group, &mut out).map_err(refuse)?;
+        // The first is nearest the reader (CSS Backgrounds 3 §7.1).
+        for shadow in decor.iter().flat_map(|decor| decor.shadows.iter().rev()) {
+            let shape = Shape::border_box(*rectangle, &paint.unwrap_or_default(), scale);
+            out.extend(cast(shadow, shape, scheme, scale, group));
+        }
+        let gradient = decor.as_ref().and_then(|decor| decor.gradient.as_ref());
+        if paint.is_some() || gradient.is_some() {
+            let paint = &paint.unwrap_or_default();
+            fills(
+                *rectangle, paint, *patterns, gradient, scheme, scale, group, &mut out,
+            )
+            .map_err(refuse)?;
         }
         if let Some(figure) = figure {
             let shape = padding_box(*rectangle, &paint.unwrap_or_default(), scale);
@@ -523,6 +536,31 @@ pub fn lower(
         items: out,
         groups,
         fades,
+    })
+}
+
+/// The shadow of a box with this border box, if it shows.
+fn cast(
+    shadow: &exact_painted::Shadow,
+    shape: Shape,
+    scheme: Scheme,
+    scale: f32,
+    group: u32,
+) -> Option<Item> {
+    let colour = shadow.colours[scheme as usize].to_be_bytes();
+    let offset = shadow.offset.map(|by| by * scale);
+    let caster = crate::shadow::caster(shape, offset, shadow.spread * scale)?;
+    if colour[3] == 0 || shape.is_empty() {
+        return None;
+    }
+    Some(match shadow.blur * scale {
+        blur if blur > 0. => Item::Shadow(Shadow::new(caster, blur, shape, group, colour)),
+        _ => Item::Quad(Quad {
+            outer: caster,
+            hole: shape,
+            group,
+            colour,
+        }),
     })
 }
 
@@ -571,10 +609,15 @@ fn image(
 }
 
 /// The background of a box and its border.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one fact of the box or of the page"
+)]
 fn fills(
     rectangle: exact_painted::Frame,
     paint: &Paint,
     patterns: u32,
+    gradient: Option<&exact_painted::Gradient>,
     scheme: Scheme,
     scale: f32,
     group: u32,
@@ -604,17 +647,21 @@ fn fills(
             ],
         ),
     };
-    let mut fill = |hole: Shape, colour: u32| {
-        if colour & 0xff != 0 {
-            out.push(Item::Quad(Quad {
+    let fill = |hole: Shape, colour: u32| {
+        (colour & 0xff != 0).then(|| {
+            Item::Quad(Quad {
                 outer,
                 hole,
                 group,
                 colour: colour.to_be_bytes(),
-            }));
-        }
+            })
+        })
     };
-    fill(Shape::default(), background);
+    out.extend(fill(Shape::default(), background));
+    if let Some(exact_painted::Gradient { line, stops }) = gradient {
+        let stops = &stops[scheme as usize];
+        out.push(Item::Gradient(Gradient::new(outer, *line, stops, group)));
+    }
     let widths = [paint.top, paint.right, paint.bottom, paint.left];
     let mut drawn = (0..4)
         .filter(|&side| widths[side] > 0.)
@@ -628,6 +675,6 @@ fn fills(
     if drawn.any(|side| side != colour) {
         return Err("a border whose sides differ in colour");
     }
-    fill(padding_box(rectangle, paint, scale), colour);
+    out.extend(fill(padding_box(rectangle, paint, scale), colour));
     Ok(())
 }

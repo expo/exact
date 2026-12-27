@@ -401,7 +401,7 @@ final class SessionView: UIView {
       }()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    joinLayout(self, layer, ["position", "bounds"]) { layer.frame = node.frame }
+    frameLayer(layer, node.frame)
     CATransaction.commit()
   }
   func needsTypographyDraw(_ id: UInt32) -> Bool { id % 4 == 3 }
@@ -671,37 +671,45 @@ struct FoldApplierProbeMain {
     place(260, revision: 4, layout: false, row: 11)
     assertSnapped(btn10.layer, width: 260, "an ordinary placement inherited a rotation")
     assertSnapped(paint10, width: 260, "an ordinary placement inherited a rotation")
+    func checkGlide(_ message: String) {
+      let glideClock = FoldClock(hostView.layer)
+      guard let movingBtn = glideClock.intermediate(btn10.layer, above: 262, below: 318) else {
+        fail(message)
+      }
+      guard let glidePaint = paint10.presentation(),
+        glidePaint.bounds.width > 262 && glidePaint.bounds.width < 318,
+        abs(glidePaint.bounds.width - movingBtn.bounds.width) < 2
+      else { fail("the paint left its button") }
+      glideClock.resume()
+    }
     hostView.probeArrangement = true
     place(320, revision: 5, row: 11)
     hostView.probeArrangement = false
-    let glideClock = FoldClock(hostView.layer)
-    guard let movingBtn = glideClock.intermediate(btn10.layer, above: 262, below: 318) else {
-      fail("rotation snapped to final width")
-    }
-    guard let glidePaint = paint10.presentation(),
-      glidePaint.bounds.width > 262 && glidePaint.bounds.width < 318,
-      abs(glidePaint.bounds.width - movingBtn.bounds.width) < 2
-    else { fail("the paint left its button") }
-    glideClock.resume()
+    checkGlide("rotation snapped to final width")
     check(hostView.arrangementJoined, "arrangement sync missed layout join")
     check(hostView.arrangementKeptJoin, "mount cleared arrangement layout join")
+    // A growing editor joins retained frames without an engine layout publication.
+    hostView.joining(true) {
+      place(260, revision: 6, layout: false, row: 11)
+    }
+    checkGlide("edit snapped to final width")
     // The new row takes over a view that still stands where the old row was.
-    place(320, revision: 6)
+    place(320, revision: 7)
     check(hostView.views[13] === btn11 && btn11.frame.minY == 500, "the row lost its view")
     assertSnappedY(btn11.layer, minY: 500, "a recycled row flew in from the old one")
     // A new parent gives the box no frame to start from. Neither does a new view.
-    place(280, revision: 7, in: 3)
+    place(280, revision: 8, in: 3)
     check(btn10.superview === hostView.views[3], "the button kept its old parent")
     assertSnapped(btn10.layer, width: 280, "a moved button glided in from its old parent")
     assertSnapped(paint10, width: 280, "a moved button glided in from its old parent")
-    place(300, revision: 8, in: 3, generation: 2)
+    place(300, revision: 9, in: 3, generation: 2)
     let renewed = hostView.views[10]!
     check(renewed !== btn10, "a new generation kept its view")
     assertSnapped(renewed.layer, width: 300, "a new button grew in from nothing")
 
     // A wrapper that gains a view moves its child's view and paint together without gliding.
     let wrapSetup = SceneRevision()
-    wrapSetup.header = ExactSceneHeader(revision: 9, whole: 0, roots: 1)
+    wrapSetup.header = ExactSceneHeader(revision: 10, whole: 0, roots: 1)
     wrapSetup.children = [1, 4, 13, 12, 5, 10]
     wrapSetup.nodes = [
       ExactSceneNode(node: 2, children_offset: 1, children_count: 2, width: 450, height: 669),
@@ -721,7 +729,7 @@ struct FoldApplierProbeMain {
     renewed.layer.removeAllAnimations()
     paint10.removeAllAnimations()
     let wrapGain = SceneRevision()
-    wrapGain.header = ExactSceneHeader(revision: 10, whole: 0, roots: 1)
+    wrapGain.header = ExactSceneHeader(revision: 11, whole: 0, roots: 1)
     wrapGain.children = [1, 5, 10]
     wrapGain.nodes = [
       ExactSceneNode(

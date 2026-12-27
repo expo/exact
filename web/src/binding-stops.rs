@@ -346,13 +346,14 @@ impl<'a> Sources<'a> {
         };
         // The compiler resolves authored calls before inlining them. Read that
         // edge so imported aliases and argument calls cannot be mistaken for the writer.
+        // A `by platform` import names the function of the web's own file.
         let callees = self.callees.get_or_init(|| {
             let text: Vec<(std::path::PathBuf, String)> = self
                 .text
                 .iter()
                 .map(|(&p, &s)| (p.to_path_buf(), s.to_owned()))
                 .collect();
-            let mut session = contract::CompileSession::new();
+            let mut session = contract::CompileSession::for_target(Some("web"));
             session.set_contract_overlays(text);
             let symbols = session.symbols_json(self.entry, None).ok()?;
             let Symbols {
