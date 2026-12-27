@@ -11,6 +11,9 @@ use crate::walk::Binds;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod undecided;
+pub use undecided::{undecided_platform, UndecidedPlatform};
+
 /// The source that answers with the page's facts.
 const PAGE: &str = "exactPage";
 
@@ -127,8 +130,11 @@ fn answered(file: &File) -> bool {
         || file.sources.iter().any(|source| source.name == PAGE)
 }
 
-/// The facts of `outer` under `bound` names.
-fn visible<'a>(outer: &'a Facts, bound: Binds<'_>) -> Cow<'a, Facts> {
+/// The names of `outer` under `bound` ones.
+fn visible<'a, V: Clone>(
+    outer: &'a BTreeMap<String, V>,
+    bound: Binds<'_>,
+) -> Cow<'a, BTreeMap<String, V>> {
     let mut facts = Cow::Borrowed(outer);
     if bound.iter().any(|name| outer.contains_key(name)) {
         facts.to_mut().retain(|name, _| !bound.contains(name));

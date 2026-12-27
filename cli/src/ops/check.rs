@@ -1359,6 +1359,10 @@ fn check_report(
         }
     }
 
+    // Without an admission the errors are those of a check for no host.
+    if let Some(host) = request.host.filter(|_| unchecked.is_none()) {
+        super::platform_arms::explain((&request.cwd, &path, host), session, &mut findings);
+    }
     let error_count = findings.iter().filter(|d| is_error(d)).count();
     let overall_ok = report.ok && error_count == 0;
     let mut text = if overall_ok && findings.is_empty() {

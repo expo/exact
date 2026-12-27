@@ -74,6 +74,54 @@ fn a_host_admits_its_own_arms_and_no_others() {
 }
 
 #[test]
+fn a_refusal_and_why_name_the_input_that_keeps_an_arm() {
+    let source = app(
+        "  state busy = false\n",
+        r##"if page.platform == "ios":
+  input type="color" value="#336699" aria-label="Known"
+if page.platform == "ios" || busy:
+  input type="color" value="#336699" aria-label="Open"
+Tint(native=page.platform == "ios")"##,
+    ) + r##"
+component Tint:
+  props:
+    native: bool
+  view:
+    if native:
+      input type="color" value="#336699" aria-label="Passed"
+"##;
+    let reasons = [(10, "`busy` is known"), (18, "`native` is a prop")];
+    let out = run_app("exact check android", &source);
+    let refused = finding(&out, "host.android.unpresented-control.color").unwrap();
+    let refused_at = refused.range.as_ref().map(|r| r.line);
+    assert_eq!(refused_at, Some(11), "the arm for iOS alone is left out");
+    let notes = refused
+        .related
+        .iter()
+        .filter(|r| r.note.contains("because"));
+    let notes: Vec<_> = notes.map(|r| (r.range.line, r.note.as_str())).collect();
+    assert_eq!(notes.len(), 2, "{refused:?}");
+    for ((line, note), (at, reason)) in notes.iter().zip(reasons) {
+        assert!(*line == at && note.contains(reason), "{notes:?}");
+    }
+
+    let out = run_app("exact why android/platform", &source);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let undecided = out.result["why"]["platform"]["undecided"]
+        .as_array()
+        .unwrap();
+    assert_eq!(undecided.len(), 2, "{undecided:?}");
+    for (condition, (line, reason)) in undecided.iter().zip(reasons) {
+        assert_eq!(condition["input"]["line"], line, "{condition}");
+        assert!(condition["reason"].as_str().unwrap().starts_with(reason));
+    }
+    // iOS shows the second arm whatever `busy` is.
+    let out = run_app("exact why ios/platform", &source);
+    let undecided = &out.result["why"]["platform"]["undecided"];
+    assert_eq!(undecided.as_array().unwrap().len(), 1, "{undecided}");
+}
+
+#[test]
 fn a_fault_in_the_arm_of_another_host_is_refused_as_without_a_host() {
     let scroll = "scroll:\n    text \"Body\"";
     for (fault, id) in [
