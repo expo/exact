@@ -79,3 +79,86 @@ fn a_target_two_arms_declare_differently_earns_no_note() {
         "{warnings:?}"
     );
 }
+
+#[test]
+fn menu_indicator_follows_the_same_button() {
+    use crate::exact_runner::{Kernel, Runner};
+    use exact_kernel_style::PropId;
+    let source = r#"type Viewport = {
+  width: number,
+}
+component App:
+  resource viewport = exactViewport() as shape Viewport
+  derive compact = viewport.width < 500
+  state checked = false
+  action flip:
+    checked = !checked
+  view:
+    row:
+      button testId="group" appearance="auto" aria-label="Group by" popovertarget="choices" -exact-menu-indicator=(compact ? "hidden" : "visible"):
+        if compact:
+          image "symbol:sf/square.stack"
+        else:
+          text "Frequency"
+      button "Sort" testId="sort" popovertarget="choices" -exact-menu-indicator=(compact ? "visible" : "automatic")
+      button "More" testId="more" popovertarget="choices" -exact-menu-indicator="visible"
+      button "Default" testId="default" popovertarget="choices"
+      column id="choices" popover="auto" role="menu":
+        button "Toggle" role="menuitemcheckbox" aria-checked=checked press=flip popovertarget="choices" popovertargetaction="hide"
+"#;
+    let dir = std::env::temp_dir().join(format!("exact-menu-indicator-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.contract");
+    let compile = |host, input: &str| {
+        std::fs::write(&path, input).unwrap();
+        match contract::compile_path_ported_for_target(&path, host) {
+            Ok(contract::PortCompiled::Ordinary(plan, _)) => Ok(plan),
+            Ok(_) => panic!("expected an ordinary plan"),
+            Err(e) => Err(e[0].message.clone()),
+        }
+    };
+    for host in ["ios", "macos"] {
+        let plan = compile(host, source).unwrap();
+        let mut r =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+        let group = r.core_node(r.kernel().find_by_test_id("group")[0]);
+        let arrow = "symbol:sf/chevron.down";
+        for width in [800.0, 320.0, 800.0] {
+            r.set_viewport(width, 600.0).unwrap();
+            let k = r.kernel();
+            let images = |name| {
+                let ids = k.find_by_test_id(name);
+                assert_eq!(ids.len(), 1, "{host} {width} {name}");
+                if name == "group" {
+                    assert_eq!(r.core_node(ids[0]), group);
+                }
+                k.node(ids[0])
+                    .unwrap()
+                    .children()
+                    .into_iter()
+                    .filter_map(|id| k.node(id).unwrap().props.str(PropId::ImageSource))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(images("more"), [arrow]);
+            assert!(images("default").is_empty());
+            if width < 500.0 {
+                assert_eq!(images("group"), ["symbol:sf/square.stack"]);
+                assert_eq!(images("sort"), [arrow]);
+            } else {
+                assert_eq!(images("group"), [arrow]);
+                assert!(images("sort").is_empty());
+            }
+        }
+    }
+    for (host, input) in [
+        ("android", source.to_owned()),
+        ("web", source.to_owned()),
+        ("ios", source.replace("hidden", "visible")),
+        ("ios", source.replace("visible", "always")),
+        ("macos", source.replace("role=\"menu\"", "")),
+    ] {
+        let e = compile(host, &input).err().unwrap();
+        assert!(e.contains("-exact-menu-indicator"), "{e}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

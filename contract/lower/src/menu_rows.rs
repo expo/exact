@@ -346,3 +346,124 @@ pub(crate) fn interest(view: &[Node], ids: &mut HintIds) -> Result<Option<Span>,
     }
     Ok(first)
 }
+
+pub(super) const INDICATOR: &str = "-exact-menu-indicator";
+
+impl crate::Lowerer<'_> {
+    pub(super) fn menu_indicator(
+        &self,
+        a: &Attr,
+        attrs: &[Attr],
+        native: bool,
+        children: &[Node],
+        instance: u32,
+    ) -> Result<Option<Vec<Node>>, LowerError> {
+        let span = a.span;
+        let refuse = |reason: &str| LowerError {
+            id: "lower-attr-tag",
+            message: format!("`{INDICATOR}` {reason}"),
+            span,
+        };
+        if !matches!(
+            self.cx.named_host.or(self.cx.shortcut_platform),
+            None | Some("ios" | "macos")
+        ) {
+            return Err(refuse("requires iOS or macOS. Omit it on this host."));
+        }
+        let menu = opens(attrs).is_some_and(|id| {
+            let mut targets = Node::walk(self.reveal_view)
+                .filter_map(|node| match node {
+                    Node::Element { attrs, .. } if literal(attrs, "id") == Some(id) => Some(attrs),
+                    _ => None,
+                })
+                .peekable();
+            targets.peek().is_some()
+                && targets
+                    .all(|attrs| has(attrs, "popover") && literal(attrs, "role") == Some("menu"))
+        });
+        if self.in_header || self.in_bottom_toolbar {
+            return Err(refuse("needs a page button. Omit it in a native bar."));
+        }
+        if !native
+            || !menu
+            || matches!(
+                self.menu_parent,
+                Some(Parent::Menu | Parent::Section | Parent::Alert)
+            )
+            || has(attrs, "commandfor")
+            || has(attrs, "contextPopover")
+        {
+            return Err(refuse("needs a native button whose popovertarget opens a popover with role=\"menu\". Omit the indicator on other buttons."));
+        }
+        let visible = |e: &Expr| match e {
+            Expr::Str(s, _) if s == "visible" => Ok(true),
+            Expr::Str(s, _) if matches!(s.as_str(), "automatic" | "hidden") => Ok(false),
+            _ => Err(refuse(
+                "takes \"automatic\", \"visible\" or \"hidden\", or a choice of two.",
+            )),
+        };
+        let (condition, yes, no) = match &a.value {
+            Expr::Ternary(cond, t, f, _) => (Some(cond.as_ref()), visible(t)?, visible(f)?),
+            value => (None, visible(value)?, false),
+        };
+        if !yes && !no {
+            return Ok(None);
+        }
+        // The native caption measures its symbol and gap together. Keep an icon-only
+        // alternative in the same region so the button never has two symbols.
+        let arrow = Node::Element {
+            tag: "image".into(),
+            positional: vec![Expr::Str("symbol:sf/chevron.down".into(), span)],
+            attrs: Vec::new(),
+            children: Vec::new(),
+            instance,
+            span,
+        };
+        let mut face = children.to_vec();
+        let check = |nodes: &[Node]| {
+            if Node::walk(nodes).any(
+                |n| matches!(n, Node::Element { tag, .. } if tag == "image" || tag == "progress"),
+            ) {
+                Err(refuse(
+                    "uses the button's symbol. Show only text when the indicator is visible.",
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        if let Some(cond) = condition.filter(|_| yes != no) {
+            if let [Node::When {
+                cond: branch,
+                then,
+                otherwise,
+                ..
+            }] = face.as_mut_slice()
+            {
+                if matches!((cond, branch), (Expr::Ident(x,_),Expr::Ident(y,_)) if x == y) {
+                    let shown = if yes { then } else { otherwise };
+                    check(shown)?;
+                    shown.push(arrow);
+                    return Ok(Some(face));
+                }
+            }
+            check(children)?;
+            let (then, otherwise) = if yes {
+                (vec![arrow], vec![])
+            } else {
+                (vec![], vec![arrow])
+            };
+            face.push(Node::When {
+                // No authored slot can refer to this generated region.
+                tag: u32::MAX,
+                cond: cond.clone(),
+                then,
+                otherwise,
+                span,
+            });
+        } else {
+            check(children)?;
+            face.push(arrow);
+        }
+        Ok(Some(face))
+    }
+}
