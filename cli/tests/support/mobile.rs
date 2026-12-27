@@ -1337,19 +1337,25 @@ fn an_ios_update_lists_and_brings_the_drawings_of_its_plan() {
     check_drawings("hello.plan", baked(""), baked(above));
 
     // An app with a collection launches from the envelope around its plan.
-    let collection = |above: &str| {
+    let note = "type Note = {\n  id: string,\n  title: string,\n}\n";
+    let collection = |declared: &str, above: &str| {
         let app = tempfile::tempdir().unwrap();
         let manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#;
         std::fs::write(app.path().join("app.json"), manifest).unwrap();
-        let notes = "type Note = {\n  id: string,\n  title: string,\n}\ncollection notes: Note key id origin:\n  order (id)\n";
         let rows = "      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          row height=48:\n            text n.title\n";
         let entry = app.path().join("app.contract");
-        std::fs::write(&entry, format!("{notes}{}{rows}", source(above))).unwrap();
+        std::fs::write(&entry, format!("{note}{declared}{}{rows}", source(above))).unwrap();
         let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
         let vectors = exact_vector::bake_uikit(compiled.plan.plan()).unwrap();
         (compiled.envelope, vectors)
     };
-    check_drawings("origin.plan", collection(""), collection(above));
+    let origin = "collection notes: Note key id origin:\n  order (id)\n";
+    // One that a server fills page by page has another envelope.
+    let paged = "source fetched() -> Note[]:\n  url \"https://notes.example/items\"\n  next link\n  max-pages 25\ncollection notes: Note key id from fetched():\n  order (id)\n";
+    for declared in [origin, paged] {
+        let (old, new) = (collection(declared, ""), collection(declared, above));
+        check_drawings("origin.plan", old, new);
+    }
 }
 
 /// Checks updates of an app that keeps its plan in the file `name`, each with its drawings.

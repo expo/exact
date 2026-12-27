@@ -123,8 +123,10 @@ pub(super) fn plan_needs(
     use exact_plan::collection::{Admission, CollectionPlan};
     let read = |bytes: &[u8]| {
         let origin = || {
-            let read = CollectionPlan::decode_extended;
-            CollectionPlan::decode_with_account(bytes, Admission::Open, read)
+            CollectionPlan::decode_with_paging(bytes, Admission::Open, |bytes, admission| {
+                let read = CollectionPlan::decode_extended;
+                CollectionPlan::decode_with_account(bytes, admission, read)
+            })
         };
         let plan = exact_plan::Plan::decode(bytes).ok();
         plan.or_else(|| Some(origin().ok()?.into_plan()))
