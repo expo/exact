@@ -20,13 +20,15 @@ The build and the window apply the same check, so an app that passes opens.
 
 ## Run tests for Windows
 
-On macOS or Linux, [run the tests for the Windows target](../testing.md#run-the-tests-as-another-platform).
+Run the hostless tests alongside the Windows check on Windows, macOS or Linux.
 
 ```sh
+exact check windows --strict
+exact test --strict
 exact test --target windows --strict
 ```
 
-The tests load the Windows versions of your files and see `"windows"` in `exactPage().platform`. No window opens. The Windows CLI can run `exact check windows`, but `exact test` needs a Unix app session.
+The first test run uses your shared files. The [Windows target](../testing.md#run-the-tests-as-another-platform) loads the Windows versions of your files and sets `exactPage().platform` to `"windows"`. Neither run opens a window.
 
 ## Install the tools
 
