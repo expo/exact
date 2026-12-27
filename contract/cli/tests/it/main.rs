@@ -270,5 +270,6 @@ mod fonts;
 mod modules;
 mod nested_steps;
 mod persist_records;
+mod row_motion;
 mod saved_size;
 mod speak_as;
