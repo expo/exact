@@ -663,7 +663,7 @@ impl ReceiptDiffJob {
             }
         };
         if resized {
-            arena.store.borrow_mut().receipt_len = receipt.ops.len().min(Operations::CHUNK);
+            arena.store.borrow_mut().receipt_len = receipt.ops.len();
         }
         (receipt, consumed)
     }
@@ -692,7 +692,12 @@ impl ReceiptDiffJob {
         ops.direct = is_direct(&store, budget);
         budget.charge(1);
         if resized {
-            ops.tail.reserve_exact(store.receipt_len);
+            let most = if ops.direct {
+                usize::MAX
+            } else {
+                Operations::CHUNK
+            };
+            ops.tail.reserve_exact(store.receipt_len.min(most));
         }
         let (old, new) = ((old, frag(&store, old)), (root, frag(&store, root)));
         let mut unpaired = [None, None];
