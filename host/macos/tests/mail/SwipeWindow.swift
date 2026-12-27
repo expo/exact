@@ -258,9 +258,13 @@ extension ExactMacAppDelegate {
     RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     check(host.performAccessiblePress(find("home")!), "no home button")
     until("the new target") { timing().tx == 30 }
-    _ = exact_gesture_sample_transform(
-      host.pointerInput.raw, UInt64(stayID), CACurrentMediaTime() + 0.3, &pose)
-    check(abs(pose[0] - 70) < 5, "halfway from 110 to 30 at \(pose[0])")
+    // The worker can publish the target before the run loop returns. Measure a quarter
+    // of the curve from the current sample, wherever the first frame fell.
+    let now = CACurrentMediaTime()
+    _ = exact_gesture_sample_transform(host.pointerInput.raw, UInt64(stayID), now, &pose)
+    let first = pose[0]
+    _ = exact_gesture_sample_transform(host.pointerInput.raw, UInt64(stayID), now + 0.15, &pose)
+    check(abs(first - pose[0] - 20) < 0.01, "150 ms of the edit moved from \(first) to \(pose[0])")
     check(host.performAccessiblePress(find("freeze")!), "no freeze button")
     let deadline = Date().addingTimeInterval(15)
     while timing().translate_timing.curve != .max && Date() < deadline {
