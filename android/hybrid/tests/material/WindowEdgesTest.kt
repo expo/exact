@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -206,5 +207,16 @@ class WindowEdgesTest {
         // No scene has the new mode's colours yet.
         assertEquals(false, shown.canvasView.isDarkMode)
         app.pause().stop().destroy()
+    }
+
+    @Test fun aNewModeComesOnceWithTheNextWholeScene() {
+        val theme = ExactThemeState()
+        theme.startScheme(false)
+        assertTrue(theme.requestScheme(true))
+        // An app that reads the scheme hands it to the session as it takes the next frame.
+        theme.drainScheme({ true }) {}
+        assertEquals(null, theme.takeScheme(false))
+        assertEquals(true, theme.takeScheme(true))
+        assertEquals(null, theme.takeScheme(true))
     }
 }

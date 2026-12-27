@@ -291,39 +291,52 @@ class DialogAutofocusTest {
 
     /** The card, the keyboard and the rows of a list in it move with one finger, and nothing jumps at the ends. */
     @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
-    fun aSheetFollowsTheFingerThatMovesItsKeyboard() = follows("")
+    fun aSheetFollowsTheFingerThatMovesItsKeyboard() = follows(1)
 
     /** This one keeps its top and grows. */
     @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
-    fun aSheetOfFullHeightDoesToo() = follows("large")
+    fun aSheetOfFullHeightDoesToo() = follows(1, detents = "large")
 
-    private fun follows(detents: String) {
-        scene.editableIds.clear()
-        scene.nodes.getValue(10).children = intArrayOf(14)
+    /** It moves half as far as the keyboard, and its rows scroll by the other half. */
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aCentredDialogDoesToo() = follows(3)
+
+    /** The open keyboard leaves this one less than its height, so it grows before it moves. */
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aTallCentredDialogDoesToo() = follows(3, high = 300)
+
+    /** A dialog with a list under a finger, and a system whose keyboard is 200 pixels high. */
+    private inner class Drag(private val kind: Int, detents: String, private val high: Int) {
         val list = SceneNode(14).apply {
             parentId = 10
             kind = KIND_SCROLL
             flags = FLAG_SCROLLS or FLAG_KEYBOARD_FOLLOWS
             width = 200f
-            height = 200f
+            height = high.toFloat()
             contentHeight = 1000f
             scrollY = 500f
         }
-        scene.nodes[14] = list
-        show(1, open = 1, detents = detents)
-        val sheet = dialogs.presented.getValue(10)
-        val backdrop = sheet.sheetBackdrop!!
-        val canvas = sheet.sheetCanvas!!
-        val window = dialogs.topWindow()!!
-        fun idle() = shadowOf(Looper.getMainLooper()).idle()
-        fun report(keyboard: Int) {
-            backdrop.dispatchApplyWindowInsets(KeyboardWindow.show(keyboard))
-            idle()
-        }
-        // Where the card's content ends above the edge of the window. The card itself extends behind the bar.
-        fun rest() = backdrop.height - sheet.sheetCard!!.run { bottom - paddingBottom }
+        private val sheet: ExactDialogHost.PresentedDialog
+        val backdrop: KeyboardBackdrop
+        val edge: Int
         val moves = mutableListOf<Int>()
-        val keyboard = Proxy.newProxyInstance(
+        private var now = 0L
+
+        init {
+            scene.editableIds.clear()
+            scene.nodes.getValue(10).run {
+                height = high.toFloat()
+                children = intArrayOf(14)
+            }
+            scene.nodes[14] = list
+            show(kind, open = 1, detents = detents)
+            sheet = dialogs.presented.getValue(10)
+            backdrop = sheet.sheetBackdrop as KeyboardBackdrop
+            edge = backdrop.height
+            KeyboardControl.asked = ::ready
+        }
+
+        private val keyboard = Proxy.newProxyInstance(
             javaClass.classLoader, arrayOf(WindowInsetsAnimationController::class.java),
         ) { _, call, values ->
             when (call.name) {
@@ -333,52 +346,137 @@ class DialogAutofocusTest {
                 else -> null
             }
         } as WindowInsetsAnimationController
-        KeyboardControl.asked = { listener ->
+
+        fun ready(listener: WindowInsetsAnimationControlListener) {
             // The system lays the window out for the end of the way that the keyboard can go.
             report(0)
             listener.onReady(keyboard, WindowInsets.Type.ime())
         }
-        var now = 0L
-        fun touch(action: Int, y: Int) {
-            now += 20
-            val event = MotionEvent.obtain(0, now, action, 160f, y.toFloat(), 0)
-            window.superDispatchTouchEvent(event)
-            event.recycle()
-            idle()
-        }
-        fun rows() = IntArray(2).also(canvas::getLocationInWindow)[1] - list.scrollY
 
-        val edge = backdrop.height
+        fun report(keyboard: Int) {
+            backdrop.dispatchApplyWindowInsets(KeyboardWindow.show(keyboard))
+            idle(0)
+        }
+
+        fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+
+        fun touch(action: Int, y: Int, after: Long = 20) {
+            now += after
+            val event = MotionEvent.obtain(0, now, action, 160f, y.toFloat(), 0)
+            dialogs.topWindow()!!.superDispatchTouchEvent(event)
+            event.recycle()
+            idle(0)
+        }
+
+        /** The card's content ends where a keyboard of this height, or the bar, puts it. The card itself extends behind the bar. */
+        fun assertRests(what: String, keyboard: Int) {
+            val inset = keyboard.coerceIn(48, 200)
+            val space = edge - 24 - inset
+            val below = if (kind == 3) (space - minOf(high, space)) / 2 else 0
+            assertEquals(what, inset + below, edge - sheet.sheetCard!!.run { bottom - paddingBottom })
+        }
+
+        fun rows() = IntArray(2).also(sheet.sheetCanvas!!::getLocationInWindow)[1] - list.scrollY
+
+        fun end() {
+            KeyboardControl.asked = {}
+            KeyboardWindow.insets = null
+        }
+    }
+
+    private fun follows(kind: Int, detents: String = "", high: Int = 200) = Drag(kind, detents, high).run {
         for ((lift, end) in listOf(edge - 180 to 200, edge - 60 to 48)) {
             report(200)
             list.scrollY = 500f
             moves.clear()
-            assertEquals(200, rest())
+            assertRests("before", 200)
             touch(MotionEvent.ACTION_DOWN, edge - 340)
             touch(MotionEvent.ACTION_MOVE, edge - 300)
-            assertEquals("above the keyboard", 200, rest())
+            assertRests("above the keyboard", 200)
             val held = rows() - (edge - 300)
             for (y in listOf(edge - 220, edge - 150, edge - 90, edge - 120, edge - 20, lift)) {
                 touch(MotionEvent.ACTION_MOVE, y)
-                assertEquals("the card at $y", (edge - y).coerceIn(48, 200), rest())
+                assertRests("the card at $y", edge - y)
                 assertEquals("the rows at $y", held, rows() - y, 1f)
                 if (y != edge - 220) assertEquals("the keyboard at $y", (edge - y).coerceAtMost(200), moves.last())
             }
             // It rests before it leaves, so the keyboard goes to the nearer end.
-            now += 300
-            touch(MotionEvent.ACTION_MOVE, lift)
+            touch(MotionEvent.ACTION_MOVE, lift, after = 320)
             touch(MotionEvent.ACTION_UP, lift)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
-            assertEquals("after the finger left at $lift", end, rest())
+            idle(300)
+            assertRests("after the finger left at $lift", end)
             report(if (end == 200) 200 else 0)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
-            assertEquals("once the system agrees", end, rest())
+            idle(1000)
+            assertRests("once the system agrees", end)
         }
         // The person taps the field again.
         report(200)
-        assertEquals(200, rest())
-        KeyboardControl.asked = {}
-        KeyboardWindow.insets = null
+        assertRests("open again", 200)
+        end()
+    }
+
+    /** The system can take a moment to hand the keyboard over. */
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aSecondDragTakesTheKeyboardThatTheFirstStillWaitsFor() = Drag(1, "", 200).run {
+        for (late in listOf(false, true)) {
+            var waits: WindowInsetsAnimationControlListener? = null
+            KeyboardControl.asked = { listener ->
+                // A new request ends the one before it.
+                waits?.onCancelled(null)
+                if (waits == null) waits = listener else ready(listener)
+            }
+            report(200)
+            list.scrollY = 500f
+            touch(MotionEvent.ACTION_DOWN, edge - 340)
+            touch(MotionEvent.ACTION_MOVE, edge - 300)
+            touch(MotionEvent.ACTION_MOVE, edge - 190)
+            touch(MotionEvent.ACTION_MOVE, edge - 190, after = 320)
+            touch(MotionEvent.ACTION_UP, edge - 190)
+            assertRests("while it waits", 200)
+            list.scrollY = 500f
+            touch(MotionEvent.ACTION_DOWN, edge - 340, after = 400)
+            touch(MotionEvent.ACTION_MOVE, edge - 300)
+            val held = rows() - (edge - 300)
+            if (late) {
+                val first = waits!!
+                waits = null
+                ready(first)
+                idle(300)
+                // The first drag ended near the top, so the keyboard returns.
+                report(200)
+                KeyboardControl.asked = ::ready
+                assertRests("after the late answer", 200)
+            }
+            for (y in listOf(edge - 220, edge - 150, edge - 90, edge - 60)) {
+                touch(MotionEvent.ACTION_MOVE, y)
+                assertRests("the card at $y", edge - y)
+                assertEquals("the rows at $y", held, rows() - y, 1f)
+            }
+            touch(MotionEvent.ACTION_MOVE, edge - 60, after = 320)
+            touch(MotionEvent.ACTION_UP, edge - 60)
+            idle(300)
+            report(0)
+            idle(1000)
+            assertRests("at the end", 0)
+        }
+        end()
+    }
+
+    @Test @Config(sdk = [36], shadows = [KeyboardWindow::class, KeyboardControl::class])
+    fun aCardThatLandedIsNotLaidOutAgain() = Drag(1, "", 200).run {
+        report(200)
+        touch(MotionEvent.ACTION_DOWN, edge - 340)
+        touch(MotionEvent.ACTION_MOVE, edge - 300)
+        touch(MotionEvent.ACTION_MOVE, edge - 150)
+        touch(MotionEvent.ACTION_MOVE, edge - 150, after = 320)
+        touch(MotionEvent.ACTION_UP, edge - 150)
+        idle(300)
+        report(200)
+        var passes = 0
+        backdrop.getChildAt(0).setOnApplyWindowInsetsListener { _, insets -> insets.also { passes++ } }
+        idle(1000)
+        assertEquals(0, passes)
+        end()
     }
 
     @Test fun aFieldThatTakesNoTextIsPassedBy() {

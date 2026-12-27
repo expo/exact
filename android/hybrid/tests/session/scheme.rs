@@ -171,13 +171,12 @@ fn activity_connects_the_scheme_controller_to_the_window_and_session() {
     assert!(config.contains("windowInsets.resample()\n        requestTheme(isNightMode(newConfig), themeState.sampleFrom(this))"));
     assert!(config.contains("themeState.drainScheme({ themeState.setDark(h, it, nowMs()) })"));
     // An app that reads and sets no scheme waits for its scene too.
-    assert!(activity
-        .contains("if (schemeChanged && !VIEWPORT_SCHEME && !APP_SCHEME) queuedDark = dark"));
-    assert!(config.contains("if (APP_SCHEME) takeScheme(h) else nextScheme(whole)"));
+    assert!(activity.contains("else Native.setDark(h, dark) && themeState.requestScheme(dark)"));
+    assert!(config.contains("if (APP_SCHEME) takeScheme(h) else themeState.takeScheme(whole)"));
     assert!(
         config.contains("decodeScene(scheme, palette, { scene.applyDelta(delta) }, ::showTheme)")
     );
-    assert!(config.contains("if (APP_SCHEME) null else nextScheme(!withheld)"));
+    assert!(config.contains("if (APP_SCHEME) null else themeState.takeScheme(!withheld)"));
     // A new palette waits for its scene in every app, whether or not it reads the scheme.
     assert!(config.contains("themeState.takePalette(whole)"));
     assert!(config.contains("themeState.takePalette(!withheld)"));

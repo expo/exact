@@ -81,6 +81,7 @@ internal class KeyboardBackdrop(context: Context) : FrameLayout(context) {
         if (held < 0 || Build.VERSION.SDK_INT < 30) return super.dispatchApplyWindowInsets(insets)
         val keyboard = WindowInsets.Type.ime()
         if (landing && insets.isVisible(keyboard) == held > 0) {
+            removeCallbacks(giveUp)
             held = -1
             return super.dispatchApplyWindowInsets(insets)
         }

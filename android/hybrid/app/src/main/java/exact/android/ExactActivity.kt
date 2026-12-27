@@ -865,9 +865,6 @@ open class ExactActivity : PictureActivity() {
         }
     }
 
-    // Owner: the scheme that the session has in an app that neither reads nor sets one, until a scene brings it.
-    private var queuedDark: Boolean? = null
-
     // The scene has its colours resolved, so a new scheme or palette waits for the scene drawn with it.
     private fun requestTheme(nextDark: Boolean, palette: IntArray?) {
         themeState.sampleScheme(nextDark, palette != null) { dark ->
@@ -876,18 +873,10 @@ open class ExactActivity : PictureActivity() {
                 if (h == 0L) return@execute
                 val paletteChanged = palette != null && themeState.applyToSession(h, palette)
                 val schemeChanged = if (VIEWPORT_SCHEME) themeState.requestScheme(dark)
-                    else Native.setDark(h, dark)
-                if (schemeChanged && !VIEWPORT_SCHEME && !APP_SCHEME) queuedDark = dark
+                    else Native.setDark(h, dark) && themeState.requestScheme(dark)
                 if (schemeChanged || paletteChanged) drainOwner()
             }
         }
-    }
-
-    /** The scheme that a whole scene brings, once. */
-    private fun nextScheme(whole: Boolean): Boolean? {
-        if (VIEWPORT_SCHEME) return themeState.takeScheme(whole)
-        if (!whole) return null
-        return queuedDark.also { queuedDark = null }
     }
 
     private fun showTheme(scheme: Boolean?, palette: IntArray?, syncingDialogs: Boolean) {
@@ -1117,7 +1106,7 @@ open class ExactActivity : PictureActivity() {
             val frameKind = if (delta.size >= 13) headerBuf.get().toInt() and 0xFF else 1
             val whole = frameKind == 1
             val isPosOnly = frameKind == 2
-            val scheme = if (APP_SCHEME) takeScheme(h) else nextScheme(whole)
+            val scheme = if (APP_SCHEME) takeScheme(h) else themeState.takeScheme(whole)
             val palette = themeState.takePalette(whole)
             val layoutWindow = sized
             postOwnerResult {
@@ -1281,7 +1270,7 @@ open class ExactActivity : PictureActivity() {
             return DrainOutcome.DELTA
         }
         val withheld = Native.hasPendingRevision(h)
-        val scheme = if (APP_SCHEME) null else nextScheme(!withheld)
+        val scheme = if (APP_SCHEME) null else themeState.takeScheme(!withheld)
         val palette = themeState.takePalette(!withheld)
         if (scheme != null || palette != null) {
             postOwnerResult { if (!activityDestroyed) showTheme(scheme, palette, syncingDialogs = false) }
