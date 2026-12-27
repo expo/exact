@@ -29,6 +29,8 @@ const app = `component App:
         button "Plain" press=note("p") width=300 height=60
       box testId="knee" width=300 height=60 gesture="swipe(right, knee=64, cancel-press=knee)" swiperight=note("s"):
         button "Knee" press=note("p") width=300 height=60
+      box testId="pan" width=300 height=60 gesture="pan(x)":
+        button "Pan" press=note("p") width=300 height=60
       box testId="sheet" width=300 height=tall opacity=shade gesture="detents(height, 60, 80, 200)" heightrelease=settle
       box testId="eased" width=300 height=tall gesture="detents(height, 60, 80, 200)" heightrelease=settle transition="height 200ms linear"
       box testId="photo" width=200 height=120 opacity=shade scale=1 translate="0px 0px" transition="scale 2s linear, translate 2s linear, opacity 2s linear" gesture="photo-transform(cx=100, cy=60)" transformrelease=drop
@@ -59,11 +61,12 @@ const height = (page, id) => page.getByTestId(id).evaluate(el => parseFloat(getC
 // The browser's transitions of one element, by property.
 const transitions = locator => locator.evaluate(el => el.getAnimations().map(a => a.transitionProperty).filter(Boolean).sort());
 
-for (const engine of ['chromium', 'firefox']) test(engine + ': a short move keeps the press of a button in a swipe', () => withPage(async page => {
+for (const engine of ['chromium', 'firefox']) test(engine + ': a short move keeps the press of a button in a swipe or pan', () => withPage(async page => {
   let expected = '';
   // The third number lifts where the drag began. Only a card with `cancel-press=knee` keeps that press.
   for (const [id, dx, back, runs] of [
     ['plain', 0, 0, 'p'], ['plain', 8, 8, 'p'], ['plain', 12, 12, ''], ['plain', 12, 0, ''], ['plain', 110, 110, 's'],
+    ['pan', 8, 8, 'p'], ['pan', 10, 0, ''], ['pan', 12, 12, ''],
     ['knee', 8, 8, 'p'], ['knee', 12, 12, 'p'], ['knee', 40, 40, 'p'], ['knee', 90, 0, ''], ['knee', 110, 110, 's'],
   ]) {
     const box = await page.getByTestId(id).boundingBox(), x = box.x + 40, y = box.y + 30;

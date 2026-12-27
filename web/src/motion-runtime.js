@@ -659,10 +659,14 @@ export async function engine({
       // has no spaces, so it differs even when the page writes the very place where the finger is.
       const written = el.getAttribute('style') !== style.cssText;
       if (style.touchAction !== own) style.touchAction = own;
-      if (style.height !== el.$height && gpHeightNodes.has(viewId(el))) placeHeight(viewId(el), el);
+      // During a drag the last authored height can differ from the one under the finger.
+      const id = viewId(el);
+      if (gpHeightNodes.has(id) && (live?.height
+          ? written && parseFloat(style.height) !== heights.get(id)?.[0]
+          : style.height !== el.$height)) placeHeight(id, el);
       if (style.translate === el.$translate && !(written && Object.keys(live ?? {}).length)) return;
       // The page plays its own transitions. The engine only ends a return to the old place.
-      observe(viewId(el), transformValues(el), 'environment');
+      observe(id, transformValues(el), 'environment');
       for (const prop in live) style[prop] = live[prop][1];
       el.$translate = style.translate;
       el.$height = style.height;
