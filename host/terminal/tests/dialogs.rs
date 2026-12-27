@@ -54,7 +54,11 @@ struct App(Host);
 
 impl App {
     fn new() -> Self {
-        let plan = contract::compile_terminal(SRC).unwrap_or_else(|e| panic!("{e}"));
+        Self::of(SRC)
+    }
+
+    fn of(source: &str) -> Self {
+        let plan = contract::compile_terminal(source).unwrap_or_else(|e| panic!("{e}"));
         let mut host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 60, 14).unwrap();
         host.frame();
         Self(host)
@@ -170,4 +174,176 @@ fn a_command_opens_and_closes_a_dialog_unless_the_press_prevents_it() {
     app.is(&["plain"], "name", "none");
     app.key("Escape");
     app.is(&[], "edit", "none");
+}
+
+const EDGES: &str = r#"component App:
+  state pending: string? = none
+  state log = ""
+  state off = false
+  state kept = false
+  action ask:
+    pending = some("A")
+  action finish(answer: string?):
+    log = `${log}${pending ?? "?"}${answer ?? "-"};`
+    if pending == some("A"):
+      pending = some("B")
+  action cancel:
+    if pending == some("B"):
+      pending = some("C")
+  action hold:
+    if kept:
+      preventDefault()
+  action keep:
+    kept = !kept
+  action disable:
+    off = true
+  action nest:
+    showModal("outer")
+    showModal("inner")
+  action under:
+    close("outer")
+  action reopen:
+    if log == "":
+      showModal("again")
+    log = `${log}again;`
+  action stop:
+    preventDefault()
+  action refocus:
+    close("held")
+    focus("last")
+  view:
+    column width="100%" height="100%":
+      button "First" id="first"
+      button "Ask" id="ask" press=ask
+      button "Held" id="held-open" commandfor="held" command="show-modal"
+      button "Once" id="once" press=disable disabled=off commandfor="held" command="show-modal"
+      button "Nest" id="nest" press=nest
+      button "Again" id="again-open" commandfor="again" command="show-modal"
+      button "Stop" id="stop" press=stop
+      button "Last" id="last"
+      text `${pending ?? "none"} ${log}` id="state"
+      dialog id="remove" bind=pending cancel=cancel close=finish width="30ch" height="4lh" aria-label="Remove":
+        button "No" id="no" commandfor="remove" command="close"
+        button "Yes" id="yes" commandfor="remove" command="close" value="yes"
+      dialog id="held" cancel=hold width="30ch" height="4lh" aria-label="Held":
+        button "Request" id="request" commandfor="held" command="request-close"
+        button "Keep" id="keep" press=keep
+        button "Refocus" id="refocus" press=refocus
+      dialog id="again" close=reopen width="30ch" height="3lh" aria-label="Again":
+        button "Top" id="top"
+        button "Shut" id="shut" commandfor="again" command="close"
+      dialog id="outer" width="30ch" height="3lh" aria-label="Outer":
+        button "Outer" id="outer-button"
+      dialog id="inner" width="30ch" height="3lh" aria-label="Inner":
+        button "Inner" id="inner-first"
+        button "Under" id="under" press=under
+        button "Done" id="done" commandfor="inner" command="close"
+"#;
+
+#[test]
+fn a_second_question_from_the_close_action_starts_the_focus_anew() {
+    let mut app = App::of(EDGES);
+    app.enter("ask");
+    app.enter("yes");
+    app.is(&["remove"], "no", "B Ayes;");
+    app.enter("yes");
+    app.is(&[], "ask", "none Ayes;Byes;");
+}
+
+#[test]
+fn a_dialog_that_its_close_action_opens_again_starts_the_focus_anew() {
+    let mut app = App::of(EDGES);
+    app.enter("again-open");
+    app.enter("shut");
+    app.is(&["again"], "top", "none again;");
+    app.tab_to("shut");
+    app.key("Escape");
+    app.is(&[], "again-open", "none again;again;");
+}
+
+#[test]
+fn a_cancel_action_that_asks_again_keeps_the_new_question() {
+    let mut app = App::of(EDGES);
+    app.enter("ask");
+    app.key("Escape");
+    app.is(&["remove"], "no", "B A-;");
+    app.tab_to("yes");
+    app.key("Escape");
+    app.is(&["remove"], "no", "C A-;");
+}
+
+#[test]
+fn a_prevented_cancel_also_stops_request_close() {
+    let mut app = App::of(EDGES);
+    app.enter("held-open");
+    app.enter("keep");
+    app.enter("request");
+    app.is(&["held"], "request", "none");
+    app.enter("keep");
+    app.enter("request");
+    app.is(&[], "held-open", "none");
+}
+
+#[test]
+fn a_press_that_disables_its_button_runs_no_command() {
+    let mut app = App::of(EDGES);
+    app.enter("once");
+    assert!(app.0.companion().open_modals.is_empty());
+}
+
+#[test]
+fn a_dialog_closed_under_another_leaves_the_focus_in_the_top_one() {
+    let mut app = App::of(EDGES);
+    app.enter("nest");
+    app.is(&["outer", "inner"], "inner-first", "none");
+    app.enter("under");
+    app.is(&["inner"], "under", "none");
+    app.enter("done");
+    app.is(&[], "nest", "none");
+}
+
+#[test]
+fn an_action_that_closes_a_dialog_chooses_the_focus() {
+    let mut app = App::of(EDGES);
+    app.enter("held-open");
+    app.enter("refocus");
+    app.is(&[], "last", "none");
+}
+
+#[test]
+fn presses_before_the_next_frame_keep_their_answers() {
+    let mut app = App::of(EDGES);
+    let press = |app: &mut App, id: &str| {
+        let node = app.node(id);
+        app.0.press_node(node).unwrap();
+    };
+    app.tab_to("ask");
+    // The answer to one press says nothing about the next.
+    press(&mut app, "stop");
+    press(&mut app, "ask");
+    press(&mut app, "yes");
+    app.0.frame();
+    app.0.frame();
+    app.is(&["remove"], "no", "B Ayes;");
+    press(&mut app, "yes");
+    app.0.frame();
+    app.0.frame();
+    app.is(&[], "ask", "none Ayes;Byes;");
+}
+
+#[test]
+fn a_reload_keeps_the_control_that_opened_a_dialog() {
+    let mut app = App::of(EDGES);
+    app.enter("held-open");
+    app.tab_to("keep");
+    let more = "      button \"New\" id=\"new\"\n      button \"New 2\" id=\"new2\"\n      button \"First\"";
+    let source = EDGES.replace("      button \"First\"", more);
+    let before = app.node("held-open");
+    let plan = contract::compile_terminal(&source).unwrap();
+    app.0.reload_plan_with_carry(plan).unwrap();
+    app.0.frame();
+    assert_ne!(app.node("held-open"), before);
+    app.is(&["held"], "keep", "none");
+    app.key("Escape");
+    app.is(&[], "held-open", "none");
 }

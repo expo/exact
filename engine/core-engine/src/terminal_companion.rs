@@ -944,8 +944,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// Whether `node` is mounted and not disabled after the turns that have run.
+    pub fn terminal_enabled(&self, node: u32) -> bool {
+        self.mounted_node(node)
+            .is_some_and(|(session, slot)| !self.view.slot_disabled(&session.reader(), slot))
+    }
+
     /// Close the open dialog `modal_id` for a person and send Close. With `cancelable`, send
-    /// Cancel first, and keep the dialog open if its action calls `preventDefault()`.
+    /// Cancel first, and stop if its action calls `preventDefault()`, or closes the dialog or
+    /// opens it again.
     pub fn dismiss_terminal_modal(
         &mut self,
         modal_id: &str,
@@ -962,8 +969,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             };
             // The answer to an earlier event says nothing about this one.
             prevents(self);
+            let moves = |engine: &Self| {
+                let commands = engine.session.as_ref().map_or(&[][..], |s| s.commands());
+                let moves = commands.iter().filter(|(name, args)| {
+                    matches!(name.as_str(), "close" | "showModal")
+                        && args.first().and_then(Value::as_str) == Some(modal_id)
+                });
+                moves.count()
+            };
+            let before = moves(self);
             self.terminal_dialog_event(node, true)?;
-            if prevents(self) {
+            if prevents(self) || moves(self) != before {
                 return Ok(false);
             }
         }

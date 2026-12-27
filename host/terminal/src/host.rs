@@ -61,7 +61,7 @@ pub struct TranscriptEntry {
 
 /// Each open dialog, with the focus that it took over.
 #[derive(Default)]
-struct OpenDialogs(Vec<(String, Option<u32>)>);
+pub(crate) struct OpenDialogs(pub(crate) Vec<(String, Option<u32>)>);
 
 /// Exact 3 terminal host wrapping one `CoreEngine` session.
 pub struct Host<
@@ -105,7 +105,7 @@ pub struct Host<
     surface_seq: u64,
     /// Current keyboard focus responder (host-owned over applied snapshot).
     pub(crate) focus: Option<u32>,
-    dialogs: Option<Box<OpenDialogs>>,
+    pub(crate) dialogs: Option<Box<OpenDialogs>>,
     /// Caret offset in grapheme clusters for focused editable field.
     pub(crate) caret: usize,
     /// Live editable text values mirrored locally while typing.
@@ -584,7 +584,7 @@ impl<
                 } else {
                     // The commit has already closed it, and a later command can have opened it
                     // again. That opening takes the focus anew.
-                    self.return_focus(|open| open.iter().position(|(id, _)| id == target));
+                    self.return_focus(target);
                 }
             }
             "openURL" => {
@@ -953,17 +953,23 @@ impl<
             .is_none_or(|m| !m.negative_tab_index())
     }
 
-    /// Forget the open dialogs from the index that `from` finds, and give the focus back to
-    /// the control that had it before them.
-    fn return_focus(&mut self, from: impl FnOnce(&[(String, Option<u32>)]) -> Option<usize>) {
-        let Some(open) = self.dialogs.as_mut() else {
+    /// Forget an open dialog, and give the focus back to the control that had it before. A
+    /// dialog above keeps the focus and returns it to that control later.
+    fn return_focus(&mut self, id: &str) {
+        let Some(open) = self.dialogs.as_mut().map(|open| &mut open.0) else {
             return;
         };
-        if let Some((_, before)) = from(&open.0).and_then(|at| open.0.drain(at..).next()) {
-            self.focus = before;
-            if let Some(node) = before {
-                self.sync_caret_to_end(node);
-            }
+        let Some(at) = open.iter().position(|(open, _)| open == id) else {
+            return;
+        };
+        let (_, before) = open.remove(at);
+        if let Some((_, above)) = open.get_mut(at) {
+            *above = before;
+            return;
+        }
+        self.focus = before;
+        if let Some(node) = before {
+            self.sync_caret_to_end(node);
         }
     }
 
@@ -973,10 +979,15 @@ impl<
             return;
         }
         let now = std::mem::take(&mut self.companion.open_modals);
-        self.return_focus(|open| {
-            let same = open.iter().zip(&now).take_while(|(a, b)| a.0 == **b);
-            Some(same.count()).filter(|&same| same < open.len())
-        });
+        let mut at = 0;
+        while let Some((id, _)) = self.dialogs.as_ref().and_then(|open| open.0.get(at)) {
+            if now.get(at) == Some(id) {
+                at += 1;
+            } else {
+                let id = id.clone();
+                self.return_focus(&id);
+            }
+        }
         let mut dialogs = self.dialogs.take().unwrap_or_default();
         for id in &now[dialogs.0.len()..] {
             dialogs.0.push((id.clone(), self.focus.take()));
@@ -1086,7 +1097,8 @@ impl<
             let commands = self.engine.drain_terminal_commands();
             let prevented = commands.iter().any(|(name, _)| name == "preventDefault");
             self.pending_commands.extend(commands);
-            if !prevented {
+            // The press can also have disabled the button.
+            if !prevented && self.engine.terminal_enabled(node) {
                 self.command_dialog(&action, &id)?;
             }
         }
@@ -1109,11 +1121,25 @@ impl<
                 }
             }
             "close" | "request-close" => {
-                let cancelable = action == "request-close";
-                self.engine
-                    .dismiss_terminal_modal(id, Some(dialog), cancelable)?;
+                self.dismiss(id, Some(dialog), action == "request-close")?;
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    /// Close an open dialog for a person.
+    pub(crate) fn dismiss(
+        &mut self,
+        id: &str,
+        dialog: Option<u32>,
+        cancelable: bool,
+    ) -> Result<(), String> {
+        if self.engine.dismiss_terminal_modal(id, dialog, cancelable)? {
+            // The `close` action can have opened the dialog again. As for `close(id)`, the
+            // focus returns before that opening takes it.
+            let close = ("close".to_owned(), vec![Value::str(id)]);
+            self.pending_commands.push(close);
         }
         Ok(())
     }
