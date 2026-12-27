@@ -103,6 +103,9 @@ fn check_standalone(
     }
     if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
         if host != "ios" {
+            if manifest.json["share_target"]["claim"] == "acknowledged" {
+                return Err("Remove share_target, including share_target.claim, for this host. Only a standalone iOS app can acknowledge a share.".into());
+            }
             if manifest.json["share_target"].get("handle").is_some() {
                 return Err("Remove share_target, including share_target.handle, for this host. Only a standalone iOS extension runs share.ts.".into());
             }
@@ -265,6 +268,7 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         && (!manifest.data_actor().is_empty()
             || manifest.frame_health_core()
             || manifest.json.get("controls").is_some()
+            || manifest.json["share_target"]["claim"] == "acknowledged"
             || manifest.json["share_target"].get("handle").is_some())
     {
         hosts.push("ios");
