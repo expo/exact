@@ -651,6 +651,9 @@ fn set(
         K::FontStyle => Some(|p| p.font_style as u16),
         K::FontFamily => Some(|p| p.font_family),
         K::FontVariantNumeric => Some(|p| p.font_variant_numeric.into()),
+        K::FontVariantCaps => Some(|p| p.font_variant_caps as u16),
+        K::SymbolVariant => Some(|p| p.symbol_variant as u16),
+        K::AllowsTightening => Some(|p| p.allows_tightening as u16),
         K::TextAlign => Some(|p| p.text_align as u16 + 1),
         K::TextColor
         | K::FontSize

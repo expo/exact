@@ -100,14 +100,18 @@ fn seeded_ubiquitous_containers_name_only_the_container_of_the_grant() {
             "host": {(host): {"infoPlist": {"NSUbiquitousContainers": value}}}
         });
         if let Some(id) = bundle {
-            doc["host"][host]["bundleId"] = id.into();
+            doc["host"]["ios"]["bundleId"] = id.into();
         }
         let target = if host == "ios" {
             Target::Ios
         } else {
             Target::Macos
         };
-        info_keys(&doc, target).map(drop)
+        info_keys(&doc, target)?;
+        if host == "macos" {
+            check_mac_containers(&doc, "org.example.reader")?;
+        }
+        Ok::<_, String>(())
     };
     let shows = |name: &str| serde_json::json!({(name): {"NSUbiquitousContainerName": "Books"}});
     let own = "device.icloud-documents";
@@ -121,6 +125,9 @@ fn seeded_ubiquitous_containers_name_only_the_container_of_the_grant() {
         let error = check("ios", &[grant], bundle, shows("iCloud.org.other")).unwrap_err();
         assert!(error.contains("names iCloud.org.other"), "{error}");
     }
+    let raw = serde_json::json!({"host":{"macos":{"entitlements":{"com.apple.developer.icloud-services":["CloudDocuments"]}}}});
+    let error = info_keys(&raw, Target::Macos).unwrap_err();
+    assert!(error.contains("Remove host.macos.entitlements"), "{error}");
     // CloudKit alone gives the app no documents to show.
     for grants in [vec![], vec!["device.cloudkit iCloud.org.example.shared"]] {
         let error = check("ios", &grants, None, shows("iCloud.org.example.shared")).unwrap_err();
@@ -128,8 +135,30 @@ fn seeded_ubiquitous_containers_name_only_the_container_of_the_grant() {
     }
     let error = check("ios", &[own], None, serde_json::json!("iCloud.a")).unwrap_err();
     assert!(error.contains("use an object"), "{error}");
-    // The grant is for iOS, so a Mac app sets the key for its own signer.
-    check("macos", &[], None, shows("iCloud.org.example.shared")).unwrap();
+    // Only a build knows the bundle ID that an unnamed grant stands for on the Mac.
+    let doc = serde_json::json!({
+        "app": {"id": "org.example.reader"}, "grants": [own],
+        "host": {"macos": {"infoPlist": {"NSUbiquitousContainers": shows("iCloud.org.example.alt")}}}
+    });
+    info_keys(&doc, Target::Macos).unwrap();
+    check_mac_containers(&doc, "org.example.alt").unwrap();
+    assert!(check_mac_containers(&doc, "org.example.reader").is_err());
+    check(
+        "macos",
+        &[own],
+        Some("org.example.phone"),
+        shows("iCloud.org.example.reader"),
+    )
+    .unwrap();
+    check("macos", &[own], None, shows("iCloud.org.example.reader")).unwrap();
+    check("macos", &[shared], None, shows("iCloud.org.example.shared")).unwrap();
+    for grants in [vec![], vec![own]] {
+        let error = check("macos", &grants, None, shows("iCloud.org.example.shared")).unwrap_err();
+        assert!(
+            error.contains("host.macos.infoPlist.NSUbiquitousContainers"),
+            "{error}"
+        );
+    }
 }
 
 /// Keys that a build writes, or that decide what an app may do.

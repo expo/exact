@@ -308,15 +308,6 @@ fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value
 /// The answer of a host that keeps no activity. The host tells `linked` apart from it.
 const NO_ACTIVITIES: &str = r#"{"activities":[],"frequentPushesEnabled":false,"pushToStartActivities":[],"pushToStartToken":null}"#;
 
-/// Whether the plan reads what a server needs to start an activity by push.
-pub fn reads_push_start(plan: &Plan) -> bool {
-    plan.resources.iter().any(|row| {
-        plan.str(row.source) == "exactActivities"
-            && (plan.type_(row.ty).fields.iter())
-                .any(|id| plan.str(plan.field(id).name).starts_with("pushToStart"))
-    })
-}
-
 /// Whether the JSON gives every field of `exactActivities()` that the plan declares.
 pub fn admits_activities(plan: &Plan, json: &str) -> bool {
     let facts = HostFacts {

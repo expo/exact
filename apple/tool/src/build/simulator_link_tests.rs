@@ -42,7 +42,7 @@ fn simulator_embeds_push_or_mail_alone_without_modules() {
         return;
     }
     let mut packages = local::Packages::default();
-    packages.start_activities_by_push(false);
+    packages.show_activities(true, false);
     let push = requirements(&packages, false);
     let mut mail = requirements(&local::Packages::default(), false);
     mail.mail_client = true;
@@ -75,12 +75,12 @@ fn call_only_swift_module_embeds_and_cleans_simulator_keychain_entitlements() {
     fs::write(module_dir.join("ios/Vault.swift"), "").unwrap();
     fs::write(
         module_dir.join("module.contract"),
-        "module:\n  requires signin.apple\n  async probe() -> string\n",
+        "module:\n  requires signin.apple\n  requires device.icloud-documents\n  async probe() -> string\n",
     )
     .unwrap();
     fs::write(
         root.join("app.json"),
-        r#"{"name":"Vault","app":{"name":"Vault","id":"dev.exact.vault"},"packages":["local/vault"],"grants":["signin.apple"]}"#,
+        r#"{"name":"Vault","app":{"name":"Vault","id":"dev.exact.vault"},"packages":["local/vault"],"grants":["signin.apple","device.icloud-documents iCloud.org.example.books"]}"#,
     )
     .unwrap();
     let entry = root.join("app.contract");
@@ -140,7 +140,10 @@ component App:
             entitle_simulator(&mut args, &bundle, true, &requirements(packages, false)).unwrap();
         assert!(args.iter().any(|a| a == "__entitlements"), "{args:?}");
         assert!(args.iter().any(|a| a == "__ents_der"), "{args:?}");
-        assert!(xml.is_file());
+        let signed = fs::read_to_string(&xml).unwrap();
+        assert!(signed.contains("com.apple.developer.ubiquity-container-identifiers"));
+        assert!(signed.contains("<string>CloudDocuments</string>"));
+        assert_eq!(signed.matches("iCloud.org.example.books").count(), 2);
         assert!(der.is_file());
         entitlements.remove().unwrap();
         assert!(!xml.exists());
