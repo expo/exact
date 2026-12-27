@@ -296,6 +296,10 @@ final class SessionView: UIView {
   #if FIELD
     let textAreaSelections = TextAreaSelections()
     var leavingField: LeavingField?
+    override func willMove(toWindow newWindow: UIWindow?) {
+      if newWindow == nil { endLeavingField() }
+      super.willMove(toWindow: newWindow)
+    }
     var fieldValues: [UInt32: String] = [:]
     enum FieldUpdate { case input, assignment, composition }
     var dirtyFields: [UInt32: (text: String?, source: FieldUpdate)] = [:]
@@ -1218,9 +1222,6 @@ private func updateHapticWindow(_: some UIView) {}
 private func hasMeasuredDialog(_: some UIView) -> Bool { false }
 typealias SceneAckHandler = (CFRunLoopObserver?, CFRunLoopActivity) -> Void
 func setViewportAck(_: some UIView, _: SceneAckHandler?) {}
-func holdLeavingField(_: some UIView, _: Bool, _: [UInt32], _: [UInt32]) {}
-func keepsLeavingField(_: some UIView, _: UIView) -> Bool { false }
-func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
 private func disposeAccess(_: some UIView) {}
 private func beginHatchDispose(_: some UIView) -> Bool { true }
 private func releaseHatchSession(_: some UIView, _ raw: UnsafeMutableRawPointer) {

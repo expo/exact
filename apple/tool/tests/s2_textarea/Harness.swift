@@ -334,17 +334,27 @@ struct TextAreaProbeMain {
   }
 
   private static func checkLeavingField(_ host: SessionView, _ window: UIWindow) {
+    host.snapshot?.hints[1]?.max_length_plus_one = 4
+    defer { host.snapshot?.hints[1]?.max_length_plus_one = 0 }
     for whole in [true, false] {
       let field = UITextField(frame: host.bounds)
+      field.tag = 1
+      host.installField(field)
+      field.text = "old value"
       host.addSubview(field)
       host.views[1] = field
       check(field.becomeFirstResponder(), "could not focus the outgoing field")
       holdLeavingField(host, false, [1], [])
       check(keepsLeavingField(host, field), "replacement detached the first responder")
       let replacement = UITextField(frame: host.bounds)
+      replacement.tag = 1
+      replacement.text = "new"
       host.views[1] = replacement
       host.addSubview(replacement)
       check(field.alpha == 0 && field.accessibilityElementsHidden, "old field is still visible")
+      check(
+        field.delegate == nil && !field.allTargets.contains(host)
+          && field.hitTest(.zero, with: nil) == nil, "held field still accepts edits")
       check(host.focusIsFree(in: window), "old generation blocked autofocus")
       settleLeavingField(host, through: 1, next: true)
       settleLeavingField(host, through: 2, next: true)
@@ -355,6 +365,9 @@ struct TextAreaProbeMain {
         settleLeavingField(host, through: 3, next: true)
       }
       check(field.window == nil && host.leavingField == nil, "old generation stayed mounted")
+      check(
+        field.text == "old value" && replacement.text == "new",
+        "resignation applied the successor’s limit")
       check(replacement.window === window, "removed the new generation")
       host.views[1] = nil
       replacement.removeFromSuperview()

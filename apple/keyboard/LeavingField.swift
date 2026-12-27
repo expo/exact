@@ -30,6 +30,12 @@ import UIKit
 
 @MainActor func keepsLeavingField(_ host: SessionView, _ view: UIView) -> Bool {
   guard let leaving = host.leavingField, leaving.editor.isDescendant(of: view) else { return false }
+  // A replacement can already own this node when the old editor resigns.
+  if view === leaving.editor {
+    leaving.editor.textInputRetireDelegate()
+    (view as? UITextField)?.removeTarget(host, action: nil, for: .allEvents)
+  }
+  // Zero alpha excludes touches. Disabling interaction makes UIKit resign immediately.
   view.alpha = 0
   view.accessibilityElementsHidden = true
   leaving.views.append(view)

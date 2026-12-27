@@ -335,7 +335,7 @@ extension SessionView {
       }
     #endif
     let recycled = detachRecycledViews(recycle)
-    holdLeavingField(self, whole, generations, removed)
+    holdLeavingField(self, whole, replaced, removed)
     generations.forEach { remove($0) }
     if whole { for id in objectIDs where snapshot.node(id) == nil { remove(id) } }
     removed.forEach { remove($0) }
@@ -890,7 +890,6 @@ extension SessionView {
     removePresentation(id)
   }
   private func detachView(_ id: UInt32, _ view: UIView, pool: Bool = true) {
-    if keepsLeavingField(self, view) { return }
     if !pool || chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view) {
       view.removeFromSuperview()
     }
@@ -918,7 +917,7 @@ extension SessionView {
     var detach = false
     if let view = views[id] {
       let removable = !departing && !nativeSearchField(view)
-      let held = removable && hold(view)
+      let held = removable && (keepsLeavingField(self, view) || hold(view))
       detach = removable && !held
       containerAccess.remove(ObjectIdentifier(view))
       bindSpringLink(self, view, nil)
@@ -1369,6 +1368,8 @@ private func installEditor(_: some UIView, _: UIView) {}
 func applyTextAreaGate(_: some UIView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 private func videoViewType(_: some UIView, _: UInt32) -> UIView.Type? { nil }
 private func syncLinkedFaces(_: some UIView, _: UInt32) {}
+@inline(__always) private func holdLeavingField<T>(_: T, _: Bool, _: [UInt32], _: [UInt32]) {}
+@inline(__always) private func keepsLeavingField(_: some UIView, _: UIView) -> Bool { false }
 private func retireLinkedView(_: some UIView, _: UInt32, _: UIView, departing: Bool, held: Bool) {}
 private func isVideoViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func nativeViewType(_: some UIView) -> UIView.Type? { nil }

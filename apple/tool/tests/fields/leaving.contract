@@ -29,7 +29,7 @@ component App:
             button "Third" press=third testId="third"
             button "Area" press=area testId="area"
           if shown == "first":
-            row testId="around" padding=8 background-color="#eeeeee":
+            row testId="around" padding=8 backgroundMaterial="regular":
               input value=words input=type autofocus=true testId="one" aria-label="First" flex=1
           if shown == "second":
             input value=words input=type autofocus=true testId="two" aria-label="Second"

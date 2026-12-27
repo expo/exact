@@ -34,9 +34,7 @@ extension SessionView {
     guard !ids.isEmpty, session == owner else { return }
     cancelPendingAutofocus(self)
     guard let window, window.isKeyWindow, focusIsFree(in: window) else { return }
-    for id in ids {
-      if focusEditor(id) { return }
-    }
+    if ids.contains(where: focusEditor) { return }
 
     // A sheet can accept its scene before UIKit attaches the editor to its window.
     for id in ids {

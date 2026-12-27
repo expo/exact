@@ -52,6 +52,18 @@ import UIKit
       press("second")
       try await opened("two")
       try await replace("two", with: "one", pressing: "first")
+      if let host, let field = view("one") {
+        let id = UInt32(field.tag)
+        holdLeavingField(host, false, [], [id])
+        host.remove(id)
+        if field.window == nil { failures.append("field detached before its host") }
+        host.removeFromSuperview()
+        if host.leavingField != nil || field.superview != nil {
+          failures.append("detached host kept its departing field")
+        }
+      } else {
+        failures.append("missing field for window removal")
+      }
     } catch {
       failures.append(error.localizedDescription)
     }

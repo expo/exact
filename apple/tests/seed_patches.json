@@ -796,8 +796,8 @@
         "detach-wrapper"
       ],
       "infrastructure": false,
-      "find": "let held = removable && hold(view)",
-      "replace": "let held = removable && !seeded(\"detach-wrapper\") && hold(view)"
+      "find": "let held = removable && (keepsLeavingField(self, view) || hold(view))",
+      "replace": "let held = removable && (keepsLeavingField(self, view) || (!seeded(\"detach-wrapper\") && hold(view)))"
     },
     {
       "file": "ApplierApply.swift",
