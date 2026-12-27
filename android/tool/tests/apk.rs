@@ -728,14 +728,31 @@ fn hourly_refuses_another_plan_in_hellos_session() {
         cargo.output().unwrap()
     };
     // With other parts the engine would link, and refuse the plan at launch.
-    for (name, given, needed, body) in [
-        ("defaults", None, "paged+defaults", "  state row = Row()\n  view:\n    text (row.pin ? \"yes\" : \"no\")\n\ntype Row = { pin: bool = false }\n"),
-        ("shared", Some("paged"), "paged+shared", "  state n = 2\n  view:\n    column:\n      let ids = range(n)\n      text `${ids.length}`\n      text `${ids.length}!`\n"),
+    let defaults = "  state row = Row()\n  view:\n    text (row.pin ? \"yes\" : \"no\")\n\ntype Row = { pin: bool = false }\n";
+    let shared = "  state n = 2\n  view:\n    column:\n      let ids = range(n)\n      text `${ids.length}`\n      text `${ids.length}!`\n";
+    for (name, given, fix, body) in [
+        (
+            "defaults",
+            None,
+            "Set EXACT_ORIGIN_CODE to `paged+defaults`",
+            defaults,
+        ),
+        (
+            "undecodable",
+            Some("paged"),
+            "Unset EXACT_ORIGIN_CODE",
+            defaults,
+        ),
+        (
+            "shared",
+            Some("paged"),
+            "Set EXACT_ORIGIN_CODE to `paged+shared`",
+            shared,
+        ),
     ] {
         let refused = build(&stage(name, &app(body)), given);
         let error = String::from_utf8_lossy(&refused.stderr);
-        let fix = format!("Set EXACT_ORIGIN_CODE to `{needed}`");
-        assert!(!refused.status.success() && error.contains(&fix), "{error}");
+        assert!(!refused.status.success() && error.contains(fix), "{error}");
     }
     let output = build(&hello, Some("paged"));
     let shown = String::from_utf8_lossy(&output.stdout);
