@@ -117,6 +117,16 @@ mod modal_blur {
     #[cfg(exact_native)]
     use exact_engine_api::DialogCommands;
 
+    #[test]
+    fn a_timer_cannot_use_a_press_to_open_another_picker() {
+        let mut host = open("showPicker(\"clock\")\n    showPicker(\"clock\")\n    blur()");
+        let target = host.node("clock");
+        host.apply(&Op::Press("open"));
+        assert_eq!(host.engine.take_host_commands(), [ShowPicker(target), Blur]);
+        assert_eq!(host.engine.clock_due(Some(16.)), Some(Verdict::Accepted));
+        assert_eq!(host.engine.take_host_commands(), [Blur]);
+    }
+
     fn open(action: &str) -> Host {
         let plan = contract::compile(&format!(
             r#"source fetch() -> number:
@@ -139,6 +149,7 @@ component App:
   view:
     column:
       input id="query" aria-label="Query" testId="query"
+      input type="time" id="clock" testId="clock" aria-label="Time"
       button "Open" testId="open" press=pick
       button "Load" testId="load" press=load
       button "Request" testId="request" press=request
@@ -161,7 +172,10 @@ component App:
             last: None,
         };
         #[cfg(exact_native)]
-        assert!(host.engine.select_dialog_commands().unwrap());
+        assert_eq!(
+            host.engine.select_dialog_commands().unwrap(),
+            action.contains("showModal(")
+        );
         host.engine.open("/").unwrap();
         #[cfg(not(exact_native))]
         host.engine
