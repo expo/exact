@@ -1096,10 +1096,21 @@ fn a_dial_recolours_a_terminal_in_the_nearest_colour_it_has() {
         host.frame().grid.cell(0, 0).style.fg
     };
     let read = |host: &mut Host| {
-        [ColorDepth::TrueColor, ColorDepth::Ansi16, ColorDepth::Monochrome].map(|c| ink(host, c))
+        [
+            ColorDepth::TrueColor,
+            ColorDepth::Ansi16,
+            ColorDepth::Monochrome,
+        ]
+        .map(|c| ink(host, c))
     };
-    assert_eq!(read(&mut host), [Some(Rgb(126, 78, 215)), Some(Rgb(128, 128, 128)), None]);
+    assert_eq!(
+        read(&mut host),
+        [Some(Rgb(126, 78, 215)), Some(Rgb(128, 128, 128)), None]
+    );
     host.handle_key(Key::Named("Tab")).unwrap();
     host.handle_key(Key::Named("Enter")).unwrap();
-    assert_eq!(read(&mut host), [Some(Rgb(204, 39, 46)), Some(Rgb(255, 0, 0)), None]);
+    assert_eq!(
+        read(&mut host),
+        [Some(Rgb(204, 39, 46)), Some(Rgb(255, 0, 0)), None]
+    );
 }
