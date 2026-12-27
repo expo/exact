@@ -951,13 +951,19 @@ elif [ "$rust_queries" = 1 ]; then
     (
         export EXACT_ROOT="$root" CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang" \
             CC_aarch64_linux_android="$clang" AR_aarch64_linux_android="$ar_bin" RUSTFLAGS="$rustflags"
+        # The query builder runs Cargo in the app's data crate.
+        target_dir=${CARGO_TARGET_DIR:-$root/target}
+        case "$target_dir" in
+            /*) ;;
+            *) target_dir="$PWD/$target_dir" ;;
+        esac
         if [ -n "${EXACT_ANDROID_TOOLS:-}" ]; then
             set -- "$EXACT_ANDROID_TOOLS" --android-tool exact-android-tool
         else
-            set -- "${CARGO_TARGET_DIR:-$root/target}/host-dev/exact-android-tool"
+            set -- "$target_dir/host-dev/exact-android-tool"
         fi
         # shellcheck disable=SC2086
-        set -- "$@" build-queries "$app_dir" "$stage" "${CARGO_TARGET_DIR:-$root/target}" "$profile" $cargo_feature_flags
+        set -- "$@" build-queries "$app_dir" "$stage" "$target_dir" "$profile" $cargo_feature_flags
         run_locked_cdylib_build "$android_lock" "$stage/unstripped/libexact_android.so" "$links" "$jni_map_file" "$@"
     )
 elif [ "$profile" = "web" ] && [ -n "$sysroot" ] && [ -d "$sysroot/lib/rustlib/src/rust/library/std" ]; then

@@ -337,6 +337,8 @@ if ("link-arg=-Wl,--build-id=sha1" in flags) != play or (
 maps = [f for f in flags if "--version-script" in f]
 if "build-queries" in sys.argv:
     assert sys.argv[1:4] == ["--android-tool", "exact-android-tool", "build-queries"]
+    # Cargo runs in the data crate, but the target belongs to the caller.
+    assert Path(sys.argv[4]) / "data" / sys.argv[6] == Path.cwd() / "target/custom build"
     assert maps == [f"link-arg=--version-script={{Path.cwd()}}/Project SDK, copy/target/android/jni-queries.map"]
     assert "exact_rust_sources" in flags
     assert "link-arg=-Wl,--icf=all" in flags
@@ -365,6 +367,7 @@ app_dir="$root/app"
 EXACT_ANDROID_TOOLS="$stage/probe.py"
 chmod +x probe.py
 (
+export CARGO_TARGET_DIR="target/custom build"
 rust_queries=1
 set +u
 {flags}

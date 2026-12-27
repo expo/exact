@@ -106,9 +106,20 @@ fn app_ibc_verified_against_compiled_plan_and_dex_p9_isolation() {
     );
     let queries = package(&src_plan, None, false, &[&rust]);
     check_with(&queries, &linked).expect("the linked worker answers the app sources");
+    let unlinked = make(&src_plan, None, false);
+    for (present, missing) in [("createStandalone", "wake"), ("wake", "createStandalone")] {
+        let partial = MockTools::plain("com.exact.ibc", false).with_android_exports(&format!(
+            "Java_exact_android_Native_sessionCreate T 00001000 00000010\n\
+             Java_exact_android_RustSources_{present} T 00001100 00000010\n"
+        ));
+        for (apk, method) in [(&queries, missing), (&unlinked, present)] {
+            let error = check_with(apk, &partial).unwrap_err();
+            assert!(error.contains(&format!("RustSources_{method}")), "{error}");
+        }
+    }
     for (apk, tools) in [
         (queries, &plain_tools),
-        (make(&src_plan, None, false), &linked),
+        (unlinked, &linked),
         (package(plain_plan, None, false, &[&rust]), &linked),
         (
             package(&src_plan, Some((&valid_ibc, 0)), true, &[&rust]),

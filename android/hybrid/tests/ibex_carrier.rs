@@ -1002,6 +1002,56 @@ export function greet(seed: string): { value: string } {
 
     #[cfg(exact_rust_sources)]
     #[test]
+    fn a_page_change_revokes_a_query_queued_behind_another_read() {
+        use exact_engine_api::Reply;
+        use exact_plan::Value;
+        let plan = contract::compile(
+            r#"component App:
+  state page = 1
+  action next:
+    page = page + 1
+  resource first = read(0) as shape string
+  resource current = read(page) as shape string
+  view:
+    column:
+      text `${first} / ${current}`
+      button "Next" press=next
+"#,
+        )
+        .unwrap()
+        .encode();
+        let mut session = open_linked(&plan, &["read"]).unwrap();
+        // Hold the worker at the first wake until the owner has changed page.
+        let (notify, wakes) = std::sync::mpsc::sync_channel(0);
+        let mut pump = exact_android::query_worker(
+            std::sync::Arc::new(move || {
+                let _ = notify.send(());
+            }),
+            || {
+                let mut count = 0;
+                move |_, _| {
+                    count += 1;
+                    Reply::Called(Ok(Value::from(format!("read {count}")).to_bytes()))
+                }
+            },
+        );
+        pump(&mut session, 1);
+        session.take_and_acknowledge_delta();
+        let (button, generation) = button_id_and_gen(session.snapshot());
+        assert!(session.press(session.snapshot().header.revision, button, generation, 2));
+        for now in 3..=4 {
+            wakes
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            pump(&mut session, now);
+        }
+        session.take_and_acknowledge_delta();
+        let texts = scene_texts(session.snapshot());
+        assert!(texts.iter().any(|s| s == "read 1 / read 2"), "{texts:?}");
+    }
+
+    #[cfg(exact_rust_sources)]
+    #[test]
     fn switching_queries_cancels_only_the_revoked_worker_ticket() {
         let plan = contract::compile(NOTES_CONTRACT).unwrap().encode();
         let mut session = open_linked(&plan, &["summarizeNote"]).unwrap();
