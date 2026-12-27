@@ -140,6 +140,10 @@ pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
 fn mutation_decoder(plan: &Plan, mutation: usize) -> Result<String, String> {
     use crate::resource::sources::{decode_app, sends_app};
     let row = &plan.mutations[mutation];
+    // Both a named unit mutation and a standalone effect settle without a value.
+    if plan.type_(row.ty).kind == exact_plan::TypeKind::Unit {
+        return Ok("v=>null".into());
+    }
     let app = sends_app(plan, mutation).then_some("app");
     let decode = decode_app(plan, row.ty, plan.str(row.name), app)?;
     let takes = choose(decode.contains("$fields("), "(v,app)", "v");

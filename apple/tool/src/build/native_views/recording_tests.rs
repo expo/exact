@@ -35,6 +35,15 @@ component App:
     assert!(!pkg.providers[0].bindings.contains(LEVEL));
     assert!(!pkg.background_calls);
 
+    // Selecting the permission stub must not depend on importing local/voice.
+    let fixture = root().join("modules/packages/media/tests/ios");
+    let media = ios(&plan, &fixture).unwrap();
+    assert_eq!(
+        media.capture_access,
+        Some(fixture.join("CaptureAccess.swift"))
+    );
+    assert!(pkg.capture_access.is_none());
+
     app_json["apple"]["permissions"] = serde_json::json!({});
     fs::write(manifest, app_json.to_string()).unwrap();
     let issues = crate::admit_ios_plan(&plan, app.path(), false).unwrap_err();

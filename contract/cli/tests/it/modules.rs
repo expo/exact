@@ -518,6 +518,7 @@ fn a_recording_start_can_report_failure_to_a_unit_mutation() {
         "app.json",
         r#"{"app":{"id":"test.movie","name":"Movie"},"packages":["@exact/media"],
             "grants":["media.microphone","media.camera"],
+            "permissions":{"android.permission.RECORD_AUDIO":"Sound","android.permission.CAMERA":"Video"},
             "apple":{"permissions":{"NSMicrophoneUsageDescription":"Sound","NSCameraUsageDescription":"Video"}}}"#,
     );
     let source = r#"use startAudioRecording as voice, startVideoRecording as movie from "@exact/media"
@@ -535,6 +536,7 @@ component App:
 "#;
     let path = app.write("app.contract", source);
     contract::compile_path_ported_for_target(&path, "ios").unwrap();
+    contract::compile_path_ported_for_target(&path, "android").unwrap();
     app.write("app.contract", &source.replace("shape unit", "shape bool"));
     let errors = contract::compile_path_ported_for_target(&path, "ios")
         .err()

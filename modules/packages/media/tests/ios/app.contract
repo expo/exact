@@ -6,10 +6,8 @@ component App:
   resource second = audioLevel() when watching as shape number else empty()
   resource armed = ready() as shape bool
   state failures = 0
-  state code = ""
   mutation started as shape unit on failed(e):
     failures = failures + 1
-    code = e.code
   mutation stopped as shape RecordingOutput
   mutation transcript as shape string
   action record:
@@ -27,7 +25,7 @@ component App:
       text (peak > 0.499 && peak < 0.501 ? "Half" : peak == 0 ? "Silent" : "Invalid")
       button "Record" disabled=(!armed) press=record
       button "Video" disabled=(!armed) press=video
-      text `Failure ${failures} ${code}`
+      text `Failure ${failures} ${failure(started)?.code ?? ""}`
       button "Observe" press=watch
       text (watching && !pending(second) && !failed(second) && second == 0 ? "Idle" : "Waiting for level")
       button "Stop" press=finish

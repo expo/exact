@@ -690,6 +690,42 @@ test('a recording has a level, also while Chromium does not know its length', as
   await app.page.close();
 }, 60000);
 
+for (const dev of [false, true]) test('a recording start reports microphone refusal and clears it on retry, dev=' + dev, async () => {
+  const source = `use startAudioRecording from "@exact/media"
+component App:
+  state recording = false
+  mutation started as shape unit then accepted
+  action accepted:
+    recording = true
+  action record:
+    send started = startAudioRecording()
+  view:
+    column:
+      button "Record" press=record
+      text (failure(started)?.code ?? (recording ? "Recording" : "Idle"))
+`;
+  const name = dev ? 'permission-dev' : 'permission';
+  expect(build(name, source, microphone, dev ? ['--dev'] : [])).toBe('');
+  const page = await (await suiteBrowser('chromium')).newPage();
+  try {
+    await page.addInitScript(() => {
+      let refused = false;
+      navigator.mediaDevices.getUserMedia = async () => {
+        if (refused) return new AudioContext().createMediaStreamDestination().stream;
+        refused = true;
+        throw new DOMException('Microphone refused', 'NotAllowedError');
+      };
+    });
+    await page.goto(serve(join(work, name)).href);
+    for (const message of ['PermissionDenied', 'Recording']) {
+      await page.getByRole('button', {name: 'Record'}).click();
+      await page.getByText(message, {exact: true}).waitFor();
+    }
+  } finally {
+    await page.close();
+  }
+}, 30000);
+
 test('a page carries only the half of the package that it reads', () => {
   const files = name => readdirSync(join(work, name, 'exact-pkg/media'), {recursive: true})
     .filter(file => file.endsWith('.mjs')).map(file => basename(file));
