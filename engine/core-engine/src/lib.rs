@@ -138,6 +138,8 @@ pub use range_commits::RangeCommit;
 mod activity_sends;
 #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_activities)))]
 pub use activity_sends::ActivitySend;
+#[cfg(exact_motion_results)]
+mod motion_results;
 #[cfg(not(exact_native))]
 mod publisher;
 mod refusal;
