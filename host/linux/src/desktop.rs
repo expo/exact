@@ -73,6 +73,9 @@ pub mod updates;
 mod vector;
 #[cfg(feature = "providers")]
 pub mod views;
+#[cfg(all(test, any(feature = "origin", feature = "signed-live")))]
+#[path = "../tests/desktop/wait.rs"]
+mod wait;
 #[cfg(feature = "showcase")]
 pub use vector::draw_static;
 mod entry;

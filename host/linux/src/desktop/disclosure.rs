@@ -58,7 +58,7 @@ fn select(field: &Widget, (anchor, cursor): (i32, i32)) {
 /// Selects again what the `editors` of the window lose while some of them leave it. GTK drops
 /// the selection of an editor that leaves. A detached editor takes it back without claiming
 /// PRIMARY.
-pub(super) fn selections<'a>(editors: impl Iterator<Item = &'a Native>) -> impl FnOnce() {
+pub(super) fn selections<'a>(editors: impl Iterator<Item = &'a Native>) -> Box<dyn FnOnce()> {
     let fields = editors.filter(|n| n.holds_text()).map(|n| &n.widget);
     let held: Vec<_> = fields
         .filter_map(|field| Some((field.clone(), ends(field)?)))
@@ -74,13 +74,13 @@ pub(super) fn selections<'a>(editors: impl Iterator<Item = &'a Native>) -> impl 
             let _ = primary.set_content(Some(&nothing));
         }
     }
-    move || {
+    Box::new(move || {
         for (field, at) in held {
             if ends(&field) != Some(at) {
                 select(&field, at);
             }
         }
-    }
+    })
 }
 
 /// GTK clicks a button again and again while its key is held, which would open and close a
