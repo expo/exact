@@ -356,7 +356,8 @@ fn seeded_textarea_padding_moves_the_text_without_an_edit() {
       button "Change" press=toggle testId="change"
       textarea value="North pier" aria-label="Body" height=100
         padding-top=(wide ? 12 : 0) padding-right=(wide ? 24 : 0)
-        padding-bottom=(wide ? 8 : 0) padding-left=(wide ? 36 : 0)
+        padding-bottom=(wide ? 8 : 0) padding-left=(wide ? 30 : 0)
+        border-left-style="solid" border-left-width=(wide ? 6 : 0)
 "#,
     )
     .unwrap();
@@ -371,6 +372,11 @@ fn seeded_textarea_padding_moves_the_text_without_an_edit() {
     let (mut native, editor) = mounted_field(field(0), tx);
     let view = editor.downcast::<gtk4::TextView>().unwrap();
     let buffer = view.buffer();
+    let text = || buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+    buffer.begin_user_action();
+    buffer.insert(&mut buffer.end_iter(), "s");
+    buffer.end_user_action();
+    assert!(rx.try_iter().any(|a| matches!(a, Action::Edit(..))));
     buffer.select_range(&buffer.iter_at_offset(2), &buffer.iter_at_offset(6));
     let margins = || {
         [
@@ -388,6 +394,9 @@ fn seeded_textarea_padding_moves_the_text_without_an_edit() {
     let (a, b) = buffer.selection_bounds().unwrap();
     assert_eq!((a.offset(), b.offset()), (2, 6));
     assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
+    assert_eq!(text(), "North piers");
+    buffer.undo();
+    assert_eq!(text(), "North pier");
 }
 
 #[gtk4::test]
@@ -867,31 +876,39 @@ fn seeded_textarea_hint_stays_out_of_the_document() {
     assert!(!view.is_editable());
     assert_eq!(hint(), [false, true], "the same hint follows the palette");
     c.meta.preferences.as_mut().unwrap().read_only = false;
-    c.meta.placeholder = Some("Another line\n".repeat(40));
+    c.meta.placeholder = Some("n ".repeat(400));
     native.apply(c, 0, &mut Default::default());
-    let (ink, start, _) = inked();
+    let (ink, start, end) = inked();
     assert_eq!(ink, [false, true]);
     assert_eq!(extent(), empty);
-    c.inner = Some(Box::new(crate::desktop::worker::Inner {
-        clip: None,
-        text: [12., 24., 30., 36.],
-    }));
-    native.apply(c, 0, &mut Default::default());
-    let (ink, min, max) = inked();
-    assert_eq!(ink, [false, true]);
-    // The default margins are 8 on the left and 6 above.
-    assert_eq!(
-        min,
-        [start[0] + 28, start[1] + 6],
-        "the hint starts at the insets"
-    );
+    let (w, h) = (view.width(), view.height());
     assert!(
-        max[0] < view.width() - 24 && max[1] < view.height() - 30,
-        "the hint ends at {max:?}"
+        end[0] >= w - 24 && end[1] >= h - 30,
+        "the hint fills {end:?}"
     );
+    // The right and the bottom inset change alone: each has to repaint the hint.
+    for [top, right, bottom, left] in [[6, 24, 0, 8], [6, 24, 30, 8], [12, 24, 30, 36]] {
+        c.inner = Some(Box::new(crate::desktop::worker::Inner {
+            clip: None,
+            text: [top, right, bottom, left].map(|v| v as f32),
+        }));
+        native.apply(c, 0, &mut Default::default());
+        let (ink, min, max) = inked();
+        assert_eq!(ink, [false, true]);
+        // The default margins are 8 on the left and 6 above.
+        assert_eq!(
+            min,
+            [start[0] + left - 8, start[1] + top - 6],
+            "the hint starts at the insets"
+        );
+        assert!(
+            max[0] < w - right && max[1] < h - bottom,
+            "the hint ends at {max:?}"
+        );
+    }
     c.inner = None;
     native.apply(c, 0, &mut Default::default());
-    assert_eq!(inked().1, start);
+    assert_eq!(inked(), ([false, true], start, end));
     assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
     buffer.begin_user_action();
     buffer.insert_at_cursor("draft");
