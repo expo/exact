@@ -25,6 +25,10 @@ pub struct LayoutOutput {
     /// The box's mode, outside the layout wire format: its paint can read it.
     #[cfg(exact_theme_modes)]
     pub mode: u8,
+    /// Counts the changes that a dial of the design made to the box's paint, outside the
+    /// layout wire format.
+    #[cfg(exact_dials)]
+    pub(super) dial: u8,
     pub text: crate::style_ir::TextPresentation,
     pub appearance: u8,
     pub relative: bool,

@@ -587,7 +587,13 @@ enum Op {
     ClearAnims(bool),
     /// The operation of each mode, with each distinct one once.
     #[cfg(exact_theme_modes)]
-    Moded(Box<[u8]>, Box<[Op]>),
+    Moded {
+        by: Box<[u8]>,
+        ops: Box<[Op]>,
+        /// The declaration, where some of its colours follow a dial.
+        #[cfg(exact_dials)]
+        dialed: Option<Box<crate::modes::Moded>>,
+    },
     #[cfg(not(exact_core_no_std))]
     Transition(crate::presentation::CssList),
     #[cfg(not(exact_core_product))]
@@ -705,8 +711,15 @@ impl Op {
             Declaration::EmptyShadow | Declaration::Clear => Some(Self::Empty),
             #[cfg(exact_theme_modes)]
             Declaration::Moded(moded) => {
+                #[cfg(exact_dials)]
+                let dialed = (!moded.dials.is_empty()).then(|| moded.clone());
                 let ops = Vec::from(moded.values).into_iter().map(Self::from);
-                Some(Self::Moded(moded.by, ops.collect::<Option<_>>()?))
+                Some(Self::Moded {
+                    by: moded.by,
+                    ops: ops.collect::<Option<_>>()?,
+                    #[cfg(exact_dials)]
+                    dialed,
+                })
             }
             Declaration::PlaceholderColour(value) => Some(Self::Scalar(Scalar {
                 apply: |out, pair, _, _| out.placeholder = Some(pair),
@@ -732,6 +745,8 @@ type OpChunk = OnceCell<Box<[OnceCell<Op>]>>;
 struct OpSlab {
     chunks: OnceCell<Box<[OpChunk; 30]>>,
     len: Cell<u32>,
+    #[cfg(exact_dials)]
+    dials: RefCell<dialed::Filled>,
 }
 
 impl OpSlab {
@@ -742,8 +757,11 @@ impl OpSlab {
         (chunk, (pos - (8 << chunk)) as usize)
     }
 
-    fn push(&self, op: Op) -> Option<u32> {
+    #[cfg_attr(not(exact_dials), allow(unused_mut))]
+    fn push(&self, mut op: Op) -> Option<u32> {
         let index = self.len.get();
+        #[cfg(exact_dials)]
+        self.dials.borrow_mut().hold(index, &mut op);
         let (chunk, slot) = Self::loc(index);
         let chunks = self.chunks.get_or_init(Default::default);
         let slots =
@@ -805,6 +823,8 @@ impl PaintCache {
 }
 
 // After the macros that its reads use.
+#[cfg(exact_dials)]
+mod dialed;
 mod rows;
 
 pub struct PaintRows {
@@ -948,7 +968,7 @@ fn parse_literal_op(rows: &PaintRows, p: &Plan, b: &BindingsRow, v: &Value) -> O
         .and_then(|s| crate::theme::entry(p, s))
         .filter(|row| row.kind != 2);
     #[cfg(exact_theme_modes)]
-    let token = token.filter(|row| !crate::modes::follows(row));
+    let token = token.filter(|row| !crate::modes::follows(p, row));
     #[cfg(exact_accent_roles)]
     let token = token.filter(|row| rows.accent != Some(row.name));
     let resolved = token.map(|row| Value::str(p.str(row.value)));
@@ -1072,7 +1092,7 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
         };
         #[cfg(exact_theme_modes)]
         let op = match op {
-            Op::Moded(by, ops) => {
+            Op::Moded { by, ops, .. } => {
                 let layout = basis.row.layout.as_ref();
                 let mode = layout.map_or(basis.core.modes().window, |layout| layout.mode);
                 ops.get(usize::from(*by.get(usize::from(mode))?))?
@@ -1094,7 +1114,7 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
             #[cfg(not(exact_core_product))]
             Op::InvalidFilter => return None,
             #[cfg(exact_theme_modes)]
-            Op::Moded(..) => return None,
+            Op::Moded { .. } => return None,
             Op::Empty => {}
         }
     }

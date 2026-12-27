@@ -65,6 +65,8 @@ pub use exact_core_data::{
 pub use exact_core_eval::{untyped, ReadSite, Trap};
 #[cfg(not(exact_core_no_std))]
 pub use paint::{named_animations, parse_keyframe_animation};
+#[cfg(exact_dials)]
+pub mod dials;
 mod field;
 pub mod icons;
 #[cfg(exact_theme_modes)]
@@ -915,6 +917,11 @@ impl Links {
             #[cfg(exact_time_zones)]
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
+            }
+            #[cfg(exact_dials)]
+            if key == "table.dials" {
+                let portable = matches!(host, AdmissionHost::Portable | AdmissionHost::Gtk);
+                return metadata(portable && !uikit && !preview || authored);
             }
             #[cfg(exact_timeouts)]
             if self.decoder.tables.timeouts && key == "table.timeouts" {

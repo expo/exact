@@ -39,6 +39,8 @@ pub(crate) enum Undo {
     LayoutPage(u32),
     Body(BodyFont),
     Named(u32),
+    #[cfg(exact_dials)]
+    Dial(u32),
     Insets([i32; 4]),
     LayoutEnv(Box<LayoutEnv>),
     FontViewport([f32; 2]),
@@ -270,6 +272,11 @@ impl TxnJournal {
     ) -> Result<(), CoreFault> {
         self.push(Undo::Modes(old))
     }
+    /// Before the box in `slot` is marked as a reader of a dial or unmarked.
+    #[cfg(exact_dials)]
+    pub(crate) fn before_dial(&mut self, slot: u32) -> Result<(), CoreFault> {
+        self.push(Undo::Dial(slot))
+    }
     pub(crate) fn before_inset_reader(
         &mut self,
         id: SlotId,
@@ -421,6 +428,8 @@ impl TxnJournal {
                     session.layout.restore_inset_reader(id, before, after)
                 }
                 Undo::Named(slot) => session.layout.mark_named(slot),
+                #[cfg(exact_dials)]
+                Undo::Dial(slot) => session.layout.toggle_dial(slot),
                 Undo::Style(at, replaced) => session.layout.rollback_style(at, replaced),
                 Undo::Demand(id, previous) => session.demand.restore(
                     id,

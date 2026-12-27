@@ -174,6 +174,8 @@ impl LayoutRow {
             },
             #[cfg(exact_theme_modes)]
             mode: style.mode,
+            #[cfg(exact_dials)]
+            dial: self.dial_steps(),
             text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
@@ -1259,6 +1261,8 @@ impl Turn<'_> {
         id: SlotId,
         declaration: Option<u32>,
     ) -> Result<(), CoreFault> {
+        #[cfg(exact_dials)]
+        self.dial_paint(id, declaration)?;
         let layout = &mut self.session.layout;
         let Some(reads) = layout.named.as_deref().and_then(|held| held.paint.as_ref()) else {
             return Ok(());

@@ -12,6 +12,7 @@ fn main() {
     product::marked("exact_text_language", product::code_links::TEXT_LANGUAGE);
     product::marked("exact_run_room", product::code_links::RUN_ROOM);
     product::marked("exact_theme_modes", product::code_links::THEME_MODES);
+    product::marked("exact_dials", product::code_links::DIALS);
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();

@@ -589,9 +589,8 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
                 return false;
             }
             #[cfg(exact_theme_modes)]
-            if modes::follows(&row) {
-                let mut tuples = 0..row.slices.len as usize;
-                return tuples.any(|t| !crate::style::own_colour(modes::slice(p, &row, t)));
+            if modes::follows(p, &row) {
+                return modes::slices(p, &row).any(|text| !crate::style::own_colour(text));
             }
             let fixed = if row.kind == 0 {
                 crate::style::theme_colour_value(p, trimmed)

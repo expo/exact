@@ -134,7 +134,8 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         run_room: exact_core_plan::pads_runs(plan),
         text_language: exact_core_plan::text_language(plan),
         accent_roles: predicates::follows_accent(plan),
-        theme_modes: !plan.axes.is_empty(),
+        theme_modes: exact_core_plan::modes::any(plan),
+        dials: plan.has_dials(),
     }
 }
 
@@ -336,8 +337,11 @@ fn link_product<const EMIT: bool>(
     if reach == Reach::Development || exact_core_plan::text_language(p) {
         out.push_str(exact_plan::code_links::TEXT_LANGUAGE);
     }
-    if any || !p.axes.is_empty() {
+    if any || exact_core_plan::modes::any(p) {
         out.push_str(exact_plan::code_links::THEME_MODES);
+    }
+    if p.has_dials() {
+        out.push_str(exact_plan::code_links::DIALS);
     }
     let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {

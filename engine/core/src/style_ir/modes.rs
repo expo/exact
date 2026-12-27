@@ -13,6 +13,12 @@ pub struct Modes {
     pub bits: u32,
     /// Each colour token's value in each mode.
     pub inks: Box<[StyleValue]>,
+    /// The bits of each dial's value, in the plan's order.
+    #[cfg(exact_dials)]
+    pub dials: Box<[u64]>,
+    /// Whether each colour token follows a dial in some mode.
+    #[cfg(exact_dials)]
+    pub dialled: Box<[bool]>,
 }
 
 impl Modes {
@@ -22,12 +28,23 @@ impl Modes {
             window,
             bits,
             inks: inks.into(),
+            #[cfg(exact_dials)]
+            dials: Box::default(),
+            #[cfg(exact_dials)]
+            dialled: Box::default(),
         }
     }
 
     fn ink(&self, token: u16, mode: u8) -> Option<StyleValue> {
         let row = usize::from(token.checked_sub(1)?) << self.bits;
         self.inks.get(row + usize::from(mode)).copied()
+    }
+
+    /// Whether a text of the one-based `token` follows a dial. No token is zero.
+    #[cfg(exact_dials)]
+    pub(crate) fn dialled(&self, token: u16) -> bool {
+        let row = token.checked_sub(1).map(usize::from);
+        row.is_some_and(|row| self.dialled.get(row) == Some(&true))
     }
 
     /// What a box declares to show its subtree in `mode` on the axes of `mask`.

@@ -28,6 +28,7 @@ exact-core = { path = "../core" }
 exact-core-data = { path = "../core-data" }
 exact-plan = { path = "../../plan" }
 exact-num = { path = "../../num" }
+exact-color = { path = "../../color" }
 exact-schema = { path = "../../kernel/schema" }
 exact-list-index = { path = "../list-index" }
 exact-scroll-placement = { path = "../scroll-placement" }

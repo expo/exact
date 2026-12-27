@@ -2254,6 +2254,7 @@ dependencies = [
  "contract-difftest",
  "exact-apple-session",
  "exact-canvas",
+ "exact-color",
  "exact-core",
  "exact-core-eval",
  "exact-core-fetch",
@@ -2358,6 +2359,7 @@ name = "exact-core-link"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-color",
  "exact-core",
  "exact-core-eval",
  "exact-core-fetch",
@@ -2378,6 +2380,7 @@ name = "exact-core-plan"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-color",
  "exact-core",
  "exact-core-data",
  "exact-core-eval",

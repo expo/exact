@@ -1,5 +1,9 @@
 //! Style cascade, DOM links and delegated layout seam in slot pages.
 //! `exact-core` owns no layout solver: geometry is delegated through [`LayoutDriver`].
+#[cfg(exact_dials)]
+mod dials;
+#[cfg(exact_dials)]
+pub use dials::DialPaint;
 pub mod driver;
 pub mod env;
 pub use env::{LayoutEnv, LayoutRegions, SegmentRect, ViewportFold};
@@ -383,6 +387,8 @@ pub(crate) struct LayoutRow {
     atoms: Option<alloc::rc::Rc<AtomSource>>,
     formatted_time: bool,
     reads_body: bool,
+    #[cfg(exact_dials)]
+    dial: u8,
     kind: LayoutKind,
     pub(crate) text: Text,
     site: StyleSite,
@@ -464,6 +470,8 @@ pub struct LayoutSeam {
     insets: Option<Box<insets::Insets>>,
     #[cfg(exact_theme_modes)]
     pub(crate) modes: Box<Modes>,
+    #[cfg(exact_dials)]
+    dials: Option<Box<dials::Readers>>,
     needs_flush: bool,
     has_mount_memo: bool,
     /// `CoreSession::set_native_button_sizing`, for a layout driver that is installed later.
@@ -825,6 +833,8 @@ impl LayoutSeam {
             atoms: None,
             formatted_time: false,
             reads_body: false,
+            #[cfg(exact_dials)]
+            dial: 0,
             kind,
             text,
             site,
@@ -853,6 +863,8 @@ impl LayoutSeam {
         };
         self.rows.insert(id, row)?;
         self.subscribe(id, 0, inherits, j)?;
+        #[cfg(exact_dials)]
+        self.sync_dial(id, j)?;
         self.sync_paragraph_runs(id, parent, j, driver)?;
         self.needs_flush = true;
         Ok(())
@@ -955,6 +967,8 @@ impl LayoutSeam {
             .collect();
         for id in boxes {
             self.restyle(id, j, driver)?;
+            #[cfg(exact_dials)]
+            self.sync_dial(id, j)?;
         }
         Ok(())
     }
@@ -1095,6 +1109,8 @@ impl LayoutSeam {
             drop(borrowed);
             let new = shared.map_or_else(|| self.shared(fresh.unwrap(), None, retained, j), Ok)?;
             self.edit(id, j)?.style = new;
+            #[cfg(exact_dials)]
+            self.sync_dial(id, j)?;
             #[cfg(exact_text_fit)]
             if relayout && self.row(id)?.shrunk != 0 {
                 // The share by which its runs shrink depends on the paragraph's own size too.
