@@ -53,6 +53,9 @@ pub fn builder_java() -> Result<[(&'static str, std::ffi::OsString); 2]> {
     Ok([("JAVA_HOME", home.into()), ("PATH", path)])
 }
 
+pub(crate) const NO_SURFACES: &str =
+    "Android builds on Windows do not draw app surfaces yet. Build this app on macOS or Linux.";
+
 pub fn check_plain_app(app: &Path) -> Result<()> {
     if app.join("app.ts").try_exists().map_err(|e| e.to_string())? {
         return Err("Windows Android builds do not support TypeScript.".into());
@@ -60,11 +63,11 @@ pub fn check_plain_app(app: &Path) -> Result<()> {
     if crate::parse_app_worlds(app)?.is_some() {
         return Err("Windows Android builds do not support embedded worlds.".into());
     }
-    if contract::Manifest::read(app)?
-        .json
-        .get("event_streams")
-        .is_some()
-    {
+    let config = crate::hybrid_verify::app_config(app)?;
+    if !crate::surfaces::declared(&config)?.is_empty() {
+        return Err(NO_SURFACES.into());
+    }
+    if config.get("event_streams").is_some() {
         return Err("Windows Android builds do not support event_streams.".into());
     }
     Ok(())

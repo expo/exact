@@ -504,8 +504,8 @@ use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 pub(super) use fields::{editor, Editors};
 use fields::{field_hints, field_state, FieldEdit};
-use pressable::Pressable;
 pub(super) use pressable::{plain_caption, solid};
+use pressable::{ButtonLook, Pressable};
 pub(super) use roles::structure;
 #[cfg(feature = "wayland-desktop")]
 pub(super) use roles::structures;
@@ -903,9 +903,15 @@ impl Native {
                 write!(properties, "caret-color: #{:08x};", c.palette.pick(pair)).unwrap();
             }
         }
-        if c.palette.styled || (c.kind == Kind::Button && c.palette.accent.is_some()) {
+        let look = ButtonLook::of(c);
+        let prominent = look == ButtonLook::Prominent && c.enabled && !c.meta.destructive;
+        let tinted = prominent && c.palette.accent.is_some();
+        // GTK draws the face without an accent of the app, and the face of a disabled button.
+        let themed = !tinted && (look == ButtonLook::Prominent || look == ButtonLook::Flat);
+        if !themed && (c.palette.styled || (c.kind == Kind::Button && c.palette.accent.is_some())) {
             use exact_scene::ColourRole;
             let (face, label) = match c.kind {
+                _ if tinted => (Some(ColourRole::AccentColor), ColourRole::AccentColorText),
                 Kind::Button => (Some(ColourRole::ButtonFace), ColourRole::ButtonText),
                 Kind::Field => (Some(ColourRole::Field), ColourRole::FieldText),
                 _ => (None, ColourRole::CanvasText),
@@ -918,12 +924,13 @@ impl Native {
             }
         }
         if c.symbol.is_some() {
+            let accent = c.palette.accent.filter(|_| look != ButtonLook::Prominent);
             if let Some(ink) = c
                 .meta
                 .tint
                 .map(|pair| c.palette.pick(pair))
                 .or(c.ink)
-                .or_else(|| c.palette.accent.map(|pair| c.palette.pick(pair)))
+                .or_else(|| accent.map(|pair| c.palette.pick(pair)))
             {
                 write!(properties, "color: #{ink:08x};").unwrap();
             }
@@ -955,7 +962,7 @@ impl Native {
             }
             push_insets(&mut properties, &p);
         }
-        hover::apply(&mut self.background, w, c, properties);
+        hover::apply(&mut self.background, w, c, properties, tinted);
         w.set_sensitive(c.enabled);
         // A group can have a descendant that restores pointer-events:auto.
         w.set_can_target(c.group || !c.meta.pointer_ignored);
@@ -1046,7 +1053,13 @@ impl Native {
             }
             _ => {}
         }
-        class("suggested-action", selected || checked || pressed);
+        class(
+            "suggested-action",
+            selected || checked || pressed || prominent,
+        );
+        if c.kind == Kind::Button {
+            class("flat", look == ButtonLook::Flat);
+        }
         class("destructive-action", c.meta.destructive);
         #[cfg(feature = "commands")]
         if let (Some(picker), Some(field)) = (&self.picker, &c.picker) {

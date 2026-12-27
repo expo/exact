@@ -5,6 +5,8 @@ pub mod android;
 pub mod boundary;
 mod clock;
 mod crossing;
+#[cfg(feature = "surfaces")]
+mod drawn;
 #[cfg(any(test, target_os = "android"))]
 #[path = "android/events.rs"]
 mod events;
@@ -35,6 +37,8 @@ pub use clock::LaunchClock;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub use clock::{boottime_ns, monotonic_ns};
 pub use crossing::*;
+#[cfg(feature = "surfaces")]
+pub use drawn::Drawn;
 pub use input::{
     strays_farther, Input, KeySample, PadAxisSample, PadButtonSample, PadReservations, Phase,
     PointerSample, INPUT_CAPACITY,

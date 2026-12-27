@@ -348,7 +348,7 @@ fn a_host_without_it_names_the_press_and_shows_the_resting_style_of_the_rest() {
     );
     for (name, source, line, hosts) in [
         ("hover", row(FADE, "view#dot\n"), 0, &[][..]),
-        ("fade", fade, 10, &["linux", "windows"]),
+        ("fade", fade, 10, &["windows"]),
         (
             "ink",
             ink,
@@ -375,7 +375,7 @@ fn a_host_without_it_names_the_press_and_shows_the_resting_style_of_the_rest() {
                 "{error}"
             );
             // A host that takes the first row names the second.
-            let some = matches!(target, "ios" | "android" | "macos");
+            let some = target != "windows";
             assert_eq!(error.span.line, line + u32::from(some));
             let plan = compile(&source).unwrap();
             assert!(contract::check_plan_target(&plan, target, None, &path).is_err());
@@ -404,7 +404,7 @@ fn a_host_that_shows_one_press_refuses_a_second_and_a_pair_of_factors() {
         ("gone", name("scale=0"), "view#dot\n", ""),
     ] {
         let path = files.write(&format!("{file}.contract"), &row(&parts, children));
-        for target in ["web", "ios", "android", "macos"] {
+        for target in ["web", "ios", "android", "macos", "linux"] {
             let compiled = compile_path_ported_for_target(&path, target);
             if says.is_empty() || matches!(target, "web" | "macos") {
                 assert!(
