@@ -36,6 +36,8 @@ mod app_http;
 mod app_surface;
 #[path = "jvm/event_streams.rs"]
 mod event_streams;
+#[path = "jvm/kept_secrets.rs"]
+mod kept_secrets;
 #[cfg(exact_orientationlock)]
 #[path = "jvm/orientation.rs"]
 mod orientation;

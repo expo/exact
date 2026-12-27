@@ -697,6 +697,97 @@ test "live":
 
 #[test]
 #[ignore = "compares a browser publication with the hostless driver"]
+fn seeded_web_frame_tasks_match_the_hostless_driver() {
+    let app = r#"component App:
+  state on = false
+  state shown = false
+  state frames = 0
+  state beats = 0
+  state order = ""
+  state at = 0
+  task roll when on:
+    every(frame, step)
+  task late when on:
+    after(50, mark)
+  task beat when on:
+    every(25, tick)
+  action step:
+    if frames < 4:
+      order = order + "f"
+    frames = frames + 1
+    at = performanceNow()
+  action mark:
+    order = order + "m"
+  action tick:
+    beats = beats + 1
+  action flip:
+    on = !on
+  action show:
+    shown = !shown
+  view:
+    column:
+      button "Go" testId="go" press=flip
+      button "Show" testId="show" press=show
+      text `${frames}` testId="frames"
+      if shown:
+        Dial()
+component Dial:
+  state turns = 0
+  task turn mount:
+    every(frame, step)
+  action step:
+    turns = turns + 1
+  view:
+    text `${turns}` testId="turns"
+"#;
+    // Each check waits for real frames of the browser.
+    let suite = r#"test "frames follow the clock":
+  clock +10
+  tap "go"
+  expect state frames == 0
+  expect text "frames" == "0"
+  clock +16
+  expect state frames == 0
+  clock +1
+  expect state frames == 1
+  expect text "frames" == "1"
+  clock +83
+  expect state frames == 6
+  expect state beats == 4
+  expect state at == 110
+  expect state order == "fffmf"
+  tap "go"
+  clock +1000
+  expect state frames == 6
+  tap "go"
+  clock +1000
+  expect state frames == 66
+  expect state frames == 67 // wrong
+test "another task keeps its own time after a frame":
+  clock +10
+  tap "go"
+  clock +25
+  expect state frames == 1
+  expect state beats == 1
+test "a child counts from its mount":
+  clock +7
+  tap "show"
+  clock +16.6
+  expect text "turns" == "0"
+  clock +0.1
+  expect text "turns" == "1"
+  clock +983.3
+  expect text "turns" == "60"
+test "a frame is no deadline that settles":
+  tap "go"
+  clock settle
+  expect state frames == 0
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}
+
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
 fn seeded_web_refused_and_nested_turns_match_the_hostless_driver() {
     let app = r#"type Item = { title: string }
 source load() -> Item:

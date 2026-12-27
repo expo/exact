@@ -401,37 +401,66 @@ fn a_step_ends_at_its_limits() {
     run.host.send(Record::Close).result.unwrap();
 }
 
+/// A task counts real time too. An input goes on from the last time that a task read.
 #[test]
-fn a_task_reads_real_time_and_the_steps() {
+fn inputs_and_tasks_read_one_clock() {
     let source = r#"component App:
-  state task = 0
-  state press = -1
-  task beat mount:
+  state running = false
+  state started = -1
+  state elapsed = 0
+  state stopped = -1
+  task beat when running:
     every(20, tick)
   action tick:
-    task = performanceNow()
-  action stamp:
-    press = performanceNow()
+    elapsed = performanceNow() - started
+  action start:
+    started = performanceNow()
+    running = true
+  action stop:
+    stopped = performanceNow() - started
+    running = false
   view:
     column:
-      text `${task}` testId="task"
-      text `${press}` testId="press"
-      button "Stamp" press=stamp testId="stamp"
+      text `${started}` testId="started"
+      text `${elapsed}` testId="elapsed"
+      text `${stopped}` testId="stopped"
+      time datetime=NOW format="relative"
+      button "Start" press=start testId="start"
+      button "Stop" press=stop testId="stop"
 "#;
     let mut run = launch("", source);
-    let read = |run: &mut Running| {
-        run.host.send(Record::Press("stamp".into())).result.unwrap();
-        ["task", "press"].map(|id| run.shown(id).parse::<f64>().unwrap())
-    };
+    let read = |run: &mut Running, id| run.shown(id).parse::<f64>().unwrap();
     let limit = Instant::now() + Duration::from_secs(30);
-    let mut before = read(&mut run);
-    while before[0] == 0. && Instant::now() < limit {
-        before = read(&mut run);
+    while run.probe("performance.now()").as_f64() < Some(1000.) && Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(before[0] > 0. && before[1] == 0., "{before:?}");
-    run.clock(Some(10_000.));
-    let [task, press] = read(&mut run);
-    assert!(task > 10_000. && press == 10_000., "{task} {press}");
+    // The steps before the first reading count in the document that saw them, not after a reload.
+    run.clock(Some(5000.));
+    for moved in [5000., 0.] {
+        if moved == 0. {
+            run.arrive("location.reload()");
+            run.host.send(Record::Open("/".into())).result.unwrap();
+        }
+        let pressed = Instant::now();
+        run.host.send(Record::Press("start".into())).result.unwrap();
+        while read(&mut run, "elapsed") == 0. && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let elapsed = read(&mut run, "elapsed");
+        let passed = pressed.elapsed().as_secs_f64() * 1000.;
+        assert_eq!(read(&mut run, "started"), moved);
+        assert!((20. ..=passed).contains(&elapsed), "{elapsed} of {passed}");
+
+        run.clock(Some(10_000.));
+        run.host.send(Record::Press("stop".into())).result.unwrap();
+        let passed = 10_000. + pressed.elapsed().as_secs_f64() * 1000.;
+        let [elapsed, stopped] = ["elapsed", "stopped"].map(|id| read(&mut run, id));
+        assert!(elapsed >= 10_000., "{elapsed}");
+        assert!(
+            (elapsed..=passed).contains(&stopped),
+            "{stopped}, {elapsed} of {passed}"
+        );
+    }
     run.host.send(Record::Close).result.unwrap();
 }
 

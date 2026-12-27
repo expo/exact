@@ -450,6 +450,9 @@ impl Selected {
             sources.push(root().join("apple/selection/GlyphLayout.swift"));
             sources.push(root().join("apple/selection/GlyphInks.swift"));
             sources.push(root().join("apple/swift/GlyphTextView.swift"));
+            let holds = |file: &PathBuf| file.ends_with("selection/InlineControls.swift");
+            let controls = sources.iter().any(holds);
+            sources.swift(controls, "selection/GlyphControls");
             sources.swift(self.has_tier2_stress_lab(), "tests/swift/Tier2StressLab");
         }
     }
