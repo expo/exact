@@ -203,6 +203,11 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
     })
 }
 
+/// Whether the app needs the device's time or place while it runs.
+pub fn plan_uses_android_wall_clock(p: &Plan) -> bool {
+    exact_origin_state::time::reads_wall_clock(p) || exact_core_plan::shows_time(p)
+}
+
 pub fn plan_uses_android_progress(p: &Plan) -> bool {
     p.nodes.iter().any(|n| {
         n.node_type == NodeType::Control as u8
@@ -927,8 +932,11 @@ pub fn plan_uses_standalone_translate(p: &Plan) -> bool {
 }
 
 /// Select the Android transform table when a painted node reads a translation or planar angle.
+/// A box with a gesture needs it only if its translation can have a percentage.
 pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
+    let mut bindings = plan.bindings.iter().enumerate();
     plan_uses_standalone_translate(plan)
+        || bindings.any(|(i, b)| crate::style::moves_by_percent(plan, i, &b, true))
         || exact_core_plan::presentation::uses_planar_rotation(plan)
 }
 

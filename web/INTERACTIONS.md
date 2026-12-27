@@ -132,7 +132,7 @@ Lists whose tabs can disappear or become disabled also keep one Tab stop. When y
 
 Otherwise, removing or disabling the focused tab moves focus to the next enabled tab, or back one at the end. An explicit `focus(id)` in the action that removes or disables the tab takes precedence.
 
-Exact also gives a `role="toolbar"` and a `role="grid"` [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids-on-the-web), and moves the focus when the focused control is removed or disabled. A `keydown`, `keycapture` or `keyup` action on the group, or on an element inside it other than a text field, turns the built-in keys off. A text field in the group keeps its own keys and Tab stop.
+Exact also gives a `role="toolbar"` and a `role="grid"` [one Tab stop and arrow keys](../docs/site/pages/controls.md#toolbars-and-grids), and moves the focus when the focused control is removed or disabled. A `keydown`, `keycapture` or `keyup` action on the group, or on an element inside it other than a text field, turns the built-in keys off. A text field in the group keeps its own keys and Tab stop.
 
 To write the keys of a toolbar yourself, use a `keydown` action, bind the `tabindex` of its buttons and keep the index in state within the bounds of the list. Exact still moves the focus when the focused button is removed or disabled.
 

@@ -1115,6 +1115,13 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
             .any(|b| may_name_role(plan, &b, &names))
 }
 
+/// Whether an element can be a toolbar or a grid that the arrow keys move in.
+pub fn key_groups(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.is_prop(PropId::AccessibilityRole) && may_name_role(plan, &b, &["toolbar", "grid"])
+    })
+}
+
 /// Whether a role binding can name one of `roles`. A condition counts with the text of each arm.
 fn may_name_role(plan: &Plan, binding: &BindingsRow, roles: &[&str]) -> bool {
     let mut named = false;

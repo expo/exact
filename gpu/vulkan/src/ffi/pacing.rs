@@ -21,8 +21,10 @@ use std::{
 
 #[link(name = "android")]
 unsafe extern "C" {
-    fn android_get_device_api_level() -> c_int;
-    fn ALooper_prepare(opts: c_int) -> *mut c_void;
+    // Any thread can call these three with any argument: they return a number, or null on failure.
+    pub(super) safe fn android_get_device_api_level() -> c_int;
+    safe fn ALooper_prepare(opts: c_int) -> *mut c_void;
+    safe fn AChoreographer_getInstance() -> *mut c_void;
     fn ALooper_pollOnce(
         timeout: c_int,
         fd: *mut c_int,
@@ -30,14 +32,8 @@ unsafe extern "C" {
         data: *mut *mut c_void,
     ) -> c_int;
     fn ALooper_wake(looper: *mut c_void);
-    fn AChoreographer_getInstance() -> *mut c_void;
     fn ANativeWindow_acquire(window: *mut c_void);
     fn ANativeWindow_release(window: *mut c_void);
-}
-
-pub(super) fn device_api_level() -> c_int {
-    // SAFETY: Bionic exports this argument-free query from API 29.
-    unsafe { android_get_device_api_level() }
 }
 
 #[link(name = "dl")]
@@ -243,24 +239,19 @@ fn run(control: Arc<Control>, sink: UpdateSink, ready: impl FnOnce(Result<(), St
     let open = || {
         let library = Library::open(c"libandroid.so")?;
         let api = Choreographer::load(|name, api| library.symbol(name, api))?;
-        // SAFETY: Both calls use this dedicated thread's own looper. Neither pointer escapes
-        // its lifetime, and the frame thread only uses the looper for the thread-safe wake.
-        unsafe {
-            let looper = ALooper_prepare(0);
-            if looper.is_null() {
-                return Err(
-                    "ALooper_prepare failed; fix: restart the Android pacing thread".into(),
-                );
-            }
-            let choreographer = AChoreographer_getInstance();
-            if choreographer.is_null() {
-                return Err(
-                    "AChoreographer_getInstance failed; fix: restart the Android pacing thread"
-                        .into(),
-                );
-            }
-            Ok((library, api, looper, choreographer))
+        // Both belong to this dedicated thread. The frame thread only uses the looper for
+        // the thread-safe wake.
+        let looper = ALooper_prepare(0);
+        if looper.is_null() {
+            return Err("ALooper_prepare failed; fix: restart the Android pacing thread".into());
         }
+        let choreographer = AChoreographer_getInstance();
+        if choreographer.is_null() {
+            return Err(
+                "AChoreographer_getInstance failed; fix: restart the Android pacing thread".into(),
+            );
+        }
+        Ok((library, api, looper, choreographer))
     };
     let (library, api, looper, choreographer) = match open() {
         Ok(opened) => opened,
@@ -392,5 +383,4 @@ impl VulkanFrameExecutor<AndroidUpdateSource> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/support/android_window.rs"]
 mod window_tests;

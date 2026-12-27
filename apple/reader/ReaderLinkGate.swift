@@ -33,7 +33,9 @@ import WebKit
   }
 
   override func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    let ended = terminated
     detach()
+    ended?()
   }
 
   override func detach() {
