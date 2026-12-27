@@ -640,6 +640,8 @@ On iOS and macOS, `exact check` refuses any other image there, and a margin or a
 
 A plain number, such as `font-size=14`, is the same size on every host and ignores the reader's text size. A size in `rem` follows it, where the host has one. `1rem` is the platform's body size: 16 on the web and Android, 17 on iOS and 13 on macOS, before the reader changes it. The same `rem` text is therefore smaller on a Mac, like the text of other Mac apps. To set a floor, write `font-size="max(14px, 0.875rem)"`.
 
+To scale a word with its split column, write `text "東京駅" font-size="clamp(28px, 15cqw, 96px)"`. At 400 points wide the column gives the word a size of 60 points. At 600 it gives 90. Use `vw` when the window should set the size. Without a fixed pane width, `cqw` falls back to the viewport.
+
 ## Font smoothing on a Mac
 
 macOS thickens the strokes of text as it smooths them. To draw text without that, set `-webkit-font-smoothing="antialiased"` on the text or on a box around it. Set `"auto"` on a box inside to bring the thicker strokes back.
@@ -737,7 +739,7 @@ The button is as wide as the longest of these titles and its own, in its current
 `image "symbol:<name>"` draws an icon. `color` paints it, and `font` sets its natural size: `font="-exact-title1"` follows the reader's text size. `width` and `height` size its box. A symbol comes from one of three sources:
 
 - `symbol:<role>` names an icon that each host draws from its own set, such as `add`, `search` or `heart-fill`. Run `contract vocab symbol` for the full list. An unknown role on an `image` is refused with `lower-attr-value`. In data that an image may read, such as a record's field, it warns with `lower-symbol-unknown`. Another name for a role, such as `gearshape`, warns with `lower-symbol-alias` in either place.
-- `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `exact check` warns with `lower-symbol-platform` about hosts listed under `host` in `app.json` that leave the image blank. `exact check <host>`, such as `exact check web`, limits this warning to that host.
+- `symbol:sf/<name>` names an SF Symbol. If the name matches a Forma icon or a role, the compiler uses that icon or role and warns with `lower-symbol-alias`. For example, `symbol:sf/gearshape` becomes `symbol:settings`. For other SF Symbols, `lower-symbol-platform` warns that a target may leave the image blank. This warning is advisory. The web build checks the artwork separately. If the image has no portable glyph, `exact check web` and the build fail with `web.static-required`.
 - `symbol:icon.<name>` is an icon token from the `icons` block of `app.forma` (see [Design tokens with Forma](forma.md)), such as `icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")`. `sf` names an SF Symbol, and `svg` names a file under `assets/` by its path there.
 
 On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`, in a native button and in a pill too. On Linux, `symbol:back` and `symbol:forward` turn around there too.
@@ -765,13 +767,14 @@ component Filter(icon: string, title: string):
 
 The star is filled while the button is selected. Wi-Fi has no filled form and stays as it is, and so does a name that already has `fill` in it. Colour, rendering mode and accessible name do not change. `-exact-symbol-variant="none"` on an image or a box inside keeps the names as written. The icons of a tab bar follow the system. Symbols in native toolbars and inline text keep their original names. SVG files have no variants. The web, Android, Linux and Windows refuse the style.
 
-This `app.forma` declares the icon for the app below:
+To keep an SF Symbol on Apple devices and use an existing role elsewhere, pair `sf` with `role` in `app.forma`. Apple devices draw `hand.tap` for Gestures. Other hosts draw their own pencil. The compiler checks the role at its declaration. Use either `role` or `svg` for the fallback.
 
 ```forma
 forma icons
 
 icons
   icon.split = icon(sf "rectangle.split.2x1", svg "icons/split.svg")
+  icon.gestures = icon(sf "hand.tap", role "pencil")
 ```
 
 ```contract
@@ -780,14 +783,16 @@ component App:
     row gap=16 padding=16 align-items="center":
       image "symbol:add" aria-label="Add"
       image "symbol:icon.split" aria-label="Split view" font="-exact-title1"
+      image "symbol:icon.gestures" aria-label="Gestures" font="-exact-title1"
       image "symbol:icon.split" aria-label="Split view" width=24 height=24 color="AccentColor"
 ```
 
-With a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` alone needs an `svg` for the web, Android, Linux and Windows.
+With a template SVG at `assets/icons/split.svg`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. A template SVG holds filled `<path>` elements in one opaque colour under the `<svg>`'s `viewBox`, all with one `fill-rule` (`nonzero` or `evenodd`), and no stroke, transform, opacity or other element. It is at most 64 KiB. When `app.json` lists hosts under `host`, `exact check` refuses an icon that one of them cannot draw (`forma-icon-missing`): an icon with `sf` needs a `role` or `svg` for the web, Android, Linux and Windows.
 
 | Source | Web | iOS | macOS | Android | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- |
 | `symbol:<role>` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `symbol:icon.<name>` with `sf` and `role` | Yes | Yes | Yes | Yes | Yes for literals and fixed lists. A `state` list needs a declared data origin. | Yes |
 | `symbol:icon.<name>` with an `svg` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `symbol:sf/<name>` with no matching icon or role | Refused | Yes | Yes | Not yet | Refused | Refused |
 

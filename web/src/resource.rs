@@ -616,6 +616,14 @@ impl<'a> NodeContext<'a> {
                             Some(id) => (id, "routeTop()[0]"),
                             None => (value.as_str(), outlet),
                         };
+                        if split::asks_over_loops(plan, node_site)
+                            && (!split || plan.route_splits.is_empty())
+                        {
+                            // The key can be another text than the visit's id, such as its URL.
+                            let entry = split::visit_entry(plan, scope, node.arm);
+                            let id = entry.map_or_else(|| key.into(), |item| format!("{item}[0]"));
+                            attrs.push(format!("'data-exact-visit':{id}"));
+                        }
                         let covered = format!("{key}!=={top}");
                         inert = format!(",inert:{covered}");
                         always_shown = outlet_literal

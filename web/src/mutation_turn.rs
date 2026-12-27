@@ -133,7 +133,14 @@ pub(super) fn wire(
             "if(turn.boot)return;",
         )?;
     }
-    runtime = crate::commands::wire(plan, runtime, development, popovers, data_module)?;
+    runtime = crate::commands::wire(
+        plan,
+        runtime,
+        development,
+        popovers,
+        data_module,
+        census.list_windows.enabled(),
+    )?;
     runtime = crate::world::wire(plan, runtime)?;
     runtime = crate::media::wire(plan, runtime)?;
     if viewport_lists && !platform {

@@ -197,6 +197,7 @@ fn android_draws_dashes_that_follow_state_as_the_browser_does() {
                 .arg("-cp")
                 .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
                 .arg(vectors.join("BoundShapes.kt"))
+                .arg(root.join("app/src/main/java/exact/android/VectorLoopsStub.kt"))
                 .args(sources.each_ref().map(|(file, _)| folder.join(file)))
                 .arg(root.join("../../vector/tests/dashes/Dashes.kt"))
                 .arg("-d")

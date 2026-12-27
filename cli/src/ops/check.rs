@@ -15,16 +15,21 @@ use super::check_admit::{self as admit, rel_display};
 pub(super) mod overlays;
 
 const CANVAS_ROTATION: &str =
-    "On a view, text, image or button with no children, rotate around the z axis. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
+    "Rotate a view, image, button or text without styled parts around the z axis. What is inside a view turns with it, except a text field, a control such as a select or a checkbox, or a scroller: take those out of the box. Supply a finite number of degrees as in rotate=(distance * 5), choose between literal angles or omit rotate.";
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets. A modal route declares its heights as `detents=\"medium large\"`.";
 
-fn direct_profile(request: &Request) -> bool {
+pub(super) fn direct_profile(request: &Request) -> bool {
     request
         .args
         .get("profile")
         .and_then(|_| request.string("profile"))
         .is_none_or(|value| value.eq_ignore_ascii_case("direct"))
+}
+
+pub(super) fn uses_swift_provider(plan: &exact_plan::Plan) -> bool {
+    use exact_apple_tool::build::native_views::local;
+    local::has_calls(plan) || local::has_views(plan)
 }
 
 /// What a build says of `host.ios.minimumOS`. An app linked from a checkout can go lower than
@@ -65,9 +70,17 @@ fn check_standalone(
     let release = flag("release");
     let direct = direct_profile(request);
     let source_ios = standalone && direct && arg("sign-identity").is_none();
-    let prebuilt = |name| {
+    let prebuilt = |name: &str| {
         format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
     };
+    if host == "ios" && linked && !release && !source_ios && uses_swift_provider(plan) {
+        if let Some(key) = map
+            .admitted_manifest()
+            .and_then(|(m, _)| m.rust_drawing_keys().next())
+        {
+            return Err(prebuilt(&format!("A Swift provider alongside `{key}`")));
+        }
+    }
     let root = map.compiled_app_root();
     let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
     if keeps {

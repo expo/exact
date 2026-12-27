@@ -114,9 +114,15 @@ final class GestureSessionHost {
     return true
   }
 
-  func unregister(_ bridge: ExactGestureBridge) {
+  func unregister(_ bridge: ExactGestureBridge, replacing: Bool) {
     if bridges[bridge.nodeId] === bridge { bridges.removeValue(forKey: bridge.nodeId) }
-    if let raw { exact_gesture_detach_node(raw, bridge.nodeId) }
+    if let raw {
+      if replacing {
+        exact_gesture_unregister_node(raw, bridge.nodeId)
+      } else {
+        exact_gesture_detach_node(raw, bridge.nodeId)
+      }
+    }
     if bridges.isEmpty && reorder.isEmpty { setDisplayLink(false) }
   }
 
@@ -452,16 +458,20 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
         (row.tx, row.ty), (row.scale, .zero), (row.rotate, .zero), (row.opacity, .zero),
         (row.height, .zero),
       ]
-    let current = only as? ExactGestureBridge
+    let current = (only as? ExactGestureBridge).flatMap {
+      $0.hostSession === session && $0.nodeId == id && $0.targetDepth == depth ? $0 : nil
+    }
     let bridge: ExactGestureBridge
-    if let current, current.hostSession === session, current.nodeId == id,
-      current.targetDepth == depth,
-      session.retune(id, from: current.dsl, to: dsl)
-    {
+    if let current, session.retune(id, from: current.dsl, to: dsl) {
       current.dsl = dsl
       bridge = current
     } else {
-      detach(view)
+      if let current {
+        current.close(replacing: true)
+        view.removeGestureRecognizer(current)
+      } else {
+        detach(view)
+      }
       view.isMultipleTouchEnabled = true
       // Seed the pose before registration installs the spring for later edits.
       if depth == 0 {
@@ -479,7 +489,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     guard depth == 0 else { return }
     bridge.paintLayer = host.reorderPaintLayer(row.node)
     bridge.applyTiming(host.snapshot?.row(row.node, .transform))
-    guard row.style_mask != 0 else { return }
+    guard row.style_mask != 0 || current != nil && current !== bridge else { return }
     let now = max(bridge.lastTime, CACurrentMediaTime())
     session.observe(id, mask: row.style_mask, values: values, at: now)
     bridge.sampleAndApply(now: now)
@@ -509,7 +519,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     }
   }
 
-  func close(returningTo host: SessionView? = nil) {
+  func close(returningTo host: SessionView? = nil, replacing: Bool = false) {
     clearFoldGestureDrag(hostSession, self)
     (handoffScroll, dragOriginCenter) = (nil, nil)
     let id = UInt32(nodeId)
@@ -525,7 +535,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     setVisual(box == nil ? CATransform3DIdentity : nil, alpha: CGFloat(effect?.opacity ?? 1))
     hostSession.releaseOuter(self)
     hostSession.releaseTouches(ownedBy: self, cancelAt: max(lastTime, CACurrentMediaTime()))
-    hostSession.unregister(self)
+    hostSession.unregister(self, replacing: replacing)
   }
 
   struct Sample {

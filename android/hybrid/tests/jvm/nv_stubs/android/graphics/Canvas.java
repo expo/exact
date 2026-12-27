@@ -14,6 +14,8 @@ public class Canvas {
         public final boolean isClear;
         public final boolean isStroke;
         public float[] radii;
+        /** The corners of the path that clips. */
+        public List<Float> corners = List.of();
 
         public DrawOp(String op, float l, float t, float r, float b, int color, int alpha, boolean isClear, boolean isStroke) {
             this.op = op;
@@ -102,6 +104,7 @@ public class Canvas {
         RectF rr = path != null ? path.lastRoundRect : null;
         ops.add(new DrawOp("clipPath", rr != null ? rr.left : 0, rr != null ? rr.top : 0,
             rr != null ? rr.right : 0, rr != null ? rr.bottom : 0, 0, 255, false, false));
+        if (path != null) ops.get(ops.size() - 1).corners = List.copyOf(path.corners);
         return true;
     }
 
@@ -114,6 +117,7 @@ public class Canvas {
         RectF rr = path != null ? path.lastRoundRect : null;
         ops.add(new DrawOp("clipOutPath", rr != null ? rr.left : 0, rr != null ? rr.top : 0,
             rr != null ? rr.right : 0, rr != null ? rr.bottom : 0, 0, 255, false, false));
+        if (path != null) ops.get(ops.size() - 1).corners = List.copyOf(path.corners);
         return true;
     }
 

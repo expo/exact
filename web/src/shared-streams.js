@@ -5,10 +5,11 @@ const moduleStreams=new Map();
 let moduleRefreshed=new Set();
 const moduleReads=entry=>resources[entry.resource]?.active===entry;
 function moduleRefuse(entry,error){complete(entry.capability,{kind:'Refused',message:String(error?.message??error)});}
-// Commit one value for all `readers` in one turn. If that turn is refused, each takes it alone.
+// Commit one value for all `readers` in one turn. If that turn is refused, each takes it alone, as it
+// takes a failure.
 // Return those that cannot, each with its error.
 function moduleTake(readers,v){
-  if(readers.length>1&&turn(()=>{
+  if(readers.length>1&&/*fails{*/!(v instanceof Error)&&/*}else{*//*}fails*/turn(()=>{
     for(const {resource}of readers){
       const row=resources[resource];
       row.value=row.decode(v);row.pending=false;row.failed=false;row.failure=null;

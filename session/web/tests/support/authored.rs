@@ -12,7 +12,7 @@ import {createInterface} from 'node:readline';
 const at={applied:1,presented:1};
 const emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
 const keep=(file,value)=>appendFileSync(join(process.argv[2],'../..',file),JSON.stringify(value)+'\n');
-const request=(ticket,name)=>({live:true,stream:false,work:{target:name,method:'GET',url:'https://api.example.com/'+name,
+const request=(ticket,name)=>({live:true,work:{target:name,method:'GET',url:'https://api.example.com/'+name,
   body:[],headers:[],forced:false,capability:{session:0,generation:0,owner:0,ticket,kind:'OneShot'}}});
 let requests=[];
 const server=Bun.serve({port:0,hostname:'127.0.0.1',fetch:()=>new Response()});
@@ -80,6 +80,10 @@ fn run_with(
     let helper = scratch.path().join("helper.mjs");
     for (path, text) in [
         (helper.clone(), script),
+        (
+            helper.with_file_name("requests.mjs"),
+            include_str!("../../requests.mjs"),
+        ),
         (root.join("app.contract"), app),
         (root.join("app.json"), &manifest.to_string()),
     ] {

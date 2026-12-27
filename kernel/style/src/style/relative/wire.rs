@@ -99,6 +99,8 @@ pub(super) mod tests {
             "-exact-title1",
             "min(-exact-body, 20px)",
             "3vmin",
+            "15cqw",
+            "clamp(28px, 15cqw, 96px)",
             "min(1rem, clamp(12px, 3vw, 22px))",
         ] {
             let mut style = StyleProps::default();

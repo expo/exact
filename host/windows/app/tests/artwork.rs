@@ -1,5 +1,7 @@
 //! Pictures, symbols and drawings in the painted window (LLP 1271.003).
 #![cfg(feature = "standard")]
+#[path = "../../../../vector/tests/loops/desktop.rs"]
+mod chart;
 #[path = "../../../../vector/tests/dashes/desktop.rs"]
 mod dashes;
 #[path = "../../../linux/tests/photos/large.rs"]
@@ -368,6 +370,25 @@ fn bound_shapes_and_their_dashes_agree_with_the_browser() {
 }
 
 #[test]
+fn a_loop_paints_the_items_it_has_now_and_no_others() {
+    let chart = |display: &Display<Standard>| -> Vec<_> {
+        let places = (0..80).flat_map(|y| (0..120).map(move |x| (x, y)));
+        places.map(|(x, y)| pixel(display, x, y)).collect()
+    };
+    let mut display = open(&chart::app());
+    let mut before = Vec::new();
+    for (i, still) in chart::stills().iter().enumerate() {
+        if i > 0 {
+            click(&mut display, &format!("show{i}"));
+        }
+        let shown = chart(&display);
+        assert!(shown == chart(&open(still)), "state {i}");
+        assert!(shown != before, "each state differs from the one before");
+        before = shown;
+    }
+}
+
+#[test]
 fn a_shape_that_follows_state_is_drawn_again() {
     let source = r##"component App:
   state n = 2
@@ -587,5 +608,42 @@ fn seeded_a_photo_of_any_shape_or_length_settles_when_its_box_grows() {
             );
         }
         assert_eq!(page.display.host.text("told").unwrap(), "told loaded.");
+    }
+}
+
+#[test]
+fn record_icons_paint_the_portable_role() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = root.path().join("app.contract");
+    std::fs::write(
+        root.path().join("app.forma"),
+        "forma editor\nicons\n  icon.gestures = icon(sf \"hand.tap\", role \"pencil\")\n",
+    )
+    .unwrap();
+    for list in ["state entries: Entry[]", "derive entries"] {
+        let source = format!(
+            r##"type Entry = {{ icon: string }}
+component App:
+  {list} = [Entry(icon="symbol:icon.gestures")]
+  view:
+    column align-items="start" color="#008000":
+      image "symbol:pencil" width=32 height=32 testId="control"
+      for entry in entries key=entry.icon:
+        image entry.icon width=32 height=32 testId="token"
+"##
+        );
+        std::fs::write(&entry, source).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        let app = Default::default();
+        let mut art = Art::collect(root.path(), &plan).unwrap();
+        let key = "icon|hand.tap||role:pencil|";
+        assert_eq!(art.symbols.get(key), Some(&art.symbols["pencil"]), "{list}");
+        art.symbols.remove(key);
+        let bytes = encode(&app, &plan, &art).unwrap();
+        assert!(check(&bytes, Runner::Standard).is_err(), "{list}");
+        let display = launch(root.path(), app, plan, None, || {});
+        let ink = count(&display, "control", GREEN);
+        assert!(ink > 10);
+        assert_eq!(count(&display, "token", GREEN), ink, "{list}");
     }
 }
