@@ -548,10 +548,6 @@ final class MacButtonFace: SceneBitmapView {
   // Use the cell's own metrics so a later smaller caption can restore it.
   func fitBezel() {
     guard cell.isBordered, !fitMacStack(cell) else { return }
-    if faceSpec.circle {
-      cell.bezelStyle = .circular
-      return
-    }
     if cell.bezelStyle != .push { cell.bezelStyle = .push }
     let bezel = NSRect(origin: .zero, size: cell.cellSize)
     func reachesEdge(_ rect: NSRect) -> Bool {
