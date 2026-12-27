@@ -2,6 +2,7 @@ import UIKit
 
 private func finishSelectPicks(_: some UIView) {}
 private func offerDefaultFocus(_: some UIView) {}
+private func watchAccessFocus(_: some UIView) {}
 private func refreshAccessActions(_: some UIView, _: Revision) {}
 private func refreshAccessDetails(_: some UIView, _: Revision) {}
 private func refreshSpokenText(_: some UIView, _: Revision?) {}
@@ -357,6 +358,7 @@ extension SessionView {
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
       if accepted { offerDefaultFocus(self) }
+      if accepted { watchAccessFocus(self) }
       let tookOwnerLayout = takePushLayout && accepted
       if tookOwnerLayout { self.take() }
       #if IMAGES

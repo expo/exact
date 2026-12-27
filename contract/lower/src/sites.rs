@@ -257,7 +257,7 @@ pub struct Sites {
 #[derive(Clone, Copy, Debug)]
 pub enum Presentation {
     /// Two direct labels or the first departure from that layout.
-    Grouped(Result<&'static str, (Span, &'static str)>),
+    Grouped(Result<&'static str, (Span, &'static str)>, &'static str),
     /// The mounted route decides whether this header projects.
     Header,
     /// A `listStyle` with a word after the style.

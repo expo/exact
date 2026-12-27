@@ -430,6 +430,9 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if matches!(name, "focus" | "blur" | "focusin" | "focusout") {
             println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  On the web, Android and Linux, `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID, and `relatedTarget` is its ID. On macOS, `blur` and `focusout` name the next control in `relatedTarget`. Other native focus events supply `none`. iOS, macOS and Windows refuse reads of `within`.");
         }
+        if name == "accessibilityfocuschange" {
+            println!("  On iOS, the action gets `true` when VoiceOver or Switch Control enters the element or a descendant and `false` when it leaves the group. Moving within the group sends nothing. Keyboard focus stays where it is.");
+        }
         if matches!(name, "swiperight" | "swipeleft") {
             println!("  the node follows a sideways drag in that direction (a node may have both), 64 points freely and then a fifth of the finger's travel; its action runs once, when the finger lifts at or past 64 points. The direction is the screen's, in a right-to-left layout too. A finger reaches it only with `touch-action=\"pan-y\"`. A list row's Delete is `delete=` (the concept `swipe`). docs/site/pages/motion.md");
         }
