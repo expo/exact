@@ -11,6 +11,11 @@ func macMenuTitle(_ name: String) -> String { name }
 
 final class SessionView {
   var changes: [String] = []
+  var candidates: [String] = []
+  func deliverMarked(_ field: any MacTextDraft, _ generation: UInt32, _ text: String) -> Bool {
+    candidates.append(text)
+    return true
+  }
   var ends: [String] = []
   func compositionGeneration(_ field: any MacTextDraft) -> UInt32? { 1 }
   func mounts(_ field: any MacTextDraft) -> Bool { true }
@@ -242,12 +247,13 @@ let current = NSRange(location: NSNotFound, length: 0)
   }
 }
 mark(1)
+precondition(host.candidates == ["前か後", "前かな後"], "provisional input \(host.candidates)")
 precondition(host.changes.isEmpty && host.ends.isEmpty)
 editor.unmarkText()
-precondition(host.changes == ["前かな後"] && host.ends == ["前かな後|かな"])
+precondition(host.changes.isEmpty && host.ends == ["前かな後|かな"])
 mark(3)
 editor.insertText("仮名", replacementRange: current)
-precondition(host.changes == ["前かな後", "前かな仮名後"])
+precondition(host.changes == ["前かな仮名後"])
 mark(5)
 editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
 @MainActor func waitForEnds(_ count: Int) {
@@ -258,7 +264,7 @@ editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
 }
 waitForEnds(3)
 precondition(host.ends == ["前かな後|かな", "前かな仮名後|仮名", "前かな仮名後|"])
-precondition(host.changes.count == 2 && window.firstResponder === editor)
+precondition(host.changes == ["前かな仮名後", "前かな仮名後"] && window.firstResponder === editor)
 
 editor.setSelectedRange(NSRange(location: 1, length: 2))
 let caret = NSRange(location: 2, length: 0)
@@ -266,6 +272,23 @@ editor.setMarkedText("かな", selectedRange: caret, replacementRange: current)
 editor.unmarkText()
 precondition(host.ends.count == 4 && host.ends.last == "前かな仮名後|かな")
 precondition(host.changes.count == 2, "repeat input")
+
+for commit in [true, false] {
+  host.ends.removeAll()
+  editor.selectAll(nil)
+  editor.setMarkedText(
+    "にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: current)
+  precondition(editor.hasMarkedText() && host.candidates.last == "にほん")
+  plain.applyControlledValue("")
+  precondition(plain.pendingValue == "")
+  if commit {
+    editor.insertText("日本", replacementRange: current)
+  } else {
+    editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
+  }
+  waitForEnds(1)
+  precondition(host.ends.count == 1 && editor.string.isEmpty && host.changes.count == 2)
+}
 
 host.reads = false
 plain.changeOnly = true

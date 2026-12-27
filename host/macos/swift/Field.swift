@@ -1175,7 +1175,7 @@ extension MacTextDraft {
   func publishDraftChange() {
     let complete = composition.take()
     if complete == nil { pendingValue = nil }
-    if !changeOnly, let host { _ = commitDraft(to: host, id: nodeId) }
+    if !changeOnly, pendingValue == nil, let host { _ = commitDraft(to: host, id: nodeId) }
     complete?()
     macTextChanged(self)
     selectionWatch.edited()

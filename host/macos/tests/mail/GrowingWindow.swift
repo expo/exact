@@ -248,6 +248,8 @@ extension ExactMacAppDelegate {
     area.setMarkedText(
       "かな", selectedRange: NSRange(location: 2, length: 0),
       replacementRange: area.selectedRange())
+    edits += 1
+    until("marked draft") { host.snapshot?.text(id) == "One\nTwo\nThree\nFourかな" }
     let mark = area.markedRange()
     let composing = area.selectedRange()
     precondition(area.hasMarkedText() && caretVisible())
@@ -306,6 +308,8 @@ extension ExactMacAppDelegate {
     area.setMarkedText(
       "あ", selectedRange: NSRange(location: 1, length: 0),
       replacementRange: NSRange(location: 0, length: area.string.utf16.count))
+    edits += 1
+    until("marked replacement") { host.snapshot?.text(id) == "あ" }
     precondition(area.hasMarkedText())
     check(30)
     area.insertText("愛", replacementRange: area.markedRange())
@@ -315,6 +319,23 @@ extension ExactMacAppDelegate {
     press("clear")
     until("clear") { area.string.isEmpty }
     check(50)
+
+    for button in ["send", "clear"] {
+      precondition(window.makeFirstResponder(area))
+      let word = button == "send" ? "にほん" : "かな"
+      area.setMarkedText(
+        word, selectedRange: NSRange(location: word.utf16.count, length: 0),
+        replacementRange: NSRange(location: 0, length: area.string.utf16.count))
+      edits += 1
+      until("draft before \(button)") { host.snapshot?.text(id) == word }
+      precondition(area.hasMarkedText())
+      press(button)
+      until(button) {
+        host.snapshot?.text(find("sent")!) == "にほん" && !area.hasMarkedText()
+          && area.string == (button == "send" ? word : "") && macEditsSettled(host)
+      }
+      check(button == "send" ? 30 : 50)
+    }
 
     precondition(window.makeFirstResponder(rich))
     rich.insertText("# Heading", replacementRange: NSRange(location: 0, length: storage.length))

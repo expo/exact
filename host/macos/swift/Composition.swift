@@ -34,15 +34,22 @@ import AppKit
     guard let editor else { return }
     let range = editor.markedRange()
     if range.length > 0 && range.location != NSNotFound {
-      // Only the first range has stable surroundings. During unmarking AppKit
-      // can report the old range against text that already lost the candidate.
-      guard marked == nil else { return }
-      let length = editor.string.utf16.count
-      let tail = length - NSMaxRange(range)
+      // During unmarking AppKit can report the old range against a buffer
+      // that already lost the candidate.
+      let tail = editor.string.utf16.count - NSMaxRange(range)
       guard tail >= 0 else { return }
-      marked = (range.location, tail, false)
-      let heard = start.begin(field, editor, range.location, tail, generation)
-      marked?.heard = heard
+      if marked == nil {
+        marked = (range.location, tail, false)
+        let heard = start.begin(field, editor, range.location, tail, generation)
+        marked?.heard = heard
+      }
+      guard let field, let host = field.host, !field.changeOnly, !field.writingValue,
+        marked?.prefix == range.location, marked?.suffix == tail, field.pendingValue == nil
+      else { return }
+      let text = field.draftText
+      if !macSameUTF8(text, field.lastAuthoredValue), host.deliverMarked(field, generation, text) {
+        field.lastAuthoredValue = text
+      }
     } else if marked == nil {
       start.keep(field, editor)
     } else {
@@ -51,7 +58,7 @@ import AppKit
         guard let self, let editor, editor === self.editor, editor.markedRange().length == 0 else {
           return
         }
-        self.take()?()
+        if self.active { self.field?.publishDraftChange() }
       }
     }
   }
@@ -59,6 +66,7 @@ import AppKit
   /// The app disables the editor, or makes it read-only. It hears the end if it heard the start.
   func interrupt() {
     let heard = marked?.heard == true
+    if heard, let field { start.interrupt(field) }
     if let complete = take(), heard { DispatchQueue.main.async(execute: complete) }
   }
 
@@ -82,60 +90,18 @@ extension SessionView {
     let id = field.nodeId
     guard !retired, heard ? field.compositionOwner === self : mounts(field),
       let scene = snapshot, let node = scene.node(id),
-      let hints: ExactSceneFieldHints = scene.row(id, .fieldhints), hints.editor_events & 10 != 0,
+      heard || !field.changeOnly || observesComposition(scene, id),
       heard || acceptsMacEditor(node, scene)
     else { return nil }
     return node.generation
   }
 
-  func postComposition(
-    _ field: any MacTextDraft, _ generation: UInt32, _ kind: SceneNativeEvent, _ value: String,
-    _ data: String, heard: Bool = false
-  ) -> Bool {
-    flushPendingFocusOut()
-    guard compositionGeneration(field, heard: heard) == generation, let session, let snapshot else {
+  func deliverMarked(_ field: any MacTextDraft, _ generation: UInt32, _ text: String) -> Bool {
+    guard readsField(field.nodeId), postMarked(field, generation, text) else {
       return false
     }
-    let target = ExactSceneTarget(
-      revision: snapshot.header.revision, node: field.nodeId, generation: generation)
-    let request = UInt64(data.utf8.count) << 1 | (field is NSSecureTextField ? 1 : 0)
-    return postAppNativeEventWithRequest(
-      session, target, kind.rawValue, request, data + value, snapshot)
-  }
-
-  func deliverComposition(
-    _ field: any MacTextDraft, _ generation: UInt32, _ value: String, _ data: String, heard: Bool
-  ) {
-    if postComposition(field, generation, .compositionend, value, data, heard: heard) {
-      if macCoreOffMain, field.pendingValue != nil {
-        pendingCompletions.fields[field.nodeId] = .init(field: field, generation: generation)
-        field.pendingValue = nil
-      }
-      take()
-    }
-  }
-}
-
-// A completion may publish another field or no scene at all. Reconcile the
-// original mount with its latest binding once the worker covers the edit.
-struct MacPendingCompletions {
-  struct Pending {
-    weak var field: (any MacTextDraft)?
-    let generation: UInt32
-  }
-
-  var fields = [UInt32: Pending]()
-
-  @MainActor func retry(_ host: SessionView) {
-    guard let scene = host.snapshot else { return }
-    for (id, pending) in fields {
-      if let node = scene.node(id), node.generation == pending.generation, let field = pending.field
-      {
-        // A disabled toolbar search shares its node with a hidden inline field.
-        guard field.compositionOwner === host, macFieldSettled(host, node) else { continue }
-        if macFieldHasValue(node.flags) { field.applyControlledValue(scene.text(id)) }
-      }
-      host.pendingCompletions.fields[id] = nil
-    }
+    // Let AppKit finish setting the marked range before an action can replace the editor.
+    DispatchQueue.main.async { [weak self] in self?.take() }
+    return true
   }
 }
