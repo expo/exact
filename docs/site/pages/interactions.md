@@ -401,11 +401,24 @@ Keep the button horizontal. On iOS, `exact check` refuses a pull-down opener wit
 To switch to an icon in a narrow row, use the same boolean for the indicator and the button's content. Make one `if` the button's only child, with the icon in one branch and the text in the other. You can negate the name with `!`. For a compound condition, derive a boolean first. Omit `-exact-sizing-titles` when the symbol changes. Give the button a name that works at either width.
 
 ```contract
-button aria-label="Group by" popovertarget="choices" -exact-menu-indicator=(compact ? "hidden" : "visible"):
-  if compact:
-    image "symbol:sf/square.stack"
-  else:
-    text "Frequency"
+component App:
+  state compact = false
+  state group = "Frequency"
+  action pick(value: string):
+    group = value
+  action resize:
+    compact = !compact
+  view:
+    column gap=8:
+      button "Change width" press=resize
+      button aria-label="Group by" popovertarget="choices" -exact-menu-indicator=(compact ? "hidden" : "visible"):
+        if compact:
+          image "symbol:sf/square.stack"
+        else:
+          text group
+      column id="choices" popover="auto" role="menu":
+        button "Frequency" press=pick("Frequency") popovertarget="choices" popovertargetaction="hide"
+        button "Date" press=pick("Date") popovertarget="choices" popovertargetaction="hide"
 ```
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
@@ -479,9 +492,54 @@ component App:
 ```
 
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
-- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux and Android draw it on elements, and iOS draws it on routed `link` elements. On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
+- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux and Android draw it on elements, and iOS draws it on routed `link` elements and on [tabs](#open-a-menu-from-a-tab). On macOS a Control-click opens it as a right click does. On Linux the Menu key and Shift+F10 open it for the element that has the keyboard focus or the closest one around it.
 - A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS and Linux a right click opens the menu.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
+
+### Open a menu from a tab
+
+A tab of a [native tab bar or sidebar](navigation.md#tabs) keeps its `press` action and names a menu in `contextPopover`:
+
+```contract
+routes nav:
+  tab library "/" Library
+  tab review "/review" Review
+
+component App:
+  state result = ""
+  action pick(name: string):
+    nav = select(nav, name)
+  action settings:
+    result = "Review settings"
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column":
+      text result
+      column flex=1 min-height=0 position="relative":
+        outlet
+      column id="options" popover="auto" role="menu":
+        button "Settings" press=settings popovertarget="options" popovertargetaction="hide"
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
+          image "symbol:book"
+          text "Library"
+        button role="tab" aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review") contextPopover="options":
+          image "symbol:star"
+          text "Review"
+
+component Library:
+  view:
+    text "Library"
+
+component Review:
+  view:
+    text "Review"
+```
+
+A long press on **Review**, or a secondary click on an iPad with a pointer, opens the menu. In the sidebar of a Mac window a right click or a Control-click does. The selected tab stays. A tap or a click opens the tab as before.
+
+A `contextmenu` action on the tab runs before its menu opens. It also runs on a tab without a menu. `offsetX` and `offsetY` count from the corner of the tab in the bar or in the sidebar.
+
+On iOS 16 the native tab bar opens no menu and runs no `contextmenu` action because UIKit does not report tab positions. `exact check ios` warns about these tabs until you set `host.ios.minimumOS` to `"17.0"` or later. A tab list drawn with `appearance="none"` can still open a menu. The **More** button and the tabs it lists have no tab menu.
 
 ### Open a submenu
 
@@ -1169,7 +1227,7 @@ component Queue:
 ```
 
 - iOS, macOS and Android draw the swipe. The web, Linux and Windows refuse `delete` on a card, so give it a visible Delete button there instead.
-- Swipe a card a little to show Delete. On iOS and macOS, a full swipe deletes, showing Delete on one card closes the other, and VoiceOver offers Delete as an action of the card.
+- Swipe a card a little to show Delete. Showing Delete on one card closes the other. On iOS and macOS, a full swipe deletes, and VoiceOver offers Delete as an action of the card.
 - Put the card in a `column`, a `scroll` or another box whose children go down the page. In a `row` or a grid, `exact check` warns that `delete` does nothing.
 - A `width` or `height` of the card includes its padding, as with `box-sizing="border-box"`.
 - `disabled=true` beside `delete` turns only Delete off.
@@ -1201,7 +1259,7 @@ component App:
 - A row that leaves while it is open says that it closed, so `open` does not keep the name of a row that is gone.
 - On iOS and macOS the same `toggle` works on a `scroll` with `swipeLeading` or `swipeTrailing` actions of your own. It does not say which side opened.
 - On iOS and macOS a tap elsewhere, a choice and another row that opens all close a card or a row with actions of your own. Delete in a list stays open until the person drags the row back, the app closes it or the row leaves. In a grouped list on iOS the next sideways drag closes it too.
-- On Android a row stays open until the person drags it back, the app closes it or it leaves, so two rows can be open at once.
+- On Android a row closes when the person drags it back, drags another row or taps elsewhere, when the app closes it or when it leaves. A tap on its Delete leaves it open until the row leaves or the app closes it.
 - The web, Linux and Windows have no swipe actions and refuse this `toggle` in `exact check`.
 
 ### Lay out a row's title and value
@@ -1386,17 +1444,12 @@ Bind one `dialog` to an optional item. Put it beside the container of repeated r
 component Orders:
   state orders: string[64] = ["A12", "B34"]
   state pending: string? = none
-  state confirmed = false
   derive target = match pending { case some(id) => id, case none => "" }
   action ask(id: string):
     pending = some(id)
-    confirmed = false
-  action confirm:
-    confirmed = true
-  action finish:
-    if confirmed && orders.includes(target):
+  action finish(choice: string?):
+    if choice == some("remove"):
       orders = orders.filter(id => id != target)
-    confirmed = false
   view:
     column:
       column:
@@ -1405,12 +1458,14 @@ component Orders:
       dialog id="remove" role="alertdialog" bind=pending close=finish aria-label=`Remove order ${target}?`:
         text "You cannot undo this."
         button "Cancel" commandfor="remove" command="close"
-        button "Remove" press=confirm destructive=true commandfor="remove" command="close"
+        button "Remove" value="remove" destructive=true commandfor="remove" command="close"
 ```
 
-Remove records the choice. When the dialog closes, including on Cancel or Escape, Exact clears `pending` and runs `finish` in one turn. `finish` still reads the opening item and checks that the order exists. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
+When the dialog closes, including on Cancel or Escape, Exact clears `pending` and runs `finish` in one turn. `finish` still reads the opening item. If that order is already gone, the filter removes nothing. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
 
-Assigning a different item closes the first dialog and opens a fresh one. Reset the choice in `ask` so it belongs to that opening. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`.
+The `value` of the button that closed the dialog is the argument of `finish`. With several buttons, such as Archive and Always Archive, give each its own `value`. The parameter is optional: Cancel, Escape and `close("remove")` pass `none`. To let `exact check` catch a misspelled value, declare `enum Choice = *"once" | "always"` and `choice: Choice?`. A `value` needs `command="close"` and takes the place of `press`. A dialog without `bind` passes none.
+
+Assigning a different item closes the first dialog and opens a fresh one, which starts without a value. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`.
 
 To close the dialog from an action, write `pending = none`. That runs no `finish`, because no item is left to act on.
 
@@ -1645,6 +1700,15 @@ list id="choices" height=360 listStyle="inset-grouped" reorderdrop=drop:
 Set the list and row heights to at least 44. Put the 44 by 44 grip first and the text second. You can omit the icon. If the label is missing or blank, the grip’s name is “Reorder” followed by the key. Set `aria-disabled=true` to prevent dragging that row.
 
 The action receives `none` after the last row with a grip, even when “Add…” or another section follows. Both `from` and `to` are `"choices"`. Leave `virtualized` and `reorderGroup` unset.
+
+### Drop on a tab
+
+A tab with `dropAccept` and `drop` takes a drag from the same app in a [native tab bar or sidebar](navigation.md#tabs) of iOS and macOS. Add `dropAccept="x-exact/card" drop=receive` to the **Review** tab of the [example above](#open-a-menu-from-a-tab) and a card can be dropped on it.
+
+The action gets the same `DragEvent` as from any other target, and runs once. A drag that leaves the tab or is cancelled runs no `drop`. If a tab disappears under a drag, move the pointer out of its old row and onto the new target before releasing. Releasing alone cannot redirect the drop.
+
+- On iPadOS 18 or later, the system opens a tab when a drag rests on it. The tab’s `press` action runs once and the drop still arrives.
+- The **More** button takes no drop for the tabs it lists. On iOS 16 the native tab bar receives no drag events. `exact check ios` warns even if a tab listens only for `dragenter`, `dragover` or `dragleave`.
 
 ### Reorder a grid of tiles
 

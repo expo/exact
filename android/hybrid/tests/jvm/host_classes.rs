@@ -16,6 +16,7 @@ pub(super) fn check(jdk: &tools::Jdk, full_classes: &Path, stub_classes: &Path) 
             "SliderOwner.class",
             "SelectionOwner.class",
             "ScrollDrags.class",
+            "SwipeRows.class",
             "SnapChanges.class",
             "FocusPairs.class",
         ] {

@@ -93,6 +93,7 @@ SoundsStubKt.class
 SpinbuttonStubKt.class
 StateWordsStubKt.class
 StatusBarStubKt.class
+SwipeRowsStubKt.class
 TapPositionsStubKt.class
 TextBoxStubKt.class
 TextDecorationKt.class
