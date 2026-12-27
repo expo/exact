@@ -1179,6 +1179,11 @@ impl<'a> Pass<'a> {
                 self.opened(b, a.form, *remaining),
             );
             match (a.form, b.form) {
+                (Form::Option(x), Form::Option(y)) if *remaining > 0 => {
+                    *remaining -= 1;
+                    let item = self.join_shape(self.values[x], self.values[y], remaining);
+                    Form::Option(self.save(item))
+                }
                 (Form::List(x), Form::List(y)) if *remaining > 0 => {
                     *remaining -= 1;
                     let item = self.join_shape(self.values[x], self.values[y], remaining);

@@ -637,3 +637,31 @@ fn a_page_read_ends_at_the_same_offset_plus_a_fixed_width() {
         );
     }
 }
+
+#[test]
+fn optional_branches_distinguish_text_search_from_list_search() {
+    let plan = compile(
+        r#"
+type Row = {
+  name: string,
+  tags: string[],
+}
+
+component Picker:
+  state rows: Row[] = []
+  state second = false
+  derive chosen = second ? rows.at(1) : rows.at(0)
+  derive named = match chosen { case some(row) => row.name.includes("a"), case none => false }
+  derive tagged = match chosen { case some(row) => row.tags.includes("a"), case none => false }
+  view:
+    text (named && tagged ? "Both" : "Other")
+"#,
+    );
+    let bounds = termination_bounds(&plan);
+    let unsafe_sites: Vec<_> = bounds
+        .iter()
+        .filter(|site| !site.holds_for_all_admitted_values())
+        .map(|site| site.site)
+        .collect();
+    assert_eq!(unsafe_sites, [Site::Derive(DerivesId(2))]);
+}
