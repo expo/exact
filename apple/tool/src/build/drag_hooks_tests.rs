@@ -12,7 +12,7 @@ fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
         ..Default::default()
     };
     if drop {
-        assert!(hooks.direct_input() && hooks.needs_native_hints(plan));
+        assert!(hooks.reads_input_rows() && hooks.needs_native_hints(plan));
     }
     if hooks.file_drops {
         assert!(hooks.needs_shown_input(false));

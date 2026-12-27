@@ -5,7 +5,7 @@ use crate::{
 use exact_canonical_text::{Face, GlyphKey, line_through};
 use exact_painted::{Clip, Clipper, Drawing, Figure};
 use exact_scene::{Paint, exgl::ExglDocument};
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 /// Which of the scene's two colour columns is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +115,17 @@ pub struct Page {
     pub items: Vec<Item>,
     /// The page's own group, then each group after the one it is within.
     pub groups: Vec<Group>,
+    /// Each after the one it is in, and otherwise in paint order.
+    pub fades: Vec<Fade>,
+}
+
+/// Items that are put together before an opacity applies to them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fade {
+    pub items: Range<usize>,
+    pub opacity: u8,
+    /// The index of the group that the translucent box is in.
+    pub group: u32,
 }
 
 /// Each group's offset and clip when `scrolled` gives how far, in device pixels, a node's
@@ -363,6 +374,9 @@ pub fn lower(
         });
     }
     let mut out = Vec::new();
+    let mut fades: Vec<Fade> = vec![];
+    // The translucent nodes around what is drawn now, the outermost first, each with its fade.
+    let mut open: Vec<(u32, usize)> = vec![];
     for drawing in list {
         // Every field is named, so a new fact in the list fails to compile here.
         let Drawing {
@@ -380,7 +394,29 @@ pub fn lower(
             unread,
             clip,
             within,
+            faded,
         } = drawing;
+        let mut around: Vec<_> =
+            std::iter::successors(faded.as_deref(), |faded| faded.around.as_deref()).collect();
+        around.reverse();
+        let kept = open.iter().zip(&around);
+        let kept = kept.take_while(|((node, _), faded)| *node == faded.node);
+        let kept = kept.count();
+        for (_, fade) in open.drain(kept..) {
+            fades[fade].items.end = out.len();
+        }
+        let opacity = |opacity: f32| (opacity.clamp(0., 1.) * 255. + 0.5) as u8;
+        for faded in &around[kept..] {
+            open.push((faded.node, fades.len()));
+            fades.push(Fade {
+                items: out.len()..out.len(),
+                opacity: opacity(faded.opacity),
+                group: faded.within.map_or(0, |node| indices[&node]) as u32,
+            });
+        }
+        if around.iter().any(|faded| opacity(faded.opacity) == 0) {
+            continue;
+        }
         let refuse = |what: &str| {
             format!(
                 "node {node}: the canonical renderer does not draw {what} yet; \
@@ -428,7 +464,15 @@ pub fn lower(
         glyphs(lines, corner, scale, group, colour.to_be_bytes(), &mut out)
             .map_err(|what| refuse(&what))?;
     }
-    Ok(Page { items: out, groups })
+    for (_, fade) in open {
+        fades[fade].items.end = out.len();
+    }
+    fades.retain(|fade| !fade.items.is_empty());
+    Ok(Page {
+        items: out,
+        groups,
+        fades,
+    })
 }
 
 /// The box inside the borders, where a picture is drawn.

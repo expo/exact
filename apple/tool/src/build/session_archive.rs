@@ -39,6 +39,7 @@ pub(super) struct SessionArchive {
     pub access_focus: bool,
     pub press_detail: bool,
     pub apple_backdrop: bool,
+    pub modal_panels: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
@@ -110,6 +111,7 @@ impl SessionArchive {
             access_focus: crate::selection::accessibility_focus(plan),
             press_detail: plan.reads_mouse_record(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
+            modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
             background_layers: crate::selection::background_layers(plan),
@@ -213,6 +215,7 @@ impl SessionArchive {
                 "-apple-backdrop",
                 "exact_apple_backdrop",
             ),
+            (self.modal_panels, "-modal-panels", "exact_popovers"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
             (
                 self.popover_anchor,

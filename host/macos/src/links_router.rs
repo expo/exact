@@ -66,6 +66,8 @@ pub(crate) fn emit_router_and_href_links(
   @inline(__always) func hearsKeys(_ window: NSWindow) -> Bool { false }
   @inline(__always) var probePending: Bool { false }
   @inline(__always) func deferTake() -> Bool { false }
+  @inline(__always) func holdFocus(_ host: SessionView, _ id: UInt32, selectAll: Bool) -> Bool { false }
+  @inline(__always) func holdSelection(_ host: SessionView, _ id: UInt32, _ apply: @escaping (SessionView, Bool) -> Void) -> Bool { false }
   @discardableResult
   @MainActor @inline(__always) func settle(_ host: SessionView, beforeCommit: Bool = false) -> Bool {
     host.routeRoots.restoreFocus(host)

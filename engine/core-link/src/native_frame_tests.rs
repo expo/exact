@@ -79,6 +79,7 @@ component Row
         r#"navigate(tab, "https://example.com/")"#,
         "traverseHistory(tab, -1)",
         "stopLoading(tab)",
+        "clearStorageData(tab)",
         r#"replyMessage(tab, "yes")"#,
     ] {
         let name = command.split('(').next().unwrap();
@@ -189,6 +190,8 @@ fn android_takes_a_kept_partition_and_messages_from_named_origins() {
             true,
         ),
         (&plain, false),
+        // The page host checks a name that only the running app knows.
+        (&TAB.replace("\"persist:work\"", "`persist:${last}`"), true),
     ] {
         check(src).unwrap();
         assert_eq!(crate::reader::tabs(&plan(src)), tabs, "{src}");
@@ -232,18 +235,30 @@ fn android_takes_a_kept_partition_and_messages_from_named_origins() {
             "{origin}: {error}"
         );
     }
+    let window = "  action window(e: FrameNewWindow)\n    last = e.url\n  view\n";
+    let window = alone
+        .replace("  view\n", window)
+        .replace(partition, &format!("{partition} newwindow=window"));
+    check(&window).unwrap();
     let silent = TAB.replace(" message=heard", "");
     let data = TAB.replace("https://example.com/", "data:text/html,Hello");
     let data = data.replace(partition, sandbox);
     let broken = TAB.replace("https://example.com/", r"https://example.com/\n");
     for (src, says) in [
-        (TAB.replace("\"persist:work\"", "last"), "as a literal"),
+        (
+            TAB.replace(
+                "\"persist:work\"",
+                r#"(last == "" ? "persist:work" : "work")"#,
+            ),
+            r#"partition="persist:work""#,
+        ),
         (
             TAB.replace("\"https://pay.example.com\"", "last"),
             "as a literal",
         ),
         (silent, "Add `message=` or remove `messageOrigins`"),
         (TAB.replace(partition, "sandbox=\"\""), "runs no script"),
+        (window.replace(partition, sandbox), "Add a `partition`"),
         (data, "Use an HTTPS address on one line."),
         (broken, "Use an HTTPS address on one line."),
     ] {
