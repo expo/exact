@@ -1,9 +1,9 @@
 use super::*;
 
-#[path = "../../../../vector/tests/dashes/desktop.rs"]
-mod desktop;
 #[path = "../../../../vector/tests/loops/desktop.rs"]
 mod chart;
+#[path = "../../../../vector/tests/dashes/desktop.rs"]
+mod desktop;
 
 pub(in crate::desktop) fn open(source: &str) -> (crate::Host, Catalogue) {
     let plan = contract::compile(source).unwrap();
