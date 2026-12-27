@@ -98,6 +98,7 @@ read_plan_features() {
         has_snap_changes:--has-snap-changes \
         sound_session:--has-sounds= \
         has_status_bar:--has-status-bar-style \
+        has_swipe_rows:--has-swipe-rows \
         has_swipe_toggles:--has-swipe-toggles \
         has_text_box:--has-text-box \
         has_text_decoration:--has-text-decoration \
