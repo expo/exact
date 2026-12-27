@@ -230,7 +230,8 @@ would bring the games' session with it.
 - `session_new` only allocates. `open` then mounts the surface, because the glue of wasm-bindgen takes
   the module's exports after it is instantiated, and `new` may call it.
 - The publisher runs no compiler, so the CLI hands it a function that runs Cargo, on a crate that it
-  writes under the app's `target`.
+  writes under the app's `target`. Cargo lists the sources of a build that passed. After one that failed,
+  `exact dev` watches the surfaces' crates and every local crate that they take.
 - A crate that uses wasm-bindgen gets that tool's glue beside the module. Another crate needs no tool.
 - An app that mounts no surface publishes the bytes that it had.
 

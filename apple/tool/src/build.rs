@@ -69,8 +69,8 @@ pub mod native_views;
 mod sdui;
 mod surface;
 pub use surface::{
-    canvas_refusals, crates as surface_crates, drawn_selector, given as given_to_surfaces,
-    has_drawer, hears_surfaces, linux_library, swift_hooks as surface_swift_hooks,
+    canvas_refusals, drawn_selector, given as given_to_surfaces, has_drawer, hears_surfaces,
+    linux_library, repairs as surface_repairs, swift_hooks as surface_swift_hooks,
     web_module as web_surface_module, Given as GivenToSurfaces, WebModule as WebSurfaceModule,
 };
 mod canonical;

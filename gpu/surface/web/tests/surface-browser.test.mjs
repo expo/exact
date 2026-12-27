@@ -385,13 +385,17 @@ test('an argument whose type the build does not know goes by its value',using('m
   return untyped;
 }));
 
-test('exact dev web builds a crate beside the app again after each edit, also after a first build that failed',async()=>{
+test('exact dev web builds the crates beside the app again after each edit, also after a first build that failed',async()=>{
   const dir=join(tmp,'dev'),app=join(dir,'app'),crate=join(dir,'crate'),meter=join(ROOT,'apps/surface-meter');
   mkdirSync(app,{recursive:true});
   for(const file of ['app.json','app.contract'])cpSync(join(meter,file),join(app,file));
   writeFileSync(join(app,'Cargo.toml'),'[dependencies]\nmeter-view = { path = "../crate" }\n');
   cpSync(join(meter,'src'),join(crate,'src'),{recursive:true});
-  writeFileSync(join(crate,'Cargo.toml'),`[workspace]\n[package]\nname = "meter-view"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nexact-gpu-surface = { path = "${ROOT}gpu/surface" }\n`);
+  writeFileSync(join(crate,'Cargo.toml'),`[workspace]\n[package]\nname = "meter-view"\nversion = "0.1.0"\nedition = "2024"\n[dependencies]\nexact-gpu-surface = { path = "${ROOT}gpu/surface" }\nscale = { path = "../scale" }\n`);
+  const scale=join(dir,'scale/src/lib.rs');
+  mkdirSync(join(dir,'scale/src'),{recursive:true});
+  writeFileSync(join(dir,'scale/Cargo.toml'),'[workspace]\n[package]\nname = "scale"\nversion = "0.1.0"\n');
+  writeFileSync(scale,'fn broken(');
   const shader=join(crate,'src/bar.wgsl'),wgsl=readFileSync(shader,'utf8');
   writeFileSync(shader,wgsl+'\nfn broken(');
   const port=await freePort();
@@ -405,7 +409,9 @@ test('exact dev web builds a crate beside the app again after each edit, also af
     throw Error('No '+what);
   };
   try{
-    await shown('refusal',page=>page.includes('bar.wgsl'));
+    await shown('refusal of the crate',page=>page.includes('must also build on this machine'));
+    writeFileSync(scale,'');
+    await shown('refusal of the WGSL',page=>page.includes('bar.wgsl'));
     writeFileSync(shader,wgsl);
     let module;
     const next=page=>{
