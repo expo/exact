@@ -251,6 +251,7 @@ impl Selected {
         self.config.button_hints = selection::control_hints(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
+        self.config.uikit.shared_elements = exact_core_plan::shared_elements(plan);
         let per_app = standalone && !matches!(self.own, Some(Own::Seed | Own::DynamicCore));
         self.config.uikit.button_metrics = per_app && super::button_metrics::sized(plan);
         self.config.uikit.remote_tab_icons =

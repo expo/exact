@@ -79,6 +79,8 @@ pub(super) fn bridges(
         ("SliderStubKt", false, &[]),
         ("SpinbuttonKt", exact_core_plan::own_spinbutton(plan), &[]),
         ("SpinbuttonStubKt", false, &[]),
+        ("ButtonValueKt", exact_core_plan::button_value(plan), &[]),
+        ("ButtonValueStubKt", false, &[]),
         ("ExactPickerHost", needs_date_picker(plan), &[]),
         ("ExactPickerHostStubKt", false, &[]),
         ("TimePickerKt", needs_time_picker(plan), &[]),
