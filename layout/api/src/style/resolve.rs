@@ -570,6 +570,17 @@ impl crate::ConstraintSpace {
         self.border_size(style, axis, value, edges, calc)
     }
 
+    /// In a box of a given size a scrollbar gutter takes its room from the content area (CSS Overflow
+    /// 3 §5.1). Where the edges, with the gutter, take more than the box has, they take what it has.
+    #[inline]
+    pub fn fit_edges(&self, style: &BoxStyle, edges: &mut [LayoutUnit; 2]) {
+        if style.has_gutter() {
+            for (edges, fixed) in edges.iter_mut().zip(self.fixed) {
+                *edges = fixed.map_or(*edges, |(size, _)| size.min(*edges));
+            }
+        }
+    }
+
     /// Resolve a preferred size or limit to the border box (CSS Sizing 4 §3.2).
     #[inline(always)]
     pub fn border_size(

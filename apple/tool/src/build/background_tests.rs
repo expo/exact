@@ -479,6 +479,7 @@ public final class ExactBackgroundCoordinator: @unchecked Sendable {
     self.bundleId = bundleId; self.declarations = declarations
     self.catalog = ExactBackgroundSlotCatalog(bundleId: bundleId, declarations: declarations, strictDeclarations: strictDeclarations)
   }
+  public func serve(_ app: AnyObject) {}
   public func registerDeclaredSlots(using register: (String, @escaping @Sendable (BGTask) -> Void) -> Bool, reconcile _: Bool = true, handler _: @escaping @Sendable (String) -> (any ExactBackgroundTaskHandler)?) -> Bool {
     catalog.allDeclaredSlots().allSatisfy { register($0, { _ in }) }
   }
@@ -702,6 +703,7 @@ public final class BGTaskScheduler: @unchecked Sendable {
 }
 public final class ExactBackgroundCoordinator: @unchecked Sendable {
   public init(store: ExactBackgroundFileRegistrationStore, scheduler: BGTaskScheduler, bundleId: String, declarations: [ExactBackgroundTaskDeclaration], strictDeclarations: Bool? = nil) {}
+  public func serve(_ app: AnyObject) {}
   public func registerDeclaredSlots(using _: (String, @escaping @Sendable (BGTask) -> Void) -> Bool, reconcile _: Bool = true, handler _: @escaping @Sendable (String) -> (any ExactBackgroundTaskHandler)?) -> Bool { true }
   public func reconcilePendingSlots(onlySlots _: Set<String>? = nil) {}
 }

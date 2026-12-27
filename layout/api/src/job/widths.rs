@@ -71,14 +71,16 @@ impl ColdContext<'_> {
         widest: bool,
         find: impl FnOnce(&mut Self) -> Option<MinMaxSizes>,
     ) -> Option<MinMaxSizes> {
+        // The solver of `child` keeps its widths here too, with the minimum of what it holds.
+        let given = |sizes: MinMaxSizes| match widest {
+            true => MinMaxSizes::fixed(sizes.max_content),
+            false => sizes,
+        };
         let found = self.intrinsic_memos.get(&child);
-        if let Some((_, sizes)) = found.filter(|m| !m.0 || m.1.min_content <= enough) {
-            return Some(sizes);
+        if let Some((_, sizes)) = found.filter(|m| widest || !m.0 || m.1.min_content <= enough) {
+            return Some(given(sizes));
         }
-        let mut sizes = find(self)?;
-        if widest {
-            sizes = MinMaxSizes::fixed(sizes.max_content);
-        }
+        let sizes = given(find(self)?);
         let max_only = widest || sizes.min_content <= enough;
         self.intrinsic_memos.insert(child, max_only, sizes);
         Some(sizes)

@@ -126,5 +126,9 @@ extension ExactMacAppDelegate {
     surface = host.views[find("first")!]!
     mouse(.rightMouseDown, 20, 20)
     expect("menu mouse first false 1x1 0,0 true false")
+    // The group hears the release after its child. It names the child and moves as far.
+    mouse(.leftMouseDown, 20, 20)
+    mouse(.leftMouseUp, 22, 21)
+    expect("lift mouse first true 1x1 2,1 true false")
   }
 }

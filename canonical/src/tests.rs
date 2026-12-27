@@ -1,5 +1,9 @@
+#[path = "gradient_tests.rs"]
+mod gradients;
 #[path = "picture_tests.rs"]
 mod pictures;
+#[path = "shadow_tests.rs"]
+mod shadows;
 #[path = "tiles_tests.rs"]
 mod tiles;
 
@@ -13,7 +17,7 @@ use exact_gpu_device::*;
 use exact_layout::{
     BidiLevel, FeatureSetId, FontId, FontStyle, Lang, Script, ShapeRequest, Shaper,
 };
-use exact_painted::{Clip, Clipper, Drawing, Faded, Figure};
+use exact_painted::{Clip, Clipper, Decor, Drawing, Faded, Figure};
 use exact_scene::{
     Paint, Role, TextColour,
     exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
@@ -26,6 +30,7 @@ pub(crate) fn boxed(paint: Paint) -> Drawing {
         rectangle: (10., 20., 100., 40.),
         paint: Some(paint),
         patterns: 0,
+        decor: None,
         text: None,
         glyphs: None,
         font: None,
@@ -313,11 +318,11 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         &|d| d.clone_from(&written("I", &style(FontId(0), 600.))),
         "taller",
     );
-    let underlined = |d: &mut Drawing| {
+    let lined = |d: &mut Drawing| {
         *d = written("Hello", &upright);
-        run(d).decorations = 1;
+        run(d).decorations = 4;
     };
-    refused(&underlined, "underlined");
+    refused(&lined, "a line of another kind");
     let shows = |change: fn(&mut exact_painted::Picture)| {
         move |d: &mut Drawing| {
             let mut picture = pictures::shown(1);
@@ -807,6 +812,80 @@ fn a_full_atlas_grows_and_keeps_the_frame() {
         sides.push(host.renderer.atlas.side);
     }
     assert_eq!((sides[0], sides[11]), (1024, 4096));
+}
+
+/// Chrome's line under the same letters, with nothing but the line drawn, in device pixels. At
+/// this scale it does not fit letters to the pixels.
+#[test]
+fn a_line_under_text_leaves_a_gap_around_each_letter_that_crosses_it() {
+    type Parts = &'static [[f32; 2]];
+    let chrome: [(f32, f32, Parts); 3] = [
+        (
+            13.,
+            10.,
+            &[
+                [160., 279.],
+                [373., 405.],
+                [449., 458.],
+                [491., 534.],
+                [620., 681.],
+            ],
+        ),
+        (
+            24.,
+            19.,
+            &[
+                [160., 378.],
+                [533., 601.],
+                [668., 692.],
+                [740., 826.],
+                [968., 1078.],
+            ],
+        ),
+        (
+            48.,
+            38.,
+            &[
+                [160., 590.],
+                [787., 808.],
+                [866., 1019.],
+                [1126., 1186.],
+                [1258., 1445.],
+                [1604., 1620.],
+                [1692., 1908.],
+            ],
+        ),
+    ];
+    for (size, thickness, parts) in chrome {
+        let style = FontStyle {
+            size,
+            ..FontStyle::default()
+        };
+        let mut text = written("nngpy,Qj;n", &style);
+        text.rectangle.0 = 20.;
+        run(&mut text).decorations = 1;
+        let (none, some) = (Pictures::default(), Vectors::default());
+        let page = lower(&[text], &[], &none, &some, Scheme::Light, 8.).unwrap();
+        let lines: Vec<_> = page
+            .items
+            .iter()
+            .map_while(|item| match item {
+                Item::Quad(line) => Some(line.outer.edges),
+                _ => None,
+            })
+            // Where two gaps almost meet, rounding decides whether a pixel is left.
+            .filter(|[left, _, right, _]| right - left > 1.)
+            .collect();
+        assert_eq!(lines.len(), parts.len(), "{lines:?}");
+        for ([left, top, right, bottom], [from, to]) in lines.iter().zip(parts) {
+            assert_eq!((top.fract(), bottom - top), (0., thickness));
+            // Its letters stand up to this far from ours.
+            assert!(
+                (left - from).abs() <= 3. && (right - to).abs() <= 3.,
+                "{lines:?}"
+            );
+        }
+    }
 }
 
 /// A translucent node in the page's own group.

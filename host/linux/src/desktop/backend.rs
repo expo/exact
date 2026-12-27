@@ -335,7 +335,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "notifications")]
             Action::Reminder(url) => {
                 reminders::open(&mut self.engine, &url);
-                self.settle()
+                self.finish_link(url.split_once('#').map(|(_, part)| part.to_owned()))
             }
             #[cfg(feature = "commands")]
             Action::Open(_, url) => {

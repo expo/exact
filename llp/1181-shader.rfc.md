@@ -80,7 +80,11 @@ after it, a triangle that covers the canvas, so a browser's message has the line
 of the app's file.
 
 The page loads the runtime when a shader canvas mounts. A page without one has
-none of its bytes. Each canvas has a device of its own, as each game has.
+none of its bytes. The shader canvases of a page share one device. The first asks for
+it, the last to leave ends it, and after a loss they ask for one new device together.
+A canvas that loses its device twice with no picture between gives up. A game or a
+drawn surface has a device of its own, because it runs in a worker and WebGPU cannot
+send a device to one.
 
 `alphaMode="premultiplied"` is WebGPU's
 [canvas alpha mode](https://www.w3.org/TR/webgpu/#enumdef-gpucanvasalphamode).

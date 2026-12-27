@@ -571,7 +571,7 @@ fn walked(
                         cov.unmodeled_packages.join(", ")
                     ),
                 },
-                "Package replies alone do not establish protocol coverage.".into(),
+                "Package replies alone do not establish protocol coverage. Cover the replies to a module's calls with `answer call` in your tests, and run the app on its platform.".into(),
             ));
         }
     }

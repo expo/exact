@@ -478,10 +478,11 @@ impl PresentedApp {
                 write("font-stacks.json", &json)?;
             }
         }
+        let manifest = contract::Manifest::read(app)?;
         copy_dir_recursive(&app.join("assets"), &dir.join("assets"))?;
+        manifest.omit_assets(app, "macos", &dir, &self.plan)?;
         exact_apple_stamp::stamp::bake_svg_images(&dir, &self.map).map_err(|e| e.to_string())?;
         self.resources.stage(contents)?;
-        let manifest = contract::Manifest::read(app)?;
         let icon = manifest.png_icon(app, "any")?;
         if let Some(png) = &icon {
             let icns = exact_apple_stamp::icons::icns(png)?;
@@ -528,6 +529,8 @@ fn compile_presented_app(
     }
     let (refusals, _) = crate::admit::plan_refusals(&plan, app_dir, envelope.is_some());
     reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
+    let used = contract::Manifest::read(app_dir)?.check_assets(app_dir, "macos", &plan);
+    used.map_err(BuildError::Admission)?;
     let (plan_bytes, plan_digest) = crate::bundle_plan::encode(&plan, envelope.as_deref());
     Ok(PresentedApp {
         map,

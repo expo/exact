@@ -1,6 +1,7 @@
 package exact.android
 
 import android.app.Activity
+import android.credentials.PrepareGetCredentialResponse
 import android.credentials.CreateCredentialException
 import android.credentials.CreateCredentialResponse
 import android.credentials.Credential
@@ -11,6 +12,8 @@ import android.os.Bundle
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import kotlin.coroutines.*
 
 internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Any?>>
@@ -39,7 +42,11 @@ private class Session(val android: Activity = Activity()) {
 
     fun send(operation: String, options: String? = null) = apply {
         val arguments = Answer().apply {
-            list(listOfNotNull(options), 1) { record(1) { text(it) } }
+            if (operation == "getClientCapabilities") {
+                list(listOf(options), 1) { record(1) { option(it, ::text) } }
+            } else {
+                list(listOfNotNull(options), 1) { record(1) { text(it) } }
+            }
         }.finish()
         val invoke = suspend { calls.invoke(context, ID, operation, arguments) { _, _, _, _ -> error("view") } }
         invoke.startCoroutine(Continuation(EmptyCoroutineContext) { replies.add(it) })
@@ -175,9 +182,73 @@ private fun support() {
     Build.VERSION.SDK_INT = 34
 }
 
+private fun capabilities() {
+    fun probe(secure: Boolean = true) = Session().apply {
+        android.keyguard.isDeviceSecure = secure
+        send("getClientCapabilities", "{$KNOWN}")
+        check(manager.created == null && manager.asked == null)
+    }
+    fun Session.expect(secure: Boolean, error: String?) {
+        Arguments(reply().getOrThrow()).run {
+            record(4) {
+                check(option(::boolean) == secure)
+                check(option(::text) == error)
+                check(option(::boolean) == null)
+                check(option(::boolean) == null)
+            }
+        }
+    }
+    Session().send("getClientCapabilities").expect(true, null)
+    probe(false).apply {
+        manager.onPrepare.onResult(PrepareGetCredentialResponse())
+        expect(false, null)
+    }
+    for (type in listOf(
+        GetCredentialException.TYPE_UNKNOWN, GetCredentialException.TYPE_NO_CREDENTIAL,
+        GetCredentialException.TYPE_USER_CANCELED, GetCredentialException.TYPE_INTERRUPTED, "private",
+    )) {
+        probe().apply {
+            manager.onPrepare.onError(GetCredentialException(type, "private"))
+            expect(true, type.takeUnless { it == "private" })
+        }
+    }
+    probe().apply {
+        context.close()
+        check(manager.signal.isCanceled)
+        manager.onPrepare.onError(GetCredentialException(GetCredentialException.TYPE_INTERRUPTED, null))
+        expect(true, null)
+    }
+    Build.VERSION.SDK_INT = 33
+    probe().expect(true, null)
+    Build.VERSION.SDK_INT = 34
+}
+
+private fun concurrentStop() {
+    val worker = Executors.newSingleThreadExecutor()
+    val start = CyclicBarrier(2)
+    try {
+        repeat(10_000) {
+            val session = Session().send("getClientCapabilities", "{$KNOWN}")
+            val stop = worker.submit {
+                start.await()
+                session.context.close()
+            }
+            start.await()
+            session.manager.onPrepare.onResult(PrepareGetCredentialResponse())
+            stop.get()
+            session.reply().getOrThrow()
+        }
+    } finally {
+        worker.shutdownNow()
+    }
+}
+
 fun main() {
+    concurrentStop()
+    capabilities()
     val calls = GeneratedLocalCalls()
     check(calls.presentation(ID, "create") == emptySet<String>() && calls.presentation(ID, "get") == emptySet<String>())
+    check(calls.presentation(ID, "getClientCapabilities") == null)
     check(calls.presentation(ID, "isSupported") == null) { "a question needs no press" }
     requests()
     outputs()

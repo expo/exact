@@ -20,6 +20,6 @@ component App:
         input id="query" testId="query" placeholder="Search" aria-label="Search" keydown=inside
         input testId="anonymous" aria-label="Other" keydown=inside
       text seen testId="seen"
-      column id="group" testId="group" contextmenu=point("menu"):
-        view testId="first" id="first" width=120 height=100 background-color="#abc"
+      column id="group" testId="group" contextmenu=point("menu") pointerup=point("lift"):
+        view testId="first" id="first" pointerup=point("inner") width=120 height=100 background-color="#abc"
         view id="second" width=120 height=300

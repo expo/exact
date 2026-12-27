@@ -79,7 +79,7 @@ extension ExactMacAppDelegate {
     for name in ["gap", "title", "balanced", "handle", "lines"] { press(name, moves: true) }
     press("controls", x: place("controls").width - 10, moves: true)
 
-    press("play", moves: false, adding: "p")
+    press("play", moves: false, adding: "rmp")
     press("next", moves: false)
     let part = hit("volume").0
     guard sequence(first: part, next: \.superview).contains(where: { $0 is NSSlider }) else {
@@ -87,14 +87,14 @@ extension ExactMacAppDelegate {
     }
     press("volume", moves: false)
     press("gain", moves: false)
-    press("knob", moves: false, adding: "k")
+    press("knob", moves: false, adding: "krm")
     for name in ["note", "words"] { press(name, moves: false) }
     // The region hears a press that does not move the window.
-    for name in ["focusable", "wave", "card", "twice"] { press(name, moves: false, adding: "r") }
-    press("twice", clicks: 2, moves: false, adding: "rd")
+    for name in ["focusable", "wave", "card", "twice"] { press(name, moves: false, adding: "rm") }
+    press("twice", clicks: 2, moves: false, adding: "rmd")
     // A double-click on the region moves the window twice and is no `dblclick`.
     press("gap", clicks: 2, moves: true)
-    press("label", x: 190, moves: false, adding: "r")
+    press("label", x: 190, moves: false, adding: "rm")
 
     // A scroll bar takes the press that lands on it.
     guard let lines = find("lines").flatMap({ host.views[$0] }) as? SceneScrollView,
@@ -114,11 +114,11 @@ extension ExactMacAppDelegate {
       }
     }
 
-    press("hold", moves: false)
+    press("hold", moves: false, adding: "rm")
     until("the held region") { hit("gap").0.mouseDownCanMoveWindow == false }
-    press("gap", moves: false, adding: "r")
+    press("gap", moves: false, adding: "rm")
     press("handle", moves: true)
-    press("hold", moves: false)
+    press("hold", moves: false, adding: "rm")
     until("the free region") { hit("gap").0.mouseDownCanMoveWindow }
     press("gap", moves: true)
   }
