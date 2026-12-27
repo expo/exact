@@ -66,11 +66,14 @@
     _ = spec.withUTF8 { exact_gesture_register_dsl(raw, UInt64(id), $0.baseAddress, $0.count) }
   }
 
-  private func timing(_ id: UInt32, _ scene: Snapshot) {
+  /// A switch to `none` can finish a return even when the target stays put.
+  @discardableResult
+  private func timing(_ id: UInt32, _ scene: Snapshot) -> Bool {
     guard var row: ExactSceneTransform = scene.row(id, .transform),
       row.transitions & (1 | 4 | 128) != 0
-    else { return }
+    else { return false }
     precondition(exact_gesture_set_transitions(raw, UInt64(id), &row))
+    return row.translate_timing.curve == .max
   }
 
   private func step(_ phase: UInt32, _ point: CGPoint, _ now: Double) {
@@ -157,7 +160,7 @@
         place(id, host, scene)
         continue
       }
-      timing(id, scene)
+      if timing(id, scene) { moved = true }
       guard CGFloat(row.tx) != card.authored else { continue }
       cards[id]?.authored = CGFloat(row.tx)
       host.views[id]?.layer?.removeAnimation(forKey: "exact.transform.translation.x")

@@ -62,8 +62,19 @@ final class TransformHost {
 
   private func applyRow(_ row: ExactSceneTransform, on session: SessionView) {
     let id = row.node
-    if row.transitions & (1 | 4 | 128) != 0 && applyGestureTransform(row, in: session) {
-      release(id)
+    let gesture = row.transitions & (1 | 4 | 128) != 0 && applyGestureTransform(row, in: session)
+    var row = row
+    // A photo can fade or resize while the handle supplies its transform.
+    if gesture { row.transitions &= ~(1 | 4 | 32 | 128) }
+    if row.touch_action != 0 || row.transitions != 0 {
+      let policy = policies[id] ?? PresentationPolicy(row)
+      policies[id] = policy
+      policy.sync(row, in: session)
+    } else {
+      clear(id)
+    }
+    if gesture {
+      active.remove(id)
       return
     }
     var dx = CGFloat(row.tx)
@@ -75,13 +86,6 @@ final class TransformHost {
         } ?? .zero
       dx += CGFloat(row.tx_pct) * 0.01 * bounds.width
       dy += CGFloat(row.ty_pct) * 0.01 * bounds.height
-    }
-    if row.touch_action != 0 || row.transitions != 0 {
-      let policy = policies[id] ?? PresentationPolicy(row)
-      policies[id] = policy
-      policy.sync(row, in: session)
-    } else {
-      clear(id)
     }
     var matrix = CATransform3DMakeTranslation(dx, dy, CGFloat(row.tz))
     if row.angle != 0 {

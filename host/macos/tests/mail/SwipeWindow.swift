@@ -187,6 +187,8 @@ extension ExactMacAppDelegate {
 
     // `commit` leaves the card away. It takes clicks where it is shown.
     let stay = view("stay")
+    let stayID = find("stay")!
+    func timing() -> ExactSceneTransform { host.snapshot!.row(stayID, .transform)! }
     let origin = stay.frame.minX
     let place = stay.accessibilityFrame().minX
     let from = point(stay, 20)
@@ -196,12 +198,12 @@ extension ExactMacAppDelegate {
     end(from, 90)
     var pose = [Double](repeating: 0, count: 6)
     _ = exact_gesture_sample_transform(
-      host.pointerInput.raw, UInt64(find("stay")!), release + 0.3, &pose)
+      host.pointerInput.raw, UInt64(stayID), release + 0.3, &pose)
     check(abs(pose[0] - (lifted + 110) / 2) < 3, "halfway from \(lifted) to 110 at \(pose[0])")
     logs("R")
     until("the card to stay") {
       !exact_gesture_sample_transform(
-        host.pointerInput.raw, UInt64(find("stay")!), 0, &pose)
+        host.pointerInput.raw, UInt64(stayID), 0, &pose)
         && abs(stay.frame.minX - origin - 110) < 0.01
     }
     check(
@@ -220,7 +222,19 @@ extension ExactMacAppDelegate {
     // Once no frame is due, the app moves it from there to the place that it gives.
     RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     check(host.performAccessiblePress(find("home")!), "no home button")
-    until("the card at its authored place") { abs(stay.frame.minX - origin - 30) < 0.01 }
+    until("the new target") { timing().tx == 30 }
+    _ = exact_gesture_sample_transform(
+      host.pointerInput.raw, UInt64(stayID), CACurrentMediaTime() + 0.3, &pose)
+    check(abs(pose[0] - 70) < 5, "halfway from 110 to 30 at \(pose[0])")
+    check(host.performAccessiblePress(find("freeze")!), "no freeze button")
+    let deadline = Date().addingTimeInterval(15)
+    while timing().translate_timing.curve != .max && Date() < deadline {
+      RunLoop.main.run(mode: .default, before: deadline)
+    }
+    check(timing().translate_timing.curve == .max, "transition still enabled")
+    check(
+      abs(stay.frame.minX - origin - 30) < 0.01, "none left the card at \(stay.frame.minX - origin)"
+    )
     // As on the other hosts, a swipe counts from the place without the translation.
     swipe("stay", -120, at: 150)
     logs("L")
