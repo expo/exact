@@ -57,7 +57,7 @@ function published(key) {
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'list-window-'));
   const source = readFileSync(join(fixture, 'app.contract'), 'utf8');
-  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-row-note', '-row-note-drawn', '-row-note-words', '-row-note-words-drawn', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-sibling-measured-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys(), ...rootSelections]) for (const port of ['document', 'element']) {
+  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-row-note', '-row-note-drawn', '-row-note-words', '-row-note-words-drawn', '-row-note-shared-words', '-row-note-caption', '-row-note-derives', '-row-note-static', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-sibling-measured-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys(), ...rootSelections]) for (const port of ['document', 'element']) {
     if (captureOnly && !journeys.has(selection) && !routeReadings.has(selection) && selection !== '-kept-write-sequence') continue;
     if (routeReadings.has(selection) && routeReadings.get(selection) !== port) continue;
     const tabs = selection === '-tabs' || selection === '-kept-tab';
@@ -600,7 +600,7 @@ test('an estimate used as edge geometry fails the measured paging acceptance', a
 });
 
 registerChangingHeights({
-  withPage, seed, measuredSeed, fill, frames, mounted, scroll, click, snapshot, sizes, pitch, height, engine,
+  withPage, changeDocument, seed, measuredSeed, fill, frames, mounted, scroll, click, snapshot, sizes, pitch, height, engine,
 });
 
 test('using the whole spacer for the edge fails the same paging acceptance', async () => {

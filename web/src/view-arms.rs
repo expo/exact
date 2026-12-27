@@ -243,10 +243,13 @@ pub(super) fn emit(
                 format!("'r{id}:'+key")
             };
             let arm = arm.as_deref().unwrap_or("[]");
-            let row = census.view_functions.declare(
-                &format!("{pattern},key,[parentKey{layout}]"),
-                &format!("const k={instance};{frames}return {arm}"),
-            );
+            let mut row_function = |value: &str| {
+                census.view_functions.declare(
+                    &format!("{pattern},key,[parentKey{layout}]"),
+                    &format!("const k={instance};{frames}return {value}"),
+                )
+            };
+            let row = row_function(arm);
             if let Some(window) = lazy {
                 census.list_windows.include_lazy(window);
                 // A row out of view keeps its height without a new drawing while these stay the same.
@@ -268,10 +271,7 @@ pub(super) fn emit(
                     match deps {
                         Some(row) => {
                             let values = crate::shapes::inputs(plan, row_scope, row.deps);
-                            let name = census.view_functions.declare(
-                                &format!("{pattern},[k{layout}]"),
-                                &format!("{frames}return {values}"),
-                            );
+                            let name = row_function(&values);
                             format!(",{name}")
                         }
                         None => ",null".into(),

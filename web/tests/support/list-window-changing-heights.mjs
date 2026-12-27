@@ -5,8 +5,29 @@ import { once, rejectionMessage } from './differential.mjs';
  * can wrap the note. A key that reads state makes the page draw every row itself, not only the
  * mounted ones. With `words`, row 2 shows a text of the state in an element that is not reused. */
 export function rowNoteSource(source, selection) {
-  const drawn = selection.endsWith('-drawn'), words = selection.includes('-words');
+  const drawn = selection.endsWith('-drawn'), words = selection.includes('-words') || selection.endsWith('-caption');
   if (!drawn) source = once(source, ' key=position - prepended:', ' key=position:');
+  const head = source.slice(0, source.indexOf('              row height=96 gap=8'));
+  if (selection === '-row-note-derives') return once(head, '  state count = 0',
+    '  state count = 0\n  derive amount = 120 / (count + 1)') + `              column testId=\`row-\${position}\` height=(position == 2 ? 114 : 96):
+                text \`Total \${amount}\`
+                Label(n=position)
+
+component Label(n: number):
+  derive label = \`Row \${n + 1}\`
+  view:
+    text label
+`;
+  if (selection === '-row-note-static') {
+    const list = head.slice(head.indexOf('          list virtualized'));
+    return head + '              column:\n                text "Static" height=96\n' +
+      once(list, 'testId="list"', 'testId="second"') + '              column:\n                text position.toString() height=96\n';
+  }
+  const shared = selection.includes('-shared') || selection.endsWith('-caption');
+  if (shared) source = once(source, '            text `${edges}`', [
+    '            for i in [1, 2] key=i:', '              text words',
+    '            Caption(words=words)', '            text `${edges}`',
+  ].join('\n'));
   source = once(source, 'component App:\n', [
     'component App:', '  state noted = 2', '  state marked = false',
     '  action note(row: number):', '    noted = row',
@@ -25,20 +46,24 @@ export function rowNoteSource(source, selection) {
     '            text `${edges}`',
   ].join('\n'));
   const rows = source.slice(source.indexOf('              row height=96 gap=8'));
+  const caption = shared ? '\ncomponent Caption(words: string):\n  view:\n    text words height=18\n' : '';
+  if (selection.endsWith('-caption')) return once(source, rows, [
+    '              column:', '                text "Row" height=96', '                Caption(words=words)', '',
+  ].join('\n')) + caption;
   return once(source, rows, [
     '              column id=`row-${position}` testId=`row-${position}`:',
     '                view height=96 color=(marked && position == 2 ? "#ff0000" : none):',
     '                  text `Row ${position}`',
     '                if noted == position:',
     '                  text "A note" height=18 text-transform=(capitals ? "uppercase" : "none")',
-    ...(words ? ['                if position == 2:', '                  text words height=18',
+    ...(words ? ['                if position == 2:', shared ? '                  Caption(words=words)' : '                  text words height=18',
       '                  input type="checkbox" checked=ticked input=choose height=18 aria-label="Pick"'] : []), '',
-  ].join('\n'));
+  ].join('\n')) + caption;
 }
 
 /** Rows whose heights change keep the visible anchor, and stale extents are dropped. */
 export function registerChangingHeights({
-  withPage, seed, measuredSeed, fill, frames, mounted, scroll, click, snapshot, sizes, pitch, height, engine,
+  withPage, changeDocument, seed, measuredSeed, fill, frames, mounted, scroll, click, snapshot, sizes, pitch, height, engine,
 }) {
   async function variableAnchor(page, port, mode, sizesToCheck = sizes, heldX = 120) {
     const rows = i => page.locator('[data-testid=row-' + i + ']');
@@ -255,7 +280,7 @@ export function registerChangingHeights({
       withPage(port, mode, page => changeRowOutOfView(page, port, mode, selection), selection));
   }
 
-  for (const selection of ['-row-note-words', '-row-note-words-drawn']) {
+  for (const selection of ['-row-note-words', '-row-note-words-drawn', '-row-note-shared-words']) {
     test('a text of the state that changes out of view drops the measurement, ' + selection, () =>
       withPage('element', 'release', async page => {
         await fill(page, 84);
@@ -269,6 +294,77 @@ export function registerChangingHeights({
         expect(await extent(page), 'the row counts as the estimate').toBe(pitch * 84);
       }, selection));
   }
+
+  test('a shared caption alone can change the height of a row out of view', () =>
+    withPage('element', 'release', async page => {
+      await fill(page, 84);
+      await frames(page);
+      await scroll(page, 'element', pitch * 20);
+      await frames(page);
+      await click(page, 'say');
+      await frames(page);
+      const list = page.getByTestId('list');
+      const shown = await list.evaluate(node => [...node.firstElementChild.children].map(slot => slot.textContent));
+      expect(shown.length).toBeGreaterThan(0);
+      expect(shown.every(text => text === 'Rowother')).toBe(true);
+      expect(await extent(page), 'only mounted captions contribute their measured height').toBe(84 * pitch + shown.length * 18);
+    }, '-row-note-caption'));
+
+  test('checking measured rows leaves only the derives of a fresh window', async () => {
+    const selection = '-row-note-derives';
+    changeDocument('element-release' + selection, '-probe', html => once(html,
+      'function derived(id,key,inputs,compute){', `
+        window.readsInAcceptedScope = 0;
+        window.deriveCount = () => deriveCache.size;
+        function derived(id,key,inputs,compute){
+          if (routeSeen === acceptedScope) window.readsInAcceptedScope++;
+      `));
+    const journey = async sizes => {
+      let counts;
+      await withPage('element', 'release', async page => {
+        for (const [size, row] of sizes) {
+          await fill(page, size);
+          await frames(page);
+          await scroll(page, 'element', pitch * row + 40);
+          await frames(page);
+          expect(await page.getByTestId('row-' + row).textContent()).toContain('Row ' + (row + 1));
+        }
+        counts = await page.evaluate(() => [window.deriveCount(), window.readsInAcceptedScope]);
+        expect(counts[0]).toBe(1 + (await mounted(page)).length);
+      }, selection + '-probe');
+      return counts;
+    };
+    const fresh = await journey([[840, 60]]);
+    const scrolled = await journey([[24, 10], [84, 35], [840, 60]]);
+    expect(scrolled).toEqual([fresh[0], 0]);
+  });
+
+  test('an append resolves no static row outside the window beside a changing list', async () => {
+    const selection = '-row-note-static';
+    changeDocument('element-development' + selection, '-probe', html => once(html, 'function windowResolve(slot,row){', `
+      window.resolved = [];
+      window.resolvedRows = list => {
+        const { keys, slots } = windowLists.get(list);
+        return window.resolved.filter(key => keys.has(key)).map(key => keys.get(key)).filter(i => !slots.has(i));
+      };
+      function windowResolve(slot,row){
+        if (row?._w && !row._r) window.resolved.push(row.key);
+    `));
+    await withPage('element', 'development', async page => {
+      await fill(page, 84);
+      await frames(page);
+      await scroll(page, 'element', pitch * 20);
+      await frames(page);
+      const list = page.getByTestId('list');
+      expect(await list.evaluate(node => node.scrollTop)).toBe(pitch * 20);
+      await page.evaluate(() => { window.resolved.length = 0; });
+      await click(page, 'append');
+      await frames(page);
+      expect(await extent(page)).toBe(96 * pitch);
+      expect(await list.evaluate(node => window.resolvedRows(node))).toEqual([]);
+      expect(await list.evaluate(node => node.windowRowWork.signatures ?? 0)).toBe(0);
+    }, selection + '-probe');
+  });
 
   for (const [name, rule, without, message, mode = 'release'] of [
     ['stale-row', 'for(const key of recheck)changed=verify(key,next,rendered)||changed;', '', 'hide-note leaves the extent'],

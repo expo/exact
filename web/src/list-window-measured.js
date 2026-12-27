@@ -95,7 +95,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   let recheck=new Set();
   function signature(row){
     /*work{*/node.windowRowWork.signatures=(node.windowRowWork.signatures??0)+1;/*}else{*//*}work*/
-    // Skip what cannot change a height: names, labels and paint. A row without paint can have no style.
+    // Ignore keys, links, ARIA attributes, test IDs and paint rules such as color. An empty style can disappear.
     const text=JSON.stringify(row,(name,value)=>/^(key|href|aria-.*|data-testid)$/.test(name)?undefined:
       name==='style'&&typeof value==='string'?
         value.split(';').filter(rule=>rule&&!/^(?!--|text-transform)[^:]*(color|opacity|shadow|transform)/.test(rule)).join(';')||undefined:
@@ -106,7 +106,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   }
   // The same inputs draw the same content. A row the view already drew is its own input.
   function contentOf(row,known){
-    const w=row._w,inputs=w?w.inputs?.(w.src[row._i],w.site):row;
+    const w=row._w,inputs=/*lazy{*/w?windowInputs(row):/*}else{*//*}lazy*/row;
     if(inputs&&known?.inputs&&(w?cacheEqual(inputs,known.inputs):inputs===known.inputs))return known;
     /*list.preview*/
     return {inputs,signature:signature(row)/*section-gaps{*/,bare:signature(unfooted(row))/*}else{*//*}section-gaps*/};
@@ -197,7 +197,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       if(reuse)for(const [k,h] of heights){
         const i=state.keys.get(k);
         if(i!==undefined)adjust(i,undefined,h);
-      }else /*}else{*//*}window-kept*/{/*section-gaps{*/heights.lacks?.clear();/*}else{*//*}section-gaps*//*row-content{*/heights.seen?.clear();/*}else{*//*}row-content*/heights.clear();}/*measured-end{*/const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
+      }else /*}else{*//*}window-kept*//*row-content{*/{/*section-gaps{*/heights.lacks?.clear();/*}else{*//*}section-gaps*/heights.seen?.clear();/*}else{*//*}row-content*/heights.clear();/*row-content{*/}/*}else{*//*}row-content*//*measured-end{*/const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
       state.slots.forEach(measure);
     }
     const before=rows.length,after=next.length;
@@ -230,14 +230,14 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       heights.lacks.set(key,[space(state.sectionBare)-state.sectionBare]);
     }
     rerendered=false;/*}else{*//*}section-gaps*/
-    /*row-content{*/if(rendered)recheck=new Set((heights.seen??=new Map()).keys());
+    /*row-content{*/if(rendered/*either-items{*/&&(state.patchItems/*section-gaps{*/||state.sectionGap>=0/*}else{*//*}section-gaps*/)/*}else{*//*}either-items*/)recheck=new Set((heights.seen??=new Map()).keys());
     /*}else{*//*}row-content*/for(const [key,height] of pending){
       const i=state.keys.get(key);
       if(i===undefined)continue;
       /*work{*/node.windowRowWork.measurements++;/*}else{*//*}work*/
       changed=adjust(i,heights.get(key),height)||changed;
       heights.set(key,height);/*fresh{*/fresh.add(key);/*}else{*//*}fresh*//*row-content{*/
-      heights.seen.set(key,{...contentOf(next[i],heights.seen.get(key)),height});
+      heights.seen?.set(key,{...contentOf(next[i],heights.seen.get(key)),height});
       recheck.delete(key);/*}else{*//*}row-content*/
     }
     pending.clear();/*row-content{*/

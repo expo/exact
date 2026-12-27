@@ -114,19 +114,11 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
                 || crate::regions::one_page(plan, arm)
                     .is_none_or(|name| lists.contains(&None) || lists.contains(&Some(name)))
         };
-        // A measured list checks a row that is out of view only when the view draws the row again.
-        let measured = crate::list_window::windows(plan)
-            .values()
-            .filter(|window| window.row_content())
-            .filter_map(|window| plan.node(NodesId(window.row_root as u32)).arm)
-            .collect::<BTreeSet<_>>();
+        let measured = crate::list_window::measured_nodes(plan);
         for (id, node) in plan.nodes.iter().enumerate() {
             let sized = |binding: &exact_plan::BindingsRow| {
-                (binding.id == PropId::Text as u16 || nodes::textarea(plan, &node))
-                    && plan
-                        .lexical_arms(node.arm)
-                        .iter()
-                        .any(|(arm, _)| measured.contains(arm))
+                measured.contains(&id)
+                    && (binding.id == PropId::Text as u16 || nodes::textarea(plan, &node))
             };
             // List styling copies each immediate row before the DOM attaches it.
             let copied = crate::grouped::copied(plan, id)

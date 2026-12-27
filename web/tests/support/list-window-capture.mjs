@@ -58,6 +58,7 @@ function probe(html) {
     window.listCapture={
       waiting:()=>routeScrollWaiting!==null,
       tables:()=>[...windowHeights.values()].map(table=>table.size),
+      retained:()=>[...windowHeights.values()].at(-1).seen.size,
       keptWidth:()=>[...windowHeights.values()].at(-1).width,
       state:node=>windowLists.get(node),
       restoreInFrame:()=>routeScrollRestore(true),
@@ -320,6 +321,17 @@ export function registerCaptureCases({ withPage, changeDocument, engine }) {
     return withPage(port, mode, journey, suffix + variant, undefined, '', dpr);
   };
   if (engine === 'chromium') {
+    test('a list that closes before the next frame releases removed row content', () =>
+      run('element', 'release', 'keys', async page => {
+        await place(page, 'element', 12);
+        expect(await page.evaluate(() => window.listCapture.retained())).toBeGreaterThan(6);
+        await page.evaluate(() => {
+          document.querySelector('[data-testid=few]').click();
+          return navigation.navigate('/detail').finished.then(() => {});
+        });
+        await at(page, '/detail');
+        expect(await page.evaluate(() => window.listCapture.retained())).toBe(6);
+      }));
     const seeds = [
       ['exact equality on a fractional placement', 'fraction', page => fraction(page, 1),
         'Math.abs(node.scrollTop-y)>=1', 'node.scrollTop!==y', 'the wait clears within six frames'],
