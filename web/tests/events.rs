@@ -24,6 +24,13 @@ mod page_scroll {
     }
 }
 #[allow(dead_code)]
+mod text_ranges {
+    pub(crate) const PAYLOAD: &str = "";
+    pub(crate) fn commits(_: &exact_plan::Plan) -> bool {
+        false
+    }
+}
+
 #[path = "support/records.rs"]
 mod recorded;
 use events::{admit, disposition, Attachment, Carried, Disposition};
