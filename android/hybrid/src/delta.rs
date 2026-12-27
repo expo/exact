@@ -479,6 +479,8 @@ impl Session {
             mark_rows!(access_actions, MASK_META_STR);
             #[cfg(exact_access_sets)]
             mark_rows!(access_sets, MASK_META_STR);
+            #[cfg(exact_interest)]
+            mark_rows!(invocations, MASK_META_STR);
             #[cfg(any(exact_access_options, exact_advisory))]
             mark_rows!(advisory_titles, MASK_META_STR);
             #[cfg(all(exact_native, any(exact_android_shortcuts, not(target_os = "android"))))]
@@ -566,6 +568,8 @@ impl Session {
                     Some(Table::AccessActions) => MASK_META_STR,
                     #[cfg(exact_access_sets)]
                     Some(Table::AccessSet) => MASK_META_STR,
+                    #[cfg(exact_interest)]
+                    Some(Table::Invocation) => MASK_META_STR,
                     #[cfg(any(exact_access_options, exact_advisory))]
                     Some(Table::AdvisoryTitle) => MASK_META_STR,
                     #[cfg(all(
@@ -1238,6 +1242,13 @@ impl Session {
                         push_u32(&mut buf, value);
                     }
                     push_str(&mut buf, role);
+                }
+                #[cfg(exact_interest)]
+                if let Some((inv, _)) = self.snapshot.row::<exact_scene::Invocation>(id) {
+                    if inv.interest != 0 {
+                        buf.push(0x2d);
+                        push_u32(&mut buf, inv.interest);
+                    }
                 }
                 #[cfg(exact_advisory)]
                 if let Some((_, row)) = self.snapshot.row::<exact_scene::AdvisoryTitle>(id) {

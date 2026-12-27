@@ -80,6 +80,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     var ending = false
     var touch: UInt32
     var panning = false
+    var movement = MacMovement()
     var delivered: NSPoint
     var velocity: NSPoint = .zero
     private var lastMotion: TimeInterval
@@ -119,7 +120,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 
   fileprivate var held: Contact?
   private var pending: Contact?
-  private var hoverSpare: Contact?
+  private var hoverContact: Contact?
   private var frame: CADisplayLink?
   fileprivate weak var sessionView: SessionView?
 
@@ -192,9 +193,12 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     guard let box = macPointerBox(hit, { $0.pointerTarget.motion && !snapshot.inert($0.nodeId) }),
       let node = snapshot.node(box.nodeId)
     else { return nil }
-    let c = pending ?? hoverSpare ?? Contact(box, node, event)
-    hoverSpare = nil
-    if c.owner !== box { c.owner = box }
+    let c = pending ?? hoverContact ?? Contact(box, node, event)
+    if hoverContact == nil || c.owner !== box || c.target != (node.node, node.generation) {
+      c.owner = box
+      c.movement.previous = nil
+    }
+    hoverContact = c
     c.target = (node.node, node.generation)
     c.last = event
     c.ending = false
@@ -211,16 +215,31 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     return box
   }
 
-  private func post(_ host: SessionView, _ c: Listener, _ kind: SceneNativeEvent, _ event: NSEvent)
-  {
+  /// Several elements can hear one event, and each reports the same distance.
+  private func reach(_ host: SessionView, _ c: Contact, _ event: NSEvent) {
+    guard macPointerMovement else { return }
+    c.movement.previous = host.pointerRoot.convert(event.locationInWindow, from: nil)
+  }
+
+  private func post(
+    _ host: SessionView, _ c: Listener, _ kind: SceneNativeEvent, _ event: NSEvent,
+    _ movement: MacMovement
+  ) {
     guard let box = live(c, host) else { return }
     let offset = box.convert(event.locationInWindow, from: nil)
     let point = host.pointerRoot.convert(event.locationInWindow, from: nil)
     let pressed = kind != .pointerup && kind != .pointercancel && event.type != .mouseMoved
     let pressure = pressed ? (event.pressure > 0 ? min(event.pressure, 1) : 0.5) : 0
-    let payload =
-      "\(offset.x),\(offset.y),\(point.x),\(point.y),\(pressure),\(pressed ? 1 : 0),\(macMouseModifiers(event))"
+    var payload =
+      "\(offset.x),\(offset.y),\(point.x),\(point.y),\(pressure),\(pressed ? 1 : 0),\(macPointerModifiers(event))"
       + macCharacterRange(nil, nil)
+    // A display turn can combine several moves. Measure from the last point the action heard.
+    if macPointerMovement {
+      let last = movement.previous ?? point
+      payload += ";\(point.x - last.x),\(point.y - last.y)"
+    }
+    // A drag takes the pointer, so its events name the element that holds it.
+    if macPointerTarget, let held, held.dragged { payload += "!\(held.target.node)" }
     send(host, c.target, kind, payload)
   }
 
@@ -287,8 +306,10 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   @objc fileprivate func step() {
     if let c = pending, let host = sessionView {
       pending = nil
-      if c.owner?.pointerTarget.motion == true { post(host, c, .pointermove, c.last) }
-      if held === c { pan(host, c) } else { hoverSpare = c }
+      let movement = c.movement
+      reach(host, c, c.last)
+      if c.owner?.pointerTarget.motion == true { post(host, c, .pointermove, c.last, movement) }
+      if held === c { pan(host, c) }
     }
     if animate() {
       if frame == nil, let host = sessionView { schedule(host) }
@@ -315,7 +336,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     frame?.invalidate()
     frame = nil
     pending = nil
-    hoverSpare = nil
+    hoverContact = nil
     (held?.button?.owner as? SceneControlView)?.setPressed(false)
     held = nil
   }
@@ -337,15 +358,23 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     recipients += c.observers.filter { $0.owner?.pointerTarget.up == true }
     for listener in recipients {
       guard held === c else { return false }
-      post(host, listener, release == nil ? .pointercancel : .pointerup, c.last)
+      post(
+        host, listener, release == nil ? .pointercancel : .pointerup, c.last, c.movement)
     }
     guard held === c else { return false }
     if release == nil || !track(c, 2) { cancel() }
     return true
   }
 
+  /// A move that still waits for the display must not arrive after the pointer has left.
+  func leaveHover() {
+    if macPointerMovement { hoverContact = nil }
+    if pending !== held { pending = nil }
+  }
+
   func moved(_ host: SessionView, _ event: NSEvent, _ hit: NSView?) {
-    guard held == nil, let c = contact(host, hit, event) else { return }
+    guard held == nil else { return }
+    guard let c = contact(host, hit, event) else { return leaveHover() }
     schedule(host, c)
   }
 
@@ -385,9 +414,10 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
         control.setPressed(true)
       }
       _ = track(c, 0)
+      reach(host, c, event)
       for listener in c.observers where listener.owner?.pointerTarget.down == true {
         guard held === c else { break }
-        post(host, listener, .pointerdown, event)
+        post(host, listener, .pointerdown, event, c.movement)
       }
       return !c.nativeLink
     case .leftMouseDragged, .leftMouseUp:

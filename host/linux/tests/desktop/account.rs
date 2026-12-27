@@ -17,6 +17,7 @@ fn login(root: &Path) -> package::AuthConfig {
         scopes: auth.scopes,
         callback_uri: auth.callback,
         access_secret: auth.secret,
+        token_request: None,
     }
 }
 
@@ -100,7 +101,22 @@ fn seeded_account_packages_bind_the_declared_login() {
     let read = package::decode(&encode(&password, &p).unwrap()).unwrap();
     let record = package::get(&read).unwrap();
     assert_eq!(record.auth.grant, package::Grant::Password);
-    assert_ne!(portable, scope(record, false, "/a"));
+    let account = scope(record, false, "/a");
+    assert_ne!(portable, account);
+
+    // The service's own request format travels with the package and keeps the account.
+    let Some(Payload::Account(service)) = &mut password.payload else {
+        unreachable!()
+    };
+    service.auth.token_request = Some(Box::new(package::TokenRequest {
+        headers: [("apikey".into(), "public-key".into())].into(),
+        ..Default::default()
+    }));
+    let service = service.clone();
+    let read = package::decode(&encode(&password, &p).unwrap()).unwrap();
+    let record = package::get(&read).unwrap();
+    assert_eq!(record.auth, service.auth);
+    assert_eq!(scope(record, false, "/a"), account);
 
     let mut wrong = saved;
     wrong.id = "com.exact.other".into();
@@ -277,7 +293,7 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
         let unmarked = encode(&app, &plain).unwrap();
         assert!(origin::decode(&unmarked).is_err());
     }
-    for event in ["focusin", "focusout"] {
+    for event in ["focusin", "focusout", "intersect"] {
         let listener = format!("column gap=8 {event}=done:");
         let (app, plan) =
             origin::describe(dir, compile("column gap=8:", &listener), false).unwrap();

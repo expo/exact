@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 /// Keep uses inline when lowering depends on an ancestor or a label needs the title text.
 /// Note: `button` and `list` are checked per-element below (bare `button` with
 /// `appearance="none"` and non-cell `list` with `listStyle="none"` do not taint
-/// pure-display bodies; `LLP 1243.002` D4). A `canvas` changes only the look of a button
-/// ([`Lowerer::drawn_apart`](crate::Lowerer::drawn_apart)).
+/// pure-display bodies; `LLP 1243.002` D4). A `canvas` or a bare `button` changes only the
+/// look of a button ([`Lowerer::drawn_apart`](crate::Lowerer::drawn_apart)).
 const BAD_TAGS: &[&str] = &[
     "dialog", "dl", "g", "label", "ol", "option", "p", "select", "svg", "table", "text", "time",
     "tr", "ul",
@@ -231,12 +231,12 @@ fn use_contexts<'a>(
                 })
         })
     };
-    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor, styled virtual cell, in a canvas)
+    // (node, nearest element plain, nearest element popover, under a11y-merge, bad ancestor, styled virtual cell, where a button is a box)
     let mut stack: Vec<_> = (caller.view.iter().rev())
         .map(|n| (n, false, false, false, false, false, false))
         .collect();
-    while let Some((n, plain, pop, merged, bad, cell, canvas)) = stack.pop() {
-        let (plain, pop, merged, bad, cell, canvas) = match n {
+    while let Some((n, plain, pop, merged, bad, cell, inside)) = stack.pop() {
+        let (plain, pop, merged, bad, cell, inside) = match n {
             Node::Use {
                 name,
                 args,
@@ -253,7 +253,7 @@ fn use_contexts<'a>(
                     (None, Some("page_scroll"))
                 } else if plain
                     && !bad
-                    && !(canvas && boxed(name))
+                    && !(inside && boxed(name))
                     && (!cell || task_frames.contains_key(name))
                 {
                     (
@@ -275,12 +275,12 @@ fn use_contexts<'a>(
                         children
                             .iter()
                             .rev()
-                            .map(|c| (c, plain, pop, merged, bad, cell, canvas)),
+                            .map(|c| (c, plain, pop, merged, bad, cell, inside)),
                     );
                 }
                 continue;
             }
-            Node::WithStyle { .. } => (plain, pop, merged, bad || strict, cell, canvas),
+            Node::WithStyle { .. } => (plain, pop, merged, bad || strict, cell, inside),
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
@@ -303,16 +303,16 @@ fn use_contexts<'a>(
                         || bad_a11y_merge
                         || attrs.iter().any(|a| a.name == "role" && scoped(&a.value)),
                     cell || virtual_cell,
-                    canvas || tag == "canvas",
+                    inside || crate::buttons::boxes_buttons(n),
                 )
             }
-            _ => (plain, pop, merged, bad, cell, canvas),
+            _ => (plain, pop, merged, bad, cell, inside),
         };
         for kids in n.child_lists().into_iter().rev() {
             stack.extend(
                 kids.iter()
                     .rev()
-                    .map(|c| (c, plain, pop, merged, bad, cell, canvas)),
+                    .map(|c| (c, plain, pop, merged, bad, cell, inside)),
             );
         }
     }
@@ -814,8 +814,7 @@ pub(crate) fn prepare_with_expanded_tier(
         .filter(|c| keep.contains(&c.name))
         .filter_map(|c| Some((c.name.as_str(), crate::components_drawings::drawings(c)?)))
         .collect();
-    // The look of a button that stays in a call cannot be compared.
-    let boxed = |name: &str| options.in_canvas.contains(name) || !expanded.unexpanded.is_empty();
+    let boxed = |name: &str| options.in_box.contains(name);
     let mut allowed_sites: Option<SiteContexts> = None;
     loop {
         if keep.is_empty() {

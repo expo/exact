@@ -589,7 +589,8 @@ fn build_at(
             hooks.button || hooks.input_controls(),
             "swift/BoxlessControl",
         );
-        hooks.press_detail = reloadable || plan.reads_mouse_record();
+        hooks.select_event_fields(&plan, reloadable);
+        own.config.event_facts = reloadable || plan.reads_event_facts();
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
         hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
@@ -1284,7 +1285,16 @@ fn build_at(
         }
         own.link_intersections(&mut registry, worker_engine);
         own.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
-        own.link_streams(prefix, &mut header, &mut registry, &mut sources);
+        own.link_streams(
+            if account {
+                "exact_account_view_"
+            } else {
+                prefix
+            },
+            &mut header,
+            &mut registry,
+            &mut sources,
+        );
         own.link_sounds(
             prefix,
             &plan,
