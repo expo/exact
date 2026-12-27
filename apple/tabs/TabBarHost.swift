@@ -87,7 +87,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   #endif
 
   weak var sessionView: SessionView?
-  private(set) var tabController: UITabBarController?
+  private(set) var tabController: PageTabController?
   private var appliedMinimize: UInt32 = 0
   private weak var mountParent: UIView?
   private var underKeyboard: CGFloat = 0
@@ -232,7 +232,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       return
     }
     selectedTabIndex = min(Int(bar.selected_index), items.count - 1)
-    let tbc: UITabBarController
+    let tbc: PageTabController
     if let existing = tabController {
       tbc = existing
       ensureTabController(tbc: tbc, outlet: bar.outlet, on: session)
@@ -241,7 +241,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         on: session)
       if #available(iOS 18.0, *) { placeTabs(tbc, bar) }
     } else {
-      tbc = UITabBarController()
+      tbc = PageTabController()
       appliedMinimize = 0
       tbc.delegate = self
       // UIKit copies tab identifiers to its buttons when the controller first appears.
@@ -311,6 +311,11 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       tbc.setTabBarHidden(true, animated: false)
       tbc.setTabBarHidden(false, animated: false)
     }
+    #if NAVIGATION
+      // A hidden bar can still own a page. Hide the controller only when it has neither.
+      let empty = bar.hidden != 0 && session.navigation[bar.outlet] == nil
+      if tbc.view.isHidden != empty { tbc.view.isHidden = empty }
+    #endif
     syncHidden(tbc: tbc, isHidden: bar.hidden != 0)
     syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)
     layout(on: session)
@@ -372,6 +377,15 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     }
     if tbc.view.frame != targetBounds {
       tbc.view.frame = targetBounds
+    }
+    if !hidden, let scene = session.snapshot, let box = UInt32(exactly: scene.parent(barNode)),
+      let (parent, frame) = session.placement(box), frame.width > 0
+    {
+      var room = parent.convert(frame, to: tbc.view)
+      room.size.height += underKeyboard
+      tbc.listBox = room
+    } else {
+      tbc.listBox = nil
     }
     // When a bar changes edges it can cover the whole controller and give
     // the selected child a full-height bottom inset. Let UIKit place it again.
@@ -759,8 +773,8 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         var at = scene.parent(entry.node)
         while at >= 0 {
           if let ancestor = session.views[UInt32(at)] {
-            if ancestor === barParent { break }
-            if ancestor.superview === barParent {
+            if barParent.isDescendant(of: ancestor) { break }
+            if let parent = ancestor.superview, barParent.isDescendant(of: parent) {
               routeSibling = ancestor
               break
             }

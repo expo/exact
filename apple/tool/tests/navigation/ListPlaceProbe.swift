@@ -126,6 +126,78 @@ struct ListPlaceProbe {
     (session.placements[2], session.placements[20]) = (box, root)
     sync("boxed")
     check(hit(400) === drawer, "a drawer is covered beside a box around the list")
+
+    box.isUserInteractionEnabled = false
+    func fit(_ left: CGFloat, _ right: CGFloat) {
+      box.frame = CGRect(x: left, y: 645, width: root.bounds.width - left - right, height: 0)
+      session.frames[20] = box.frame
+      sync("inset")
+      guard let bar = tabs()?.tabBar else { return }
+      let area = bar.convert(bar.bounds, to: root)
+      check(
+        area.minX == left && area.maxX == box.frame.maxX,
+        "bar spans \(area.minX)...\(area.maxX), expected \(left)...\(box.frame.maxX)")
+    }
+    fit(0, 80)
+    fit(40, 0)
+    fit(0, 0)
+
+    // A window without a scene gets a bottom bar even on a Duo. Give its last tab a
+    // full-size hit target beside the bar, as UIKit does for the vertical capsule.
+    if #available(iOS 27, *), let tabs = tabs(), let barParent = tabs.tabBar.superview {
+      let bar = tabs.tabBar
+      let original = bar.frame
+      let other = UIView(frame: tabs.view.convert(tabs.view.bounds, to: barParent))
+      let column = UIView(frame: other.bounds)
+      other.addSubview(column)
+      bar.frame = CGRect(x: 333, y: 0, width: 69, height: tabs.view.bounds.height)
+      bar.layoutIfNeeded()
+      for gap: CGFloat in [60, 90, 0] {
+        session.frames[20] = CGRect(x: 0, y: root.bounds.height - gap, width: 402, height: 0)
+        session.layoutTabBarHost()
+        tabs.view.layoutIfNeeded()
+        if other.superview == nil {
+          // The first pass can finish before UIKit mounts the buttons.
+          barParent.addSubview(other)
+          var finished = false
+          DispatchQueue.main.async { finished = true }
+          let limit = Date().addingTimeInterval(5)
+          while !finished && Date() < limit {
+            RunLoop.main.run(mode: .default, before: limit)
+          }
+          check(finished, "the main queue did not drain")
+        }
+        check(column.frame.height == root.bounds.height - gap, "the column ignores the list bottom")
+      }
+      check(tabs.view.bounds == root.bounds, "the column shortened the page")
+      other.removeFromSuperview()
+      bar.frame = original
+    }
+
+    // A painted route column gives the pages their own place below a control before the list.
+    let pages = UIView(frame: root.bounds)
+    root.insertSubview(pages, belowSubview: earlier)
+    session.views[10] = pages
+    snap.kids[1] = [10, 5, 20, 7, 6]
+    sync("route")
+    check(hit(400) === drawer, "the drawer is covered beside a painted route")
+    drawer.removeFromSuperview()
+    check(hit(400) === earlier, "the pages cover a control between the route and the list")
+
+    session.groups = [:]
+    session.navigation = [:]
+    snap.tabBarRow?.hidden = 1
+    session.syncTabBarHost()
+    check(hit(400) === earlier, "the empty hidden tabs cover sign-in")
+    session.groups = [1: [ExactSceneEntry(node: 11, outlet: 1)]]
+    session.navigation[1] = nav
+    session.syncTabBarHost()
+    check(tabs()?.view.isHidden == false, "the returning page is hidden with the bar")
+    snap.tabBarRow?.hidden = 0
+    snap.kids[1] = [10, 20, 7, 6]
+    session.views[10] = nil
+    pages.removeFromSuperview()
+    root.addSubview(drawer)
     (session.views[20], session.placements[2]) = (nil, root)
     box.removeFromSuperview()
 

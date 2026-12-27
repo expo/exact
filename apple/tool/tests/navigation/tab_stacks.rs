@@ -698,6 +698,24 @@ const LIST_PLACE_PROBE_SWIFT: &str = concat!(
 fn later_and_higher_siblings_cover_the_pages_of_tabs() {
     let seeds = [
         (
+            "full-width",
+            "tbc.listBox = room",
+            "tbc.listBox = nil",
+            "bar spans",
+        ),
+        (
+            "direct-parent",
+            "barParent.isDescendant(of: parent)",
+            "barParent === parent",
+            "the pages cover a control between the route and the list",
+        ),
+        (
+            "empty-controller",
+            "tbc.view.isHidden = empty",
+            "tbc.view.isHidden = false",
+            "the empty hidden tabs cover sign-in",
+        ),
+        (
             "on-top",
             "last.flatMap { layers.firstIndex(of: $0) } ?? -1",
             "layers.lastIndex { $0 !== view.layer } ?? -1",

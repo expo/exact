@@ -1044,6 +1044,7 @@ fn compile_tab_bar_host(
 ) -> PathBuf {
     let tab_path = dir.join(format!("{name}-TabBarHost.swift"));
     let harness_path = dir.join(format!("{name}-Harness.swift"));
+    let layout = repo_root().join("apple/tabs/TabBarLayout.swift");
     let stubs = repo_root().join("apple/tool/tests/navigation/TabBarHostStubs.swift");
     let bin_path = dir.join(name);
     fs::write(&tab_path, src).unwrap();
@@ -1064,6 +1065,7 @@ fn compile_tab_bar_host(
     }
     args.extend([
         tab_path.to_str().unwrap(),
+        layout.to_str().unwrap(),
         stubs.to_str().unwrap(),
         harness_path.to_str().unwrap(),
         "-o",

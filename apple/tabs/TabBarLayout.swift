@@ -1,0 +1,74 @@
+import UIKit
+
+/// The tab controller fills the outlet. Only its bar takes space from the box around the list.
+final class PageTabController: UITabBarController {
+  var listBox: CGRect? {
+    didSet { if listBox != oldValue { viewIfLoaded?.setNeedsLayout() } }
+  }
+  private var fitted: CGRect?
+  private weak var column: UIView?
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    guard listBox != nil || fitted != nil || column != nil else { return }
+    fitColumn(afterLayout: false)
+    guard let parent = tabBar.superview else { return }
+    let whole = parent.convert(view.bounds, from: view)
+    let bar = tabBar.frame
+    // UIKit can keep the last frame or lay the bar out from scratch.
+    let ours = bar == fitted
+    fitted = nil
+    guard ours || (bar.width == whole.width && bar.height < bar.width && bar.midY > whole.midY)
+    else { return }
+    let room = parent.convert(listBox ?? view.bounds, from: view)
+    let left = max(whole.minX, room.minX)
+    let right = min(whole.maxX, room.maxX)
+    var frame = CGRect(x: whole.minX, y: bar.minY, width: whole.width, height: bar.height)
+    if right > left, right - left < whole.width {
+      frame.origin.x = left
+      frame.size.width = right - left
+      fitted = frame
+    }
+    if frame != bar { tabBar.frame = frame }
+  }
+
+  private func fitColumn(afterLayout: Bool) {
+    let bottom = listBox?.maxY ?? view.bounds.maxY
+    guard tabBar.bounds.height > tabBar.bounds.width, bottom > 0, bottom < view.bounds.maxY,
+      #available(iOS 27.0, *)
+    else {
+      if let column, let parent = column.superview { column.frame = parent.bounds }
+      column = nil
+      return
+    }
+    if column?.isDescendant(of: view) != true {
+      column = columnHost()
+      // The first layout can precede the tab buttons. Check once after UIKit places them.
+      if column == nil, !afterLayout {
+        DispatchQueue.main.async { [weak self] in self?.fitColumn(afterLayout: true) }
+      }
+    }
+    if let column, column.frame.height != bottom { column.frame.size.height = bottom }
+  }
+
+  /// UIKit draws the vertical capsule beside UITabBar. Follow a tab up to its full-size
+  /// host. Leave the layout alone if that would resize the bar itself or the page.
+  @available(iOS 27.0, *)
+  private func columnHost() -> UIView? {
+    guard let page = selectedViewController?.viewIfLoaded, let rect = tabs.last?.frame(in: view),
+      !rect.isEmpty, var hit = view.hitTest(CGPoint(x: rect.midX, y: rect.midY), with: nil)
+    else { return nil }
+    while let parent = hit.superview, !tabBar.isDescendant(of: parent),
+      !page.isDescendant(of: parent)
+    {
+      if let outer = parent.superview, tabBar.isDescendant(of: outer),
+        !page.isDescendant(of: outer), hit.frame == parent.bounds,
+        parent.bounds.size == view.bounds.size
+      {
+        return hit
+      }
+      hit = parent
+    }
+    return nil
+  }
+}
