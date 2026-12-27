@@ -601,7 +601,7 @@ pub(crate) fn check_saved_host_support(
             errors.extend(list_look_error(target, word, Span::default()));
         }
     }
-    if target != "web" && crate::has_mounted_reorder(plan) {
+    if !crate::collection::drags_tiles(target) && crate::has_mounted_reorder(plan) {
         errors.push(crate::collection::grid_refusal(target, Span::default()).into());
     }
     if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
@@ -723,6 +723,11 @@ impl SourceMap {
         &self.sites.event_fields
     }
 
+    /// What the source says about the files that links drag.
+    pub fn drag_paths(&self) -> &[contract_lower::DragPath] {
+        &self.sites.drag_paths
+    }
+
     /// The `fn` bodies that the plan holds in place of calls.
     pub fn expansions(&self) -> &contract_lower::Expansions {
         &self.sites.expansions
@@ -747,6 +752,10 @@ impl SourceMap {
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
+        for (name, message) in crate::module_targets::clipboard_option_refusals(full, target) {
+            let span = crate::module_targets::import(map.parts().1, name).unwrap_or_default();
+            errors.push(refusal("contract-module-target-unsupported", span, message));
+        }
         if let Some(span) = sites
             .return_default
             .filter(|_| !matches!(target, "ios" | "macos"))
@@ -816,6 +825,7 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        errors.extend(crate::module_targets::drag_file_refusals(target, sites));
         // A browser moves its own keyboard, so a shared editor needs no change there.
         if let Some(span) = sites
             .textarea_dismissal
@@ -950,7 +960,8 @@ impl SourceMap {
                 .collect();
             errors.push(error);
         }
-        for &span in &sites.grid_reorder {
+        let grids = (sites.grid_reorder.iter()).filter(|_| !crate::collection::drags_tiles(target));
+        for &span in grids {
             errors.push(crate::collection::grid_refusal(target, span).into());
         }
         let unfitted = sites.frame_sizing.iter().filter(|_| target != "android");

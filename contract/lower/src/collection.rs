@@ -154,6 +154,55 @@ pub(super) fn is_virtual_list(tag: &str, attrs: &[Attr]) -> bool {
         )
 }
 
+impl Lowerer<'_> {
+    /// A vertical virtualized list's attributes with the row size its template
+    /// states, when the author gives no estimate (@ref LLP 1277 D2).
+    pub(super) fn derived_estimate(
+        &self,
+        tag: &str,
+        attrs: &[Attr],
+        children: &[Node],
+    ) -> Option<Vec<Attr>> {
+        if !is_virtual_list(tag, attrs)
+            || row_list(attrs)
+            || literal(attrs, "estimated-item-height").is_some()
+        {
+            return None;
+        }
+        let [Node::Each { body, .. }] = children else {
+            return None;
+        };
+        let [Node::Element {
+            attrs: row, span, ..
+        }] = body.as_slice()
+        else {
+            return None;
+        };
+        // An unknown class is the row's own refusal.
+        let class = self.class_rows(row).ok().flatten();
+        let class = class.as_ref().map_or(&[][..], |(_, rows)| rows);
+        let points = |name| {
+            let a = literal(row, name).or_else(|| literal(class, name))?;
+            super::values::numeric_literal(&a.value).filter(|n| *n >= 0.)
+        };
+        let most = points("max-height").unwrap_or(f64::INFINITY);
+        let height = points("height").map_or(0., |n| n.min(most));
+        // The size index counts in 1/64 points.
+        let n = (height.max(points("min-height").unwrap_or(0.)) * 64.).round() / 64.;
+        if n == 0. || n * 64. > f64::from(i32::MAX) {
+            return None;
+        }
+        let mut attrs = attrs.to_vec();
+        attrs.push(Attr {
+            name: "estimated-item-height".into(),
+            value: Expr::Number(n, *span),
+            span: *span,
+            written: false,
+        });
+        Some(attrs)
+    }
+}
+
 /// Only the keyed overload seeks a virtualized list. The host resolves dynamic ids.
 pub(super) fn check_reveal(view: &[Node], args: &[Option<&Expr>]) -> Result<(), LowerError> {
     let [Some(Expr::Str(target, span)), _, _, _, _, row, _] = args else {
@@ -807,7 +856,7 @@ impl Lowerer<'_> {
         if let Some(reorder) = reorder.filter(|_| !virtualized && !grouped) {
             if tag != "list" || !tile_grid(self, attrs, children) {
                 return err("lower-reorder-collection",
-                    "Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. \
+                    "Use `reorderdrop` on a vertical `list virtualized=true` or, on Android and web, a `list` with a wrapping flex row or grid columns. \
                      Give the list an `id` and one direct `for` keyed by a string. \
                      Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. \
                      Put borders with varying widths or styles on a child. \
@@ -1099,7 +1148,7 @@ impl Lowerer<'_> {
             }
         }
         if let Some(reorder) = literal(attrs, "reorderdrop").filter(|_| row) {
-            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on the web", reorder.span);
+            return err("lower-collection-reorder", "a virtualized list takes `reorderdrop` only in vertical flow. Remove `display=\"flex\"` or use a fully mounted tile grid on Android or web", reorder.span);
         }
         for gap in attrs
             .iter()

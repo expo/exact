@@ -6614,7 +6614,7 @@ this target cannot open the origin collection `…`
 ### `lower-collection-reorder`
 
 ```text
-a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on the web
+a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on Android or web
 reordering is not built for a virtualized list in another's row
 ```
 
@@ -8334,7 +8334,7 @@ component A:
 ```
 
 ```text
-7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
+7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or, on Android and web, a `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
 ```
 
 ### `lower-reorder-group`
@@ -9870,7 +9870,7 @@ Remove `…` from scheduleLocal on …, or make the call under `if page.platform
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
-Remove … for `…` or choose a supported target. …
+Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
@@ -10616,6 +10616,8 @@ Remove duplicate ….
 ```text
 Add `… app:/tmp` to grants.
 Add `… …` to `grants` in app.json.
+Add `…` and the programs that the app runs to grants, as in `… git node`.
+Add `…` to `… …` in grants of app.json.
 Add `…` to grants.
 Add one of … to grants.
 ```
@@ -10865,7 +10867,7 @@ component App:
 ### `page-platform-target`
 
 ```text
-Rebuild the plan for … to read exactPage().platform
+This plan is for another platform. Rebuild it for ….
 ```
 
 ### `screenshot-target`

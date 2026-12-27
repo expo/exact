@@ -219,6 +219,7 @@ impl Recipe {
             (app.app_http || self.live, "exact_app_http"),
             (app.app_upload || self.live, "exact_app_upload"),
             (app.app_download || self.live, "exact_app_download"),
+            (app.app_secrets, "exact_app_secrets"),
             (self.live, "exact_root_settings"),
             (self.live, "exact_sounds"),
             (app.images, "exact_canvas_images"),

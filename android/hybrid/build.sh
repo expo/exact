@@ -80,12 +80,16 @@ fi
 # The steps have a descriptor of their own. R8 and other tools print notes to standard output.
 exec 3>&1
 [ "$report" = 1 ] || exec > /dev/null
-# Cargo is silent for minutes when a tool is new. A caller can capture standard output.
+# Cargo is silent for minutes when a tool is new or the checkout has moved. A caller can capture
+# standard output.
 compile_tools() {
-    if [ ! -x "${CARGO_TARGET_DIR:-$root/target}/host-dev/exact-core-link" ]; then
-        echo "Compiling the build tools. This takes a few minutes, and later builds reuse them." >&3
+    tools="${CARGO_TARGET_DIR:-$root/target}/host-dev"
+    revision=$(git -C "$root" rev-parse HEAD 2>/dev/null || true)
+    if [ ! -x "$tools/exact-core-link" ] || [ "$revision" != "$(cat "$tools/.revision" 2>/dev/null)" ]; then
+        echo "Compiling the build tools. This can take a few minutes, and later builds reuse them." >&3
     fi
-    cargo build --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev --bins "$@"
+    cargo build --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev --bins "$@" || return
+    echo "$revision" > "$tools/.revision"
 }
 host_tool() (
     name=$1
@@ -359,6 +363,10 @@ has_local_calls=0
 if [ -f "$nv_stage/src/calls.kt" ]; then
     has_local_calls=1
 fi
+has_clipboard_html=0
+if [ -f "$nv_stage/src/Sanitizer.kt" ]; then
+    has_clipboard_html=1
+fi
 has_audio_level=0
 if [ -f "$nv_stage/src/PlaybackLevel.kt" ]; then
     has_audio_level=1
@@ -444,7 +452,10 @@ if [ "$force_tier2" = "1" ]; then
     has_tier2="1"
 fi
 delivery_assets
-rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags -C link-arg=-Wl,--exclude-libs,ALL -C link-arg=-Wl,-z,max-page-size=16384"
+exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
+# That option would hide the sanitizer's entry points, which a dependency defines.
+[ "$has_clipboard_html" = 0 ] || exclude_libs=""
+rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
 fi
@@ -538,11 +549,14 @@ for option in \
     "$has_access_sets:--cfg exact_access_sets" \
     "$has_keyboard_dismissal:--cfg exact_keyboard_dismissal" \
     "$has_scroll_drags:--cfg exact_scroll_drags" \
+    "$has_tile_reorder:--cfg exact_tile_reorder" \
     "$has_snap_changes:--cfg exact_snap_changes" \
     "$has_pointer_events:--cfg exact_pointer_events" \
     "$has_pull_refresh:--cfg exact_pull_refresh" \
     "$has_select:--cfg exact_select_control" \
     "$has_live_options:--cfg exact_live_options" \
+    "$has_option_groups:--cfg exact_option_groups" \
+    "$has_option_lines:--cfg exact_option_lines" \
     "$has_toggles:--cfg exact_android_toggles --cfg exact_control_label" \
     "$has_slider:--cfg exact_android_slider --cfg exact_slider_text" \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
@@ -670,6 +684,7 @@ for option in \
     "$has_paragraphs:inline-text" \
     "$has_ibc:ibex-carrier" \
     "$has_clipboard:clipboard-writer" \
+    "$has_clipboard_html:clipboard-html" \
     "$has_status_bar:status-bar" \
     "$has_border_patterns:border-patterns" \
     "$has_shadows:box-shadows" \
@@ -707,6 +722,7 @@ for option in \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_app_http:http:Java_exact_android_AppHttpNative_*;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
+    "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
     "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
@@ -985,6 +1001,7 @@ for f in "$host_dir"/*.kt; do
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
             ;;
         ScrollDragsStub.kt) [ "$has_scroll_drags" = 0 ] || f="$host_dir/scroll/ScrollDrags.kt" ;;
+        TileReorderStub.kt) [ "$has_tile_reorder" = 0 ] || f="$host_dir/gestures/TileReorder.kt" ;;
         PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
         PointerInputStub.kt) [ "$has_pointer_events" = 0 ] || f="$host_dir/press/PointerInput.kt" ;;
         SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;
@@ -1013,7 +1030,15 @@ for f in "$host_dir"/*.kt; do
         BoundDashesStub.kt) [ "$bound_dashes" = 0 ] || f="$host_dir/vectors/BoundDashes.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
         TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
-        SelectMenuStub.kt) [ "$has_select" != 1 ] || f="$host_dir/pickers/SelectMenu.kt" ;;
+        SelectMenuStub.kt)
+            if [ "$has_select" = 1 ]; then
+                groups=OptionGroupsStub lines=OptionLinesStub
+                [ "$has_option_groups" != 1 ] || groups=OptionGroups
+                [ "$has_option_lines" != 1 ] || lines=OptionLines
+                set -- "$@" "$host_dir/pickers/$groups.kt" "$host_dir/pickers/$lines.kt"
+                f="$host_dir/pickers/SelectMenu.kt"
+            fi
+            ;;
         InputEditText.kt) [ "$has_inputs" != 0 ] || f="$host_dir/fields/InputEditTextStub.kt" ;;
     esac
     if [ "$base" = ChildOrderStub.kt ] && [ "$child_order" = 1 ]; then
