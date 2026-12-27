@@ -27,8 +27,9 @@ import kotlin.math.abs
  * SA-script (Thai/Myanmar/Khmer) word breaks.
  */
 class Tier2Shaper(private val fontRegistry: ExactFontRegistry? = null) {
-    private fun makePaint(faceKey: String, sizePx: Float, weight: Int, langTag: String): Paint {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    internal fun makePaint(faceKey: String, sizePx: Float, weight: Int, langTag: String): Paint {
+        // The solver works in dp. Whole-pixel advances would round there, not on the denser screen.
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG)
         paint.textSize = sizePx
         val isBold = weight >= 600 || faceKey.contains(":bold")
         val isItalic = faceKey.contains(":italic")

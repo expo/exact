@@ -29,6 +29,11 @@ public class Paint {
         out.descent = 4;
         return 20;
     }
+    public FontMetricsInt getFontMetricsInt() {
+        var metrics = new FontMetricsInt();
+        getFontMetricsInt(metrics);
+        return metrics;
+    }
     public float ascent() { return -16; }
     public float descent() { return 4; }
     /** Every letter is 10 pixels wide and a capital 8 tall. */

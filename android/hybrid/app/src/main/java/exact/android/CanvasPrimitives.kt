@@ -701,10 +701,12 @@ internal class CanvasPrimitives(
         if (node.singleLineState == 0) {
             val text = node.text
             node.singleLineState = 2
+            val grows = node.lineHeight == 0f && paint.growsFor(text)
             if (text.indexOf('\n') < 0 && (!node.singleLine || text.indexOf('\r') < 0)) {
                 val tw = paint.measureText(text)
                 if (tw <= wPx || (!node.singleLine && tw <= wPx + 1.5f)) {
-                    node.singleLineState = 1
+                    // The layout places a line that a glyph of another font makes higher.
+                    node.singleLineState = if (grows) 3 else 1
                     node.singleLineWidthPx = tw
                 }
             }
@@ -787,9 +789,10 @@ internal class CanvasPrimitives(
         val lineWidth = if (node.cutsLine) {
             node.singleLineWidthPx = Layout.getDesiredWidth(text, drawPaint)
             maxOf(widthInt, ceil(node.singleLineWidthPx).toInt())
-        } else widthInt
+        } else if (node.singleLineState == 3) maxOf(widthInt, ceil(node.singleLineWidthPx).toInt()) else widthInt
+        val grows = FONT_LINES && node.lineHeight == 0f && text is String && drawPaint.growsFor(text)
         val layout = measurer.layout(
-            text, drawPaint, lineWidth, if (text is String) drawnLine(node, drawPaint) else node.lineHeight, node.maxLines, align, node.ellipsize,
+            text, drawPaint, lineWidth, if (text is String && !grows) drawnLine(node, drawPaint) else node.lineHeight, node.maxLines, align, node.ellipsize,
             if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END,
         )
         node.cachedLayout = layout

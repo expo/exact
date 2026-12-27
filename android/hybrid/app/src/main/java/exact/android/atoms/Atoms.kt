@@ -312,9 +312,10 @@ internal fun SceneNode.atomSource(start: Int, end: Int): String = buildString {
 /** The style of a text that has one run and no pills. The text's own style is not that of its run. */
 internal fun SceneNode.atomPaint(measurer: TextMeasurer, ink: Int): LabelPaint? = atoms?.paint(this, measurer, ink)
 
-/** Several runs draw where StaticLayout puts them, as they are measured. */
+/** Several runs, and lines with the height of their fonts, draw where StaticLayout puts them. */
 internal fun CanvasPrimitives.textLeading(node: SceneNode, layout: StaticLayout): Float =
-    if (node.atoms != null && layout.text is Spanned) 0f else leading(node, layout.paint as LabelPaint)
+    if (layout.text is Spanned && (node.atoms != null || node.lineHeight == 0f)) 0f
+    else leading(node, layout.paint as LabelPaint)
 
 /** Lay out the styled runs of a Markdown text for the drawing that follows. */
 internal fun ExactCanvasView.layAtoms(node: SceneNode, width: Float) {

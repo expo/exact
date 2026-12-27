@@ -3,8 +3,10 @@ package exact.android
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.icu.text.BreakIterator
+import android.os.Build
 import android.text.Layout
 import android.text.Spannable
+import android.text.SpannableString
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
@@ -355,7 +357,8 @@ open class TextMeasurer(
     ) {
         val entry = measuredPaint(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
         val paint = entry.paint
-        val pitch = if (FONT_LINES && lineHeight == 0f) paint.normalLine(density) else lineHeight
+        val grows = lineHeight == 0f && paint.growsFor(text)
+        val pitch = if (FONT_LINES && lineHeight == 0f && !grows) paint.normalLine(density) else lineHeight
         val width = offerPx(maxWidth, text, paint)
         if (text.indexOf('\n') < 0) {
             // From API 35 a line has no letter spacing at its two ends. Only measureText leaves it out, as drawing does.
@@ -364,7 +367,7 @@ open class TextMeasurer(
                     paint.getRunAdvance(chars, 0, n, 0, n, false, n)
                 }
             }
-            if (natural <= width) {
+            if (natural <= width && !grows) {
                 val fm = entry.metrics
                 singleLineMetrics(natural, fm.ascent, fm.descent, pitch, density, out)
                 if (TEXT_BOX && maxLines < 0) {
@@ -406,26 +409,29 @@ open class TextMeasurer(
         align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL, ellipsize: Boolean = maxLines > 1,
         cut: TextUtils.TruncateAt = TextUtils.TruncateAt.END,
     ): StaticLayout {
-        if (INLINE_PARAGRAPHS && FONT_LINES && lineHeight == 0f && text is Spannable) {
-            placeLines(text, paint, density) {
+        val natural = lineHeight == 0f
+        val lines = if (FONT_LINES && natural && text is String && paint.hasLineGap) SpannableString(text) else text
+        if (FONT_LINES && natural && lines is Spannable) {
+            placeLines(lines, paint, density) {
                 // An ellipsis puts all of the text that is left in the last line. Only the words that wrap into it
                 // make its height.
                 if (maxLines < 2 || !ellipsize) return@placeLines text.length
-                val lines = layout(text, paint, widthPx, -1f, maxLines, align, ellipsize = false)
-                lines.getLineEnd(minOf(maxLines, lines.lineCount) - 1)
+                val shown = layout(text, paint, widthPx, -1f, maxLines, align, ellipsize = false)
+                shown.getLineEnd(minOf(maxLines, shown.lineCount) - 1)
             }
         }
-        val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, widthPx.coerceAtLeast(1))
+        val builder = StaticLayout.Builder.obtain(lines, 0, lines.length, paint, widthPx.coerceAtLeast(1))
             .setAlignment(align)
             .setIncludePad(false)
+            .setUseLineSpacingFromFallbacks(natural)
         if (maxLines > 0) {
             builder.setMaxLines(maxLines)
             if (ellipsize) builder.setEllipsize(cut)
         }
         if (lineHeight.isFinite() && lineHeight > 0f) {
             val pitch = (lineHeight * density).roundToInt()
-            val natural = paint.layoutAdvancePx(pitch)
-            if (natural > 0) builder.setLineSpacing((pitch - natural).toFloat(), 1f)
+            val advance = paint.layoutAdvancePx(pitch)
+            if (advance > 0) builder.setLineSpacing((pitch - advance).toFloat(), 1f)
         }
         return builder.build()
     }
@@ -456,6 +462,10 @@ open class TextMeasurer(
             density,
             out,
         )
+        if (FONT_LINES && lineHeight == 0f) layout.placedLines()?.let {
+            out[1] = it.bottom.toFloat()
+            out[2] = it.baseline.toFloat()
+        }
         if (TEXT_BOX && maxLines < 0 && layout.lineCount > 0) {
             // A paragraph of several runs draws without the shift.
             val shift = if (content is android.text.Spanned) 0f else lineLeadingShiftPx(fm.ascent, fm.descent, lineHeight * density)
@@ -470,6 +480,24 @@ internal fun isMinContent(maxWidth: Float) = maxWidth.toRawBits() == Int.MIN_VAL
 
 /** StaticLayout takes the break after one of these for hyphenation, which is off. */
 private const val HYPHENS = "-\u00AD\u058A\u05BE\u1400\u2010\u2013\u2027\u2E17\u2E40"
+
+/**
+ * Whether a line of [text] is higher than the font of this paint, because another font has some of its glyphs.
+ * Before Android 13 only a layout knows, so a text with more than ASCII letters answers yes.
+ */
+internal fun Paint.growsFor(text: String): Boolean {
+    if (text.all { it <= '~' }) return false
+    return Build.VERSION.SDK_INT < 33 || tallGlyphs(text, 0, text.length) != null
+}
+
+/** The ascent and descent that glyphs of other fonts need in a range of [text], if one is taller than the font's own. */
+internal fun Paint.tallGlyphs(text: CharSequence, start: Int, end: Int): Paint.FontMetricsInt? {
+    if (Build.VERSION.SDK_INT < 33 || (start until end).all { text[it] <= '~' }) return null
+    val own = fontMetricsInt
+    val all = Paint.FontMetricsInt()
+    getFontMetricsInt(text, start, end - start, start, end - start, false, all)
+    return all.takeIf { it.ascent < own.ascent || it.descent > own.descent }
+}
 
 internal fun TextPaint.layoutAdvancePx(pitch: Int): Int {
     val metrics = Paint.FontMetricsInt()

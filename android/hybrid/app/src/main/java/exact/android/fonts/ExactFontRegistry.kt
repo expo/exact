@@ -1,10 +1,15 @@
 package exact.android
 
 import android.content.res.AssetManager
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.os.Build
+import android.text.Layout
+import android.text.Spannable
+import android.text.Spanned
 import android.text.TextPaint
+import android.text.style.LineHeightSpan
 import android.widget.TextView
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
@@ -34,6 +39,61 @@ internal fun TextPaint.lineBox(density: Float): LineBox {
     fun dp(px: Float) = (px / density).roundToInt()
     val gap = dp(metrics.leading)
     return LineBox(dp(-metrics.ascent) + gap / 2, dp(metrics.descent) + (gap + 1) / 2)
+}
+
+/**
+ * Gives each line the box of the fonts on it and of [strut], the text's own, up to the offset
+ * [end] of the text that shows. The edges of the lines round to pixels from the start of the text.
+ */
+internal class LineBoxes(
+    private val strut: TextPaint, private val density: Float, private val end: Int,
+) : LineHeightSpan {
+    private val own = strut.lineBox(density)
+    var baseline = 0
+        private set
+    var bottom = 0
+        private set
+
+    override fun chooseHeight(
+        text: CharSequence, start: Int, end: Int, spanstartv: Int, lineHeight: Int, fm: Paint.FontMetricsInt,
+    ) {
+        var (above, below) = own.above to own.below
+        // `fm` can still hold the box of the line before, so the fonts themselves say what the glyphs need.
+        fun fit(paint: TextPaint, from: Int, to: Int) {
+            val glyphs = paint.tallGlyphs(text, from, to) ?: return
+            above = maxOf(above, (-glyphs.ascent / density).roundToInt())
+            below = maxOf(below, (glyphs.descent / density).roundToInt())
+        }
+        val shown = minOf(end, this.end)
+        val runs = if (INLINE_PARAGRAPHS) (text as Spanned).getSpans(start, shown, InlineStyle::class.java) else null
+        if (runs.isNullOrEmpty()) fit(strut, start, shown)
+        else for (run in runs) {
+            val box = run.style.lineBox(density)
+            above = maxOf(above, box.above)
+            below = maxOf(below, box.below)
+            fit(run.style, maxOf(start, (text as Spanned).getSpanStart(run)), minOf(shown, text.getSpanEnd(run)))
+        }
+        val top = if (start == 0) 0 else bottom
+        if (start == 0) baseline = above
+        bottom = top + above + below
+        val base = ((top + above) * density).roundToInt()
+        fm.ascent = (top * density).roundToInt() - base
+        fm.descent = (bottom * density).roundToInt() - base
+        fm.top = fm.ascent
+        fm.bottom = fm.descent
+    }
+}
+
+internal fun Layout.placedLines(): LineBoxes? =
+    (text as? Spanned)?.getSpans(0, text.length, LineBoxes::class.java)?.firstOrNull()
+
+/** Gives the lines of a text the height of their fonts, if one of these has a line gap. */
+internal inline fun placeLines(text: Spannable, paint: TextPaint, density: Float, end: () -> Int) {
+    if (!paint.hasLineGap) {
+        if (!INLINE_PARAGRAPHS) return
+        if (text.getSpans(0, text.length, InlineStyle::class.java).none { it.style.hasLineGap }) return
+    }
+    text.setSpan(LineBoxes(paint, density, end()), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
 }
 
 /** The px between the baselines of an editor's lines, without the gap that `lineHeight` counts. */
