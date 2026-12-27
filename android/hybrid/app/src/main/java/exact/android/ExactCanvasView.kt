@@ -192,7 +192,6 @@ class ExactCanvasView(
             if (fields) fieldHost?.sync(isDarkMode)
         }
     } else null
-    private var rippleAt: FieldPlacement? = null
     internal val ax: CanvasAccessibility = CanvasAccessibility(
         this,
         scene,
@@ -225,10 +224,6 @@ class ExactCanvasView(
     internal fun exposedAccessibilityIds(): Set<Int> = ax.exposedVirtualIds()
 
     internal fun layoutFrame() {
-        if (LAYOUT_MOTION && ripple.targetId != 0) {
-            val shown = shownRippleTarget()
-            if (shown == null || rippleAt?.sameAs(shown) != true) ripple.cancel()
-        }
         if (nativeViewsEnabled) scene.nativeViewLayoutSeq++
         gestures.onTransformUpdated?.invoke()
         invalidate()
@@ -286,9 +281,9 @@ class ExactCanvasView(
         ax.scrolled(node)
     }
 
-    /** The ripple draws on a layer of its own, which does not follow its button. */
-    private fun shownRippleTarget() = scene.nodes[ripple.targetId]?.let { node ->
-        FieldPlacement().takeIf { it.resolve(scene, node, renderRootOverride, primitives.density, gestures::transformFor) }
+    /** The ripple draws on a layer of its own over the page. */
+    private fun followRipple() {
+        if (ripple.targetId != 0) ripple.follow(scene, renderRootOverride, height / density, gestures::transformFor)
     }
 
     internal fun commitGesture(id: Int, kind: Int, payload: String) {
@@ -607,6 +602,7 @@ class ExactCanvasView(
             else -> currentPredictiveBackFrame()
         }
         if (HOVER_LOOK) hover?.follow()
+        followRipple()
         val looks = (HOVER_LOOK || PRESS_FEEDBACK) && beginLooks()
         try {
             if (onlyRoot != 0) {
@@ -1212,7 +1208,7 @@ class ExactCanvasView(
                         primitives.contentColour(scene, pressed, ink()),
                         gestures.transformFor(downTargetId),
                     )
-                    if (LAYOUT_MOTION) rippleAt = shownRippleTarget()
+                    followRipple()
                 }
                 return true
             }

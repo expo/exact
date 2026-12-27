@@ -68,6 +68,10 @@ pub(super) fn style_hash(s: &ComputedStyle) -> u64 {
     mix(&mut h, style_val_hash(s.padding[0]));
     mix(&mut h, style_val_hash(s.margin[0]));
     mix(&mut h, style_val_hash(s.gap[0]));
+    // Often all that tells one placed row from another.
+    if crate::keyed::tree::REFRESHES {
+        (s.insets.iter()).for_each(|&inset| mix(&mut h, style_val_hash(inset)));
+    }
     mix(
         &mut h,
         u64::from(s.border_width[0]) ^ (u64::from(s.border_width[2]) << 32),
@@ -174,6 +178,8 @@ impl LayoutRow {
             },
             #[cfg(exact_theme_modes)]
             mode: style.mode,
+            #[cfg(exact_dials)]
+            dial: self.dial,
             text,
             appearance: style.appearance
                 | (u8::from(style.appearance != 0 && style.written(StylePropId::APPEARANCE)) << 3)
@@ -616,7 +622,7 @@ impl CoreSession {
     /// Give a session its design's modes before anything is mounted.
     #[cfg(exact_theme_modes)]
     pub fn link_modes(&mut self, modes: crate::layout_seam::Modes) {
-        self.layout.modes = Box::new(modes);
+        self.layout.modes.modes = modes;
     }
     #[cfg(exact_theme_modes)]
     pub fn modes(&self) -> &crate::layout_seam::Modes {
@@ -1259,6 +1265,8 @@ impl Turn<'_> {
         id: SlotId,
         declaration: Option<u32>,
     ) -> Result<(), CoreFault> {
+        #[cfg(exact_dials)]
+        self.dial_paint(id, declaration)?;
         let layout = &mut self.session.layout;
         let Some(reads) = layout.named.as_deref().and_then(|held| held.paint.as_ref()) else {
             return Ok(());
@@ -1315,8 +1323,7 @@ impl Turn<'_> {
                 return Ok(InlineChanges::Clean);
             }
             let row = s.layout.edit(id, &mut s.scratch.journal)?;
-            let pixel =
-                |operand| matches!(operand, Some(StyleOperand::Value(StyleValue::Length(_))));
+            let pixel = |operand| matches!(operand, Some(StyleOperand::Value(v)) if v.is_pixels());
             let offset = run.is_some()
                 && matches!(
                     property,

@@ -16,6 +16,7 @@ ContextPressStubKt.class
 DeliveryStubKt.class
 DisclosureStubKt.class
 ElementActionsStubKt.class
+EventStreamsStubKt.class
 ExactAudioHostStubKt.class
 ExactBackdropBlurStubKt.class
 ExactControlsStubKt.class
@@ -56,6 +57,8 @@ MotionTransactionStubKt.class
 NodeViewsStubKt.class
 OffsetWakeStubKt.class
 OpenUrlStubKt.class
+OptionGroupsStubKt.class
+OptionLinesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class
 PopoverAnchorStubKt.class
@@ -92,6 +95,7 @@ TextDecorationKt.class
 TextDecorationStubKt.class
 TextLanguageStubKt.class
 TextSelectionStubKt.class
+TileReorderStubKt.class
 TimePickerStubKt.class
 TogglesStubKt.class
 VerticalInputStubKt.class
