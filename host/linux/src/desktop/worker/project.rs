@@ -188,7 +188,9 @@ pub(super) fn project<const MOTION: bool>(
     let mut canvas = ground.as_ref().map(crate::Frame::bounds);
     // A compiled list draws its rows' captions itself.
     let mut compiled = false;
+    let blends = std::cell::Cell::new(false);
     let mut native = |node: u32, kind: Kind, mut rect: crate::Rect, palette: paint::Palette| {
+        blends.set(false);
         if kind == Kind::Canvas && canvas == Some(rect) {
             #[cfg(feature = "world-trial")]
             if top.is_none() && !host.inert(node) {
@@ -268,6 +270,7 @@ pub(super) fn project<const MOTION: bool>(
         let mut symbol = icon(node);
         let mut photo = photos.remove(&node);
         let mut graphic = drawings.remove(&node);
+        let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
         let mut group = false;
         let mut passive = false;
         let mut port = None;
@@ -315,8 +318,15 @@ pub(super) fn project<const MOTION: bool>(
             ancestor = scene.parent(id);
         }
         let hovered = paint::hover_paints(scene, node);
-        moving |= hovered;
-        if motion.is_some() || hovered {
+        // The widget of the box applies its opacity to everything in it at once. A box whose
+        // opacity can change keeps the widget at 1, so that a change rebuilds nothing in it.
+        let fades = !whole
+            && matches!(kind, Kind::Box | Kind::Scroll)
+            && !item.children.is_empty()
+            && (meta.opacity < 1. || host.engine.opacity_varies(node));
+        blends.set(fades);
+        moving |= hovered || fades;
+        if motion.is_some() || hovered || fades {
             movers.insert(node);
         }
         // A label that moves, or changes under the pointer, keeps a widget of its own.
@@ -472,7 +482,6 @@ pub(super) fn project<const MOTION: bool>(
             #[cfg(feature = "surfaces")]
             Kind::Canvas if photo.is_none() => {
                 let holds = !item.children.is_empty();
-                let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
                 drawn = surface::Packet::read(host.engine, item.node, [holds, clips]);
                 if drawn.is_none() {
                     unsupported = Some(kind);
@@ -537,10 +546,12 @@ pub(super) fn project<const MOTION: bool>(
                     && meta.id.is_none()
                     && meta.live.is_none()
                     && inner.is_none()
-                    && (!whole || meta.opacity == 1.);
+                    && (!whole || meta.opacity == 1.)
+                    && !(fades && clips);
                 // The root holds a page that has to scroll as a whole.
                 let holds = whole && scene.parent(node).is_none();
-                if passive && !holds && !meta.anchor_name && native::structure(role).is_none() {
+                let holds = holds || fades || meta.anchor_name;
+                if passive && !holds && native::structure(role).is_none() {
                     return false;
                 }
                 group = true;
@@ -551,9 +562,9 @@ pub(super) fn project<const MOTION: bool>(
                 return false;
             }
         };
-        let spills = (MOTION || hovers) && scene.row::<exact_scene::ClipRect>(node).is_none();
+        let spills = (MOTION || hovers || fades) && !clips;
         // A box that has lost its last child still holds that child's exit.
-        if rect.is_empty() && !(spills && group && kind == Kind::Box) {
+        if rect.is_empty() && !((spills || fades) && group && kind == Kind::Box) {
             return true;
         }
         let mut ancestor = scene.parent(node).filter(|_| !root);
@@ -733,6 +744,7 @@ pub(super) fn project<const MOTION: bool>(
             ),
             // What moves in a box, or leaves it, is cut off only where the app asks for that.
             spills,
+            fades,
         });
         true
     };
@@ -752,6 +764,7 @@ pub(super) fn project<const MOTION: bool>(
         Vec::new(),
         &mut paint::Scoped {
             composes: whole && positions.is_none(),
+            blends: &blends,
             delegate: |id, kind, rect, palette| {
                 positions.is_none() && native(id, kind, rect, palette)
             },
