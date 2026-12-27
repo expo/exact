@@ -459,8 +459,16 @@ pub fn typecheck_caltrain_canvas_inputs(compiler: &Path) -> Result<()> {
 }
 
 fn typecheck_caltrain(app: &Path, compiler: &Path) -> Result<()> {
-    let (plan, map) = contract::compile_path_mapped(&app.join("app.contract"))
-        .map_err(|error| Failure::Internal(format!("Caltrain fixture: {error}")))?;
+    let compiled = contract::compile_path_ported_for_target(&app.join("app.contract"), "ios")
+        .map_err(|errors| {
+            let errors: Vec<_> = errors.iter().map(ToString::to_string).collect();
+            Failure::Internal(format!("Caltrain fixture: {}", errors.join("\n")))
+        })?;
+    let contract::PortCompiled::Ordinary(plan, map) = compiled else {
+        return Err(Failure::Internal(
+            "Caltrain fixture: expected one ordinary plan".into(),
+        ));
+    };
     let (canvas, _) = resident::admit(&plan, &map, app, app, Some(compiler), false)?;
     let kind = ResidentKind::for_plan(&plan.encode(), !canvas.drawers.is_empty())?;
     let configuration = Configuration::for_plan(&plan, true);

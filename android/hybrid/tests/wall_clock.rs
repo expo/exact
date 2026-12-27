@@ -3,7 +3,7 @@
 
 mod wire;
 
-use exact_android::{BootInputs, FixedMeasure, Session, WallClockSample};
+use exact_android::{BootInputs, FixedMeasure, Session, WakeOutcome, WallClockSample};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use wire::Mirror;
 
@@ -480,11 +480,34 @@ component App:
     assert_eq!(read_text(&mirror, "left"), "02:00");
 }
 
-/// Runs on the real clock: a product without a timer links no host that could set one.
+/// Runs on the real clock, as the host does while the Activity is away and no callback is armed.
 #[test]
-fn a_resume_without_a_clock_change_keeps_the_launch_time() {
-    let plan = compile_plan(WALL_CLOCK_APP);
-    let at = |ms: f64| sample(1_765_883_820_000.0 + ms, 0.0, "UTC", "en-US", "en-US");
+fn a_pause_keeps_the_launch_time_and_the_wall_time_and_fires_a_due_timer_once() {
+    let plan = compile_plan(
+        r#"
+component App:
+  resource wall = exactTime()
+  state now = 0
+  state fired = 0
+  state beats = 0
+  action due:
+    now = performanceNow()
+    fired = fired + 1
+  action beat:
+    beats = beats + 1
+  task once mount:
+    after(100, due)
+  task ticker mount:
+    every(100, beat)
+  view:
+    column width="100%" height="100%"
+      text `${wall.epochAtZero}` testId="epoch"
+      text `${wall.epochAtZero + now}` testId="wall"
+      text `${fired} ${beats}` testId="fired"
+"#,
+    );
+    const LAUNCH: f64 = 1_765_883_820_000.0;
+    let at = |ms: f64| sample(LAUNCH + ms, 0.0, "UTC", "en-US", "en-US");
     let mut session = Session::boot_with_inputs(
         &plan,
         1,
@@ -495,18 +518,32 @@ fn a_resume_without_a_clock_change_keeps_the_launch_time() {
     )
     .unwrap();
     let opened = std::time::Instant::now();
+    let elapsed = || opened.elapsed().as_secs_f64() * 1000.0;
     let mut mirror = Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-    // More than the shift that a refresh ignores.
-    std::thread::sleep(std::time::Duration::from_millis(250));
-    let elapsed = opened.elapsed().as_secs_f64() * 1000.0;
-    assert!(!session.refresh_wall_clock(at(elapsed), elapsed as u64));
-    assert!(session.take_and_acknowledge_delta().is_none());
+    assert!(session.next_deadline().is_some());
+    std::thread::sleep(std::time::Duration::from_millis(550));
 
+    // The host arms the deadline first and then samples the wall clock.
+    let arm = session.next_deadline().unwrap();
+    assert_eq!(arm.delay_ms, 0.0, "both timers came due while away");
+    assert!(!session.refresh_wall_clock(at(elapsed()), elapsed() as u64));
+    let wall = LAUNCH + elapsed();
+    assert_eq!(session.wake_deadline(arm.token, 0), WakeOutcome::Ran);
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let number = |mirror: &Mirror, id| read_text(mirror, id).parse::<f64>().unwrap();
+    assert_eq!(number(&mirror, "epoch"), LAUNCH);
+    let shown = number(&mirror, "wall");
+    assert!((shown - wall).abs() < 100.0, "{shown} at {wall}");
+    assert_eq!(read_text(&mirror, "fired"), "1 1");
+    let next = session.next_deadline().expect("the next beat");
+    assert!(next.delay_ms > 0.0, "no missed beat runs late: {next:?}");
+
+    let elapsed = elapsed();
     assert!(session.refresh_wall_clock(at(elapsed + 3_600_000.0), elapsed as u64));
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-    let epoch: f64 = read_text(&mirror, "epoch").parse().unwrap();
-    assert!((epoch - 1_765_887_420_000.0).abs() < 100.0, "{epoch}");
+    let epoch = number(&mirror, "epoch");
+    assert!((epoch - LAUNCH - 3_600_000.0).abs() < 100.0, "{epoch}");
 }
 
 #[test]
@@ -573,8 +610,8 @@ fn refresh_uses_non_pausing_loader_clock_while_epoch_uses_session_elapsed_clock(
     mirror.apply(&session.take_and_acknowledge_delta().expect("stj delta"));
     assert_eq!(read_text(&mirror, "label"), "stj");
 
-    // Simulate 80s spent backgrounded: paused session elapsed clock is only 10_000 ms, while
-    // non-pausing monotonic loader_now_ms is 90_000 ms (past the 60s max-age).
+    // The manual session clock and the loader have independent origins.
+    // Only the loader has passed the 60s max-age.
     session.set_test_clock_ms(10_000.0);
     assert!(session.refresh_wall_clock(
         sample(

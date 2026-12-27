@@ -233,7 +233,8 @@ pub struct Sites {
     pub atoms: Option<Span>,
     /// First node whose atoms no native host draws: those without `atomFaces`.
     pub undrawn_atoms: Option<Span>,
-    /// First node whose atoms no Android canvas draws: a `textarea`, or a `text` inside another.
+    /// First node whose atoms Android does not draw: a `textarea` with Markdown or `atompress`, or a
+    /// `text` inside another.
     pub apple_atoms: Option<Span>,
     /// First `input` with decorations, which iOS paints on a `textarea` alone.
     pub input_decorations: Option<Span>,

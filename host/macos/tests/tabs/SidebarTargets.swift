@@ -150,6 +150,40 @@ extension ExactMacAppDelegate {
     hears(" leave", "library", "a card over the next tab")
     expect(drop(last), "the next tab does not take a card that moved")
     hears(" got-c1-true", "library", "a drop on the next tab")
+
+    let manager = FileManager.default
+    let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try! manager.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? manager.removeItem(at: folder) }
+    let csv = folder.appendingPathComponent("rows.csv")
+    try! Data("rows".utf8).write(to: csv)
+    let files = FileDrag()
+    files.draggingDestinationWindow = window
+    files.draggingLocation = center(0)
+    defer { files.draggingPasteboard.releaseGlobally() }
+    func imports(_ url: URL, _ result: String) {
+      files.offer([url])
+      expect(list.draggingEntered(files) == .copy, "a tab refuses a file")
+      expect(
+        list.prepareForDragOperation(files) && list.performDragOperation(files),
+        "a tab does not take a file")
+      list.draggingEnded(files)
+      let limit = Date().addingTimeInterval(5)
+      while test.id("log").flatMap({ host.snapshot?.text($0) }) == heard, Date() < limit {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+      }
+      hears(result, "library", "an import on a tab")
+    }
+    imports(folder.appendingPathComponent("gone.csv"), " copy-failed")
+    imports(csv, " files-1")
+    // The end of a drag drops the files that the host read. A reused number shows whether it did.
+    files.offer([csv])
+    expect(list.draggingEntered(files) == .copy, "a tab refuses a file")
+    list.draggingEnded(files)
+    let ended = files.draggingSequenceNumber
+    files.offer([folder])
+    files.draggingSequenceNumber = ended
+    expect(list.draggingEntered(files).isEmpty, "the tab list kept the files of an ended drag")
     window.close()
     exit(0)
   }

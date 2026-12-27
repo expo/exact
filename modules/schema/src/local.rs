@@ -909,7 +909,9 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => target == "android",
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT | clipboard::WRITE_PNG) => {
+            target == "android"
+        }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
             matches!(target, "android" | "linux")
         }
@@ -972,13 +974,14 @@ pub fn browser_provider(
     )
 }
 
-/// Whether the plan's `writeHtml` runs in a linked provider, which calls the native sanitizer.
-pub fn writes_clipboard_html(plan: &exact_plan::Plan) -> bool {
+/// Whether the plan's `call`, `writeHtml` or `writePng`, runs in a linked provider, which calls the
+/// native sanitizer.
+pub fn sanitizes_clipboard(plan: &exact_plan::Plan, call: &str) -> bool {
     plan.modules.iter().any(|m| {
         let id = plan.str(m.package);
         id.starts_with("local/")
             && provider_interface(id) == clipboard::PACKAGE_ID
-            && plan.str(m.declared) == clipboard::WRITE_HTML
+            && plan.str(m.declared) == call
     })
 }
 
@@ -995,6 +998,7 @@ pub fn clipboard_provider(
         (CORE, READ_TEXT),
         (CORE, WRITE_TEXT),
         (CORE, WRITE_HTML),
+        (CORE, WRITE_PNG),
         (LINK, WRITE_URL),
         (KINDS, CHANGES),
         (DETECT, HAS_WEB_URL),

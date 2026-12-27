@@ -1,4 +1,5 @@
 //! DirectWrite layout for software and device painting (LLP 1197 D3–D4).
+pub(crate) mod ground;
 #[cfg(feature = "quads")]
 pub mod hardware;
 mod kept;
@@ -319,6 +320,7 @@ pub struct Labels {
     measure: Measurer,
     layouts: HashMap<u64, Laid>,
     kept: kept::Kept,
+    pub(super) ground: ground::Ground,
     frame: u64,
     software: Option<Software>,
     pub(super) pending: Vec<Ink>,
@@ -343,6 +345,7 @@ impl Labels {
                 measure: Measurer::new()?,
                 layouts: HashMap::new(),
                 kept: Default::default(),
+                ground: Default::default(),
                 frame: 0,
                 software: None,
                 pending: Vec::new(),
@@ -632,6 +635,7 @@ impl Labels {
     fn paint(&mut self, frame: &mut Frame, ink: &Ink) -> Result<()> {
         let software = Software::ready(&mut self.software)?;
         frame.materialize();
+        frame.mark(ink.bounds);
         if ink.lasting && self.kept.paint(software, frame, ink, self.frame)? {
             return Ok(());
         }
@@ -647,7 +651,18 @@ impl Labels {
             let lasting = inks.iter().filter(|ink| ink.lasting);
             self.kept.gather(software, frame, lasting, self.frame)?;
         }
-        let mut start = 0;
+        // A fill of the whole frame replaces the one colour of an empty frame.
+        let bounds = frame.bounds();
+        let first = inks.first().map_or(quads.len(), |ink| ink.at);
+        let whole = quads[..first].iter().take_while(|quad| {
+            let covers = quad.rect.intersect(quad.clip).intersect(bounds) == bounds;
+            covers && quad.radius == 0 && quad.rgba & 255 == 255
+        });
+        let mut start = whole.count();
+        for quad in &quads[..start] {
+            quad.rasterize(frame);
+        }
+        self.ground.fill(frame);
         for ink in inks {
             for quad in &quads[start..ink.at] {
                 quad.rasterize(frame);

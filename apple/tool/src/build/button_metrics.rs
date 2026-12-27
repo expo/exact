@@ -10,10 +10,12 @@ use std::{
 
 pub(crate) use exact_core_plan::needs_button_metrics as sized;
 
-/// The files for what a button shows beside its title.
+/// Swift files for the button title and its accompanying content.
 pub(super) fn link_faces(plan: &Plan, reloadable: bool, sources: &mut Vec<PathBuf>) {
     let subtitle = reloadable || exact_core_plan::button_subtitles(plan);
     sources.swift(subtitle, "glass/ButtonSubtitle");
+    let fit = reloadable || exact_core_plan::shrinking_titles(plan);
+    sources.swift(fit, "glass/ButtonFit");
     let ink = reloadable || exact_core_link::plan_uses_prominent_glass(plan);
     sources.swift(ink, "glass/ButtonInk");
     let spinner = reloadable || exact_core_plan::button_spinner(plan);
