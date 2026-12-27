@@ -42,9 +42,11 @@ pads.contract: `exact check` refuses its sounds on Linux, Windows. To ship there
 - **Contract files.** The scan includes nested `.contract` files and skips symbolic links, `.git`, `node_modules` and `target`. A line and column point to a manual edit. **Ready** means the syntax can be rewritten. **Unchanged** means the rewriter found no edits. Check each target even when the rewrite succeeds.
 - **No host runs.** Every host refuses `sequence`, `exactTransport()`, `exactMIDI()`, `requestMIDIAccess()` and `sendMIDI()`. Keep an app that needs them on Exact 2, or replace them. On standalone iOS, Android and web, the [sounds](../../@main/modules/AUTHORING.md#schedule-short-sounds) and [MIDI](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) modules play short takes and read the notes of a keyboard. There is no `@exact/media-capture` package. On Android and the web, the [microphone](../../@main/modules/AUTHORING.md#hear-the-microphone) module gives live samples.
 - **Declares no `sound`.** The file calls `playSound` or `playSounds` and declares no WAV file, so nothing is heard. Declare each one at the top level: `sound "assets/kick.wav"`.
-- **Refuses its sounds.** Declared sounds and [`playSound`, `playSounds`, `setSounds` and `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources) run on the web, macOS, and standalone iOS and Android. The line names the hosts that refuse them. If you do not ship there, keep the file as it is.
+- **Refuses its sounds.** Declared sounds and [`playSound`, `playSounds`, `setSounds` and `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources) run on the web and in iOS, macOS and Android apps. The line names the hosts that refuse them. If you do not ship there, keep the file as it is.
   - To ship there too, import the component with `use Pads from "./pads.contract" by platform`. A build for Linux then reads `pads.linux.contract` when that file exists, and a build for Windows reads `pads.windows.contract`. Give those files the same component without sounds.
-  - The rest of an app can also rule sounds out. On iOS and macOS, omit collections, `surfaces` and `worlds`. On iOS, omit Canvas drawers too, and [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app), because the shared and prebuilt hosts refuse sounds. For Android, build from a source checkout on a Mac or Linux computer.
+  - The rest of an app can also rule sounds out. On iOS and macOS, omit collections, `surfaces` and `worlds`. On iOS, omit Canvas drawers too.
+  - `exact dev ios` plays sounds. If the app has its own Swift or Rust module, that needs a CLI [installed from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). The prebuilt hosts that `exact build ios` stamps refuse sounds, so [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app) instead.
+  - For Android, build from a source checkout on a Mac or Linux computer.
 
 ## Check Siri and Shortcuts metadata on iOS
 
@@ -162,7 +164,7 @@ component App:
 
 The `opacity` and `clip-path` of a group apply to all its series together. On iOS, define a `clipPath` or gradient beside the loop, because a definition inside a loop is refused. The chart keeps its size when the list is empty.
 
-On Linux and Windows the build fixes the number of shapes in each `svg`. If `exact check linux` or `exact check windows` refuses a loop of independent paths, move the loop outside the `svg`:
+`exact check` refuses a `for` inside an `svg` on Android, Linux and Windows. If the items share one fill and stroke style, [draw them as one `path`](contract-grammar.md#svg) whose `d` a `fn` computes from the list. For independent paths, move the loop outside the `svg`:
 
 ```contract
 type Series = { id: string, d: string }

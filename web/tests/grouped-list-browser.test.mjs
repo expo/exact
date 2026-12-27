@@ -878,6 +878,13 @@ test('a windowed section with an optional footer stands where the whole list put
     await compare('opens', 60);
     await both('choose-3');
     await compare('chooses a day', 60);
+    // A section out of view that loses its footer and gets rows has the estimate.
+    await scroll(page, 1e6);
+    await both('add');
+    const grown = await read(other, 59);
+    const [third, fourth] = [3, 4].map(day => grown.days.find(([id]) => id === `day-${day}`)[1]);
+    expect((await read(page, 59)).total, `${at}: rows come as the footer leaves`).toBe(Math.round(grown.total - (fourth - third) + 120));
+    await compare('has more rows', 60);
     // The last section shows its footer, and then others follow it or it leaves.
     await scroll(page, 1e6);
     await both('choose-59');
