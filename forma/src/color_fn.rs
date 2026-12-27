@@ -715,11 +715,12 @@ pub(crate) fn mix(
         folded.push(color_item(color, names)?);
         given.push(pct);
     }
+    let given = shares(&given);
     let (weights, multiplier) = normalise(&given);
-    if let Some(dial) = folded.iter().find_map(|f| f.follows().next()) {
-        return Err(names.runtime_use(dial, true));
-    }
     let fold_sides = |s: &[Half]| {
+        if s.iter().any(|h| matches!(h, Half::Dial(_))) {
+            return dial::mix(how, s, &given, names);
+        }
         // One colour after another: the running mix toward the next, by its
         // share of the weight so far (CSS Color 5's n-ary mix). Exact in a
         // rectangular space; in a polar one each step takes its own shorter
@@ -746,36 +747,23 @@ pub(crate) fn mix(
     }
 }
 
+/// The percentages with each omitted one's equal share of what is left.
+fn shares(given: &[Option<f64>]) -> Vec<f64> {
+    let omitted = given.iter().filter(|p| p.is_none()).count();
+    let specified: f64 = given.iter().flatten().sum();
+    let share = (100.0 - specified).max(0.0) / omitted.max(1) as f64;
+    given.iter().map(|p| p.unwrap_or(share)).collect()
+}
+
 /// CSS Color 5's percentage normalisation: the weights, summing to 1 (all
 /// 0 when every percentage is), and the alpha multiplier.
-fn normalise(given: &[Option<f64>]) -> (Vec<f64>, f64) {
-    let mut specified = 0.0;
-    let mut omitted = 0usize;
-    for &p in given {
-        match p {
-            Some(v) => specified += v,
-            None => omitted += 1,
-        }
-    }
-    let share = if omitted > 0 {
-        (100.0 - specified).max(0.0) / omitted as f64
-    } else {
-        0.0
-    };
-    let mut all = Vec::with_capacity(given.len());
-    let mut sum = 0.0;
-    for &p in given {
-        let w = p.unwrap_or(share);
-        sum += w;
-        all.push(w);
-    }
+fn normalise(shares: &[f64]) -> (Vec<f64>, f64) {
+    let sum: f64 = shares.iter().sum();
     if sum <= 0.0 {
-        return (all, 0.0);
+        return (shares.to_vec(), 0.0);
     }
-    for w in &mut all {
-        *w /= sum;
-    }
-    (all, (sum / 100.0).min(1.0))
+    let weights = shares.iter().map(|share| share / sum).collect();
+    (weights, (sum / 100.0).min(1.0))
 }
 
 /// A colour at one end of an interpolation in a space: its components, its

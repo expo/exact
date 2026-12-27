@@ -5,8 +5,8 @@
 use super::theme_batch::{self, Read};
 use super::{set, set_binding_style, Roles};
 use crate::Declaration;
-use exact_color::dial::{replaced, resolved, Formula, Hue};
-use exact_color::Wide;
+use exact_color::dial::{replaced, resolved, Colour, Formula, Hue, Mix, MixSide};
+use exact_color::{Interpolation, Wide};
 use exact_core_plan::dials::{colours, Dial, Dialed, Ramp, Stop, MAX_RAMP};
 use exact_core_plan::{modes, BindingKey};
 use exact_kernel_style::{gradient::BackgroundImage, StyleId, StyleProps};
@@ -30,18 +30,19 @@ pub(super) fn any(plan: &Plan, read: &[Box<str>]) -> bool {
 pub(super) fn read(plan: &Plan, index: usize, text: &str, read: Read) -> Option<String> {
     match read {
         Read::Default => resolved(text, |dial| plan.dial_default(dial)),
-        Read::Mark(second) => replaced(text, |side, formula, _| {
-            Some(mark(index, side, second, formula))
+        Read::Mark(second) => replaced(text, |side, colour, _| {
+            Some(mark(index, side, second, colour))
         }),
     }
 }
 
 /// The 24 bits of the red, green and blue hold the token's row, the side and the set. The
-/// syntax is a modern one, as that of the formula is, and the alpha is the formula's.
-fn mark(index: usize, side: usize, second: bool, formula: Formula) -> String {
+/// syntax is a modern one, as that of the formula is, and the alpha is the formula's, which no
+/// dial changes.
+fn mark(index: usize, side: usize, second: bool, colour: Colour) -> String {
     let id = (index << 2 | side << 1 | usize::from(second)) as u32;
     let [_, r, g, b] = id.to_be_bytes().map(|byte| f64::from(byte) / 255.);
-    format!("color(srgb {r} {g} {b} / {})", formula.a)
+    format!("color(srgb {r} {g} {b} / {})", colour.at(0.).alpha)
 }
 
 /// The row and the side that a place holds, whose colours in the two answers differ.
@@ -53,11 +54,11 @@ fn marked([first, second]: [u32; 2]) -> Option<(usize, usize)> {
 /// The formula at one side of `text`.
 fn dial(plan: &Plan, text: &str, at: usize) -> Option<Dial> {
     let mut found = None;
-    replaced(text, |side, formula, name| {
+    replaced(text, |side, colour, name| {
         if side == at {
             let mut dials = plan.dials.iter();
             let row = dials.position(|row| plan.str(row.name) == name);
-            found = row.and_then(|row| Some(Dial(u8::try_from(row).ok()?, formula)));
+            found = row.and_then(|row| Some(Dial(u8::try_from(row).ok()?, colour)));
         }
         Some(String::new())
     });
@@ -166,7 +167,7 @@ pub(super) fn ink(
         .as_str()
         .filter(|_| binding.is_style(StyleId::TextColor))?;
     let at = |second| {
-        let text = replaced(raw, |side, formula, _| Some(mark(0, side, second, formula)))?;
+        let text = replaced(raw, |side, colour, _| Some(mark(0, side, second, colour)))?;
         set(plan, binding, &Value::str(&text), allow_roles)
     };
     let answers = [at(false)?, at(true)?];
@@ -174,35 +175,69 @@ pub(super) fn ink(
     Some(modes::Moded::dialed(&[0], vec![declaration], vec![dial?]))
 }
 
+fn formula(formula: &Formula) -> String {
+    let Formula {
+        l,
+        a,
+        c0,
+        c1,
+        peak,
+        n,
+        hue: Hue::Own(k),
+    } = formula;
+    format!("Formula {{ l: {l:?}, a: {a:?}, c0: {c0:?}, c1: {c1:?}, peak: {peak:?}, n: {n}, hue: Hue::Own({k:?}) }}")
+}
+
+fn wide(colour: &Wide) -> String {
+    let Wide {
+        space,
+        c,
+        alpha,
+        missing,
+    } = colour;
+    format!("Wide {{ space: Space::{space:?}, c: {c:?}, alpha: {alpha:?}, missing: {missing:?} }}")
+}
+
+fn interpolation(how: &Interpolation) -> String {
+    let Interpolation { space, hue } = how;
+    format!("Interpolation {{ space: MixSpace::{space:?}, hue: HueMethod::{hue:?} }}")
+}
+
 /// The Rust source of the formulas, where `exact_core_plan::dials` is in scope, and a comma.
 pub(crate) fn emit(dialed: &Dialed) -> String {
-    let dial = |Dial(row, f): &Dial| {
-        let Formula {
-            l,
-            a,
-            c0,
-            c1,
-            peak,
-            n,
-            hue: Hue::Own(k),
-        } = f;
-        format!("Dial({row}, Formula {{ l: {l:?}, a: {a:?}, c0: {c0:?}, c1: {c1:?}, peak: {peak:?}, n: {n}, hue: Hue::Own({k:?}) }})")
+    let dial = |Dial(row, colour): &Dial| match colour {
+        Colour::One(one) => format!("Dial({row}, Colour::One({}))", formula(one)),
+        Colour::Mix(Mix { how, sides, shares }) => {
+            let sides = sides.each_ref().map(|side| match side {
+                MixSide::Fixed(colour) => format!("MixSide::Fixed({})", wide(colour)),
+                MixSide::Dial(one) => format!("MixSide::Dial({})", formula(one)),
+            });
+            format!(
+                "Dial({row}, Colour::Mix(Mix {{ how: {}, sides: [{}], shares: {shares:?} }}))",
+                interpolation(how),
+                sides.join(", ")
+            )
+        }
     };
     let colours = dialed
         .colours
         .iter()
         .map(|(at, d)| format!("({at}, {}),", dial(d)));
     let ramps = dialed.ramps.iter().map(|ramp| {
-        let Ramp { layer, dark, how, stops } = ramp;
+        let Ramp {
+            layer,
+            dark,
+            how,
+            stops,
+        } = ramp;
         let stops = stops.iter().map(|(at, stop)| match stop {
             Stop::Dial(d) => format!("({at}, Stop::Dial({})),", dial(d)),
-            Stop::Fixed(Wide { space, c, alpha, missing }) => format!(
-                "({at}, Stop::Fixed(Wide {{ space: Space::{space:?}, c: {c:?}, alpha: {alpha:?}, missing: {missing:?} }})),"
-            ),
+            Stop::Fixed(colour) => format!("({at}, Stop::Fixed({})),", wide(colour)),
         });
         format!(
-            "Ramp {{ layer: {layer}, dark: {dark}, how: Interpolation {{ space: MixSpace::{:?}, hue: HueMethod::{:?} }}, stops: Box::new([{}]) }},",
-            how.space, how.hue, stops.collect::<String>()
+            "Ramp {{ layer: {layer}, dark: {dark}, how: {}, stops: Box::new([{}]) }},",
+            interpolation(how),
+            stops.collect::<String>()
         )
     });
     format!(
@@ -216,7 +251,7 @@ pub(crate) fn emit(dialed: &Dialed) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_color::{HueMethod, Interpolation, MixSpace, Space};
+    use exact_color::{HueMethod, MixSpace, Space};
 
     /// An expression and its source without the spaces, which the two write differently.
     macro_rules! source {
@@ -234,7 +269,7 @@ mod tests {
                 3,
                 Dial(
                     0,
-                    Formula {
+                    Colour::One(Formula {
                         l: 0.54,
                         a: 0.5,
                         c0: 0.11,
@@ -242,7 +277,7 @@ mod tests {
                         peak: 295.0,
                         n: 3,
                         hue: Hue::Own(-60.0)
-                    }
+                    })
                 )
             ),]),
             ramps: Box::new([Ramp {
@@ -257,15 +292,30 @@ mod tests {
                         0,
                         Stop::Dial(Dial(
                             1,
-                            Formula {
-                                l: 1.0,
-                                a: 1.0,
-                                c0: 0.0,
-                                c1: 0.0,
-                                peak: 0.0,
-                                n: 1,
-                                hue: Hue::Own(0.0)
-                            }
+                            Colour::Mix(Mix {
+                                how: Interpolation {
+                                    space: MixSpace::Oklch,
+                                    hue: HueMethod::Longer
+                                },
+                                sides: [
+                                    MixSide::Fixed(Wide {
+                                        space: Space::Oklch,
+                                        c: [0.5, 0.1, 240.0],
+                                        alpha: 1.0,
+                                        missing: [false, false, false, false]
+                                    }),
+                                    MixSide::Dial(Formula {
+                                        l: 1.0,
+                                        a: 1.0,
+                                        c0: 0.0,
+                                        c1: 0.0,
+                                        peak: 0.0,
+                                        n: 1,
+                                        hue: Hue::Own(0.0)
+                                    })
+                                ],
+                                shares: [85.0, 15.0]
+                            })
                         ))
                     ),
                     (

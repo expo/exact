@@ -411,10 +411,12 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 name = "exact-canonical"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "exact-canonical-text",
  "exact-gpu-device",
  "exact-painted",
  "exact-scene",
+ "exact-vector",
 ]
 
 [[package]]
@@ -436,6 +438,7 @@ dependencies = [
  "exact-painted",
  "exact-plan",
  "exact-scene",
+ "exact-vector",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

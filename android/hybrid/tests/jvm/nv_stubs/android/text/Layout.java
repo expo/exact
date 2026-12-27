@@ -6,14 +6,16 @@ import android.text.style.MetricAffectingSpan;
 import android.text.style.ReplacementSpan;
 import java.util.ArrayList;
 
-/** Left-to-right lines of 20 px with characters of 10 px. They break after a space, or inside a word that is wider. */
+/** Left-to-right lines of 20 px and the spacing asked between them, with characters of 10 px. They break after a space, or inside a word that is wider. */
 public abstract class Layout {
     public enum Alignment { ALIGN_NORMAL, ALIGN_OPPOSITE, ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT }
 
+    int extra;
     private final CharSequence source;
     private final String text;
     private final TextPaint paint;
     private final ArrayList<Integer> starts = new ArrayList<>();
+    public int drawsForTest;
 
     Layout(CharSequence source, TextPaint paint, int width) {
         this.source = source;
@@ -28,10 +30,16 @@ public abstract class Layout {
         starts.add(text.length());
     }
 
-    /** The runs of a first line, each with its background under its letters. */
+    /** The runs of a first line, each with its background under its letters. A span that replaces letters draws itself. */
     public void draw(Canvas canvas) {
+        drawsForTest++;
         if (!(source instanceof Spanned spanned)) return;
         for (var span : spanned.getSpans(0, text.length(), MetricAffectingSpan.class)) {
+            if (span instanceof ReplacementSpan place) {
+                int from = spanned.getSpanStart(span);
+                place.draw(canvas, source, from, spanned.getSpanEnd(span), from * 10, 0, 16, 20, new TextPaint(paint));
+                continue;
+            }
             var run = new TextPaint(paint);
             span.updateDrawState(run);
             float left = spanned.getSpanStart(span) * 10, right = spanned.getSpanEnd(span) * 10;
@@ -44,9 +52,9 @@ public abstract class Layout {
 
     public final CharSequence getText() { return source; }
     public final int getLineCount() { return starts.size() - 1; }
-    public int getHeight() { return getLineCount() * 20; }
-    public float getSpacingAdd() { return 0; }
-    public int getLineBaseline(int line) { return line * 20 + 16; }
+    public int getHeight() { return getLineCount() * (20 + extra) - extra; }
+    public float getSpacingAdd() { return extra; }
+    public int getLineBaseline(int line) { return getLineTop(line) + 16; }
     /** The letters of a line, and the span's own size in place of the letters that it replaces. */
     public float getLineWidth(int line) {
         int start = getLineStart(line), end = getLineVisibleEnd(line);
@@ -63,7 +71,7 @@ public abstract class Layout {
     public final TextPaint getPaint() { return paint; }
     public int getLineStart(int line) { return starts.get(line); }
     public int getLineVisibleEnd(int line) { return getLineStart(line) + text.substring(getLineStart(line), getLineStart(line + 1)).stripTrailing().length(); }
-    public int getLineForVertical(int y) { return Math.max(0, Math.min(starts.size() - 2, y / 20)); }
+    public int getLineForVertical(int y) { return Math.max(0, Math.min(starts.size() - 2, y / (20 + extra))); }
     public int getLineForOffset(int offset) {
         int line = 0;
         while (line < starts.size() - 2 && getLineStart(line + 1) <= offset) line++;
@@ -78,8 +86,8 @@ public abstract class Layout {
     public float getLineRight(int line) { return (getLineVisibleEnd(line) - getLineStart(line)) * 10; }
     public int getEllipsisCount(int line) { return 0; }
     public int getEllipsisStart(int line) { return 0; }
-    public int getLineTop(int line) { return line * 20; }
-    public int getLineBottom(int line) { return line * 20 + 20; }
+    public int getLineTop(int line) { return line * (20 + extra); }
+    public int getLineBottom(int line) { return getLineTop(line) + 20; }
     public int getParagraphDirection(int line) { return 1; }
     public boolean isRtlCharAt(int offset) { return false; }
     /** One box around all of the lines. */
