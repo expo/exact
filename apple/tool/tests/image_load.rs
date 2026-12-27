@@ -1020,6 +1020,7 @@ struct ImageLoadMain {
       let mirror = chart.subviews.first as! UIBackgroundExtensionView
       let content = boxEdgeContent(chart)
       let bar = UIButton(frame: CGRect(x: 0, y: 0, width: 90, height: 20))
+      bar.isAccessibilityElement = true
       content.addSubview(bar)
       for inset: CGFloat in [40, 15, 0] {
         bar.accessibilityLabel = "\(Int(inset)) days"

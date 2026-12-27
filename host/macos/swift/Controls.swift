@@ -18,6 +18,8 @@ extension NSControl {
   }
 }
 
+private func boxEdgeContent(_ view: some NSView) -> NSView { view }
+
 final class MacBoxContent: SceneIdentifiedView {
   weak var owner: SceneBoxView?
 }
@@ -214,7 +216,7 @@ class SceneBoxView: SceneLayerNode {
   }
 
   override func updateLayer() {
-    guard !macosIsCanonical, let layer else { return }
+    guard !macosIsCanonical, let layer = boxEdgeContent(self as NSView).layer else { return }
     let dark = macViewIsDark(self)
     let scale = macRasterScale(
       self, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0)

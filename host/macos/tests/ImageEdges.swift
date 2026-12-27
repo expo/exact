@@ -925,9 +925,11 @@ MainActor.assumeIsolated {
   let mirror = chart.subviews.first as! NSBackgroundExtensionView
   let content = chart.childContainer!
   let bar = NSButton(frame: NSMakeRect(0, 0, 90, 20))
+  bar.setAccessibilityElement(true)
   content.addSubview(bar)
   for inset: CGFloat in [40, 15, 0] {
     bar.title = "\(Int(inset)) days"
+    bar.setFrameSize(NSSize(width: 90 + inset, height: 20))
     root.additionalSafeAreaInsets = NSEdgeInsets(top: 0, left: inset, bottom: 0, right: 0)
     applyBoxEdges(chart, 10)
     root.layoutSubtreeIfNeeded()
@@ -936,7 +938,8 @@ MainActor.assumeIsolated {
     precondition(mirror.frame == NSMakeRect(-inset, 0, rect.width + inset, rect.height))
     precondition(mirror.contentView === content && content.subviews == [bar])
     precondition(!mirror.isAccessibilityElement() && !content.isAccessibilityElement())
-    precondition(bar.hitTest(NSPoint(x: 8, y: 8)) === bar)
+    precondition(bar.isAccessibilityElement() && bar.hitTest(NSPoint(x: 89 + inset, y: 8)) === bar)
+    precondition(boxEdgeContent(chart) === content)
   }
   applyBoxEdges(chart, 0)
   precondition(mirror.superview == nil && bar.superview === chart && chart.childContainer == nil)

@@ -659,9 +659,10 @@ extension SessionView {
     }
     func directBackground(_ color: UIColor?, _ radius: CGFloat = 0) {
       guard let view = views[id], view is SceneBox || view is UILabel else { return }
-      let layer = view.layer
+      let target = boxEdgeContent(view)
+      let layer = target.layer
       if view is SceneBox {
-        if view.backgroundColor != color { view.backgroundColor = color }
+        if target.backgroundColor != color { target.backgroundColor = color }
         if color == nil {
           if layer.backgroundColor != nil { layer.backgroundColor = nil }
           return
@@ -1059,6 +1060,7 @@ private func paintInspectorSheet(_: some UIView, _: UInt32) {}
 private func paintFitSheet(_: some UIView, _: UInt32) {}
 private func refreshLinkedStyles(_: some UIView) {}
 private func presentsTransforms(_: some UIView) -> Bool { false }
+private func boxEdgeContent(_ view: some UIView) -> UIView { view }
 private func boxShadowFaceHook(_: some UIView, _: UInt32) {}
 private func cornerCurveHook(_: some UIView, _: UInt32) -> CALayerCornerCurve { .circular }
 private func scrollGroundHook(_: some UIView, _: UInt32) {}

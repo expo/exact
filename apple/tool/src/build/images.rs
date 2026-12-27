@@ -41,7 +41,10 @@ pub fn uses_images(plan: &exact_plan::Plan) -> bool {
 pub const EDGE_BANDS: &str = include_str!("../../../image-pipeline/EdgeBands.swift");
 pub(super) const IMAGE_EDGES: &str = include_str!("../../../image-pipeline/ImageEdges.swift");
 
-pub fn emit_box_edges(companion: bool, header: &mut String, swift: &mut String) {
+pub fn emit_box_edges(companion: bool, image_edges: bool, header: &mut String, swift: &mut String) {
+    if !image_edges {
+        *swift += EDGE_BANDS;
+    }
     let prefix = if companion { "exact_images_" } else { "exact_" };
     *header += &format!("uint32_t {prefix}snapshot_box_edges(const void *, uint32_t);\n");
     if companion {

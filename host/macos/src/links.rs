@@ -1164,11 +1164,8 @@ pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
 }
 
 fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
-    if selected.archive_plan.box_edges || (selected.archive_plan.images && selected.image_edges) {
-        swift.push_str(exact_apple_tool::build::EDGE_BANDS);
-    }
     if selected.archive_plan.box_edges {
-        exact_apple_tool::build::emit_box_edges(false, header, swift);
+        exact_apple_tool::build::emit_box_edges(false, selected.image_edges, header, swift);
     }
     let events = selected.image_events;
     swift_sources!(swift; events.any() => [IMAGE_LOAD, include_str!("../swift/ImageEvents.swift")]
@@ -1202,7 +1199,7 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
 }"#];
     }
     if selected.archive_plan.images {
-        swift_sources!(swift; selected.image_edges => [include_str!("../../../apple/image-pipeline/ImageEdges.swift")]);
+        swift_sources!(swift; selected.image_edges => [exact_apple_tool::build::EDGE_BANDS, include_str!("../../../apple/image-pipeline/ImageEdges.swift")]);
         swift.push_str(IMAGE_PIXELS);
         swift.push_str(&image_loader_swift(
             selected.image_data,

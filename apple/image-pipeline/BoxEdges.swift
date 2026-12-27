@@ -1,4 +1,4 @@
-// LLP 1263.001 D2. The live children are the extension's only source of pixels.
+// LLP 1263.001 D2. Keep the fill and live children together as the safe area changes.
 #if os(macOS)
   import AppKit
   typealias EdgeBox = SceneBoxView
@@ -26,11 +26,21 @@ private final class BoxMirror: NativeBackground {
   }
 
   #if os(macOS)
+    override func layout() {
+      if bindings.contains(where: { !$0.isActive }) { bind() }
+      super.layout()
+    }
+
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       bind()
     }
   #else
+    override func layoutSubviews() {
+      if bindings.contains(where: { !$0.isActive }) { bind() }
+      super.layoutSubviews()
+    }
+
     override func didMoveToWindow() {
       super.didMoveToWindow()
       bind()
@@ -43,16 +53,14 @@ private final class BoxMirror: NativeBackground {
   #endif
 }
 
-#if !os(macOS)
-  @MainActor func boxEdgeContent(_ box: UIView) -> UIView {
-    if #available(iOS 26, tvOS 26, visionOS 26, *),
-      let mirror = box.subviews.first as? BoxMirror, let content = mirror.contentView
-    {
-      return content
-    }
-    return box
+@MainActor func boxEdgeContent(_ box: EdgeView) -> EdgeView {
+  if #available(macOS 26, iOS 26, tvOS 26, visionOS 26, *),
+    let mirror = box.subviews.first as? BoxMirror, let content = mirror.contentView
+  {
+    return content
   }
-#endif
+  return box
+}
 
 @MainActor func applyBoxEdges(_ box: EdgeBox, _ edges: UInt32) {
   guard #available(iOS 26, tvOS 26, visionOS 26, macOS 26, *) else { return }
@@ -76,7 +84,7 @@ private final class BoxMirror: NativeBackground {
     content.setAccessibilityElement(false)
     box.translatesAutoresizingMaskIntoConstraints = true
   #else
-    let content = UIView()
+    let content = UIView(frame: box.bounds)
   #endif
   mirror.automaticallyPlacesContentView = false
   mirror.translatesAutoresizingMaskIntoConstraints = false

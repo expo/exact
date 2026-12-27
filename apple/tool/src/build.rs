@@ -925,10 +925,7 @@ fn build_at(
             registry += &format!("func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {prefix}snapshot_suggestion(scene.raw, id, $0) }} }}\n");
         }
         if own.config.box_edges {
-            if !hooks.image_edges {
-                registry += images::EDGE_BANDS;
-            }
-            emit_box_edges(companion, &mut header, &mut registry);
+            emit_box_edges(companion, hooks.image_edges, &mut header, &mut registry);
         }
         if own.config.text_language {
             text_language::emit(companion, &mut header, &mut registry);
