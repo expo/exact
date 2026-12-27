@@ -53,10 +53,14 @@ fn a_selection_and_a_selection_action_give_a_range_that_a_commit_takes_back() {
     }
     let field = APP.replace(MENU, "");
     assert_ne!(field, APP);
-    for host in ["web", "android", "linux", "windows"] {
+    assert_eq!(refused(&field, "web").2, "");
+    for host in ["android", "linux", "windows"] {
         let (id, line, message) = refused(&field, host);
         assert_eq!((id.as_str(), line), ("lower-text-range", 5), "{host}");
-        assert!(message.contains("requires iOS or macOS"), "{message}");
+        assert!(
+            message.contains("requires the web, iOS or macOS"),
+            "{message}"
+        );
     }
     // The order of the two arguments is free.
     let swapped = "commitTextRange(replacement=some(reading), range=range)";
@@ -74,10 +78,10 @@ fn a_commit_can_name_both_ends_of_the_enclosing_word() {
     let with =
         |args: &str| field.replace("range=range, replacement", &format!("{args}, replacement"));
     let word = with("end=range.end, range=range, start=range.start - 1");
-    for host in ["ios", "macos"] {
+    for host in ["web", "ios", "macos"] {
         assert_eq!(refused(&word, host).2, "");
     }
-    for host in ["web", "android", "linux", "windows"] {
+    for host in ["android", "linux", "windows"] {
         assert_eq!(refused(&word, host).0, "lower-text-range");
     }
     for (args, remedy) in [

@@ -1286,6 +1286,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         new CanvasHandoffTest().horizontalSnap();
         new CanvasHandoffTest(false).interruptedHorizontalSnap();
         new CanvasHandoffTest(false).rowSwipe();
+        KneePressTest.run();
         for (var leftward : List.of(false, true)) new CanvasHandoffTest(false).openRowCloses(leftward);
         new CanvasHandoffTest(false).openRowClosesFromElsewhere();
         for (var wheel : List.of(false, true)) {

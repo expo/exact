@@ -62,23 +62,12 @@ extension AppleShareDecoder {
 extension AppleShareDecoder.Request {
   @MainActor func activity(in host: SessionView) -> (UIViewController, UIActivityViewController)? {
     guard let window = host.window, !window.isHidden, var items = initialItems() else { return nil }
-    func mounted(_ id: UInt32) -> UIView? {
-      guard let view = host.views[id], view.window === window, !view.bounds.isEmpty,
-        host.snapshot?.node(id) != nil
-      else { return nil }
-      var parent: UIView? = view
-      while let next = parent {
-        if next.isHidden || next.alpha <= 0 { return nil }
-        parent = next.superview
-      }
-      return view
-    }
+    func mounted(_ id: UInt32) -> UIView? { host.mountedPictureView(id, in: window) }
     var owner = origin.flatMap(mounted)
     var source = owner.flatMap { visible($0, in: window) ? $0 : nil }
     var views: [UIView] = []
     for id in pictures {
-      guard let view = mounted(id) else { return nil }
-      if let image = view as? UIImageView, resolvedSceneImage(image) == nil { return nil }
+      guard let view = mounted(id), pictureReady(view) else { return nil }
       views.append(view)
       if owner == nil { owner = view }
       if source == nil, visible(view, in: window) { source = view }
@@ -151,17 +140,3 @@ extension AppleShareDecoder.Request {
     image.draw(in: CGRect(origin: .zero, size: size))
   }
 }
-
-@MainActor func renderSharePicture(_ view: UIView) -> UIImage {
-  let format = UIGraphicsImageRendererFormat.preferred()
-  format.scale = view.traitCollection.displayScale
-  return UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { context in
-    if !view.drawHierarchy(in: view.bounds, afterScreenUpdates: true) {
-      context.cgContext.clear(view.bounds)
-      view.layer.render(in: context.cgContext)
-    }
-  }
-}
-
-@MainActor @inline(__always)
-private func resolvedSceneImage<T: UIImageView>(_ view: T) -> UIImage? { view.image }

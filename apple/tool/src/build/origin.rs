@@ -25,6 +25,7 @@ pub(super) struct Origin {
     pub(super) account: Option<String>,
     pub(super) account_images: bool,
     pub(super) account_sources: bool,
+    pub(super) account_secrets: bool,
     pub(super) account_gestures: bool,
     pub(super) account_clipboard: bool,
     pub(super) account_files: bool,
@@ -191,11 +192,6 @@ pub(super) fn select_collection(
         origin.account_images = crate::selection::native(&plan.0, "Image");
         origin.account_sources = !exact_core_plan::app_sources(&plan.0).is_empty()
             && plan.1.compiled_app_root().join("app.ts").is_file();
-        // The account host runs `app.ts` without a secret store.
-        reject_if!(origin.account_sources
-            && exact_js_ts_build::calls::imports_secrets(plan.1.compiled_app_root()) =>
-            refusal(source, origin.range, "An iOS app with an account collection cannot load \
-                `exact:secrets`. Remove the import from `app.ts`.".into()));
     } else {
         reject_if!(!qualify => origin.account_required(source));
         reject_if!(crate::selection::paste(&plan.0) =>
@@ -280,6 +276,7 @@ impl Origin {
                             account: None,
                             account_images: false,
                             account_sources: false,
+                            account_secrets: false,
                             account_files: false,
                             account_windows: false,
                             account_gestures: false,
