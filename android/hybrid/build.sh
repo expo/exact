@@ -80,12 +80,16 @@ fi
 # The steps have a descriptor of their own. R8 and other tools print notes to standard output.
 exec 3>&1
 [ "$report" = 1 ] || exec > /dev/null
-# Cargo is silent for minutes when a tool is new. A caller can capture standard output.
+# Cargo is silent for minutes when a tool is new or the checkout has moved. A caller can capture
+# standard output.
 compile_tools() {
-    if [ ! -x "${CARGO_TARGET_DIR:-$root/target}/host-dev/exact-core-link" ]; then
-        echo "Compiling the build tools. This takes a few minutes, and later builds reuse them." >&3
+    tools="${CARGO_TARGET_DIR:-$root/target}/host-dev"
+    revision=$(git -C "$root" rev-parse HEAD 2>/dev/null || true)
+    if [ ! -x "$tools/exact-core-link" ] || [ "$revision" != "$(cat "$tools/.revision" 2>/dev/null)" ]; then
+        echo "Compiling the build tools. This can take a few minutes, and later builds reuse them." >&3
     fi
-    cargo build --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev --bins "$@"
+    cargo build --quiet --offline --manifest-path "$root/Cargo.toml" --profile host-dev --bins "$@" || return
+    echo "$revision" > "$tools/.revision"
 }
 host_tool() (
     name=$1

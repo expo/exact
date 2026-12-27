@@ -895,7 +895,13 @@ fn run_lines(
                     Step::Scroll { .. } => Op::Input(Event::Reveal { node }),
                     _ => Op::TestPointerMount(node),
                 };
-                let refusal = match call(client, op)? {
+                let answer = match call(client, op)? {
+                    Answer::TestScrollPort { horizontal } => {
+                        drag::scroll(client, step, node, horizontal)?
+                    }
+                    answer => answer,
+                };
+                let refusal = match answer {
                     Answer::Verdict(Verdict::Accepted) => {
                         settle(client)?;
                         continue;
