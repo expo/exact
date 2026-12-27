@@ -6,6 +6,7 @@ readings_ms = [692, 656, 701, 669, 655]
 gate = true
 package = "exact-linux"
 paths = [
+  "apple/tool/tests/navigation/visit_picker.contract",
   "host/linux",
   "contract/tests/fixtures/account/password-auth.json",
   "delivery/tests/common/mod.rs",
@@ -40,6 +41,7 @@ paths = [
   "apps/vector-swarm",
   "apps/web-fixture/data",
   "modules/rust-runtime",
+  "modules/schema/src/local/install/process/build.contract",
   "vector/tests/dashes",
 ]
 reason = "The Linux desktop tests that open Hello, the notes release, the notes assistant or the web data fixture. Many units select these apps, so a change to one runs only the desktop tests that open it."

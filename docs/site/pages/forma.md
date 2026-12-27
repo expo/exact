@@ -179,7 +179,7 @@ A dial with `runtime` can change while the app runs, so a slider can set the hue
 forma appearance
 
 dials
-  hue: number = 295  in 0..360  step=1  runtime
+  hue: number = 295  in 0..360  step=1  runtime persist
 
 theme
   bg.page = light-dark(oklch(0.985 0.005 hue), oklch(0.17 0.015 hue))
@@ -201,7 +201,9 @@ component App:
         text `Hue ${dial("hue")}`
 ```
 
-`setDial` keeps the value in the range and rounds it to a step. A value that is not a number changes nothing. An action reads the value from before it ran, so it cannot read `dial("hue")` after it sets it (`analyze-read-after-assign`). The app opens with the default each time.
+`setDial` keeps the value in the range and rounds it to a step. A value that is not a number changes nothing. An action reads the value from before it ran, so it cannot read `dial("hue")` after it sets it (`analyze-read-after-assign`).
+
+`persist` keeps the choice, by the rules of [`state … persist`](data.md#save-a-small-value): the web keeps it in the browser's `localStorage` under `app.id`, and each page opens in the saved colours from its first frame. Without the word the app opens with the default each time. A kept value stays when a later release has another default. To offer a reset, set the default again with `setDial`.
 
 Only colours can follow the dial, through the hue and the chroma of `oklch()`:
 
@@ -210,7 +212,7 @@ Only colours can follow the dial, through the hue and the chroma of `oklch()`:
 
 A token, together with its `pair`, can follow one such dial. A token that replaces a colour role, such as `AccentColor`, cannot follow one yet. `contract forma check` checks the contrast of each `pair` at every value of the dial.
 
-A run-time dial runs on the web only. `exact check` refuses it on iOS, Android, macOS, Linux and Windows.
+A run-time dial runs on the web and on Linux. `exact check` refuses it on iOS, Android, macOS and Windows. A Linux app saves a kept value in a file of its own, and its first frame has the saved colours.
 
 ## Component parameters
 

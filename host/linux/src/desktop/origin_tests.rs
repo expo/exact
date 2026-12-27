@@ -1,6 +1,9 @@
 use super::*;
 use futures_channel::mpsc::UnboundedReceiver;
 
+#[path = "origin_tests/menus.rs"]
+mod menus;
+
 pub(in crate::desktop) type Pages = UnboundedReceiver<Result<Frame, String>>;
 
 #[track_caller]
@@ -63,6 +66,8 @@ pub(in crate::desktop) fn channels(
         scale: 1,
         whole: false,
         drain_on_close: true,
+        #[cfg(feature = "event-streams")]
+        streams: String::new(),
         settings: None,
         system: Default::default(),
         entry,
@@ -200,10 +205,10 @@ component Notebook:
         // Every control has the same name and value. Only the visit changed.
         assert_ne!(second.back, Some(back));
         let current = second.back.unwrap();
-        send(Action::Editor(field, 1, true));
+        send(Action::Editor(field, 1, true, None));
         send(Action::Edit(field, 1, "old".into()));
         send(Action::Submit(field, 1));
-        send(Action::Editor(field, 1, false));
+        send(Action::Editor(field, 1, false, None));
         send(Action::Press(target(&first, "Done").unwrap()));
         send(Action::Back(back));
         send(Action::Size(520, 480));
@@ -285,22 +290,22 @@ component Notebook:
             let first = wait_for(input, pages, |f| target(f, "Title").is_some());
             let t = target(&first, "Title").unwrap();
             send(Action::Presented(first.receipt.id));
-            send(Action::Editor(t, 1, true));
+            send(Action::Editor(t, 1, true, None));
             send(Action::Edit(t, 1, "A".into()));
             send(Action::Edit(t, 2, "Ash".into()));
-            send(Action::Editor(t, 1, false));
-            send(Action::Editor(t, 1, false));
-            send(Action::Editor(t, 1, true));
-            send(Action::Editor(t, 2, true));
-            send(Action::Editor(t, 1, false));
+            send(Action::Editor(t, 1, false, None));
+            send(Action::Editor(t, 1, false, None));
+            send(Action::Editor(t, 1, true, None));
+            send(Action::Editor(t, 2, true, None));
+            send(Action::Editor(t, 1, false, None));
             send(Action::Edit(t, 3, "other".into()));
             send(Action::Edit(t, 4, "Ash".into()));
-            send(Action::Editor(t, 2, false));
+            send(Action::Editor(t, 2, false, None));
             send(Action::Size(520, 470));
             let log = wait_for(input, pages, |f| f.size == (520, 470));
             assert!(target(&log, "Events: F+tCAshB-tF+tB-t").is_some());
             send(Action::Presented(log.receipt.id));
-            send(Action::Editor(t, 3, true));
+            send(Action::Editor(t, 3, true, None));
             send(Action::Edit(t, 5, "Oak".into()));
             send(Action::Submit(t, 3));
         },
@@ -359,18 +364,18 @@ component Notebook:
             let first = page(pages);
             let field = target(&first, "Title").unwrap();
             send(Action::Presented(first.receipt.id));
-            send(Action::Editor(field, 1, true));
+            send(Action::Editor(field, 1, true, None));
             send(Action::Edit(field, 1, "clear".into()));
             send(Action::Submit(field, 1));
-            send(Action::Editor(field, 1, false));
+            send(Action::Editor(field, 1, false, None));
             send(Action::Size(510, 470));
             let cleared = wait_for(input, pages, |f| f.size == (510, 470));
             assert_eq!(cleared.url, "/");
             assert!(target(&cleared, "Blurs: 1").is_some());
             send(Action::Presented(cleared.receipt.id));
-            send(Action::Editor(field, 2, true));
+            send(Action::Editor(field, 2, true, None));
             send(Action::Edit(field, 2, "leave".into()));
-            send(Action::Editor(field, 2, false));
+            send(Action::Editor(field, 2, false, None));
             send(Action::Size(520, 470));
             let done = wait_for(input, pages, |f| f.size == (520, 470));
             assert_eq!(done.url, "/done");
@@ -402,7 +407,7 @@ fn seeded_collection_commands_recheck_the_winner_and_save_before_close() {
             assert!(!list.commands.owns(save, Some(&key)));
             assert!(list.commands.owns(save, None));
             send(Action::Presented(list.receipt.id));
-            send(Action::Editor(field, 1, true));
+            send(Action::Editor(field, 1, true, None));
             send(Action::Edit(field, 1, "Ma".into()));
             send(Action::Command(first, Some(key.clone())));
             send(Action::Command(first, None));
@@ -671,10 +676,32 @@ fn seeded_collection_files_publish_only_accepted_selections() {
         |frame, input| {
             let save = frame.controls.iter().find(|c| c.name == "Save").unwrap();
             let chosen = forms::files::tests::pick(input, save, vec![two, one], None);
-            assert_eq!(chosen.unwrap(), "2 files selected");
+            assert_eq!(chosen.unwrap().unwrap(), "2 files selected");
         },
     );
     assert_eq!(saved, ["two.txt+one.txt"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_files_report_a_failed_copy_to_the_error_action_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let one = folder.path().join("one.txt");
+    std::fs::write(&one, "1").unwrap();
+    let saved = saved_by_controls(
+        r#"  action record(files: Picked[]):
+    write notes.add(Note(title="picked", updatedAt=1))
+  action failedImport(message: string):
+    write notes.add(Note(title=message, updatedAt=1))"#,
+        r#"input type="file" multiple input=record change=record error=failedImport aria-label="Save""#,
+        |frame, input| {
+            let save = frame.controls.iter().find(|c| c.name == "Save").unwrap();
+            let chosen = vec![one, folder.path().join("missing.txt")];
+            let answer = forms::files::tests::pick(input, save, chosen, None);
+            assert_eq!(answer, Ok(None));
+        },
+    );
+    assert_eq!(saved, ["copy-failed"]);
 }
 
 #[cfg(feature = "commands")]
@@ -692,6 +719,7 @@ fn seeded_collection_files_allow_a_caption_without_writing_a_row() {
                 .unwrap();
             let name =
                 forms::files::tests::pick(input, control, vec![file.path().into()], None).unwrap();
+            let name = name.unwrap();
             assert_eq!(name, file.path().file_name().unwrap().to_str().unwrap());
         },
     );
@@ -794,16 +822,68 @@ fn seeded_collection_dialogs_keep_accepted_writes_and_reject_retired_presses() {
 
 #[cfg(feature = "commands")]
 #[test]
+fn seeded_a_close_call_clears_the_item_of_a_collection_dialog() {
+    let project = tempfile::tempdir().unwrap();
+    let source = include_str!("../../../../apps/notes/fixtures/local/app.contract")
+        .replace(
+            "  action add:",
+            r#"  state pending: string? = none
+  derive target = match pending { case some(id) => id, case none => "none" }
+  action ask:
+    pending = some("A12")
+  action leave:
+    close("remove")
+  action finish:
+    write notes.add(Note(title=`Closed ${target}`, updatedAt=1))
+  action add:"#,
+        )
+        .replace(
+            r#"button "Add note" press=add testId="add""#,
+            r#"button "Ask" press=ask
+        text `Item ${target}`
+        dialog id="remove" bind=pending close=finish width=340 height=300 aria-label="Remove?":
+          button "Leave" press=leave"#,
+        );
+    device(
+        project.path(),
+        &source,
+        LaunchUrl::default(),
+        |input, pages| {
+            let send = |a| input.send(a).unwrap();
+            // The item is `none` again after each close, so the next press opens the dialog.
+            for _ in 0..2 {
+                let list = wait_for(input, pages, |f| {
+                    f.dialog.is_none() && target(f, "Ask").is_some()
+                });
+                send(Action::Presented(list.receipt.id));
+                send(Action::Press(target(&list, "Ask").unwrap()));
+                let dialog = wait_for(input, pages, |f| f.dialog.is_some());
+                send(Action::Presented(dialog.receipt.id));
+                send(Action::Press(target(&dialog, "Leave").unwrap()));
+            }
+            wait_for(input, pages, |f| {
+                let closed = |c: &&Control| c.name == "Closed A12";
+                f.dialog.is_none() && f.controls.iter().filter(closed).count() == 2
+            });
+        },
+    );
+}
+
+#[cfg(feature = "commands")]
+#[test]
 fn seeded_collection_dialogs_reopen_in_place_and_keep_a_write_if_close_refuses() {
     let project = tempfile::tempdir().unwrap();
-    let extra = "    write notes.add(Note(title=\"Overflow\", updatedAt=1))\n".repeat(8);
+    let extra = "      write notes.add(Note(title=\"Overflow\", updatedAt=1))\n".repeat(8);
     let source = include_str!("../../../../apps/notes/fixtures/local/app.contract")
         .replace("  action add:", &format!(r#"  action reopen:
     close("ask")
     showModal("ask")
+  state kept = false
   action keep:
+    kept = true
     write notes.add(Note(title="Kept", updatedAt=1))
   action overflow:
+    if kept:
 {extra}  action add:"#))
         .replace(r#"button "Add note" press=add testId="add""#, r#"button "Ask" commandfor="ask" command="show-modal" -exact-menu="file" aria-keyshortcuts="Control+S"
         dialog id="ask" role="alertdialog" aria-label="Save?" cancel=reopen close=overflow:
@@ -1127,7 +1207,7 @@ fn seeded_notebook_script_recovers_and_closing_still_saves_the_note() {
             let field = target(&first, "New note").unwrap();
             let send = |action| input.send(action).unwrap();
             send(Action::Presented(first.receipt.id));
-            send(Action::Editor(field, 1, true));
+            send(Action::Editor(field, 1, true, None));
             send(Action::Edit(field, 1, "fail".into()));
             let failed = wait_for(input, pages, |f| target(f, "Preview failed").is_some());
             send(Action::Presented(failed.receipt.id));
@@ -1207,120 +1287,6 @@ fn after(
     let frame = wait_for(input, pages, ready);
     input.send(Action::Presented(frame.receipt.id)).unwrap();
     frame
-}
-
-#[cfg(feature = "context-menus")]
-const ROW_MENUS: &str = r#"type Note = {
-  id: string,
-  title: string,
-}
-collection notes: Note key id origin:
-  order (id)
-component Notebook:
-  state added = 0
-  state asked = "none"
-  state locked = false
-  action add:
-    write notes.add(Note(title=`Note ${added}`))
-    added = added + 1
-  action ask(title: string):
-    asked = title
-    if locked:
-      preventDefault()
-  action lock:
-    locked = true
-  action rename:
-    asked = asked + " renamed"
-  view:
-    column:
-      button "Add" press=add
-      button "Lock" press=lock
-      button "Options" popovertarget="tools"
-      text (pending(notes) ? "Reading" : `Added ${added}`)
-      text `Asked ${asked}`
-      text (locked ? "Locked" : "Open")
-      list virtualized=true height=96 estimated-item-height=48:
-        for note in notes:
-          button note.title height=48 press=lock contextmenu=ask(note.title) contextPopover="tools"
-      column id="tools" popover="auto" role="menu" position="absolute":
-        button "Rename" role="menuitem" press=rename popovertarget="tools" popovertargetaction="hide"
-"#;
-
-#[cfg(feature = "context-menus")]
-#[test]
-fn seeded_collection_rows_have_context_menus_after_scrolling() {
-    let root = tempfile::tempdir().unwrap();
-    device(
-        root.path(),
-        ROW_MENUS,
-        LaunchUrl::default(),
-        |input, pages| {
-            let open = |f: &Frame| target(f, "Rename").is_some();
-            let rows = |f: &Frame| -> Vec<(Target, String)> {
-                let row = |c: &&Control| c.name.starts_with("Note ");
-                let rows = f.controls.iter().filter(row);
-                rows.map(|c| (c.target, c.name.clone())).collect()
-            };
-            let mut frame = after(input, pages, Action::Wake, |f| {
-                target(f, "Added 0").is_some()
-            });
-            for _ in 0..20 {
-                input
-                    .send(Action::Press(target(&frame, "Add").unwrap()))
-                    .unwrap();
-            }
-            frame = after(input, pages, Action::Wake, |f| {
-                target(f, "Added 20").is_some() && rows(f).len() > 3
-            });
-            assert!(!open(&frame));
-            let list = |f: &Frame| f.controls.iter().find(|c| c.port.is_some()).unwrap().target;
-
-            // The first row leaves the list and returns under a new generation.
-            let (first, title) = rows(&frame)[0].clone();
-            let shows = |f: &Frame| rows(f).iter().any(|(_, name)| *name == title);
-            for (offset, shown) in [(480., false), (0., true)] {
-                let at = exact_engine_api::ScrollPosition {
-                    offset,
-                    maximum: 864.,
-                };
-                let scroll = Action::Scroll(list(&frame), at);
-                frame = after(input, pages, scroll, |f| shows(f) == shown);
-            }
-            let again = rows(&frame);
-            let (row, _) = again.iter().find(|(_, name)| *name == title).unwrap();
-            assert_ne!(*row, first);
-
-            input.send(Action::Context(first, [9, 9, 0, 0])).unwrap();
-            frame = after(input, pages, Action::Size(539, 480), |f| f.size.0 == 539);
-            assert!(!open(&frame) && target(&frame, "Asked none").is_some());
-
-            let asked = format!("Asked {title}");
-            frame = after(input, pages, Action::Context(*row, [9, 200, 0, 0]), open);
-            assert!(target(&frame, &asked).is_some());
-
-            let item = frame.controls.iter().find(|c| c.name == "Rename").unwrap();
-            let choose = Action::Menu(item.target, item.menu.clone().unwrap(), None);
-            frame = after(input, pages, choose, |f| !open(f));
-            assert!(target(&frame, &format!("{asked} renamed")).is_some());
-
-            // A button of the page opens the same menu, and a click outside closes it.
-            let options = frame.controls.iter().find(|c| c.name == "Options").unwrap();
-            let show = Action::Menu(options.target, options.menu.clone().unwrap(), None);
-            frame = after(input, pages, show, open);
-            let (visit, serial) = frame.layers.shown();
-            let outside = Action::Dismiss(visit, serial, 0);
-            frame = after(input, pages, outside, |f| !open(f));
-
-            let lock = Action::Press(target(&frame, "Lock").unwrap());
-            frame = after(input, pages, lock, |f| target(f, "Locked").is_some());
-            let (row, title) = rows(&frame)[1].clone();
-            let asked = format!("Asked {title}");
-            frame = after(input, pages, Action::Context(row, [9, 200, 0, 0]), |f| {
-                target(f, &asked).is_some()
-            });
-            assert!(!open(&frame), "`preventDefault()` keeps the menu closed");
-        },
-    );
 }
 
 #[cfg(feature = "context-menus")]
@@ -1457,38 +1423,6 @@ impl Shown {
         self.view.held = false;
         self.settle();
     }
-}
-
-#[cfg(feature = "context-menus")]
-#[test]
-fn seeded_a_collection_menu_opens_for_what_its_action_left() {
-    let root = tempfile::tempdir().unwrap();
-    let (channels, _pages) = channels(
-        LaunchUrl::default(),
-        #[cfg(feature = "commands")]
-        true,
-    );
-    let mut shown = Shown::open(root.path(), &channels);
-    let menus = |shown: &Shown| shown.view.menus.stack.len();
-
-    // The press renames its own button.
-    shown.press("Options");
-    assert!(shown.find("Choices").is_some());
-    assert_eq!(menus(&shown), 1);
-    shown.input(Action::Dismiss(0, 0, 0));
-
-    let context = |t| Action::Context(t, [9, 9, 0, 0]);
-    let note = shown.find("Note").unwrap();
-    shown.input(context(note));
-    assert_eq!(menus(&shown), 1);
-    assert!(shown.find("Pressed asked").is_some());
-    shown.input(Action::Dismiss(0, 0, 0));
-
-    // The engine has replaced the element, so its action is dropped.
-    let turn = Action::Press(shown.find("Turn").unwrap());
-    shown.behind([turn, context(note)]);
-    assert!(shown.find("Other").is_some());
-    assert_eq!(menus(&shown), 0);
 }
 
 #[cfg(feature = "context-menus")]

@@ -40,6 +40,8 @@ mod run_time_dial;
 mod signing;
 #[path = "table/states.rs"]
 mod states;
+#[path = "table/streams.rs"]
+mod streams;
 mod support;
 #[path = "table/undescribed.rs"]
 mod undescribed;
@@ -914,6 +916,43 @@ fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() 
             findings.contains("motion") && findings.contains(works),
             "{host}: {findings}"
         );
+    }
+}
+
+#[test]
+fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
+    let source = r#"component App:
+  state away = false
+  action next:
+    focus("next")
+  action grade:
+    away = true
+    motion("card", then=next)
+  view:
+    column:
+      button "Grade" press=grade
+      button "Next" id="next" press=grade
+      box id="card" width=48 height=48 opacity=(away ? 0 : 1) transition="opacity 200ms ease"
+"#;
+    let app = br#"{"app":{"id":"com.example.deck","name":"Deck"}}"#;
+    for (host, works) in [
+        ("web", None),
+        ("ios", Some("a gated task's `after(ms, action)`")),
+        ("macos", Some("a gated task's `after(ms, action)`")),
+        ("android", Some("a gated task's `after(ms, action)`")),
+        ("linux", Some("a gated task's `after(ms, action)`")),
+        ("windows", Some("do what `next` does in this action")),
+    ] {
+        let files: [(&str, &[u8]); 2] = [("app.contract", source.as_bytes()), ("app.json", app)];
+        let out = run(&format!("exact check {host} app.contract"), &files).0;
+        let findings = format!("{:?}", out.findings);
+        assert_eq!(out.exit_code == 0, works.is_none(), "{host}: {findings}");
+        if let Some(works) = works {
+            assert!(
+                findings.contains("motion") && findings.contains(works),
+                "{host}: {findings}"
+            );
+        }
     }
 }
 

@@ -220,7 +220,7 @@ const twoLines = {
   texts: ['Listening Audio on front, transcript on back', 'Listening Transcript on front'],
   value: 'listening', attributes: [],
 };
-test('an option shows its title and the line under it on one line', async () => {
+test('an option with a line under its title keeps one text, with a space between them', async () => {
   await page('select-lines', async (e, send) => {
     expect(await optionLines(e)).toEqual(twoLines);
     await pointer(e, send, '[data-testid=revise]');
@@ -232,9 +232,9 @@ test('an option shows its title and the line under it on one line', async () => 
 });
 test('two texts without a space between them fail that check', async () => {
   // The page prints the text, and its script writes it again.
-  const joined = s => ['\t\n', '\\t\\n'].reduce((s, end) => once(s, `Listening${end}Transcript`, 'ListeningTranscript'), s);
+  const joined = s => once(s, 'text:text.slice(0,line)', 'text:text.slice(0,line-2)').replaceAll('\t\n</span>', '</span>');
   const {texts} = await page('select-lines', optionLines, joined);
-  expect(texts).toEqual([twoLines.texts[0], 'ListeningTranscript on front']);
+  expect(texts).toEqual(twoLines.texts.map(text => text.replace('Listening ', 'Listening')));
 });
 async function key(send,key,code,number){await send('Input.dispatchKeyEvent',{type:'keyDown',key,code,windowsVirtualKeyCode:number,...(key==='Enter'?{text:'\r'}:{})});await send('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode:number})}
 async function pointer(e,send,selector,fraction=0.5){const [x,y]=await e(`(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return [b.x+8+(b.width-16)*${fraction},b.y+b.height/2]})()`);await send('Input.dispatchMouseEvent',{type:'mousePressed',x,y,button:'left',clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',x,y,button:'left',clickCount:1})}
@@ -569,3 +569,38 @@ for (const [name, shown, heard] of [
     expect(await filters(page)).toEqual([shown, heard]);
   } finally { await page.close(); }
 });
+async function suggestions(e, send) {
+  const chosen = () => e(`document.querySelector('[data-testid=chosen]').textContent`);
+  const offered = id => e(`[...document.querySelector('[data-testid=${id}]').list.options].map(o => o.value)`);
+  const slider = `document.querySelector('[data-testid=goal]')`;
+  // The browser marks each suggestion, so the slider without its list is another picture.
+  const picture = async () => {
+    const clip = await e(`(r => ({x: r.x, y: r.y - 8, width: r.width, height: r.height + 16, scale: 1}))(${slider}.getBoundingClientRect())`);
+    return (await send('Page.captureScreenshot', {clip})).data;
+  };
+  const marked = await picture();
+  await e(`${slider}.removeAttribute('list')`);
+  expect(await picture()).not.toBe(marked);
+  await e(`${slider}.setAttribute('list', document.querySelector('datalist').id)`);
+  expect(await picture()).toBe(marked);
+  expect(await e(`[...document.querySelectorAll('datalist')].map(n => n.getClientRects().length)`)).toEqual([0, 0]);
+  expect(await offered('goal')).toEqual(['5', '10', '15', '20', '25']);
+  // A mark moves nothing: each key moves by the step, and the ends hold.
+  await e(`${slider}.focus()`);
+  for (const [name, code, values] of [['ArrowRight', 39, [20, 25, 25]], ['ArrowLeft', 37, [20, 15, 10, 5, 5]]])
+    for (const value of values) {
+      await key(send, name, name, code);
+      expect(await chosen()).toBe(`${value} minutes, `);
+    }
+  // A field offers its suggestions, follows the state and takes any other text.
+  expect(await offered('fruit')).toEqual(['Apple', 'Pear']);
+  await pointer(e, send, '[data-testid=ripen]');
+  expect(await offered('fruit')).toEqual(['Apple', 'Pear', 'Plum']);
+  expect((await ax(send, '[data-testid=fruit]'))[0]).toMatchObject({role: 'combobox', name: 'Fruit'});
+  await e(`document.querySelector('[data-testid=fruit]').focus()`);
+  await send('Input.insertText', {text: 'Quince'});
+  expect(await chosen()).toBe('5 minutes, Quince');
+}
+test('a slider and a text field offer the suggestions of their datalists', () => page('suggestions', suggestions));
+test('a field that lost its list is refused', () =>
+  expect(page('suggestions', suggestions, s => once(once(s, ' list="fruits"', ''), 'list:"fruits",', ''))).rejects.toThrow(/null/));

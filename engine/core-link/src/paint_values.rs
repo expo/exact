@@ -4,7 +4,7 @@ use super::super::paint::{
     paints_layers, press_opacity_active, press_scale_active, shape::Radial, Gradient, LinearFill,
     PaintField, PaintOp, LAYERS,
 };
-use super::{literal_pair, resolve_role_pair};
+use super::{literal_pair, resolve_role_pair, Roles};
 use exact_core_plan::{binding_closed_values_with, BindingKey, GUARD_CALLS};
 use exact_kernel_style::style::relative;
 use exact_kernel_style::svg::filter::{FilterFn, FilterList};
@@ -42,7 +42,8 @@ pub(super) fn gradient(
 /// Bake both appearances once. The host only resolves the current appearance
 /// and Core Animation interpolates the kernel's premultiplied ramp.
 fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
-    use exact_kernel_style::gradient::{premultiplied_ramp, GradientKind, StopUnit};
+    use exact_color::ramp;
+    use exact_kernel_style::gradient::{GradientKind, StopUnit};
     let (axis, corner) = match g.kind {
         GradientKind::Linear(direction) => direction.axis(),
         GradientKind::Radial { .. } if LAYERS => ([0.; 2], false),
@@ -70,44 +71,10 @@ fn layer(g: &exact_kernel_style::gradient::Gradient) -> Option<LinearFill> {
         .iter()
         .any(|s| matches!(s.color, ColorValue::Wide(_)));
     let bake = |dark| {
-        let ramp = premultiplied_ramp(&g.resolved(dark));
-        let encode = |(pos, c): (f32, exact_kernel_style::Color)| [pos.to_bits(), c.0];
-        if (2..=max_stops).contains(&ramp.len()) {
-            return Some(ramp.into_iter().map(encode).collect::<Box<[_]>>());
-        }
-        if !has_wide || ramp.len() < 2 {
-            return None;
-        }
-        // Keep the end colours and both sides of each authored stop. Samples
-        // between coincident stops have no width on the painted line.
-        let mut keep = vec![0, ramp.len() - 1];
-        for stop in &g.stops {
-            let at = stop.at / 100.;
-            let first = ramp.partition_point(|s| s.0 < at);
-            let end = ramp.partition_point(|s| s.0 <= at);
-            if first == end {
-                return None;
-            }
-            keep.extend([first, end - 1]);
-        }
-        keep.sort_unstable();
-        keep.dedup();
-        if keep.len() > max_stops {
-            return None;
-        }
-        // Split the stretches with the most remaining interpolation samples.
-        while keep.len() < max_stops {
-            let Some((i, pair)) = keep
-                .windows(2)
-                .enumerate()
-                .filter(|(_, w)| w[1] > w[0] + 1 && ramp[w[0]].0 < ramp[w[1]].0)
-                .max_by_key(|(_, w)| w[1] - w[0])
-            else {
-                break;
-            };
-            keep.insert(i + 1, (pair[0] + pair[1]) / 2);
-        }
-        Some(keep.into_iter().map(|i| encode(ramp[i])).collect())
+        let resolved: Vec<_> = (g.resolved(dark).iter().map(|&(at, c)| (at, c.0))).collect();
+        let ramp = ramp::premultiplied(&resolved);
+        (has_wide || ramp.len() <= max_stops).then_some(())?;
+        ramp::thinned(&ramp, g.stops.iter().map(|s| s.at / 100.), max_stops)
     };
     let ramps = [bake(false)?, bake(true)?];
     match g.kind {
@@ -274,6 +241,13 @@ pub fn plan_uses_animations(p: &Plan) -> bool {
     animation_bindings(p).next().is_some()
 }
 
+/// Whether an element can play keyframes after its removal.
+pub fn plan_uses_exits(p: &Plan) -> bool {
+    active_bindings(p, &[StyleId::ExitAnimation])
+        .next()
+        .is_some()
+}
+
 pub fn animation_bindings(p: &Plan) -> impl Iterator<Item = BindingsId> + '_ {
     active_bindings(p, &[StyleId::Animation, StyleId::ExitAnimation])
 }
@@ -437,7 +411,7 @@ pub(super) fn parse(
     k: StyleId,
     f: PaintField,
     v: &Value,
-    allow_roles: bool,
+    allow_roles: Roles,
 ) -> Option<PaintOp> {
     // The vector catalogue bakes these literals, so the scene carries neither.
     // Admission limits a percentage to a gradient, and a reference to a host that draws one.
@@ -463,6 +437,7 @@ pub(super) fn parse(
     let mut patch = StyleProps::default();
     let resolved = v
         .as_str()
+        .filter(|s| !allow_roles.keeps_name(p, s))
         .and_then(|s| exact_core_plan::theme_paint_value(p, k, s));
     let v = resolved.as_ref().unwrap_or(v);
     if v.as_str().is_some_and(|s| {
@@ -508,8 +483,8 @@ pub(super) fn parse(
     Some(match f {
         F::Tint => PaintOp::tint(match patch.tint_color {
             None => Tint::Current,
-            Some(ColorValue::Role(id)) if allow_roles => Tint::Role(id + 1),
-            Some(ColorValue::Platform(pid)) if !allow_roles => {
+            Some(ColorValue::Role(id)) if allow_roles.keeps(p, id) => Tint::Role(id + 1),
+            Some(ColorValue::Platform(pid)) if allow_roles != Roles::Scene => {
                 Tint::Pair(literal_pair(roles::platform(pid)?.fallback)?)
             }
             Some(c) => Tint::Pair(pair(c)?),
@@ -521,7 +496,9 @@ pub(super) fn parse(
             let colour = match svg {
                 SvgPaint::None => VectorColor::None,
                 SvgPaint::CurrentColor => VectorColor::Current,
-                SvgPaint::Color(ColorValue::Role(id)) if allow_roles => VectorColor::Role(*id + 1),
+                SvgPaint::Color(ColorValue::Role(id)) if allow_roles.keeps(p, *id) => {
+                    VectorColor::Role(*id + 1)
+                }
                 SvgPaint::Color(c) => VectorColor::Pair(pair(*c)?),
                 SvgPaint::Url(..) if baked.is_some() => VectorColor::None,
                 _ => return None,
@@ -582,7 +559,7 @@ fn parse_row(
     f: PaintField,
     k: StyleId,
     patch: &StyleProps,
-    allow_roles: bool,
+    allow_roles: Roles,
 ) -> Option<PaintOp> {
     use exact_kernel_style::style::roles;
     use PaintField as F;
@@ -622,18 +599,23 @@ fn parse_row(
         (field, RowValue::ColorValue(colour)) => {
             let supports_roles = matches!(field, F::Background | F::Border(_));
             let colour = match colour {
-                ColorValue::Platform(pid) if !allow_roles || !supports_roles => {
+                ColorValue::Platform(pid) if allow_roles != Roles::Scene || !supports_roles => {
                     roles::platform(pid)?.fallback
                 }
                 other => other,
             };
             let pair = match colour {
-                ColorValue::Role(role) if allow_roles && supports_roles => {
-                    return Some(PaintOp::role(field, role + 1))
+                ColorValue::Role(role) if supports_roles && allow_roles.keeps(p, role) => {
+                    let marked = allow_roles != Roles::Scene && dims(p, role);
+                    return Some(if marked {
+                        PaintOp::accent_role(field, role + 1)
+                    } else {
+                        PaintOp::role(field, role + 1)
+                    });
                 }
                 ColorValue::Role(role) => {
                     let pair = resolve_role_pair(p, role)?;
-                    if supports_roles && roles::follows_accent(role, false) && presents(p) {
+                    if supports_roles && dims(p, role) {
                         return match field {
                             F::Background => Some(PaintOp::accent_background(pair)),
                             F::Border(i) => Some(PaintOp::accent_border(i, pair)),
@@ -655,8 +637,10 @@ fn parse_row(
     }
 }
 
-fn presents(p: &Plan) -> bool {
-    exact_core_plan::dialog_commands_required(p)
-        || exact_core_plan::needs_dialogs(p)
-        || exact_core_plan::route_sheets(p)
+/// Whether UIKit draws a role in the tint and a presentation of the plan can dim it.
+fn dims(p: &Plan, role: u8) -> bool {
+    exact_kernel_style::style::roles::follows_accent(role, false)
+        && (exact_core_plan::dialog_commands_required(p)
+            || exact_core_plan::needs_dialogs(p)
+            || exact_core_plan::route_sheets(p))
 }

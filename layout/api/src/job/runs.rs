@@ -1,0 +1,148 @@
+//! Which runs of a cold pass share a serial, so that the records below hold what each asked.
+use super::*;
+use crate::no_std_collections::HashSet;
+use core::num::NonZeroU64;
+
+/// For each run of a cold pass, which counted on from this serial, the serial it shares with
+/// another run of its box, or 0.
+#[derive(Clone, Copy)]
+pub(crate) struct Shared<'a>(
+    pub(crate) u64,
+    pub(crate) &'a [u64],
+    pub(crate) &'a Measured,
+);
+
+impl Shared<'_> {
+    pub(super) fn with(self, run: u64) -> Option<u64> {
+        let at = run.checked_sub(self.0 + 1)?;
+        self.1.get(at as usize).copied().filter(|&run| run != 0)
+    }
+}
+
+/// The layouts that measured the height of a box's content, each with the layout the parent
+/// placed, where the records below the box hold what both asked.
+pub(crate) type Measured = HashSet<(FragmentId, FragmentId)>;
+
+impl ColdObs {
+    /// The space in which the parent measured the height of the child's content.
+    pub fn content_space(&self, arena: &FragmentArena) -> ConstraintSpace {
+        let mut space = arena.with_space(self.fragment, |_, space| *space);
+        space.fixed[1] = None;
+        space.available[1] = Available::MaxContent;
+        if self.parent_solver == Solver::Grid {
+            // The row has no height yet.
+            space.percent_basis[1] = None;
+        }
+        space
+    }
+}
+
+impl<T: LayoutTree> Asking<'_, T> {
+    /// The layout that measured the height of a box's content. The box has no height of its own,
+    /// so a layout without one answers for that.
+    pub(super) fn content_layout(&self, rec: &ColdObs) -> Option<FragmentId> {
+        let info = self.tree.node_info(rec.child);
+        let arena = &self.state.arena;
+        let cache = self.state.caches.get(&rec.child)?;
+        let asked = arena.intern_space_for(&rec.content_space(arena), info.deps, info.hints);
+        let layout = cache.lookup(rec.child_solver, CacheKind::Layout, (asked, info.epoch));
+        arena.release_space(asked);
+        layout.map(|(id, _)| id)
+    }
+
+    /// What `Shared` holds for a pass that counted on from `base`. `own` is the pass's own run
+    /// and the serial it shares. A run also shares one with the run that measured the box, where
+    /// that is known, and so do the runs of a child in both.
+    #[inline(never)]
+    pub(super) fn shared_runs(
+        &self,
+        records: &[ColdObs],
+        base: u64,
+        own: Option<(u64, u64)>,
+        measured: &[(FragmentId, u64)],
+    ) -> (Vec<u64>, Measured) {
+        let at = |run: u64| run.checked_sub(base + 1).map(|at| at as usize);
+        let mut shared = alloc::vec![0; (self.state.pass_serial - base) as usize];
+        if let Some((at, joins)) = own.and_then(|(run, joins)| Some((at(run)?, joins))) {
+            shared[at] = joins;
+        }
+        // A run is 0 where the parent found the layout again that an earlier run had made.
+        let mut noted = HashMap::new();
+        for &(layout, run) in measured {
+            let known = noted.entry(layout).or_insert(run);
+            *known = run.max(*known);
+        }
+        // The serial of each box below one that shares its runs in this pass.
+        let mut below = HashMap::new();
+        let mut shares = HashSet::new();
+        let mut joined = HashSet::new();
+        // A box's answer is recorded after what it asked.
+        for rec in records.iter().rev() {
+            let observed = self.state.caches.observation(&rec.child);
+            // Of a box without children, no record below it holds what was asked.
+            let below_it = || !self.tree.children(rec.child).is_empty();
+            let content = (rec.measure_unconstrained_block && below_it())
+                .then(|| self.content_layout(rec))
+                .flatten()
+                .map(|id| (id, noted.get(&id).copied()));
+            let Some(child_run) = rec.child_run.map(NonZeroU64::get) else {
+                // A box that did not run keeps the records it has.
+                let covers = |id| observed.is_some_and(|obs| obs.covers(id));
+                if let Some((id, _)) = content.filter(|&(id, _)| covers(id) && covers(rec.fragment))
+                {
+                    joined.insert((id, rec.fragment));
+                }
+                continue;
+            };
+            let Some(run) = at(child_run) else {
+                continue;
+            };
+            let joins = at(rec.parent_run).map(|at| shared[at]);
+            // A caller that shares nothing holds only what stands.
+            let stands = |o: &ObservedNode| o.standing != 0;
+            let asked = joins != Some(0) || observed.is_some_and(|obs| stands(obs));
+            let again = content.and_then(|(id, run)| {
+                let saved = || self.state.saved_by(self.tree, rec.child, id);
+                let covered = || Some(observed.filter(|obs| obs.covers(id))?.run_serial);
+                // One that this pass did not read is known only by the records that cover it.
+                let run = run.and_then(|run| (run != 0).then_some(run).or_else(saved));
+                Some((id, run.or_else(covered)?))
+            });
+            if !asked && again.is_none() {
+                continue;
+            }
+            let joins = joins.filter(|&run| run != 0);
+            let caller = Caller {
+                node: rec.parent,
+                solver: rec.parent_solver,
+                epoch: self.tree.epoch(rec.parent),
+                run: joins.unwrap_or(rec.parent_run),
+                joined: joins.is_some(),
+                earlier: joins.is_some_and(|run| run <= self.state.txn.run_before),
+                measuring: false,
+            };
+            if let Some(joins) = self.state.joins(rec.child, &caller).filter(|_| asked) {
+                shared[run] = joins;
+            }
+            // A box above shares its runs of this pass, and each asked this one.
+            if again.is_some() || shares.contains(&caller.run) && joins.is_some() {
+                // The records of an earlier run keep its serial.
+                let earlier = again.map(|(_, run)| run).filter(|&run| at(run).is_none());
+                let own = match shared[run] {
+                    0 => earlier.unwrap_or(child_run),
+                    joined => joined,
+                };
+                let serial = *below.entry(rec.child).or_insert(own);
+                shared[run] = serial;
+                shares.insert(serial);
+                if let Some((id, first)) = again.filter(|_| earlier.is_none_or(|e| e == serial)) {
+                    if let Some(first) = at(first) {
+                        shared[first] = serial;
+                    }
+                    joined.insert((id, rec.fragment));
+                }
+            }
+        }
+        (shared, joined)
+    }
+}

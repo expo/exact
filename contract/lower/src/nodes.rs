@@ -68,6 +68,18 @@ impl Lowerer<'_> {
                 *span,
             );
         }
+        let (player_attrs, player_children) = media::sources(
+            (tag, parent_tag),
+            !positional.is_empty() || attrs.iter().any(|a| a.name == "src"),
+            attrs,
+            children,
+            self.cx.shortcut_platform,
+            *span,
+        )?
+        .unzip();
+        let attrs = player_attrs.as_ref().unwrap_or(attrs);
+        let written_children = children;
+        let children = player_children.as_ref().unwrap_or(children);
         let capture_omissions = self
             .sites
             .as_ref()
@@ -97,7 +109,6 @@ impl Lowerer<'_> {
             )?
             .unzip();
         let attrs = bar_attrs.as_ref().unwrap_or(attrs);
-        let written_children = children;
         let children = bar_children.as_ref().unwrap_or(children);
         // Two layout refusals the compiler can make without measuring
         // (LLP 1017 P1c; the measured ones are bake's). Conservative:
@@ -106,7 +117,7 @@ impl Lowerer<'_> {
         // attribute of the same name replaces the style's (LLP 1017 P6).
         // @ref LLP 1084 D7 — a grouped list's sheet, under its classes.
         let (mut button_context, mut separated, mut acting, mut shadow_part) =
-            (None, false, None, None);
+            (None, None, None, None);
         let (mut sheet, mut unmarked) = (Vec::new(), None);
         if attrs
             .iter()
@@ -121,7 +132,7 @@ impl Lowerer<'_> {
         }
         let attrs = unmarked.as_ref().unwrap_or(attrs);
         // A `delete=` that nothing expanded does nothing (`lower-delete-row`).
-        let kept = swipe_rows::stray(attrs);
+        let kept = swipe_rows::stray(tag, attrs);
         let attrs = kept.as_ref().unwrap_or(attrs);
         // The props the tag's package declares, written on the tag, are the
         // module's; nothing below sees them, so a class's rows of the same
@@ -242,7 +253,7 @@ impl Lowerer<'_> {
         }
         // @ref LLP 1084 D7 — the platform's separator under a grouped row; a
         // native button row is the platform's control, under none.
-        let separated = separated && !native_button;
+        let separated = separated.filter(|_| !native_button);
         let sheet_len = sheet.len();
         let class_len = expanded.as_ref().map_or(0, Vec::len) + sheet_len;
         let expanded = match &mut expanded {
@@ -294,9 +305,7 @@ impl Lowerer<'_> {
                 if let Some(sites) = &mut self.sites {
                     sites.dialog_bind.get_or_insert(a.span);
                 }
-                if self.profile == Profile::Terminal
-                    || self.cx.shortcut_platform.is_some_and(|host| host != "web")
-                {
+                if self.profile == Profile::Terminal || self.cx.shortcut_platform == Some("tvos") {
                     return err("lower-attr-tag", "This host does not support dialog `bind`. Use an explicit confirmation view.", a.span);
                 }
                 let mut owner = arm;
@@ -503,15 +512,8 @@ impl Lowerer<'_> {
         options::check_nesting(tag, parent_tag, *span)?;
         // As written: the refusal of a `class` names it, not the rows it expands to.
         options::check_optgroup(tag, attrs, *span)?;
+        options::check_datalist(tag, parent_tag, positional, attrs, children, *span)?;
         controls::multiple::check_options(tag, expanded, children)?;
-        media::check_sources(
-            (tag, parent_tag),
-            !positional.is_empty() || attrs.iter().any(|a| a.name == "src"),
-            attrs,
-            children,
-            self.cx.shortcut_platform,
-            *span,
-        )?;
         let option_text = options::held_text(tag, positional, attrs, children, *span)?;
         let (positional, children) = match &option_text {
             Some((text, _)) => (std::slice::from_ref(text), &[][..]),
@@ -521,6 +523,7 @@ impl Lowerer<'_> {
         search::check_placement(tag, self.in_header, expanded)?;
         search::check_scopes(tag, self.in_header, expanded)?;
         controls::check_neutral_value(kind, expanded)?;
+        controls::check_suggestions(tag, kind, expanded)?;
         crate::overflow::check_clip_margin(tag, expanded)?;
         controls::check_link_interactions(tag, t.node_type, expanded)?;
         crate::tables::check(tag, parent_tag, self.in_dl_group, expanded, children, *span)?;
@@ -562,6 +565,7 @@ impl Lowerer<'_> {
                         rows: &|a| self.class_rows(a),
                         without_inherited: &|a| self.without_inherited(a),
                         cx: Some(&self.cx),
+                        follow: grouped::Follow::Never,
                     },
                     &self.declaration_arms,
                 )?);
@@ -580,6 +584,8 @@ impl Lowerer<'_> {
             }
             None => (expanded, children),
         };
+        let estimated = self.derived_estimate(tag, expanded, children);
+        let expanded = estimated.as_deref().unwrap_or(expanded);
         tags::validate_list(tag, expanded, *span)?;
         let grouped_list = grouped.is_some();
         self.check_collection(tag, expanded, children, *span, scope, grouped_list)?;
@@ -626,6 +632,7 @@ impl Lowerer<'_> {
         });
         let expanded = row_list.as_deref().unwrap_or(expanded);
         media::check_session(tag, expanded)?;
+        media::check_part(tag, expanded)?;
         crate::frames::check(tag, positional, expanded)?;
         let audio = media::audio_rows(tag, expanded, *span)?;
         let expanded = audio.as_deref().unwrap_or(expanded);
@@ -819,8 +826,8 @@ impl Lowerer<'_> {
                 IMPLIED,
             ));
         }
-        if separated {
-            let on = self.b.constant(&Value::Bool(true));
+        if let Some(row) = separated {
+            let on = self.b.constant(&Value::Bool(row));
             bindings.push(prop_row(
                 exact_kernel_style::PropId::GroupedRowSeparator,
                 on,
@@ -851,6 +858,16 @@ impl Lowerer<'_> {
             &mut bindings,
         );
         self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        // CSS Overflow 4 §5.1.1: a clamped text ends in an ellipsis. A browser draws it, and a
+        // native host reads it from this row.
+        if self.cx.native_scene && crate::shorthands::clamped(tag, expanded) {
+            let end = self.fixed(true, "ellipsis");
+            bindings.push(style_row(
+                exact_kernel_style::StyleId::TextOverflow,
+                end,
+                IMPLIED,
+            ));
+        }
         if tag == "time" && expanded.iter().any(|a| a.name == "format" && matches!(&a.value, Expr::Str(v, _) if matches!(v.as_str(), "relative" | "timer" | "countdown"))) {
             bindings.push(style_row(exact_kernel_style::StyleId::FontVariantNumeric, self.fixed(true, "tabular-nums"), IMPLIED));
         }
@@ -1341,6 +1358,8 @@ impl Lowerer<'_> {
             std::borrow::Cow::Owned(children)
         } else if option_text.is_some() {
             std::borrow::Cow::Borrowed(&[][..])
+        } else if let Some(children) = player_children {
+            std::borrow::Cow::Owned(children)
         } else {
             std::borrow::Cow::Borrowed(written_children.as_slice())
         };

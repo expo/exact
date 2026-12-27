@@ -65,6 +65,8 @@ impl<'a> Tree<'a> {
 }
 
 const CONSTANT_CHILDREN: &str = "Choose SVG children with literal component arguments and constants.";
+const ONE_IF: &str = "An `svg` can have one `if` that follows state, directly inside it and beside plain shapes only. Elsewhere keep the shape and hide it with a value: fill=(on ? colour : \"none\"), or r=(on ? 10 : 0).";
+const ONE_PATH: &str = "Draw the items as one `path` whose `d` a `fn` computes from the list: path d=dots(points), with fn dots(points: number[]) -> string = points.map(x => `M${x} 50h4`).join(\"\").";
 pub const SERIES_HINT: &str = r##"Overlay one absolutely positioned SVG per series, keyed by a stable series ID.
     column width=20 height=20 position="relative":
       for s in series key=s.id:
@@ -84,26 +86,20 @@ fn independent_path(plan: &Plan, root: NodesRow, body: &[(Place, u32, u32)]) -> 
         })
 }
 
-/// Name the unresolved read without evaluating the condition beside the compiler.
-fn operand(plan: &Plan, code: exact_plan::Code) -> String {
+/// The author's name for the first value that the condition reads.
+fn read_name(plan: &Plan, code: exact_plan::Code) -> Option<&str> {
     use exact_plan::{bytecode::instructions_of, Operand};
-    for instruction in instructions_of(plan.read_code_at(code).0) {
+    let name = instructions_of(plan.read_code_at(code).0).find_map(|instruction| {
         let exact_plan::bytecode::Instruction { op, args, .. } = instruction.unwrap();
-        if matches!(op, Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound | Opcode::LoadParam) {
-            return format!("not a constant: {op:?}");
-        }
-        for (field, arg) in op.operands().iter().zip(args) {
-            let id = arg as u32;
-            let name = match field {
-                Operand::Idx("slots") => plan.slot(exact_plan::SlotsId(id)).name,
-                Operand::Idx("derives") => plan.derive(exact_plan::DerivesId(id)).name,
-                Operand::Idx("resources") => plan.resource(exact_plan::ResourcesId(id)).name,
-                _ => continue,
-            };
-            return format!("not a constant: {op:?} `{}`", plan.str(name));
-        }
-    }
-    "selection kept as a region (constancy unknown)".into()
+        op.operands().iter().zip(args).find_map(|(field, arg)| match field {
+            Operand::Idx("slots") => Some(plan.slot(exact_plan::SlotsId(arg as u32)).name),
+            Operand::Idx("derives") => Some(plan.derive(exact_plan::DerivesId(arg as u32)).name),
+            Operand::Idx("resources") => Some(plan.resource(exact_plan::ResourcesId(arg as u32)).name),
+            _ => None,
+        })
+    })?;
+    // Expansion adds a suffix to the name of a component's own value.
+    plan.str(name).split(['#', '@']).next().filter(|name| !name.is_empty())
 }
 
 impl<const META: bool> Lowering<'_, META> {
@@ -116,20 +112,31 @@ impl<const META: bool> Lowering<'_, META> {
             if each && loops {
                 continue;
             }
-            let what = match (r.kind, value(plan, r.key)) {
-                (RegionKind::When, Value::Str(diagnostic)) => diagnostic.to_owned(),
-                (RegionKind::Each, _) => "a `for` loop inside an SVG".to_owned(),
-                _ => format!("{:?} condition: {}", r.kind, operand(plan, r.subject)),
+            if let (false, Value::Str(diagnostic)) = (each, value(plan, r.key)) {
+                self.refuse(site, diagnostic, CONSTANT_CHILDREN);
+                continue;
+            }
+            let what = match read_name(plan, r.subject) {
+                _ if each => "a `for` loop inside an SVG".to_owned(),
+                Some(name) => format!("an `if` on `{name}` inside an SVG"),
+                None => "an `if` inside an SVG, on a value that the build does not know".to_owned(),
             };
+            let ty = plan.node(NodesId(site)).node_type;
             let body = (Some(ArmsId(r.arms.start)), None);
-            let series = each
-                && self.catalogue.binds_shapes()
-                && regions.len() == 1
+            let series = regions.len() == 1
                 && at(&tree.nodes, place).is_empty()
                 && at(&tree.regions, body).is_empty()
-                && plan.node(NodesId(site)).node_type == NodeType::Svg as u8
+                && ty == NodeType::Svg as u8
                 && independent_path(plan, plan.node(NodesId(site)), at(&tree.nodes, body));
-            self.refuse(site, what, if series { SERIES_HINT } else { CONSTANT_CHILDREN });
+            let fix = match each {
+                _ if ty != NodeType::Svg as u8 && ty != NodeType::SvgGroup as u8 => CONSTANT_CHILDREN,
+                true if series => SERIES_HINT,
+                true => ONE_PATH,
+                false => ONE_IF,
+            };
+            // The first shape inside shows which `if` or `for` it is.
+            let first = at(&tree.nodes, body).first().map_or(site, |n| n.2);
+            self.refuse(first, what, fix);
         }
     }
 

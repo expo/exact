@@ -57,11 +57,20 @@ impl Hints {
     /// Take note of an input before the page gets it. Escape that closes a hint goes no further.
     pub(super) fn heed(&mut self, input: Input) -> Input {
         self.pressed = matches!(input, Input::Down(..) | Input::Context(_));
+        #[cfg(feature = "pointers")]
+        {
+            self.pressed |= matches!(input, Input::MouseDown(..));
+        }
         let closes = match input {
             Input::Stroke(key, ..) => {
                 self.keys = true;
                 let closing = ["Escape", "Enter", " ", "PageUp", "PageDown", "Home", "End"];
                 closing.contains(&key)
+            }
+            #[cfg(feature = "tray")]
+            Input::Typed(..) => {
+                self.keys = true;
+                false
             }
             _ if self.pressed => {
                 self.keys = false;

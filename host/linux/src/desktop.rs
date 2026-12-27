@@ -531,7 +531,7 @@ impl WindowState {
                     widget: native.widget.clone(),
                     rect: c.rect,
                     name: c.name.clone(),
-                    opacity: f64::from(c.meta.opacity.clamp(0., 1.)),
+                    opacity: native::hover::widget_opacity(&c),
                     part,
                 });
             }
@@ -610,9 +610,9 @@ impl WindowState {
         }
         #[cfg(feature = "providers")]
         if self.window.is_active() && frame.dialog.is_none() {
-            for command in frame.view_commands {
+            for mut command in frame.view_commands {
                 for child in self.widgets.values_mut().filter_map(|n| n.child.as_mut()) {
-                    if child.dispatch(&command) {
+                    if child.dispatch(&mut command) {
                         break;
                     }
                 }
@@ -749,7 +749,7 @@ struct Options {
     #[cfg(feature = "wayland-desktop")]
     text_input: bool,
     #[cfg(feature = "transfers")]
-    photos: api::photos::Photos,
+    drag: drag::Store,
     entry: LaunchUrl,
     system_titlebar: bool,
     skip_theme_row: bool,
@@ -788,6 +788,8 @@ struct Options {
     motion: Option<fn(&Window) -> Box<dyn motion::Play>>,
     reorder: bool,
     drain_on_close: bool,
+    #[cfg(feature = "event-streams")]
+    streams: String,
     settings: Option<settings::Store>,
     #[cfg(feature = "showcase")]
     sample_failure: Option<futures_channel::oneshot::Receiver<()>>,
@@ -848,8 +850,10 @@ impl Options {
             dev,
             hint_delays: app.hint_delays,
             #[cfg(feature = "transfers")]
-            photos: app.images.photos.clone(),
+            drag: drag::Store::new(app),
             settings: settings::open(plan, || data_dir(app)),
+            #[cfg(feature = "event-streams")]
+            streams: app.streams.clone(),
             #[cfg(feature = "reader")]
             pages: reader::App::shared(app),
             #[cfg(feature = "surfaces")]
@@ -1072,6 +1076,8 @@ async fn session(
         scale: window.scale_factor(),
         whole: false,
         drain_on_close,
+        #[cfg(feature = "event-streams")]
+        streams: options.streams,
         settings: options.settings,
         system,
         entry: options.entry,
@@ -1107,7 +1113,7 @@ async fn session(
         #[cfg(feature = "tray")]
         tray,
         #[cfg(feature = "transfers")]
-        transfers: drag::Controller::new(&root, input.clone(), options.photos),
+        transfers: drag::Controller::new(&root, input.clone(), options.drag),
         #[cfg(feature = "commands")]
         commands,
         gesture: options.gesture,

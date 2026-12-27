@@ -31,10 +31,11 @@ internal fun isCanvasTargetLive(
     generation: Int,
     rootOverride: Int = 0,
     captured: Boolean = false,
+    released: Boolean = false,
 ): Boolean {
     if (nodeId == 0) return false
     var node = scene.nodes[nodeId] ?: return false
-    if (node.generation != generation || (!captured && node.inert)) return false
+    if (node.generation != generation || (!captured && !released && node.inert)) return false
     val maxSteps = scene.nodes.size
     var steps = 0
     while (steps <= maxSteps) {
@@ -662,10 +663,10 @@ internal const val SCROLL_ENDED = 255
 
 internal class CanvasScrollReports(
     private val scene: SceneState, private val onEnd: (SceneNode, String) -> Unit = { _, _ -> },
-    private val onScrollReport: (Int, Float) -> Unit,
+    private val snaps: SnapChanges? = null, private val onScrollReport: (Int, Float) -> Unit,
 ) {
     private val moved = ArrayList<ScrollOwner>(1)
-    val owesEnd get() = moved.isNotEmpty()
+    val owesEnd get() = moved.isNotEmpty() || SNAP_CHANGES && snaps?.owes == true
     private var deferred: ScrollOwner? = null
     private var pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, ScrollOwner>() else null
     private var lastReported: ScrollOwner? = null
@@ -674,12 +675,16 @@ internal class CanvasScrollReports(
     private var writesQueuedAt = -1L
 
     /** Whether this movement is the first to owe a `scrollend`. A placed list reports its own. */
-    fun moved(node: SceneNode): Boolean = node.reportsScrollEnd &&
-        !(LIST_PLACEMENT && !node.reportsScrollX && scene.placements.owns(node)) &&
-        moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
+    fun moved(node: SceneNode): Boolean {
+        if (SNAP_CHANGES) snaps?.moved(node)
+        return node.reportsScrollEnd &&
+            !(LIST_PLACEMENT && !node.reportsScrollX && scene.placements.owns(node)) &&
+            moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
+    }
 
     /** The movement came to rest: `scrollend` runs once, however many frames it took. */
     fun end() {
+        if (SNAP_CHANGES) snaps?.rested()
         val rested = moved.mapNotNull { scene.nodes[it.id]?.takeIf(it::matches) }
         moved.clear()
         for (node in rested) {

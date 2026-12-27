@@ -30,12 +30,38 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 mod identity;
-use identity::{CHANGES, KINDS, LINK, READ_TEXT, WRITE_TEXT};
+use identity::{
+    CHANGES, DETECT, EXPIRES_IN, HAS_WEB_URL, KINDS, LINK, READ_TEXT, SENSITIVE, TOO_LARGE,
+    WRITE_TEXT,
+};
 pub use identity::{CORE, MAX_READ_BYTES, PACKAGE_ID, WRITE_HTML, WRITE_URL};
 
-/// The reader that the Android host calls. `ExactClipboard.kt` is the session adapter.
-pub const ANDROID_SOURCE: &str = include_str!("../android/ReadText.kt");
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_clipboard";
+
+/// The Kotlin that the Android host links for the operations of `linked`, each file with its name.
+/// `ExactClipboard.kt` is the session adapter.
+pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str)> {
+    let calls = |name: &str| linked.operations.iter().any(|op| op.name == name);
+    let mut sources = Vec::new();
+    if calls(READ_TEXT) {
+        sources.push(("ReadText.kt", include_str!("../android/ReadText.kt")));
+    }
+    if calls(WRITE_TEXT) || calls(WRITE_HTML) {
+        sources.push(("Write.kt", include_str!("../android/Write.kt")));
+        sources.push((
+            "WriteOptions.kt",
+            include_str!("../android/WriteOptions.kt"),
+        ));
+        // The host compiles this file too, for `copyText`. Kotlin names the class after the file,
+        // so another name keeps the two apart in one app.
+        sources.push(("WriteClip.kt", include_str!("../android/ClipboardText.kt")));
+    }
+    if calls(WRITE_HTML) {
+        sources.push(("WriteHtml.kt", include_str!("../android/WriteHtml.kt")));
+        sources.push(("Sanitizer.kt", include_str!("../android/Sanitizer.kt")));
+    }
+    sources
+}
 
 /// Manages clipboard spill temp files cleaned on TTL expiry and `destroy()` (LLP 1172.008.000 §3.7).
 #[derive(Default)]
@@ -83,6 +109,37 @@ impl ClipboardTempTracker {
         }
         n
     }
+}
+
+/// The options that both writes take.
+fn write_options() -> [FieldDecl; 2] {
+    [
+        FieldDecl {
+            name: SENSITIVE.into(),
+            ty: TypeRef::Bool,
+            optional: true,
+            doc: "Keep the content out of the preview that Android shows after a copy.".into(),
+        },
+        FieldDecl {
+            name: EXPIRES_IN.into(),
+            ty: TypeRef::Float {
+                min: None,
+                max: None,
+            },
+            optional: true,
+            doc: "Milliseconds until the system removes the content.".into(),
+        },
+    ]
+}
+
+/// `Module.swift` holds the class that each call extends.
+fn apple_sources(call: &str) -> Vec<BundleContribution> {
+    [Target::Ios, Target::Macos]
+        .map(|target| BundleContribution::AdapterSources {
+            target,
+            paths: vec!["swift/Module.swift".into(), call.into()],
+        })
+        .into()
 }
 
 pub fn schema() -> ModuleSchema {
@@ -138,12 +195,17 @@ pub fn schema() -> ModuleSchema {
             shared_rust_core: Some("exact_pkg_clipboard".into()),
             host_services: vec![],
             grants: vec![],
-            contributions: vec![],
+            // The reader. The Apple hosts link the writer themselves.
+            contributions: apple_sources("swift/ReadText.swift"),
             required_config_keys: vec![],
             doc: "Text, sanitized HTML, and sanitized PNG/APNG clipboard read/write.".into(),
         },
         slice(LINK, "exact_clipboard_link", "Write an address."),
-        slice(KINDS, "exact_clipboard_kinds", "Follow the kinds of content on the clipboard.")],
+        slice(KINDS, "exact_clipboard_kinds", "Follow the kinds of content on the clipboard."),
+        SliceDecl {
+            contributions: apple_sources("swift/WebURL.swift"),
+            ..slice(DETECT, "exact_clipboard_detect", "What the clipboard probably holds, without its contents.")
+        }],
         providers: vec![ProviderDecl {
             name: "default".into(),
             default_for_targets: vec![
@@ -160,14 +222,21 @@ pub fn schema() -> ModuleSchema {
                     let supported = t != Target::Tvos;
                     let (served, refusal) = match t {
                         Target::Tvos => (None, Some("tvOS has no system pasteboard")),
-                        Target::Linux => (None, None),
+                        Target::Linux => (
+                            Some(vec![CORE, LINK, KINDS]),
+                            Some("hasProbableWebURL works on iOS and macOS. On Linux, clipboardKinds tells what the clipboard holds."),
+                        ),
                         Target::Web => (
                             Some(vec![CORE, LINK]),
                             Some("A page cannot see what the clipboard holds without asking to read it."),
                         ),
+                        Target::Ios | Target::Macos => (
+                            Some(vec![CORE, DETECT]),
+                            Some("writeUrl works on Linux and the web, and clipboardKinds on Linux."),
+                        ),
                         _ => (
                             Some(vec![CORE]),
-                            Some("writeUrl works on Linux and the web, and clipboardKinds on Linux."),
+                            Some("writeUrl works on Linux and the web, clipboardKinds on Linux, and hasProbableWebURL on iOS and macOS."),
                         ),
                     };
                     TargetSupport {
@@ -200,7 +269,8 @@ pub fn schema() -> ModuleSchema {
                 result: TypeRef::Named {
                     name: "ClipboardText".into(),
                 },
-                errors: vec!["PERMISSION_DENIED".into()],
+                // The Apple hosts answer with the first, the web with the second.
+                errors: vec!["PermissionDenied".into(), "PERMISSION_DENIED".into()],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "pasteboard")],
                 coordinators: vec![],
                 contention: ContentionPolicy::Queue,
@@ -216,18 +286,43 @@ pub fn schema() -> ModuleSchema {
                 doc: "Read plain text from clipboard.".into(),
             },
             OperationDecl {
+                name: HAS_WEB_URL.into(),
+                slice: DETECT.into(),
+                affinity: ExecutionAffinity::Pool,
+                sync_from_owner: false,
+                args: vec![],
+                result: TypeRef::Bool,
+                errors: vec![],
+                resources: vec![],
+                coordinators: vec![],
+                contention: ContentionPolicy::Queue,
+                retain_lease_across_callbacks: false,
+                callbacks: vec![],
+                durable: None,
+                grants: vec![GrantSpec::Capability {
+                    name: "clipboard.read".into(),
+                }],
+                read_only: false,
+                requires_user_activation: false,
+                requires_foreground: true,
+                doc: "Whether the clipboard probably holds a web address.".into(),
+            },
+            OperationDecl {
                 name: WRITE_TEXT.into(),
                 slice: "core".into(),
                 affinity: ExecutionAffinity::Pool,
                 sync_from_owner: false,
-                args: vec![FieldDecl {
+                args: [FieldDecl {
                     name: "text".into(),
                     ty: TypeRef::String { max_bytes: None },
                     optional: false,
                     doc: "UTF-8 text.".into(),
-                }],
+                }]
+                .into_iter()
+                .chain(write_options())
+                .collect(),
                 result: TypeRef::Unit,
-                errors: vec!["PAYLOAD_TOO_LARGE".into()],
+                errors: vec!["PAYLOAD_TOO_LARGE".into(), TOO_LARGE.into()],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "pasteboard")],
                 coordinators: vec![],
                 contention: ContentionPolicy::Queue,
@@ -247,7 +342,7 @@ pub fn schema() -> ModuleSchema {
                 slice: "core".into(),
                 affinity: ExecutionAffinity::Pool,
                 sync_from_owner: false,
-                args: vec![
+                args: [
                     FieldDecl {
                         name: "html".into(),
                         ty: TypeRef::String { max_bytes: None },
@@ -258,11 +353,15 @@ pub fn schema() -> ModuleSchema {
                         name: "text".into(),
                         ty: TypeRef::String { max_bytes: None },
                         optional: true,
-                        doc: "What a plain-text field gets. Without it, the text of the HTML.".into(),
+                        doc: "What a plain-text field gets. Without it, the text of the HTML."
+                            .into(),
                     },
-                ],
+                ]
+                .into_iter()
+                .chain(write_options())
+                .collect(),
                 result: TypeRef::String { max_bytes: None },
-                errors: vec!["PAYLOAD_TOO_LARGE".into()],
+                errors: vec!["PAYLOAD_TOO_LARGE".into(), TOO_LARGE.into()],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "pasteboard")],
                 coordinators: vec![],
                 contention: ContentionPolicy::Queue,

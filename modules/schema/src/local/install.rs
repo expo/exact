@@ -41,6 +41,15 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("android/Midi.kt".into(), include_str!("install/midi/Midi.kt").into()),
             ("web/index.mjs".into(), include_str!("install/midi/index.mjs").into()),
         ],
+        "microphone" => vec![
+            ("module.contract".into(), include_str!("install/microphone/module.contract").into()),
+            (
+                "android/AndroidManifest.xml".into(),
+                include_str!("install/microphone/AndroidManifest.xml").into(),
+            ),
+            ("android/Microphone.kt".into(), include_str!("install/microphone/Microphone.kt").into()),
+            ("web/index.mjs".into(), include_str!("install/microphone/index.mjs").into()),
+        ],
         "storage" => {
             let mut files = apple!("storage");
             files.push((
@@ -68,6 +77,16 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/desktop-window/lib.rs").into(),
             ),
         ],
+        "documents" => vec![
+            (
+                "module.contract".into(),
+                include_str!("install/documents/module.contract").into(),
+            ),
+            (
+                "android/Documents.kt".into(),
+                include_str!("install/documents/Documents.kt").into(),
+            ),
+        ],
         "global-shortcuts" => windows!("global-shortcuts"),
         "maps" => vec![
             (
@@ -81,6 +100,16 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             (
                 "web/index.mjs".into(),
                 include_str!("install/maps/index.mjs").into(),
+            ),
+        ],
+        "process" => vec![
+            (
+                "module.contract".into(),
+                include_str!("install/process/module.contract").into(),
+            ),
+            (
+                "rust/lib.rs".into(),
+                include_str!("install/process/lib.rs").into(),
             ),
         ],
         "reading-text" => vec![
@@ -123,9 +152,22 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ));
             files
         }
+        "window-capture" => vec![
+            ("module.contract".into(), include_str!("install/window-capture/module.contract").into()),
+            ("macos/Provider.swift".into(), include_str!("install/window-capture/Provider.swift").into()),
+            ("macos/Frame.swift".into(), include_str!("install/window-capture/Frame.swift").into()),
+            ("rust/Cargo.toml".into(), include_str!("install/window-capture/Cargo.toml.in").into()),
+            ("rust/Cargo.lock".into(), include_str!("install/window-capture/Cargo.lock").into()),
+            ("rust/lib.rs".into(), include_str!("install/window-capture/lib.rs").into()),
+            ("rust/session.rs".into(), include_str!("install/window-capture/session.rs").into()),
+            ("rust/picker.rs".into(), include_str!("install/window-capture/picker.rs").into()),
+            ("rust/frame.rs".into(), include_str!("install/window-capture/frame.rs").into()),
+            ("rust/queue.rs".into(), include_str!("install/window-capture/queue.rs").into()),
+            ("rust/source.rs".into(), include_str!("install/window-capture/source.rs").into()),
+        ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-window, global-shortcuts, maps, midi, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis or storage."
+                "Choose audio, camera, contacts, desktop-window, documents, global-shortcuts, maps, microphone, midi, process, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis, storage or window-capture."
                     .into(),
             )
         }

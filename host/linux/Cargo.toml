@@ -147,6 +147,8 @@ web-links = ["exact-core-engine/web-links"]
 kept-window = ["exact-core-engine/kept-window"]
 # `requestFullscreen()` and `exitFullscreen()` for a window that can fill its display.
 full-screen = ["exact-core-engine/full-screen"]
+# `pointerdown`, `pointermove` and `pointerup` in a window that paints itself (LLP 1271.005 D12).
+pointer-events = ["pointing", "slider", "exact-core-engine/pointer-events"]
 # Say which hint the pointer or the focus asks for, for a host that draws it (LLP 1271.005).
 hints = ["pointing"]
 # Keep where each element was painted, for assistive technology.
@@ -243,6 +245,8 @@ http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 # The read carrier without a desktop presenter (LLP 1197 D1).
 web-reads = ["http-tls", "dep:exact-linux-api"]
+# The streams that `event_streams` declares (LLP 1016.000 D11).
+event-streams = ["http-tls", "dep:exact-linux-api", "exact-linux-api/event-streams", "exact-core-engine/event-streams"]
 # Writes and sample rows over storage that the host supplies.
 web-writes = ["web-reads", "dep:serde_json"]
 saved-state = []
@@ -284,6 +288,12 @@ test = false
 name = "exact-linux-script-http"
 path = "src/script_http_main.rs"
 required-features = ["script-http"]
+test = false
+
+[[bin]]
+name = "exact-linux-script-http-transfer"
+path = "src/script_http_transfer_main.rs"
+required-features = ["script-http", "transfers"]
 test = false
 
 [[bin]]

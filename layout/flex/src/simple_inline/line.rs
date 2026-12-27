@@ -125,9 +125,6 @@ fn flex_line(
         }
         return Some(());
     }
-    if items.iter().any(|it| it.base_clamped() && it.shrink > 0.) {
-        return None;
-    }
     reveal_held_bases(items, m, env, ctx, cold, budget)?;
     if m.a == 1 {
         return resolve_line_flex(items, capacity, false, 1);

@@ -1,7 +1,7 @@
 use super::{parse_nm_symbol_line, HashSet, Result};
 use exact_core_plan::{
-    lists, needs_date_picker, needs_time_picker, open_url_required, share_required,
-    wakelock_required,
+    lists, needs_date_picker, needs_time_picker, open_url_required, orientationlock_required,
+    share_required, wakelock_required,
 };
 use exact_plan::Plan;
 
@@ -90,10 +90,21 @@ pub(super) fn bridges(
             &["play"],
         ),
         ("KeyframesStubKt", false, &[]),
+        (
+            "ExitNative",
+            exact_core_link::plan_uses_exits(plan),
+            &["play", "sample", "end"],
+        ),
+        ("ExitMotionStubKt", false, &[]),
         ("PlacementNative", placement, &["scale", "answer", "scroll"]),
         ("SettingsNative", settings, &["createApp"]),
         ("LocalCalls", calls, &["take", "complete", "sample"]),
         ("app.GeneratedLocalCalls", calls, &[]),
+        (
+            "orientation.OrientationNative",
+            orientationlock_required(plan),
+            &["observe"],
+        ),
         ("power.WakeNative", wakelock_required(plan), &["takeDelta"]),
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
@@ -102,6 +113,7 @@ pub(super) fn bridges(
         ("MediaSeekStubKt", false, &[]),
         ("MotionTransactionStubKt", false, &[]),
         ("PlaybackLevelStubKt", false, &[]),
+        ("VideoAlphaStubKt", false, &[]),
         ("SchemeNative", scheme, &["take"]),
         ("AppSchemeStubKt", false, &[]),
         ("MotionNative", motion, &["set"]),
@@ -141,6 +153,25 @@ pub(super) fn bridges(
             if exports.contains(symbol.as_str()) != required && (required || !all_features) {
                 return Err(format!("{fix} JNI export {symbol}"));
             }
+        }
+    }
+    let html = exact_module_schema::local::writes_clipboard_html(plan);
+    let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
+    let fix = if html { "add" } else { "remove" };
+    if dex.contains(class) != html {
+        return Err(format!("{fix} DEX class {class}"));
+    }
+    if let Some(symbol) = exports.iter().find(|s| {
+        s.starts_with("exact_clipboard_")
+            || **s == "Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng"
+    }) {
+        return Err(format!("remove unused clipboard export {symbol}"));
+    }
+    for method in ["sanitizeHtml", "plainText"] {
+        let symbol =
+            format!("Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_{method}");
+        if exports.contains(symbol.as_str()) != html {
+            return Err(format!("{fix} JNI export {symbol}"));
         }
     }
     Ok(())

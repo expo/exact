@@ -23,7 +23,9 @@ class ReorderListMeta(
     val group: String,
     val totalCount: Int,
     val slots: ArrayList<ReorderSlotMeta> = ArrayList(16),
-)
+) {
+    var tiles = false
+}
 
 class ReorderHandleMeta(
     val handleNode: Int,
@@ -511,7 +513,10 @@ internal fun SceneState.queueScrollWrites(
         if (node.generation != request.generation || !canReplayScroll(node, root)) continue
         request.reportDue = false
         // Placement reports authored vertical writes when it commits the mount.
-        if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) continue
+        if (LIST_PLACEMENT && !node.reportsScrollX && placements.owns(node)) {
+            if (SNAP_CHANGES) onWrite(node)
+            continue
+        }
         if (reports == null) reports = LinkedHashMap()
         reports[id] = ScrollOwner(node, settled = true)
         onWrite(node)
@@ -606,6 +611,10 @@ internal fun SceneState.rebuildGestureAncestors() {
         markAncestors(it)
         // A box in motion moves and clips its children, so no recording of it can be kept.
         if (nodes[it]?.children?.isNotEmpty() == true) gestureAncestors.add(it)
+    }
+    if (EXIT_MOTION) exits.forEachParent {
+        markAncestors(it)
+        gestureAncestors.add(it)
     }
     for (id in motionIds) {
         val m = nodes[id]?.motion ?: continue

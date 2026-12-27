@@ -2,6 +2,8 @@ package exact.android
 
 import android.app.AlertDialog
 import android.content.DialogInterface
+import android.graphics.drawable.GradientDrawable
+import android.os.IBinder
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
@@ -16,6 +18,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,9 +27,19 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowInputMethodManager
 import org.robolectric.shadows.ShadowViewRootImpl
 import org.robolectric.util.ReflectionHelpers
+
+/** Android closes the keyboard only for a window that is still there. */
+@Implements(InputMethodManager::class)
+class WindowKeyboard : ShadowInputMethodManager() {
+    @Implementation override fun hideSoftInputFromWindow(token: IBinder?, flags: Int): Boolean =
+        token != null && super.hideSoftInputFromWindow(token, flags)
+}
 
 /** The fields of a dialog mount with the page. Their `autofocus` counts when the dialog opens. */
 @RunWith(RobolectricTestRunner::class)
@@ -135,6 +149,24 @@ class DialogAutofocusTest {
         }
     }
 
+    @Test @Config(shadows = [WindowKeyboard::class]) fun theKeyboardClosesWithTheDialog() {
+        for (kind in 0..1) {
+            show(kind, open = 1)
+            assertTrue("no keyboard", keyboard)
+            show(kind, open = 0)
+            assertFalse("the keyboard stays", keyboard)
+        }
+        show(0, open = 1, action = "Send")
+        // A button takes the focus off the field before the app closes the alert.
+        (dialogs.presented.getValue(10).dialog as AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+        show(0, open = 0)
+        assertFalse("the keyboard stays", keyboard)
+        // The theme builds an open alert again, which keeps its keyboard.
+        show(0, open = 1)
+        show(0, open = 1, dark = true)
+        assertTrue("no keyboard", keyboard)
+    }
+
     @Test fun anAlertThatTheThemeBuildsAgainKeepsItsFocus() {
         show(0, open = 1)
         val first = dialogs.topFields()!!
@@ -142,6 +174,20 @@ class DialogAutofocusTest {
         show(0, open = 1, dark = true)
         assertNotSame(first, dialogs.topFields())
         assertEquals(13, focused())
+    }
+
+    /** The next scene can open another sheet, whose field then takes the focus. */
+    @Test fun aThemeChangeRepaintsASheetAndLeavesItsFieldsToTheNextScene() {
+        show(1, open = 1)
+        val request = arrayListOf(13)
+        scene.autofocusRequests = request
+        dialogs.onThemeChanged(true, syncingDialogs = false)
+        val sheet = dialogs.presented.getValue(10)
+        assertTrue(sheet.sheetCanvas!!.isDarkMode)
+        assertEquals(theme.sheetSurfaceArgb(true), (sheet.sheetCard!!.background as GradientDrawable).color!!.defaultColor)
+        assertSame(request, scene.autofocusRequests)
+        show(1, open = 1, dark = true)
+        assertNull(scene.autofocusRequests)
     }
 
     /** Its buttons are Android's own, so no canvas hears the press. */

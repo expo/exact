@@ -45,6 +45,11 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
         let positional = |a: &&Expr| !matches!(a, Expr::NamedArg(..));
         return args.iter().filter(positional).map(Some).collect();
     }
+    if let ("motion", [id, Expr::NamedArg(then, ..)]) = (name, args) {
+        if then == "then" {
+            return vec![Some(id)];
+        }
+    }
     // @ref LLP 1070.000 §1: the list, the key, then the options in a fixed
     // order, `none` where the author left the web's default: six, the
     // runner's own. An element's  is four, the id and the
@@ -176,6 +181,10 @@ pub(crate) fn compile_value(
 ) -> Result<Ty, LowerError> {
     if let Some(ty) = prepare_value(l, asm, e, scope)? {
         return Ok(ty);
+    }
+    // A chain of derives recurses through its operators, so they do without the emitter's frame.
+    if let Expr::Binary(op, a, b, _) = e {
+        return compile_binary(l, asm, *op, a, b, ValueScope(scope, locals, motion));
     }
     emit(l, asm, e, scope, locals, motion)
 }

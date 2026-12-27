@@ -48,6 +48,8 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_audio_level)");
     println!("cargo:rustc-check-cfg=cfg(exact_media_seek)");
     println!("cargo:rustc-check-cfg=cfg(exact_motion_transaction)");
+    println!("cargo:rustc-check-cfg=cfg(exact_motion_results)");
+    println!("cargo:rustc-check-cfg=cfg(exact_video_alpha)");
     println!("cargo:rustc-check-cfg=cfg(exact_video_picture)");
     println!("cargo:rustc-check-cfg=cfg(exact_reveal_results)");
     println!("cargo:rustc-check-cfg=cfg(exact_swipe_toggles)");
@@ -67,6 +69,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_share_html)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_shared_streams)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_focus)");
+    println!("cargo:rustc-check-cfg=cfg(exact_focus_pairs)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_characters)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_links)");
     println!("cargo:rustc-check-cfg=cfg(exact_reader_place)");
@@ -75,11 +78,13 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_sdui)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_language)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_clip)");
+    println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_back_fence_active)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_host)");
     println!("cargo:rustc-check-cfg=cfg(exact_engine_development)");
     product::selected("../../plan");
+    product::marked("exact_accent_roles", product::code_links::ACCENT_ROLES);
     println!("cargo:rustc-check-cfg=cfg(exact_family_headings)");
     if family_headings() {
         println!("cargo:rustc-cfg=exact_family_headings");
@@ -87,12 +92,18 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_dialogs)");
     println!("cargo:rustc-check-cfg=cfg(exact_canvas_pans)");
     println!("cargo:rustc-check-cfg=cfg(exact_scroll_drags)");
+    println!("cargo:rustc-check-cfg=cfg(exact_snap_changes)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_image_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_dispatch_receipt)");
     let no_std = enabled("CORE_NO_STD");
     let product = enabled("CORE_PRODUCT");
     let development = env::var_os("CARGO_FEATURE_DEVELOPMENT").is_some();
     let general = !no_std && !product;
+    println!("cargo:rustc-check-cfg=cfg(exact_live_streams)");
+    let streams = development || env::var_os("CARGO_FEATURE_EVENT_STREAMS").is_some();
+    if (general && streams) || enabled("EVENT_STREAMS") {
+        println!("cargo:rustc-cfg=exact_live_streams");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_names_issuers)");
     if !no_std && (development || enabled("IOS_DEVELOPMENT") || enabled("CORE_DEVELOPMENT")) {
         println!("cargo:rustc-cfg=exact_names_issuers");
@@ -138,6 +149,7 @@ fn main() {
         if enabled("NATIVE") {
             println!("cargo:rustc-cfg=exact_selection_events");
             println!("cargo:rustc-cfg=exact_scroll_drags");
+            println!("cargo:rustc-cfg=exact_snap_changes");
         }
     }
     let dynamic_canvas = general && enabled("ANDROID_CANVAS");
@@ -185,6 +197,9 @@ fn sides_visit() -> String {
                 Some("scroll_clip") => {
                     "#[cfg(any(exact_scroll_clip, not(any(target_os = \"android\", target_os = \"ios\", exact_no_scene_colours))))] ".into()
                 }
+                Some("hover_look") => {
+                    "#[cfg(any(exact_hover_look, not(any(target_os = \"android\", target_os = \"ios\", exact_no_scene_colours))))] ".into()
+                }
                 Some(other) => panic!("map the sparse scene feature {other} to its selection"),
             }
         } else {
@@ -212,7 +227,7 @@ fn sides_visit() -> String {
         visits += &format!("{cfg}add::<exact_scene::{name}>(scene, identities, {rows});\n");
     }
     let any =
-        "#[cfg(any(exact_text_language, exact_scroll_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
+        "#[cfg(any(exact_text_language, exact_scroll_clip, exact_hover_look, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
     let destructure = format!(
         "let exact_scene::Sides {{\n{fields}{any}sparse,\n}} = sides;\n\
          {any}let exact_scene::SparseSides {{\n{sparse}}} = sparse.take();\n"

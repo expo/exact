@@ -4,6 +4,10 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "edited_and_fresh/after_resizes.rs"]
+mod after_resizes;
+#[path = "edited_and_fresh/asked_widths.rs"]
+mod asked_widths;
 #[path = "edited_and_fresh/baseline_rows.rs"]
 mod baseline_rows;
 #[path = "edited_and_fresh/contained_edits.rs"]
@@ -28,6 +32,8 @@ mod order;
 mod random;
 #[path = "edited_and_fresh/records.rs"]
 mod records;
+#[path = "edited_and_fresh/repeated_edits.rs"]
+mod repeated_edits;
 #[path = "edited_and_fresh/scene.rs"]
 mod scene;
 #[path = "edited_and_fresh/shown_again.rs"]
@@ -89,6 +95,7 @@ impl MeasureLeaf for Words {
         Ok((self.0 < 0).then(|| [units(-40 * self.0), units(16), units(12)]))
     }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        MEASURED.set(MEASURED.get() + 1);
         let words = self.0.abs();
         let width = known[0].unwrap_or(units(40 * words));
         let fit = (width.raw() / 64 / 40).max(1);
@@ -255,6 +262,8 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
                 [(all[0], space.clone(), solver)],
                 LayoutCheckpoints::default(),
             );
+            #[cfg(debug_assertions)]
+            let asked = job.widths_asked_alone();
             let mut task = job.txn_revalidate_roots(&roots, &slices);
             let result = if in_steps {
                 loop {
@@ -267,13 +276,26 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
                 }
             } else {
                 let mut budget = Budget::new(u32::MAX);
+                #[cfg(debug_assertions)]
+                let measured = MEASURED.get();
                 let result = slices
                     .run_to_completion(task.as_mut(), &mut budget)
                     .unwrap();
                 charges += u32::MAX - budget.remaining;
+                #[cfg(debug_assertions)]
+                if !fresh {
+                    let items = budget.layout_work.content_width_items;
+                    WIDTH_ITEMS.with_borrow_mut(|all| all.push([items, MEASURED.get() - measured]));
+                }
                 result
             };
             drop(task);
+            #[cfg(debug_assertions)]
+            if !fresh && !in_steps {
+                let asked = job.widths_asked_alone() - asked;
+                QUESTIONS.with_borrow_mut(|all| all.push(result.child_questions + asked));
+            }
+            SPENT.with_borrow_mut(|all| all.push(result.spent));
             scene.receive(&result);
         }
         work.push(charges);
@@ -300,6 +322,22 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
         out.push(now);
     }
     (out, work)
+}
+
+std::thread_local! {
+    /// How often texts were measured.
+    static MEASURED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// What the boxes of each layout were charged, with those asked only for their widths.
+    static SPENT: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(vec![]) };
+}
+#[cfg(debug_assertions)]
+std::thread_local! {
+    /// Of each layout of an edited tree in one go, the items whose content widths were read, and
+    /// how often a text was measured.
+    static WIDTH_ITEMS: std::cell::RefCell<Vec<[u32; 2]>> =
+        const { std::cell::RefCell::new(vec![]) };
+    /// Of each layout of an edited tree in one go, how many questions about boxes it asked.
+    static QUESTIONS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(vec![]) };
 }
 
 /// Returns what the first layout and each edit were charged, in whole turns and in steps.

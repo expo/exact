@@ -216,12 +216,14 @@ internal fun decodeDialogTail(
         val node = buf.int
         val generation = buf.int
         val kind = buf.get().toInt() and 0xFF
-        val commanded = buf.get().toInt() != 0
+        val commanded = buf.get().toInt()
         val closedby = buf.get().toInt() and 0xFF
         val presentation = buf.get().toInt()
         val grabber = buf.get().toInt() and 0xFF
         check(grabber <= GRABBER_HIDDEN) { "invalid EXDG dialog grabber $grabber" }
         val root = if (ROUTE_SHEETS) buf.int else 0
+        val stop = if (root != 0) buf.int else 0
+        val request = if (root != 0) buf.int else 0
         val place = if (POPOVER_ANCHORS && presentation == 3) {
             check(buf.remaining() >= 12) { "truncated EXDG popover place" }
             ExactDialogHost.PopoverPlace(buf.int, buf.int, buf.int)
@@ -259,7 +261,7 @@ internal fun decodeDialogTail(
                 node = node,
                 generation = generation,
                 kind = kind,
-                commanded = commanded,
+                commanded = commanded != 0,
                 closedby = closedby,
                 presentation = presentation,
                 grabber = grabber,
@@ -268,7 +270,14 @@ internal fun decodeDialogTail(
                 detents = detents,
                 message = message,
                 actions = actions,
-            ).also { if (POPOVER_ANCHORS) it.place = place },
+            ).also {
+                it.reopened = commanded == 2
+                if (POPOVER_ANCHORS) it.place = place
+                if (ROUTE_SHEETS) {
+                    it.stop = stop
+                    it.request = request
+                }
+            },
         )
     }
     check(buf.remaining() >= 4) { "truncated EXDG open stack count" }

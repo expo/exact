@@ -315,7 +315,7 @@ impl GridFrame {
             key: ctx.key.expect("grid layout has a space key"),
             size,
             children: core::mem::take(&mut self.children),
-            out_of_flow: core::mem::take(&mut self.out_of_flow).into_boxed_slice(),
+            out_of_flow: core::mem::take(&mut self.out_of_flow).into(),
             baselines,
             padding: geometry.padding,
             border: style.border,

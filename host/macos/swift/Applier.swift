@@ -496,6 +496,7 @@ extension SessionView {
       }
       if !fresh || macHasTitle(snapshot, id) { applyMacTitle(view, snapshot, id) }
       if !fresh || macHasPointerTarget(snapshot, id) { applyMacPointerTarget(view, snapshot, id) }
+      applyMacWindowRegion(view, snapshot, id)
       syncMacLeafPad(view, snapshot, id, node)
       if prevZ != nextZ, let parent = view.superview { markDirtyParent(parent) }
     }
@@ -611,7 +612,7 @@ extension SessionView {
     detachDemotedViews()
     placementScale = grid.scale
     if (whole && !firstMount) || snapshot.hasTable(.site) {
-      applyMacGroupedLines(self, snapshot, placementIds)
+      applyMacGroupedLines(self, snapshot, placementIds, revision.sites)
     }
     // List height alone leaves the section slots and the inherited background intact.
     // A placed section or header still invalidates its own list.

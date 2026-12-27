@@ -121,6 +121,9 @@ pub(super) trait SwiftFiles {
     fn group(&mut self, directory: &str, files: &[&str]);
     /// Fields, canvases and boxes share the file that admits a focus command.
     fn focus(&mut self, enabled: bool);
+    /// Add the state of disclosures. With `editors`, one that closes also takes the keyboard
+    /// from the editor in it.
+    fn disclosure(&mut self, enabled: bool, editors: bool);
     /// Add the one writer of an element's actions when a listed file puts actions on one.
     fn element_actions(&mut self);
     fn sidebar_delegate(&mut self, enabled: bool);
@@ -137,6 +140,11 @@ impl SwiftFiles for Vec<PathBuf> {
             .iter()
             .any(|file| file.ends_with("SidebarDelegate.swift"));
         self.swift(enabled && !linked, "tabs/SidebarDelegate");
+    }
+
+    fn disclosure(&mut self, enabled: bool, editors: bool) {
+        self.swift(enabled, "swift/Disclosure");
+        self.swift(enabled && editors, "swift/HiddenEditor");
     }
 
     fn swift(&mut self, enabled: bool, source: &str) {

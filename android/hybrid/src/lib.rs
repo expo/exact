@@ -39,6 +39,10 @@ pub mod dialogs;
 ))]
 pub mod dynamic_colours;
 pub mod entries_delta;
+#[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+mod exit_motion;
+#[cfg(any(test, exact_exit_motion))]
+mod exit_player;
 #[cfg(all(exact_native, exact_field_decorations))]
 mod field_decorations;
 pub mod fields;
@@ -52,7 +56,7 @@ pub mod http;
 #[cfg(any(target_os = "android", exact_android_open_url))]
 mod jni;
 mod jni_measure;
-#[cfg(any(test, exact_android_keyframes))]
+#[cfg(any(test, exact_android_keyframes, exact_exit_motion))]
 mod keyframes;
 #[cfg(any(test, exact_layout_motion))]
 mod layout_motion;
@@ -81,6 +85,8 @@ mod sizes;
 pub mod sounds;
 #[cfg(exact_rust_sources)]
 mod sources;
+#[cfg(exact_event_streams)]
+mod streams;
 #[cfg(exact_canvas_images)]
 pub mod symbols;
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
@@ -223,6 +229,10 @@ pub const AX_VALUE_MAX: u32 = 1_000_000;
 #[cfg(any(test, all(target_os = "android", feature = "clipboard-writer")))]
 mod clipboard;
 
+/// The linked `writeHtml` calls the package's sanitizer through JNI.
+#[cfg(all(target_os = "android", feature = "clipboard-html"))]
+use exact_pkg_clipboard as _;
+
 type ActiveEngine = core_engine::CoreEngine;
 
 /// One owner-thread Android session holding the engine, loader, and retained scene snapshot.
@@ -263,6 +273,9 @@ pub struct Session {
     dynamic_test_ids: bool,
     pub(crate) test_ids: HashMap<u32, String>,
     pub(crate) delta_buf: Vec<u8>,
+    /// The elements that the next delta removes and that play keyframes on their way out.
+    #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+    leaving: Vec<(u32, String)>,
     dark: bool,
     #[cfg(any(exact_app_scheme, not(exact_core_product)))]
     app_scheme: app_scheme::AppScheme,
@@ -600,6 +613,8 @@ impl Session {
             dynamic_test_ids,
             test_ids: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
+            #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+            leaving: Vec::new(),
             dark,
             #[cfg(any(exact_sounds, not(target_os = "android")))]
             sounds: Default::default(),
@@ -1318,9 +1333,32 @@ impl Session {
         if self.seed_drop_quiet_interval {
             return None;
         }
-        self.engine()
-            .scroll_quiet_interval(node)
-            .map(|(lo, hi)| (lo as f32, hi as f32))
+        self.engine().scroll_quiet_interval(node).map(|(lo, hi)| {
+            // Far down a list, the nearest 32-bit offset can lie outside the interval.
+            let (from, to) = (lo as f32, hi as f32);
+            (
+                if f64::from(from) < lo {
+                    from.next_up()
+                } else {
+                    from
+                },
+                if f64::from(to) > hi {
+                    to.next_down()
+                } else {
+                    to
+                },
+            )
+        })
+    }
+
+    /// The same for a canvas that asks between two scenes. The next scene then carries the
+    /// interval only if it differs from this one.
+    pub fn hand_quiet_interval(&mut self, node: u32) -> Option<(f32, f32)> {
+        let quiet = self.quiet_interval(node);
+        if let Some(sent) = self.prev_quiet.get_mut(&node) {
+            (sent.0, sent.1) = quiet.unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+        }
+        quiet
     }
 
     /// Publish a newer bounded JSON snapshot for a named embedded surface

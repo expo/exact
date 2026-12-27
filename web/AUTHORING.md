@@ -2,7 +2,7 @@
 
 # Build a website
 
-A website is an app directory with `app.json` and `app.contract`. Exact builds an HTML document for each route and adds script only where a page needs it. A site can [open without a connection](REFERENCE.md#open-without-a-connection) after one visit: add `"host": {"web": {"offline": true}}` to `app.json`. For a game, see [Package a game and its Contract HUD](#package-a-game-and-its-contract-hud).
+A website is an app directory with `app.json` and `app.contract`. Exact builds an HTML document for each route and adds script only where a page needs it. A site can [open without a connection](REFERENCE.md#open-without-a-connection) after one visit: add `"host": {"web": {"offline": true}}` to `app.json`. For a canvas that your own Rust and shaders draw, follow the [surface recipe](../contract/reference/docs/recipes/gpu-module.md). For a game, see [Package a game and its Contract HUD](#package-a-game-and-its-contract-hud).
 
 To have a coding agent build the site, replace the first line of this prompt with your idea.
 
@@ -122,15 +122,7 @@ component App:
 
 ## Elements and styles
 
-The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS for each Contract spelling. See [text, dates, images and lists](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) for examples. Some properties, values and interactions have further limits. Omit unsupported CSS such as `text-underline-offset`. For build errors, see the [refusal codes](REFERENCE.md#refusals).
-
-### Forms
-
-Use `input type="text"` for one line and `textarea` for several. See [form controls](ELEMENTS-AND-STYLES.md#form-controls) to label fields, bind dates and times, and style color wells and sliders.
-
-### Colors, themes and animation
-
-Use `light-dark(light, dark)` to follow the color scheme. See [themes and animation](ELEMENTS-AND-STYLES.md#themes-and-animation) for theme switches, dialog backdrops, selection and hover colors, font smoothing and keyframes.
+The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS for each Contract spelling. It has examples of [text, dates, images and lists](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), [form controls](ELEMENTS-AND-STYLES.md#form-controls), and [themes and animation](ELEMENTS-AND-STYLES.md#themes-and-animation). Some properties, values and interactions have further limits. Omit unsupported CSS such as `text-underline-offset`. For build errors, see the [refusal codes](REFERENCE.md#refusals).
 
 ### Publish gestures
 
