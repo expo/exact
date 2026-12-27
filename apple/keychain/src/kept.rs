@@ -83,7 +83,7 @@ impl<S: SecOps> KeptStore<S> {
             ops,
             marks: format!("{service}/lease"),
             service,
-            lease: directory.join(format!(".{app_id}.{SERVICE}.lease")),
+            lease: directory.join(format!(".{app_id}.{SERVICE}.kept.lease")),
             wait: WAIT,
         })
     }

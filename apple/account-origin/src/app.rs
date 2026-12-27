@@ -85,11 +85,14 @@ impl App {
             let (sender, receiver) = mpsc::channel::<Job>();
             let (plan, script) = (self.plan.clone(), self.script.clone());
             let _ = std::thread::Builder::new().spawn(move || {
-                let mut carrier = IbexAppCarrier::from_plan(
+                let carrier = IbexAppCarrier::from_plan(
                     (*plan).clone(),
                     (*script).clone(),
                     Default::default(),
                 );
+                #[cfg(exact_app_secrets)]
+                let carrier = carrier.and_then(exact_apple_session::kept_secrets::install);
+                let mut carrier = carrier;
                 for mut job in receiver {
                     if job.reply.strong_count() == 0 {
                         break;

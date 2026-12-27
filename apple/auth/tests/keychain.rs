@@ -927,3 +927,41 @@ fn an_empty_keychain_reports_absence_only_after_unlock() {
     ops.locked.store(false, Ordering::SeqCst);
     assert_eq!(read().unwrap(), None);
 }
+
+#[test]
+fn an_app_keeps_its_own_value_while_sign_in_renews() {
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let credentials = store(&ops, dir.path());
+    let open = || {
+        exact_apple_keychain::KeptStore::in_directory(ops.clone(), "com.exact.notebook", dir.path())
+            .unwrap()
+    };
+    let lease = credentials.try_lease().unwrap();
+    lease.write_credential("auth.slot.1", Some(TOKEN)).unwrap();
+    open().write("totp.entries", None, Some("kept")).unwrap();
+    assert!(credentials.lease_path().is_dir());
+    assert!(dir
+        .path()
+        .join(".com.exact.notebook.exact.secrets.kept.lease")
+        .is_dir());
+    lease
+        .write_credential("auth.slot.1", Some("renewed"))
+        .unwrap();
+    let reopened = open();
+    assert_eq!(
+        reopened.read("totp.entries").unwrap().as_deref(),
+        Some("kept")
+    );
+    reopened.write("totp.entries", None, None).unwrap();
+    assert_eq!(reopened.read("totp.entries").unwrap(), None);
+    drop(lease);
+    assert_eq!(
+        credentials
+            .try_lease()
+            .unwrap()
+            .read_credential("auth.slot.1")
+            .unwrap()
+            .as_deref(),
+        Some("renewed")
+    );
+}
