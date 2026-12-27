@@ -184,3 +184,39 @@ test "every opening delivers its own value":
         assert!(problems.is_empty(), "{test}: {problems:?}");
     }
 }
+
+#[test]
+fn a_reusable_dialog_gives_the_value_to_its_action_prop() {
+    let outcome = run_fixture(
+        r#"enum Choice = *"once" | "always"
+component App:
+  state log = ""
+  action finish(choice: Choice?):
+    log = `${log}${choice ?? "none"};`
+  view:
+    column:
+      Confirm(onClose=finish)
+component Confirm(onClose: action(Choice?)):
+  state pending: string? = none
+  action ask:
+    pending = some("A")
+  view:
+    column:
+      button "Ask" press=ask
+      dialog id="archive" bind=pending close=onClose aria-label="Archive?":
+        button "Always" value="always" commandfor="archive" command="close"
+        button "Cancel" commandfor="archive" command="close"
+"#,
+        r#"test "the parent gets each choice once":
+  tap "Ask"
+  tap "Always"
+  expect state log == "always;"
+  tap "Ask"
+  tap "Cancel"
+  expect state log == "always;none;"
+"#,
+    );
+    for (test, problems) in failures(&outcome) {
+        assert!(problems.is_empty(), "{test}: {problems:?}");
+    }
+}

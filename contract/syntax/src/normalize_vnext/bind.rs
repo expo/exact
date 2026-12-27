@@ -9,6 +9,30 @@ const LIST_PRESS: &str = "@__list_press";
 /// Each component's value prop, setter prop and payload type.
 pub(super) type ComponentPairs = BTreeMap<String, (String, String, TypeExpr)>;
 
+/// The declared type, if any, and the position of each parameter of the actions that a component
+/// can name: its own, its props and its injects. A bare `action` prop declares no parameters
+/// and is absent.
+type ActionParams = BTreeMap<String, Vec<(Option<TypeExpr>, crate::Span)>>;
+
+fn action_params(c: &Component) -> ActionParams {
+    let own = c.actions.iter().map(|a| {
+        let params = a.params.iter().map(|p| (p.ty.clone(), p.span));
+        (a.name.clone(), params.collect())
+    });
+    let given = c
+        .props
+        .iter()
+        .chain(&c.injects)
+        .filter_map(|p| match &p.ty {
+            Some(TypeExpr::Action(Some(types), _)) => {
+                let params = types.iter().map(|ty| (Some(ty.clone()), ty.span()));
+                Some((p.name.clone(), params.collect()))
+            }
+            _ => None,
+        });
+    own.chain(given).collect()
+}
+
 /// Lower a binding in the component that owns the state, before expansion (LLP 1259.003).
 pub(super) fn desugar_binds(c: &mut Component, pairs: &ComponentPairs) -> Result<(), SyntaxError> {
     let mut bindings = Bindings {
@@ -16,11 +40,7 @@ pub(super) fn desugar_binds(c: &mut Component, pairs: &ComponentPairs) -> Result
         dialogs: BTreeMap::new(),
         generated: Vec::new(),
         choices: Vec::new(),
-        actions: c
-            .actions
-            .iter()
-            .map(|a| (a.name.clone(), a.params.clone()))
-            .collect(),
+        actions: action_params(c),
         persist: c.persist.iter().map(|p| p.name.as_str()).collect(),
         states: c
             .states
@@ -56,8 +76,7 @@ struct Bindings<'a> {
     generated: Vec<crate::Action>,
     /// A state for each dialog whose buttons give its close action a value.
     choices: Vec<crate::Binding>,
-    /// The parameters of the component's own actions.
-    actions: BTreeMap<String, Vec<crate::Param>>,
+    actions: ActionParams,
     persist: Vec<&'a str>,
     states: BTreeMap<&'a str, &'a Expr>,
     setters: BTreeMap<(String, String), crate::Action>,
@@ -249,9 +268,14 @@ impl Bindings<'_> {
             Expr::Ident(name, _) => self.actions.get(name),
             _ => None,
         });
-        let ty = params
-            .and_then(|p| p.first())
-            .map(|p| (p.ty.clone(), p.span));
+        if let Some([_, (_, span), ..]) = params.map(Vec::as_slice) {
+            return Err(bind_error(
+                *span,
+                "The close action of a dialog with `bind` takes one parameter at most, the \
+                 `value` of the button that closed it. Remove this one.",
+            ));
+        }
+        let ty = params.and_then(|p| p.first()).cloned();
         let takes_none = close.is_none() || params.is_some_and(Vec::is_empty);
         let mut buttons = Vec::new();
         closing_values(children, id, &mut buttons)?;
@@ -272,19 +296,22 @@ impl Bindings<'_> {
             return Err(bind_error(
                 first,
                 "The `value` of this button goes to the close action of its dialog. Remove it, or \
-                 give the dialog `close=finish` with `action finish(choice: string?)`.",
+                 give the dialog a close action that takes it, such as \
+                 `action finish(choice: string?)` or a prop `onClose: action(string?)`.",
             ));
         }
-        let ty =
-            match ty {
-                Some((Some(ty @ TypeExpr::Option(..)), _)) => ty,
-                Some((Some(_), span)) => return Err(bind_error(
+        let ty = match ty {
+            Some((Some(ty @ TypeExpr::Option(..)), _)) => ty,
+            Some((Some(_), span)) => {
+                return Err(bind_error(
                     span,
-                    "Declare this parameter as optional, such as `choice: string?`. It is `none` \
-                     when Cancel, Escape or an action closes the dialog.",
-                )),
-                _ => TypeExpr::Option(Box::new(TypeExpr::Named("string".into(), first)), first),
-            };
+                    "Declare this parameter as optional, such as `choice: string?`, or \
+                     `action(string?)` in a prop. It is `none` when Cancel, Escape or an action \
+                     closes the dialog.",
+                ))
+            }
+            _ => TypeExpr::Option(Box::new(TypeExpr::Named("string".into(), first)), first),
+        };
         let TypeExpr::Option(item, _) = &ty else {
             unreachable!("an optional type")
         };
