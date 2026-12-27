@@ -265,7 +265,7 @@ fn the_module_sdk_links_the_hooks_of_the_device_template() {
     let template = BuildAction::LinkOwn(Own::DynamicCore);
     let development = Options::development(false);
     let template = link(template, development, "apple/development/app.contract");
-    let kit = BuildAction::ModuleHost(Path::new("kit"));
+    let kit = BuildAction::ModuleHost(Path::new("kit"), false);
     let kit = link(kit, Options::release(false), "apps/frame/app.contract");
     let (filled, in_kit) = (hooks(&template.links), hooks(&kit.links));
     let mut left_out = Vec::from_iter(filled.difference(&in_kit).copied());
@@ -322,4 +322,48 @@ fn unrelated_apps_share_only_the_files_that_every_app_links() {
     let shared = &link("apps/hello/app.contract") & &link("apps/notes/app.contract");
     let every = crate::ratchets::LINKED.map(|file| format!("apple/{file}"));
     assert_eq!(shared, BTreeSet::from(every));
+}
+
+#[test]
+fn tab_menu_readers_follow_the_presentation_and_action() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    let readers = |contract: &str| {
+        fs::write(&source, contract).unwrap();
+        let build = BuildAction::LinkOwn(Own::Core);
+        let linked = Linked::of(build, Options::release(false), &source, &Included::new()).unwrap();
+        ["swift/ButtonMenu", "swift/LinkMenu", "tabs/TabMenus"]
+            .map(|file| linked.names.contains(&format!("apple/{file}.swift")))
+    };
+    let native = include_str!("../../tests/navigation/tab_menu.contract");
+    let drawn = native.replace(
+        r#"toolbarPlacement="sidebar-adaptable""#,
+        r#"appearance="none""#,
+    );
+    let both = drawn.replace("contextPopover=", "contextmenu=settings contextPopover=");
+    assert_eq!(readers(native), [true; 3]);
+    assert_eq!(readers(&drawn), [true, false, false]);
+    assert_eq!(readers(&both), [true, true, false]);
+
+    let empty = native
+        .replace(r#"contextPopover="options""#, r#"contextPopover="""#)
+        .lines()
+        .filter(|line| !line.contains("popover"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(readers(&empty), [false; 3]);
+
+    let template = Linked::of(
+        BuildAction::LinkOwn(Own::DynamicCore),
+        Options::development(false),
+        &root().join("apple/development/app.contract"),
+        &Included::new(),
+    )
+    .unwrap();
+    for file in ["swift/ButtonMenu", "swift/LinkMenu", "tabs/TabMenus"] {
+        assert!(
+            template.names.contains(&format!("apple/{file}.swift")),
+            "{file}"
+        );
+    }
 }

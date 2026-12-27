@@ -114,6 +114,11 @@ fn vector_sources(full_text: bool) -> String {
         } else {
             ""
         },
+        if full_text {
+            include_str!("../../../apple/fonts/FaceOptionsStub.swift")
+        } else {
+            ""
+        },
         &zoom[zoom.find("@MainActor func macRasterScale(").unwrap()..],
         include_str!("../swift/IdentifiedView.swift"),
         include_str!("../../../apple/vectors/swift/VectorRecord.swift"),
