@@ -589,6 +589,9 @@ fn uikit_admits_caret_color_resize_none_and_user_select_none() {
         "    text \"Open\" href=\"/open\" user-select=\"none\"",
         "    text \"Read\" tabindex=0 user-select=\"none\"",
         "    column tabindex=0 user-select=\"none\":\n      text \"Caption\"",
+        "    column autofocus=true user-select=\"none\":\n      text \"Caption\"",
+        "    column href=\"/open\" user-select=\"none\":\n      text \"Caption\"",
+        "    column focus=toggle user-select=\"none\":\n      text \"Caption\"",
     ] {
         let plan = compile(&format!(
             "component App:\n  state on = true\n  state ink = \"#146428\"\n  action toggle():\n    on = !on\n  view:\n{body}\n"

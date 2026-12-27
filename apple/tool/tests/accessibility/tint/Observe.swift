@@ -45,14 +45,16 @@ final class Observe: XCTestCase {
       let text = CGRect(x: frame.midX - 16, y: frame.midY - 8, width: 32, height: 16)
       XCTAssertGreaterThan(try matches(text, title), 8, selected.label)
       XCTAssertGreaterThan(try matches(local.frame, localTint), 8, local.label)
-      for (name, tint) in [("Inherited", localTint), ("Auto", accent)] {
-        let field = app.textFields[name]
+      for (field, tint) in [
+        (app.textFields["Inherited"], localTint), (app.textFields["Auto"], accent),
+        (app.textViews["Note"], localTint),
+      ] {
         field.tap()
         // The insertion point blinks.
         let shown = XCTNSPredicateExpectation(
           predicate: NSPredicate { _, _ in ((try? matches(field.frame, tint)) ?? 0) > 8 },
           object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed, name)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed, field.label)
       }
     }
     try check(first, 0xc8102e, 0xffffff, 0x147640)

@@ -1,5 +1,9 @@
 import UIKit
 
+@MainActor func canInheritCaret(_: SessionView, _ view: UIView) -> Bool {
+  view is UITextField || view is UITextView
+}
+
 /// Gives the fields at and below `roots` the `caret-color` of their nearest element that sets one.
 /// UIKit draws the insertion point and the selection in the tint of the field.
 @MainActor func refreshCarets(
@@ -18,8 +22,6 @@ import UIKit
       {
         if scope.caret == SceneScopeCaret.rgba.rawValue {
           caret = host.packedControlColour(scope.caret_light, scope.caret_dark)
-          // A recycled field drops the tint of an installed scope.
-          host.installedColourScopes.insert(id)
         }
         break
       }

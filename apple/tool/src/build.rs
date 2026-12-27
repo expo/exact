@@ -478,7 +478,6 @@ fn build_at(
         flags.scene_admission =
             canvas || hooks.document_head || flags.landmarks || hooks.colour_scopes || scheme;
         sources.swift(hooks.colour_scopes, "swift/ColourScopes");
-        sources.swift(enabled(selection::caret_color), "accent/CaretColour");
         sources.swift(hooks.document_head, "swift/Head");
         let mut owner = swift_hooks::owner_policy(&plan);
         paths::admit_hatches(&owner, &sdk)?;

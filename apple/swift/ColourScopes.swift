@@ -31,7 +31,8 @@ extension SessionView {
   }
 
   func resetRecycledColourScope(_ id: UInt32, _ view: UIView) {
-    guard installedColourScopes.remove(id) != nil else { return }
+    // An inherited caret sets a local tint without installing a scope on the field.
+    guard installedColourScopes.remove(id) != nil || canInheritCaret(self, view) else { return }
     view.overrideUserInterfaceStyle = .unspecified
     view.tintColor = nil
   }
@@ -150,6 +151,7 @@ extension SessionView {
   content.traitCollection
 }
 
+@inline(__always) private func canInheritCaret(_: some UIView, _: UIView) -> Bool { false }
 @inline(__always) private func refreshCarets<T: UIView>(
   _: T, _: Set<UInt32>, _: (ExactSceneColourScope?) -> UIColor?
 ) {}
