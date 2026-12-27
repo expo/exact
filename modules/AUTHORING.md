@@ -4439,12 +4439,12 @@ closed](#read-new-health-samples-while-the-app-is-closed) on iOS, add
 `device.health-background`.
 
 A Swift provider that uses
-[CloudKit](https://developer.apple.com/documentation/cloudkit) on iOS declares
+[CloudKit](https://developer.apple.com/documentation/cloudkit) on iOS or macOS declares
 `requires device.cloudkit`, and the app adds `"device.cloudkit"` to `grants`.
 This needs no purpose text. The builder requests the CloudKit
 [service](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.icloud-services)
-and one container. Its name is `iCloud.` and the iOS bundle ID, which is
-`app.id` unless `host.ios.bundleId` names another. For another container, name
+and one container. Its name is `iCloud.` and the bundle ID. This defaults to
+`app.id`. Override it with `host.ios.bundleId` on iOS or `--bundle-id` on macOS. For another container, name
 it in the app's grant:
 
 ```json
@@ -4459,9 +4459,11 @@ An app has one CloudKit container. The
 is `Production` in a distribution signature and `Development` in any other.
 Deploy the schema to production in the CloudKit Console before you ship.
 Turn on iCloud for the App ID, assign it the container and
-regenerate the provisioning profile. Signing refuses a profile that does not
-allow the service, the container and the environment. The grant adds no push
-notifications. No other host accepts it: there, select
+regenerate the provisioning profile. On iOS, signing refuses a profile that
+does not allow the service, the container and the environment. On macOS, run
+`exact build macos --unsigned` and sign externally with a matching embedded
+profile. Add `--release` for `Production`. The grant adds no push
+notifications. On other hosts, select
 a module without the grant, which can reach the container through
 [CloudKit Web Services](https://developer.apple.com/library/archive/documentation/DataManagement/Conceptual/CloudKitWebServicesReference/).
 A new container requires a new native release.
@@ -4502,7 +4504,7 @@ On the Mac, a build compares the key with the container of its own bundle ID, an
 satisfy both when you pass `--bundle-id`.
 
 The app is signed for the `CloudDocuments` service, the container and its
-environment. On iOS the environment follows the signature. An iOS app can use both
+environment. On iOS the environment follows the signature. Both platforms accept both
 grants, with the same container or with two. To see what the build requests, run
 `exact build ios --plan --json` and read `entitlements`. Before you sign, turn
 on iCloud for the App ID, assign it the container and regenerate the

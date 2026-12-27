@@ -360,6 +360,18 @@ component App:
                 with self.assertRaisesRegex(dev.Refusal, dev.APP_GROUPS) as refused:
                     dev.grants(profile, required, None, self.now)
                 self.assertIn(shared[1], refused.exception.fix)
+        for suffix, capability in (("extended-virtual-addressing", "Extended Virtual Addressing"),
+                                   ("increased-memory-limit", "Increased Memory Limit")):
+            key = "com.apple.developer.kernel." + suffix
+            required = {**REQUIRED, key: True}
+            for allowed in (True, False, None, 1):
+                profile = dict(self.profile, Entitlements={**self.profile["Entitlements"], key: allowed})
+                if allowed is True:
+                    self.assertIs(dev.grants(profile, required, None, self.now)[key], True)
+                else:
+                    with self.assertRaisesRegex(dev.Refusal, key) as refused:
+                        dev.grants(profile, required, None, self.now)
+                    self.assertIn(capability, refused.exception.fix)
         required = {**REQUIRED, dev.MAIL_CLIENT: True}
         for allowed in (True, False, None, "true"):
             entitlements = {**self.profile["Entitlements"], dev.MAIL_CLIENT: allowed}
