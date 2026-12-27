@@ -70,7 +70,12 @@ pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
     };
     let Some(surfaces) = &app.surfaces else {
         if collection && p.sources.iter().any(|s| p.str(s.name) == "exactSurface") {
-            return Err("exactSurface() reads what a canvas of the app publishes. Name the canvas's Rust type under \"surfaces\" in app.json.".into());
+            return Err(if p.surfaces.is_empty() {
+                "exactSurface() reads what a canvas of the app publishes, and the Linux entry has no canvas. Add the canvas, or leave exactSurface() out."
+            } else {
+                "exactSurface() reads what a canvas of the app publishes. Name the canvas's Rust type under \"surfaces\" in app.json."
+            }
+            .into());
         }
         // The canvas of a game or a drawer cannot fail alone.
         let mut fails = exact_core_plan::native_tables::listeners(p, EventKind::Error);

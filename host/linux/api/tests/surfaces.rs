@@ -130,21 +130,27 @@ component App:
           text note.id height=48
 "#;
     let entry = root.join("app.contract");
-    fs::write(&entry, source).unwrap();
-    let describe = |more: &str| {
+    let describe = |source: &str, more: &str| {
+        fs::write(&entry, source).unwrap();
         let app = format!(r#"{{"app":{{"id":"org.example.meter","name":"Meter"}}{more}}}"#);
         fs::write(root.join("app.json"), app).unwrap();
         let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
         origin::describe(root, compiled.envelope, false)
     };
-    let refused = describe("").unwrap_err();
+    let refused = describe(source, "").unwrap_err();
     assert!(
         refused.contains("under \"surfaces\" in app.json"),
         "{refused}"
     );
-    let refused = describe(r#","surfaces":{"log":"meter::Log"}"#).unwrap_err();
+    let refused = describe(source, r#","surfaces":{"log":"meter::Log"}"#).unwrap_err();
     assert!(refused.contains("\"meter\" has no drawer"), "{refused}");
-    let (app, plan) = describe(METER).unwrap();
+    let canvas = "      canvas surface=meter(1) width=100 height=40 message=heard error=heard\n";
+    let without = source
+        .replace(canvas, "")
+        .replace("postMessage(\"level\", \"meter\")", "said = \"\"");
+    let refused = describe(&without, METER).unwrap_err();
+    assert!(refused.contains("has no canvas"), "{refused}");
+    let (app, plan) = describe(source, METER).unwrap();
     let (read, _) = origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     assert!(read.surfaces.unwrap().names.contains("meter"));
 }

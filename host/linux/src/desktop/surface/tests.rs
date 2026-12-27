@@ -53,20 +53,28 @@ struct Window<'a> {
     passed: Vec<Pass>,
 }
 impl Window<'_> {
+    /// Reads what the window hears next: a page, or what it passes to surfaces.
+    fn next(&mut self) -> Option<Frame> {
+        let next = wait(self.pages.next()).flatten();
+        let mut frame = next.expect("the window shows no such page").unwrap();
+        let passed = std::mem::take(&mut frame.drawn);
+        if passed.is_empty() {
+            return Some(frame);
+        }
+        self.passed.extend(passed);
+        None
+    }
+    fn present(&mut self, page: Frame) {
+        self.input.send(Action::Presented(page.receipt.id)).unwrap();
+        self.page = page;
+    }
     fn until(&mut self, ready: impl Fn(&Frame) -> bool) {
         loop {
-            let next = wait(self.pages.next()).flatten();
-            let frame = next.expect("the window shows no such page").unwrap();
-            if !frame.drawn.is_empty() {
-                self.passed.extend(frame.drawn);
-                continue;
-            }
-            self.input
-                .send(Action::Presented(frame.receipt.id))
-                .unwrap();
-            self.page = frame;
-            if ready(&self.page) {
-                return;
+            if let Some(page) = self.next() {
+                self.present(page);
+                if ready(&self.page) {
+                    return;
+                }
             }
         }
     }
@@ -162,9 +170,65 @@ fn seeded_canvases_beside_a_collection_live_apart_from_its_rows() {
         window.press("Swap");
         window.until(|page| page.controls.iter().filter(|c| c.drawn.is_some()).count() == 2);
         assert_eq!(window.heard(), [""; 0]);
-        window.press("Add");
-        window.shows("Added 4");
+        assert!(window.next().is_none());
         assert_eq!(window.heard(), ["left again"]);
         assert_ne!(window.canvases()[0].0, left.0);
+    });
+}
+
+const CUES: &str = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component Notebook:
+  state turns = 0
+  state cued = false
+  action turn:
+    turns = turns + 1
+  action cue:
+    cued = true
+    postMessage("go", "right")
+    close()
+  task waiting when turns > 0:
+    after(20, cue)
+  view:
+    column:
+      button "Turn" press=turn
+      text `Turn ${turns}`
+      if cued:
+        canvas surface=right width=100 height=40
+      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          text note.id height=48
+"#;
+
+#[test]
+fn seeded_a_message_waits_for_a_canvas_that_a_page_in_flight_holds_back() {
+    let root = tempfile::tempdir().unwrap();
+    let app = r#"{"app":{"id":"com.exact.notebook","name":"Notebook"},
+        "surfaces":{"left":"dials::Left","right":"dials::Right"}}"#;
+    std::fs::write(root.path().join("app.json"), app).unwrap();
+    device(root.path(), CUES, Default::default(), |input, pages| {
+        let mut window = Window {
+            input,
+            pages,
+            page: Frame::default(),
+            passed: Vec::new(),
+        };
+        window.shows("Turn 0");
+        window.press("Turn");
+        let flying = loop {
+            let page = window.next().expect("no surface has a message yet");
+            if target(&page, "Turn 1").is_some() {
+                break page;
+            }
+            window.present(page);
+        };
+        // The timer runs before the window has painted the page. Its other command goes out at once.
+        while window.next().is_none_or(|page| !page.closes) {}
+        window.present(flying);
+        window.until(|page| page.controls.iter().any(|c| c.drawn.is_some()));
+        assert_eq!(window.heard(), [""; 0]);
+        assert!(window.next().is_none());
+        assert_eq!(window.heard(), ["right go"]);
     });
 }

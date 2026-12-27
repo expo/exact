@@ -53,20 +53,19 @@ fn seeded_live_gtk_keeps_state_on_handoff_and_reconciles_edits_on_recovery() {
 
 #[test]
 fn seeded_live_gtk_keeps_the_mode_and_scheme_of_the_window_on_handoff() {
-    let release = |axis: &str, label: &str| {
+    // `edit` changes the names of the axis and of its values in the design and in the source.
+    let release = |label: &str, edit: fn(&str) -> String| {
         let dir = tempfile::tempdir().unwrap();
-        let design = format!(
-            "forma modes
+        let design = "forma modes
 
 axes
-  {axis}tone = plain | warm
+  tone = plain | warm
 
 theme
   ink = light-dark(#111111, #eeeeee)
     when tone=warm: light-dark(#442200, #ffddaa)
-"
-        );
-        fs::write(dir.path().join("app.forma"), design).unwrap();
+";
+        fs::write(dir.path().join("app.forma"), edit(design)).unwrap();
         let source = SOURCE
             .replace(
                 "  action check:",
@@ -84,9 +83,10 @@ theme
       button "Check""#,
             )
             .replace("Morning", label);
-        package_in(dir.path(), &source, SLOTS).unwrap()
+        package_in(dir.path(), &edit(&source), SLOTS).unwrap()
     };
-    let (f, install) = app(api::Provider::Live, release("", "Morning"));
+    let first = release("Morning", str::to_owned);
+    let (f, install) = app(api::Provider::Live, first);
     let session = install.launch().unwrap();
     let content = install.load(&session).unwrap();
     let (mut owner, mut host) = Owner::start(
@@ -117,7 +117,10 @@ theme
     shows(&host, "Morning", warm);
     let start = Instant::now();
     // The new release declares another axis first, so the same mode has other bits.
-    let next = release("size = small | large\n  ", "Evening");
+    fn sized(text: &str) -> String {
+        text.replace("  tone =", "  size = small | large\n  tone =")
+    }
+    let next = release("Evening", sized);
     publish(&f, &owner.install, 1, &next);
     owner.painted(1, start).unwrap();
     owner.healthy(1, start + Duration::from_secs(30)).unwrap();
@@ -127,6 +130,23 @@ theme
     host.frame().unwrap();
     shows(&host, "Evening", warm);
     assert_eq!(host.engine.app_scheme(), 2);
+
+    // A release without the axis or without its value shows the default, also where another name
+    // has the same bits.
+    let without_axis = release("Night", |text| sized(text).replace("tone", "hue"));
+    let without_value = release("Night", |text| sized(text).replace("warm", "cool"));
+    for bytes in [without_axis, without_value] {
+        let content = owner.install.mounted(&bytes, ActiveRelease::Embedded);
+        let mut next = prepare(&host, content.unwrap().plan, &owner.facts).unwrap();
+        next.frame().unwrap();
+        shows(&next, "Night", plain);
+        assert_eq!(next.engine.app_scheme(), 2);
+    }
+
+    owner.painted(2, start).unwrap();
+    assert!(owner.recover(&mut host, start).unwrap());
+    host.frame().unwrap();
+    shows(&host, "Morning", warm);
 }
 
 const TEXT: &str = "Morning";
