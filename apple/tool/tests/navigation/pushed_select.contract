@@ -90,6 +90,15 @@ component App:
                       option "Warm" value="Warm"
                       option "Bright" value="Bright"
                   label:
+                    text "Later"
+                    select value="" navigationPresentation="push" testId="later":
+                      for l in later key=l:
+                        option l value=l
+              input bind=note aria-label="Note" placeholder="Note" testId="note"
+              text `${voice}, changes ${changes}, asked ${asked}` testId="status"
+              list listStyle="grouped":
+                section:
+                  label:
                     text "Place"
                     select bind=place navigationPresentation="push" testId="place":
                       option "Home" value="home"
@@ -98,11 +107,4 @@ component App:
                           text "Harbour"
                           text "By the water"
                         option "Station" value="station"
-                  label:
-                    text "Later"
-                    select value="" navigationPresentation="push" testId="later":
-                      for l in later key=l:
-                        option l value=l
-              input bind=note aria-label="Note" placeholder="Note" testId="note"
-              text `${voice}, changes ${changes}, asked ${asked}` testId="status"
               column height=500

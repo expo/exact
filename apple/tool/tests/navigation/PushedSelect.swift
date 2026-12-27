@@ -27,6 +27,25 @@ final class Observe: XCTestCase {
     showsItsOwnBar()
   }
 
+  /// Another tab covers the list, which is still open on the way back.
+  func testPushedSelectInATab() {
+    continueAfterFailure = false
+    defer { app.terminate() }
+    app.launch()
+    app.buttons["Settings"].firstMatch.tap()
+    let row = app.buttons["voice-settings"]
+    row.tap()
+    XCTAssertTrue(list.waitForExistence(timeout: 5))
+    app.buttons["Home"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["voice-home"].waitForExistence(timeout: 5))
+    XCTAssertFalse(list.exists)
+    app.buttons["Settings"].firstMatch.tap()
+    XCTAssertTrue(list.waitForExistence(timeout: 5))
+    option("Voice 1").tap()
+    XCTAssertTrue(list.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(row.value as? String, "Voice 1")
+  }
+
   private func start(_ route: String) {
     app.terminate()
     app.launch()
@@ -142,6 +161,7 @@ final class Observe: XCTestCase {
   /// The list shows the headings and second lines that the menu shows.
   private func groupsItsOptions() {
     start("Settings")
+    app.swipeUp()
     let place = app.buttons["place"]
     place.tap()
     let harbour = option("Harbour, By the water")

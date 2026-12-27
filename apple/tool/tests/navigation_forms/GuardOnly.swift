@@ -162,10 +162,6 @@ extension Observe {
     for choice in [nil, "Voice 9"] {
       try tap(voice, in: app)
       try visible(voices, "voice-list", "The voices did not open as a page")
-      // Another tab covers the page, which is still there on the way back.
-      try press(app, "Items", "voice-tab")
-      try press(app, "Settings", "voice-tab")
-      try visible(voices, "voice-tab", "The voices closed behind another tab")
       let row = choice.map { app.tables.cells[$0] } ?? voices.buttons.firstMatch
       try tap(row, in: app)
       let closed = voices.waitForNonExistence(timeout: 4)
