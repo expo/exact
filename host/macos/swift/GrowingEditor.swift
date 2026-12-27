@@ -1,8 +1,13 @@
 class MacGrowingArea: MacGrowingBase {
+  override var growsWithText: Bool { growingHeight != nil }
+
   // Two scene heights can snap to the same clip. Recheck the document even
   // if AppKit leaves both the clip and the proposed document size alone.
   var growingHeight: CGFloat? {
     didSet {
+      if (oldValue == nil) != (growingHeight == nil) {
+        enclosingScrollView?.scrollerStyle = NSScroller.preferredScrollerStyle
+      }
       if growingHeight != oldValue { refit() }
     }
   }

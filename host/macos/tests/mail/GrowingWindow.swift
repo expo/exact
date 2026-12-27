@@ -21,7 +21,7 @@ extension ExactMacAppDelegate {
         window.layoutIfNeeded()
         if ready() { return }
         if Date() > deadline { fatalError("waiting for \(label)") }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
       }
     }
     until("mount") { find("fixed") != nil }
@@ -121,6 +121,7 @@ extension ExactMacAppDelegate {
         spacedLayout.ensureLayout(for: spacedLayout.documentRange)
         return host.snapshot?.node(spacedID)?.height == Float(height)
           && spacedLayout.usageBoundsForTextContainer.height == height
+          && spaced.textContainer?.size.width == 130 && spaced.frame.height == height
       }
     }
     func kern(_ text: NSAttributedString?, at index: Int = 0) -> CGFloat? {
@@ -168,12 +169,15 @@ extension ExactMacAppDelegate {
     precondition(window.makeFirstResponder(spaced))
     spaced.insertText(" text", replacementRange: NSRange(location: 11, length: 0))
     checkSpaced(40)
-    press("width")
-    checkSpaced(20)
-    checkCode(nil)
-    press("width")
-    checkSpaced(40)
-    checkCode(8)
+    for _ in 0..<3 {
+      spaced.enclosingScrollView?.scrollerStyle = .legacy
+      press("width")
+      checkSpaced(20)
+      checkCode(nil)
+      press("width")
+      checkSpaced(40)
+      checkCode(8)
+    }
     let fullSize = richScroll.frame.size
     precondition(rich.frame.height == richScroll.contentSize.height)
     richScroll.setFrameSize(NSSize(width: fullSize.width, height: 44))
