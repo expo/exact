@@ -424,6 +424,8 @@ pub fn attributes<'a>(
         }
         let eligible = if tag == "head" {
             tags::HEAD_FIELDS.contains(name)
+        } else if tag == "datalist" {
+            crate::options::datalist_attr(name)
         } else if !ordinary {
             false
         } else {
