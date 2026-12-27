@@ -551,7 +551,8 @@ This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses 
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
 | `::placeholder` | Yes | Yes | Yes | Yes | Yes |
-| `::selection`, `::slider-*` | Yes | Not yet | Not yet | Not yet | Refused |
+| `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
+| `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Refused | Refused | Yes | The colour |
 | `::color-swatch` | Yes | Not yet | Not yet | Not yet | Refused |
 
