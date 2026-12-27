@@ -38,7 +38,8 @@ component Card:
 | `height` | Yes | Yes | Yes | Not yet | On a [sheet](#resize-a-sheet) |
 | A bound `rotate` | Yes | Yes | Yes | Yes | Yes |
 | `color`, `box-shadow` | Yes | Refused | Refused | Not yet | Refused |
-| SVG `fill`, `stroke`, `stroke-dashoffset`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry` and the `height` of a `rect` | Yes | Yes | Refused | Refused | Refused |
+| SVG `stroke-dashoffset` | Yes | Yes | Refused | Yes | Refused |
+| SVG `fill`, `stroke`, `r`, `cx`, `cy`, `x`, `y`, `rx`, `ry` and the `height` of a `rect` | Yes | Yes | Refused | Refused | Refused |
 | SVG `d` | Refused | Yes | Refused | Refused | Refused |
 | `steps()` or `linear()` easing | Yes | Refused | Refused | Not yet | Yes |
 
@@ -124,7 +125,7 @@ The web runs it. For the other hosts `exact check` refuses it (`command.motion.t
 
 ### Animate a drawing
 
-A `transition` on an SVG element animates the values that the same element binds. This ring for iOS follows `done`, and a change during the 400 ms goes on from what the ring shows.
+A `transition` on an SVG element animates the values that the same element binds. This ring for iOS and Android follows `done`, and a change during the 400 ms goes on from what the ring shows.
 
 ```contract
 component Ring:
@@ -141,8 +142,8 @@ component Ring:
           transition="stroke-dashoffset 400ms ease-out"
 ```
 
-- iOS, macOS, Android, Linux and Windows draw a computed `stroke-dashoffset`, and iOS alone moves it with a transition. They also draw a computed `stroke-dasharray`, which changes at once. The web takes a choice between literals for both, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
-- On other hosts `exact check` names the property and the element, as in `a transition of r on <circle>`. Android accepts these names in the list of the `svg` itself and shows the change at once. Linux refuses every `transition` on an `svg`.
+- iOS, macOS, Android, Linux and Windows draw a computed `stroke-dashoffset`, and iOS and Android move it with a transition. On Android its easing is a keyword or `cubic-bezier()`. They also draw a computed `stroke-dasharray`, which changes at once. The web takes a choice between literals for both, such as `stroke-dashoffset=(done ? 0 : 251.3)`.
+- Where a host cannot move a value, `exact check` names the property and the element, as in `a transition of r on <circle>`. Android accepts these names in the list of the `svg` itself and shows the change at once. Linux refuses every `transition` on an `svg`.
 - A `fill` or `stroke` that several shapes inherit moves as the nearest element says that has a transition for it, up to the element that binds it.
 - On iOS a list on an SVG element is one literal that names its properties. `all` and `color` are refused, and a change of `currentColor` or of the theme shows at once. Reduce Motion shows every change at once.
 - On iOS the bound geometry of one shape moves as one outline, so its properties share one duration, easing and delay. A bound `width` cannot move, so it is refused beside geometry that does. A height or radius of 0 hides the shape, and a transition can start or end there.

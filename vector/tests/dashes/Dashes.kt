@@ -16,11 +16,19 @@ private const val SCALE = 2
 
 // What the renderer needs of the app around it.
 internal const val VECTOR_TAIL_MAGIC = 0x45585643
+internal const val MOTION_TRANSACTION = true
+
+class SceneNode(val generation: Int)
 
 class SceneState {
+    var still = false
+    val nodes = HashMap<Int, SceneNode>()
+    val generation = 1
     internal var vectorTailHook: ((ByteBuffer, (Int) -> Unit) -> Unit)? = null
     internal var vectorClearHook: (() -> Unit)? = null
     internal var vectorRemoveHook: ((Int) -> Unit)? = null
+
+    fun markEnclosingRowDirty(@Suppress("UNUSED_PARAMETER") id: Int) = Unit
 }
 
 internal class ReleaseFiles(private val catalogue: File) {
@@ -40,11 +48,22 @@ private class Page(val name: String, val squares: List<String>) {
 }
 
 private class Drawing(catalogue: File) {
-    private val renderer = ExactVectorRenderer(ReleaseFiles(catalogue))
-    private var node = 0
+    val scene = SceneState()
+    val renderer = ExactVectorRenderer(ReleaseFiles(catalogue)).also { it.attach(scene) }
+    var node = 0
+        private set
 
-    fun ink(tail: File): IntArray {
-        renderer.applyTail(ByteBuffer.wrap(tail.readBytes()).order(ByteOrder.LITTLE_ENDIAN)) { node = it }
+    fun show(tail: File, still: Boolean = false, whole: Boolean = false) {
+        val bytes = tail.readBytes()
+        if (whole) {
+            scene.vectorClearHook!!()
+            bytes[4] = 1
+        }
+        scene.vectorTailHook!!(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)) { node = it }
+        scene.still = still
+    }
+
+    fun ink(): IntArray {
         val (width, height) = WIDTH * SCALE to HEIGHT * SCALE
         val page = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         page.eraseColor(Color.WHITE)
@@ -55,6 +74,65 @@ private class Drawing(catalogue: File) {
         }
         return IntArray(width * height).also { page.getPixels(it, 0, width, 0, 0, width, height) }
     }
+}
+
+/**
+ * Plays the strokes with a transition of 1 s after a delay of 0.2 s. Its curve is half way after 0.25 s, so the
+ * offset is then between those of two states, where the browser has drawn the third.
+ */
+private fun play(dir: File, pages: List<Page>): List<String> {
+    var drawing = Drawing(File(dir, "moving-0"))
+    val wrong = ArrayList<String>()
+    fun show(state: Int, still: Boolean = false, whole: Boolean = false) =
+        drawing.show(File(dir, "strokes-tail$state"), still, whole)
+    fun expect(what: String, now: Long, moves: Boolean, page: Int, animated: Boolean = true) {
+        if (drawing.renderer.step(drawing.scene, now, animated) != moves) wrong += "$what: moves is not $moves"
+        wrong += pages[page].differences(drawing.ink()).take(4).map { "$what, $it" }
+    }
+    show(0)
+    expect("the first frame", 0, false, 0)
+    show(2)
+    expect("a change", 1_000, true, 0)
+    expect("the delay", 1_150, true, 0)
+    expect("half way", 1_450, true, 1)
+    show(2)
+    expect("a frame without a new offset", 1_450, true, 1)
+    // What has taken half of the way returns in half of the time.
+    show(0)
+    expect("a turn", 1_450, true, 1)
+    expect("the turn's end", 2_160, false, 0)
+    show(2)
+    expect("a change without animations", 3_000, false, 2, animated = false)
+    show(0, still = true)
+    expect("a change that skips transitions", 4_000, false, 0)
+    show(2, still = true)
+    show(2)
+    expect("a frame after such a change", 5_000, false, 2)
+    show(0)
+    expect("a change back", 6_000, true, 2)
+    show(2)
+    expect("a turn in the delay", 6_100, false, 2)
+    show(0)
+    expect("a change before a new theme", 7_000, true, 2)
+    show(0, whole = true)
+    expect("a new theme on the way", 7_450, true, 1)
+    drawing.scene.vectorRemoveHook!!(drawing.node)
+    if (drawing.renderer.moves) wrong += "a removed drawing: moves is not false"
+
+    // A drawing can change before it was ever drawn, as below the fold.
+    drawing = Drawing(File(dir, "moving-0"))
+    show(0)
+    show(2)
+    expect("a change before the first picture", 1_000, true, 0)
+    drawing.scene.vectorClearHook!!()
+    if (drawing.renderer.moves) wrong += "a cleared page: moves is not false"
+
+    drawing = Drawing(File(dir, "moving-0"))
+    show(0)
+    drawing.scene.nodes[drawing.node] = SceneNode(2)
+    show(2)
+    expect("a new drawing with the id of an old one", 1_000, false, 2)
+    return wrong
 }
 
 fun main(args: Array<String>) {
@@ -68,14 +146,16 @@ fun main(args: Array<String>) {
         for ((seed, catalogue) in catalogues.withIndex()) {
             val drawing = Drawing(catalogue)
             val wrong = pages.flatMapIndexed { i, page ->
-                page.differences(drawing.ink(File(dir, "$name-tail$i"))).take(4)
+                drawing.show(File(dir, "$name-tail$i"))
+                page.differences(drawing.ink()).take(4)
             }.toMutableList()
             if (seed == 0 && name == "strokes") {
                 val large = Drawing(File(dir, "large-0"))
                 pages.forEachIndexed { i, page ->
-                    val ink = large.ink(File(dir, "large-tail$i"))
-                    wrong += page.differences(ink, 0..19, 20..39).take(4).map { "large units, $it" }
+                    large.show(File(dir, "large-tail$i"))
+                    wrong += page.differences(large.ink(), 0..19, 20..39).take(4).map { "large units, $it" }
                 }
+                wrong += play(dir, pages)
             }
             println("$name $seed " + if (wrong.isEmpty()) "matches the browser" else wrong.joinToString("; "))
             check(wrong.isEmpty() == (seed == 0)) { "$name $seed" }
