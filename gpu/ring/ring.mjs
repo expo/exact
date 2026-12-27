@@ -586,7 +586,7 @@ export class RingDevice {
       if(c.name==='Present'&&c.target.name==='Surface') {
         const s=this.#surfaces.get(c.target.surface),d=desc('Texture',c.target.texture);
         if(!s)fail(`surface ${c.target.surface} absent; attach it`);
-        if(d.size.width!==s.canvas.width||d.size.height!==s.canvas.height||d.format.name!=='Rgba8Unorm'||!(d.usage&1))throw canvasCopyRefusal;
+        if(d.size.width!==s.canvas.width||d.size.height!==s.canvas.height||d.format.name!=='Rgba8Unorm'||!(d.usage&1))throw Error(canvasCopyRefusal);
       }
       if(computeCommands)preflightCompute(c,frame,limits,desc,(f,r)=>this.#arena(f,r));
   }
@@ -615,7 +615,7 @@ export class RingDevice {
     } catch(e) {
       for(const entries of staged.values())for(const entry of entries.values()){this.#dropUploads(entry.value);entry.value?.destroy?.();}
       this.#validator?.finish(false);
-      this.#reply(id,{name:'Refused',refusal:{command_index:work.frame?.failedAt??index,reason:String(e)}});
+      this.#reply(id,{name:'Refused',refusal:{command_index:work.frame?.failedAt??index,reason:e instanceof Error?e.message:String(e)}});
       work.done=true;this.#recycle(work);
     }
   }
@@ -886,7 +886,7 @@ export class RingDevice {
               if(!s)fail(`surface ${c.target.surface} absent; attach it`);
               return {surface:s,source:{texture:t.value},target:{texture:null},size:t.desc.size,format:t.desc.format.name};
             })();
-            if(p.size.width!==p.surface.canvas.width||p.size.height!==p.surface.canvas.height||p.format!=='Rgba8Unorm')throw canvasCopyRefusal;
+            if(p.size.width!==p.surface.canvas.width||p.size.height!==p.surface.canvas.height||p.format!=='Rgba8Unorm')throw Error(canvasCopyRefusal);
             p.target.texture=p.surface.context.getCurrentTexture();
             commandEncoder().copyTextureToTexture(p.source,p.target,p.size);
           }break;
