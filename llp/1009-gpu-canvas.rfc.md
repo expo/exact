@@ -20,6 +20,7 @@
 | `1009/canvases-apart` | Canvases of one name each get their own arguments and send their own messages, removing one leaves the others, and a fifth is refused by name (D18, D19). | `cargo test -p exact-macos --test surface_panes` | holds |
 | `1009/cells-upload-changes` | A grid uploads its changed rows and no others (D12). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
 | `1009/visible-rows` | A grid sends only the visible text to an active reader, at most once a second, including the last change before rest (D15). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
+| `1009/touch-rows` | On iOS each visible row is an element that stays the same when its text changes, and the rows with the cursor or the selection are marked (D15). | `cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test touch_rows` | holds |
 | `1009/cells-keep-their-glyphs` | No cell shows the glyph of another, however many characters pass (D13). | `cargo test --manifest-path gpu/Cargo.toml -p exact-gpu-cells --test grid` | holds |
 | `1009/glyphs-by-name` | A surface draws in the font that it names: the system's monospaced one, whose ASCII characters are all as wide as its metrics say, or one that the Contract declares (D11). | `cargo test --manifest-path game/Cargo.toml -p exact-game-os-text apple_glyphs` | holds |
 | `1009/linux-canvas` | On Linux a surface draws in the size and place of its canvas, hears the wheel, a press, a key and a message, and answers through `message=` and `error=`. In ten seconds at rest it draws nothing and the window gets no picture (D3, D16). | `xvfb-run -a dbus-run-session -- python3 host/linux/trials/gtk/surface_test.py "$EXACT"` | holds |
@@ -117,9 +118,10 @@ its children there.
 For a grid on iOS and macOS, VoiceOver or Switch Control starting or stopping wakes the surface.
 While either runs, `Grid::upload` describes the visible rows and the selection or cursor. It sends
 at most one update per second. If a change must wait, the grid asks for a frame at the deadline,
-so the last change arrives even if output stops. The text uses the same 65,536-byte limit as
-`cx.describe`. On iOS the canvas groups the lines for reading one by one. On macOS a single
-text element answers line and range queries in UTF-16 units.
+so the last change arrives even if output stops. A reader that stops and starts again gets the
+rows at once. The text uses the same 65,536-byte limit as `cx.describe`. On iOS the canvas groups
+the lines for reading one by one. On macOS a single text element answers line and range queries in
+UTF-16 units.
 
 ## 3. Shaders
 

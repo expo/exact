@@ -67,7 +67,10 @@ final class SessionView: NSView {
       else { return false }
     }
   }
-  guard second.accessibilityRole() == .image else { return false }
+  // The reader stops while text is selected.
+  noted = []
+  first.describe("", ExactWorldRows())
+  guard first.accessibilityRole() == .image, noted == [.valueChanged] else { return false }
   let given = [first, second, log].map { heard.args[$0.handle!] }
 
   heard.sent[second.handle!] = ["title"]

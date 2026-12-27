@@ -19,8 +19,36 @@ impl Rows {
     pub(crate) fn cut(mut self) -> Self {
         let room = self.text.floor_char_boundary(MAX_DESCRIPTION_BYTES);
         self.text.truncate(room);
-        let fits = |range: &Range<usize>| self.text.get(range.clone()).is_some();
-        self.selected = self.selected.filter(fits);
+        self.selected = self.selected.and_then(|range| {
+            let kept = range.start..range.end.min(room);
+            // An empty rest of a selection would pass for the cursor.
+            let fits = self.text.get(kept.clone()).is_some();
+            (fits && kept.is_empty() == range.is_empty()).then_some(kept)
+        });
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_selection_past_the_limit_keeps_its_visible_part() {
+        let cut = |selected| {
+            let text = "a".repeat(MAX_DESCRIPTION_BYTES + 9);
+            let selected = Some(selected);
+            let rows = Rows {
+                text,
+                selected,
+                ..Rows::default()
+            };
+            rows.cut().selected
+        };
+        let end = MAX_DESCRIPTION_BYTES;
+        assert_eq!(cut(3..end + 5), Some(3..end));
+        assert_eq!(cut(end..end), Some(end..end), "the cursor");
+        assert_eq!(cut(end..end + 5), None, "no cursor in place of a selection");
+        assert_eq!(cut(end + 1..end + 5), None);
     }
 }

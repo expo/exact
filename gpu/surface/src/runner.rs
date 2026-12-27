@@ -200,7 +200,7 @@ impl<S: Surface> Runner<S> {
     }
     /// Whether a frame is wanted now, whatever [`Answer::next`] said.
     pub fn wanted(&self) -> bool {
-        let asked = self.cx.link.is_read() != self.read;
+        let asked = self.cx.link.is_read(self.read) != self.read;
         !self.hidden && (self.due || self.owed || asked || self.cx.waker.woken())
     }
     /// The object that the surface published since the last call.
@@ -237,7 +237,7 @@ impl<S: Surface> Runner<S> {
         };
         // The flag clears before the draw, so a wake during it asks for one more.
         let woken = self.cx.waker.take();
-        let read = self.cx.link.is_read();
+        let read = self.cx.link.take_read(self.read);
         self.due |= std::mem::replace(&mut self.read, read) != read;
         let mut shows = std::mem::take(&mut self.owed);
         if std::mem::take(&mut self.due) || woken || asked {

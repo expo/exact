@@ -36,7 +36,9 @@ extension SurfaceView {
     }
     setAccessibilityValue(text)
     NSAccessibility.post(element: self, notification: .valueChanged)
-    if moved { NSAccessibility.post(element: self, notification: .selectedTextChanged) }
+    if moved, reader.text != nil {
+      NSAccessibility.post(element: self, notification: .selectedTextChanged)
+    }
   }
 
   override func isAccessibilityElement() -> Bool {

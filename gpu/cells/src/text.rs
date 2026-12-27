@@ -23,7 +23,7 @@ struct Visible {
 impl Grid {
     pub(crate) fn tell(&mut self, view: &View, changed: bool, gpu: &mut Gpu<'_>) -> Next {
         if !view.read {
-            self.told.seen = None;
+            self.told = Told::default();
             return Next::Rest;
         }
         let selection = self
@@ -69,11 +69,16 @@ impl Grid {
             height: height / visible.scale,
             ..Rows::default()
         };
-        let marks = visible.marks.filter(|[start, end]| {
+        let marks = visible.marks.map(|[start, end]| {
+            // A selection that starts in the clipped part shows from the next row on.
+            let next = start != end && start[1] >= columns;
+            [if next { [start[0] + 1, 0] } else { start }, end]
+        });
+        let marks = marks.filter(|[start, end]| {
             if start == end {
                 (first..last).contains(&start[0]) && start[1] < columns
             } else {
-                *start < [last, 0] && *end > [first, 0]
+                start < end && *start < [last, 0] && *end > [first, 0]
             }
         });
         // A mark in the clipped part of a line falls at the end of its visible text.

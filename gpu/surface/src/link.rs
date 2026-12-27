@@ -45,6 +45,8 @@ struct Passed {
     steps: Steps,
     described: Option<Rows>,
     read: bool,
+    /// Whether the last reader has stopped since the last frame.
+    stopped: bool,
 }
 impl Link {
     pub fn new(tell: Arc<dyn Fn() + Send + Sync>) -> Self {
@@ -107,10 +109,20 @@ impl Link {
         {
             passed.described = None;
         }
+        passed.stopped |= !read;
         std::mem::replace(&mut passed.read, read) != read
     }
-    pub(crate) fn is_read(&self) -> bool {
-        self.passed().read
+    /// What the next frame says after one that said `seen`. A reader that stopped and started
+    /// between two frames is new, so one frame says that nobody reads.
+    pub(crate) fn is_read(&self, seen: bool) -> bool {
+        let passed = self.passed();
+        passed.read && !(seen && passed.stopped)
+    }
+    /// The same, for the frame that is drawn now.
+    pub(crate) fn take_read(&self, seen: bool) -> bool {
+        let mut passed = self.passed();
+        let stopped = std::mem::take(&mut passed.stopped);
+        passed.read && !(seen && stopped)
     }
     pub(crate) fn send(&self, text: String) -> Result<(), Full> {
         let mut passed = self.passed();

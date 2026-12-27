@@ -25,7 +25,8 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
         &hooks.map(|name| hook(&links, name)).concat(),
         include_str!("SurfacePanes.swift"),
     ]
-    .join("\n");
+    .join("\n")
+    .replace("NSAccessibility.post(", "note(");
     // Each is the source with one fault, under names of its own.
     let variants = [
         ("Whole", "", ""),

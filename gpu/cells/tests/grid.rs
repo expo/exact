@@ -533,3 +533,53 @@ fn the_cursor_and_selection_follow_visible_text() {
         "the cursor scrolled out"
     );
 }
+
+#[test]
+fn a_reader_that_starts_again_hears_the_rows_at_once() {
+    let mut stage = Stage::<Terminal>::new().unwrap();
+    stage.resize([96, 18], 1.0);
+    stage.read(true);
+    edit(&mut stage, |grid| grid.set(0, 0, &[cell(65)]));
+    let rows = stage.rows().unwrap();
+
+    // The canvas draws while no reader runs.
+    stage.read(false);
+    stage.run(SECOND / 10).unwrap();
+    stage.read(true);
+    stage.run(SECOND / 10).unwrap();
+    assert_eq!(stage.rows().as_ref(), Some(&rows));
+
+    // A hidden canvas draws nothing, so the grid never learns that the reader stopped.
+    stage.hide(true);
+    stage.read(false);
+    stage.run(SECOND / 10).unwrap();
+    stage.read(true);
+    stage.hide(false);
+    stage.run(SECOND / 10).unwrap();
+    assert_eq!(stage.rows(), Some(rows));
+}
+
+#[test]
+fn a_selection_that_starts_past_the_last_column_starts_on_the_next_row() {
+    let mut stage = Stage::<Terminal>::new().unwrap();
+    // Four of the grid's columns fit.
+    stage.resize([24, 18], 1.0);
+    stage.read(true);
+    let mut select = |start, end| {
+        edit(&mut stage, |grid| {
+            grid.resize(8, 2);
+            grid.set(0, 0, &[cell(65)]);
+            grid.set(1, 0, &[cell(66)]);
+            let color = [0; 4];
+            grid.selection = Some(Selection { start, end, color });
+        });
+        stage.rows().unwrap()
+    };
+    let rows = select([0, 6], [1, 1]);
+    assert_eq!(&rows.text[rows.selected.unwrap()], "B");
+    assert_eq!(
+        select([0, 5], [0, 7]).selected,
+        None,
+        "all of it is clipped"
+    );
+}
