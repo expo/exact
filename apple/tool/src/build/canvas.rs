@@ -245,6 +245,7 @@ pub(super) fn prepare(
         &flags,
     )?;
     push_own_std(&mut args, target, development);
+    push_quick(&mut args, development && simulator);
     // The Canvas product unwinds, so that a panic of the app's drawer does not end the app.
     for arg in args.iter_mut().filter(|arg| **arg == catalogue::OWN_STD[1]) {
         arg.push_str("panic-unwind");

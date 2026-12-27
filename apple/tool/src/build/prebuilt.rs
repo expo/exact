@@ -125,17 +125,25 @@ pub(super) struct Recipe {
     /// Sends HTTP requests, runs `app.ts` and keeps `persist` state itself. In a session, the
     /// client answers requests and calls, and nothing outlives the launch.
     pub(super) live: bool,
+    /// For this machine alone. A host that a toolchain carries is optimized as a whole, which
+    /// makes it two fifths smaller.
+    pub(super) quick: bool,
 }
 
 impl Recipe {
     pub(super) fn new(kind: ResidentKind) -> Self {
-        Self { kind, live: false }
+        Self {
+            kind,
+            live: false,
+            quick: true,
+        }
     }
 
     /// The host a person runs (LLP 1199 D3).
     pub(super) const LIVE: Self = Self {
         kind: ResidentKind::Core,
         live: true,
+        quick: true,
     };
 
     pub(super) fn archive(&self) -> &'static str {
@@ -170,7 +178,7 @@ impl Recipe {
             ResidentKind::CanvasCalls => "resident-canvas-calls-v1",
         };
         let features = self.rust_features().unwrap_or_default();
-        format!("{TRIPLE};{version};{features}")
+        format!("{TRIPLE};{version};{features};{}", self.quick)
     }
 
     fn key(&self, read: impl Fn(&Path) -> std::io::Result<Vec<u8>>) -> Result<Identity> {
