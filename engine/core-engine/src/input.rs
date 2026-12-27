@@ -259,20 +259,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref()?;
         let first = session.target(name)?;
         #[cfg(exact_engine_development)]
-        if self.authored_test() && self.visible_mount(first).is_none() {
-            // Visits can repeat an ID. Keep a covered match for inspection and
+        {
+            // Visits and tabs can repeat an ID. Keep a covered match for inspection and
             // explicit refusal when the active surface has no copy.
-            let mut active = None;
+            let mut named = Vec::new();
             session.for_each_test_identifier(|id, key| {
-                if active.is_none()
-                    && key == name
-                    && id != first
-                    && self.visible_mount(id).is_some()
-                {
-                    active = Some(id);
+                if key == name {
+                    named.push(id);
                 }
             });
-            return active.or(Some(first));
+            if named.len() > 1 && self.visible_mount(first).is_none() {
+                let active = named
+                    .into_iter()
+                    .find(|id| self.visible_mount(*id).is_some());
+                return active.or(Some(first));
+            }
         }
         Some(first)
     }
