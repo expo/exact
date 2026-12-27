@@ -156,6 +156,16 @@ data class ExactFrameTick(val now: Double, val dt: Double)
 class ExactPermissionDenied(message: String) : SecurityException(message)
 
 /**
+ * A failure that the app can tell from others. The app reads [code], which is 1 to 64 printable ASCII
+ * characters without a space, and [reason]. Put no token, address or text of a library in either.
+ */
+class ExactCallFailure(val code: String, val reason: String, cause: Throwable? = null) : Exception(reason, cause) {
+    init {
+        require(code.length in 1..64 && code.all { it in '!'..'~' }) { "A failure code has 1 to 64 printable ASCII characters" }
+    }
+}
+
+/**
  * Session-scoped timing and scheduling surface passed to [ExactModule] (`P12`: zero
  * process-wide mutable state). Safe to invoke `frames()`, `after()`, and `ExactTicket.stop()`
  * from worker threads as well as the main UI thread.
