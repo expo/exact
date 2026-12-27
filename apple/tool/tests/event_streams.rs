@@ -1,19 +1,51 @@
-//! iOS apps that follow a declared stream (LLP 1016.000 D9, D10).
+//! iOS apps that follow a declared stream (LLP 1016.000 D9, D13).
 #![cfg(target_os = "macos")]
 
 #[path = "support/socket.rs"]
 mod socket;
 
 use exact_apple_tool::{build, simulator::simctl, simulator::Simulator};
-use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::time::Duration;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
+
+/// Covers the launch of a new simulator's first app.
+const LIMIT: Duration = Duration::from_secs(120);
+
+/// The head of a request. It fails if the app sends none in time.
+fn request(listener: &TcpListener) -> (TcpStream, String) {
+    listener.set_nonblocking(true).unwrap();
+    let limit = Instant::now() + LIMIT;
+    let mut stream = loop {
+        match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                assert!(Instant::now() < limit, "the app sent no request");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream.set_read_timeout(Some(LIMIT)).unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    (stream, String::from_utf8(head).unwrap().to_lowercase())
+}
 
 /// Without a button or a timer, an app takes the archive that otherwise only sends requests.
-/// The event closes the gate, so a client that leaves has read it.
-#[test]
-#[ignore = "builds an iOS app and requires a simulator"]
-fn an_app_with_a_stream_and_no_input_reads_its_events() -> exact_apple_tool::Result<()> {
+/// The server keeps the second event until the app has asked for `/heard`, which it does once it
+/// has the first. The second event closes the gate, so a client that leaves has read it.
+fn reads(
+    name: &str,
+    header: &str,
+    media: &'static str,
+    events: [&'static str; 2],
+) -> exact_apple_tool::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let app = tempfile::tempdir().unwrap();
     let source = app.path().join("app.contract");
@@ -25,19 +57,7 @@ fn an_app_with_a_stream_and_no_input_reads_its_events() -> exact_apple_tool::Res
     .unwrap();
     std::fs::write(
         &source,
-        format!(
-            r#"source events() -> string:
-  url "http://{}/events"
-component App:
-  state live = true
-  resource event = events() when live as shape string else empty()
-  action record:
-    live = event != "stop"
-  view:
-    text event
-"#,
-            listener.local_addr().unwrap()
-        ),
+        app_source(&listener.local_addr().unwrap().to_string(), header),
     )
     .unwrap();
     let options = build::Options {
@@ -47,35 +67,68 @@ component App:
     };
     let product = build::build_app_core_from(options, "live", &source)?;
     let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut head = Vec::new();
-        while !head.ends_with(b"\r\n\r\n") {
-            let mut byte = [0];
-            stream.read_exact(&mut byte).unwrap();
-            head.push(byte[0]);
-        }
-        stream
-            .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: \"go\"\n\n",
-            )
+        let (mut stream, head) = request(&listener);
+        assert!(head.starts_with("get /events "), "{head}");
+        let accepted: Vec<_> = (head.lines())
+            .filter_map(|line| line.strip_prefix("accept:"))
+            .map(str::trim)
+            .collect();
+        assert_eq!(accepted, [media]);
+        let answer = format!("HTTP/1.1 200 OK\r\nContent-Type: {media}\r\n\r\n");
+        stream.write_all(answer.as_bytes()).unwrap();
+        stream.write_all(events[0].as_bytes()).unwrap();
+        let (mut heard, head) = request(&listener);
+        assert!(head.starts_with("get /heard "), "{head}");
+        heard
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 4\r\nConnection: close\r\n\r\n\"ok\"")
             .unwrap();
-        // The first event leaves the connection open.
-        stream
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        assert!(stream.read(&mut [0]).is_err());
-        stream.write_all(b"data: \"stop\"\n\n").unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(20)))
-            .unwrap();
+        stream.write_all(events[1].as_bytes()).unwrap();
         assert_eq!(stream.read(&mut [0]).unwrap(), 0);
     });
-    let mut device = Simulator::fresh_named("event-streams")?;
+    let mut device = Simulator::fresh_named(name)?;
     device.install(&product)?;
     let pid = device.start(&product, &[])?;
     server.join().unwrap();
     device.stop(pid)?;
     device.delete()
+}
+
+fn app_source(address: &str, header: &str) -> String {
+    format!(
+        r#"source events() -> string:
+  url "http://{address}/events"
+{header}source heard() -> string:
+  url "http://{address}/heard"
+component App:
+  state live = true
+  state first = false
+  resource event = events() when live as shape string else empty()
+  resource answer = heard() when first as shape string else empty()
+  action record:
+    first = true
+    live = event != "stop"
+  view:
+    column:
+      text event
+      text answer
+"#
+    )
+}
+
+#[test]
+#[ignore = "builds an iOS app and requires a simulator"]
+fn an_app_with_a_stream_and_no_input_reads_its_events() -> exact_apple_tool::Result<()> {
+    let events = ["data: \"go\"\n\n", "data: \"stop\"\n\n"];
+    reads("event-streams", "", "text/event-stream", events)
+}
+
+/// A line of a few bytes must reach the app before the server sends the next one.
+#[test]
+#[ignore = "builds an iOS app and requires a simulator"]
+fn an_app_reads_each_line_of_ndjson_as_it_arrives() -> exact_apple_tool::Result<()> {
+    let header = "  header \"Accept\" \"application/x-ndjson\"\n";
+    let lines = ["\"go\"\n", "\"stop\"\n"];
+    reads("ndjson-streams", header, "application/x-ndjson", lines)
 }
 
 const FEED: &str = r#"source book() -> number:
@@ -158,6 +211,7 @@ fn a_suspended_app_ends_its_socket_once_on_return() -> exact_apple_tool::Result<
 /// Send two prices after the first message, report each message and answer each ping.
 fn follow(mut stream: std::net::TcpStream, heard: impl Fn(String)) {
     let request = socket::Request::read(&mut stream).unwrap();
+    assert_eq!(request.path, "/feed");
     request.accept(&mut stream, "").unwrap();
     let mut prices = ["10", "11"].into_iter();
     while let Ok((kind, body)) = socket::receive(&mut stream) {
@@ -166,6 +220,8 @@ fn follow(mut stream: std::net::TcpStream, heard: impl Fn(String)) {
             for price in prices.by_ref() {
                 socket::send(&mut stream, socket::TEXT, price.as_bytes()).unwrap();
             }
+        } else if kind == socket::CLOSE {
+            break;
         } else if kind == socket::PING {
             let _ = socket::send(&mut stream, socket::PONG, &body);
         }

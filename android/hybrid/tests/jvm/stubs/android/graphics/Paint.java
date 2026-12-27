@@ -24,6 +24,10 @@ public class Paint {
 
     public void setStrokeJoin(Join join) {}
 
+    public void setStrokeMiter(float miter) {}
+
+    public PathEffect setPathEffect(PathEffect effect) { return effect; }
+
     private float strokeWidth;
     public void setStrokeWidth(float width) { strokeWidth = width; }
     public float getStrokeWidth() { return strokeWidth; }
@@ -115,6 +119,16 @@ public class Paint {
     public Xfermode setXfermode(Xfermode xfermode) {
         this.xfermode = xfermode;
         return xfermode;
+    }
+
+    private ColorFilter colorFilter;
+
+    public ColorFilter setColorFilter(ColorFilter filter) {
+        return colorFilter = filter;
+    }
+
+    public ColorFilter getColorFilter() {
+        return colorFilter;
     }
 
     public Xfermode getXfermode() {

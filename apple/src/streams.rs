@@ -43,7 +43,7 @@ pub unsafe extern "C" fn exact_session_take_streams(
             }
             StreamCommand::Read(id) => (1, id, 0, 0, String::new()),
             StreamCommand::Stop(id) => (2, id, 0, 0, String::new()),
-            #[cfg(any(exact_socket_streams, test))]
+            #[cfg(exact_socket_streams)]
             StreamCommand::Send(id, text) => (3, id, 0, 0, text),
         };
         emit(
@@ -90,11 +90,11 @@ pub unsafe extern "C" fn exact_session_stream_input(
         1 => StreamInput::Bytes(bytes),
         2 => StreamInput::Closed,
         3 => StreamInput::Idle,
-        #[cfg(any(exact_socket_streams, test))]
+        #[cfg(exact_socket_streams)]
         5 => StreamInput::Message(&text),
-        #[cfg(any(exact_socket_streams, test))]
+        #[cfg(exact_socket_streams)]
         6 => StreamInput::Sent(status != 0),
-        #[cfg(any(exact_socket_streams, test))]
+        #[cfg(exact_socket_streams)]
         7 => StreamInput::Refused(&text),
         _ => StreamInput::Failed(&text),
     };

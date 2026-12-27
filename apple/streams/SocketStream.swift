@@ -4,7 +4,7 @@ func webSocket(_ owner: EventStreams, _ id: UInt64, _ idle: Duration) -> StreamC
   SocketStream(owner, id, idle)
 }
 
-/// One connection of a WebSocket source (LLP 1016.000 D10). The engine reads one message at a
+/// One connection of a WebSocket source (LLP 1016.000 D13). The engine reads one message at a
 /// time. The next ones leave the task ahead of it, because a failed send completes the task and
 /// loses the messages still in it.
 private final class SocketStream: NSObject, StreamConnection, URLSessionWebSocketDelegate {

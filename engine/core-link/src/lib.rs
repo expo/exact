@@ -53,7 +53,7 @@ pub use native::{
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
     ProductGaps, ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED,
-    FILTER_VALUE, MOTION_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    FILTER_VALUE, MOTION_REPAIR, MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -342,6 +342,14 @@ fn link_product<const EMIT: bool>(
     let labels = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
     if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
         out.push_str(exact_plan::code_links::RUN_ROOM);
+    }
+    // Rows that no timer moves change once for each event, which a whole render can afford.
+    let paced = !p.timers.is_empty();
+    if any || paced && exact_core_plan::lists::refreshes_rows(p) {
+        out.push_str(exact_plan::code_links::LIST_REFRESH);
+    }
+    if any || paced && exact_core_plan::computes_translate(p) {
+        out.push_str(exact_plan::code_links::MOVED_ROWS);
     }
     if any || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);

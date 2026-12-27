@@ -164,6 +164,17 @@ fn a_press_reads_the_clipboard_after_the_person_allows_it() -> exact_apple_tool:
 }
 
 #[test]
+#[ignore = "copies addresses for a menu on an owned iOS simulator"]
+fn a_menu_finds_an_address_without_a_paste_prompt() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "clipboard-article",
+        "../../../modules/packages/clipboard/tests/article/app.contract",
+        "testArticle",
+        include_str!("../../../../modules/packages/clipboard/tests/article/Observe.swift"),
+    )
+}
+
+#[test]
 #[ignore = "answers Face ID prompts on an owned iOS simulator"]
 fn face_id_answers_reach_the_app() -> exact_apple_tool::Result<()> {
     check_native_fixture(

@@ -1493,6 +1493,7 @@ dependencies = [
 name = "exact-android"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "contract-types",
  "exact-core",
@@ -1670,6 +1671,7 @@ dependencies = [
 name = "exact-apple-auth"
 version = "0.1.0"
 dependencies = [
+ "exact-apple-keychain",
  "exact-auth-oauth",
  "exact-auth-test-idp",
  "exact-secrets",
@@ -1764,6 +1766,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-apple-keychain"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "exact-apple-origin"
 version = "0.1.0"
 dependencies = [
@@ -1792,6 +1803,7 @@ dependencies = [
  "contract",
  "core-foundation",
  "core-foundation-sys",
+ "exact-apple-keychain",
  "exact-canvas",
  "exact-core",
  "exact-core-engine",
@@ -1993,6 +2005,7 @@ dependencies = [
  "exact-origin-state",
  "exact-partition-writer",
  "exact-plan",
+ "exact-plan-observe",
  "exact-secrets",
  "exact-store-api",
  "exact-store-file-host",
@@ -2095,6 +2108,7 @@ dependencies = [
  "exact-engine-carrier",
  "exact-filesystem",
  "exact-governs",
+ "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-linux-api",
  "exact-location",
@@ -2429,6 +2443,7 @@ dependencies = [
  "exact-js-value",
  "exact-num",
  "exact-plan",
+ "exact-schema",
  "serde_json",
 ]
 
@@ -3442,6 +3457,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "toml",
 ]
 

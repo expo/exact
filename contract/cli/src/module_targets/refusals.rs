@@ -17,7 +17,7 @@ pub(crate) struct AppleOnly {
     message: &'static str,
 }
 
-pub(crate) const APPLE_ONLY: [AppleOnly; 10] = [
+pub(crate) const APPLE_ONLY: [AppleOnly; 12] = [
     AppleOnly {
         hosts: APPLE,
         used: exact_core_plan::button_role,
@@ -68,9 +68,21 @@ pub(crate) const APPLE_ONLY: [AppleOnly; 10] = [
     },
     AppleOnly {
         hosts: APPLE_AND_WEB,
+        used: exact_core_plan::alert_icon,
+        site: |sites| sites.alert_icon,
+        message: "has no place for a picture in an alert. Remove the `image`",
+    },
+    AppleOnly {
+        hosts: APPLE_AND_WEB,
         used: exact_core_plan::speak_as,
         site: |sites| sites.speak_as,
         message: "cannot say how a screen reader reads a text. Remove `speak-as`",
+    },
+    AppleOnly {
+        hosts: APPLE_AND_WEB,
+        used: exact_core_plan::app_region,
+        site: |sites| sites.app_region,
+        message: "moves a window by its title bar alone. Remove `app-region`",
     },
     AppleOnly {
         hosts: APPLE_AND_WEB,
@@ -112,6 +124,35 @@ pub(crate) fn text_language_refusal(target: &str, span: Span) -> Option<CompileE
     }.into())
 }
 
+/// What a target does with the `list` of a range, or of a text field.
+pub(crate) fn suggestions_refusal(target: &str, range: bool, span: Span) -> Option<CompileError> {
+    let (hosts, remedy) = if range {
+        ("The web and Linux mark", "`{target}` draws a slider without marks. Remove `list`: the slider moves by `step` without it")
+    } else {
+        ("The web offers", "`{target}` offers no suggestions for a text field. Remove `list` and show a `button` for each suggestion below the field")
+    };
+    let shown = target == "web" || range && target == "linux";
+    (!shown).then(|| {
+        contract_lower::LowerError {
+            id: "lower-attr-tag",
+            span,
+            message: format!(
+                "{}. {hosts} the `option`s of the `datalist`.",
+                remedy.replace("{target}", target)
+            ),
+        }
+        .into()
+    })
+}
+
+/// The first refused `list` of a saved plan, which has no source.
+pub(crate) fn saved_suggestions_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
+    [true, false]
+        .into_iter()
+        .filter(|&range| exact_core_plan::suggests(plan, range))
+        .find_map(|range| suggestions_refusal(target, range, Span::default()))
+}
+
 pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError> {
     let message = if !matches!(target, "android" | "linux") && local::routed_reminders(plan) {
         format!("Remove tapUrl from scheduleLocal on {target}. Only Android and Linux open reminder paths.")
@@ -120,7 +161,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
         let shows_at_once = matches!(target, "android" | "linux" | "web");
         let mut times = local::REMINDER_TIMES.iter();
         let time = times.find(|option| shows_at_once && local::reminds_with(plan, option))?;
-        format!("Remove `{time}` from scheduleLocal on {target}, or make the call in a component file for iOS or macOS chosen with `by platform`. On {target} a reminder shows when the call runs.")
+        format!("Remove `{time}` from scheduleLocal on {target}, or make the call under `if page.platform == \"ios\":`, where `page` is the resource `exactPage()`. On {target} a reminder shows when the call runs.")
     };
     Some(name_error(
         "contract-module-target-unsupported",
@@ -131,7 +172,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
 
 /// The remedy for a clipboard call on a host that does not answer it yet.
 pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
-    use local::clipboard::{CHANGES, READ_TEXT, WRITE_HTML, WRITE_URL};
+    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
     if package != CLIPBOARD {
         return None;
     }
@@ -140,6 +181,7 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
         "ios" | "macos" | "android" | "web" => {
             "always show the button that pastes, and call `readText` from it"
         }
+        "linux" => "follow `clipboardKinds`, which tells whether there is text to paste",
         _ => return None,
     };
     let copy = match target {
@@ -147,7 +189,9 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
         _ => "copy the text with `writeText`",
     };
     let (hosts, instead) = match (operation, target) {
-        (WRITE_HTML | WRITE_URL, "web") => return None,
+        (WRITE_HTML | WRITE_URL, "web" | "linux") | (CHANGES, "linux") => return None,
+        (HAS_WEB_URL, "ios" | "macos") => return None,
+        (HAS_WEB_URL, _) => ("iOS and macOS", paste),
         (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
         (WRITE_HTML | WRITE_URL, _) => ("Linux and the web", copy),
         (CHANGES, _) => ("Linux", paste),
@@ -155,6 +199,7 @@ pub(crate) fn clipboard_refusal(package: &str, operation: &str, target: &str) ->
     };
     let yet = match target {
         "web" => ", because a page can learn what the clipboard holds only by asking to read it",
+        _ if operation == HAS_WEB_URL => "",
         _ => " yet",
     };
     Some(format!(
@@ -211,17 +256,13 @@ pub(crate) fn pane_choice_refusal(target: &str, name: &str, span: Span) -> Optio
     })
 }
 
-/// Whether the plan holds a dialog bound to an item.
-pub fn binds_dialog(plan: &Plan) -> bool {
-    plan.handlers.iter().any(|h| closes_bound_dialog(plan, h))
-}
+pub use exact_core_plan::{binds_dialog, closes_bound_dialog};
 
-/// Whether the handler clears the item of a bound dialog.
-pub fn closes_bound_dialog(plan: &Plan, handler: &exact_plan::HandlersRow) -> bool {
-    handler.event == exact_plan::EventKind::Close
-        && plan
-            .str(plan.action(handler.action).name)
-            .contains(contract_syntax::BOUND_DIALOG_CLOSE)
+pub(crate) fn can_bind_dialog(target: &str) -> bool {
+    matches!(
+        target,
+        "web" | "ios" | "macos" | "android" | "linux" | "windows"
+    )
 }
 
 pub(crate) fn dialog_bind_refusal(target: &str, span: Span) -> CompileError {

@@ -14,6 +14,7 @@ const NON_APPLIER: &[&str] = &[
     "AutomationScroll.swift",
     "Reports.swift",
     "Wake.swift",
+    "FrameWake.swift",
     "WallClock.swift",
     "GestureBridge.swift",
     // Scroll arbitration and dismissal handle touches against the displayed snapshot.
@@ -21,6 +22,7 @@ const NON_APPLIER: &[&str] = &[
     "ScrollTouch.swift",
     "ScrollButton.swift",
     "DeleteDismissal.swift",
+    "SwipeRest.swift",
     // Input callbacks read the current scene. TextArea.swift applies the field revision.
     "TextAreaSelection.swift",
     // Layout sizes private labels. Typography and InlineParagraph update mounted labels.

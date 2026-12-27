@@ -273,10 +273,9 @@ test "a course is picked"
 - In a test or a drive, `type` picks an option by its `value`; a tap does not open the menu.
 - An option whose `value` is `""` stands for none chosen ("None", "Choose…"). Two to five
   short options are a `choice` (a segmented control).
-- On the web, iOS and macOS, `optgroup label="Installed"` around some of the options puts them
-  under a heading in the menu, and its `disabled` disables them all. A second `text` in an
-  option stands under its title in the menu (on the web, beside it), and the option then needs
-  a `value`. The other hosts refuse both.
+- `optgroup label="Installed"` around some of the options puts them under a heading in the
+  menu, and its `disabled` disables them all. A second `text` in an option stands under its
+  title in the menu (on Windows, beside it), and the option then needs a `value`.
 - A `select` is no wider than what holds it (an implied `max-width: 100%`), however long its
   options. Beside a label in a row it keeps its width until the row is full: let the row
   wrap (`flex-wrap="wrap"`), or give the select `min-width=0` to shrink with the row.
@@ -459,11 +458,12 @@ component App
 More: `contract vocab navigation-stack` (a list, its detail, a create sheet, a delete alert)
 
 ## confirm: ask before what can't be undone (delete, close, cancel)
-names: confirmation, alert, alertdialog, delete-confirmation, Alert, showModal, prompt, rename, action sheet, action-sheet, actionSheet, ActionSheetIOS, showActionSheetWithOptions, UIAlertController
+names: confirmation, alert, alertdialog, delete-confirmation, Alert, showModal, prompt, rename, action sheet, action-sheet, actionSheet, ActionSheetIOS, showActionSheetWithOptions, UIAlertController, NSAlert.icon, dialogIcon
 
 A `dialog role="alertdialog"`: its `aria-label` the question, a `text` the message, each action
 a `button` with `press` that also closes it, and one Cancel (a closing button with no
-`press`). It is iOS's alert, the web's modal `dialog`, macOS's alert. Open it from an action
+`press`). It is iOS's alert, the web's modal `dialog`, macOS's alert, where one `image` in it
+replaces the app's icon. Open it from an action
 with `showModal(id)` (an action that asks first), or from a button with
 `commandfor=id command="show-modal"`. It takes no `open`: in HTML `open` alone shows a dialog
 non-modally, and a dialog that state holds open is not available yet.
@@ -583,10 +583,11 @@ component App
 ```
 
 - A number, string, bool or record of these, or an option or list of one. Changing a kept
-  record's fields starts the state from its declared value; keep data that must survive in
-  a source (`contract vocab files-and-grants`). Only the root's state
-  persists, keyed by its name. A test's `reload` relaunches on the same store; a drive
-  keeps it across runs with the same `--storage s1` (on the web, with `--keep-storage` too).
+  record's fields starts the state from its declared value. JSON over 256 KiB (64 KiB on the
+  web) is not saved, and only the log says so: bound a list. Keep data that must survive in
+  a source (`contract vocab files-and-grants`). Only the root's state persists. A test's
+  `reload` relaunches on the same store; so does a drive with `--storage s1` (on the web,
+  with `--keep-storage` too).
 
 More: `contract vocab persisted-setting`
 
@@ -685,6 +686,8 @@ names: delete, swipe-actions, swipeActions, swipe-to-delete, swipeleft, swipeCon
 swipe on a grouped row runs the action. Set `disabled=true` beside `delete=`
 to disable deletion while keeping the row available. If the action needs
 confirmation, open an alert in the handler (`contract vocab confirm`).
+On a `list` with `bind=selected`, `delete=ask` runs the action for the
+selected rows: on macOS Edit > Delete and the two Delete keys send it.
 In tests, `tap "item-Milk-delete"` presses the generated button. Its test
 identifier is the row's `testId` followed by `-delete`.
 
@@ -740,14 +743,15 @@ also waits for a choice. A string such as `swipeTrailing="reset delete"`
 keeps its reveal-only behavior. VoiceOver offers each enabled button as a
 custom action on the content.
 
-On Android, `toggle=` on a row with `delete=` says when Delete opens and closes:
-`toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`, where
-`event.newState` is `"open"` or `"closed"`. The other hosts refuse it there.
+On iOS, Android and macOS, `toggle=` on a row with `delete=` says when Delete opens
+and closes: `toggle=swiped(item)` with `action swiped(item: string, event: ToggleEvent)`,
+where `event.newState` is `"open"` or `"closed"`. On iOS and macOS it also works on a
+`scroll` with `SwipeActions`. The other hosts refuse it on both.
 
 More: `contract vocab list-rows` (search, filter, the long-press menu)
 
 ## task: a timer, once or repeating (every, after)
-names: every, after, timer, interval, setInterval, setTimeout, debounce
+names: every, after, timer, interval, setInterval, setTimeout, debounce, autosave
 
 `every(ms, action)` repeats, `after(ms, action)` fires once and `every(frame, action)`
 ticks each frame. The action takes no parameters. A computed `ms` is read when the
@@ -767,10 +771,11 @@ component App
 
 - Store `performanceNow()` in state. A derive does not update as time passes.
   Missed ticks fire once on resume. In tests, advance time with `clock +N`.
-- A new key in `Card() key=x` restarts state and timers. A keyed `for` row keeps
-  a stateful child's timers when it moves. Omit scheduling options in rows.
-  Hiding an unkeyed child with `if` or view `match` stops its timer but keeps
-  its state. Keep tasks outside option arms, tabs and routes.
+- A new key in `Card() key=x` restarts state and timers. A keyed row keeps its
+  timers as it moves. An unkeyed child hidden by `if` or view `match` stops its
+  timer, not its state.
+- A route's screen, tab panel or option arm cannot own a task. Put task and
+  state in the root. A screen reads them by `inject`.
 
 More: `contract vocab timers timer-in-a-component`
 
@@ -1980,7 +1985,7 @@ component App
   commits, not by the clock.
 
 ## titlebar: a row beside the Mac's traffic lights
-names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset
+names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset, drag-window, drag-region, isMovableByWindowBackground, windowBackgroundDragBehavior
 
 Window Controls Overlay's `env(titlebar-area-x|y|width|height)` is the part of the title
 bar the page may draw in, beside the window's controls. On the Mac, under
@@ -2011,6 +2016,8 @@ component App
 ```
 
 - Nothing moves the traffic lights or sets the row's height: the title bar is AppKit's.
+- `app-region="drag"` on a box below the title bar moves the Mac window by the box's empty
+  space. Its controls and selectable text keep their own drag.
 - More: docs/site/pages/contract-grammar.md (lengths).
 
 ## share: share text, a link or a picture of an element
@@ -2204,8 +2211,8 @@ component App
 ```
 
 - In place of another `if`, keep the shape and hide it with a value: `fill=(on ? "red" : "none")`,
-  or `r=(on ? 10 : 0)` on a host other than Android. In place of a `for`, draw the list on Linux
-  and Windows as one `path` whose `d` a `fn` computes. On Android put the `for` around the `svg`.
+  or `r=(on ? 10 : 0)`. In place of a `for`, draw the list on Android, Linux and Windows as one
+  `path` whose `d` a `fn` computes.
 - An icon the platform has is `image "symbol:<role>"`, drawn from each host's own set; a one-colour
   SVG file is an `app.forma` icon (`contract vocab symbols`), and an `.svg` asset is an
   `image` source too.

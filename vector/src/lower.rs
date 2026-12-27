@@ -15,12 +15,14 @@ use exact_svg_parse::{
 
 use crate::{record::*, Catalogue};
 
+mod bound;
 pub(crate) mod dashes;
 mod gradient;
 mod loops;
 mod modes;
 mod motion;
 
+pub use bound::{binds_outlines, binds_shapes};
 pub use loops::SERIES_HINT;
 use loops::{inside, Tree};
 
@@ -592,7 +594,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         let mut name = None;
         // Scalar updates target a retained shape. Inherited group metrics still
         // require literals because one group can feed many descendants.
-        let metrics = self.catalogue.binds_shapes() && !definition && ty != SvgGroup;
+        let metrics = !definition && ty != SvgGroup;
         let mut take_metric = |s: StyleId| {
             metrics
                 && b.styles
@@ -601,7 +603,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                     .map(|i| b.styles.remove(i))
                     .is_some()
         };
-        let dash_list = self.catalogue != Catalogue::Android && take_metric(StyleId::StrokeDasharray);
+        let dash_list = take_metric(StyleId::StrokeDasharray);
         let radius = ty == NodeType::SvgCircle && take_metric(StyleId::R);
         let width = take_metric(StyleId::StrokeWidth);
         let alpha = take_metric(StyleId::StrokeOpacity);
@@ -1095,7 +1097,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
         }
         let number = |s: StyleId, slot: &mut f32, min: f32, this: &mut Self| match get(s) {
             None => {}
-            Some(Value::Bound) if this.catalogue.binds_shapes() && s != StyleId::StrokeMiterlimit => {
+            Some(Value::Bound) if s != StyleId::StrokeMiterlimit => {
                 this.dynamic_style(site, s, "Write a literal number here, or bind it on each shape")
             }
             Some(Value::Bound) => this.dynamic_style(site, s, "Write a literal number"),
@@ -1153,12 +1155,11 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 None => self.refuse(site, format!("stroke-dasharray {s:?}"), "Write none or non-negative numbers"),
             },
             Some(Value::Num(n)) if n > 0.0 => p.shape.dashes = vec![n as f32, n as f32],
-            Some(Value::Bound) if self.catalogue != Catalogue::Android => self.dynamic_style(
+            Some(Value::Bound) => self.dynamic_style(
                 site,
                 StyleId::StrokeDasharray,
                 "Write a literal list here, or bind it on each shape",
             ),
-            Some(Value::Bound) => self.dynamic_style(site, StyleId::StrokeDasharray, "Write a literal list"),
             Some(v) => self.refuse(site, format!("stroke-dasharray {v:?}"), "Write it as a literal"),
         }
         p
@@ -1325,7 +1326,6 @@ pub const REFUSED: &[&str] = &[
     "nested svg",
     "foreignObject",
     "animations",
-    "pathLength on Android",
     "percentage lengths",
     "paint-order",
     "vector-effect",

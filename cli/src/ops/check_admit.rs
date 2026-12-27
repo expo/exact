@@ -178,14 +178,12 @@ const TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` that has a literal `
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
         "select.options" => "For a changing list, put a button for each choice in a column.",
-        "select.optgroup" => "Put the options directly in the `select` for this host. The web, iOS and macOS show headings in the menu.",
-        "select.option.subtitle" => "Give the `option` one `text` for this host. The web, iOS and macOS show a second one in the menu.",
         "select.child" => "Return only option elements inside a select.",
         _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
         "handlers.event.compositionstart" => exact_core_link::COMPOSITION_START_REPAIR,
         "command.requestFullscreen.window" | "command.exitFullscreen" => "Remove this call from this entry. Only the web, macOS, Linux and Windows can show a whole page or window full screen.",
-        "handlers.event.toggle" => "Remove `toggle` here. On a row with `delete`, only Android reports it. For a popover, change your state in the action that shows or hides it.",
+        "handlers.event.toggle" => "Remove `toggle` here. On a row with swipe actions, only iOS, Android and macOS report it. For a popover, change your state in the action that shows or hides it.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
         "handlers.event.scrolldragstart" => "Use `scroll` and `scrollend` here: they run while the content moves and once it has come to rest. Only Android and a standalone iOS app report the start of a drag.",
         "handlers.event.scrolldragend" => "Use `scrollend` here: it runs once the content has come to rest, momentum included. Only Android reports that a finger let go or lost the touch.",
@@ -193,6 +191,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "stdlib.elementFromPoint" | "stdlib.elementsFromPoint" => "Only the web answers what is under a point. Put the handler on each element that can be under it, or compare the point with `frame(id)`.",
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
+        "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
         "command.openFind" => "Remove `openFind` from this entry. Only macOS opens the system's Find bar in an `iframe`.",
         "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS and macOS can say what a field has selected.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
@@ -725,9 +724,6 @@ fn select_repairs_distinguish_host_support_from_invalid_children() {
     assert!(binding_repair("select.options")
         .unwrap()
         .contains("button for each choice"));
-    for key in ["select.optgroup", "select.option.subtitle"] {
-        assert!(binding_repair(key).unwrap().contains("iOS and macOS"));
-    }
     assert!(binding_repair("select.child")
         .unwrap()
         .contains("only option"));

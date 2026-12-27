@@ -1,4 +1,4 @@
-//! The connections of declared WebSocket streams (LLP 1016.000 D10).
+//! The connections of declared WebSocket streams (LLP 1016.000 D13).
 use exact_macos::{
     build::{emit_links, preview_recipe_args},
     MacosAppConfig,
@@ -169,8 +169,10 @@ mod reader {
         let mut left = closes.iter().filter(|close| close.0 == "feed");
         assert!(matches!(left.next(), Some((_, 0 | 1000))), "{closes:?}");
 
-        let (text, _) = read("retired", ("owner = nil", ""));
-        assert_ne!(text, "retired: open 101, message 1\n");
+        // Seed a reader that asks for the buffered message instead of retiring.
+        let stop = "owner = nil\n    task?.cancel(with: .normalClosure, reason: nil)";
+        let (text, _) = read("retired", (stop, "read()"));
+        assert!(text.contains("message 2"), "{text}");
     }
 
     /// What the engine heard on `path`, without the reports of its own sends. The server has

@@ -1,4 +1,4 @@
-//! The messages that an app sends on a declared WebSocket (LLP 1016.000 D6, D10).
+//! The messages that an app sends on a declared WebSocket (LLP 1016.000 D6, D13).
 use super::*;
 use alloc::collections::VecDeque;
 

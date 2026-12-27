@@ -144,6 +144,7 @@ fn appkit_reuses_unchanged_row_drawing_at_both_scales() {
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
         "struct MacGlyphMark { var range: Range<Int>? { nil } }",
+        "func macMovesWindow(_ hit: NSView?) -> Bool? { nil }",
         include_str!("RowDrawing.swift"),
         include_str!("RowCacheIdle.swift"),
     ]
@@ -185,6 +186,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
 #[test]
 fn grouped_card_lines_follow_visible_rows_and_author_edges() {
     run_appkit(&[
+        include_str!("../../../apple/list-placement/GroupedTitle.swift"),
         include_str!("../swift/GroupedLines.swift"),
         include_str!("GroupedLines.swift"),
     ]);

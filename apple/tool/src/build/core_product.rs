@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "watch_state.rs"]
 mod watch_state;
+#[path = "widgets/values.rs"]
+mod widget_values;
 
 #[derive(Debug)]
 /// A product with a session archive of its own: Hello on the incremental core, the same
@@ -209,6 +211,7 @@ impl Selected {
         if self.watch_state.is_some() {
             manifest.admit_watch_sync(true)?;
         }
+        self.config.uikit.widget_values = false;
         self.own = None;
         Ok(())
     }
@@ -288,10 +291,6 @@ impl Selected {
             reject_if!(!per_app => message.into());
             self.config.uikit.orientationlock = true;
         }
-        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_geometry(plan) {
-            reject_if!(!per_app => message.into());
-            self.config.geometry_observers = true;
-        }
         let hatches = self.packages.has_hatches() || selection::scroll_edge_bar(plan);
         self.config.uikit.hatches = hatches;
         reject_if!(hatches && !per_app =>
@@ -306,7 +305,7 @@ impl Selected {
             && !self.config.inline_atoms
             && !hatches
             && !(standalone && self.config.clipboard_writer)
-            && !self.config.geometry_observers
+            && !(standalone && self.config.geometry_observers)
             && !(standalone && self.config.list_selection)
             && !screen
             && !self.config.sounds
@@ -354,6 +353,10 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_selection = true;
+        }
+        if let Some((_, message)) = exact_apple_stamp::classify::unlinked_geometry(plan) {
+            reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
+            self.config.geometry_observers = true;
         }
         if let Some((_, message)) = choice {
             reject_if!(!standalone => message.into());
@@ -568,6 +571,7 @@ impl Selected {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
+        self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         self.config.uikit.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         self.config.uikit.section_rows = exact_core_plan::lists::windows_sections(plan);

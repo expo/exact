@@ -301,6 +301,7 @@ class SceneState : MotionOwner() {
         if (IMAGE_BLUR) removeImageBlur(node)
         if (HIT_SLOP) removeHitSlop(node)
         if (PRESS_FEEDBACK) removePress(node)
+        if (HOVER_LOOK) removeHover(node)
         if (INLINE_ATOMS) removeAtoms(node)
         if (FIELD_DECORATIONS) node.removeDecorations()
         if (ELEMENT_ACTIONS) forgetElementActions(node)
@@ -417,6 +418,7 @@ class SceneState : MotionOwner() {
             applyPositionsDelta(buf, incomingRevision, incomingGeneration)
             return null
         }
+        check(frameKind < 2 || EXIT_MOTION && frameKind == 3) { "unknown frame kind" }
         revision = incomingRevision
         if (generation != incomingGeneration) {
             layoutMotion.clear()
@@ -793,6 +795,7 @@ class SceneState : MotionOwner() {
                 if (HIT_SLOP) readHitSlop(node, buf)
                 if (CONTEXT_MENUS) node.readContext(buf)
                 if (PRESS_FEEDBACK) readPress(node, buf)
+                if (HOVER_LOOK) readHover(node, buf)
                 if (ELEMENT_ACTIONS) readElementActions(node, buf)
                 if (ACCESS_SETS) readAccessSet(node, buf)
                 if (SHARED_ELEMENTS) shared.read(this, node, buf)

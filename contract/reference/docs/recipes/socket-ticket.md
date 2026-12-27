@@ -9,7 +9,7 @@ Open a declared WebSocket, subscribe to a feed, and show the latest price it sen
 Use a declared WebSocket when a feed waits for a subscription before it sends
 the first price. For a feed that starts by itself, you can also use
 [server-sent events](../../../../web/DATA.md#follow-a-declared-stream).
-Android, Linux and Windows refuse `event_streams`, which both need.
+Android, Linux and Windows read server-sent events and NDJSON but refuse WebSocket sources.
 
 In `app.contract`, point the subscription at the **source** `book`.
 The resource `last` starts empty. Each text message must contain one
@@ -80,15 +80,14 @@ the connection.
 | Web | The connection opens, or a message arrives |
 | iOS and macOS | The same, or the server answers a ping from the app |
 
-WebSocket has its own ping, which the other side answers without telling its
-program. On iOS and macOS, the app sends one when half of `idle_ms` has passed
+On iOS and macOS, the app sends a WebSocket ping when half of `idle_ms` has passed
 without a sign of life. A quiet feed stays open while its server answers. A
 server that stops answering ends the stream within `idle_ms`.
 
-A browser cannot send a ping. On the web, set `idle_ms` above the longest
-quiet time of the feed, or have the service send a message in between. A ping
-from the server counts on no host, because the browser or the system answers it
-without telling the app.
+A web page cannot send a WebSocket ping. Set `idle_ms` above the longest
+quiet time of the feed, or have the service send a message in between.
+Pings from the server never renew the deadline. The browser or the system
+answers them without telling the app.
 
 iOS suspends an app in the background, and its connections can end there. If more than
 `idle_ms` has passed when the app returns, the stream ends once.
@@ -164,8 +163,9 @@ at once.
 ## Follow one market at a time
 
 The URL can take arguments. When `market` changes, Exact closes the first
-connection with code 1000, `last` returns to `none`, and an `on_open` action
-runs on the new connection. No later price of the first market arrives.
+connection and `last` returns to `none`. No later price of the first market
+arrives. On iOS and macOS the system can close the connection before the
+server receives the close frame with code 1000.
 
 ```contract
 type Book = { price: number }
@@ -202,14 +202,14 @@ new connection.
 
 If the service selects a subprotocol, add
 `header "Sec-WebSocket-Protocol" "graphql-transport-ws"` to `book`.
-The connection fails if the server does not select it.
+If you request a subprotocol, the connection fails unless the server selects it.
 
 On iOS and macOS, `book` can have other `header` lines too, for example
 `header "X-Client" "{client}"` with the parameter `client`. An app with
 `event_streams` cannot have a sign-in, so a header cannot use `{secret:name}`.
 A browser cannot attach a header. `exact check web` refuses these lines.
 
-For a service you control, you can authenticate in the first JSON message on every host.
+For a service you control, you can authenticate in the first JSON message.
 
 On the web, if the service requires a single-use ticket in the upgrade URL, use a
 [trusted browser source](../../../../web/DATA.md#trusted-browser-sources).

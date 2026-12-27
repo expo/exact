@@ -41,6 +41,15 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("android/Midi.kt".into(), include_str!("install/midi/Midi.kt").into()),
             ("web/index.mjs".into(), include_str!("install/midi/index.mjs").into()),
         ],
+        "microphone" => vec![
+            ("module.contract".into(), include_str!("install/microphone/module.contract").into()),
+            (
+                "android/AndroidManifest.xml".into(),
+                include_str!("install/microphone/AndroidManifest.xml").into(),
+            ),
+            ("android/Microphone.kt".into(), include_str!("install/microphone/Microphone.kt").into()),
+            ("web/index.mjs".into(), include_str!("install/microphone/index.mjs").into()),
+        ],
         "storage" => {
             let mut files = apple!("storage");
             files.push((
@@ -93,6 +102,16 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/maps/index.mjs").into(),
             ),
         ],
+        "process" => vec![
+            (
+                "module.contract".into(),
+                include_str!("install/process/module.contract").into(),
+            ),
+            (
+                "rust/lib.rs".into(),
+                include_str!("install/process/lib.rs").into(),
+            ),
+        ],
         "reading-text" => vec![
             (
                 "module.contract".into(),
@@ -133,9 +152,14 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ));
             files
         }
+        "window-capture" => vec![
+            ("module.contract".into(), include_str!("install/window-capture/module.contract").into()),
+            ("macos/Provider.swift".into(), include_str!("install/window-capture/Provider.swift").into()),
+            ("macos/Frame.swift".into(), include_str!("install/window-capture/Frame.swift").into()),
+        ],
         _ => {
             return Err(
-                "Choose audio, camera, contacts, desktop-window, documents, global-shortcuts, maps, midi, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis or storage."
+                "Choose audio, camera, contacts, desktop-window, documents, global-shortcuts, maps, microphone, midi, process, reading-text, reminders, scanner, screen-capture, speech, speech-synthesis, storage or window-capture."
                     .into(),
             )
         }
