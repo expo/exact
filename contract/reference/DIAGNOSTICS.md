@@ -5426,7 +5426,7 @@ component Nested:
 ```
 
 ```text
-3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`
+3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`: all its guards can refuse at once. Redirect to a page without a guard, or with the opposite one, as `!signedIn` is of `signedIn`. Opposites do not count if they read `nav`
 ```
 
 ### `route-guard-next-type`
@@ -6556,7 +6556,7 @@ virtualized lists nest one level deep: this list is inside a virtualized list th
 ### `lower-collection-edge`
 
 ```text
-`…` belongs to a virtualized list. Write `list virtualized=true` with one direct keyed `for`. Only a non-empty collection reports edges. A plain list lays out all its children and has no collection window. For a plain feed or masonry on the web or macOS, place an `intersect=` marker after the columns as in `contract vocab responsive-columns`. view intersect=loadMore intersect-margin="0px 0px 800px 0px" height=1
+`…` belongs to a virtualized list. Write `list virtualized=true` with one direct keyed `for`. Only a non-empty collection reports edges. A plain list lays out all its children and has no collection window. For a plain feed or masonry on the web, macOS or Linux, place an `intersect=` marker after the columns as in `contract vocab responsive-columns`. view intersect=loadMore intersect-margin="0px 0px 800px 0px" height=1
 ```
 
 ### `lower-collection-envelope`
@@ -6812,11 +6812,32 @@ component Card:
 4:7 [lower-component-key] This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.
 ```
 
+### `lower-component-style`
+
+```contract
+component App:
+  view:
+    column:
+      Card() key=1:
+        text "Price"
+component Card:
+  slot
+  state tone = "red"
+  view:
+    column:
+      with style(color=tone):
+        children
+```
+
+```text
+11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
+```
+
 ### `lower-count`
 
 ```text
 Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
-`Count` works on web and Android. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
+`Count` works on the web, Android, iOS and macOS. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
 ```
 
 ### `lower-count-plural`
@@ -9943,7 +9964,8 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-bytes`
 
 ```text
-`…` of `…` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
+… carries bytes, which Contract has none of, and `app.ts` cannot …: change the provider to give Contract a type it can read, such as the path of a file with the bytes
+… carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
 ```
 
 ### `contract-module-color`
@@ -10047,7 +10069,6 @@ Remove tapUrl from scheduleLocal on …. Only iOS, Android and Linux open remind
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
-Windows does not draw app surfaces yet. Build this app for iOS, macOS, Android, Linux or the web, or leave the canvas out.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only
@@ -10398,7 +10419,6 @@ No `…` has id `…`
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
 Use map-marker, map-polyline, map-polygon, map-points or map-user under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.
-`map-user` needs the web. On `…`, show the position with a `map-marker`. Use `if page.platform == "web":` with the resource `page = exactPage()` to draw `map-user` only on the web.
 `mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
@@ -10706,15 +10726,8 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
-Only the Mac host draws with the canonical renderer yet. Remove `renderer` from app.json.
+Only the Mac and iOS hosts draw with the canonical renderer yet. Remove `renderer` from app.json.
 web_routes.transition requires the web publisher. Remove it from this target's app.json.
-```
-
-### `grant-device-missing`
-
-```text
-… needs `… …`'s purpose, and strings/….json has no "…": add `…`, the text the person is shown when asked (the build refuses the grant without it)
-… … unless the app grants `…`, and no file of the app's data module names it: add `…` to ……
 ```
 
 ### `grant-missing`

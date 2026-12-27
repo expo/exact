@@ -636,7 +636,9 @@ extension SessionView {
     // Last, over all that the box paints.
     defer { scrollGroundHook(self, id) }
     defer { refreshDirectPaint(id) }
-    defer { syncGradient(self, id, snapshot) }
+    #if !CANONICAL
+      defer { syncGradient(self, id, snapshot) }
+    #endif
     defer { boxShadowFaceHook(self, id) }
     let z = applyPaintOrder(id, snapshot)
     if let view = views[id] {
@@ -679,6 +681,12 @@ extension SessionView {
       if views[id] != nil { removePaintLayer(id) }
       return clipPaintCorners(id, nil)
     }
+    #if CANONICAL
+      if !CanonicalPages.isGround(self, id, p) {
+        guard let view = views[id] else { return removePaintLayer(id) }
+        if CanonicalPages.draws(view) { p.removeInk() }
+      }
+    #endif
     adjustInspectorPaint(self, id, &p)
     adjustSidebarPaint(self, id, &p)
     dimAccent(self, id, &p)

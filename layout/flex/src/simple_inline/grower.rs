@@ -2,7 +2,7 @@
 //! its content, but where the content fits it grows to the height its siblings leave whatever
 //! that size is (CSS Flexbox 1 §9.7). So it is laid out at that height first, and its content
 //! height is then added up from the layouts of its items.
-use super::support::{grows, reads_incoming_percent};
+use super::height_readers::{grows, reads_incoming_percent};
 use super::*;
 
 /// How deep growing items inside each other are followed.
@@ -176,6 +176,7 @@ fn content_height(tree: &dyn LayoutTree, arena: &FragmentArena, id: FragmentId) 
 /// of a column as tall as its content share out what that has over their bases, but none ends
 /// above or below its content's height, unless negative margins leave the column more room.
 /// That holds as well once the column is given the height it has, so a layout from before stands.
+/// Only a basis of zero makes the item's height definite, so nothing in it may follow from that.
 #[cold]
 pub(super) fn zero_is_content(
     m: &ContainerMetrics,
@@ -190,6 +191,7 @@ pub(super) fn zero_is_content(
         && [s.size[1], s.max_size[1]] == [LengthValue::Auto; 2]
         && s.automatic_content_minimum(1)
         && !reads_incoming_percent(ctx, cold, item, 1, true)
+        && stands_at_content_height(ctx.tree, ctx.arena, item, false)
 }
 
 /// Whether [`zero_is_content`] held for one of `items`.

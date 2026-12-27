@@ -204,6 +204,14 @@ impl Compiled {
             .collect()
     }
 
+    /// The commands that `links` refuse, if they refuse nothing else.
+    pub(super) fn refused_commands(&self, links: Links, host: &str) -> Option<String> {
+        let named = self.unsupported(links, host);
+        let commands = named.iter().all(|(key, ..)| key.starts_with("command."));
+        let texts = Vec::from_iter(named.iter().map(|(.., text)| text.as_str()));
+        (commands && !named.is_empty()).then(|| texts.join(", "))
+    }
+
     /// Why an opened session has no engine for the app. `reason` stands where admission did
     /// not refuse the plan.
     pub(super) fn session_refusal(&self, links: Links, reason: String) -> String {

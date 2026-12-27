@@ -669,6 +669,7 @@ fn check_report(
             }
             Ok(Ordinary(plan, map)) => Some((plan, map, false)),
             Ok(Collection(coll)) if host == "ios" => {
+                account = coll.plan.account_partition().is_some();
                 match exact_apple_tool::build::admit_ios_collection(&path, coll) {
                     Ok((plan, map)) => Some((plan, map, true)),
                     Err(failure) => {
@@ -680,10 +681,7 @@ fn check_report(
             Ok(Collection(coll)) => {
                 account = coll.plan.account_partition().is_some();
                 let admission = match host {
-                    "linux" => {
-                        super::linux::collection(&coll.map, coll.envelope, &coll.plan, false, false)
-                            .map(|_| ())
-                    }
+                    "linux" => super::linux::check_collection(&coll.map, coll.envelope, &coll.plan),
                     "macos" => exact_macos::admit::admit_collection(&coll),
                     "windows" => Err(super::windows::COLLECTION.into()),
                     _ => Ok(()),
@@ -745,7 +743,7 @@ fn check_report(
                 return None;
             }
         }
-        Some((host, plan, map, is_origin))
+        Some((host, plan, map, is_origin, account))
     });
     session.add_target_warnings(&path, report);
     let mut holes = Vec::new();
@@ -844,7 +842,7 @@ fn check_report(
         }
         findings.push(diagnostic);
     }
-    if let Some((host, mut plan, ref map, is_origin)) = admission_plan {
+    if let Some((host, mut plan, ref map, is_origin, account)) = admission_plan {
         if !is_origin {
             match host {
                 "ios" => ios::select_scroll_views(&mut plan, map),
@@ -1003,6 +1001,9 @@ fn check_report(
         let from_source = request.verb == "check"
             || (request.verb == "build" && request.string("store-input").is_none());
         if from_source && matches!(host, "ios" | "macos") {
+            if let Err(message) = exact_apple_tool::build::drag_reads(&plan, map) {
+                findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+            }
             let refused = exact_apple_stamp::stamp::picture_refusals(app_dir, &plan, map);
             findings.extend(
                 refused
@@ -1023,7 +1024,7 @@ fn check_report(
                     );
                 }
             }
-            match ios::check_ios_plan(&plan, app_dir, is_origin, engine_admitted) {
+            match ios::check_ios_product(&plan, app_dir, is_origin, account, engine_admitted) {
                 Err(errors) => {
                     for error in errors {
                         if let Some(mut range) = error.range {
@@ -1174,7 +1175,8 @@ fn check_report(
         if matches!(host, "linux" | "windows") {
             for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
                 let name = key.trim_start_matches("prop.");
-                let hint = format!("Remove `{name}` or use a video on the web, iOS or macOS.");
+                let hint =
+                    format!("Remove `{name}` or use a video on the web, iOS, macOS or Android.");
                 refuse(
                     format!("The `{host}` host cannot play part of a video. {hint}"),
                     Some(key.into()),
@@ -1296,11 +1298,12 @@ fn check_report(
                 }
             }
         } else if host == "macos" {
-            if let Err(refusals) = exact_macos::admit::check_macos_plan(
+            if let Err(refusals) = exact_macos::admit::check_macos_product(
                 &plan,
                 app_dir,
                 Some(map),
                 is_origin,
+                account,
                 engine_admitted,
             ) {
                 for r in refusals {

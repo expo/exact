@@ -415,7 +415,12 @@ fn resolve_packages(
                 if level == local::maps::Level::Camera {
                     bindings.push_str("typealias MapSurface = MapCamera\n");
                 } else if !level.has_points() {
-                    bindings.push_str("typealias MapSurface = MapLayers\n");
+                    let name = if level.has_user() {
+                        "MapContent"
+                    } else {
+                        "MapSurface"
+                    };
+                    writeln!(bindings, "typealias {name} = MapLayers").unwrap();
                 }
             }
             let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
@@ -821,6 +826,7 @@ impl Packages {
     ) -> crate::Result<Result<Vec<(String, String)>, String>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
         let named = |path: &Path| path.strip_prefix(app).unwrap_or(path).display().to_string();
+        let place = |path: &Path| super::reuse::place(app, path);
         // A reused link restores nothing that a module itself adds to the app.
         if self.providers.is_empty() {
             return Ok(Err("the app has no Swift module".into()));
@@ -839,7 +845,7 @@ impl Packages {
                 return Ok(Err(format!("{} is written in Rust", provider.package)));
             }
             let mut files = provider.sources.iter().chain([&provider.directory]);
-            if files.any(|path| !path.starts_with(app)) {
+            if files.any(|path| place(path).is_err()) {
                 let package = &provider.package;
                 return Ok(Err(format!("the files of {package} are outside the app")));
             }
@@ -855,12 +861,12 @@ impl Packages {
         let mut inputs = Vec::new();
         let snapshot = work.join("inputs");
         let stage = |path: &Path, inputs: &mut Vec<_>| -> crate::Result<PathBuf> {
-            let relative = path.strip_prefix(app).map_err(|e| e.to_string())?;
+            let relative = place(path).map_err(|e| e.to_string())?;
             let bytes =
                 exact_apple_stamp::fs_confined::read_no_follow(path).map_err(|e| e.to_string())?;
             inputs.push((relative.display().to_string(), sha256_hex(&bytes)));
             // Compile the bytes we compared even if the author saves again.
-            let copy = snapshot.join(relative);
+            let copy = snapshot.join(&relative);
             fs::create_dir_all(copy.parent().unwrap())?;
             fs::write(&copy, bytes)?;
             Ok(copy)
@@ -895,12 +901,8 @@ impl Packages {
             for path in &mut provider.sources {
                 *path = stage(path, &mut inputs)?;
             }
-            provider.directory = snapshot.join(
-                provider
-                    .directory
-                    .strip_prefix(app)
-                    .map_err(|e| e.to_string())?,
-            );
+            provider.directory =
+                snapshot.join(place(&provider.directory).map_err(|e| e.to_string())?);
             inputs.push((
                 format!("{} bindings", provider.module),
                 sha256_hex(provider.bindings.as_bytes()),
@@ -1252,6 +1254,16 @@ impl Packages {
             let glue = ctx.out.join(format!("{name}Bindings.swift"));
             fs::write(&glue, &provider.bindings).map_err(|e| e.to_string())?;
             let mut files = provider.sources.clone();
+            if provider.package == local::MAPS && files.iter().any(|p| p.ends_with("MapUser.swift"))
+            {
+                for file in &mut files {
+                    let name = file.file_name().unwrap().to_string_lossy();
+                    if let Some(source) = local::maps::under_user(&name) {
+                        *file = ctx.out.join(&*name);
+                        fs::write(file, source).map_err(|e| e.to_string())?;
+                    }
+                }
+            }
             files.push(glue);
             ctx.compile(name, &files, &search, product, flags)
                 .map_err(readable)

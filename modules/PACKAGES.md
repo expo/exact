@@ -113,7 +113,7 @@ Check each package's entry for browser requirements.
 | [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
-| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities` |
+| [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -1059,7 +1059,8 @@ test "Dismiss":
 
 ### `@exact/keyboard`
 
-Web only. Removes focus from a text field in the app.
+Web only. Removes focus from a text field in the app. Contract's
+`blur()` removes focus on every host and needs no package.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1447,27 +1448,36 @@ leaves the last valid map in place. On Android, `unavailable` also says once
 that the style did not load, and the map appears by itself when the network
 returns. On a device without OpenGL ES 3 it says so, and no map appears.
 
-On the web, `map-user` draws a dot at a position the app supplies. The map
-never requests location access. Set `accuracy` to a radius in meters to add
-a circle and `heading` to an angle from 0 to 360 degrees clockwise from true
-north to add a cone. Omit either value when it is unknown. The dot sits
-above routes and clustered places and below markers.
+On iOS, macOS, Android and the web, `map-user` draws a dot at the position
+your app supplies. The map never requests location access. If your app reads
+a position with `@exact/location`, pass its latitude and longitude as a
+`MapCenter`. Leave out the child until you have a position.
 
-On iOS, macOS and Android, `exact check` refuses `map-user`. A shared map
-can show a marker there. Replace `here` with the position your app has.
+Set `accuracy` to a nonnegative radius in meters to add a circle. Zero
+draws just the dot. Set `heading` to an angle from 0 to 360 degrees clockwise
+from true north to add a cone. Omit either value when it is unknown.
+
+Changing `here` moves the dot. To let the person pan freely and return to
+their position with a button, save the center and zoom after each move.
+Only the button copies `here` into the camera state.
 
 ```contract
-use Map, MapCenter from "@exact/maps"
-type Page = { platform: string }
+use Map, MapCenter, MapRegion from "@exact/maps"
+
 component App:
-  resource page = exactPage() as shape Page
-  derive here = MapCenter(latitude=37.78, longitude=-122.42)
+  state center = MapCenter(latitude=37.78, longitude=-122.42)
+  state zoom = 12
+  state here = MapCenter(latitude=37.78, longitude=-122.40)
+  action moved(region: MapRegion):
+    center = region.center
+    zoom = region.zoom
+  action recenter:
+    center = here
   view:
-    map center=here zoom=13 width="100%" height=320:
-      if page.platform == "web":
-        map-user center=here accuracy=400 heading=90
-      else:
-        map-marker id="me" coordinate=here label="You"
+    column:
+      map center=center zoom=zoom width="100%" height=320 onregionchange=moved:
+        map-user center=here accuracy=12 heading=80
+      button "Recenter" press=recenter
 ```
 
 #### Many places from one file
@@ -2380,9 +2390,10 @@ setting.
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `create` | `options: string` | `PasskeyResult` | `passkeys` |
-| `get` | `options: string` | `PasskeyResult` | `passkeys` |
+| `get` | `options: string`, `preferImmediatelyAvailableCredentials?: bool` | `PasskeyResult` | `passkeys` |
 | `isSupported` | none | `bool` | `passkeys` |
 | `getClientCapabilities` | `options?: string` | `PasskeyCapabilities` | `passkeys` |
+| `signalCurrentUserDetails` | `rpId: string`, `userId: string`, `name: string`, `displayName?: string` | `PasskeyUpdate` | `passkeys` |
 
 Call `getClientCapabilities()` without a press. Each absent field means
 unknown. Keep sign-in available when a fact is unknown.
@@ -2399,6 +2410,25 @@ unknown. Keep sign-in available when a fact is unknown.
   `providerConfigured` stays unknown. `preparationError` carries the recognized
   error type, such as `android.credentials.GetCredentialException.TYPE_NO_CREDENTIAL`.
 
+After a signed-in user changes their login on your server, call
+`signalCurrentUserDetails` from Contract or TypeScript. Use the same
+`rpId` and base64url `userId` as at registration. On Android 14 and later
+and on the web, include both names as in the
+[account update example](packages/passkeys/tests/details/app.contract).
+On iOS and macOS 26 and later, omit `displayName`. The system accepts only
+the login name. `exact check <host>` refuses a call whose source shows the
+wrong names: a `displayName` written as text on iOS and macOS, or one left
+out or written as `none` (`undefined` in TypeScript) on Android and the web.
+It accepts a variable or a spread, and the host then answers `"unknown"` if
+it cannot send those names.
+
+`status` is `"submitted"` when the system accepted the signal. Each password
+manager decides whether to apply it. A blank `rpId` or a malformed `userId`
+answers `"refused"` in an app. An unavailable API answers `"unknown"`. When
+the system or browser rejects an update, Android answers `"unknown"` and the
+others answer `"refused"`. On Android this call links the Play services
+provider through Gradle.
+
 A WebAuthn library on your server makes the `options` and checks the
 answer. Both travel as the JSON text that
 [WebAuthn defines](https://www.w3.org/TR/webauthn-3/#sctn-parseCreationOptionsFromJSON),
@@ -2407,23 +2437,45 @@ so the library needs no changes for Exact. Pass its creation options to
 from the server, which accepts it once. A challenge made in the app proves
 nothing.
 
-`PasskeyResult` is `{ status, credential?, prf?, message? }`. Send
+For a first attempt that skips discovery on other devices, use
+`get(options=known.options, preferImmediatelyAvailableCredentials=true)`.
+The system can still show a sheet. Omit the preference to offer all options.
+Immediate sign-in needs iOS 16, macOS 13, Android 14 or a browser reporting
+`immediateGet` (Chrome 149). It answers `"unsupported"` where unavailable.
+A page asks the browser for `immediateGet` when it opens, and a press before
+the browser has replied also answers `"unsupported"`.
+On the web, leave `allowCredentials` empty. Chrome declines immediate
+requests with an allowlist or in a private window. On Android, the build
+uses Gradle to link AndroidX Credentials for this option.
+
+`PasskeyResult` is `{ status, credential?, prf?, failure?, message? }`. Send
 `credential` to the server when `status` is `"completed"`.
 
 | `status` | Meaning |
 |---|---|
 | `"completed"` | `credential` holds the response for the server. |
 | `"cancelled"` | The person closed the sheet. Apple's systems and browsers also answer this when the device has no passkey for the account. |
-| `"missing"` | Android has no passkey for the account. It can offer one from another device first, and closing that sheet is `"cancelled"`. |
+| `"missing"` | Android found no credential for this request. A later attempt can offer one from another device. |
+| `"interrupted"` | Android interrupted the request. Offer to try again with fresh options. |
+| `"unknown"` | The platform gave no more specific outcome that the app can act on. |
 | `"exists"` | A passkey in `excludeCredentials` is already on this device. Before iOS 17.4 the system does not check this list. |
 | `"unsupported"` | This app or device cannot make a passkey that fits the options. |
-| `"refused"` | The system refused the app, most often because the domain does not name it, or the browser refused the page's domain. `message` says why. |
+| `"refused"` | The system refused the app, most often because the domain does not name it, or the browser refused the page's domain. |
+
+For diagnostics, read `failure.code` when present. It is a string on all
+hosts. Android supplies an exception type such as
+`android.credentials.GetCredentialException.TYPE_INTERRUPTED`, Apple
+supplies a decimal code such as `"1001"` and the browser supplies a name
+such as `"NotAllowedError"`. A cancellation code alone cannot tell you
+whether the person dismissed a sheet. The [account example](packages/passkeys/tests/account/app.contract)
+reads both fields. The package drops unrecognized exception names and
+leaves `message` empty because provider text can identify the account.
 
 These outcomes are replies, so the mutation succeeds. Options that the
 package cannot read fail the call. In Contract, the code is
 `invalidArgument` on iOS, macOS and the web, and `error` on Android.
 
-`create` and `get` need a press and show the system's sheet. Load the
+`create` and `get` need a press and can show the system's sheet. Load the
 options before the press, so that the button can pass them on. Load new ones
 after each attempt.
 

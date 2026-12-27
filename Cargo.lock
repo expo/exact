@@ -1523,6 +1523,7 @@ dependencies = [
  "exact-svg-parse",
  "exact-text-android",
  "exact-vector",
+ "libc",
  "serde_json",
  "tempfile",
 ]
@@ -1872,6 +1873,8 @@ dependencies = [
  "crc32fast",
  "exact-core-link",
  "exact-core-plan",
+ "exact-grants",
+ "exact-js-admit",
  "exact-module-schema",
  "exact-op",
  "exact-plan",
@@ -3118,6 +3121,7 @@ version = "0.1.0"
 dependencies = [
  "exact-layout",
  "exact-layout-block",
+ "exact-layout-flex",
 ]
 
 [[package]]

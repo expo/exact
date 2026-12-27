@@ -493,6 +493,11 @@ fn a_passkey_ceremony_answers_in_webauthn_json() {
         &[
             package.join("swift/Module.swift"),
             package.join("swift/Capabilities.swift"),
+            package.join("swift/Base64URL.swift"),
+            package.join("swift/Details.swift"),
+            package.join("swift/Support.swift"),
+            package.join("swift/Association.swift"),
+            package.join("swift/Immediate.swift"),
             package.join("swift/Passkeys.swift"),
             package.join("swift/PasskeyOptions.swift"),
             package.join("tests/Ceremonies.swift"),
