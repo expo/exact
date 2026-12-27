@@ -46,7 +46,7 @@ The current host packs require iOS 17.0 on a device and iOS 16.0 in the Simulato
 
 `exact check ios` validates the format. For example, `"15.9"` passes this check for a plain app but fails at build time. For glass buttons that use `-exact-control-size` and native measurements, `exact check ios` also requires `"26.0"` or later.
 
-Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. Embedded worlds require exactly 33. Without NDK metadata, `exact check` enforces the declared bounds alone. The target stays at 36. Every selected AAR must support the app's minimum.
+Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. With an embedded world choose 30 through 36. The default for a world is 33. A lower choice reaches older devices with Vulkan 1.1 under the [limits below API 33](../../game/GUIDE.md#android-below-api-33). Without NDK metadata, `exact check` enforces the declared bounds alone. The target stays at 36. Every selected AAR must support the app's minimum.
 
 `host.android.notificationChannels` lists the channels on which [`scheduleLocal`](../../modules/PACKAGES.md#exactnotifications) can post. Each has an `id` and the `name` that Settings shows. `importance` is `min`, `low`, `default` or `high`. `sound` names a `.wav`, `.ogg` or `.mp3` file under `assets/` that plays at `default` and `high`.
 
@@ -368,8 +368,13 @@ exact build ios --sdk simulator
 `Watch/<Name>.app` in the iPhone app then has the bundle id `<id>.watchkitapp`, the iPhone app's
 name and versions, and `<id>` as its companion. It runs on watchOS 26 or later on an arm64 watch.
 Install the iPhone app on a simulator and its `Watch/<Name>.app` on the paired watch simulator with
-`xcrun simctl install`. `exact open ios` and `exact dev ios` run the iPhone app without the watch
-app.
+`xcrun simctl install`. `exact open ios` runs the iPhone app without the watch app.
+
+From a checkout, `exact dev ios` also starts the watch app if the iPhone simulator is paired with a
+booted watch simulator. Pair them once with `xcrun simctl pair <watch udid> <iPhone udid>`, and
+start the watch with `xcrun simctl boot <watch udid>`. After an edit of the watch app, a save
+builds and starts it again. The prebuilt development host sends no `watch.sync` state, so the watch
+app then shows its own initial values.
 
 For a watch, run `rustup target add aarch64-apple-watchos` and
 `exact build ios --sdk device --unsigned`. `<id>.watchkitapp` needs a provisioning profile of its
