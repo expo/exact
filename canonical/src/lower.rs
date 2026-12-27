@@ -5,7 +5,7 @@ use crate::{
 use exact_canonical_text::{Face, GlyphKey, line_through};
 use exact_painted::{Clip, Clipper, Drawing, Figure};
 use exact_scene::{Paint, exgl::ExglDocument};
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 /// Which of the scene's two colour columns is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +103,8 @@ pub struct Group {
     /// The index of the group that the clip moves with.
     pub within: usize,
     pub clip: [f32; 4],
+    /// Those of the clip.
+    pub corners: Corners,
     /// Whether the content moves in the clip.
     pub scrolls: bool,
 }
@@ -113,6 +115,17 @@ pub struct Page {
     pub items: Vec<Item>,
     /// The page's own group, then each group after the one it is within.
     pub groups: Vec<Group>,
+    /// Each after the one it is in, and otherwise in paint order.
+    pub fades: Vec<Fade>,
+}
+
+/// Items that are put together before an opacity applies to them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fade {
+    pub items: Range<usize>,
+    pub opacity: u8,
+    /// The index of the group that the translucent box is in.
+    pub group: u32,
 }
 
 /// Each group's offset and clip when `scrolled` gives how far, in device pixels, a node's
@@ -123,17 +136,26 @@ pub(crate) fn placed(groups: &[Group], scrolled: impl Fn(u32) -> [i32; 2]) -> Ve
         let around = out.get(group.within).copied().unwrap_or(Placed {
             offset: [0.; 2],
             clip: UNCLIPPED,
+            edges: UNCLIPPED,
+            round: 0,
+            next: 0,
         });
         let [x, y] = around.offset;
-        let clip = [x, y, x, y];
-        let clip: [f32; 4] = std::array::from_fn(|i| group.clip[i] + clip[i]);
+        let edges: [f32; 4] = std::array::from_fn(|i| group.clip[i] + [x, y][i % 2]);
+        let rounded = group.corners != Corners::default();
         let moved = scrolled(group.node).map(|by| by as f32);
         out.push(Placed {
             offset: [x + moved[0], y + moved[1]],
-            clip: std::array::from_fn(|i| match i {
-                0 | 1 => clip[i].max(around.clip[i]),
-                _ => clip[i].min(around.clip[i]),
+            // A rounded box cuts by itself what is in the pixels of its edges.
+            clip: std::array::from_fn(|i| match (i, rounded) {
+                (0 | 1, true) => edges[i].floor().max(around.clip[i]),
+                (0 | 1, false) => edges[i].max(around.clip[i]),
+                (_, true) => edges[i].ceil().min(around.clip[i]),
+                (_, false) => edges[i].min(around.clip[i]),
             }),
+            edges,
+            round: if rounded { out.len() } else { around.round },
+            next: around.round,
         });
     }
     out
@@ -144,6 +166,12 @@ pub(crate) fn placed(groups: &[Group], scrolled: impl Fn(u32) -> [i32; 2]) -> Ve
 pub(crate) struct Placed {
     pub offset: [f32; 2],
     pub clip: [f32; 4],
+    /// The edges of its own clip alone.
+    pub edges: [f32; 4],
+    /// The index of the nearest group with a rounded clip, this one or around it, or 0.
+    pub round: usize,
+    /// That of the nearest one around this.
+    pub next: usize,
 }
 
 /// The tallest font drawn from the atlas, in device pixels. A larger glyph would fill it.
@@ -319,8 +347,19 @@ pub fn lower(
         node: 0,
         within: 0,
         clip: UNCLIPPED,
+        corners: Corners::default(),
         scrolls: false,
     }];
+    // The scene gives a clip's edges. Its corners are those inside the box's border.
+    let corners = |drawing: &Drawing| {
+        let paint = drawing.paint.as_ref()?;
+        let corners = padding_box(drawing.rectangle, paint, scale).corners;
+        (corners != Corners::default()).then_some((drawing.node, corners))
+    };
+    let corners: std::collections::HashMap<u32, Corners> = match clippers {
+        [] => Default::default(),
+        _ => list.iter().filter_map(corners).collect(),
+    };
     let mut indices = std::collections::HashMap::new();
     for clipper in clippers {
         let within = clipper.within.map_or(0, |node| indices[&node]);
@@ -330,10 +369,14 @@ pub fn lower(
             node: clipper.node,
             within,
             clip: [x, y, x + w, y + h].map(|edge| edge * scale),
+            corners: corners.get(&clipper.node).copied().unwrap_or_default(),
             scrolls: clipper.content.is_some(),
         });
     }
     let mut out = Vec::new();
+    let mut fades: Vec<Fade> = vec![];
+    // The translucent nodes around what is drawn now, the outermost first, each with its fade.
+    let mut open: Vec<(u32, usize)> = vec![];
     for drawing in list {
         // Every field is named, so a new fact in the list fails to compile here.
         let Drawing {
@@ -351,7 +394,29 @@ pub fn lower(
             unread,
             clip,
             within,
+            faded,
         } = drawing;
+        let mut around: Vec<_> =
+            std::iter::successors(faded.as_deref(), |faded| faded.around.as_deref()).collect();
+        around.reverse();
+        let kept = open.iter().zip(&around);
+        let kept = kept.take_while(|((node, _), faded)| *node == faded.node);
+        let kept = kept.count();
+        for (_, fade) in open.drain(kept..) {
+            fades[fade].items.end = out.len();
+        }
+        let opacity = |opacity: f32| (opacity.clamp(0., 1.) * 255. + 0.5) as u8;
+        for faded in &around[kept..] {
+            open.push((faded.node, fades.len()));
+            fades.push(Fade {
+                items: out.len()..out.len(),
+                opacity: opacity(faded.opacity),
+                group: faded.within.map_or(0, |node| indices[&node]) as u32,
+            });
+        }
+        if around.iter().any(|faded| opacity(faded.opacity) == 0) {
+            continue;
+        }
         let refuse = |what: &str| {
             format!(
                 "node {node}: the canonical renderer does not draw {what} yet; \
@@ -399,7 +464,15 @@ pub fn lower(
         glyphs(lines, corner, scale, group, colour.to_be_bytes(), &mut out)
             .map_err(|what| refuse(&what))?;
     }
-    Ok(Page { items: out, groups })
+    for (_, fade) in open {
+        fades[fade].items.end = out.len();
+    }
+    fades.retain(|fade| !fade.items.is_empty());
+    Ok(Page {
+        items: out,
+        groups,
+        fades,
+    })
 }
 
 /// The box inside the borders, where a picture is drawn.

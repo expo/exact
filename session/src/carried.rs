@@ -815,13 +815,18 @@ impl crate::startup::SuiteBuild {
     ) -> Result<Option<Hostless>, String> {
         let module = self.module(app, plan, map, keeps_secrets(faults, mode), mode)?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        if !matches!(mode, CompileMode::Verification) {
-            if let Module::TypeScript(bytes) = module {
-                let script = script(plan, bytes, faults, None)?;
+        if let Module::TypeScript(bytes) = module {
+            let script = script(plan, bytes, faults, self.native.as_ref().map(|open| open()))?;
+            if !matches!(mode, CompileMode::Verification) {
                 let actor = actor(map);
                 let run = |hear| Running::Script(crate::scripts::Scripts::new(script, actor, hear));
                 return Ok(Some(inline_carrier(run, tell)));
             }
+            let worker = script.withholding();
+            return Ok(Some(inline_carrier(
+                |hear| Running::Inline(worker, hear),
+                tell,
+            )));
         }
         let worker = answers(module, plan, faults, mode)?;
         Ok(worker.map(|worker| inline_carrier(|hear| Running::Inline(worker, hear), tell)))
@@ -896,16 +901,18 @@ fn script(
             let name = names.get(&key).ok_or_else(|| {
                 CallFailure::new(CallFailureKind::UnknownSource, "undeclared local operation")
             })?;
+            if let Some(table) = &table {
+                if let Some(reply) = table.lock().local_reply(name, native.is_some()) {
+                    return reply;
+                }
+            }
             if let Some(provider) = &native {
                 let (package, operation) = key;
                 return provider(exact_js_ibex::LocalRequest { package, operation, ..request });
             }
-            let Some(table) = &table else {
-                let (package, operation) = key;
-                let why = format!("this session has no host whose `{package}` can answer `{operation}`; answer it in `exact test`, or run the app on a host");
-                return Err(CallFailure::new(CallFailureKind::Unavailable, why));
-            };
-            table.lock().local_reply(name)
+            let (package, operation) = key;
+            let why = format!("this session has no host whose `{package}` can answer `{operation}`; answer it in `exact test`, or run the app on a host");
+            Err(CallFailure::new(CallFailureKind::Unavailable, why))
         }) as _
     });
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());

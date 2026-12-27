@@ -716,6 +716,8 @@ class SceneTextAreaView: NSTextView {
   private func plainPaste(_ event: NSEvent, _ modifiers: NSEvent.ModifierFlags) -> Bool {
     let paste = event.charactersIgnoringModifiers?.lowercased() == "v"
     guard paste, modifiers == [.command, .shift], ownsShortcut(event) else { return false }
+    // A sheet can receive the equivalent while its document's menu is inactive.
+    if let host, dispatchAppMenuKeyEquivalent(host, event) { return true }
     pasteAsPlainText(nil)
     return true
   }

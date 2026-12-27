@@ -1,6 +1,5 @@
 package exact.modules.exact_maps
 
-import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -117,10 +116,13 @@ private class Dots(set: Points) {
 internal class MapSurface(context: Context, events: ExactNativeEvents) : MapMarkers(context, events) {
     private var sets = emptyList<Points>()
     private var listening = false
-    private val scheme = object : ComponentCallbacks {
-        override fun onConfigurationChanged(configuration: Configuration) = paint(configuration)
-        @Deprecated("The interface still asks for it.")
-        override fun onLowMemory() = Unit
+    private var dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private var accent: Int? = null
+
+    override fun setColors(dark: Boolean, accent: Int?) {
+        this.dark = dark
+        this.accent = accent
+        paint()
     }
 
     override fun layers(props: Map<String, String>): () -> Unit {
@@ -213,25 +215,23 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapMark
             style.removeLayer(layer)
             style.addLayer(layer)
         }
-        paint(context.resources.configuration)
+        paint()
     }
 
     private fun listen() {
         val map = map ?: return
         if (listening) return
         listening = true
-        context.registerComponentCallbacks(scheme)
         map.addOnMapClickListener(::press)
         val library = view.getChildAt(0) as MapView
         library.addOnStyleImageMissingListener { id -> if (id.startsWith(COUNT)) map.style?.addImage(id, number(id)) }
     }
 
-    private fun paint(configuration: Configuration) {
-        val dark = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private fun paint() {
         for (set in sets) {
             val drawn = set.drawn ?: continue
             val (one, light, night) = COLOR.matchEntire(set.color)!!.destructured
-            val color = one.ifEmpty { if (dark) night else light }.ifEmpty { null }?.let(::hex) ?: accent(dark)
+            val color = one.ifEmpty { if (dark) night else light }.ifEmpty { null }?.let(::hex) ?: accent ?: systemAccent()
             val bright = Color.red(color) * 0.299 + Color.green(color) * 0.587 + Color.blue(color) * 0.114 > 160
             drawn.circle.setProperties(PropertyFactory.circleColor(color))
             drawn.count.setProperties(PropertyFactory.iconImage(Expression.raw(
@@ -241,7 +241,7 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapMark
     }
 
     /** The primary color of Material, as the rest of the app shows `AccentColor`. */
-    private fun accent(dark: Boolean) = when {
+    private fun systemAccent() = when {
         Build.VERSION.SDK_INT >= 34 -> context.getColor(
             if (dark) android.R.color.system_primary_dark else android.R.color.system_primary_light)
         Build.VERSION.SDK_INT >= 31 -> context.getColor(
@@ -295,7 +295,6 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapMark
     }
 
     override fun destroy() {
-        if (listening) context.unregisterComponentCallbacks(scheme)
         sets.forEach { it.gone = true }
         sets = emptyList()
         super.destroy()

@@ -522,7 +522,10 @@ impl Modules {
         runtime = select_template(&runtime, "reads", reads);
         runtime = select_template(&runtime, "named", account_named);
         runtime = select_template(&runtime, "login", account_sources);
-        let runtime = runtime.into_bytes();
+        let inert = crate::control::Inert::for_plan(plan);
+        let modal = inert != crate::control::Inert::Ancestors;
+        runtime = select_template(&runtime, "modal", modal);
+        let runtime = inert.guard(&runtime).into_owned().into_bytes();
         let host = format!("exact-modules.{}.mjs", digest([("", &*runtime)]));
         assets.insert(host.clone(), runtime);
         if needs_auth_callback {

@@ -48,9 +48,9 @@ plan	notes	app	0	0
 plan	notes/document	app	0	0
 plan	plant-life	app	0	0
 portable	default	plan	player	app	8	18	command.fastSeek=6 command.saveFile=1 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.error=2 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1
-portable	appkit	plan	player	app	2	3	handlers.event.ratechange=2 node.Audio=1
+portable	appkit	plan	player	app	2	2	handlers.ratechange-target=1 node.Audio=1
 native	default	plan	player	app	10	20	command.fastSeek=6 command.saveFile=1 handlers.event.durationchange=2 handlers.event.ended=2 handlers.event.error=2 handlers.event.ratechange=2 handlers.event.timeupdate=2 node.Audio=1 node.Head=1 prop.headTitle=1
-native	appkit	plan	player	app	4	5	handlers.event.ratechange=2 node.Audio=1 node.Head=1 prop.headTitle=1
+native	appkit	plan	player	app	4	4	handlers.ratechange-target=1 node.Audio=1 node.Head=1 prop.headTitle=1
 plan	process-identity	app	0	0
 plan	product-tabs	app	0	0
 plan	reading-room	app	0	0
@@ -233,6 +233,7 @@ used	handlers.event.swipeleft	3
 used	handlers.event.swiperight	2
 used	handlers.event.timeupdate	2
 used	handlers.event.transformrelease	1
+appkit	used	handlers.ratechange-target	1
 used	header.app_id	118
 used	header.locale	1
 used	header.router	49
@@ -732,10 +733,11 @@ native	missing	value.prop.href	2	2
 default	missing	command.fastSeek	1	6
 default	missing	handlers.event.durationchange	1	2
 default	missing	handlers.event.ended	1	2
-missing	handlers.event.ratechange	1	2
+default	missing	handlers.event.ratechange	1	2
 default	missing	handlers.event.timeupdate	1	2
 missing	command.relaunch	1	1
 missing	completion.modules	1	1
+appkit	missing	handlers.ratechange-target	1	1
 missing	modules.send	1	1
 missing	node.Audio	1	1
 portable	appkit	missing	prop.navigationDetent	1	1

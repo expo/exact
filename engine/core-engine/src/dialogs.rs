@@ -327,6 +327,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         });
     }
 
+    /// Keep input eligibility in step with the presenter's choice of sheet or popover.
+    pub fn report_modal_panels(&mut self, _panels: &[(Node, u32)]) {
+        #[cfg(exact_popovers)]
+        if self.view.scene.report_modal_panels(_panels) {
+            self.view.covered.clear();
+        }
+    }
+
     /// Resolve and take any queued native dialog commands for a companion publisher.
     pub fn take_companion_dialog_commands(&mut self) -> Vec<DialogCommand> {
         self.resolve_dialog_commands();

@@ -386,6 +386,9 @@ extension SceneLinkTextView {
   var inlineBox: (NSView, NSRect)? { nil }
 }
 "#);
+    swift_sources!(swift; selected.links && selected.inline_paragraphs && selected.tier2 => [
+        include_str!("../swift/GlyphLinks.swift")
+    ]);
     swift_sources!(swift; selected.link_titles && selected.tooltips && (selected.inline_paragraphs || selected.origin) => [
         include_str!("../swift/InlineToolTips.swift")
     ] else r#"struct MacInlineToolTips {
@@ -452,6 +455,7 @@ struct MacShare {
 }
 "#);
     swift_sources!(swift; selected.fades || selected.press_look => [exact_scene::MOTION_SWIFT]);
+    swift_sources!(swift; selected.fades || selected.transform => [include_str!("../swift/ScaleFactors.swift")]);
     swift_sources!(swift; selected.press_look => [include_str!("../swift/PressLook.swift")] else r#"
 struct MacPress {
   @inline(__always) func refresh(_ host: SessionView) {}

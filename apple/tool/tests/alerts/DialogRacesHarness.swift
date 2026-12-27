@@ -94,7 +94,14 @@ final class Snapshot {
   }
 }
 
+@MainActor func dialogPanelMode(_ host: SessionView?, _ id: UInt32, _ modal: Bool?) -> Bool {
+  guard let modal else { return host?.panels.contains(id) == true }
+  if modal { host?.panels.insert(id) } else { host?.panels.remove(id) }
+  return true
+}
+
 final class SessionView: UIView {
+  var panels = Set<UInt32>()
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
@@ -198,6 +205,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         d.controllers[id]?.viewIfLoaded?.window != nil
           && d.controllers[id]?.isBeingPresented == false
       }
+    }
+    func presentedTags() -> [UInt32] {
+      guard let first = rootVC.presentedViewController else { return [] }
+      return sequence(first: first, next: \.presentedViewController).map { UInt32($0.view.tag) }
     }
     func clearRoot() async {
       if rootVC.presentedViewController != nil {
@@ -1105,34 +1116,31 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     if shouldRun("pending_shows_fifo") {
-      // Queueing [41, 42, 43, 44, 45] while 40 is dismissing MUST preserve strict FIFO stack
-      // order in both synchronous and animated retries instead of random Dictionary.keys order.
-      for id: UInt32 in [40, 41, 42, 43, 44, 45] { registerSheet(id, kind: 1) }
+      for id: UInt32 in [40, 41, 42, 43, 44, 45] { registerSheet(id, kind: id == 41 ? 3 : 1) }
       d.refresh(replaced: [], animated: false)
 
-      // 1. Batch of 5 synchronous ShowModal commands queued behind animated close(40).
       d.show(40, animated: false)
       await waitShown(40)
       bridge.stacks.removeAll()
       d.close(40)
       check(
         d.controllers[40]?.isBeingDismissed == true, "pending_shows_fifo: expected 40 dismissing")
+      let waiting = d.controllers[41]
       UIView.performWithoutAnimation {
         var ack = ExactSceneAcknowledgement()
         bridge.queued = [(41, true), (42, true), (43, true), (44, true), (45, true)]
         _ = d.acknowledge(host.session!, &ack)
       }
-      func presentedTags() -> [UInt32] {
-        guard let first = rootVC.presentedViewController else { return [] }
-        return sequence(first: first, next: \.presentedViewController).map { UInt32($0.view.tag) }
-      }
+      check(
+        d.controllers[41] === waiting && !host.panels.contains(41),
+        "pending_shows_fifo: changed the popover before its presenter was ready")
       let settledSync = await waitUntil(timeoutMs: 3500) {
         presentedTags().count == 5 && !d.moving
       }
       await drain()
       let syncChain = presentedTags()
       check(
-        settledSync && syncChain == [41, 42, 43, 44, 45]
+        settledSync && host.panels.contains(41) && syncChain == [41, 42, 43, 44, 45]
           && bridge.stacks.last == [41, 42, 43, 44, 45],
         "pending_shows_fifo: sync queued shows lost FIFO order (chain=\(syncChain), stack=\(bridge.stacks.last ?? []))"
       )
@@ -1142,12 +1150,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       }
       await clearRoot()
 
-      // 2. Animated queued shows [41, 42, 43, 44] behind animated close(40).
       d.show(40, animated: false)
       await waitShown(40)
       bridge.stacks.removeAll()
       d.close(40)
-      for id: UInt32 in [41, 42, 43, 44] { d.show(id, animated: true) }
+      for id: UInt32 in [41, 42, 43, 44] { d.show(id, animated: true, modal: true) }
       let settledAnim = await waitUntil(timeoutMs: 4500) {
         presentedTags().count == 4 && !d.moving
       }
@@ -1208,15 +1215,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     if shouldRun("pending_shows_no_queue_jump") {
-      // Queueing [55, 56] behind an animated dismissal and calling show(57) directly inside
-      // UIKit's dismissal completion callback (BEFORE dispatched retryPendingShows() runs) MUST
-      // present [55, 56, 57] in FIFO order, never jumping 57 ahead to [57, 55, 56].
+      // A show inside the dismissal callback must wait behind both pending presentations.
       for id: UInt32 in [55, 56, 57] { registerSheet(id, kind: 1) }
       d.refresh(replaced: [], animated: false)
-      func presentedTags() -> [UInt32] {
-        guard let first = rootVC.presentedViewController else { return [] }
-        return sequence(first: first, next: \.presentedViewController).map { UInt32($0.view.tag) }
-      }
       for animatedMode in [false, true] {
         let blocker = UIViewController()
         blocker.view.backgroundColor = .systemBackground

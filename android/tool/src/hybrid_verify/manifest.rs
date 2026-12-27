@@ -43,6 +43,87 @@ pub(crate) fn rtl_tree(tree: &str) -> Result<String> {
         .collect())
 }
 
+/// Where `aapt2` puts the banner that `stage_icon` writes. It adds the version of the density.
+pub(crate) const TV_BANNER: &str = "res/drawable-xhdpi-v4/exact_tv_banner.png";
+
+/// Require the TV declarations of an app that opts in and remove them. Refuse the launcher entry
+/// or banner of one that does not. `None` is an APK checked without its app's folder, which has
+/// all of them or neither of those two. A launcher entry that does not follow `LAUNCHER`, and a
+/// banner outside `<application>`, stay in the tree for the checks after this one. `badge` tells
+/// which picture the banner is.
+pub(crate) fn television_tree(tree: &str, badge: &str, declared: Option<bool>) -> Result<String> {
+    const FEATURE: &str = "      E: uses-feature ";
+    const CATEGORY: &str = "                  E: category ";
+    const BANNER: &str = "        A: http://schemas.android.com/apk/res/android:banner(";
+    let (mut rest, mut seen) = (String::new(), BTreeSet::new());
+    let mut application = false;
+    let mut lines = tree.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        if line.starts_with("      E: ") {
+            application = line.starts_with("      E: application ");
+        }
+        let mut block = line.to_owned();
+        let element = [FEATURE, CATEGORY]
+            .into_iter()
+            .find(|e| line.starts_with(e));
+        if let Some(element) = element {
+            while let Some(row) = lines.next_if(|r| r.trim_start().starts_with("A: ")) {
+                block.push_str(row);
+            }
+            let read = |key| verify::attribute(&block, element, key).unwrap_or_default();
+            let names = read("name(0x01010003)");
+            let optional = read("required(0x0101028e)") == ["false"];
+            match names.first().and_then(|name| verify::quoted(name)) {
+                Some("android.hardware.touchscreen") if optional => {
+                    seen.insert("an optional touchscreen");
+                }
+                Some("android.software.leanback") if optional => {
+                    seen.insert("optional leanback");
+                }
+                Some("android.intent.category.LEANBACK_LAUNCHER")
+                    if rest.lines().next_back().is_some_and(|row| {
+                        row.contains("=\"android.intent.category.LAUNCHER\"")
+                    }) =>
+                {
+                    seen.insert("LEANBACK_LAUNCHER");
+                }
+                _ => {
+                    rest.push_str(&block);
+                    continue;
+                }
+            }
+        } else if application && line.starts_with(BANNER) {
+            seen.insert("a banner");
+        } else {
+            rest.push_str(line);
+        }
+    }
+    // A library can declare an optional feature.
+    let listed = seen.contains("LEANBACK_LAUNCHER") || seen.contains("a banner");
+    if declared.unwrap_or(listed) {
+        for part in [
+            "an optional touchscreen",
+            "optional leanback",
+            "LEANBACK_LAUNCHER",
+            "a banner",
+        ] {
+            reject_if!(!seen.contains(part) =>
+                "The APK of an app with host.android.television lacks {part}. Rebuild the APK.");
+        }
+        let banners: Vec<_> = badge
+            .lines()
+            .filter_map(|line| line.split_once(" banner='")?.1.split('\'').next())
+            .filter(|file| !file.is_empty())
+            .collect();
+        reject_if!(banners != [TV_BANNER] =>
+            "The APK's TV banner is {banners:?} and must be {TV_BANNER} alone. Rebuild the APK.");
+        return Ok(rest);
+    }
+    reject_if!(listed =>
+        "The APK is listed on a TV and app.json has no host.android.television. Rebuild the APK.");
+    Ok(tree.to_owned())
+}
+
 /// Remove only the three host declarations added after the library manifest preview.
 /// The remaining tree must still match that preview, including other services.
 pub(super) fn playback_tree(tree: &str) -> Result<String> {

@@ -4,7 +4,7 @@ use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, PaintOrder, Role,
     ScrollExtent, Snapshot, Text, TextColour,
 };
-use std::fmt::Write;
+use std::{collections::HashMap, fmt::Write, sync::Arc};
 
 pub type Frame = (f32, f32, f32, f32);
 
@@ -82,6 +82,18 @@ pub enum Figure {
     Vector(Vector),
 }
 
+/// A node whose opacity is less than 1. What is in it is put together before the opacity applies
+/// (CSS Color 4, `opacity`), and stands together in paint order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Faded {
+    pub node: u32,
+    pub opacity: f32,
+    /// The nearest box around the node that clips its content, in [`Read::clippers`].
+    pub within: Option<u32>,
+    /// The nearest such node around this one.
+    pub around: Option<Arc<Faded>>,
+}
+
 /// One node in paint order, including structural nodes with no drawing facts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawing {
@@ -95,7 +107,7 @@ pub struct Drawing {
     /// None leaves the font metric or colour to the platform, as the scene specifies.
     pub font: Option<Font>,
     /// Resolved heading style and semantic level; authored text style has already won.
-    pub heading: Option<Heading>,
+    pub heading: Option<Box<Heading>>,
     pub colour: Option<TextColour>,
     pub figure: Option<Box<Figure>>,
     pub drawn_by_role: Option<RoleDrawing>,
@@ -105,6 +117,8 @@ pub struct Drawing {
     pub clip: Clip,
     /// The nearest box around the node that clips its content, in [`Read::clippers`].
     pub within: Option<u32>,
+    /// The nearest translucent node, this one or around it.
+    pub faded: Option<Arc<Faded>>,
 }
 
 /// A box that clips its content, and moves it when it scrolls.
@@ -146,6 +160,7 @@ struct Accum {
     layers: Vec<u32>,
     hidden: Vec<u32>,
     owned: Vec<(u32, u32)>,
+    faded: HashMap<u32, Arc<Faded>>,
     empty_text: Option<u32>,
     #[cfg(exact_tier2_text)]
     bad_glyphs: Option<(u32, &'static str)>,
@@ -164,6 +179,21 @@ impl Accum {
     #[cfg(not(exact_tier2_text))]
     fn glyphs(&mut self, _: &Snapshot, _: u32) -> Option<Box<ExglDocument>> {
         None
+    }
+
+    fn faded(&mut self, s: &Snapshot, node: u32) -> Option<Arc<Faded>> {
+        let (node, opacity) = translucent(s, node)?;
+        if let Some(known) = self.faded.get(&node) {
+            return Some(known.clone());
+        }
+        let faded = Arc::new(Faded {
+            node,
+            opacity,
+            within: clipper(s, node),
+            around: s.parent(node).and_then(|around| self.faded(s, around)),
+        });
+        self.faded.insert(node, faded.clone());
+        Some(faded)
     }
 
     /// Whether the page draws nothing for the node and what is in it.
@@ -199,6 +229,7 @@ impl Accum {
         let picture = picture(s, node).map(Figure::Picture);
         let figure = picture.or_else(|| vector(s, node, kind).map(Figure::Vector));
         let unread = unread(s, node, kind, figure.is_some());
+        let faded = self.faded(s, node);
         self.display.push(Drawing {
             node,
             rectangle,
@@ -210,7 +241,7 @@ impl Accum {
                 .row::<Font>(node)
                 .map(|(r, _)| *r)
                 .or_else(|| heading.map(|h| Font::new(node, h.size))),
-            heading,
+            heading: heading.map(Box::new),
             colour: s.row::<TextColour>(node).map(|(r, _)| *r),
             figure: figure.map(Box::new),
             drawn_by_role: kind.drawn_by_role().then_some(RoleDrawing {
@@ -220,17 +251,23 @@ impl Accum {
             unread,
             clip: s.scroll_clip(node).map_or(Clip::Unclipped, Clip::Rectangle),
             within: clipper(s, node),
+            faded,
         });
     }
 }
 
+/// [`Drawing::unread`] of what a view of its own shows.
+pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];
+/// [`Drawing::unread`] of a box with a shadow.
+pub const SHADOW: &str = "a shadow";
+
 fn unread(s: &Snapshot, node: u32, kind: Kind, held: bool) -> Option<&'static str> {
     match kind {
         Kind::Svg | Kind::SvgPart if !held => Some("a vector"),
-        Kind::Canvas => Some("a canvas"),
-        Kind::NativeView => Some("a native view"),
-        Kind::WebView => Some("a web view"),
-        Kind::Video => Some("a video"),
+        Kind::Canvas => Some(VIEWS[0]),
+        Kind::NativeView => Some(VIEWS[1]),
+        Kind::WebView => Some(VIEWS[2]),
+        Kind::Video => Some(VIEWS[3]),
         _ => effect(s, node),
     }
 }
@@ -257,12 +294,8 @@ fn hidden(s: &Snapshot, node: u32) -> bool {
 #[cfg(exact_native)]
 fn effect(s: &Snapshot, node: u32) -> Option<&'static str> {
     use exact_scene::*;
-    let translucent = s
-        .row::<Effect>(node)
-        .is_some_and(|(row, _)| row.opacity != 1.);
     [
-        (translucent, "an opacity"),
-        (s.row::<BoxShadow>(node).is_some(), "a shadow"),
+        (s.row::<BoxShadow>(node).is_some(), SHADOW),
         (s.row::<ForegroundBlur>(node).is_some(), "a blur"),
         (s.row::<KeyframeAnim>(node).is_some(), "an animation"),
         (s.row::<LinearGradient>(node).is_some(), "a gradient"),
@@ -272,6 +305,24 @@ fn effect(s: &Snapshot, node: u32) -> Option<&'static str> {
     ]
     .into_iter()
     .find_map(|(shown, what)| shown.then_some(what))
+}
+
+/// The nearest node whose opacity is less than 1, this one or around it, and that opacity.
+#[cfg(exact_native)]
+fn translucent(s: &Snapshot, node: u32) -> Option<(u32, f32)> {
+    use exact_scene::Effect;
+    if s.rows::<Effect>().is_empty() {
+        return None;
+    }
+    std::iter::successors(Some(node), |&node| s.parent(node)).find_map(|node| {
+        let (row, _) = s.row::<Effect>(node)?;
+        (row.opacity < 1.).then_some((node, row.opacity))
+    })
+}
+
+#[cfg(not(exact_native))]
+fn translucent(_: &Snapshot, _: u32) -> Option<(u32, f32)> {
+    None
 }
 
 #[cfg(not(exact_native))]
@@ -570,6 +621,8 @@ fn count_display(s: &Snapshot, node: u32) -> usize {
 
 /// Read the applied records at scroll offset zero; live offsets await observations.
 pub fn read(s: &Snapshot) -> Result<Read, String> {
+    // Without colour roles in the scene, every colour is literal.
+    #[cfg(not(exact_no_scene_colours))]
     s.require_literal_colours("painted")?;
     let mut acc = Accum::default();
     acc.display
@@ -719,6 +772,9 @@ impl Read {
                 write!(out, " figure={figure:?}").unwrap();
             }
             push_opt(&mut out, " role=", &d.drawn_by_role);
+            if let Some(faded) = &d.faded {
+                write!(out, " faded={faded:?}").unwrap();
+            }
             match d.clip {
                 Clip::Unclipped => out.push_str(" clip=Unclipped\n"),
                 Clip::Unspecified => out.push_str(" clip=Unspecified\n"),
