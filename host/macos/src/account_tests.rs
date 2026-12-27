@@ -239,13 +239,13 @@ fn seeded_macos_capture_entitlements_remain_independent_of_apple_sign_in() {
             }
             packages.apple_sign_in = false;
             assert_eq!(
-                crate::plist::module_entitlements(&packages),
+                crate::plist::module_entitlements(&packages, "test.probe", true),
                 format!(
                     r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>{keys}</dict></plist>"#
                 )
             );
             packages.apple_sign_in = true;
-            let xml = crate::plist::module_entitlements(&packages);
+            let xml = crate::plist::module_entitlements(&packages, "test.probe", true);
             assert!(xml.contains(&keys));
             assert_eq!(xml.matches("com.apple.developer.applesignin").count(), 1);
         }
@@ -254,7 +254,7 @@ fn seeded_macos_capture_entitlements_remain_independent_of_apple_sign_in() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn seeded_macos_apple_sign_in_requires_external_signing_before_staging() {
+fn seeded_macos_grants_require_external_signing_before_staging() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let module = root.join("modules/probe");
@@ -292,18 +292,20 @@ fn seeded_macos_apple_sign_in_requires_external_signing_before_staging() {
         {"from":"missing.txt", "to":"Resources/hello.txt"}
     ]);
     fs::write(&manifest, unused.to_string()).unwrap();
-    let plan = || {
+    let plan = |release, bundle_id_override| {
         let mut result = serde_json::json!({});
         let mut blockers = Vec::new();
         let options = super::MacosBuildOptions {
             unsigned: true,
+            bundle_id_override,
+            release,
             ..Default::default()
         };
         super::record_signing_plan(&mut result, root, &options, false, &mut blockers).unwrap();
         assert!(blockers.is_empty());
         result
     };
-    assert!(plan().get("entitlements").is_none());
+    assert!(plan(false, None).get("entitlements").is_none());
     fs::write(
         &entry,
         r#"use read from "local/probe"
@@ -324,7 +326,7 @@ component App:
     );
 
     fs::write(&manifest, approved).unwrap();
-    let result = plan();
+    let result = plan(false, None);
     let xml = result["entitlements"].as_str().unwrap();
     assert!(xml.contains(
         "<key>com.apple.developer.applesignin</key><array><string>Default</string></array>"
@@ -348,6 +350,51 @@ component App:
             r#"com.apple.developer.applesignin = ["Default"]"#,
         ] {
             assert!(why.contains(detail), "{why}");
+        }
+    }
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  requires device.icloud-documents\n  async read() -> string\n",
+    )
+    .unwrap();
+    for (grant, container) in [
+        (
+            "device.icloud-documents iCloud.org.shared",
+            "iCloud.org.shared",
+        ),
+        ("device.icloud-documents", "iCloud.test.probe"),
+    ] {
+        fs::write(&manifest, approved.replace("signin.apple", grant)).unwrap();
+        let result = plan(false, None);
+        let xml = result["entitlements"]
+            .as_str()
+            .expect("iCloud signing plan");
+        for key in [
+            "icloud-container-identifiers",
+            "ubiquity-container-identifiers",
+        ] {
+            assert!(xml.contains(&format!("<key>com.apple.developer.{key}</key><array><string>{container}</string></array>")), "{xml}");
+        }
+        let overridden = plan(false, Some("org.example.alt".into()));
+        assert_eq!(
+            overridden["entitlements"],
+            xml.replace("iCloud.test.probe", "iCloud.org.example.alt")
+        );
+        assert!(xml.contains("<string>CloudDocuments</string>"));
+        assert!(xml.contains("<string>Development</string>"));
+        assert_eq!(
+            plan(true, None)["entitlements"],
+            xml.replace("Development", "Production")
+        );
+        assert_eq!(build(true, true, None), staging);
+        for why in [
+            build(false, false, None),
+            super::build_or_stamp_dev_host(root, &entry).unwrap_err(),
+        ] {
+            assert!(
+                why.contains("--unsigned") && why.contains("iCloud Documents"),
+                "{why}"
+            );
         }
     }
 }

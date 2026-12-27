@@ -405,6 +405,8 @@ impl<T: LayoutTree> Asking<'_, T> {
         // that they read can be older than a resize that waits: an edit then climbs further.
         let collecting = self.state.deferred.collecting.take();
         self.state.txn.framed |= collecting.is_some();
+        // The fast run records the answer. A rollback drops that record if it still waits.
+        self.state.txn.note_cached(node);
         let answer = self.answer_whole(work, q, budget);
         self.state.deferred.collecting = collecting;
         let run = core::mem::replace(&mut self.state.last_root_run_serial, last_run);
