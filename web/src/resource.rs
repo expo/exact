@@ -1387,7 +1387,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         !plan.disabled_fieldsets().is_empty(),
         page.cold.inert,
     )?;
-    crate::projection::nodes::specialize(plan, page, &mut runtime)?;
+    crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut runtime)?;
     if plan
         .nodes
         .iter()

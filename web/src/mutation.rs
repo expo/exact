@@ -987,7 +987,7 @@ pub(crate) fn script(
         )?;
     }
     // The guard covers the whole patch, including placing and starting exits.
-    crate::projection::nodes::specialize(plan, page, &mut dom)?;
+    crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut dom)?;
     if row_hooks.holds_leaving {
         let lists = crate::viewport_list::enabled(plan);
         crate::leaving::wire(&mut dom, &row_hooks, lists, plan.facts.leaving.get())?;
