@@ -10,12 +10,21 @@ const PAGES: &str = r#"routes nav:
 
 type Screen = { safeAreaTop: number, safeAreaBottom: number }
 
-DATA
+type Note = { id: string, title: string }
+type Account = { state: string, subject: string }
+type AuthOutcome = { ok: bool, message: string }
+
+collection notes: Note key id origin:
+  order (id asc)
+  partition account keep-sealed
 component App:
   state place = ""
   state draft = ""
   resource screen = exactViewport() as shape Screen
-STATE
+  resource account = exactAccount() as shape Account
+  mutation entry as shape AuthOutcome
+  action enter:
+    send entry = exactSignIn()
   action look(id: string):
     let box = frame(id)
     place = `${id} from ${box.y} for ${box.height}`
@@ -35,30 +44,7 @@ STATE
           button "Open next" press=push
           button "Open sheet" press=sheet
           input value=draft input=type aria-label="Draft"
-SIGN
-      dialog id="sheet" aria-label="Sheet":
-        column id="box" gap=12 padding=20:
-          text `Safe ${screen.safeAreaTop} ${screen.safeAreaBottom}`
-          text `Placed ${place}`
-          button "Place box" press=look("box")
-"#;
-
-/// What `PAGES` needs to be an app with an account: data, state and buttons.
-const ACCOUNT: [&str; 3] = [
-    r#"type Note = { id: string, title: string }
-type Account = { state: string, subject: string }
-type AuthOutcome = { ok: bool, message: string }
-
-collection notes: Note key id origin:
-  order (id asc)
-  partition account keep-sealed
-"#,
-    r#"  resource account = exactAccount() as shape Account
-  mutation entry as shape AuthOutcome
-  action enter:
-    send entry = exactSignIn()
-"#,
-    r#"          if account.state == "signed-in":
+          if account.state == "signed-in":
             text `Signed in as ${account.subject}`
           else:
             button "Sign in" press=enter
@@ -66,17 +52,12 @@ collection notes: Note key id origin:
         for n in notes:
           row height=48:
             text n.title
-"#,
-];
-
-fn pages(fit: &str, parts: [&str; 3]) -> String {
-    let mut text = PAGES.replace("FIT", fit);
-    for (at, part) in ["DATA\n", "STATE\n", "SIGN\n"].into_iter().zip(parts) {
-        assert_eq!(text.matches(at).count(), 1, "{at}");
-        text = text.replace(at, part);
-    }
-    text
-}
+      dialog id="sheet" aria-label="Sheet":
+        column id="box" gap=12 padding=20:
+          text `Safe ${screen.safeAreaTop} ${screen.safeAreaBottom}`
+          text `Placed ${place}`
+          button "Place box" press=look("box")
+"#;
 
 /// Keep only the measurements, since the account app also shows sign-in controls.
 fn placed(seen: &BTreeMap<String, Vec<Vec<String>>>) -> BTreeMap<&'static str, Vec<String>> {
@@ -99,22 +80,16 @@ fn placed(seen: &BTreeMap<String, Vec<Vec<String>>>) -> BTreeMap<&'static str, V
 }
 
 #[test]
-#[ignore = "drives four small apps on fresh Simulators"]
-fn an_app_with_an_account_places_its_page_like_any_other() {
+#[ignore = "drives two account apps on fresh Simulators"]
+fn an_account_page_covers_the_screen_only_when_requested() {
     let idp = provider(0, "acct-a");
     let driver = Driver::build();
-    for (fit, covers) in [(r#"viewport-fit="cover""#, true), ("", false)] {
-        let account = product_of(port(&idp), OPTIONS, |_| pages(fit, ACCOUNT));
-        let plain = tempfile::tempdir().unwrap();
-        let source = plain.path().join("app.contract");
-        std::fs::write(&source, pages(fit, [""; 3])).unwrap();
-        let manifest = r#"{"app":{"name":"Placing","id":"org.example.placing"}}"#;
-        std::fs::write(plain.path().join("app.json"), manifest).unwrap();
-        let plain = build::build_path(OPTIONS, "account-cover-plain", &source, true).unwrap();
+    let run = |fit: &str| {
+        let account = product_of(port(&idp), OPTIONS, |_| PAGES.replace("FIT", fit));
         // Each variant needs an empty Keychain and a fresh sign-in prompt.
         let device = simulator::Simulator::fresh_named("x-ios-account-cover").unwrap();
-        // `enter` signs in, and `shown` waits for the signed-in page of the second launch.
-        let drive = |app: &build::Product, enter: &[&str], shown: &[&str]| {
+        device.install(&account).unwrap();
+        let drive = |enter: &[&str], restored: &[&str]| {
             let script = [
                 &["launch"],
                 enter,
@@ -122,44 +97,54 @@ fn an_app_with_an_account_places_its_page_like_any_other() {
                 &["tap Open next", "tap Place next", "see next"],
                 &["tap Open sheet", "tap Place box", "see sheet"],
                 &["launch"],
-                shown,
+                restored,
                 &["type Draft=a", "tap Place home", "see keys"],
             ];
-            placed(&driver.drive(&device, &app.identifier, &script.concat()))
+            placed(&driver.drive(&device, &account.identifier, &script.concat()))
         };
-        device.install(&plain).unwrap();
-        let expected = drive(&plain, &[], &[]);
-        let home = &expected["home"];
-        let keys = &expected["keys"];
+        let first = drive(&[], &[]);
+        let signed_in = "wait Signed in as acct-a";
+        let enter = ["tap Sign in", "sheet required", signed_in];
+        assert_eq!(drive(&enter, &[signed_in]), first, "after sign-in, {fit}");
         for (page, id) in [
             ("home", "home"),
             ("next", "next"),
             ("sheet", "box"),
             ("keys", "home"),
         ] {
-            let labels = &expected[page];
-            assert!(labels[0].starts_with("Safe "), "{labels:?}");
+            let labels = &first[page];
             assert!(
                 labels[1].starts_with(&format!("Placed {id} from ")),
                 "{labels:?}"
             );
         }
-        let top: f32 = home[0].split_whitespace().nth(1).unwrap().parse().unwrap();
-        if covers {
-            assert!(top > 0., "{home:?}");
-        } else {
-            assert_eq!(top, 0., "{home:?}");
-        }
-        assert_eq!(expected["clock"][0] == "#000080", covers, "{expected:?}");
-        assert_ne!(home[1], keys[1], "the page ends at the keyboard");
-        device.install(&account).unwrap();
-        assert_eq!(drive(&account, &[], &[]), expected, "signed out, {fit}");
-        let signed_in = "wait Signed in as acct-a";
-        let enter = ["tap Sign in", "sheet required", signed_in];
-        assert_eq!(
-            drive(&account, &enter, &[signed_in]),
-            expected,
-            "signed in, {fit}"
-        );
+        first
+    };
+    let cover = run(r#"viewport-fit="cover""#);
+    let automatic = run("");
+    let insets = &cover["home"][0];
+    let mut edges = insets.strip_prefix("Safe ").unwrap().split_whitespace();
+    let top: f32 = edges.next().unwrap().parse().unwrap();
+    let bottom: f32 = edges.next().unwrap().parse().unwrap();
+    assert!(top > 0. && bottom > 0., "{insets}");
+    assert_eq!(cover["clock"][0], "#000080");
+    for page in ["home", "next", "sheet"] {
+        assert_eq!(&cover[page][0], insets, "{page}");
+        assert_eq!(automatic[page][0], "Safe 0 0", "{page}");
     }
+    let height = |labels: &[String]| -> f32 {
+        labels[1]
+            .split_whitespace()
+            .last()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(
+        height(&cover["home"]),
+        height(&automatic["home"]) + top + bottom
+    );
+    assert_eq!(height(&cover["next"]), height(&cover["home"]));
+    assert_eq!(height(&cover["keys"]), height(&automatic["keys"]) + top);
+    assert!(height(&cover["keys"]) < height(&cover["home"]));
 }
