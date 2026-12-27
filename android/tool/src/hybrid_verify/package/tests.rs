@@ -256,6 +256,15 @@ fn seeded_source_build_admits_static_views_and_refuses_optional_features() {
       text "Card""##,
     )
     .unwrap();
+    // No native host draws a shadow that a state sets.
+    let error = check(
+        r##"column width=80:
+      :hover:
+        box-shadow="0 2px 4px #000000"
+      text "Card""##,
+    )
+    .unwrap_err();
+    assert!(error.contains("box-shadow in a state block"), "{error}");
     check(r#"text "Body" line-height=24 font-size=16 font-weight=500"#).unwrap();
     for body in [
         r#"column:
