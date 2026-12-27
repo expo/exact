@@ -529,6 +529,8 @@ fn compile_presented_app(
     }
     let (refusals, _) = crate::admit::plan_refusals(&plan, app_dir, envelope.is_some());
     reject_if!(!refusals.is_empty() => presentation(plan, map, refusals));
+    let used = contract::Manifest::read(app_dir)?.check_assets(app_dir, "macos", &plan);
+    used.map_err(BuildError::Admission)?;
     let (plan_bytes, plan_digest) = crate::bundle_plan::encode(&plan, envelope.as_deref());
     Ok(PresentedApp {
         map,
