@@ -419,5 +419,11 @@ fn update_selected(
 fn stage_app<'a>(app: &'a File, config: &Value, metadata: &Metadata) -> Result<Stage<'a>> {
     let mut next = serde_json::to_vec_pretty(config).map_err(io)?;
     next.push(b'\n');
+    if next.len() as u64 > crate::local::APP_LIMIT {
+        return Err(refuse(
+            "toolchain.app-invalid",
+            "reduce app.json to fit the 16 MiB limit after updating the pin",
+        ));
+    }
     Stage::new(app, &next, metadata.permissions())
 }

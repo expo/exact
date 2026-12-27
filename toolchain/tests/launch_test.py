@@ -94,6 +94,20 @@ class Launch(unittest.TestCase):
             assert updated["padding"] == settings["padding"]
             assert updated["toolchainRelease"]["sequence"] == 2
 
+    def test_update_keeps_a_launchable_manifest_at_the_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s, _ = self.warm(folder)
+            settings = dict(json.loads(s.app_file.read_bytes()), padding="")
+            write(s.app_file, settings)
+            settings["padding"] = "x" * (16 * 1024 * 1024 - s.app_file.stat().st_size)
+            write(s.app_file, settings)
+            before = s.app_file.read_bytes()
+            warm_launch(s, s.app, s.origin, s.cache)
+            passed(s.publish(SECOND, sha(s.head.read_bytes())))
+            refused_naming(s.bootstrap("update"), "toolchain.app-invalid", "after updating the pin")
+            assert s.app_file.read_bytes() == before
+            warm_launch(s, s.app, s.origin, s.cache)
+
     def test_warm_launch_with_a_record_needs_no_origin(self):
         with tempfile.TemporaryDirectory() as folder:
             s, root = self.warm(folder)
