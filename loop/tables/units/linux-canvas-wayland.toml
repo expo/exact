@@ -17,4 +17,4 @@ requires = [
     '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''',
 ]
 
-reason = "On Wayland an app's own surface has the monitor's pixels at scales of 1, 1.25, 1.5 and 2, and does nothing at rest, without opacity and in a minimised window. GNOME Shell runs without a screen, on a bus and in folders of its own."
+reason = "On Wayland an app's own surface has the monitor's pixels at scales of 1, 1.25, 1.5 and 2, and does nothing at rest and without opacity. GNOME Shell runs without a screen, on a bus and in folders of its own."
