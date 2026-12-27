@@ -451,7 +451,7 @@ Check what the server applied and reconcile your app’s state before retrying. 
 
 ### Talk to a device on the local network
 
-Speakers, lamps and sensors at home often speak plain HTTP. Grant `net.fetch local-network` to reach them on iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, [`nearbyServices`](../../@main/modules/PACKAGES.md#exactlocal-network) finds the address and the port.
+Speakers, lamps and sensors at home often speak plain HTTP. Grant `net.fetch local-network` to reach them on iOS, macOS, Android, Linux and Windows. On iOS, macOS, Android and Linux, [`nearbyServices`](../../@main/modules/PACKAGES.md#exactlocal-network) finds the address and the port.
 
 ```ts
 import { fetch } from "exact:http";

@@ -5,6 +5,44 @@ use std::{fs, sync::mpsc, time::Duration};
 
 pub(super) const LIMIT: Duration = Duration::from_secs(5);
 
+#[cfg(any(feature = "notifications", feature = "nearby"))]
+const BUS: &str = r#"<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>"#;
+
+#[cfg(any(feature = "notifications", feature = "nearby"))]
+pub(crate) fn private_session() -> bool {
+    // The test owns the name of a service. Never request it on the developer's bus.
+    if std::env::var_os("EXACT_PRIVATE_REMINDER_BUS").is_none() {
+        // Without service folders, the bus cannot start a portal installed on this machine.
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("bus.conf");
+        fs::write(&config, BUS).unwrap();
+        // A provider that asks for the system bus gets this one too.
+        let run = "DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec \"$@\"";
+        let status = std::process::Command::new("dbus-run-session")
+            .arg("--config-file")
+            .arg(&config)
+            .args(["--", "sh", "-c", run, "sh"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env("EXACT_PRIVATE_REMINDER_BUS", "1")
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("XDG_DATA_HOME", dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return false;
+    }
+    true
+}
+
 fn fixture() -> (Plan, ModuleSchema) {
     answering("string", "", "value")
 }

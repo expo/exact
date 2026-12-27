@@ -1,4 +1,4 @@
-use super::*;
+use super::{tests::private_session, *};
 use crate::answer::{Mail, Mailbox};
 use exact_module_schema::local;
 use gtk4::prelude::*;
@@ -6,42 +6,9 @@ use gtk4::{
     gio,
     glib::{self, Variant},
 };
-use std::{collections::BTreeSet, fs, process::Command, sync::mpsc};
+use std::{collections::BTreeSet, fs, sync::mpsc};
 
 const LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
-const BUS: &str = r#"<busconfig>
-  <type>session</type>
-  <listen>unix:tmpdir=/tmp</listen>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>"#;
-
-pub(crate) fn private_session() -> bool {
-    // The test owns a desktop service name. Never request it on the developer's bus.
-    if std::env::var_os("EXACT_PRIVATE_REMINDER_BUS").is_none() {
-        // Without service folders, the bus cannot start a portal installed on this machine.
-        let dir = tempfile::tempdir().unwrap();
-        let config = dir.path().join("bus.conf");
-        fs::write(&config, BUS).unwrap();
-        let status = Command::new("dbus-run-session")
-            .arg("--config-file")
-            .arg(&config)
-            .arg("--")
-            .arg(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap()])
-            .env("EXACT_PRIVATE_REMINDER_BUS", "1")
-            .env("XDG_RUNTIME_DIR", dir.path())
-            .env("XDG_DATA_HOME", dir.path())
-            .status()
-            .unwrap();
-        assert!(status.success());
-        return false;
-    }
-    true
-}
 
 #[test]
 fn seeded_linux_portal_replaces_and_withdraws_only_its_session() {

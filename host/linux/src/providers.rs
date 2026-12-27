@@ -83,10 +83,12 @@ mod commands;
 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
 pub(crate) use commands::*;
 mod library;
+#[cfg(feature = "nearby")]
+mod nearby;
 #[cfg(feature = "notifications")]
 pub(crate) mod notifications;
 #[cfg(all(test, feature = "notifications"))]
-pub(crate) mod portal_tests;
+mod portal_tests;
 #[cfg(all(feature = "script", feature = "providers"))]
 mod script;
 mod stream;
