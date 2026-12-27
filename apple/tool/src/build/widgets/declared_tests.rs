@@ -324,6 +324,22 @@ card 0
 34,157 20x10 picture assets/kettle.png 0 fit 3 'A kettle'
 58,157 40x17 done 0.75
 10,157 20x10 symbol train ff0000ff fit 0 ''
+card 0
+0,0 160x220 ground ffffffff border 2.0
+10,10 140x28 Kettle 22/400 112233ff heading
+10,40 140x23 Seen 20/700 3c3c4399
+10,65 140x12 Decoration 10/0 112233ff hidden
+10,79 60x36 One two three four five six 10/0 112233ff
+10,117 0x24
+10,117 20x24 One two 10/0 112233ff
+10,143 140x12 opens exact3:///kettles/1?from=widget
+10,143 140x12 Open 10/0 112233ff
+10,176 140x12 °C 10/0 112233ff
+148,2 10x10 ground ffff border 0.0
+10,157 140x17
+34,157 20x10 picture assets/kettle.png 0 fit 3 'A kettle'
+58,157 40x17 done 0.75
+10,157 20x10 symbol train ff0000ff fit 0 ''
 fast 0
 0,0 140x17 ground 102030ff border 0.0
 0,0 140x17
