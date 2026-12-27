@@ -746,6 +746,31 @@ fn pointer_and_context_handlers_link_only_what_the_app_reads() {
 }
 
 #[test]
+fn only_reading_the_sample_list_links_the_touch_history() {
+    use crate::build::{
+        core_product::Selected, swift_hooks::SwiftHooks, swift_link::context_sources,
+    };
+    for (field, expected) in [("offsetX", false), ("samples.length", true)] {
+        let plan = contract::compile(&format!(
+            "component Pad:\n  state n = 0\n  action move(e: PointerEvent):\n    n = e.{field}\n  view:\n    view pointermove=move\n"
+        )).unwrap();
+        let mut hooks = SwiftHooks::default();
+        hooks.select_plan_readers(&plan, &Selected::default(), false);
+        let mut files = Vec::new();
+        context_sources(&mut files, &hooks, false, false);
+        assert!(files
+            .iter()
+            .any(|path| path.ends_with("swift/PointerInput.swift")));
+        assert_eq!(
+            files
+                .iter()
+                .any(|path| path.ends_with("pointer/PointerSamples.swift")),
+            expected
+        );
+    }
+}
+
+#[test]
 fn focus_listener_selects_a_session_archive() {
     for (source, listens) in [
         ("component App:\n  view:\n    text \"Page\"\n", false),

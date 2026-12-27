@@ -426,9 +426,10 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             (PRIMARY_FIELD.into(), Ty::Bool),
         ],
     );
-    let own = |name: &String| name == CHARACTER_RANGE;
-    if !file.shapes.iter().map(|s| &s.name).any(own) && !file.enums.iter().map(|e| &e.name).any(own)
-    {
+    let declared = |name: &str| {
+        file.shapes.iter().any(|s| s.name == name) || file.enums.iter().any(|e| e.name == name)
+    };
+    if !declared(CHARACTER_RANGE) {
         // The character under the pointer in a `text`: UTF-16 offsets of the grapheme cluster in
         // the written string, end exclusive, as `Selection` counts them.
         shapes.map.insert(
@@ -438,6 +439,19 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
         let range = Ty::Option(Box::new(Ty::Record(CHARACTER_RANGE.into())));
         let pointer = shapes.map.get_mut("PointerEvent").expect("declared above");
         pointer.push((CHARACTER_FIELD.into(), range));
+    }
+    if !declared("PointerSample") {
+        shapes.map.insert(
+            "PointerSample".into(),
+            ["offsetX", "offsetY", "timeStamp"]
+                .map(|f| (f.into(), Ty::Number))
+                .into(),
+        );
+        let pointer = shapes.map.get_mut("PointerEvent").expect("declared above");
+        pointer.push((
+            "samples".into(),
+            Ty::List(Box::new(Ty::Record("PointerSample".into()))),
+        ));
     }
     add_optional(shapes, "PointerEvent");
     // What a `reorderdrop` action hears after the row's key and the key it
@@ -626,9 +640,10 @@ const CHARACTER_FIELD: &str = "characterRange";
 const PRIMARY_FIELD: &str = "isPrimary";
 /// The event fields that only an app that reads them has, in the order of each record.
 /// `getModifierState` of a lock key is one field for each name (`contract_syntax`'s parser).
-pub const OPTIONAL_EVENT_FIELDS: [&str; 18] = [
+pub const OPTIONAL_EVENT_FIELDS: [&str; 19] = [
     "PointerEvent.isPrimary",
     "PointerEvent.characterRange",
+    "PointerEvent.samples",
     "KeyboardEvent.target",
     "KeyboardEvent.defaultPrevented",
     r#"KeyboardEvent.getModifierState("CapsLock")"#,
@@ -652,7 +667,7 @@ fn add_optional(shapes: &mut Shapes, record: &str) {
     let fields = shapes.map.get_mut(record).expect("declared above");
     for name in OPTIONAL_EVENT_FIELDS {
         let (shape, field) = name.split_once('.').expect("a record and its field");
-        if shape != record || [PRIMARY_FIELD, CHARACTER_FIELD].contains(&field) {
+        if shape != record || [PRIMARY_FIELD, CHARACTER_FIELD, "samples"].contains(&field) {
             continue;
         }
         let ty = match field {

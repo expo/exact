@@ -15,6 +15,7 @@ fn remedy(record: &str, field: &str) -> &'static str {
         (_, "defaultPrevented") => "Set a state in the inner action and read it in this one.",
         (_, "pointerType") => "To tell a key from a pointer, compare `detail` with 0.",
         (_, "movementX" | "movementY") => "Keep the last `clientX` and `clientY` in the state and subtract them.",
+        (_, "samples") => "Use `offsetX` and `offsetY` for the latest point.",
         (_, "width" | "height") => "Omit the size of the contact.",
         _ => "It answers for `Shift`, `Control`, `Alt` and `Meta` on every host.",
     }
@@ -32,11 +33,13 @@ pub(super) fn refusals(
             continue;
         };
         let (record, field) = name.split_once('.').expect("a record and its field");
-        if matches!(field, "isPrimary" | "characterRange") {
+        if matches!(field, "isPrimary" | "characterRange") || field == "samples" && target == "ios"
+        {
             continue;
         }
         if !sends(target, record) {
             let hosts = match record {
+                "PointerEvent" if field == "samples" => "web or iOS",
                 "PointerEvent" => "web",
                 _ => "web, Android or Linux",
             };

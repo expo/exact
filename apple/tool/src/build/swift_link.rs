@@ -313,6 +313,7 @@ pub(super) fn context_sources(
     tier2: bool,
 ) {
     sources.swift(hooks.pointer_events, "swift/PointerInput");
+    sources.swift(hooks.pointer_samples, "pointer/PointerSamples");
     sources.swift(hooks.context_events, "swift/ContextClick");
     sources.swift(hooks.context_events && hooks.gestures, "motion/OwnHold");
     if hooks.context_events && character {

@@ -90,11 +90,40 @@ pub(super) fn hover_args(entered: bool, value: &str) -> Option<[Value; 2]> {
     Some([Value::Bool(entered), Value::record(record)])
 }
 
+/// The touch header gives the position of the last sample. Never append it twice.
+#[cfg(exact_pointer_events)]
+fn pointer_samples(
+    kind: NativeEvent,
+    history: &str,
+    edge: [f64; 2],
+    position: [f64; 2],
+) -> Option<Value> {
+    let mut points = Vec::new();
+    let mut time = 0.;
+    let mut last = None;
+    for part in history.split(';') {
+        if points.len() == 64 || !points.is_empty() && kind != NativeEvent::PointerMove {
+            return None;
+        }
+        let [x, y, t] = parse_n(part, 3)?[..] else {
+            return None;
+        };
+        let at = [x - edge[0], y - edge[1]];
+        if t < time || !at.iter().all(|n| (*n as f32).is_finite()) {
+            return None;
+        }
+        points.push(Value::record([at[0], at[1], t].map(Value::Number).into()));
+        time = t;
+        last = Some(at);
+    }
+    (last == Some(position)).then(|| Value::list(points))
+}
+
 pub(super) fn parse_core_gesture_commit(
     kind: exact_scene::NativeEvent,
     value: &str,
     edge: [f64; 2],
-    [names_primary, names_character]: [bool; 2],
+    [names_primary, names_character, _names_samples]: [bool; 3],
 ) -> Option<Vec<Value>> {
     use exact_scene::NativeEvent::*;
     let pixel = |v: f64| (v as f32).is_finite();
@@ -108,6 +137,14 @@ pub(super) fn parse_core_gesture_commit(
         }
         #[cfg(any(exact_host_appkit, exact_context_events, exact_pointer_events))]
         PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu => {
+            #[cfg(exact_pointer_events)]
+            let (value, history) = if cfg!(any(target_os = "ios", test)) {
+                value
+                    .split_once(';')
+                    .map_or((value, None), |(v, h)| (v, Some(h)))
+            } else {
+                (value, None)
+            };
             // A host that measures text ends the value with the character's offsets, or -1 twice.
             // The development host always does, also for a plan whose record has no such field.
             let contact = cfg!(exact_pointer_events)
@@ -142,6 +179,11 @@ pub(super) fn parse_core_gesture_commit(
             let [x, y, client_x, client_y, pressure, buttons, flags] = nums[..7] else {
                 return None;
             };
+            let at = if contact {
+                [x - edge[0], y - edge[1]]
+            } else {
+                [x, y]
+            };
             if !nums[..4].iter().copied().all(pixel)
                 || !(0.0..=1.0).contains(&pressure)
                 || !(0.0..=47.0).contains(&flags)
@@ -165,9 +207,25 @@ pub(super) fn parse_core_gesture_commit(
             // As in a browser, only a pointer's own events have a primary pointer.
             let primary = names_primary.then_some(Value::Bool(kind != Contextmenu));
             let optional = primary.into_iter().chain(character);
+            #[cfg(any(exact_pointer_events, exact_context_events))]
+            let optional = optional.chain(if _names_samples {
+                #[cfg(exact_pointer_events)]
+                if contact && kind != PointerCancel {
+                    Some(pointer_samples(kind, history?, edge, at)?)
+                } else {
+                    if history.is_some() {
+                        return None;
+                    }
+                    Some(Value::list(Vec::new()))
+                }
+                #[cfg(not(exact_pointer_events))]
+                Some(Value::list(Vec::new()))
+            } else {
+                None
+            });
             vec![super::pointer_record(
                 (pointer, id),
-                [x, y],
+                at,
                 [client_x, client_y],
                 button,
                 buttons,
@@ -273,8 +331,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let Some(args) = parse_core_gesture_commit(kind, value, [0.; 2], self.pointer_names())
-        else {
+        #[cfg(all(target_os = "ios", exact_pointer_events))]
+        let edge = self.view.scene.snapshot().padding_edge(target.node);
+        #[cfg(not(all(target_os = "ios", exact_pointer_events)))]
+        let edge = [0.; 2];
+        let Some(args) = parse_core_gesture_commit(kind, value, edge, self.pointer_names()) else {
             return Verdict::AppRefused;
         };
         let Some(id) = self.navigable(target, kind) else {
@@ -364,7 +425,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         value: &str,
     ) -> Option<bool> {
         use exact_scene::NativeEvent::{Pan, PanRelease};
-        parse_core_gesture_commit(kind, value, [0.; 2], [false; 2])?;
+        parse_core_gesture_commit(kind, value, [0.; 2], [false; 3])?;
         if kind == PanRelease && self.finishing_pan(target, kind).is_some() {
             return Some(true);
         }
@@ -384,15 +445,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         session.handler(id, native_kind(kind)?).map(|_| false)
     }
 
-    /// Whether the plan's pointer events have `isPrimary` and `characterRange`.
-    pub(super) fn pointer_names(&self) -> [bool; 2] {
+    /// Optional fields in the order of the pointer record.
+    pub(super) fn pointer_names(&self) -> [bool; 3] {
         let sends = cfg!(any(
             exact_host_appkit,
             exact_context_events,
             exact_pointer_events
         )) && self.plan.names_primary();
-        let measures = cfg!(any(exact_mac_characters, exact_context_events));
-        [sends, measures && self.plan.names_character()]
+        let measures = cfg!(any(
+            exact_mac_characters,
+            exact_context_events,
+            exact_pointer_events
+        ));
+        let samples = cfg!(all(
+            target_os = "ios",
+            any(exact_context_events, exact_pointer_events)
+        )) && self
+            .plan
+            .optional_fields("PointerEvent")
+            .any(|name| name == "samples");
+        [sends, measures && self.plan.names_character(), samples]
     }
 
     pub(super) fn dispatch_gesture(
@@ -404,7 +476,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         writes: &mut Vec<Write>,
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
-        let edge = if kind == NativeEvent::DoubleTap && !value.is_empty() {
+        let local = kind == NativeEvent::DoubleTap && !value.is_empty();
+        #[cfg(all(target_os = "ios", exact_pointer_events))]
+        let local = local || matches!(kind, NativeEvent::PointerDown | NativeEvent::PointerMove);
+        let edge = if local {
             self.view.scene.snapshot().padding_edge(target.node)
         } else {
             [0.; 2]

@@ -486,6 +486,7 @@ pub(super) struct SwiftHooks {
     pub window_tint: bool,
     pub hover: bool,
     pub pointer_events: bool,
+    pub pointer_samples: bool,
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
@@ -812,6 +813,17 @@ struct HistoryPop {
             self.sdui => ["typealias ExactSduiHostRef = ExactSduiSessionBridge\n"]
                 else "typealias ExactSduiHostRef = Void\n";
         }
+        out.when(
+            self.pointer_events && !self.pointer_samples,
+            r#"
+struct PointerSamples {
+  static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
+  var full: Bool { false }
+  func append(_: CGPoint, _: UITouch) {}
+  func take() -> String { "" }
+}
+"#,
+        );
         out.when(!self.pointer_events, "@inline(__always) func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}\n");
         out.push_str("extension SessionView {\n");
         let field = [
