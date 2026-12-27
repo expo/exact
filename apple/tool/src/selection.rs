@@ -1346,7 +1346,10 @@ pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static
 
 pub fn file_drops(plan: &Plan) -> bool {
     plan.bindings.iter().any(|binding| {
-        binding.is_prop(PropId::DropAccept) && binding.direct_text(plan) == Some("x-exact/file")
+        binding.is_prop(PropId::DropAccept)
+            && binding
+                .direct_text(plan)
+                .is_some_and(exact_core_plan::file_drop_filter)
     })
 }
 
@@ -1363,6 +1366,7 @@ pub fn local_drops(plan: &Plan) -> bool {
 pub fn drag_links(plan: &Plan) -> bool {
     native_property(plan, &[PropId::TransferText, PropId::TransferFiles])
 }
+pub use exact_apple_stamp::drag_files::drag_files;
 pub fn drag_assets(plan: &Plan) -> bool {
     native_property(plan, &[PropId::TransferPictures, PropId::TransferFiles])
 }

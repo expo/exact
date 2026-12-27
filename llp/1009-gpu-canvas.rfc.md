@@ -203,7 +203,7 @@ no gap between them.
 | iOS, macOS | Built. A view in the canvas's node, arguments, fingers, mouse, wheel, pinch, keys, focus, `postMessage`, `message=`, `error=`, `exactSurface`, the described text and glyphs. iOS gives no momentum after a scroll with a trackpad. |
 | Linux | Built for the GTK window (D16). As iOS and macOS, except that glyphs come from installed fonts alone. |
 | Web | Built. A worker for each canvas, with all of the above. The browser gives no phase and no momentum of a scroll, and no pinch of a trackpad in Safari. |
-| Android | Built from API 30, the level that a game needs. The surface fills the window behind the page, which paints no ground of its own while the surface has a picture. It has arguments, `postMessage`, `message=`, `error=` and `exactSurface`, and no touches, keys, described text or glyphs yet: `cx.glyphs()` draws each cluster as a box. An app has `surfaces` or `worlds`, not both. |
+| Android | Built from API 30, the level that a game needs. Vulkan presents to a `TextureView`. The main page draws it at the displayed canvas size, in paint order and inside the same clips as stacked video. Android refuses a surface in a dialog or sheet. An empty canvas keeps its state. A dimension above the device texture limit or 8192 pixels ends the surface and raises `error=` once. Only a new mount can restart it. It has arguments, `postMessage`, `message=`, `error=` and `exactSurface`, and no touches, keys, described text or glyphs yet: `cx.glyphs()` draws each cluster as a box. An app has `surfaces` or `worlds`, not both. |
 | Windows | `exact check` refuses `surfaces` by name |
 
 **D16. On Linux the surfaces are a library beside the app.** The window's program comes from the
@@ -213,8 +213,10 @@ it loads the file. The window and the library meet at a versioned C interface, a
 1231.000 D11). The surface draws on a Vulkan device of its own, on its own thread, and hands the window
 a copy of the pixels in the canvas's physical size. A surface at rest hands over nothing.
 
-An app may have such canvases beside its live Rust queries (LLP 1231.000 D28) or its own modules (LLP
-1231.000 D29). The worker of the queries is a file of its own beside `surface.so`, and the presenter that
+An app may have such canvases beside its live Rust queries (LLP 1231.000 D28), its own modules (LLP
+1231.000 D29) or a device-local collection. A change to the collection's rows leaves the surfaces as they
+are: each lives as long as its canvas. An account's collection has none yet, because its window shows
+several sessions, in which two canvases can have the same node. The worker of the queries is a file of its own beside `surface.so`, and the presenter that
 the build links for a module opens `surface.so` as any other does. It uses the system's `dlopen` and no
 crate for that, so such an app needs no other lock file of the SDK.
 

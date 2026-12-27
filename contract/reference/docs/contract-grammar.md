@@ -501,7 +501,7 @@ Exact 3 runtimes do not yet execute all of them:
 
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
   `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles` are not yet
-  wired into the core evaluator. `rangeFrame` and `scrollMetrics` answer on iOS and macOS.
+  wired into the core evaluator. `rangeFrame` answers on iOS, macOS and Linux, and `scrollMetrics` on iOS and macOS.
   `frame`, `measure` and `langOf` answer on every host. On the web, iOS, macOS, Android
   and Linux, `langOf` reads the nearest
   [`lang`](../../../docs/site/pages/contract-grammar.md#the-language-of-a-text). `exact check`
@@ -669,7 +669,7 @@ prefix and method. You can change `answer`, `fail` and `prefer` between steps.
 | --- | --- | --- |
 | `size WIDTHxHEIGHT` | The opening viewport, in positive whole points. | `size 390x844` |
 | `at "<path>"`, `open "<path>"` | The URL the app opens at, starting with `/`, with its query and fragment. | `at "/item/7#moves"` |
-| `before data` | The first step runs before the app's first replies land. `exact test` and `exact test web` hold those from `answer fetch`, `answer source`, `answer call`, `fail call` and the app's own functions. Neither holds a failure that `fail fetch` gives a Contract source. | `before data` |
+| `before data` | The first step runs before the app's first replies land. `exact test` and `exact test web` hold those from `answer fetch`, `fail fetch`, `answer source`, `answer call`, `fail call` and the app's own functions. | `before data` |
 | `stored secret "<name>" "<value>"` | Seed an in-memory `auth.secret` or `secret.keep` name before the opening path. | `stored secret "auth.token" "abc"` |
 | `stored NAME JSON` | The stored value of a root state declared with `persist`. | `stored draft "Soup"` |
 | `epoch "<date>"`, `epoch MS`, `epoch now` | Sets the date at clock zero to an ISO date (optionally with a time and offset), whole Unix milliseconds or the current time. Use an instant on or after 1970-01-01 UTC. | `epoch "2026-09-21T12:00:00Z"` |
