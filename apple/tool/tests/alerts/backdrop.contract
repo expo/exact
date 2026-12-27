@@ -1,4 +1,5 @@
 theme:
+  surface="light-dark(#eeeeee, #111111)"
   veil="light-dark(#00000066, #00000099)"
 style Editor:
   ::backdrop:
@@ -8,15 +9,17 @@ component App:
   action change:
     dark = !dark
   view:
-    column width="100%" height="100%" background-color="#ffffff" padding=48 gap=24:
+    column color-scheme=(dark ? "dark" : "light") width="100%" height="100%" background-color="#ffffff" padding=48 gap=24:
       view position="absolute" left=0 bottom=0 width="50%" height="30%" background-color="#000000"
       button "Open" command="show-modal" commandfor="edit" testId="open"
       button "Blur" command="show-modal" commandfor="blur" testId="blur"
-      dialog id="edit" class=Editor testId="editor" aria-label="Editor" closedby="any" color-scheme=(dark ? "dark" : "light") background-color="#eeeeee" width=220 height=160 padding=16:
+      if dark:
+        text "Night"
+      dialog id="edit" class=Editor testId="editor" aria-label="Editor" closedby="any" background-color="surface" width=220 height=160 padding=16:
         button "Change" press=change testId="change"
         button "Done" command="close" commandfor="edit"
-      dialog id="blur" aria-label="Preview" closedby="any" background-color="#eeeeee" width=220 height=160 padding=16 testId="preview":
+      dialog id="blur" aria-label="Preview" color-scheme="dark" closedby="any" background-color="#eeeeee" width=220 height=160 padding=16 testId="preview":
         ::backdrop:
-          background-color="#00000066"
+          background-color="light-dark(transparent, #00000066)"
           backdrop-filter="blur(8px)"
         button "Close" command="close" commandfor="blur"
