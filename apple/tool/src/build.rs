@@ -76,6 +76,7 @@ pub use surface::{
 mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
+pub(crate) use world::manifest_range;
 pub use world::{check_worlds, link_swift_product, world_surface_selector};
 pub use world_target::build_target_world_archive_with_options;
 pub(crate) mod button_metrics;
@@ -166,7 +167,7 @@ pub(crate) mod sharing;
 mod swift_flags;
 mod swift_hooks;
 mod swift_link;
-mod watch;
+pub(crate) mod watch;
 #[cfg(test)]
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};

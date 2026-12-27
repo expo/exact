@@ -33,14 +33,32 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     if matches!(target, "ios" | "macos") {
         for (index, node) in plan.nodes.iter().enumerate() {
             let shared = |id: &BindingsId| plan.binding(*id).is_prop(PropId::SharedElement);
-            if let Some(id) = node.bindings.iter().find(shared) {
-                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
-                let mut message = "iOS and macOS do not play `sharedElement` yet. The element shows in its new place at once.".to_string();
-                if node.node_type == NodeType::Text as u8 {
-                    message.push_str(" To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`.");
+            let Some(id) = node.bindings.iter().find(shared) else {
+                continue;
+            };
+            let text = node.node_type == NodeType::Text as u8;
+            let message = if target == "ios" {
+                let page = |parent| {
+                    exact_core_plan::node_bindings(plan, &plan.node(parent))
+                        .any(|b| b.is_prop(PropId::NavigationKey))
+                };
+                if plan.router.is_some()
+                    && exact_core_plan::ancestor_nodes(plan, node.parent, node.arm)
+                        .into_iter()
+                        .any(page)
+                {
+                    continue;
                 }
-                uses.push((site, message));
+                "iOS moves a `sharedElement` only between two screens of a stack. On one screen the element shows in its new place at once."
+            } else {
+                "macOS shows a `sharedElement` in its new place at once."
+            };
+            let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+            let mut message = message.to_string();
+            if text {
+                message.push_str(" To move a label on one screen, keep it mounted in one row with `-exact-layout-transition`, and put only what appears beside it in an `if`.");
             }
+            uses.push((site, message));
         }
     }
     let reader = match target {
@@ -758,6 +776,11 @@ impl SourceMap {
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::dials::refusals(full, target, Some(map)));
         errors.extend(crate::module_targets::reminder_refusal(full, target));
+        errors.extend(crate::module_targets::map_user_refusal(
+            full,
+            target,
+            Some(&map.sources),
+        ));
         check_layout_and_press(full, target, Some(map), &mut errors);
         errors.extend(route_result_refusal(full, target, Some(sites)));
         errors.extend(middle_ellipsis_refusals(full, target, Some(map)));
@@ -1187,7 +1210,7 @@ impl SourceMap {
         host: &str,
         key: &str,
     ) -> Vec<exact_diag::Range> {
-        use AdmissionSite::{Binding, Handler, Node};
+        use AdmissionSite::{Binding, Handler, Node, Resource};
         if let Some(name) = key.strip_prefix("command.") {
             return self.command_ranges(plan, host, name);
         }
@@ -1225,6 +1248,15 @@ impl SourceMap {
                         .is_some_and(|ty| ty.name().eq_ignore_ascii_case(name))
                 {
                     sites.insert(Node(NodesId(idx as u32)));
+                }
+            }
+        } else if let Some(name) = ["resource.", "completion."]
+            .iter()
+            .find_map(|part| key.strip_prefix(part))
+        {
+            for (idx, resource) in plan.resources.iter().enumerate() {
+                if plan.str(resource.source) == name {
+                    sites.insert(Resource(exact_plan::ResourcesId(idx as u32)));
                 }
             }
         } else if key == "regions.container" {

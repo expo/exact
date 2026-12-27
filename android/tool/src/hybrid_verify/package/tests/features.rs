@@ -246,6 +246,44 @@ fn seeded_source_selects_link_flags_independently() {
 }
 
 #[test]
+fn a_status_bar_style_and_a_shadow_select_the_parts_that_build_sh_selects() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let script = include_str!("../../../../../hybrid/build.sh");
+    let status = r#" status-bar-style="light-content""#;
+    let shadow = r##" box-shadow="0 2px 4px #000000""##;
+    for (styles, bar, shade) in [
+        (String::new(), false, false),
+        (status.into(), true, false),
+        (shadow.into(), false, true),
+        (format!("{status}{shadow}"), true, true),
+    ] {
+        let body = format!("column{styles}:\n      text \"Hello\"");
+        let features = Features::for_plan(&hello_plan(dir.path(), &body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        for (selected, variable, feature, folder, name) in [
+            (bar, "has_status_bar", "status-bar", "window", "StatusBar"),
+            (shade, "has_shadows", "box-shadows", "paint", "BoxShadow"),
+        ] {
+            for line in [
+                format!("\"${variable}:{feature}\""),
+                format!("{name}Stub.kt) [ \"${variable}\" = 0 ] || f=\"$host_dir/{folder}/{name}.kt\" ;;"),
+            ] {
+                assert!(script.contains(&line), "build.sh lacks {line}");
+            }
+            let linked = features.cargo_features().any(|f| f == feature);
+            assert_eq!(linked, selected, "{feature}: {body}");
+            for (file, chosen) in [
+                (root.join(folder).join(format!("{name}.kt")), selected),
+                (root.join(format!("{name}Stub.kt")), !selected),
+            ] {
+                assert_eq!(sources.contains(&file), chosen, "{file:?}: {body}");
+            }
+        }
+    }
+}
+
+#[test]
 fn decorations_select_the_encoder_and_drawing_paint_together() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -801,6 +839,40 @@ fn only_an_own_spinbutton_ships_its_steps() {
             let dex = [format!("exact.android.{class}")].into();
             let verdict = crate::hybrid_verify::jni::verify(&plan, false, &dex, "");
             assert_eq!(verdict.is_ok(), right, "{role}, {class}: {verdict:?}");
+        }
+    }
+}
+
+#[test]
+fn only_a_button_with_a_value_ships_its_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (attribute, ships) in [
+        ("title=reading", false),
+        ("-exact-accessibility-value=reading", true),
+    ] {
+        let source = format!(
+            r#"component App:
+  state reading = "a"
+  action edit:
+    reading = "b"
+  view:
+    button "Edit" press=edit {attribute}
+"#
+        );
+        write_contract(app, &source);
+        let plan = android::compile(app, Some(app), false).unwrap();
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, app)
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("controls/ButtonValue.kt"), ships);
+        assert_eq!(has("ButtonValueStub.kt"), !ships);
+        for (class, right) in [("ButtonValueKt", ships), ("ButtonValueStubKt", false)] {
+            let dex = [format!("exact.android.{class}")].into();
+            let verdict = crate::hybrid_verify::jni::verify(&plan, false, &dex, "");
+            assert_eq!(verdict.is_ok(), right, "{attribute}, {class}: {verdict:?}");
         }
     }
 }

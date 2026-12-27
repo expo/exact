@@ -11,7 +11,7 @@ pub use memo::measure_leaf_over;
 mod metrics;
 use memo::*;
 pub use metrics::*;
-pub use simple::{is_simple_leaf, measure_simple_leaf};
+pub use simple::{is_absolute_image_of_given_size, is_simple_leaf, measure_simple_leaf};
 
 type U = LayoutUnit;
 const ZERO: U = U::ZERO;
@@ -387,6 +387,22 @@ pub fn measure_image(src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U;
         [None, Some(h)] => [transfer(1, h)?, h],
         [Some(w), Some(h)] => [w, h],
     })
+}
+
+/// The answer for an image with an automatic size. The general solver has to find what the natural
+/// size of an image with two sizes decides.
+#[cold]
+#[inline(never)]
+pub fn measure_open_image(
+    s: &BoxStyle,
+    src: &dyn MeasureLeaf,
+    known: [Option<U>; 2],
+) -> Option<(U, U, U, Option<U>)> {
+    if !s.leaf_sizing.is_replaced() || !s.size.contains(&LengthValue::Auto) {
+        return None;
+    }
+    let [w, h] = measure_image(src, known)?;
+    Some((w, w, h, None))
 }
 
 /// A `natural_block_is_final()` leaf's unconstrained `(min_w, max_w, nat_h, baseline)`,

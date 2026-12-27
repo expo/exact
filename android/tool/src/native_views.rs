@@ -395,7 +395,9 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             continue;
         }
         if id == local::MAPS_PROVIDER {
-            maps::style(&crate::hybrid_verify::app_config(app)?, &root)?;
+            let config = crate::hybrid_verify::app_config(app)?;
+            maps::style(&config, &root)?;
+            maps::points(plan, &config)?;
             continue;
         }
         if !local::app_owned(id) {
@@ -453,7 +455,9 @@ pub fn stage_hybrid(
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
     let plain_http = network::sends(module)?;
-    let needs_activity = orientation.is_some() || open_url.is_some() || folds || plain_http;
+    let picture = exact_core_plan::native_tables::drives_picture(plan);
+    let needs_activity =
+        orientation.is_some() || open_url.is_some() || folds || plain_http || picture;
     if !has_account && !has_views && !has_local && routes.is_empty() && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
@@ -693,7 +697,7 @@ pub fn stage_hybrid(
                 write(dir, name, &*source)?;
                 sources += 1;
             }
-            let schema = local::maps::projected(local::maps::has_layers(plan));
+            let schema = local::maps::projected(local::maps::Level::of(plan));
             (schema, maps::KOTLIN_PACKAGE.into(), Vec::new())
         } else {
             if ext != id {
@@ -831,12 +835,19 @@ pub fn stage_hybrid(
                 .replacen("<application", &query, 1)
                 .replacen("</queries><queries>", "", 1);
     }
-    if let Some((name, _)) = orientation {
-        let launch = r#"android:name="exact.android.ExactActivity""#;
+    let mut launch = |attribute: String| {
+        let name = r#"android:name="exact.android.ExactActivity""#;
         let (before, after) = manifest
-            .split_once(launch)
+            .split_once(name)
             .ok_or("missing Android launch activity")?;
-        manifest = format!(r#"{before}{launch} android:screenOrientation="{name}"{after}"#);
+        manifest = format!("{before}{name} {attribute}{after}");
+        Ok::<_, String>(())
+    };
+    if picture {
+        launch(crate::activity::PICTURE.into())?;
+    }
+    if let Some((name, _)) = orientation {
+        launch(format!(r#"android:screenOrientation="{name}""#))?;
         if name == "nosensor" {
             write(dir, "natural-orientation", "")?;
         }

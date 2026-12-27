@@ -41,6 +41,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_android_open_url)");
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
+    println!("cargo:rustc-check-cfg=cfg(exact_access_focus)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste)");
     println!("cargo:rustc-check-cfg=cfg(exact_paste_html)");
@@ -127,6 +128,12 @@ fn main() {
     // Origin cannot receive copies of pasted or dropped files.
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     let uikit = enabled("NATIVE") && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios");
+    println!("cargo:rustc-check-cfg=cfg(exact_route_flights)");
+    if (uikit && enabled("SHARED_ELEMENTS"))
+        || (!product && !enabled("ANDROID_CANVAS") && !enabled("HOST_APPKIT"))
+    {
+        println!("cargo:rustc-cfg=exact_route_flights");
+    }
     if (enabled("HOST_APPKIT") || uikit)
         && (!product || enabled("CORE_DYNAMIC"))
         && env::var_os("EXACT_ORIGIN_CODE").is_none()

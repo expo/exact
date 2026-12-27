@@ -864,6 +864,14 @@ class RouteStack: UINavigationController {
 }
 "#] else "typealias RouteStack = UINavigationController\n";
         hooks.route_zoom => [include_str!("../../../swift/RouteZoom.swift")];
+        hooks.shared_elements => [include_str!("../../../motion/SharedElements.swift")];
+        hooks.shared_elements && hooks.images => [r#"
+/// Until it has its own pixels, an image shows those of the one that it shares a name with.
+func lendPixels(_ view: UIView, from source: UIView) {
+  guard let view = view as? SceneImageView, view.displayedImage == nil else { return }
+  view.displayedImage = (source as? SceneImageView)?.displayedImage
+}
+"#];
         route_bar => [include_str!("../../../panes/RouteBar.swift")]
             else "typealias WindowScreen = ClockScreen\n";
         hooks.page_grounds && hooks.appearance => [include_str!("../../../swift/ClockScreen.swift")]
@@ -1354,7 +1362,8 @@ pub(crate) fn attach_effect_hosts(
         hooks.vector_colours = exact_vector::uikit_system_colors(plan);
     }
     hooks.vector_motion = enabled(exact_vector::uikit_moves);
-    hooks.vector_loops = enabled(exact_vector::has_loops);
+    hooks.vector_loops =
+        enabled(|plan| exact_vector::has_loops(plan, exact_vector::Catalogue::Uikit));
     if !canvas && reloadable {
         hooks.background_colours = crate::build::system_colours::all();
     } else if !canvas {

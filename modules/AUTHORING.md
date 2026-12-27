@@ -686,6 +686,10 @@ utterance has ended, also when the voice gave no ranges or the utterance
 was too short for the stream to show it. This article goes on only after
 a finished sentence. Pressing a button again starts it over.
 
+The end of a replaced sentence can still arrive after that press. So
+`advance` compares its ID with the one in `reading`. While the new
+`speak` is pending or after it fails, `reading is Ok` is false.
+
 ```contract
 use speak, speechSynthesisEnd, SpeechUtteranceInfo, SpeechSynthesisEnd from "local/speech-synthesis"
 
@@ -706,7 +710,7 @@ component Article:
   action started(info: SpeechUtteranceInfo):
     send ended = speechSynthesisEnd(utterance=info.id)
   action advance(end: SpeechSynthesisEnd):
-    if end.error == none:
+    if reading is Ok && reading?.id == some(end.utterance) && end.error == none:
       read(line + 1, pace)
   view:
     column:
@@ -1120,6 +1124,11 @@ offer a retry for `busy`. The resource, field and detail stay private. Other Swi
 and use `error` in Contract. An iOS background handler receives the same
 TypeScript codes. When a provider throws, both callers receive the
 message `native provider declined the request`.
+
+On Android, a Kotlin operation can throw
+`exact.android.ExactPermissionDenied(message)` for a refused permission. The
+app gets the code `PermissionDenied` and the message
+`Android module operation failed`. Your own message stays private.
 
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add

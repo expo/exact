@@ -21,6 +21,7 @@ const FLAGS: &[(&str, Predicate)] = &[
         "--has-bundle-version",
         features::host_facts::reads_bundle_version,
     ),
+    ("--has-button-value", features::button_value),
     ("--has-caret-color", |plan| {
         plan.bindings
             .iter()
@@ -143,11 +144,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-sizing-titles", features::sizing_titles),
     ("--has-slider", features::needs_slider),
     ("--has-snap-changes", features::snap_changes),
-    ("--has-status-bar-style", |plan| {
-        plan.bindings
-            .iter()
-            .any(|b| b.is_prop(PropId::StatusBarStyle))
-    }),
+    ("--has-status-bar-style", link::plan_uses_status_bar_style),
     (
         "--has-swipe-toggles",
         features::presentation::has_swipe_toggles,
@@ -170,6 +167,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-video", link::plan_uses_video),
     ("--has-video-alpha", native_tables::stacked_video),
     ("--has-video-controls", link::plan_uses_video_controls),
+    ("--has-video-picture", native_tables::drives_picture),
     ("--has-video-policy", |plan| {
         plan.bindings
             .iter()

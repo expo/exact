@@ -901,9 +901,9 @@ pub(crate) fn lower(
         let handler = handler.ok_or_else(|| {
             format!("browser Command {name} in a dialog copy needs its own handler")
         })?;
-        if can_remove_dialog(plan, handler.body, dialog.site) {
-            let operation = choose(name == "close", "closing", "opening");
-            return Err(format!("browser Command {name} target {target:?} may be removed by this handler. Keep its arm and row unchanged while {operation} it."));
+        // A dialog that goes away in this turn has closed.
+        if name != "close" && can_remove_dialog(plan, handler.body, dialog.site) {
+            return Err(format!("browser Command {name} target {target:?} may be removed by this handler. Keep its arm and row unchanged while opening it."));
         }
         plan.facts.scoped_dialog.set(true);
         let id = if idref::repeated_site(plan, dialog.site) {

@@ -55,6 +55,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-accessibility-activation-point" => Some(
             "Where a double tap and hold of VoiceOver on iOS starts in this element, in the form of `transform-origin`: `-exact-accessibility-activation-point=\"80% 50%\"`. Without it, the touch starts in the middle.",
         ),
+        "-exact-accessibility-value" => Some(
+            "The current value of a button for screen readers on iOS, macOS and Android. Use `button value aria-label=\"Edit reading for 生\" -exact-accessibility-value=value press=edit`. An empty string clears the value.",
+        ),
         "-exact-input-labels" => Some(
             "The names that Voice Control takes for a button on iOS and macOS, in order: `-exact-input-labels=[\"Play pronunciation\", \"Listen\"]`. The first one is shown. VoiceOver keeps the button's own name, and an empty list gives that name back to Voice Control.",
         ),
@@ -122,6 +125,12 @@ pub struct CompileAttr {
 
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
+    CompileAttr {
+        name: crate::menu_rows::INDICATOR,
+        accepts: r#""automatic", "visible" or "hidden", optionally chosen by a boolean name or its negation"#,
+        only: r#"a native page button opening a role="menu" popover on iOS or macOS"#,
+        note: "A visible chevron follows the title and takes the button's symbol slot. Omit the attribute for the platform default.",
+    },
     CompileAttr {
         name: crate::dataset::BLOCK_HANDLES,
         accepts: "a literal `true` or `false`",
