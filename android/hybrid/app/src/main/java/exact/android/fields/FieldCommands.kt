@@ -71,8 +71,9 @@ internal inline fun ByteBuffer.applyFieldCommands(
     while (last >= start && getInt(last + 4) >= 3) last -= 24
     while (start < end) {
         if (getInt(start + 4) >= 3) {
-            if (getInt(start + 4) == 5) select(getInt(start), getInt(start + 8), getInt(start + 12))
-            else field(getInt(start), getInt(start + 4) == 4)
+            val kind = getInt(start + 4)
+            if (kind != 5) field(getInt(start), kind == 4)
+            if (kind >= 5) select(getInt(start), getInt(start + 8), getInt(start + 12))
             start += 24
         } else {
             position(start)

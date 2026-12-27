@@ -33,7 +33,7 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 7] = [
+const OWN: [Own; 8] = [
     Own {
         name: "text",
         page: "text",
@@ -44,6 +44,12 @@ const OWN: [Own; 7] = [
         name: "vector",
         page: "vector",
         size: [200, 168],
+        moved: &[],
+    },
+    Own {
+        name: "button",
+        page: "button",
+        size: [280, 204],
         moved: &[],
     },
     scroll("scroll-start", &[]),
@@ -87,15 +93,24 @@ fn list(name: &str) -> Listed {
         Some(own) => directory("tests/pages").join(own.page),
         None => directory("../../painted/tests/pixels").join(name),
     };
-    page_list(&std::fs::read_to_string(path.with_extension("contract")).unwrap()).unwrap()
+    let app = path.join("app.contract");
+    let plan = if app.exists() {
+        contract::compile_path(&app)
+    } else {
+        contract::compile(&std::fs::read_to_string(path.with_extension("contract")).unwrap())
+    };
+    plan_list(plan.unwrap()).unwrap()
 }
 
 /// A page's display list, and the drawings of its vectors.
 type Listed = (Read, Vectors);
 
-/// A page with its text laid out in the renderer's font.
+/// A page with its text laid out in the renderer's font. One in a folder has a manifest too.
 fn page_list(page: &str) -> Result<Listed, String> {
-    let plan = contract::compile(page).unwrap();
+    plan_list(contract::compile(page).unwrap())
+}
+
+fn plan_list(plan: exact_plan::Plan) -> Result<Listed, String> {
     let vectors = vectors(&plan)?;
     let session = support::start_with(plan, |engine| {
         let driver = || {

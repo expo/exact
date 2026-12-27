@@ -152,7 +152,14 @@ struct Probe {
     host.syncSliderFace(7)
     fire(.touchUpInside)
     precondition(slider.value == 4 && host.events.count == count)
+    fire(.touchDown)
     snap.blocked = true
+    slider.isUserInteractionEnabled = false
+    host.syncSliderFace(7)
+    precondition(slider.isEnabled)
+    slider.accessibilityIncrement()
+    precondition(slider.value == 4 && host.events.count == count)
+    slider.isUserInteractionEnabled = true
     slider.value = 5
     fire(.valueChanged)
     snap.item.flags = SceneFlag.disabled

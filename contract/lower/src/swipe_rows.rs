@@ -241,8 +241,10 @@ fn parts(node: &Node, sheet: &dyn Fn(Attr) -> Attr) -> Option<Parts> {
     // A `details` and a popover keep the `toggle` of their own.
     let toggle =
         last(attrs, "toggle").filter(|_| tag != "details" && last(attrs, "popover").is_none());
+    // The inset belongs inside the full width of the swipe content.
     let taken = |a: &Attr| {
-        matches!(a.name.as_str(), "delete" | "disabled") || a.name == "toggle" && toggle.is_some()
+        matches!(a.name.as_str(), "delete" | "disabled" | "box-sizing")
+            || a.name == "toggle" && toggle.is_some()
     };
     let mut own: Vec<Attr> = attrs.iter().filter(|a| !taken(a)).cloned().collect();
     let name = match last(attrs, "id") {
@@ -680,8 +682,6 @@ pub(crate) fn card(node: &Node, class: &ClassRows) -> Node {
         attrs.retain(|a| a.name != "class");
         attrs.splice(0..0, rows);
     }
-    // The card fills the scroll with the `box-sizing` of every swipe's content.
-    attrs.retain(|a| a.name != "box-sizing");
     let place = |a: &Attr| tags::rows(a).into_iter().any(placed);
     let corner = |a: &Attr| tags::rows(a).into_iter().any(rounds);
     let shadow = |a: &Attr| tags::rows(a).contains(&StyleId::BoxShadow);

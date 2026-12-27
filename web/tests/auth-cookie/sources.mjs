@@ -110,6 +110,34 @@ component App:
       button "Sign out" press=leave testId="sign-out"
       button "Sign in" press=enter testId="sign-in"
 `;
+const picker = `type Account = { state: string, subject: string, error: string }
+type Outcome = { ok: bool, code: string, message: string, retryable: bool }
+component App:
+  resource account = exactAccount() as shape Account
+  state log = "none"
+  mutation change as shape Outcome
+  action enter:
+    send change = exactSignIn()
+  action picked(files: Picked[]):
+    log = "picked " + files.map(f => f.name).join(",")
+  action pasted(e: ClipboardEvent):
+    log = "pasted " + e.files.join(",")
+  action dropped(e: DragEvent):
+    log = "dropped " + e.files.map(f => f.name).join(",")
+  view:
+    column drop=dropped testId="zone":
+      text account.subject testId="subject"
+      text log testId="log"
+      input type="file" multiple=true change=picked aria-label="Files" testId="files"
+      textarea paste=pasted aria-label="Note" testId="note"
+      button "Sign in" press=enter testId="sign-in"
+`;
+const pickerApp = `export function pickFiles(files: File[]) {
+  const picked = files.map(f => ({path: f.name, name: f.name, type: f.type, size: f.size}))
+  return new Promise<typeof picked>(resolve => {
+    Object.assign(window, {answer: () => resolve(picked)})
+  })
+}`;
 const graphs = {
   pure: {
     'app.ts': `import { add } from './names'
@@ -223,6 +251,51 @@ export function sourceCases({site, channel, backend, install, openTab, pressed, 
       await install(context, 'A');
       await tab.reload();
       await until(tab, 'draft: A', 'draft');
+    };
+
+    cases[`${mode} gives chosen files to the login that chose them`] = async (context, violations) => {
+      const tab = await open(context, violations, undefined, 'picker', picker, pickerApp);
+      await until(tab, 'A', 'subject');
+      const chosen = ['b.txt', 'a.txt'].map(name => ({name, mimeType: 'text/plain', buffer: Buffer.from('x')}));
+      const files = tab.getByTestId('files');
+      const waiting = () => tab.waitForFunction(() => window.answer);
+      const answer = () => tab.evaluate(async () => {
+        window.answer();
+        window.answer = null;
+        await new Promise(resolve => setTimeout(resolve));
+      });
+      await files.setInputFiles(chosen);
+      await waiting();
+      await answer();
+      assert.equal(await text(tab, 'log'), 'picked b.txt,a.txt');
+      for (const [id, type, log] of [['note', 'paste', 'pasted'], ['zone', 'drop', 'dropped']]) {
+        await tab.getByTestId(id).evaluate((node, type) => {
+          const data = new DataTransfer();
+          for (const name of ['b.txt', 'a.txt']) data.items.add(new File(['x'], name));
+          node.dispatchEvent(type === 'paste'
+            ? new ClipboardEvent(type, {bubbles: true, cancelable: true, clipboardData: data})
+            : new DragEvent(type, {bubbles: true, cancelable: true, dataTransfer: data}));
+        }, type);
+        await waiting();
+        await answer();
+        assert.equal(await text(tab, 'log'), log + ' b.txt,a.txt');
+      }
+      // Only Chromium's driver can cancel the browser's own chooser.
+      if (context.browser()?.browserType().name() === 'chromium') {
+        await files.evaluate(node => node.addEventListener('cancel', () => { window.cancelled = true; }));
+        const client = await context.newCDPSession(tab);
+        await client.send('Page.setInterceptFileChooserDialog', {enabled: true, cancel: true});
+        await files.click();
+        await tab.waitForFunction(() => window.cancelled);
+        assert.deepEqual([await text(tab, 'log'), await tab.evaluate(() => window.answer)], ['dropped b.txt,a.txt', null]);
+      }
+      // The next login gets nothing that the last one chose.
+      await files.setInputFiles(chosen);
+      await waiting();
+      await pressed(tab, 'sign-in');
+      await until(tab, 'B', 'subject');
+      await answer();
+      assert.equal(await text(tab, 'log'), 'none');
     };
 
     for (const [name, files] of Object.entries(graphs)) {
