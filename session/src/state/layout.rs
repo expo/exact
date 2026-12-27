@@ -100,8 +100,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         Ok((scene, self.engine.scroll_offsets()))
     }
 
-    /// A finger starts in the center of the scroll box. Leave gestures that another
-    /// handler can answer to the host.
+    /// What a finger in the middle of this box does: scroll it, or land on a node outside it.
+    /// `None` if the box does not scroll, or if a node that the finger touches answers the drag
+    /// itself.
     pub(super) fn scroll_drag(&mut self, node: u32) -> Option<Answer> {
         let horizontal = self.engine.read_engine().test_scroll_horizontal(node)?;
         let (scene, scrolled) = self.scrolled_scene().ok()?;
