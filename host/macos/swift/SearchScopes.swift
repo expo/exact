@@ -5,6 +5,10 @@ final class MacSearchScopes: NSSegmentedControl, MacFormControl {
   private(set) var nodeId: UInt32 = 0
   private var generation: UInt32 = 0
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    refusesFirstResponder ? nil : super.hitTest(point)
+  }
+
   func resetForRecycle(newId: UInt32) {
     nodeId = newId
     host = nil

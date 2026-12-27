@@ -34,8 +34,13 @@ class Tier2Shaper(
     // Round advances and metrics at that size, then return them in layout units.
     private val scale = if (Build.VERSION.SDK_INT < 31 && density.isFinite() && density > 0f) density else 1f
 
-    private fun makePaint(faceKey: String, sizePx: Float, weight: Int, langTag: String): Paint {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    internal fun makePaint(faceKey: String, sizePx: Float, weight: Int, langTag: String): Paint {
+        // Native glyph positions are in dp. Keep fractional advances until drawing.
+        val paint = if (Build.VERSION.SDK_INT >= 31) {
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG)
+        } else {
+            Paint(Paint.ANTI_ALIAS_FLAG)
+        }
         paint.textSize = sizePx
         val isBold = weight >= 600 || faceKey.contains(":bold")
         val isItalic = faceKey.contains(":italic")

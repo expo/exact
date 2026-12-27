@@ -592,6 +592,13 @@ extension SessionView {
 "#);
     swift_sources!(swift; selected.hover || selected.pointer => [include_str!("../swift/LeafPad.swift")]
         else "@inline(__always) func syncMacLeafPad(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32, _ node: ExactSceneNode) {}\n");
+    swift_sources!(swift; selected.archive_plan.layout_pan => [r#"
+@MainActor func macPanChanged(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  let box = view as? SceneBoxView ?? (view as? SceneIdentifiedView)?.pad as? SceneBoxView
+  let row: ExactSceneTransform? = snapshot.row(id, .transform)
+  return ((box?.pointerTarget.touch ?? 0) ^ (row?.touch_action ?? 0)) & 4 != 0
+}
+"#] else "@inline(__always) func macPanChanged(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
     swift_sources!(swift; selected.pointer => [
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!gestures, "final"))
     ]
