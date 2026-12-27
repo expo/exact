@@ -253,7 +253,14 @@ final class KeySurfaceTest {
         }
     }
 
+    private static void mouseSourceWithoutMouseTool() {
+        var event = MotionEvent.obtain(1L, 1L, MotionEvent.ACTION_DOWN, 50, 50, 0);
+        event.setSource(android.view.InputDevice.SOURCE_MOUSE);
+        check(EventFactsKt.pressFacts(event, 0) == 0, "a mouse press was reported as touch");
+    }
+
     static void run() {
+        mouseSourceWithoutMouseTool();
         drawnButtonsAreStops();
         anElementOutOfSightIsPressed();
         onlyAFocusedSliderMoves();
