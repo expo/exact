@@ -1508,7 +1508,7 @@ component App
 More: `contract vocab keyboard-and-focus chat-thread`
 
 ## menubar: adding commands to the Mac and iPad menu bars
-names: -exact-menu, -exact-menu-remove, -exact-menu-keys
+names: -exact-menu, -exact-menu-remove, -exact-menu-keys, Option menu item, alternate menu item, isAlternate, menu command without a button, menu bar language
 
 Use `-exact-menu` on a button to place a command in the menu bar on macOS and
 iPadOS 26 or later. The front window supplies the button and its state.
@@ -1545,6 +1545,28 @@ keyboard without adding menu items. The system keeps its shortcuts.
 When Find Next owns ⌘G, Grade with `aria-keyshortcuts="Meta+G"` has no key
 equivalent. Earlier UIKit, iPhone and web keep the ordinary button and any
 supported shortcut.
+
+On Mac, `alternate` is for a second command that Option reveals in the place of the first.
+Write it directly after the first command, in the same menu, with the same shortcut plus Alt. Write
+`button "Copy Link" -exact-menu="edit" aria-keyshortcuts="Meta+Shift+C" press=copyLink`, then
+`button "Copy Clean Link" -exact-menu="edit alternate" aria-keyshortcuts="Meta+Alt+Shift+C" press=copyClean`.
+Both shortcuts work with the menu closed. Disabling one command leaves the other available.
+If an editor or a standard item takes one shortcut, the menu hides both shortcut labels
+to keep one row. The other shortcut still works. Other menu bars list both commands.
+
+On Mac, `only` gives the button's place to its menu item, as in
+`button "Increase Text Size" -exact-menu="view only" aria-keyshortcuts="Meta+Plus" press=grow disabled=(size == 36)`.
+The window has no button, no gap and no Tab stop for it. The item runs by click and by
+shortcut and follows `disabled`, and a Contract test taps the button by its `testId`. To
+remove the command, put the button inside `if`. A button that `display="none"` hides
+without `only` leaves a disabled item. iOS, Android and the web draw the button
+and ignore the word. Linux and Windows refuse it. For a button on the Mac alone, write it
+inside `if page.platform == "macos":`.
+
+On Mac, an app with several strings tables lists its languages in System Settings.
+At launch the standard menus use the language of the app's text. A later `setLocale`
+changes the menus at the next launch. With one table or none, set `lang` in `app.json`.
+Languages without titles in `host/macos/src/menu_titles.rs` use English menu titles.
 
 The placement also accepts `icon` beside a menu id or alone, for the menu of the app's
 icon (`icon-menu` below). A `status` hint must stand alone (`lower-menu-status`,

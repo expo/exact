@@ -126,6 +126,7 @@ internal object VideoPlaybackTest {
         eventsInTheBackground()
         eventsWithoutTimes()
         if (VIDEO_ALPHA) stacked()
+        if (VIDEO_POSTER) posters()
         if (ExactVideoControls.ENABLED) {
             fromTheControls()
             levelsFromTheControls()
@@ -217,6 +218,73 @@ internal object VideoPlaybackTest {
         clip.row(PLAYING or STACKED)
         clip.host.onDestroy()
         check(clip.layout.childCount == 1) { "the holder outlives its video" }
+    }
+
+    /** A poster stays until the video has played or moved, and its player has drawn a frame. */
+    private fun posters() {
+        val clip = Clip()
+        fun view() = clip.layout.getChildAt(0) as TextureView
+        fun frame() = view().surfaceTextureListener.onSurfaceTextureUpdated(SurfaceTexture())
+        fun expect(film: Boolean, label: String) =
+            check(clip.canvas.filmShows!!(1) == film) { "$label: the ${if (film) "poster" else "film"} shows" }
+        expect(false, "a video that loads")
+        clip.player.prepare()
+        frame()
+        expect(false, "a paused video with its first frame")
+        val drawn = clip.canvas.invalidateCount
+        clip.row(PLAYING)
+        expect(true, "a video that plays")
+        check(clip.canvas.invalidateCount > drawn) { "the canvas keeps the poster over the film" }
+        clip.row(PAUSED)
+        expect(true, "a paused film")
+
+        clip.row(PLAYING, file = "next.mp4")
+        frame()
+        MediaPlayer.latest.prepare()
+        expect(false, "another file, after a late frame of the last one")
+        frame()
+        expect(true, "the first frame of the other file")
+        MediaPlayer.latest.fail()
+        expect(false, "a file that breaks")
+
+        clip.row(PLAYING)
+        MediaPlayer.latest.prepare()
+        frame()
+        MediaPlayer.latest.position = 3_000
+        clip.leaveAndReturn { expect(false, "a row off screen") }
+        clip.player.prepare()
+        expect(false, "a row that returns, before its frame")
+        frame()
+        expect(true, "a row that returns")
+        clip.leaveAndReturn { clip.row(PAUSED) }
+        clip.player.prepare()
+        frame()
+        expect(true, "a paused film that returns")
+        clip.leaveAndReturn { clip.scene.nodes.getValue(1).generation++ }
+        clip.player.prepare()
+        frame()
+        expect(false, "another row with the same player")
+        clip.row(PAUSED, position = 5f)
+        expect(true, "a video that the app moves")
+        view().surfaceTextureListener.onSurfaceTextureDestroyed(SurfaceTexture())
+        expect(false, "a view that lost its surface")
+        clip.host.onDestroy()
+
+        val story = Clip { row(BACKGROUND) }
+        story.player.prepare()
+        val shown = story.layout.getChildAt(0) as TextureView
+        val surfaces = shown.surfaceTextureListener
+        surfaces.onSurfaceTextureUpdated(SurfaceTexture())
+        story.host.onPause()
+        surfaces.onSurfaceTextureDestroyed(SurfaceTexture())
+        story.row(BACKGROUND or PAUSED)
+        surfaces.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
+        story.host.onResume()
+        check(MediaPlayer.latest === story.player && !story.canvas.filmShows!!(1)) { "a new surface has no frame yet" }
+        // A MediaPlayer that has started seeks to its position when it gets a surface, also while it is paused.
+        surfaces.onSurfaceTextureUpdated(SurfaceTexture())
+        check(story.canvas.filmShows!!(1)) { "the poster covers a film that was paused in the background" }
+        story.host.onDestroy()
     }
 
     private fun events() {

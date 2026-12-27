@@ -1,7 +1,9 @@
 //! `dialog bind=` on hosts that present the dialog themselves (LLP 1259.003, "Dialog lifetime").
 use super::harness::{event, interim, node, press};
 use exact_core_engine::CoreEngine;
-use exact_engine_api::{Acknowledgement, DialogAction, DialogCommands, Engine, Event, Verdict};
+use exact_engine_api::{
+    Acknowledgement, DialogAction, DialogCommands, Engine, Event, ShownInputs, Verdict,
+};
 use exact_scene::{NativeEvent, Snapshot, Target, Text};
 
 /// When a host reports what it shows, against the `close` event of a replaced opening.
@@ -58,11 +60,15 @@ impl Host {
             .set_presented_dialogs(if self.open { &open } else { &[] });
     }
 
-    fn native(&mut self, kind: NativeEvent, request: u64) -> Verdict {
+    fn dialog_target(&mut self) -> Target {
         let dialog = node(&mut self.engine, "remove");
         let generation = self.scene.item(dialog).unwrap().node.generation;
+        Target::new(self.scene.header.revision, dialog, generation)
+    }
+
+    fn native(&mut self, kind: NativeEvent, request: u64) -> Verdict {
         let event_ = Event::Native {
-            target: Target::new(self.scene.header.revision, dialog, generation),
+            target: self.dialog_target(),
             kind,
             request,
             value: String::new(),
@@ -260,6 +266,46 @@ fn seeded_an_item_assigned_while_the_last_dialog_leaves_keeps_its_question() {
         host.is(true, "B34", "B34;", "2");
         host.close();
         host.is(false, "", "B34;B34;", "2");
+    }
+}
+
+#[test]
+fn a_close_queued_before_the_next_opening_cannot_finish_it() {
+    for captured in [false, true] {
+        let mut host = Host::new(Order::Apart);
+        host.act("ask-a");
+        host.open = false;
+        host.report();
+        host.press("ask-b");
+        assert_eq!(host.commands(), [DialogAction::ShowModal]);
+        let target = host.dialog_target();
+        let post_close = |engine: &mut CoreEngine| {
+            let close = Event::Native {
+                target,
+                kind: NativeEvent::Close,
+                request: 0,
+                value: String::new(),
+            };
+            if captured {
+                let identity = engine.shown_identity();
+                engine.post_shown(identity, target.revision, target.generation, close)
+            } else {
+                engine.post(close)
+            }
+        };
+        // UIKit can present B after posting A's close but before the engine runs it.
+        assert_eq!(post_close(&mut host.engine), Verdict::Queued);
+        host.open = true;
+        host.engine.set_presented_dialogs(&[target.node]);
+        assert_eq!(host.engine.run(), Verdict::Dropped);
+        host.settle();
+        host.is(true, "B34", "", "2");
+        host.open = false;
+        host.report();
+        assert_eq!(post_close(&mut host.engine), Verdict::Queued);
+        assert_eq!(host.engine.run(), Verdict::Accepted);
+        host.settle();
+        host.is(false, "", "B34;", "2");
     }
 }
 

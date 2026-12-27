@@ -193,19 +193,26 @@ final class ContextClick: NSObject, UIGestureRecognizerDelegate {
 
 private let contextKey = unsafeBitCast(ContextClick.self, to: UnsafeRawPointer.self)
 
-extension SessionView {
-  override func willMove(toWindow window: UIWindow?) {
-    super.willMove(toWindow: window)
-    // A fullscreen modal can take the session out of the window that shows the modal.
-    guard let window else { return }
-    let found = objc_getAssociatedObject(self, contextKey) as? ContextClick
-    let click = found ?? ContextClick(self)
-    if found == nil {
-      objc_setAssociatedObject(self, contextKey, click, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
-    click.move(to: window)
+/// A host with a field calls this from its own `willMove(toWindow:)`.
+@MainActor func moveContextClick(_ host: SessionView, to window: UIWindow?) {
+  // A fullscreen modal can take the session out of the window that shows the modal.
+  guard let window else { return }
+  let found = objc_getAssociatedObject(host, contextKey) as? ContextClick
+  let click = found ?? ContextClick(host)
+  if found == nil {
+    objc_setAssociatedObject(host, contextKey, click, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
+  click.move(to: window)
 }
+
+#if !FIELD
+  extension SessionView {
+    override func willMove(toWindow window: UIWindow?) {
+      super.willMove(toWindow: window)
+      moveContextClick(self, to: window)
+    }
+  }
+#endif
 
 @MainActor func closeContextClick(_ host: SessionView) {
   (objc_getAssociatedObject(host, contextKey) as? ContextClick)?.move(to: nil)

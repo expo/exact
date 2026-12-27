@@ -139,6 +139,9 @@ pub mod app_modules;
 pub struct SessionState<E: Engine> {
     #[cfg(feature = "app-modules")]
     modules: Option<app_modules::Pending<E::Capability>>,
+    /// The sends that ActivityKit has not answered.
+    #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
+    activity_sends: Vec<(u64, E::Capability)>,
     engine: Option<SessionLoader<E>>,
     error: String,
     // What a driver step holds of an exchange until a later step answers it.
@@ -210,6 +213,8 @@ impl<E: Engine> SessionState<E> {
             carried: BTreeMap::new(),
             #[cfg(feature = "app-modules")]
             modules: None,
+            #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
+            activity_sends: Vec::new(),
             #[cfg(not(exact_core_no_std))]
             window_io: window::WindowIo::default(),
             #[cfg(not(exact_core_no_std))]

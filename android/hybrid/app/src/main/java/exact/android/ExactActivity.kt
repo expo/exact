@@ -1312,14 +1312,8 @@ open class ExactActivity : PictureActivity() {
         return if (withheld) DrainOutcome.WITHHELD else DrainOutcome.IDLE
     }
 
-    private fun syncSceneImages() {
-        val density = resources.displayMetrics.density
-        val lastWindow = windowInsets.current
-        val vpW = if (lastWindow.width > 0f) lastWindow.width else resources.displayMetrics.widthPixels / density
-        val vpH = if (lastWindow.height > 0f) lastWindow.height else resources.displayMetrics.heightPixels / density
-        val openCheck: (Int) -> Boolean = if (::dialogHost.isInitialized) dialogHost::isDialogOpen else { _ -> false }
-        syncSceneImageDemands(scene, images, density, vpW, vpH, openCheck)
-    }
+    private fun syncSceneImages() =
+        syncSceneImages(images, windowInsets.current, if (::dialogHost.isInitialized) dialogHost else null)
 
     private fun dispatchHttp(r: DecodedHttpRequest) {
         val scheduleOnOwner: (() -> Unit) -> Unit = { task ->

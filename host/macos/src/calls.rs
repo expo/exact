@@ -190,6 +190,7 @@ void exact_mac_calls_close(void *);
     if archive.app_http {
         header.push_str(exact_apple_tool::build::APP_HTTP_HEADER);
         use exact_apple_tool::build as tool;
+        swift.push_str(tool::http_reader_link(!archive.data_actor.is_empty()));
         for (linked, declared, stub) in [
             (
                 archive.app_upload,

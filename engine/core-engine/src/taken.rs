@@ -135,6 +135,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             any(not(exact_core_product), exact_text_ranges)
         ))]
         self.collect_range_commits();
+        #[cfg(exact_activities)]
+        {
+            let sends = self.issued_activity_sends();
+            self.window.activity_sends.extend(sends);
+        }
         let calls = self
             .session
             .as_mut()

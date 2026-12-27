@@ -777,11 +777,12 @@ fn node<'scene, const HARDWARE: bool>(
     let label_ink = || ink().unwrap_or_else(|| palette.canvas_text());
     let delegated = native.delegate_scoped(id, kind, rect, palette);
     let grid = native.grid();
-    // GTK composes the controls over a canvas and moves a gesture subtree.
+    // GTK composes the controls over a canvas, and moves or fades a subtree as one.
     // Baking the same backgrounds underneath would double their opacity.
     let moving = from.moving
         || (delegated
             && (menu
+                || native.blends()
                 || matches!(kind, Kind::Canvas | Kind::Pressable)
                 || meta.is_some_and(|m| m.has_gesture || m.height_owner || m.motion.is_some())
                 || hover_paints(snapshot, id)));

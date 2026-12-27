@@ -237,7 +237,7 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
           let pasteboard = Self.board(name)
           pasteboard.clearContents()
           guard pasteboard.setData(clean, forType: .png) else {
-            throw Self.writeFailed("the pasteboard refused the picture")
+            throw Self.writeFailed("the pasteboard refused the PNG")
           }
         #endif
       }

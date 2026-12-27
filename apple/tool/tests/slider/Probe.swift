@@ -63,7 +63,7 @@ struct Probe {
     precondition(slider.accessibilityLabel == "Level" && Float(slider.accessibilityValue!) == 4)
     precondition(slider.accessibilityTraits.contains(.adjustable))
     precondition(host.events.isEmpty)
-    for end: UIControl.Event in [.touchUpInside, .touchUpOutside, .touchCancel] {
+    for end: UIControl.Event in [.touchUpInside, .touchUpOutside] {
       let start = host.events.count
       fire(.touchDown)
       slider.value = 5
@@ -83,6 +83,25 @@ struct Probe {
       precondition(host.revisions.last == snap.revision)
       host.syncSliderFace(7)
     }
+    // The scene can already show the preview when the system takes the touch.
+    let beforeCancel = host.events.count
+    snap.form.value = 2
+    host.syncSliderFace(7)
+    fire(.touchDown)
+    slider.value = 4
+    fire(.valueChanged)
+    snap.form.value = 4
+    snap.revision += 1
+    host.syncSliderFace(7)
+    fire(.touchCancel)
+    guard host.events[beforeCancel...] == [.controlinput, .controlinput],
+      host.values[beforeCancel...] == [4, 2], host.revisions.last == snap.revision,
+      slider.value == 2, slider.accessibilityValue == "2.0"
+    else { exit(47) }
+    fire(.touchDown)
+    fire(.touchCancel)
+    precondition(host.events.count == beforeCancel + 2)
+
     snap.valueText = "Low"
     host.syncSliderFace(7)
     precondition(slider.accessibilityValue == "Low")

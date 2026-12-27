@@ -101,8 +101,8 @@ pub(crate) fn check_video(
         }
         match PropId::from_wire(b.id) {
             Some(Disablepictureinpicture) => continue,
+            Some(Alpha | Poster) if host == AndroidCanvas => continue,
             Some(StartTime | EndTime) if matches!(host, UIKit | AppKit) => continue,
-            Some(Alpha) if host == AndroidCanvas => continue,
             Some(
                 Poster
                 | Preload
@@ -137,7 +137,17 @@ pub(crate) fn check_video(
 #[cfg(not(exact_core_product))]
 pub fn video_repair(key: &str) -> Option<alloc::string::String> {
     let name = key.strip_prefix("video.")?;
-    Some(alloc::format!("Remove `{name}` from the video."))
+    let instead = if name == "poster" {
+        " Lay an `image` over it, and hide the image when `play` arrives."
+    } else {
+        ""
+    };
+    Some(alloc::format!("Remove `{name}` from the video.{instead}"))
+}
+
+/// Whether a video shows a picture before it plays.
+pub fn video_poster(plan: &Plan) -> bool {
+    crate::binds_property(plan, PropId::Poster)
 }
 
 /// Whether the file of a video holds its own mask.
