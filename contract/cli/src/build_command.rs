@@ -2,12 +2,19 @@
 
 use std::{io::Write, path::Path, process::ExitCode};
 
+macro_rules! println {
+    ($($arg:tt)*) => { print_stdout(format_args!("{}\n", format_args!($($arg)*))) };
+}
+
 mod ts;
 
-pub(crate) const USAGE: &str = "usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]";
-pub(crate) const PREFLIGHT_USAGE: &str = "contract preflight <app-directory> [--target <ios|macos|tvos|android|web|linux|windows>] [--json]";
+/// How to call `contract build`.
+pub const USAGE: &str = "usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o <file.plan>] [--json] [--errors-only] [--map | --map-detail (requires -o)] [--entry <kind> (requires -o; no map or --stdin)] [--surface terminal (no --entry)] [--dev [--skip-typecheck]] [--dep-root <dir>] [--target <ios|macos|tvos|android|web|linux|windows>]";
+/// How to call `contract preflight`.
+pub const PREFLIGHT_USAGE: &str = "contract preflight <app-directory> [--target <ios|macos|tvos|android|web|linux|windows>] [--json]";
 
-pub(crate) fn preflight(args: &[String]) -> ExitCode {
+/// Runs `contract preflight` with the arguments after its name.
+pub fn preflight(args: &[String]) -> ExitCode {
     let Some((app, flags)) = args.split_first() else {
         eprintln!("usage: {PREFLIGHT_USAGE}");
         return ExitCode::from(2);
@@ -24,7 +31,7 @@ pub(crate) fn preflight(args: &[String]) -> ExitCode {
             "--target" if target.is_none() => {
                 target = flags
                     .next()
-                    .filter(|target| contract::MODULE_TARGETS.contains(target));
+                    .filter(|target| crate::MODULE_TARGETS.contains(target));
                 if target.is_none() {
                     eprintln!("usage: {PREFLIGHT_USAGE}");
                     return ExitCode::from(2);
@@ -36,7 +43,7 @@ pub(crate) fn preflight(args: &[String]) -> ExitCode {
             }
         }
     }
-    match contract::preflight(Path::new(app), target) {
+    match crate::preflight(Path::new(app), target) {
         Ok(()) => {
             println!(
                 "{}",
@@ -52,11 +59,11 @@ pub(crate) fn preflight(args: &[String]) -> ExitCode {
     }
 }
 
-fn report_preflight(errors: &[contract::PreflightDiagnostic], json: bool) -> ExitCode {
+fn report_preflight(errors: &[crate::PreflightDiagnostic], json: bool) -> ExitCode {
     if json {
         let rows: Vec<_> = errors
             .iter()
-            .map(contract::PreflightDiagnostic::to_json)
+            .map(crate::PreflightDiagnostic::to_json)
             .collect();
         println!("{}", serde_json::Value::Array(rows));
     } else {
@@ -72,6 +79,51 @@ fn report_preflight(errors: &[contract::PreflightDiagnostic], json: bool) -> Exi
         }
     }
     ExitCode::from(1)
+}
+
+/// Prints to standard output. A reader that closed it ends the program without an error.
+pub fn print_stdout(args: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+
+    let result = {
+        let mut out = std::io::stdout().lock();
+        out.write_fmt(args).and_then(|()| out.flush())
+    };
+    if let Err(error) = result {
+        if error.kind() == std::io::ErrorKind::BrokenPipe {
+            std::process::exit(0);
+        }
+        eprintln!("contract: stdout: {error}");
+        std::process::exit(1);
+    }
+}
+
+/// A game's surface-argument findings on stderr, as warnings: the
+/// declaration is the last GPU build's, which a bake rewrites and checks.
+pub fn surface_warnings(surfaces: &crate::SurfaceFindings) {
+    for finding in &surfaces.findings {
+        eprintln!("{}", warning(finding.clone()));
+    }
+    if let (false, Some(newer)) = (surfaces.findings.is_empty(), &surfaces.newer) {
+        let stale = crate::CompileError {
+            pass: "warning",
+            id: "surface-declaration-stale".into(),
+            message: ".shells/surfaces.json is older than this file: it names the arguments of the game's last GPU build; a web or native build rewrites it".into(),
+            span: contract_syntax::Span::at(1, 1, 1, 0),
+            file: Some(newer.as_path().into()),
+            related: Box::new([]),
+        };
+        eprintln!("{stale}");
+    }
+}
+
+/// `finding` as a warning, which prints as a lowering warning does
+/// (`file:line:col warning [id] message`).
+pub fn warning(finding: crate::CompileError) -> crate::CompileError {
+    crate::CompileError {
+        pass: "warning",
+        ..finding
+    }
 }
 
 enum Map {
@@ -152,8 +204,7 @@ fn options(args: &[String]) -> Option<Options<'_>> {
                 });
             }
             "--target" if target.is_none() => {
-                target =
-                    Some(args.next()?.as_str()).filter(|t| contract::MODULE_TARGETS.contains(t));
+                target = Some(args.next()?.as_str()).filter(|t| crate::MODULE_TARGETS.contains(t));
                 target?;
             }
             name if !name.starts_with('-') && input.is_none() => input = Some(name),
@@ -193,9 +244,9 @@ fn parent(path: &Path) -> &Path {
 fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
     let (input, json) = (options.input, options.json);
     let dir = parent(Path::new(input));
-    let session = contract::CompileSession::new();
+    let session = crate::CompileSession::new();
     let (manifest, entries) =
-        match contract::snapshot::compile_entries_for_build(dir, kind, options.target) {
+        match crate::snapshot::compile_entries_for_build(dir, kind, options.target) {
             Ok((manifest, Ok(entries))) => (manifest, entries),
             Ok((_, Err(errors))) => return report_all(&session, &errors, &[], json, 1),
             Err(errors) => return report_preflight(&errors, json),
@@ -213,11 +264,7 @@ fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
     };
     let module = dir.join("app.ts");
     // Only a widget has a refresh function. An activity renders supplied state.
-    if matches!(
-        entry.declaration,
-        contract::snapshot::Declaration::Widget(_)
-    ) && module.exists()
-    {
+    if matches!(entry.declaration, crate::snapshot::Declaration::Widget(_)) && module.exists() {
         return report(
             &error(
                 "contract-typescript-unsupported",
@@ -231,12 +278,12 @@ fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
     let warnings = if options.errors_only {
         Vec::new()
     } else {
-        contract::snapshot::entry_build_warnings(dir, &manifest, kind, entry)
+        crate::snapshot::entry_build_warnings(dir, &manifest, kind, entry)
     };
     let bytes = entry.plan.encode();
     let output_path = Path::new(output);
-    let admission_path = contract::package_admission_path(output_path);
-    if let Err(error) = contract::publish_plan(
+    let admission_path = crate::package_admission_path(output_path);
+    if let Err(error) = crate::publish_plan(
         output_path,
         &bytes,
         [(
@@ -258,8 +305,8 @@ fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn error(id: &str, message: String, file: Option<&str>) -> contract::CompileError {
-    contract::CompileError {
+fn error(id: &str, message: String, file: Option<&str>) -> crate::CompileError {
+    crate::CompileError {
         pass: "cli",
         id: id.into(),
         message,
@@ -269,17 +316,17 @@ fn error(id: &str, message: String, file: Option<&str>) -> contract::CompileErro
     }
 }
 
-fn report(error: &contract::CompileError, json: bool, code: u8) -> ExitCode {
-    let session = contract::CompileSession::new();
+fn report(error: &crate::CompileError, json: bool, code: u8) -> ExitCode {
+    let session = crate::CompileSession::new();
     report_all(&session, std::slice::from_ref(error), &[], json, code)
 }
 
 /// Every diagnostic, the refusals and then the warnings (LLP 1116 D6): one
 /// JSON array, or each on its own lines.
 fn report_all(
-    session: &contract::CompileSession,
-    errors: &[contract::CompileError],
-    warnings: &[contract::CompileError],
+    session: &crate::CompileSession,
+    errors: &[crate::CompileError],
+    warnings: &[crate::CompileError],
     json: bool,
     code: u8,
 ) -> ExitCode {
@@ -293,19 +340,19 @@ fn report_all(
     ExitCode::from(code)
 }
 
-fn print_errors(session: &contract::CompileSession, errors: &[contract::CompileError]) {
+fn print_errors(session: &crate::CompileSession, errors: &[crate::CompileError]) {
     for error in errors {
         eprintln!("{error}{}", session.excerpt(error));
     }
 }
 
-/// The warnings as text, in their rank's order (`contract::warning_rank`),
+/// The warnings as text, in their rank's order (`crate::warning_rank`),
 /// with the SF Symbols only the web draws blank in one line
-/// (`contract::web_only_line`), and the literal colours that stay one in
+/// (`crate::web_only_line`), and the literal colours that stay one in
 /// dark mode in one line past one (`warning_rank::one_scheme_line`).
-fn print_warnings(session: &contract::CompileSession, warnings: &[contract::CompileError]) {
+fn print_warnings(session: &crate::CompileSession, warnings: &[crate::CompileError]) {
     use contract_lower::warning_rank::{one_scheme_close, one_scheme_line, one_scheme_site};
-    let (web, rest): (Vec<_>, Vec<_>) = warnings.iter().partition(|w| contract::web_only(w));
+    let (web, rest): (Vec<_>, Vec<_>) = warnings.iter().partition(|w| crate::web_only(w));
     let sites: Vec<String> = rest
         .iter()
         .filter(|w| one_scheme_site(&w.id, &w.message))
@@ -331,11 +378,12 @@ fn print_warnings(session: &contract::CompileSession, warnings: &[contract::Comp
         eprintln!("{warning}{}", session.excerpt(warning));
     }
     if let Some(first) = web.first() {
-        eprintln!("{}", contract::web_only_line(&first.to_string(), web.len()));
+        eprintln!("{}", crate::web_only_line(&first.to_string(), web.len()));
     }
 }
 
-pub(super) fn run(args: &[String]) -> ExitCode {
+/// Runs `contract build` with the arguments after its name.
+pub fn run(args: &[String]) -> ExitCode {
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
@@ -350,7 +398,7 @@ pub(super) fn run(args: &[String]) -> ExitCode {
     if let (Some(kind), Some(output)) = (options.entry, options.output) {
         return build_entry(&options, kind, output);
     }
-    let mut session = contract::CompileSession::new();
+    let mut session = crate::CompileSession::new();
     if !options.stdin {
         return build(&mut session, &options);
     }
@@ -368,7 +416,7 @@ pub(super) fn run(args: &[String]) -> ExitCode {
     build(&mut session, &options)
 }
 
-fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode {
+fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
     let &Options {
         input,
         output,
@@ -385,7 +433,7 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
         Ok(advised) => advised,
         Err(errors) => return report_preflight(&errors, json),
     };
-    let contract::Advised {
+    let crate::Advised {
         compiled: (compiled, mut warnings),
         surfaces,
         clocks,
@@ -418,13 +466,13 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
     }
     if !json && !errors_only {
         for finding in &clocks {
-            eprintln!("{}", crate::warning(finding.clone()));
+            eprintln!("{}", warning(finding.clone()));
         }
     }
     // Warnings never fail the build; they follow its refusals (LLP 1116 D6).
     if let Ok(s) = &surfaces {
         if s.newer.is_some() && !json && !errors_only {
-            crate::surface_warnings(s);
+            surface_warnings(s);
         }
     }
     // Under `--json` the advice above joins the array's warnings: stdout is
@@ -435,7 +483,7 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
             clocks
                 .into_iter()
                 .chain(stale.map(|s| s.findings.clone()).unwrap_or_default())
-                .map(|e| contract::CompileError {
+                .map(|e| crate::CompileError {
                     pass: "warning",
                     ..e
                 }),
@@ -446,14 +494,14 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
     }
     let (mut plan, map) = match compiled {
         Ok(_) if !refused.is_empty() => {
-            let errors = contract::cap_diagnostics(refused);
+            let errors = crate::cap_diagnostics(refused);
             return report_all(session, &errors, &warnings, json, 1);
         }
         Ok(compiled) => compiled,
         Err(mut errors) => {
             let leading: Vec<_> = errors.drain(..words).collect();
             errors.extend(refused);
-            errors = contract::cap_diagnostics(errors);
+            errors = crate::cap_diagnostics(errors);
             if json {
                 let mut all = leading;
                 all.extend(errors);
@@ -463,7 +511,7 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
         }
     };
     if let Some(errors) = target.and_then(|target| {
-        contract::check_plan_target(&plan, target, map.as_ref(), Path::new(input)).err()
+        crate::check_plan_target(&plan, target, map.as_ref(), Path::new(input)).err()
     }) {
         return report_all(session, &errors, &warnings, json, 1);
     }
@@ -511,15 +559,15 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
     let bytes = plan.encode();
     let map_json = match options.map {
         Some(Map::Detail) => Some(source_map.detailed_plan_map(&plan, &bytes)),
-        _ => contract::module_plan_map(&plan, &bytes, source_map, options.map.is_some()),
+        _ => crate::module_plan_map(&plan, &bytes, source_map, options.map.is_some()),
     };
     let map_path = output.map(|output| format!("{output}.map.json"));
-    let admission_path = output.map(|output| contract::package_admission_path(Path::new(output)));
+    let admission_path = output.map(|output| crate::package_admission_path(Path::new(output)));
     let admission_json = output.map(|_| {
         let declarations = declarations
             .as_ref()
             .filter(|declarations| declarations.replay);
-        contract::saved_package_admission(
+        crate::saved_package_admission(
             &bytes,
             source_map,
             declarations.map(|types| types.text.clone()),
@@ -546,7 +594,7 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
             .into_iter()
             .chain(types)
             .map(|(path, bytes)| (path, Some(bytes)));
-        if let Err(error) = contract::publish_plan(Path::new(output), &bytes, publication) {
+        if let Err(error) = crate::publish_plan(Path::new(output), &bytes, publication) {
             return report(&error, json, 1);
         }
     } else {
@@ -611,7 +659,7 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
 
 // A reader observes either complete output. Only a temporary file this
 // invocation successfully created is removed on failure.
-fn write_output(path: &str, bytes: &[u8]) -> Result<(), contract::CompileError> {
+fn write_output(path: &str, bytes: &[u8]) -> Result<(), crate::CompileError> {
     let temporary = format!("{path}.{}.tmp", std::process::id());
     let refusal =
         |cause: std::io::Error| error("contract-output-write", cause.to_string(), Some(path));

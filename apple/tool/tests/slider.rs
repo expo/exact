@@ -131,13 +131,15 @@ fn slider_delivers_snapped_input_then_one_change() {
     let versions = [
         (source.clone(), 0),
         seed(&source, "send(.controlchange)", "send(.controlinput)", 42),
+        seed(&source, "#selector(cancel)", "#selector(end)", 47),
         seed(&source, "!matchesLastValue(next)", "next != lastValue", 46),
         seed(
             &source,
-            "!matchesLastValue(start)",
-            "start != lastValue",
+            "!matchesLastValue(ended.start)",
+            "ended.start != lastValue",
             46,
         ),
+        seed(&source, "host?.syncSliderFace(identity.node)", "", 48),
         seed(&source, "slider.fill(form)", "", 43),
         seed(
             &source,

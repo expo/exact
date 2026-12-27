@@ -937,7 +937,7 @@ impl<
         self.companion
             .nodes
             .get(&node)
-            .is_none_or(|m| !m.negative_tab_index)
+            .is_none_or(|m| !m.negative_tab_index())
     }
 
     fn reconcile_focus(&mut self) {

@@ -313,6 +313,7 @@ fn a_module_failure_keeps_its_code() {
     // What `exact-ts-build` makes of the import above.
     let source = r#"let finish;
 function save(url) {
+    __exact_turn_host("@open", "");
     __exact_turn_host("local/probe#read", JSON.stringify({ label: url }));
     return new Promise((resolve) => { finish = resolve; });
 }

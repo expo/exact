@@ -232,7 +232,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return true;
                 }
             }
-            if negative_tab_index(row) != prev.negative_tab_index
+            if carried_int(row, PropId::TabIndex) != prev.tab_index
                 || carried_bool(row, PropId::RetainFocus) != prev.retain_focus
                 || carried_str(row, PropId::Dataset) != prev.dataset
                 || menu_action(row).as_ref().map(|(t, h)| (t, *h))
@@ -1092,6 +1092,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if let Some(opacity) = paint.and_then(|p| p.opacity) {
                 meta.opacity = opacity;
             }
+            let holds = self.view.fades && (self.view.moves || !item.children.is_empty());
+            meta.opacity_varies = site_info.filter(|_| holds).is_some_and(|(_, site)| {
+                crate::terminal_motion::opacity_varies(&self.plan, site.declaration)
+            });
             if let Some(ext) = reader.reader_extended(slot_id) {
                 if let Some(scroll) = ext.scroll() {
                     meta.content_bottom = Some(scroll.overflow_bottom as f32 / 64.0);

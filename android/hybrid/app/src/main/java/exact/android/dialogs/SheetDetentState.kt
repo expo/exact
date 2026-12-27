@@ -200,9 +200,10 @@ internal fun WindowInsets.sheetNavigationExtension(bottom: Int): Int {
     )
 }
 
-// A taller system bar can lift the content above navigation. Fill the entire gap to the edge.
+// A taller system bar can lift the content above navigation. Fill the entire gap to the edge, also while a
+// keyboard that leaves is lower than the bar.
 internal fun sheetNavigationExtension(bottom: Int, navigation: Int, ime: Int): Int =
-    if (navigation > 0 && ime == 0) bottom else 0
+    if (ime < navigation) bottom else 0
 
 // Extend only the card background into the backdrop's padding. Detents measure the content.
 internal fun FrameLayout.LayoutParams.setSheetHeight(contentHeight: Int, navigation: Int) {

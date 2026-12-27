@@ -651,6 +651,9 @@ fn set(
         K::FontStyle => Some(|p| p.font_style as u16),
         K::FontFamily => Some(|p| p.font_family),
         K::FontVariantNumeric => Some(|p| p.font_variant_numeric.into()),
+        K::FontVariantCaps => Some(|p| p.font_variant_caps as u16),
+        K::SymbolVariant => Some(|p| p.symbol_variant as u16),
+        K::AllowsTightening => Some(|p| p.allows_tightening as u16),
         K::TextAlign => Some(|p| p.text_align as u16 + 1),
         K::TextColor
         | K::FontSize
@@ -716,7 +719,7 @@ fn set(
                 && !lower.contains("var(--exact-safe-area-inset-")
                 && !exact_kernel_style::style::env::reads_bar_inset(&lower)
                 && !exact_kernel_style::style::env::reads_local_region(&lower)
-                && !exact_kernel_style::style::env::reads_window_insets(&lower)
+                && !exact_kernel_style::style::env::reads_optional_insets(&lower)
                 && !lower.contains(exact_kernel_style::style::env::KEYBOARD_BOTTOM))
             || (!fixed_family_token
                 && !ink

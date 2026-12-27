@@ -105,6 +105,18 @@ component App:
 
 The `text` needs a literal `white-space="nowrap"` and no elements inside it. Screen readers and copied text have the whole line. The web, Windows and the terminal refuse the value: give the file name a `text` of its own there.
 
+### Tighten a line before it is cut
+
+On iOS and macOS, `-exact-allows-tightening=true` draws the letters of a line a little closer when it misses its box by a few points. The line is cut only when that is not enough. The font size and the baseline stay as they are, and a line that fits is drawn as before.
+
+```contract
+component App:
+  view:
+    text "Wednesday" font="-exact-body" width="5rem" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" -exact-allows-tightening=true
+```
+
+Without the style, macOS tightens letters that have no `letter-spacing`, and iOS tightens none. Use `true` to allow tightening even with letter spacing on a Mac, or `false` to turn tightening off. A boolean state can supply the value. Set the style on the `text` itself. The web, Android, Linux and Windows refuse it.
+
 ### Break a long word
 
 A name or a link can be one word that is wider than its box. Give the `text` a `max-width` and `overflow-wrap="break-word"`:
@@ -244,6 +256,24 @@ The inner radius is 16, the radius of the card less the 8 points between the two
 - A corner as far away as the radius is square. For a least radius, write `border-radius="max(6px, -exact-concentric)"`.
 - A `dialog` or a popover does not follow the box that declares it. Transforms and scrolling change no radius.
 - `exact check` refuses the value on the web and in the terminal. Write the difference there, such as `border-radius=16`.
+
+### Follow the corners of the display
+
+A card near the edge of the screen looks right when its corners run parallel to those of the display. On Android 12 and later, `env(-exact-display-corner-radius)` is the largest corner radius of the display, in the same points as every length.
+
+```contract
+component App:
+  view:
+    column viewport-fit="cover" height="100%" padding=8:
+      column flex-grow=1 background-color="-exact-secondary-background" border-radius="max(16px, env(-exact-display-corner-radius, 0px) - 8px)"
+```
+
+On a display with corners of 48 points, the card's radius is 40: the display's radius less the 8 points between the two edges. Where the radius is not known, the length after the comma applies, and `max()` keeps the card at 16.
+
+- It is one number for all four corners. It changes when the window moves away from a corner, as in split screen.
+- In a corner, use it alone, in `calc()` with numbers and pixels, or in `max()` with them. A percentage is a fallback only for the name alone. `width`, `padding` and the other lengths take it too.
+- Android 11 and earlier, macOS, Windows, Linux and the web do not report a radius, so the fallback applies. Without a fallback the corner is square.
+- `exact check` refuses the name on iOS. Write a length there, such as `border-radius=44`.
 
 ### Cast a shadow from text or artwork
 
@@ -621,6 +651,22 @@ component App:
 
 On the web and in a macOS app this covers text, inputs, text areas and their placeholders. The titles of native macOS buttons and selects keep the system's drawing. iOS, Android, Linux and Windows accept the property and draw text the same with or without it.
 
+## Small capitals
+
+`font-variant-caps="small-caps"` draws lowercase letters as small capitals, and `"all-small-caps"` draws capital letters that way too. The style applies to all text inside the element. `"normal"` brings the ordinary letters back.
+
+```contract
+component App:
+  view:
+    column gap=8:
+      text "Read Later" font="-exact-body" font-variant-caps="small-caps"
+      column font-variant-caps="all-small-caps":
+        text "Chapter 12"
+        text "Read Later" font-variant-caps="normal"
+```
+
+The text itself keeps its case, so a copy and a screen reader have "Read Later". On iOS and macOS the small capitals come from the font. The system font has them, and a font without them shows its ordinary letters, as do scripts without case. A browser can scale capitals down for such a font. Native buttons, inputs and text areas start again with `normal`, as they do with their fonts. Android, Linux and Windows refuse the style.
+
 ## Bundled fonts
 
 A `font` declaration, outside any component, bundles a font file with the app. Name the family in `font-family`, in a style or on an element, with a fallback after it, such as a generic family: `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
@@ -691,6 +737,27 @@ The button is as wide as the longest of these titles and its own, in its current
 On iOS and macOS, a symbol that points along the line, such as `symbol:forward-chevron`, points left under `direction="rtl"`, in a native button and in a pill too. On Linux, `symbol:back` and `symbol:forward` turn around there too.
 
 To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. On the web, the name can also come from [a state, a record](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) or a function call. To choose between a symbol and a file, use two images and an `if`, because the web can refuse a source that lists both.
+
+On iOS and macOS, set `-exact-symbol-variant="fill"` on a container to request filled symbols for its images. A component can take an icon without knowing the name of its filled form.
+
+```contract
+component App:
+  state selected = false
+  action toggle:
+    selected = !selected
+  view:
+    button press=toggle -exact-symbol-variant=(selected ? "fill" : "none"):
+      Filter(icon="symbol:star", title="Starred")
+      Filter(icon="symbol:sf/wifi", title="Nearby")
+
+component Filter(icon: string, title: string):
+  view:
+    row gap=8 align-items="center":
+      image icon aria-hidden=true
+      text title
+```
+
+The star is filled while the button is selected. Wi-Fi has no filled form and stays as it is, and so does a name that already has `fill` in it. Colour, rendering mode and accessible name do not change. `-exact-symbol-variant="none"` on an image or a box inside keeps the names as written. The icons of a tab bar follow the system. Symbols in native toolbars and inline text keep their original names. SVG files have no variants. The web, Android, Linux and Windows refuse the style.
 
 This `app.forma` declares the icon for the app below:
 
@@ -876,6 +943,7 @@ Native hosts refuse `position="fixed"`. Use `position="absolute"` directly insid
 | `-exact-readable-content-inset-<edge>` | A width comfortable for reading, inside the margins. |
 | `-exact-safe-area-corners-inset-<edge>`, `-exact-layout-margins-corners-inset-<edge>`, `-exact-readable-content-corners-inset-<edge>` | The same region, also clear of the display's or window's corners. |
 | `titlebar-area-x`, `-y`, `-width`, `-height` | The title bar's area beside the window's controls. |
+| `-exact-display-corner-radius` | The largest corner radius of the display. See [below](#follow-the-corners-of-the-display). |
 
 An unknown name is refused with `lower-attr-value`, which lists the names. There is no `env(keyboard-inset-height)`: `exactViewport()` reports the keyboard's height as `keyboardHeight`, and the safe area as `safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft`. On an iPhone these are 0 without `viewport-fit="cover"`, because the page and its dialogs already start inside the safe area.
 
@@ -894,7 +962,29 @@ component App:
       text "Each line keeps to a width that is comfortable to read."
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
+Use the same style on a full-width row and a nested row to line up their contents with the margins of the page, sheet or pane.
+
+```contract
+style PageMargins:
+  padding-inline="var(--exact-container-margins-inset-start, 16px) var(--exact-container-margins-inset-end, 16px)"
+
+component App:
+  view:
+    column gap=8:
+      row class=PageMargins:
+        text "Across the page"
+      column padding=10:
+        row class=PageMargins:
+          text "Inside a box with 10 pixels of its own"
+```
+
+On iOS 26 and later, each side gets the part of the system margin that the parent hasn't already supplied. If the left margin is 20 points, the first row gets 20 points and the nested row gets 10. Both start at 20. If the parent already clears the margin, that side gets zero. The two margins can differ and change as the phone turns.
+
+A vertical `scroll` around a row preserves the margins. In a horizontal `scroll`, each full-width page gets the margins. Narrower cards move across the screen, so they read zero. To inset the whole strip, put the style on the `scroll` itself.
+
+Each value needs a fallback in pixels. On earlier iOS versions and other hosts the fallback is fixed, so the nested row starts 10 pixels further in.
+
+These apps pass `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
 
 On the web, set `background-color` on the app's full-width root to extend it behind the iPhone status bar, below a short page and into the area revealed by overscrolling. Use an opaque color in both light and dark mode. If the color is dark in both modes, also set `color-scheme="dark"` there: colors that you leave unset, such as a link's, follow the scheme and not the background. A background on an inset or rounded panel or on an individual route stays inside it. If a media query controls the root’s background or width, the background also stays inside the root.
 

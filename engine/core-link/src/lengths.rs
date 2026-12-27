@@ -105,6 +105,7 @@ pub(super) enum Source {
     Template(StrId, StrId),
     Part(StrId),
     Partial(StrId, StrId, bool),
+    /// A text that the plan does not write, or that cannot be followed.
     Other,
 }
 
@@ -412,7 +413,7 @@ impl Texts<'_> {
     }
 }
 
-/// Return each whole word, template or fragment and whether a guard can
+/// Return each whole word, template, fragment or unknown text and whether a guard can
 /// keep it out of the binding. A held word can still supply a reader.
 /// `link` takes the texts of a joined length and says whether it answers for them.
 pub(super) fn open_results(
@@ -435,12 +436,18 @@ pub(super) fn open_results(
         }
         let traced = Traced::new(plan, index, body);
         let kept = kept || guard && traced.chooses();
+        if !traced.complete {
+            output.push((Other, kept));
+        }
         let origins = &traced.origins;
         let mut results: Vec<_> = traced.results.iter().map(|&v| (v, whole)).collect();
         let mut visited = BTreeSet::new();
         let mut joined = BTreeSet::new();
         let mut before_number = BTreeSet::new();
         while let Some((value, whole)) = results.pop() {
+            if value == (TypeKind::Unit, Detail::Empty) {
+                continue;
+            }
             let detail = value.1;
             if matches!(detail, Detail::Choice(i) if !visited.insert((i, whole))) {
                 continue;
@@ -458,7 +465,10 @@ pub(super) fn open_results(
                 Load(op, id) => {
                     let guard = guarded(plan, index, property, traced.branches, op, id);
                     let kept = kept || guard && op == Op::LoadSlot;
-                    let (next, _) = suppliers(plan, op, id, scope);
+                    let (next, complete) = suppliers(plan, op, id, scope);
+                    if !complete {
+                        output.push((Other, kept));
+                    }
                     bodies.extend(next.into_iter().map(|b| (b, whole, kept, guard)));
                 }
                 Join(left, right) => {
@@ -505,6 +515,7 @@ pub(super) fn open_results(
                     results.extend([left, right].map(|d| ((TypeKind::String, d), false)));
                 }
                 Literal(id) => output.push((if whole { Literal(id) } else { Part(id) }, kept)),
+                Other => output.push((Other, kept)),
                 _ => {}
             }
         }

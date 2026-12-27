@@ -2,6 +2,7 @@
 //! provider completions. The session owner only runs JavaScript while starting
 //! or completing a call. Dropping the call releases its realm and pending work.
 
+use super::arrays::Arrays;
 use super::{IbexAppCarrier, IbexEngine, LocalAllowedMap, Reply, RuntimeFault};
 use crate::faults::{observed_exc_facts, observed_unwrap_promise};
 use crate::{
@@ -20,7 +21,8 @@ use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
 /// A call to one of this plan's declared operations. Arguments and successful
-/// replies use the same plan value wire format as a Contract send.
+/// replies use the same plan value wire format as a Contract send. Those of a call with bytes
+/// have the arrays before it if the carrier has [`IbexAppCarrier::with_local_arrays`].
 #[derive(Debug)]
 pub struct LocalRequest {
     pub id: u64,
@@ -35,6 +37,7 @@ pub(crate) struct Host {
     pub(crate) requests: Vec<LocalRequest>,
     next: u64,
     pub(crate) response: Option<String>,
+    arrays: Option<Arrays>,
 }
 
 impl Host {
@@ -74,13 +77,14 @@ impl Host {
         Ok(allowed)
     }
 
-    fn with_allowed(allowed: Rc<LocalAllowedMap>) -> Self {
+    fn with_allowed(allowed: Rc<LocalAllowedMap>, arrays: bool) -> Self {
         Self {
             allowed,
             pending: BTreeMap::new(),
             requests: Vec::new(),
             next: 0,
             response: None,
+            arrays: arrays.then(Arrays::default),
         }
     }
 }
@@ -89,6 +93,15 @@ impl TurnHost for Host {
     fn request(&mut self, op: &str, text: &str) -> Result<String, String> {
         if op == "poll" {
             return Ok(self.response.take().unwrap_or_default());
+        }
+        if let ("@open", Some(arrays)) = (op, &mut self.arrays) {
+            arrays.open();
+            return Ok(String::new());
+        }
+        // Take ownership before validation so a refused request drops its arrays too.
+        let given = self.arrays.as_mut().and_then(Arrays::close);
+        if op == "@discard" {
+            return Ok(String::new());
         }
         let (package, options, result) = self
             .allowed
@@ -110,9 +123,13 @@ impl TurnHost for Host {
             id,
             package: package.clone(),
             operation: operation.into(),
-            args: Value::list(args).to_bytes(),
+            args: Arrays::send(given, Value::list(args).to_bytes()),
         });
         Ok(id.to_string())
+    }
+
+    fn arrays(&mut self) -> Option<&mut Arrays> {
+        self.arrays.as_mut()
     }
 }
 
@@ -307,7 +324,11 @@ impl Host {
             .remove(&id)
             .ok_or("unknown or duplicate provider completion")?;
         let payload = result.and_then(|bytes| {
-            let v = Value::from_bytes(&bytes).map_err(|e| Self::unavailable(e.to_string()))?;
+            let value = match &mut self.arrays {
+                Some(arrays) => arrays.receive(&bytes).map_err(Self::unavailable)?,
+                None => &bytes,
+            };
+            let v = Value::from_bytes(value).map_err(|e| Self::unavailable(e.to_string()))?;
             to_json(&v, &shape).map_err(Self::unavailable)
         });
         self.response = Some(match payload {
@@ -333,7 +354,10 @@ impl Host {
                 built
             }
         };
-        Ok(Rc::new(RefCell::new(Host::with_allowed(allowed))))
+        Ok(Rc::new(RefCell::new(Host::with_allowed(
+            allowed,
+            carrier.arrays,
+        ))))
     }
 }
 
@@ -544,6 +568,10 @@ mod immediate {
                 self.ready.push_back((request.id, (self.answer)(request)));
             }
             Ok(reply)
+        }
+
+        fn arrays(&mut self) -> Option<&mut Arrays> {
+            None
         }
     }
 

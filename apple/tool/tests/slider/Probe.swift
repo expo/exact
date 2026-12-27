@@ -63,7 +63,7 @@ struct Probe {
     precondition(slider.accessibilityLabel == "Level" && Float(slider.accessibilityValue!) == 4)
     precondition(slider.accessibilityTraits.contains(.adjustable))
     precondition(host.events.isEmpty)
-    for end: UIControl.Event in [.touchUpInside, .touchUpOutside, .touchCancel] {
+    for end: UIControl.Event in [.touchUpInside, .touchUpOutside] {
       let start = host.events.count
       fire(.touchDown)
       slider.value = 5
@@ -83,6 +83,25 @@ struct Probe {
       precondition(host.revisions.last == snap.revision)
       host.syncSliderFace(7)
     }
+    // The scene can already show the preview when the system takes the touch.
+    let beforeCancel = host.events.count
+    snap.form.value = 2
+    host.syncSliderFace(7)
+    fire(.touchDown)
+    slider.value = 4
+    fire(.valueChanged)
+    snap.form.value = 4
+    snap.revision += 1
+    host.syncSliderFace(7)
+    fire(.touchCancel)
+    guard host.events[beforeCancel...] == [.controlinput, .controlinput],
+      host.values[beforeCancel...] == [4, 2], host.revisions.last == snap.revision,
+      slider.value == 2, slider.accessibilityValue == "2.0"
+    else { exit(47) }
+    fire(.touchDown)
+    fire(.touchCancel)
+    precondition(host.events.count == beforeCancel + 2)
+
     snap.valueText = "Low"
     host.syncSliderFace(7)
     precondition(slider.accessibilityValue == "Low")
@@ -151,6 +170,28 @@ struct Probe {
       slider.accessibilityIncrement()
       precondition(slider.value > before, "\(before) to \(slider.value)")
     }
+    for end: UIControl.Event in [.touchUpInside, .touchUpOutside] {
+      snap.form = ExactSceneFormControl(node: 7, flags: 4, value: 5, min: 0, max: 10, step: 1)
+      snap.valueText = "50 percent"
+      host.syncSliderFace(7)
+      let before = host.events.count
+      fire(.touchDown)
+      snap.revision += 1
+      snap.form.max = 20
+      snap.valueText = "25 percent"
+      host.syncSliderFace(7)
+      precondition(slider.value == 5 && slider.maximumValue == 10)
+      fire(end)
+      guard slider.value == 5, slider.maximumValue == 20,
+        slider.accessibilityValue == "25 percent", host.events.count == before
+      else {
+        print(
+          "Released \(slider.value) of \(slider.maximumValue), read \(slider.accessibilityValue!), sent \(host.events.count - before) events"
+        )
+        exit(48)
+      }
+    }
+
     // The same tick can mean a different percentage when only the maximum changes.
     func changeMaximum(
       from live: Float, to published: Float, step: Float, thumb: Float, text: String
@@ -250,8 +291,12 @@ struct Probe {
       slider.value = position
       fire(.valueChanged)
     }
+    // The scene can still show the previous tick when the thumb returns to its start.
+    snap.form.value = 0.3
+    host.syncSliderFace(7)
     fire(.touchUpInside)
-    guard host.events[start...] == [.controlinput, .controlinput],
+    guard slider.accessibilityValue == "0.2",
+      host.events[start...] == [.controlinput, .controlinput],
       host.values[start...] == [0.3, 0.2]
     else { exit(46) }
 

@@ -8,8 +8,12 @@ impl<T: LayoutTree> Asking<'_, T> {
         (layout, kind): (FragmentId, CacheKind),
         joins: Option<u64>,
     ) -> u64 {
-        // What these rest on is applied here, or needs no record.
-        work.cold_obs.kept.clear();
+        // The records of a pass that waits name these boxes at a rollback. One applied here may
+        // find its question answered before, and then saves nothing.
+        let waits = self.state.deferred.collecting.is_some();
+        for (node, _) in work.cold_obs.kept.drain(..).filter(|_| !waits) {
+            self.state.txn.note_cached(node);
+        }
         let serial = work.cold_obs.last_serial;
         if serial == 0 {
             return if let Some(run) = joins {
@@ -26,7 +30,6 @@ impl<T: LayoutTree> Asking<'_, T> {
         let base = self.state.pass_serial;
         self.state.pass_serial = work.cold_obs.pass_serial;
         // The records of a pass that waits join nothing, so a resize looks for nothing to join.
-        let waits = self.state.deferred.collecting.is_some();
         let measured = core::mem::take(&mut work.cold_obs.measured);
         let any_measured = work.cold_obs.any_measured && !waits;
         let shared = if joins.is_some() || self.state.any_standing && !waits || any_measured {

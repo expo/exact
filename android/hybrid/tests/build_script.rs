@@ -1020,6 +1020,12 @@ echo "$f"
             "has_scroll_drags",
             "scroll/ScrollDrags.kt",
         ),
+        ("SwipeRowsStub.kt", "has_swipe_rows", "scroll/SwipeRows.kt"),
+        (
+            "PointerInputStub.kt",
+            "has_pointer_events",
+            "press/PointerInput.kt",
+        ),
         (
             "TileReorderStub.kt",
             "has_tile_reorder",
@@ -1222,6 +1228,7 @@ printf '%s' "$rustflags""#
         "--has-scroll-zoom",
         "--has-own-spinbutton",
         "--has-text-selection",
+        "--has-text-groups",
         "--has-resize",
         "",
     ]
@@ -1241,6 +1248,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_scroll_zoom ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
+            "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             ""
         ]
