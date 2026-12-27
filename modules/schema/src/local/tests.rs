@@ -186,6 +186,11 @@ fn named_choices_reach_calls_records_and_importing_modules() {
             "distinct identifiers",
         ),
         (
+            r#"enum str = "a" | "b""#,
+            "async open() -> str",
+            "conflicts with the generated Rust binding `str`",
+        ),
+        (
             "",
             r#"async open(mode: enum<"a", "b">) -> string"#,
             "name the choices above `module:`",

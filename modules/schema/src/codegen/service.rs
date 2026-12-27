@@ -78,7 +78,7 @@ pub(super) fn choices(out: &mut String, e: &EnumDecl) {
     }
     writeln!(
         out,
-        "impl {ty} {{\n#[allow(dead_code)]\nfn from_json(v: &Json) -> Option<Self> {{ match v.as_str()? {{ {read}_ => None }} }}\n}}
+        "impl {ty} {{\n#[allow(dead_code)]\nfn from_json(v: &Json) -> ::std::option::Option<Self> {{ match v.as_str()? {{ {read}_ => None }} }}\n}}
 impl ::std::convert::From<{ty}> for Json {{ fn from(choice: {ty}) -> Self {{ match choice {{ {write} }}.to_owned().into() }} }}\n"
     )
     .unwrap();

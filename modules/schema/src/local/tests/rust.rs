@@ -754,3 +754,43 @@ module:
         }
     });
 }
+
+#[test]
+fn choices_with_names_of_the_rust_prelude_compile() {
+    let source = "enum Option = \"some\" | \"none\"
+enum From = \"here\" | \"there\"
+type Chosen = { choice: Option, from: From }
+module:
+  async choose(choice: Option, from: From) -> Option
+  async describe(choice: Option) -> Chosen
+";
+    let app = App::new();
+    let api =
+        crate::codegen::generate_rust_provider(&meter_schema(source), Target::Android).unwrap();
+    app.file("api.rs", &api);
+    app.file(
+        "implementation.rs",
+        "use super::api::*;
+pub struct Provider;
+impl Operations for Provider {
+    fn choose(&mut self, _: &Context, args: ChooseArgs) -> Result<Option, String> { Ok(args.choice) }
+    fn describe(&mut self, _: &Context, args: DescribeArgs) -> Result<Chosen, String> {
+        Ok(Chosen { choice: args.choice, from: From::Here })
+    }
+}
+",
+    );
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust-runtime/module.rs");
+    app.file(
+        "main.rs",
+        &format!("#![allow(dead_code)]\nmod api;\nmod implementation;\n#[path = {runtime:?}]\nmod module;\n"),
+    );
+    let output = std::process::Command::new("rustc")
+        .current_dir(&app.0)
+        .args(["--edition", "2021", "--crate-type", "lib"])
+        .args(["--emit", "metadata", "main.rs"])
+        .output()
+        .unwrap();
+    let reason = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{reason}");
+}

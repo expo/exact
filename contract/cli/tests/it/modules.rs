@@ -1126,6 +1126,7 @@ module:
     prop mode: Mode = "write"
     prop modes: Mode[]
     event changed(mode: Mode)
+    command select(mode: Mode) -> Mode once
 "#,
     );
     app.write(
@@ -1147,22 +1148,42 @@ module:
             r#"{head}
 component App:
   state mode: enum<"read-only", "write"> = "write"
+  mutation selected as shape enum<"read-only", "write">
   action set(m: enum<"read-only", "write">):
     mode = m
+  action select:
+    send selected = door-view.select(target="door", mode="write")
   view:
     column:
-      door-view mode=mode modes=[mode] changed=set
+      door-view id="door" mode=mode modes=[mode] changed=set
+      button "Select" press=select
+      match selected:
+        case Ok(v):
+          text (match v {{ case "read-only" => "Reading", case "write" => "Writing" }})
+        case _:
+          text "Wait"
       gate-view mode="read-only" changed=set
 "#
         );
         let compile = |source: &str| contract::compile_path(&app.write("app.contract", source));
         compile(&source).unwrap_or_else(|error| panic!("{head}: {error:?}"));
-        let error = compile(&source.replace(r#"mode="read-only""#, r#"mode="append""#));
-        let error = error.unwrap_err();
-        assert!(
-            error.message.contains("enum<read-only|write>"),
-            "{head}: {error:?}"
-        );
+        for (from, to, reason) in [
+            (
+                r#"mode="read-only""#,
+                r#"mode="append""#,
+                "enum<read-only|write>",
+            ),
+            (
+                r#"mode="write")"#,
+                r#"mode="append")"#,
+                "one of `read-only`, `write`",
+            ),
+            (r#"case "read-only""#, r#"case "append""#, "not a member"),
+        ] {
+            assert_eq!(source.matches(from).count(), 1, "{from}");
+            let error = compile(&source.replace(from, to)).unwrap_err();
+            assert!(error.message.contains(reason), "{head}: {to}: {error:?}");
+        }
     }
 }
 
@@ -1181,10 +1202,12 @@ module:
   async shrink(photo: bytes) -> string
   read photo(id: string) -> Frame
   stream frames: Frame latest-value
+  value last: Frame
 ",
     );
     for (name, uses) in [
         ("shrink", None),
+        ("last", Some("cannot read it")),
         ("photo", Some("cannot read it")),
         ("frames", Some("cannot subscribe to a stream")),
     ] {
