@@ -374,7 +374,10 @@ pub fn symbol(source: &str) -> Option<&'static str> {
 }
 
 use exact_core_plan::native_tables::NativeTables;
+#[cfg(not(feature = "reader"))]
 const WINDOW: NativeTables = NativeTables::GTK.with_full_screen();
+#[cfg(feature = "reader")]
+const WINDOW: NativeTables = NativeTables::GTK.with_full_screen().with_frame_moves();
 
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
@@ -686,6 +689,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if !missing.is_empty() {
         return Err(unsupported(p, &missing));
     }
+    frames::check_moves(p)?;
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
     }

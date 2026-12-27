@@ -10,6 +10,17 @@ fn frame(src: &str, sandbox: &str) -> exact_plan::Plan {
 }
 
 fn check(handlers: &str) -> exact_plan::Plan {
+    moving(handlers, false)
+}
+
+/// The same app, which can also take its page elsewhere.
+fn moving(handlers: &str, moves: bool) -> exact_plan::Plan {
+    let go = r#"  action go:
+    navigate("page", "https://example.invalid/more")
+    traverseHistory("page", -1)
+    stopLoading("page")
+"#;
+    let go = if moves { go } else { "" };
     contract::compile(&format!(
         r#"component App:
   state seen = 0
@@ -19,11 +30,13 @@ fn check(handlers: &str) -> exact_plan::Plan {
     seen = seen + text.length
   action moved:
     seen = seen + 1
+  action stopped:
+    preventDefault()
   action send:
     postMessage("Hi", "page")
   action again:
     reload("page")
-  view:
+{go}  view:
     column:
       iframe {handlers} id="page" width=240 height=200
       button "Send" press=send
@@ -56,7 +69,7 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
             0,
         ),
         (
-            r#""https://example.invalid/" sandbox="allow-scripts""#.into(),
+            r#""https://example.invalid/" sandbox="allow-scripts" navigate=moved currententrychange=moved navigatesuccess=moved navigateerror=moved"#.into(),
             0,
         ),
         (
@@ -68,7 +81,7 @@ fn seeded_a_window_opens_with_the_documents_and_pages_it_can_show() {
             0,
         ),
     ] {
-        let plan = check(&handlers);
+        let plan = moving(&handlers, handlers.contains("https:"));
         let app = describe(root, &plan, false).unwrap_or_else(|e| panic!("{handlers}: {e}"));
         // The files travel with the app.
         let (app, _) = decode(&encode(&app, &plan).unwrap()).unwrap();
@@ -112,10 +125,19 @@ fn seeded_a_window_refuses_a_page_it_cannot_show() {
         &check(r#""note.html" sandbox="" close=moved"#),
         "sandbox=\"\"",
     );
-    for handler in ["message=received", "close=moved", "navigate=moved"] {
+    for handler in ["message=received", "close=moved"] {
         let plan = check(&format!(r#""{web}" sandbox="allow-scripts" {handler}"#));
         refused(&plan, handler.split('=').next().unwrap());
     }
+    // Only a web page goes somewhere, and it follows a link at once.
+    let note = r#""note.html" sandbox="""#;
+    for event in ["navigate", "currententrychange", "navigateerror"] {
+        let plan = check(&format!("{note} {event}=moved"));
+        refused(&plan, &format!("`{event}=` only of a web page"));
+    }
+    refused(&moving(note, true), "This app has none");
+    let stops = check(&format!(r#""{web}" sandbox="" navigate=stopped"#));
+    refused(&stops, "Remove `preventDefault()`");
     fs::write(root.join("delivery.json"), "{}").unwrap();
     refused(&file, "delivery.json");
     fs::remove_file(root.join("delivery.json")).unwrap();
