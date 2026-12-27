@@ -16,6 +16,7 @@ pub use web_routes::{
 };
 pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
+mod android_streams;
 mod assets;
 mod channels;
 mod television;
@@ -122,6 +123,8 @@ pub struct ResolvedStream {
     /// Whether each line is a value, as the source's `Accept` header asks.
     pub ndjson: bool,
 }
+
+const NO_STREAMS: &str = "event_streams needs a standalone app with no canvas, world, collection, sign-in or host pack. Remove those from this target, or read a separate source that answers once.";
 
 /// The `Accept` header that makes a stream read a value from each line (LLP 1016.000 D10).
 const NDJSON: &str = "application/x-ndjson";
@@ -380,7 +383,7 @@ impl Manifest {
     ) -> Result<String, String> {
         let streams = self.json["event_streams"].is_object();
         if streams && (!standalone || self.draws_in_rust() || self.json.get("auth").is_some()) {
-            return Err("event_streams needs a standalone app with no canvas, world, collection, sign-in or host pack. Remove those from this target, or read a separate source that answers once.".into());
+            return Err(NO_STREAMS.into());
         }
         self.stream_rows(plan, development)
     }
@@ -447,8 +450,13 @@ impl Manifest {
                 message,
                 span: source.span,
             };
-            if !web && !matches!(host, Some("ios" | "macos" | "linux" | "windows")) {
-                return Err(fail(format!("WebSocket source `{name}` needs the web publisher or an iOS, macOS, Linux or Windows build. Use a separate HTTP source on this target.")));
+            if !web
+                && !matches!(
+                    host,
+                    Some("ios" | "macos" | "android" | "linux" | "windows")
+                )
+            {
+                return Err(fail(format!("WebSocket source `{name}` needs the web publisher or an iOS, macOS, Android, Linux or Windows build. Use a separate HTTP source on this target.")));
             }
             // The browser's constructor takes a URL and subprotocols.
             let mut headers = source.lines.iter().filter(|line| line.key == "header");

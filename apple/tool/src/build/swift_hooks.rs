@@ -424,6 +424,7 @@ pub(super) struct SwiftHooks {
     pub shared_elements: bool,
     pub drag_links: bool,
     pub local_drops: bool,
+    pub file_drops: bool,
     pub images: bool,
     pub image_companion: bool,
     pub image_events: super::images::ImageEvents,
