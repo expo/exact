@@ -394,6 +394,13 @@ pub(super) fn engine<M: Measurer>(
 
 pub const ROUTES_LINKED: bool = exact_core_engine::routes(&LINKS);
 
+/// A fixed product preloads through the same table reader it uses to open the session.
+pub const LAUNCH_TABLES: u128 = if LINKS.product.is_some() {
+    LINKS.admitted_tables_mask()
+} else {
+    exact_plan::table_id::ALL_MASK
+};
+
 #[cfg(exact_host_appkit)]
 pub const PAGE_LINKED: bool = match LINKS.data {
     Some(data) => data.reads_page(),

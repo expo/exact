@@ -30,7 +30,16 @@ pub fn requests(plan_bytes: &[u8], url: &str) -> Vec<Request> {
 /// milliseconds its source allows, or 0.
 #[inline]
 pub fn requests_with<const ROUTED: bool>(plan_bytes: &[u8], url: &str) -> Vec<(Request, u32)> {
-    let Ok(plan) = Plan::decode(plan_bytes) else {
+    requests_for_product::<ROUTED, { exact_plan::table_id::ALL_MASK }>(plan_bytes, url)
+}
+
+/// Resolve only plans the product can decode, sharing its table reader and validator.
+#[inline]
+pub fn requests_for_product<const ROUTED: bool, const TABLES: u128>(
+    plan_bytes: &[u8],
+    url: &str,
+) -> Vec<(Request, u32)> {
+    let Ok(plan) = Plan::decode_product::<TABLES, false>(plan_bytes) else {
         return Vec::new();
     };
     let set: LaunchSet<String> = LaunchSet::derive(&plan);
@@ -425,6 +434,13 @@ component App:
 "#;
         let plan = contract::compile(source).expect("compile contract");
         let encoded = plan.encode();
+        use exact_plan::table_id::{BASE_MASK, RESOURCES};
+        const WITHOUT_RESOURCES: u128 = BASE_MASK & !(1 << RESOURCES);
+        let preload = requests_for_product::<false, BASE_MASK>(&encoded, "exact3:///");
+        assert_eq!(preload.len(), 1);
+        assert!(
+            requests_for_product::<false, WITHOUT_RESOURCES>(&encoded, "exact3:///").is_empty()
+        );
         let reqs = requests(&encoded, "exact3:///");
         assert_eq!(reqs.len(), 1);
         assert_eq!(reqs[0].method, "GET");
