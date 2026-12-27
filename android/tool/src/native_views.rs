@@ -583,10 +583,16 @@ pub(crate) fn stage_or_check(
                 channels = format!("{}.pushChannels", notifications::KOTLIN_PACKAGE);
             }
             if push::waits(plan) {
-                write(dir, "ReminderAlarms.kt", notifications::ANDROID_ALARMS_SOURCE)?;
+                write(
+                    dir,
+                    "ReminderAlarms.kt",
+                    notifications::ANDROID_ALARMS_SOURCE,
+                )?;
                 channels = format!(
                     "{}, {}.ReminderAlarms()",
-                    Some(channels.as_str()).filter(|c| !c.is_empty()).unwrap_or("emptyList()"),
+                    Some(channels.as_str())
+                        .filter(|c| !c.is_empty())
+                        .unwrap_or("emptyList()"),
                     notifications::KOTLIN_PACKAGE
                 );
             }

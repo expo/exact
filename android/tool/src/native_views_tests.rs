@@ -1134,7 +1134,10 @@ fn firebase_shows_the_notification_icon_of_the_app() {
     let id = ids.next().expect(&resources);
     let (_, row) = tree.split_once(name).expect(&tree);
     let value = row.lines().nth(1).unwrap();
-    assert!(value.contains(&format!("resource(0x01010025)=@{id}")), "{value}");
+    assert!(
+        value.contains(&format!("resource(0x01010025)=@{id}")),
+        "{value}"
+    );
 }
 
 #[test]
