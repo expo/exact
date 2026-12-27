@@ -76,9 +76,11 @@ component App:
 fn each_clipboard_write_links_only_its_own_files() {
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");
-    let manifest = r#"{"app":{"id":"dev.exact.copy","name":"Copy"},
-        "packages":["@exact/clipboard"], "grants":["clipboard.write"]}"#;
-    fs::write(app.path().join("app.json"), manifest).unwrap();
+    fs::copy(
+        root().join("modules/packages/clipboard/tests/copy/app.json"),
+        app.path().join("app.json"),
+    )
+    .unwrap();
     let write = ["Module.swift", "Write.swift"];
     for (name, call, own, sanitizes) in [
         ("writeText", r#"writeText(text="a")"#, None, false),

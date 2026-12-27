@@ -513,7 +513,7 @@ pub struct CoreArchivePlan {
     /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
-    /// A linked provider calls the HTML sanitizer of `@exact/clipboard`.
+    /// The provider needs the HTML sanitizer even when the host writer is absent.
     pub clipboard_html: bool,
     pub copy_image: bool,
     /// The plan binds `wakelock`: the archive compiles its holders (`exact_wakelock`) and
