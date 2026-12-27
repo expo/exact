@@ -112,10 +112,8 @@ component App
     let (mut second, _) = open(2);
     assert!(!first.set_window_visibility(true, false, 0));
     assert!(first.next_deadline().is_none());
-    first.set_clock_paused(true);
     assert!(first.set_window_visibility(false, true, 0));
     assert!(first.set_window_visibility(false, false, 0));
-    first.set_clock_paused(false);
     run_task(&mut first);
     assert_eq!(state(&mut first, &mut shown), "2");
     assert!(first.next_deadline().is_none());

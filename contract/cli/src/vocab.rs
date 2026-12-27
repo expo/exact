@@ -697,18 +697,18 @@ const DIALS: &str = "`dial(\"hue\")` is the number of a dial that `app.forma` de
 
 /// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
 const NOTIFICATIONS: &str = "On the web, on Linux and in standalone iOS, macOS and Android apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
-    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on Android and Linux to open a local route on click. On iOS and macOS, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS and macOS apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
+    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` on Android and Linux to open a local route on click. On iOS, macOS and Android, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS and macOS apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
     Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. Android apps need `google-services.json` from Firebase beside app.json. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
-    With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";
+    With the same grant, an open page on Android or the web reads the messages that arrive through `resource alert = pushEvents() as shape PushEvent`. On the web it also gets the clicks.";
 
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {
     let what = match name {
         "blur" => "; `blur()` or `blur(id)` removes focus. Windows takes `blur()` alone",
         "focus" => "; `focus(id)` focuses an element. In a native app `focus()` brings the window forward",
-        "selectText" => "; `selectText(id)` focuses a field and selects its text on web, iOS, macOS and Linux",
-        "setSelectionRange" => "; `setSelectionRange(id, start, end[, direction])` selects a range of a field on web, iOS, macOS and Linux",
+        "selectText" => "; `selectText(id)` focuses a field and selects its text on every host except Windows",
+        "setSelectionRange" => "; `setSelectionRange(id, start, end[, direction])` selects a range of a field on web, iOS, macOS, Android and Linux. iOS and Android need the field to have the focus, and iOS refuses the direction",
         "removeAllRanges" => "; `removeAllRanges()` clears the selection on macOS",
         "showModal" => "; `showModal(id)` opens a `dialog` and `close(id)` closes it",
         "showPopover" | "hidePopover" | "togglePopover" => "; `showPopover(id)` and `hidePopover(id)` open and close a popover on web, iOS and macOS. On the web `togglePopover(id)` does either",
@@ -820,7 +820,7 @@ const APPEARANCE: &str = concat!(
 fn only_on(name: &str) -> Option<&'static str> {
     if name == "atoms" || name == "atomFaces" {
         return Some(
-            "a Markdown `text` on the web, iOS, macOS and Android, or a `textarea` on the web, iOS and macOS. Use `atoms=\"mention\"` with \
+            "a Markdown `text` on the web, iOS, macOS and Android, or a `textarea` on the web, iOS, macOS and Android. On Android the `textarea` takes no `markup=\"markdown\"` or `atompress`. Use `atoms=\"mention\"` with \
              `atom mention prefix=\"@\" role=\"none\"` to read the label inline on the web. A prefix token needs a matching \
              `atomFaces` entry and trailing whitespace. Omit `markup` for literal text in a `textarea`. Link atoms require `markup=\"markdown\"`. \
              iOS, macOS and Android need a standalone app and `atomFaces`. \

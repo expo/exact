@@ -721,6 +721,40 @@ component App:
         }
 
         #[test]
+        fn a_gesture_keeps_its_timing_when_only_the_timing_changes() {
+            let (mut engine, mut scene) = open_ios(
+                r#"component App:
+  state still = false
+  action toggle:
+    still = !still
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle"
+      box testId="pan" gesture="pan" translate="30px 0px" transition=(still ? "none" : "translate 600ms linear")
+"#,
+            );
+            let pan = find_by_test_id(&mut engine, "pan");
+            let node = find_by_test_id(&mut engine, "toggle");
+            for (step, curve) in [0, u32::MAX, 0].into_iter().enumerate() {
+                if step != 0 {
+                    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                    assert_eq!(engine.run(), Verdict::Accepted);
+                    apply_next(&mut engine, &mut scene);
+                }
+                let pose = scene.row::<exact_scene::Gesture>(pan).unwrap().0;
+                let timing = scene
+                    .row::<exact_scene::Transform>(pan)
+                    .expect("gesture timing")
+                    .0;
+                assert_eq!((pose.tx, timing.tx, timing.transitions), (30., 0., 4));
+                assert_eq!(timing.translate_timing.curve, curve);
+                if curve == 0 {
+                    assert_eq!(timing.translate_timing.duration, 0.6);
+                }
+            }
+        }
+
+        #[test]
         fn photo_release_distinguishes_zero_rotation_from_an_unbound_angle() {
             let (mut engine, scene) = open_ios(
                 r#"component App:

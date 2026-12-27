@@ -1120,11 +1120,21 @@ component App:
   `createDocument(name=, mime=)` from a button press in Contract. Each
   answers a list, which is empty if the person cancels. `types` takes MIME
   types and file name endings, and an empty list allows every file. An
-  ending that Android does not know also allows every file.
+  ending that Android does not know also allows every file. Pass
+  `startIn=folder.id` to open a picker in a folder that the person chose
+  before, or `startIn=document.id` for the folder of a document. If the app
+  can no longer reach it, the picker opens where the person last used it.
 - **Read and write.** Use `readText` and `writeText` for UTF-8 text and
   `readBytes` and `writeBytes` for other files. A read fails above 16 MiB.
   `readText` fails for text in another encoding, since saving it again would
   damage the file. Calls for one document run in order.
+- **Copy long files.** `importDocument(id=, path="app:/data/films/one.mp4")`
+  copies a document of any length into the app's own files, and
+  `exportDocument(id=, path=)` replaces a document with such a file. Neither
+  holds the file in memory. The path starts with `app:/data/`, and
+  `importDocument` makes its folders. If an import fails or the page closes,
+  the app's earlier file stays. To upload the copy, pass its path to
+  [`exactBodyFrom`](https://exact.expo.dev/docs/typescript#send-an-app-file).
 - **Work in a folder.** `listFolder` answers the `documents`, sorted by name.
   While `loading` is true, the provider still fetches more. `addDocument`,
   `addFolder`, `renameDocument` and `removeDocument` change the folder.
@@ -1154,7 +1164,8 @@ session or that the app kept.
 
 A write replaces the whole file and is not atomic. If the app or the
 provider ends in the middle, part of the text can be lost. Keep the draft in
-the app until `writeText` answers `true`. A cloud service may upload it later.
+the app until `writeText` answers `true`, and the app's file until
+`exportDocument` does. A cloud service may upload it later.
 
 ## Send a batch to Supabase on Android
 
@@ -1296,9 +1307,18 @@ TypeScript imports use the declared operation name. Since
 Use `Uint8Array` for bytes. Keep `read` operations, subscriptions,
 published values and view bindings in Contract.
 
-On iOS and macOS, a Swift operation can throw `ModuleCallError.busy`,
-`ModuleCallError.invalidArgument` or `ModuleCallError.permissionDenied`. In an
-app session, check the rejected error's `code` in TypeScript or `Failure.code`
+On iOS and macOS, a Swift operation can throw one of these errors. `exact module
+new` writes the import that they need:
+
+```swift
+import enum ExactModules.ModuleCallError
+
+throw ModuleCallError.busy(resource: "printer")
+throw ModuleCallError.invalidArgument(field: "copies", detail: "Ask for 1 to 99.")
+throw ModuleCallError.permissionDenied(detail: "No access to printers.")
+```
+
+In an app session, check the rejected error's `code` in TypeScript or `Failure.code`
 in Contract for `busy`, `invalidArgument` or `PermissionDenied`. For example,
 offer a retry for `busy`. The resource, field and detail stay private. Other Swift errors have no TypeScript code
 and use `error` in Contract. An iOS background handler receives the same
@@ -1430,7 +1450,10 @@ strings in its events.
 
 For a view prop, you can declare a default in `module.contract` with
 `prop card: Id<Card> = "01"`. Omit the prop to use that ID or pass a typed
-value such as `card=parseId<Card>("02")` to override it.
+value such as `card=parseId<Card>("02")` to override it. The provider always
+gets a value on every host: after `prop paused: boolean = false`, `props.paused`
+is a `Bool` in Swift, not an Optional. For a prop that can be absent, declare
+`prop note: option<string> = null`, which Swift reads as `String?`.
 
 ### Read a picked file in place
 
@@ -1840,7 +1863,7 @@ import against its own `packages` list in `app.json` and its own
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. |
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
-| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot also use a Rust query worker or custom protocol handlers, and [some apps cannot have an `app.ts` beside them](../docs/site/pages/typescript.md#wait-for-a-promise). |
+| Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot also use a Rust query worker or custom protocol handlers, and [some apps cannot have an `app.ts` beside them](https://exact.expo.dev/docs/typescript#wait-for-a-promise). |
 | Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. A module without `windows/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates, `windows-sys` among them. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. `present` operations, published values and views are refused. The app can also have an `app.ts`, though `app.ts` cannot call the module. |
 
 On iOS, an app cannot use its own modules alongside `surfaces` or `worlds` in

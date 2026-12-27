@@ -40,7 +40,8 @@ pub(super) fn try_answer_cold_block_intrinsic(
         || s.writing != Writing::default()
         || s.block.is_some()
         || s.uses_ratio()
-        || s.uses_intrinsic_keyword(0)
+        || s.has_intrinsic_bounds(0)
+        || s.size[0].is_intrinsic_keyword() && !s.fits_content()
         || info.has_text
         || info.has_leaf
         || info.deps.nan_lengths != 0

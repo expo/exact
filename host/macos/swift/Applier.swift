@@ -476,6 +476,7 @@ extension SessionView {
         (view as? SceneTextView)?.backgroundTransition.active == false
           || (type(of: view) == SceneBoxView.self
             && (view as? SceneBoxView)?.backgroundTransition.active == false),
+        !macPanChanged(view, snapshot, id),
         !view.isHidden, !macScaleCollapsed(snapshot, id)
       {
         continue

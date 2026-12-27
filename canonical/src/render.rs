@@ -1,6 +1,6 @@
 use crate::{
-    Corners, Glyph, Group, Image, Item, Page, Quad, RasterKey, Shape,
-    atlas::{Atlas, Place},
+    Corners, Glyph, Group, Image, Item, Outlined, Page, Quad, RasterKey, Shape,
+    atlas::{Atlas, MaskKey, Place},
     lower::{Placed, placed},
 };
 use exact_canonical_text::Mask;
@@ -67,20 +67,18 @@ impl Quad {
     }
 }
 
-impl Glyph {
-    /// The box of the glyph's mask.
-    fn quad(&self, place: Place) -> Quad {
-        let [x, y] = [0, 1].map(|i| (self.origin[i] + place.from[i]) as f32);
-        let [width, height] = place.size.map(|side| side as f32);
-        Quad {
-            outer: Shape {
-                edges: [x, y, x + width, y + height],
-                ..Shape::default()
-            },
-            hole: Shape::default(),
-            group: self.group,
-            colour: self.colour,
-        }
+/// The box of a mask.
+fn masked(origin: [i32; 2], group: u32, colour: [u8; 4], place: Place) -> Quad {
+    let [x, y] = [0, 1].map(|i| (origin[i] + place.from[i]) as f32);
+    let [width, height] = place.size.map(|side| side as f32);
+    Quad {
+        outer: Shape {
+            edges: [x, y, x + width, y + height],
+            ..Shape::default()
+        },
+        hole: Shape::default(),
+        group,
+        colour,
     }
 }
 
@@ -166,6 +164,8 @@ pub struct Renderer {
     /// What the next frame writes: masks of the atlas, and the page's instances.
     masks: Vec<(Place, Mask)>,
     instances: Option<Vec<u8>>,
+    /// An empty frame that holds memory.
+    spare: Frame,
     /// The uniform buffer's bytes as last written.
     uniform: Vec<u8>,
 }
@@ -188,10 +188,22 @@ fn hash(item: &Item) -> u64 {
             glyph.key.hash(&mut out);
             (glyph.origin, glyph.colour).hash(&mut out);
         }
+        Item::Outlined(outlined) => {
+            outlined.outline.hash(&mut out);
+            (outlined.origin, outlined.colour).hash(&mut out);
+        }
     }
     bytes.hash(&mut out);
     out.finish()
 }
+
+const EMPTY: Frame = Frame {
+    commands: vec![],
+    bytes: vec![],
+};
+
+/// The most bytes of a frame that are kept for the next.
+const SPARE: usize = 8 << 20;
 
 fn append(frame: &mut Frame, bytes: &[u8]) -> ByteRange {
     let offset = frame.bytes.len() as u32;
@@ -244,18 +256,19 @@ impl Renderer {
             marks: vec![],
             masks: vec![],
             instances: None,
+            spare: EMPTY,
             uniform: vec![],
         }
     }
 
     /// Draws `page` from the next frame on. Fails, and then draws no page, when it has too many
-    /// groups or its glyphs are more than the largest atlas holds.
+    /// groups or its glyphs and vectors are more than the largest atlas holds.
     pub fn show(&mut self, page: &Page) -> Result<(), String> {
         self.chunks.clear();
         self.covers.clear();
         self.marks.clear();
         self.instances = None;
-        self.glyphs(&page.items)?;
+        self.draw_masks(&page.items)?;
         self.groups.clone_from(&page.groups);
         self.slots.clear();
         let mut slots = vec![None; page.groups.len()];
@@ -264,13 +277,33 @@ impl Renderer {
         let mut data = Vec::with_capacity(page.items.len() * STRIDE as usize);
         let mut marks = Vec::with_capacity(page.items.len());
         for item in &page.items {
-            let (mut quad, mask) = match item {
-                Item::Quad(quad) => (*quad, NO_MASK),
-                Item::Image(image) => (image.quad(), PICTURE),
-                Item::Glyph(glyph) => match self.atlas.places[&glyph.key] {
-                    Some(place) => (glyph.quad(place), place.at[0] | place.at[1] << 16),
-                    None => continue,
-                },
+            let place = MaskKey::of(item).map(|key| self.atlas.places[&key]);
+            let (mut quad, mask) = match (item, place) {
+                (_, Some(None)) => continue,
+                (
+                    Item::Glyph(Glyph {
+                        origin,
+                        group,
+                        colour,
+                        ..
+                    }),
+                    Some(Some(place)),
+                )
+                | (
+                    Item::Outlined(Outlined {
+                        origin,
+                        group,
+                        colour,
+                        ..
+                    }),
+                    Some(Some(place)),
+                ) => (
+                    masked(*origin, *group, *colour, place),
+                    place.at[0] | place.at[1] << 16,
+                ),
+                (Item::Quad(quad), _) => (*quad, NO_MASK),
+                (Item::Image(image), _) => (image.quad(), PICTURE),
+                (Item::Glyph(_) | Item::Outlined(_), None) => unreachable!("they have masks"),
             };
             let at = data.len() as u32 / STRIDE;
             let edges = quad.outer.edges;
@@ -395,12 +428,20 @@ impl Renderer {
         frame
     }
 
+    /// Takes back a frame that was submitted. The next one is made in its memory: a frame that
+    /// writes pictures is large, and allocators keep what is freed of that size.
+    pub fn reuse(&mut self, mut frame: Frame) {
+        let held = self.spare.bytes.capacity()..=SPARE;
+        if held.contains(&frame.bytes.capacity()) {
+            frame.commands.clear();
+            frame.bytes.clear();
+            self.spare = frame;
+        }
+    }
+
     /// A frame that makes what the renderer keeps and does not have yet.
     pub(crate) fn begin(&mut self) -> Frame {
-        let mut frame = Frame {
-            commands: vec![],
-            bytes: vec![],
-        };
+        let mut frame = std::mem::replace(&mut self.spare, EMPTY);
         if !self.ready {
             self.create(&mut frame);
             self.ready = true;
@@ -589,9 +630,9 @@ impl Renderer {
         out
     }
 
-    /// Gives every glyph of `items` a place in the atlas. An atlas that is full starts again,
-    /// with twice the side while it can grow, holding these glyphs alone.
-    fn glyphs(&mut self, items: &[Item]) -> Result<(), String> {
+    /// Gives every mask of `items` a place in the atlas. An atlas that is full starts again,
+    /// with twice the side while it can grow, holding these masks alone.
+    fn draw_masks(&mut self, items: &[Item]) -> Result<(), String> {
         if let Some(new) = self.atlas.add(items) {
             self.masks.extend(new);
             return Ok(());
@@ -606,7 +647,7 @@ impl Renderer {
             }
         }
         self.atlas = Atlas::new(next);
-        Err("the glyphs of this page are more than the largest atlas holds; fix: draw this page with the platform's renderer".into())
+        Err("the glyphs and vectors of this page are more than the largest atlas holds; fix: draw this page with the platform's renderer".into())
     }
 
     /// The handle of the atlas's texture, made again when the atlas has grown.
@@ -647,6 +688,8 @@ impl Renderer {
             .filter_map(|(key, (index, new))| Some((*index, key.size, new.take()?)))
             .collect();
         new.sort_unstable_by_key(|(index, ..)| *index);
+        let bytes = new.iter().map(|(_, _, pixels)| pixels.len()).sum();
+        frame.bytes.reserve_exact(bytes);
         for (index, [width, height], pixels) in new {
             self.create_texture(frame, index, [width, height], Format::Rgba8Unorm);
             let bytes = append(frame, &pixels);

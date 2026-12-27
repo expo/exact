@@ -128,20 +128,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref()?;
         let first = session.target(name)?;
         #[cfg(exact_engine_development)]
-        if self.authored_test() && self.visible_mount(first).is_none() {
-            // Visits can repeat an ID. Keep a covered match for inspection and
+        {
+            // Visits and tabs can repeat an ID. Keep a covered match for inspection and
             // explicit refusal when the active surface has no copy.
-            let mut active = None;
+            let mut named = Vec::new();
             session.for_each_test_identifier(|id, key| {
-                if active.is_none()
-                    && key == name
-                    && id != first
-                    && self.visible_mount(id).is_some()
-                {
-                    active = Some(id);
+                if key == name {
+                    named.push(id);
                 }
             });
-            return active.or(Some(first));
+            if named.len() > 1 && self.visible_mount(first).is_none() {
+                let active = named
+                    .into_iter()
+                    .find(|id| self.visible_mount(*id).is_some());
+                return active.or(Some(first));
+            }
         }
         Some(first)
     }
@@ -318,7 +319,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             ) || cfg!(exact_selection_events)
                 && matches!(kind, E::SelectionChange | E::RangeReplacement);
             let chrome = kind == E::Activate
-                // A native tab opens the menu and takes the drop of the button that it covers.
+                // A native tab opens the menu of the button that it covers. It takes its drop and
+                // hears that the dropped files could not be copied.
                 || matches!(
                     kind,
                     E::Contextmenu
@@ -326,6 +328,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         | E::LocalOver
                         | E::LocalDrop
                         | E::LocalDropPreviewed
+                        | E::FileError
                 )
                 || kind == E::Navigate && scene.row::<exact_scene::Href>(t.node).is_some()
                 || field_event && node.kind == Kind::Field as u32;
@@ -1024,6 +1027,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .dispatch_marked(id, Value::str(value), sample);
                 self.finish_input(id, event_kind, None, result, writes)
             }
+            #[cfg(all(
+                exact_host_appkit,
+                any(not(exact_core_product), exact_file_input, exact_mac_file_drops)
+            ))]
+            NativeEvent::FileError => {
+                if request != 0 || !value.is_empty() {
+                    return Verdict::AppRefused;
+                }
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let file = matches!(
+                    self.view.sites.site(session.core(), id),
+                    Some((Kind::File, _))
+                );
+                let finder = cfg!(exact_mac_file_drops)
+                    && session.reader().get(id).is_some_and(|row| {
+                        crate::transfer::with_drop_policy(&row.properties, |policy, _| {
+                            exact_core_plan::file_drop_filter(policy)
+                        }) == Some(true)
+                    });
+                if !file && !finder {
+                    return Verdict::Dropped;
+                }
+                self.deliver_action(
+                    id,
+                    event_kind,
+                    Some(Value::str(crate::forms::COPY_FAILED)),
+                    writes,
+                )
+            }
             #[cfg(any(not(exact_core_product), exact_file_cancel))]
             NativeEvent::FileCancel => {
                 if request != 0 || !value.is_empty() {
@@ -1339,7 +1373,7 @@ pub(crate) mod input_scroll;
 #[cfg(exact_native)]
 #[path = "gesture_commit.rs"]
 mod gesture_commit;
-#[cfg(all(exact_native, not(exact_core_product)))]
+#[cfg(all(exact_native, exact_layout_pan))]
 pub(super) use gesture_commit::pan_off;
 
 #[cfg(any(

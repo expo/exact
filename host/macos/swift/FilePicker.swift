@@ -17,6 +17,10 @@ final class MacFilePicker: NSButton {
 
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    refusesFirstResponder ? nil : super.hitTest(point)
+  }
+
   func resetForRecycle(newId: UInt32) {
     close()
     host = nil
@@ -99,7 +103,11 @@ final class MacFilePicker: NSButton {
       } catch {
         guard let input = self?.take(back: panel), input.owner != nil, let window = input.window
         else { return }
-        await NSAlert(error: error).beginSheetModal(for: window)
+        if input.flags & 256 != 0 {
+          input.post([.fileerror], "")
+        } else {
+          await NSAlert(error: error).beginSheetModal(for: window)
+        }
       }
     }
   }

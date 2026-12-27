@@ -57,7 +57,8 @@ fn every_plan_writer_takes_the_destination_lock_and_replaces_the_package_record(
         assert_eq!(std::fs::read(&plan).unwrap(), original.0);
         assert!(!sidecar.exists());
     }
-    drop(lock);
+    // A program that another test is starting can still hold a copy of the file.
+    lock.unlock().unwrap();
     app.run(BUILD, 0);
     let bytes = std::fs::read(&plan).unwrap();
     let record: Value = serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();

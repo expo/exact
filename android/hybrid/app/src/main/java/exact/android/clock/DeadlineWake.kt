@@ -18,7 +18,8 @@ import kotlin.math.ceil
  *   drains never churn the looper queue.
  * - `onPause()` / `onDestroy()` increment a lifecycle generation and cancel the pending
  *   callback immediately; queued owner-thread wakes from before the pause are rejected by
- *   generation check (`P12`), and Rust's live clock freezes across backgrounding.
+ *   generation check (`P12`). The session's clock goes on, so a timer that comes due while
+ *   the Activity is paused fires once in [onResume].
  * - A frame timer's wake is the display's next frame, and [framed] keeps the display at its
  *   fastest rate while one runs. [FrameHint] keeps the owner thread fast enough for that rate.
  *   Each beat asks for the frame after it: a request made when the turn ends can come too late
@@ -153,25 +154,16 @@ internal class DeadlineWake(
         Choreographer.getInstance().postFrameCallback(onDisplayFrame)
     }
 
-    /** Cancel any pending wake callback and freeze the session live clock while backgrounded. */
+    /** Cancel any pending wake callback. */
     fun onPause() {
         synchronized(lock) {
             paused = true
             lifecycleGen++
             clearLocked()
         }
-        owner.post {
-            val h = handleProvider()
-            if (h != 0L) {
-                try {
-                    Native.setClockPaused(h, true)
-                } catch (_: UnsatisfiedLinkError) {
-                }
-            }
-        }
     }
 
-    /** Resume the session live clock and re-arm on the owner thread if a timer is due. */
+    /** Re-arm on the owner thread if a timer is due. */
     fun onResume() {
         val gen: Long
         synchronized(lock) {
@@ -181,14 +173,7 @@ internal class DeadlineWake(
         }
         owner.post {
             if (!isGenerationActive(gen)) return@post
-            val h = handleProvider()
-            if (h != 0L) {
-                try {
-                    Native.setClockPaused(h, false)
-                } catch (_: UnsatisfiedLinkError) {
-                }
-                syncOnOwner(h)
-            }
+            syncOnOwner(handleProvider())
         }
     }
 

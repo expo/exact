@@ -52,6 +52,14 @@ pub fn hears_pan(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| h.event == EventKind::Pan)
 }
 
+/// Only a pan whose dataset can switch it off needs the condition reader.
+pub fn conditional_pan(plan: &Plan) -> bool {
+    plan.strings.iter().any(|key| key == "exact-pan")
+        && crate::native_tables::listeners(plan, EventKind::Pan).any(|(_, node)| {
+            dataset_key::<false>(plan, &node, "exact-pan", None) != Some(DatasetKey::Absent)
+        })
+}
+
 pub(crate) fn owns_drag(plan: &Plan, node: &NodesRow) -> bool {
     may_have_gesture(plan, node)
         || node_bindings(plan, node).any(|b| {
