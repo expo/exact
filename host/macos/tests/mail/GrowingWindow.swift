@@ -348,6 +348,49 @@ extension ExactMacAppDelegate {
     let heading = layout.textLayoutFragment(for: layout.documentRange.location)
     precondition((heading?.layoutFragmentFrame.height ?? 0) > 22.75)
 
+    let preview = MacAreaView(nodeId: 0, frame: NSRect(x: 0, y: 0, width: 200, height: 340))
+    host.addSubview(preview)
+    defer { preview.removeFromSuperview() }
+    let face = NSFont.systemFont(ofSize: 15)
+    MacMarkdownEditor.configure(preview, face, .labelColor, enabled: true)
+    guard let book = preview.textLayoutManager, let content = book.textContentManager,
+      let text = preview.textStorage
+    else { fatalError("missing Markdown editor") }
+    for marker in ["- ", "10. ", "- [x] ", ""] {
+      let fenced = !marker.isEmpty
+      let block = fenced ? "```\nlet a = 1\nlet b = 2\n```\n" : "let a = 1\nlet b = 2\n"
+      let source = marker + "Ask both teams which list they keep and where.\n\n" + block + "plain"
+      let code = (source as NSString).range(of: "let a").location
+      preview.applyControlledValue(source)
+      until("Markdown list and code styles") {
+        let word = text.attribute(.font, at: marker.utf16.count, effectiveRange: nil) as? NSFont
+        let font = text.attribute(.font, at: code, effectiveRange: nil) as? NSFont
+        return word == face && font?.isFixedPitch == fenced
+      }
+      preview.layoutSubtreeIfNeeded()
+      book.ensureLayout(for: book.documentRange)
+      func fragment(_ offset: Int) -> NSTextLayoutFragment {
+        let start = content.location(book.documentRange.location, offsetBy: offset)!
+        return book.textLayoutFragment(for: start)!
+      }
+      let image = preview.bitmapImageRepForCachingDisplay(in: preview.bounds)!
+      preview.cacheDisplay(in: preview.bounds, to: image)
+      let lines = fragment(0).textLineFragments
+      guard lines.count >= 2 else { fatalError("Markdown did not wrap after \(marker)") }
+      let first =
+        lines[0].typographicBounds.minX + lines[0].locationForCharacter(at: marker.utf16.count).x
+      let next = lines[1].typographicBounds.minX
+      func shaded(_ index: Int) -> Bool {
+        let y = preview.textContainerOrigin.y + fragment(index).layoutFragmentFrame.midY
+        let row = Int(y * CGFloat(image.pixelsHigh) / preview.bounds.height)
+        return image.colorAt(x: image.pixelsWide * 9 / 10, y: row)!.alphaComponent > 0
+      }
+      let panel = [shaded(0), shaded(code), shaded(code + 10), shaded(text.length - 1)]
+      guard abs(first - next) < 1, panel == [false, fenced, fenced, false] else {
+        fatalError("Markdown \(marker) wraps at \(next), first word at \(first), panel \(panel)")
+      }
+    }
+
     let probe = PasteArea(nodeId: id, frame: NSRect(x: 0, y: 0, width: 200, height: 80))
     host.addSubview(probe)
     defer { probe.removeFromSuperview() }

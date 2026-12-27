@@ -65,6 +65,7 @@ class MacGrowingArea: MacGrowingBase {
     let styled = grows || line != nil
     if styled, defaultParagraphStyle != paragraph {
       defaultParagraphStyle = paragraph
+      formatting?.refresh()
     }
     // A zero kern disables the font's own kerning, which layout counts.
     let kern = style.flatMap { $0.spacing == 0 ? nil : CGFloat($0.spacing) as NSNumber }
@@ -85,7 +86,10 @@ class MacGrowingArea: MacGrowingBase {
       }
     }
     for (key, value) in attributes {
-      if let storage = textStorage { apply(key, value, to: storage) }
+      // Markdown copies the line metrics into each paragraph's own indentation.
+      if let storage = textStorage, key != .paragraphStyle || formatting == nil {
+        apply(key, value, to: storage)
+      }
       if typingAttributes[key] as? NSObject != value { typingAttributes[key] = value }
     }
     if let prompt = placeholderField, prompt.superview != nil, prompt.layer?.opacity == 1 {
