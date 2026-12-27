@@ -184,9 +184,9 @@ pub(in crate::desktop) enum Action {
     Contact(Target, Box<exact_engine_api::Contact>),
     #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
-    /// Press a status item or a row of its menu: its node and generation.
+    /// Press a status item or a row of its menu: the era of its item, its node and generation.
     #[cfg(feature = "tray")]
-    Status(u32, u32),
+    Status(u64, u32, u32),
     /// The window hid behind its status item, or came back for this many times.
     #[cfg(feature = "tray")]
     Kept(bool, u16),

@@ -275,9 +275,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             _ => None,
         };
         // Which of its two handlers hears the end of a press is known at delivery.
-        #[cfg(exact_pointer_events)]
+        #[cfg(any(exact_host_appkit, exact_pointer_events))]
         let ends_press = matches!(kind, E::PointerUp | E::PointerCancel);
-        #[cfg(not(exact_pointer_events))]
+        #[cfg(not(any(exact_host_appkit, exact_pointer_events)))]
         let ends_press = false;
         let id = self.displayed(target, |scene, t| {
             let Some(item) = Self::mounted_item(scene, t) else {
@@ -1017,7 +1017,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             NativeEvent::ScrollSnapChange => {
                 self.dispatch_snap_change(target, request, value, writes)
             }
-            #[cfg(exact_pointer_events)]
+            #[cfg(any(exact_host_appkit, exact_pointer_events))]
             NativeEvent::PointerUp | NativeEvent::PointerCancel => {
                 self.dispatch_press_end(target, kind, value, writes)
             }
@@ -1425,7 +1425,7 @@ mod contact;
     )
 ))]
 pub(super) fn pointer_record(
-    pointer: &str,
+    (pointer, id): (&str, f64),
     [x, y]: [f64; 2],
     [client_x, client_y]: [f64; 2],
     button: f64,
@@ -1438,7 +1438,7 @@ pub(super) fn pointer_record(
     let mut fields = Vec::with_capacity(13);
     fields.extend([x, y, button, buttons, pressure].map(Value::Number));
     fields.push(Value::str(pointer));
-    fields.extend([1., client_x, client_y].map(Value::Number));
+    fields.extend([id, client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
     fields.extend(optional);
     Value::record(fields)
