@@ -461,7 +461,7 @@ type Reading = {
 }
 component App:
   state count = 0
-  resource reading = readClock() with count as shape Reading else empty()
+  resource reading = readClock() with count as shape Reading else empty() transient
   action tick:
     count = count + 1
   task changed key=1:
@@ -512,6 +512,7 @@ component App:
     let poll_adm = DYNAMIC.admit(&poll_plan).unwrap();
     assert_eq!(poll_adm.used.get("table.timer_delays"), Some(&1));
     assert_eq!(poll_adm.used.get("resources.context"), Some(&1));
+    assert_eq!(poll_adm.used.get("resources.transient"), Some(&1));
     assert!(poll_adm.missing.is_empty(), "{:?}", poll_adm.missing);
     keys.extend(
         poll_adm

@@ -879,11 +879,11 @@ internal interface OwnerGate { fun post(block: Runnable): Boolean }
     host
 }
 
-/// `build.sh` compiles an app's modules against the host classes it lists, not against the host.
+/// `host-products.sh` lists the host classes that an app's modules compile against.
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
 fn generated_calls_compile_against_the_listed_host_classes() {
-    let script = include_str!("../../hybrid/build.sh");
+    let script = include_str!("../../hybrid/host-products.sh");
     let start = script.find("mkdir -p \"$nv_stage/api/").unwrap();
     let end = script[start..].find("(cd \"$nv_stage/api\"").unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

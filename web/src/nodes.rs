@@ -402,7 +402,10 @@ pub(crate) fn input_attributes(
     if tag == "iframe" {
         emit("referrerpolicy", "no-referrer");
     } else if tag == "exact-preview" && plan.node(id).node_type == NodeType::WebView as u8 {
-        emit("data-exact-preview", "");
+        emit(
+            "data-exact-preview",
+            crate::preview::marker(plan, &plan.node(id)),
+        );
     }
     crate::height_drag::attributes(plan, id, |name, target| emit(name, &target.to_string()));
     if let Some(name) = crate::press_haptic::marker(plan, id, tag) {

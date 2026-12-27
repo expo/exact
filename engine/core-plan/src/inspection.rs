@@ -905,6 +905,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 {
                     Some("handlers.error-target")
                 }
+                event if reports && apple && event == native_tables::SEEK_EVENT.0 => {
+                    (!player || native_tables::is_audio(p, &n)).then_some("handlers.seeked-target")
+                }
                 event if reports && uikit && native_tables::buffer_event(event) => {
                     (!native_tables::is_audio(p, &n)).then_some("handlers.audio-target")
                 }

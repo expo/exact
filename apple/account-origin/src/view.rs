@@ -317,13 +317,14 @@ entry!(exact_account_view_native_decision(s, out: *mut exact_scene::NativeDecisi
 });
 
 #[cfg(exact_native)]
-entry!(exact_account_view_set_presented_dialogs(s, nodes: *const u32, count: usize) -> () {
+entry!(exact_account_view_set_presented_dialogs(s, nodes: *const u32, count: usize, snapshot: *const c_void) -> () {
     let open = if count == 0 || nodes.is_null() {
         &[]
     } else {
         slice::from_raw_parts(nodes, count)
     };
     s.call(|engine| {
+        engine.report_modal_panels(exact_apple_session::modal_panels(snapshot));
         engine.set_presented_dialogs(open);
         Ok(())
     });

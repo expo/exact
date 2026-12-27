@@ -73,19 +73,22 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 #[test]
 fn origin_archive_matches_the_swift_readers() {
     let out = tempfile::tempdir().unwrap();
-    for (press_detail, context_events, access_focus, background_layers, popover) in [
-        (false, false, false, false, false),
-        (true, false, false, false, false),
-        (false, true, false, false, false),
-        (false, false, true, false, false),
-        (false, false, false, true, false),
-        (true, false, false, false, true),
+    for (press_detail, context_events, access_focus, background_layers, popover, apple_backdrop) in [
+        (false, false, false, false, false, false),
+        (true, false, false, false, false, false),
+        (false, true, false, false, false, false),
+        (false, false, true, false, false, false),
+        (false, false, false, true, false, false),
+        (true, false, false, false, true, false),
+        (false, false, false, false, false, true),
     ] {
         let mut hooks = swift_hooks::SwiftHooks {
             press_detail,
             context_events,
             access_focus,
             background_layers,
+            alerts: true,
+            apple_backdrop,
             popover_side: popover,
             popover_anchor: popover,
             ..Default::default()
@@ -108,7 +111,7 @@ fn origin_archive_matches_the_swift_readers() {
             slider_limits: false,
             suggestions: false,
         };
-        let native = press_detail || context_events || access_focus;
+        let native = press_detail || context_events || access_focus || apple_backdrop;
         let catalogue = if native { "rust-native" } else { "rust" };
         let mut command = |list_selection, images| {
             selected.list_selection = list_selection;
@@ -136,6 +139,7 @@ fn origin_archive_matches_the_swift_readers() {
             assert_ne!(directory(false), directory(true));
         }
         assert_eq!(swift.contains("tapCount"), press_detail);
+        assert_eq!(swift.contains("func paintDialogBackdrop("), apple_backdrop);
         for (flag, selected) in [
             ("exact_press_detail", press_detail),
             ("-press-detail", press_detail),
@@ -145,6 +149,8 @@ fn origin_archive_matches_the_swift_readers() {
             ("-access-focus", access_focus),
             ("exact_background_layers", background_layers),
             ("-background-layers", background_layers),
+            ("exact_apple_backdrop", apple_backdrop),
+            ("-apple-backdrop", apple_backdrop),
             ("exact_popover_side", popover),
             ("-popover-side", popover),
             ("exact_popover_anchor", popover),
