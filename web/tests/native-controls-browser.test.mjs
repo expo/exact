@@ -583,7 +583,7 @@ async function suggestions(e, send) {
   expect(await picture()).not.toBe(marked);
   await e(`${slider}.setAttribute('list', document.querySelector('datalist').id)`);
   expect(await picture()).toBe(marked);
-  expect(await e(`[...document.querySelectorAll('datalist')].map(n => n.getClientRects().length)`)).toEqual([0, 0]);
+  expect(await e(`[...document.querySelectorAll('datalist')].map(n => n.getClientRects().length)`)).toEqual([0, 0, 0, 0, 0]);
   expect(await offered('goal')).toEqual(['5', '10', '15', '20', '25']);
   // A mark moves nothing: each key moves by the step, and the ends hold.
   await e(`${slider}.focus()`);
@@ -600,6 +600,16 @@ async function suggestions(e, send) {
   await e(`document.querySelector('[data-testid=fruit]').focus()`);
   await send('Input.insertText', {text: 'Quince'});
   expect(await chosen()).toBe('5 minutes, Quince');
+  // The browser's own picker offers the values. Its choice reaches the app as a typed one does.
+  for (const [id, type, values] of [
+    ['day', 'date', ['2026-12-24', '2026-12-31']], ['time', 'time', ['09:00', '18:30']], ['ink', 'color', ['#112233', '#abcdef']],
+  ]) {
+    const field = `document.querySelector('[data-testid=${id}]')`;
+    expect(await e(`[${field}.type, ${field}.list.id]`)).toEqual([type, id + 's']);
+    expect(await offered(id)).toEqual(values);
+    await e(`(n => { n.value = n.list.options[1].value; for (const type of ['input', 'change']) n.dispatchEvent(new Event(type, {bubbles: true})); })(${field})`);
+    expect(await e(`document.querySelector('[data-testid=${id}s]').textContent`)).toBe(values[1]);
+  }
 }
 test('a slider and a text field offer the suggestions of their datalists', () => page('suggestions', suggestions));
 test('a field that lost its list is refused', () =>

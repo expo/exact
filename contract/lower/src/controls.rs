@@ -264,8 +264,8 @@ pub(crate) fn check_neutral_value(
     Ok(())
 }
 
-/// HTML's `list` names suggestions for a range or a text field, and does not apply to a password or
-/// a hidden input. A browser offers them for a date, a time or a colour too, which is not admitted.
+/// HTML's `list` does not apply to a password, a hidden input or a checkbox
+/// (<https://html.spec.whatwg.org/multipage/input.html#attr-input-list>).
 pub(crate) fn check_suggestions(
     tag: &str,
     control: Option<&str>,
@@ -274,7 +274,7 @@ pub(crate) fn check_suggestions(
     // `control` has no name for these: the compiler reads each as a text field.
     fn without(value: &Expr) -> Option<&str> {
         match value {
-            Expr::Str(kind, _) => ["password", "hidden", "color"]
+            Expr::Str(kind, _) => ["password", "hidden"]
                 .iter()
                 .any(|k| kind.eq_ignore_ascii_case(k))
                 .then_some(kind),
@@ -292,9 +292,9 @@ pub(crate) fn check_suggestions(
         _ if tag != "input" => {
             format!("`list` names the `datalist` of an `input`, not of `{tag}`")
         }
-        Some("range") => return Ok(()),
+        Some("range" | "date" | "time" | "datetime-local") => return Ok(()),
         Some("stepper") => "a stepper has no track to mark. Remove `list`, or remove `appearance=\"-exact-stepper\"` to show a slider".into(),
-        Some(kind) => format!("`list` works on a text field and on `input type=\"range\"`, not on `type=\"{kind}\"`"),
+        Some(kind) => format!("`list` works on a text, range, date, time or colour field, not on `type=\"{kind}\"`"),
         None => return Ok(()),
     };
     err("lower-attr-tag", why, a.span)
