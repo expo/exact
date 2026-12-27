@@ -725,8 +725,8 @@ name. On macOS, start the program from Swift in a module of your own, with
 ## Highlight the spoken text
 
 Run `exact module install speech-synthesis`. Start speech from a button
-and pass the language of the text as a BCP 47 tag. A new call replaces
-the current utterance, even while the voice loads. The `speech` module
+and pass the language of the text as a BCP 47 tag. By default a call replaces
+all speech, even while the voice loads. The `speech` module
 is for microphone input.
 
 ```contract
@@ -747,13 +747,20 @@ component Reader:
         text `Start ${word.charIndex}, length ${word.charLength}`
 ```
 
-`speak` returns a fresh `id`. The latest sample gives that ID in
-`word.utterance`. Use `word.charIndex` and `word.charLength` to paint a
+To prepare the next sentence while the first plays, call
+`speak(text="本を読む", lang="ja-JP", queue=true)`. Each call returns a
+fresh `id`. Match `word.utterance` to that ID to highlight the sentence
+when the voice starts it, even if the voice gives no word ranges. The
+previous mark stays until the next sentence starts or the queue empties.
+`cancelSpeech()` stops the whole queue. A dictionary pronunciation can
+replace it by omitting `queue`.
+
+Use `word.charIndex` and `word.charLength` to paint a
 highlight over the original string without moving the selection. Both
 count UTF-16 code units. In `🍵を飲む`, start 2 and length 1 select `を`.
 
-Clear the highlight when the length is zero. Stop, completion and errors
-clear the ID too. The voice chooses the boundaries. Some browsers and
+Clear the word highlight when the length is zero. An empty ID means
+no sentence is highlighted. The voice chooses the boundaries. Some browsers and
 Android engines speak without reporting a usable range. On the web,
 canceling this module’s active utterance clears the window’s speech
 queue. Calling `cancelSpeech()` while the module is idle leaves the
@@ -818,7 +825,7 @@ starts from the normal speed again. A voice can have limits of its own:
 on iOS and macOS the slowest is about half the normal speed and the
 fastest about four times.
 
-A module installed before `rate` and `speechSynthesisEnd` were added needs
+A module installed before `queue` was added needs
 the new files. Take `local/speech-synthesis` out of `packages`, move
 `modules/speech-synthesis` away and install it again.
 

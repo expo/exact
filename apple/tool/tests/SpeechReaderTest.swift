@@ -34,7 +34,8 @@ struct AVSpeechSynthesisVoice {
 class AVSpeechUtterance {
   var voice: AVSpeechSynthesisVoice?
   var rate: Float = 0.5
-  init(string: String) {}
+  let speechString: String
+  init(string: String) { speechString = string }
 }
 
 class AVSpeechSynthesizer {
@@ -55,6 +56,7 @@ struct ReadAlong {
     let reader = SpeechReader()
     var states = reader.states().makeAsyncIterator()
     let idle = await states.next()!
+    precondition(idle.utterance.isEmpty)
     var lookups = AVSpeechSynthesisVoice.started.stream.makeAsyncIterator()
     let stalled = Task { try await reader.speak("stalled", lang: "blocked") }
     await lookups.next()
@@ -75,6 +77,8 @@ struct ReadAlong {
       precondition(
         state == SpeechSynthesisState(utterance: id, charIndex: start, charLength: length))
     }
+    await check()
+    reader.speechSynthesizer(voice, didStart: old)
     range(old, 2, 1)
     range(old, 0, 1)
     range(old, 1, 2)
@@ -83,6 +87,7 @@ struct ReadAlong {
     let next = try await reader.speak("本を読む", lang: "ja-JP")
     precondition(next.id != first.id)
     let current = voice.spoken[1]
+    reader.speechSynthesizer(voice, didStart: current)
     range(current, 3, 1)
     range(old, 0, 2)
     reader.speechSynthesizer(voice, didFinish: old)
@@ -105,14 +110,38 @@ struct ReadAlong {
 
     let pending = Task { try await reader.speak("pending", lang: "blocked") }
     await lookups.next()
-    let waiting = await states.next()!
-    precondition(!waiting.utterance.isEmpty)
+    await check()
     pending.cancel()
     guard case .failure(is CancellationError) = await pending.result else { fatalError() }
-    let cancelled = await states.next()
-    precondition(cancelled == idle)
+    await check()
     AVSpeechSynthesisVoice.unblock.signal()
+    let a = try await reader.speak("A", lang: "en")
+    let one = voice.spoken.last!
+    reader.speechSynthesizer(voice, didStart: one)
+    range(one, 0, 1)
+    let b = try await reader.speak("B", lang: "en", queue: true)
+    let two = voice.spoken.last!
+    precondition(two !== one)
+    await check(a.id, 0, 1)
+    async let bEnd = reader.end(of: b.id)
+    reader.speechSynthesizer(voice, didFinish: one)
+    let finished = try await reader.end(of: a.id)
+    precondition(finished.error == nil)
+    await check(a.id, 0, 1)
+    reader.speechSynthesizer(voice, didStart: two)
+    await check(b.id)
+    let c = try await reader.speak("C", lang: "en", queue: true)
+    let three = voice.spoken.last!
+    reader.stop()
+    reader.speechSynthesizer(voice, didStart: three)
+    reader.speechSynthesizer(voice, didFinish: two)
+    await check()
+    let interrupted = try await bEnd
+    let skipped = try await reader.end(of: c.id)
+    precondition(interrupted.error == "interrupted" && skipped.error == "canceled")
     reader.close()
+    let stopped = await states.next()
+    precondition(stopped == idle)
     let end = await states.next()
     precondition(end == nil)
     try await endings()
