@@ -43,6 +43,13 @@ internal data class ListReport(
             PlacementNative.answer(h, revision, id, generation, sequence, epoch, run, applied, offset, cancelled)
         }
     }
+
+    /** The offsets between which core needs no report, or an empty range if it needs each. */
+    fun quiet(h: Long): FloatArray {
+        val range = floatArrayOf(Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)
+        Native.quietInterval(h, id, range)
+        return range
+    }
 }
 
 internal class ListPlacement {
@@ -350,8 +357,14 @@ internal class ListPlacement {
         }
     }
 
-    fun delivered(scene: SceneState, report: ListReport) {
+    fun delivered(scene: SceneState, report: ListReport, quiet: FloatArray? = null) {
         val state = mounts[report.id] ?: return
+        if (quiet != null) {
+            scene.nodes[report.id]?.takeIf { it.generation == report.generation }?.let {
+                it.quietLo = quiet[0]
+                it.quietHi = quiet[1]
+            }
+        }
         when {
             state.restReport === report -> state.restReport = null
             state.liveReport === report -> state.liveReport = null

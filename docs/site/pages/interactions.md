@@ -892,7 +892,7 @@ component Slides:
 - "In view" means inside the nearest scroller around the element, or inside the window when there is none. A box with `overflow="hidden"` counts as a scroller.
 - `intersect-margin` makes that area larger or smaller, with one to four px or % lengths. `"200px 0px"` reports an element 200 pixels early. `"0px -50%"` leaves only the vertical line in the middle, so the slide on that line is the current one. The value is written out in the app and cannot follow state.
 - An element that only touches the edge of the area is in view, with a ratio of 0. Slides that are as wide as their scroller always touch it, so give them a margin as above.
-- The web, macOS and standalone iOS apps send `intersect`. `exact check` refuses it for Android, Linux and Windows. `exact test` accepts it and never runs its action.
+- The web, macOS and standalone iOS apps send `intersect`. `exact check` refuses it for Android, Linux and Windows. For the rows of a list on Android, [read their keys](#know-which-rows-show). `exact test` accepts it and never runs its action.
 
 ### Pull to refresh
 
@@ -1016,6 +1016,32 @@ component Groceries:
 - The web measures the list, so its `height` or `max-height` can be computed, as in `height=max(180, screen.height - 200)`, or a percentage of a parent that has a height. If the parent has no height, a percentage sets no limit and every row stays mounted.
 - The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. A negative or computed `margin-block` also keeps every row mounted.
 - To window rows with `min-height` or `max-height`, use literal pixel values. For a height cap, set `overflow="hidden"` if clipping is acceptable. Images can use a cap on their own. If you set `height`, use literal pixels too. A plain view or text row can also vary in height when it has no vertical margins or height limits and the list has no vertical border. Avoid percentage heights because a windowed row cannot size itself against the list.
+
+### Know which rows show
+
+On the web and Android, `exactGeometry` reports the keys of the rows that show in a virtualized list. Use it to mark messages as read or to fetch the details of the rows on the screen:
+
+```contract
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+
+component Words:
+  state words = ["apple", "bread", "cheese", "dates"]
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    column gap=8:
+      text (seen.scroll?.visibleKeys ?? []).join(", ")
+      list id="words" virtualized=true height=120 estimated-item-height=40:
+        for word in words key=word:
+          text word
+```
+
+- The first argument is the `id` of the list. `threshold` is the share of a row's area that has to show, a number from 0 to 1 written in place. Without it, any part of a row counts.
+- The keys are in the order of the list. They change when a row comes into view or leaves it, by a scroll, an edit or a change of size. The first keys come with the first layout, and `scroll` is `none` until then and while the list is not in the view.
+- A row shows where neither the list nor a scroller or a clipping box around it cuts it off. A row without height never shows, and neither does one that the list only holds ready.
+- Declare `visibleKeys` as `string[]`, or as `number[]` for a `for` with number keys. Read other fields of `scroll` with a second resource.
+- `exact test` has no layout. `scroll` is `none` there.
+- `exact check` refuses `visibleKeys` for iOS, macOS, Linux and Windows. On iOS and macOS, put [`intersect`](#know-when-an-element-comes-into-view) on each row. On Linux, the `scroll` event reports the first row as `firstVisibleKey`.
 
 ### Let people swipe a card to delete it
 

@@ -1332,6 +1332,16 @@ impl Session {
             .map(|(lo, hi)| (lo as f32, hi as f32))
     }
 
+    /// The same for a canvas that asks between two scenes. The next scene then carries the
+    /// interval only if it differs from this one.
+    pub fn hand_quiet_interval(&mut self, node: u32) -> Option<(f32, f32)> {
+        let quiet = self.quiet_interval(node);
+        if let Some(sent) = self.prev_quiet.get_mut(&node) {
+            (sent.0, sent.1) = quiet.unwrap_or((f32::INFINITY, f32::NEG_INFINITY));
+        }
+        quiet
+    }
+
     /// Publish a newer bounded JSON snapshot for a named embedded surface
     /// (e.g. `exactSurface("world")` in `apps/plant-life`, LLP 1221.000 D4.3).
     pub fn set_surface_record(&mut self, name: &str, json: &str) -> bool {

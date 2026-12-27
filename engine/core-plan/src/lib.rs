@@ -261,6 +261,8 @@ pub fn unmounted_geometry(
     geometry::checked(plan, row, Some(geometry::project))
 }
 
+pub use state::geometry::visible_rows;
+
 /// Maximum number of due items a single clock advance may fire.
 pub const TIMER_FIRE_LIMIT: usize = 4096;
 
@@ -947,6 +949,8 @@ impl Links {
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && matches!(key, "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.compositionend"))
                 .or_else(|| metadata(host == AdmissionHost::AndroidCanvas && key == "handlers.event.compositionstart"))
+                // A test has no layout and reads `none`.
+                .or_else(|| metadata((host == AdmissionHost::AndroidCanvas || authored && !cfg!(exact_native)) && key == support::VISIBLE_KEYS))
                 .or_else(|| metadata(PASTES && apple && key == "handlers.event.paste"))
                 .or_else(|| metadata(SCROLL_METRICS && apple && key == "stdlib.scrollMetrics"))
                 .or_else(|| metadata(RANGE_FRAMES && apple && key == "stdlib.rangeFrame"))

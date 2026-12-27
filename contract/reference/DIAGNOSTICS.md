@@ -2789,6 +2789,23 @@ component A:
 sendGameMessage needs a literal canvas name, a literal nonempty topic and a payload, with an optional string request ID
 ```
 
+### `type-geometry-argument`
+
+```contract
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", 0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:42 [type-geometry-argument] after the element's id, `exactGeometry` takes one more argument, by its name: `threshold=0.5`, the share of a row that has to show before `scroll.visibleKeys` holds its key
+```
+
 ### `type-geometry-outside-action`
 
 ```contract
@@ -2801,6 +2818,23 @@ component A:
 
 ```text
 2:14 [type-geometry-outside-action] `frame` reads layout, which only an action may do: a derive, a view or a `fn` that read it would feed layout back into the tree it lays out
+```
+
+### `type-geometry-threshold`
+
+```contract
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=50) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:42 [type-geometry-threshold] `threshold` is a number from 0 to 1 written in place, such as `threshold=0.5` for half of a row. Without it, any part of a row counts
 ```
 
 ### `type-handler-action`
@@ -9557,6 +9591,23 @@ component App:
 
 ```text
 6:7 [lower-virtualized-list-slot] `virtualized=true` `list` only accepts `@rows` and `@empty`; place headers, sticky bars, or footers outside the virtualized `list` or omit `virtualized=true`
+```
+
+### `lower-visible-keys`
+
+```contract
+type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:3 [lower-visible-keys] `visibleKeys` is declared `number[]`, and the `for` of the list "words" is keyed by a string. Declare `visibleKeys: string[]`
 ```
 
 ### `lower-void`

@@ -25,7 +25,8 @@ internal object PlacementStub {
     val live get() = false
     val resting get() = false
     val sequence: Int? get() = null
-    fun delivered(scene: SceneState, report: PlacementStub) {}
+    fun quiet(h: Long): FloatArray? = null
+    fun delivered(scene: SceneState, report: PlacementStub, quiet: FloatArray? = null) {}
     fun attach(deliver: (PlacementStub) -> Unit, invalidate: (SceneNode) -> Unit) {}
 }
 internal object PlacementNative {

@@ -163,17 +163,30 @@ pub(super) fn check_reveal(view: &[Node], args: &[Option<&Expr>]) -> Result<(), 
         row,
         Some(Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::Template(..))
     );
+    if has_virtual_list(view, target, needs_row) {
+        return Ok(());
+    }
+    let location = if needs_row {
+        " inside a row (or remove `row=`)"
+    } else {
+        ""
+    };
+    err("type-scroll-into-view", format!("a keyed reveal needs a `list virtualized=true` with `id={target:?}`{location}. To reveal an element, use `scrollIntoView({target:?})` without a key"), *span)
+}
+
+/// Whether the view can hold a virtualized list with this id, inside a row if `in_a_row`.
+pub(super) fn has_virtual_list(view: &[Node], target: &str, in_a_row: bool) -> bool {
     let mut stack = vec![(view, false)];
     while let Some((nodes, in_row)) = stack.pop() {
         for node in nodes {
             match node {
-                Node::Children { .. } | Node::Slot { .. } => return Ok(()),
+                Node::Children { .. } | Node::Slot { .. } => return true,
                 Node::Element { tag, attrs, .. }
-                    if is_virtual_list(tag, attrs) && (!needs_row || in_row) =>
+                    if is_virtual_list(tag, attrs) && (!in_a_row || in_row) =>
                 {
                     if let Some(id) = literal(attrs, "id") {
                         if crate::routes::matches_id(&id.value, target) != Some(false) {
-                            return Ok(());
+                            return true;
                         }
                     }
                 }
@@ -189,12 +202,7 @@ pub(super) fn check_reveal(view: &[Node], args: &[Option<&Expr>]) -> Result<(), 
             );
         }
     }
-    let location = if needs_row {
-        " inside a row (or remove `row=`)"
-    } else {
-        ""
-    };
-    err("type-scroll-into-view", format!("a keyed reveal needs a `list virtualized=true` with `id={target:?}`{location}. To reveal an element, use `scrollIntoView({target:?})` without a key"), *span)
+    false
 }
 
 fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a Attr> {
@@ -804,6 +812,9 @@ impl Lowerer<'_> {
         if matches!(opt.value, Expr::Bool(false, _)) {
             return Ok(());
         }
+        if let Some(id) = literal(attrs, "id") {
+            self.check_visible_keys(&id.value, children, scope)?;
+        }
         let row = row_list(attrs);
         self.collection_axis(attrs, row, span, scope)?;
         // Computed bounds are checked by the bake's measured-layout lint.
@@ -912,13 +923,8 @@ impl Lowerer<'_> {
         }
     }
 
-    /// A number never names a row keyed by a string (LLP 1010 §6.11).
-    fn check_row_keys(
-        &self,
-        keep: &Attr,
-        children: &[Node],
-        scope: &Scope,
-    ) -> Result<(), LowerError> {
+    /// The type of the key of a list's one `for`.
+    pub(super) fn row_key(&self, children: &[Node], scope: &Scope) -> Option<Ty> {
         let [Node::Each {
             var,
             index,
@@ -927,8 +933,28 @@ impl Lowerer<'_> {
             ..
         }] = children
         else {
-            return Ok(());
+            return None;
         };
+        let shapes = &self.types.shapes;
+        let item = match contract_types::infer(list, scope, shapes) {
+            Ok(Ty::List(item) | Ty::BoundedList(item, _)) => *item,
+            _ => Ty::Unknown,
+        };
+        let mut inner = scope.clone();
+        inner.push_each(var, index.as_deref(), item);
+        inner.probe(key, shapes).ok()
+    }
+
+    /// A number never names a row keyed by a string (LLP 1010 §6.11).
+    fn check_row_keys(
+        &self,
+        keep: &Attr,
+        children: &[Node],
+        scope: &Scope,
+    ) -> Result<(), LowerError> {
+        if !matches!(children, [Node::Each { .. }]) {
+            return Ok(());
+        }
         let shapes = &self.types.shapes;
         let kind = |t: &Ty| match t {
             Ty::String | Ty::Enum(_) | Ty::Id(_, IdCarrier::String) => Some("string"),
@@ -950,13 +976,7 @@ impl Lowerer<'_> {
             },
             _ => None,
         };
-        let item = match contract_types::infer(list, scope, shapes) {
-            Ok(Ty::List(item) | Ty::BoundedList(item, _)) => *item,
-            _ => Ty::Unknown,
-        };
-        let mut inner = scope.clone();
-        inner.push_each(var, index.as_deref(), item);
-        let key_ty = inner.probe(key, shapes).ok();
+        let key_ty = self.row_key(children, scope);
         let keyed = key_ty.as_ref().and_then(kind);
         if keep.name == "bind" {
             let key = match &bound {
