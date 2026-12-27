@@ -351,10 +351,13 @@ internal class ExactVideoHost(
     fun land(closed: Boolean) {
         val binding = floating ?: return
         floating = null
-        if (!closed) return
-        capturePlaybackPosition(binding)
-        releasePlayer(binding)
-        binding.closed = true
+        if (closed) {
+            capturePlaybackPosition(binding)
+            releasePlayer(binding)
+            binding.closed = true
+        }
+        // A video whose page is under another one leaves, and keeps its place.
+        sync()
     }
 
     private fun surfaceOf(binding: VideoBinding): Surface? =

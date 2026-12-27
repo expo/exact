@@ -872,6 +872,8 @@ object PlainStubParityTest {
             "MotionActivity.class",
             "WindowScheme.class",
             "ExactDocumentActivity.class",
+            "PictureActivity.class",
+            "PictureInsets.class",
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
         }

@@ -84,7 +84,7 @@ Android shrinks the whole app to the small window. Exact shows only the video th
 
 - The build declares picture in picture in the Android manifest when the app uses one of the commands or events. `app.json` needs no setting.
 - The video plays on while the person uses another app. Your app can still pause it, change its source or go to another page.
-- When the person expands the window, the page returns with the video playing in it.
+- When the person expands the window, the page returns with the video playing in it. If your app has gone to another page, the video stops and keeps its place.
 - When the person closes the window, the app goes to the background and its player closes. The video continues from the same place when they come back.
 - `exitPictureInPicture()`, `disablepictureinpicture=true` and removing the video close the window in the same way.
 - `pictureInPictureEnabled` is `false` on a device without picture in picture.

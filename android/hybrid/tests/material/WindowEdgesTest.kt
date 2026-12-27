@@ -90,7 +90,7 @@ class WindowEdgesTest {
     @Test fun thePageHearsOfNoSizeUntilASmallWindowHasGrownBack() {
         show(page)
         val heard = mutableListOf<WindowSample>()
-        val insets = ExactWindowInsets(activity, 1f) { heard += it }
+        val insets = measureWindow(activity, 1f) { heard += it }
         insets.attach(page)
         deliver(48)
         heard.clear()

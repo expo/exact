@@ -120,6 +120,7 @@ internal object VideoPictureTest {
     fun main(args: Array<String>) {
         expands()
         closes()
+        landsUnderAnotherPage()
         changesTheVideo()
         refusals()
         lacksTheFeature()
@@ -178,6 +179,50 @@ internal object VideoPictureTest {
             check(MediaPlayer.latest === next) { "a second return opens another player" }
             room.hears("", "the return to the app")
             room.clip.host.onDestroy()
+        }
+    }
+
+    /** The app opens another page over the video's page while the window is open. */
+    private fun landsUnderAnotherPage() {
+        for (way in listOf("expands", "expands after the resume", "closes", "stops, then closes")) {
+            val room = Room()
+            room.float()
+            val (clip, player) = room.clip to room.clip.player
+            player.position = 7_000
+            clip.scene.roots = intArrayOf()
+            clip.host.sync()
+            when (way) {
+                "expands" -> {
+                    room.mode(false)
+                    room.resume()
+                }
+                "expands after the resume" -> {
+                    room.activity.isInPictureInPictureMode = false
+                    room.resume()
+                    room.mode(false)
+                }
+                "closes" -> {
+                    room.mode(false)
+                    room.stop()
+                    room.comeBack()
+                }
+                else -> {
+                    room.stop()
+                    room.mode(false)
+                    room.comeBack()
+                }
+            }
+            room.hears("1.0 leave", "a window over another page that $way")
+            check(player.released && MediaPlayer.latest === player) { "a film plays behind another page, $way" }
+            clip.scene.roots = intArrayOf(1)
+            clip.host.sync()
+            (clip.layout.getChildAt(0) as TextureView).surfaceTextureListener!!
+                .onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
+            val next = MediaPlayer.latest
+            check(next !== player) { "the film stays dead on its page, $way" }
+            next.prepare()
+            check("seek 7000 closest" in next.take()) { "the film lost its place, $way" }
+            clip.host.onDestroy()
         }
     }
 

@@ -1191,6 +1191,9 @@ if [ "$has_video" = "1" ]; then
         set -- "$@" "$host_dir/video/ExactVideoControlsStub.kt"
     fi
 fi
+if [ "$has_video_picture" = 1 ]; then
+    set -- "$@" "$host_dir/video/PictureInsets.kt"
+fi
 if [ "$has_audio" = "1" ]; then
     set -- "$@" "$host_dir/audio/ExactAudioHost.kt"
 fi
