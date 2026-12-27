@@ -1407,6 +1407,12 @@ pub(crate) fn verify_hybrid_with(
     }
     native_extraction(&tree)?;
     check_cleartext(&tree, expected.allow_cleartext)?;
+    manifest::check_languages(
+        &decoded_plan,
+        &tree,
+        entries.contains_key(crate::activity::LOCALES),
+        tools,
+    )?;
     native_views::network::verify(
         &tree,
         &entries,

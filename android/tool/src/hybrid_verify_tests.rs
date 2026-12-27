@@ -13,6 +13,7 @@ use crate::{Result, PAGE, TARGET_SDK};
 use std::path::Path;
 
 pub(crate) struct MockTools {
+    pub(crate) languages: Option<String>,
     pub(crate) badge: String,
     pub(crate) tree: String,
     pub(crate) android_needed: String,
@@ -57,6 +58,7 @@ impl MockTools {
             "N: android=http://schemas.android.com/apk/res/android (line=1)\n  E: manifest (line=1)\n      E: application (line=2)\n        A: http://schemas.android.com/apk/res/android:extractNativeLibs(0x010104ea)=false\n{clear}"
         );
         Self {
+            languages: None,
             badge,
             tree,
             android_needed: " 0x0000000000000001 (NEEDED) Shared library: [libc.so]\n 0x0000000000000001 (NEEDED) Shared library: [libm.so]\n".into(),
@@ -81,6 +83,11 @@ impl HybridTools for MockTools {
     }
 
     fn compiled_xml(&self, file: &str) -> Result<String> {
+        if file == crate::activity::LOCALES {
+            if let Some(xml) = &self.languages {
+                return Ok(xml.clone());
+            }
+        }
         Err(format!("no test reads {file}"))
     }
 

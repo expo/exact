@@ -263,3 +263,31 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
         (None, tree.into())
     }
 }
+
+pub(super) fn check_languages(
+    plan: &exact_plan::Plan,
+    tree: &str,
+    file: bool,
+    tools: &dyn HybridTools,
+) -> Result<()> {
+    let expected = plan.locales.len() > 1;
+    let config = verify::attribute(tree, "      E: application ", "localeConfig(0x0101065b)");
+    let valid = match config.as_deref() {
+        Some([]) => !expected,
+        Some([id]) => expected && id.starts_with("@0x"),
+        _ => false,
+    };
+    reject_if!(!valid || file != expected => "Android localeConfig disagrees with the app's languages. Rebuild the APK.");
+    if expected {
+        let tree = tools.compiled_xml(crate::activity::LOCALES)?;
+        let names =
+            tree.lines().filter_map(|line| {
+                verify::quoted(line.trim_start().strip_prefix(
+                    "A: http://schemas.android.com/apk/res/android:name(0x01010003)=",
+                )?)
+            });
+        reject_if!(!tree.contains("E: locale-config ") || !names.eq(plan.locales.iter().map(|row| plan.str(row.name))) =>
+            "Android localeConfig lists different languages than the app. Rebuild the APK.");
+    }
+    Ok(())
+}
