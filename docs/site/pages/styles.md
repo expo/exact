@@ -607,9 +607,9 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | `background-color` | Yes | Yes | Not drawn | Yes |
 | `padding-left`, `padding-right` | Yes | No | No | No |
 | `border` | Yes | No | No | No |
-| `href`, or `press` with a `role` | Yes | Yes | No | No |
+| `href`, or `press` with a `role` | Yes | Yes | No | Yes |
 
-`exact check` does not report the missing ones yet. On iOS and macOS, a percentage and the padding above and below an inner `text` have no effect. They draw only `solid` and `inset` borders there, and `exact check` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). Give marked words a weight or color as well, and on Linux and Windows put a `button` or `link` beside the paragraph.
+`exact check` does not report the missing ones yet. On iOS and macOS, a percentage and the padding above and below an inner `text` have no effect. They draw only `solid` and `inset` borders there, and `exact check` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). Give marked words a weight or color as well, and on Linux put a `button` or `link` beside the paragraph.
 
 ### Put a symbol in front of a word
 
