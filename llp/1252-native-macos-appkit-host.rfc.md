@@ -1783,10 +1783,10 @@ reader holds to that reader. Only restore the same mounted label with
 unchanged text and row count. Apply authored positions and explicit
 reveals afterward.
 
-The Mail placement tests narrow and widen a plain list seven points
-into a row, rewrap a plain and a shaped paragraph in windowed lists,
-then resize at the end. Check the text position and the end on both
-session owners.
+The Mail placement tests narrow a plain list seven points into a row,
+widen it from a point past the end of the shorter row, rewrap a plain
+and a shaped paragraph in windowed lists, then resize at the end. Check
+the text position and the end on both session owners.
 
 #### Jumping to the end of a list
 

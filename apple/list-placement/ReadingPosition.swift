@@ -16,6 +16,7 @@ extension SessionView {
     private let size: CGSize
     private let inset: UIEdgeInsets
     private let resizing: Bool
+    private var placed: (offset: CGFloat, top: CGFloat, size: CGSize, content: CGSize)
     private static let key = unsafeBitCast(ReadingPosition.self, to: UnsafeRawPointer.self)
 
     init(_ scroll: UIScrollView, rows: [Row], resizing: Bool) {
@@ -24,6 +25,7 @@ extension SessionView {
       size = scroll.bounds.size
       inset = scroll.adjustedContentInset
       self.resizing = resizing
+      placed = Self.place(of: scroll)
       if resizing {
         // A fold can clamp the list or change its safe area several times
         // before the final width arrives. Keep the first reading throughout.
@@ -37,6 +39,25 @@ extension SessionView {
       objc_getAssociatedObject(scroll, key) as? ReadingPosition
     }
 
+    private static func place(of scroll: UIScrollView) -> (CGFloat, CGFloat, CGSize, CGSize) {
+      (
+        scroll.contentOffset.y, scroll.adjustedContentInset.top, scroll.bounds.size,
+        scroll.contentSize
+      )
+    }
+
+    /// Whether the list moved on its own, as a tap on the status bar moves it. While the
+    /// list and its content keep their size, UIKit moves it only by a new inset or to its end.
+    var scrolledAway: Bool {
+      guard let scroll, scroll.bounds.size == placed.size, scroll.contentSize == placed.content
+      else { return false }
+      let inset = scroll.adjustedContentInset
+      let end = scroll.contentSize.height + inset.bottom - scroll.bounds.height
+      return [placed.offset, placed.offset + placed.top - inset.top].allSatisfy {
+        abs(max(-inset.top, min(end, $0)) - scroll.contentOffset.y) >= 1
+      }
+    }
+
     @objc func cancel() {
       guard let scroll, Self.saved(on: scroll) === self else { return }
       scroll.panGestureRecognizer.removeTarget(self, action: #selector(cancel))
@@ -45,6 +66,7 @@ extension SessionView {
 
     func restore(in host: SessionView) {
       guard let scroll else { return }
+      defer { placed = Self.place(of: scroll) }
       let current = scroll.adjustedContentInset
       guard resizing || (scroll.bounds.size == size && current == inset) else { return }
       for row in rows {
@@ -71,7 +93,10 @@ extension SessionView {
       !endRevealActive(scroll), !placesListRows(self, id)
     else { return nil }
     if #available(iOS 17.4, *), scroll.isScrollAnimating { return nil }
-    if resizing, let saved = ReadingPosition.saved(on: scroll) { return saved }
+    if resizing, let saved = ReadingPosition.saved(on: scroll) {
+      if !saved.scrolledAway { return saved }
+      saved.cancel()
+    }
     let port = scroll.bounds.inset(by: scroll.adjustedContentInset)
     guard port.minY > 0, !port.isEmpty else { return nil }
 

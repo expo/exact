@@ -105,6 +105,7 @@ pub(super) struct Inner {
 }
 
 pub(super) struct Modal {
+    pub veil: Option<u32>,
     pub material: Option<u32>,
     pub radius: f32,
     pub title: String,
@@ -1000,7 +1001,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                 }
                 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
-                Action::FieldKey(t, _) if shown(*t) == Some(Kind::Field) => {}
+                Action::FieldKey(t, ..) if shown(*t) == Some(Kind::Field) => {}
                 Action::RefreshField(t) if live(*t) => {
                     changed = true;
                     continue;

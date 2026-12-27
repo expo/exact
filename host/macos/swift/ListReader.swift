@@ -42,7 +42,7 @@ extension SceneScrollView: MacResizeReader {
     let point = text.convert(CGPoint(x: port.midX, y: port.minY), from: clip)
     let line: () -> CGFloat? =
       rows == 0
-      ? { max(0, point.y - text.bounds.height + clip.scrollPixel) }
+      ? { min(point.y, max(0, text.bounds.height - clip.scrollPixel)) }
       : text.readingLine(at: point)
     func position() -> CGFloat? {
       guard let y = line() else { return nil }

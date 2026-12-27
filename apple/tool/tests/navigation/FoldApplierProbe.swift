@@ -225,7 +225,17 @@ final class PlatformControl: UIButton {
 typealias SceneScroll = PlatformScroll
 typealias EndRevealScrollBase = UIScrollView
 typealias ReportingScrollBase = EndRevealScroll
+// No touch reaches this process. A test runs the action that UIKit sends for a pan.
+final class ProbePan: UIPanGestureRecognizer {
+  var recognize = {}
+  override func addTarget(_ target: Any, action: Selector) {
+    super.addTarget(target, action: action)
+    recognize = { _ = (target as AnyObject).perform(action) }
+  }
+}
 final class PlatformScroll: CompletionScroll {
+  let pan = ProbePan()
+  override var panGestureRecognizer: UIPanGestureRecognizer { pan }
   var simulatesTracking = false
   var simulatesCoasting = false
   override var isDecelerating: Bool { simulatesCoasting || super.isDecelerating }
@@ -447,6 +457,7 @@ struct FoldApplierProbeMain {
     checkWidthChanges(check)
     checkFlatRows(check)
     checkContainerRows(check)
+    checkMovedBoxes(check)
     guard #available(iOS 27.1, *) else {
       print("FOLD_APPLIER_SKIPPED_PRE_27_1")
       exit(0)
@@ -882,6 +893,33 @@ struct FoldApplierProbeMain {
       verify(width)
     }
 
+    // Another scroll within the second releases the row. Wrapping can shorten
+    // the next one past the reading point.
+    port.contentOffset.y = row.frame.minY + 25
+    render(867)
+    check(
+      row.frame.height < 25 && abs(row.frame.maxY - port.contentOffset.y) <= 1,
+      "a shorter row left the top edge, offset \(port.contentOffset.y) in \(row.frame)")
+    render(382)
+    check(port.contentOffset.y == row.frame.minY + 25, "the longer row lost its reading point")
+    port.contentOffset.y = 0
+    render(867)
+    check(port.contentOffset.y == 0, "a width change undid a scroll to the top")
+    render(382)
+    port.contentOffset.y = row.frame.minY + 7
+    render(867)
+    func saved() -> Bool { SessionView.ReadingPosition.saved(on: port) != nil }
+    check(saved(), "a width change kept no reading position")
+    port.pan.recognize()
+    check(!saved(), "a pan kept the old row")
+    render(382)
+    let expired = Date().addingTimeInterval(20)
+    while saved(), Date() < expired { RunLoop.main.run(mode: .default, before: expired) }
+    check(!saved(), "the reading position outlived the fold")
+    port.contentOffset.y = row.frame.minY + 7
+    render(440)
+    verify(440)
+
     // The safe area changes before the row padding catches up. An interim
     // height can even clamp the offset to zero.
     port.contentInset.top = 58
@@ -896,10 +934,14 @@ struct FoldApplierProbeMain {
     render(867)
     check(port.contentOffset.y == saved, "unfold moved a tracked list")
     port.simulatesTracking = false
-    port.simulatesCoasting = true
     render(382)
-    check(port.contentOffset.y == saved, "fold interrupted deceleration")
+    verify(382)
+    port.simulatesCoasting = true
+    render(867)
+    check(port.contentOffset.y == saved, "unfold interrupted deceleration")
     port.simulatesCoasting = false
+    render(382)
+    verify(382)
     list.session = Unmanaged.passUnretained(list).toOpaque()
     // The engine's window can omit the previous row. Its measurement
     // supplies the displacement even when no visible wrapper survives.
@@ -1118,6 +1160,54 @@ struct FoldApplierProbeMain {
     place(2, top: 98, left: 84, edit: true)
     check(group.accessibilityLabel == "Edited caption", "translated group kept a stale name")
     print("CONTAINER_ROWS_PASSED")
+  }
+
+  private static func checkMovedBoxes(_ check: (Bool, String) -> Void) {
+    let field = SessionView(frame: CGRect(x: 0, y: 0, width: 390, height: 669))
+    field.snapshot = Snapshot()
+    // Box 2 is not a scroller. Box 10 holds box 20, and the others hold nothing.
+    func place(
+      _ rev: UInt64, x: Float, width: Float = 10, flags: UInt32 = 0, gone: UInt64? = nil
+    ) {
+      let change = SceneRevision()
+      change.header = ExactSceneHeader(revision: rev, whole: rev == 1 ? 1 : 0, roots: 1)
+      change.children = [2, 20, 10, 11, 12, 13]
+      if rev == 1 || gone != nil {
+        let count: UInt32 = gone == nil ? 4 : 3
+        change.nodes = [
+          ExactSceneNode(
+            node: 2, children_offset: 2, children_count: count, width: 390, height: 669)
+        ]
+      }
+      if rev == 1 {
+        change.nodes += [
+          ExactSceneNode(node: 20, width: 4, height: 4),
+          ExactSceneNode(node: 13, y: 60, width: 10, height: 10),
+        ]
+      }
+      if let gone {
+        change.removals = [ExactSceneRemoval(table: SceneTable.node.rawValue, key: gone)]
+      }
+      change.nodes += [
+        ExactSceneNode(
+          node: 10, children_offset: 1, children_count: 1, x: x, width: 10, height: 10),
+        ExactSceneNode(node: 11, x: x, y: 20, width: 10, height: 10),
+        ExactSceneNode(node: 12, flags: flags, x: x, y: 40, width: width, height: 10),
+      ]
+      field.updates.removeAll()
+      _ = try! field.apply(change)
+    }
+    place(1, x: 0)
+    place(2, x: 30)
+    check(field.views[11]?.frame.minX == 30, "a moved box stayed behind")
+    check(field.updates == [10], "a box that only moved was styled again")
+    place(3, x: 45, gone: 13)
+    check(field.updates == [2, 10], "a removal styled a box that only moved again")
+    place(4, x: 60, width: 14)
+    check(field.updates == [10, 12], "a resized box needs its style")
+    place(5, x: 90, width: 14, flags: SceneFlag.disabled)
+    check(field.updates == [10, 12], "a box with new flags needs an update")
+    print("MOVED_BOXES_PASSED")
   }
 
   private static func checkFlatRows(_ check: (Bool, String) -> Void) {

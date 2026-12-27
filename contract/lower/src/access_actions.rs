@@ -70,7 +70,7 @@ pub(crate) struct Uses {
     pub details: Option<Span>,
     /// `list` on a range, whose host marks the suggestions along the track.
     pub marks: Option<Span>,
-    /// `list` on a text field.
+    /// `list` on another field.
     pub suggestions: Option<Span>,
 }
 
@@ -147,8 +147,8 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError
                 // Before the id: a wrong kind of input needs no `datalist`.
                 crate::controls::check_suggestions(tag, stepper.or(control), attrs)?;
                 let first = match control {
-                    Some(_) => &mut uses.marks,
-                    None => &mut uses.suggestions,
+                    Some("range") => &mut uses.marks,
+                    _ => &mut uses.suggestions,
                 };
                 *first = Some(first.map_or(attr.span, |span| span.min(attr.span)));
                 owners.push(Owner {

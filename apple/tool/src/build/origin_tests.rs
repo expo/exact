@@ -1173,6 +1173,16 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
     let cards = ORIGIN
         .replace("  view:", "  state selected: string[]? = none\n  view:")
         .replace("list virtualized", "list bind=selected virtualized");
+    let page = format!("type Page = {{ visibilityState: string }}\n{ORIGIN}")
+        .replace(
+            "  view:",
+            "  resource page = exactPage() as shape Page\n  view:",
+        )
+        .replace(
+            "    column:",
+            "    column:\n      text page.visibilityState",
+        );
+    let kept = ORIGIN.replace("  view:", "  state choice = true persist\n  view:");
     let limited = cards.replace(
         "    column:",
         "    column:\n      input type=\"range\" -exact-enabled-max=40 aria-label=\"Level\"",
@@ -1183,6 +1193,9 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             "    column:",
             "    column:\n      text `${clock.firstDayOfWeek}`",
         );
+    let clock = format!("type Clock = {{ epochAtZero: number }}\n{weekly}")
+        .replace("clock.firstDayOfWeek", "clock.epochAtZero")
+        .replace("exactTime()", "exactTime() as shape Clock");
     let versioned = format!("type Build = {{ version: string }}\n{ORIGIN}")
         .replace(
             "  view:",
@@ -1192,8 +1205,15 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
     let tagged = ORIGIN.replace("    column:", "    column lang=\"ja\":");
     for (app, selects) in [
         (App::new("plain-origin", ORIGIN), &[][..]),
-        (app, &["-localized"]),
-        (App::new("weekly-origin", &weekly), &["-localized"]),
+        (app, &["-localized", "-clock"]),
+        (App::new("page-origin", &page), &["-page"]),
+        (App::new("secret-account", ORIGIN), &["-secrets"]),
+        (App::new("kept-origin", &kept), &["-settings"]),
+        (
+            App::new("weekly-origin", &weekly),
+            &["-localized", "-clock"],
+        ),
+        (App::new("clock-origin", &clock), &["-clock"]),
         (App::new("versioned-origin", &versioned), &["-version"]),
         (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
         (App::new("tagged-origin", &tagged), &["-language"]),
@@ -1222,6 +1242,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let geometry = selects.contains(&"-geometry");
         let bound = selects.contains(&"-list-selection") || geometry;
         selected.account_images = bound;
+        selected.account_secrets = selects.contains(&"-secrets");
         let archive = selected.archive;
         let target = catalogue::target(true);
         let typography = crate::selection::typography(&plan);
@@ -1248,9 +1269,18 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
         assert!(account.iter().any(|s| s.contains("exact_context_events")));
+        for (flag, suffix) in [
+            ("exact_wall_clock", "-clock"),
+            ("exact_page", "-page"),
+            ("exact_root_settings", "-settings"),
+            ("exact_app_secrets", "-secrets"),
+        ] {
+            let expected = selects.contains(&suffix);
+            assert_eq!(account.iter().any(|s| s.contains(flag)), expected, "{flag}");
+        }
         let mut archives = vec![account];
-        // The qualification archive has no reports of geometry.
-        if !geometry {
+        // The qualification archive has no geometry reports or account worker.
+        if !geometry && !selected.account_secrets {
             let (_, origin) = origin_product::command(
                 &app.0,
                 (target, false),
@@ -1266,6 +1296,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             // The name of the checkout can hold a suffix too.
             let dir = Path::new(&dir[1]).file_name().unwrap().to_str().unwrap();
             for suffix in [
+                "-secrets",
                 "-localized",
                 "-language",
                 "-slider-limits",

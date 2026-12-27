@@ -591,6 +591,19 @@ fn seeded_only_a_plan_with_aria_expanded_links_the_state_of_a_disclosure() {
 }
 
 #[test]
+fn seeded_a_scrolling_host_links_the_reading_position_of_its_lists() {
+    let path = crate::root().join("apple/list-placement/ReadingPosition.swift");
+    let scroll = plan("scroll height=80:\n      text \"A\"");
+    for (host, plan, linked) in [
+        (Host::default().scroll(), scroll, true),
+        (Host::default(), plan("text \"A\""), false),
+    ] {
+        let files = host.emit(&plan).unwrap().required_sources;
+        assert_eq!(files.contains(&path), linked, "{files:?}");
+    }
+}
+
+#[test]
 fn seeded_an_alert_host_links_the_updates_of_an_open_alert() {
     let bindings = host_without("").emit(&plan(ALERT)).unwrap();
     let path = crate::root().join("apple/swift/AlertUpdate.swift");
@@ -729,6 +742,16 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
     for (attributes, paste, limited) in [
         ("value=text input=edit", false, false),
         ("value=text input=edit maxlength=4", true, true),
+        (
+            r#"value=text input=edit maxlength=4 data-label="exact-maxlength-boundary""#,
+            true,
+            true,
+        ),
+        (
+            r#"value=text input=edit maxlength=4 -exact-maxlength-boundary="grapheme""#,
+            true,
+            true,
+        ),
         ("value=text input=edit readonly=true", true, false),
         ("value=text", true, false),
         ("value=\"fixed\"", false, false),
@@ -742,6 +765,11 @@ fn a_field_that_can_cut_or_refuse_an_edit_inserts_its_own_paste() {
             .emit(&plan(&format!("input {attributes} aria-label=\"Draft\"")))
             .unwrap();
         let sources = &linked.required_sources;
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("FieldGraphemes.swift")),
+            attributes.contains("grapheme"),
+            "{attributes}"
+        );
         assert_eq!(
             sources.iter().any(|p| p.ends_with("FieldPaste.swift")),
             paste,

@@ -62,6 +62,8 @@ pub(super) struct Selected {
     pub(super) watch: Option<contract::WatchEntry>,
     /// The app's id and the states that it sends to its watch app.
     pub(super) watch_state: Option<(String, Vec<String>)>,
+    /// The Swift with which the app reads the choices of its placed widgets.
+    pub(super) placed_widgets: Option<String>,
     pub(super) links: Option<String>,
     pub(super) delivery: Option<delivery::LinkedValues>,
 }

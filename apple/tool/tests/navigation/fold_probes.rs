@@ -123,6 +123,18 @@ pub fn compile_applier_probe(
             "a taller port did not place its field again",
         ),
         (
+            "style_moved_box",
+            "emptyBox(n.node) || view.superview",
+            "view.superview",
+            "a box that only moved was styled again",
+        ),
+        (
+            "style_moved_box_after_removal",
+            "(removed.isEmpty || emptyBox(id))",
+            "removed.isEmpty",
+            "a removal styled a box that only moved again",
+        ),
+        (
             "leaf_rows_only",
             "sameChildren, let view = views[n.node]",
             "oldKids.isEmpty, sameChildren, let view = views[n.node]",
@@ -241,6 +253,50 @@ pub fn compile_applier_probe(
         }
         seeds.push((out, expected, true));
     }
+    let links = fs::read_to_string(&links_path).unwrap();
+    for (name, old, new, expected) in [
+        (
+            "keep_scrolled_reader",
+            "if !saved.scrolledAway { return saved }",
+            "return saved",
+            "a shorter row left the top edge",
+        ),
+        (
+            "lose_shorter_row",
+            "resizing ? max(row.top, pixel - box.height) : row.top",
+            "row.top",
+            "a shorter row left the top edge",
+        ),
+        (
+            "keep_panned_reader",
+            "scroll.panGestureRecognizer.addTarget(self, action: #selector(cancel))",
+            "",
+            "a pan kept the old row",
+        ),
+        (
+            "keep_reader",
+            "DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.cancel() }",
+            "",
+            "the reading position outlived the fold",
+        ),
+        (
+            "forget_first_reader",
+            "if resizing, let saved = ReadingPosition.saved(on: scroll) {",
+            "if resizing, let saved = ReadingPosition.saved(on: scroll), saved.scrolledAway {",
+            "the longer row lost its reading point",
+        ),
+    ] {
+        assert_eq!(
+            links.matches(old).count(),
+            1,
+            "missing reader anchor {old:?}"
+        );
+        fs::write(&links_path, links.replacen(old, new, 1)).unwrap();
+        let out = tmp.join(name);
+        compile(&applier_path, &mount_path, &probe_path, &out);
+        seeds.push((out, expected, true));
+    }
+    fs::write(&links_path, links).unwrap();
     // Also verify omitting the reversal apply or disabling its animation fails FoldApplierProbe.
     let probe_src = fs::read_to_string(&probe_path).unwrap();
     for (name, old, new, expected) in [

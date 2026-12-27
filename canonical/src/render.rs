@@ -1,5 +1,5 @@
 use crate::{
-    Glyph, Group, Image, Item, Page, Quad, RasterKey, Shape,
+    Corners, Glyph, Group, Image, Item, Page, Quad, RasterKey, Shape,
     atlas::{Atlas, Place},
     lower::{Placed, placed},
 };
@@ -102,6 +102,15 @@ struct Chunk {
     picture: Option<RasterKey>,
 }
 
+/// An opaque box with square corners. Where one covers the screen, nothing under it shows.
+struct Cover {
+    /// The instance after it.
+    end: u32,
+    group: usize,
+    edges: [f32; 4],
+    colour: [u8; 3],
+}
+
 impl Chunk {
     /// How far it is from where it would show, in screens. Zero when it touches there.
     fn away(&self, screen: [f32; 2], placed: &[Placed]) -> f32 {
@@ -138,6 +147,7 @@ pub struct Renderer {
     /// The groups that the page draws in, in the order of the uniform buffer.
     slots: Vec<usize>,
     chunks: Vec<Chunk>,
+    covers: Vec<Cover>,
     /// What the next frame writes: masks of the atlas, and the page's instances.
     masks: Vec<(Place, Mask)>,
     instances: Option<Vec<u8>>,
@@ -192,6 +202,7 @@ impl Renderer {
             groups: vec![],
             slots: vec![],
             chunks: vec![],
+            covers: vec![],
             masks: vec![],
             instances: None,
             uniform: vec![],
@@ -202,12 +213,14 @@ impl Renderer {
     /// groups or its glyphs are more than the largest atlas holds.
     pub fn show(&mut self, page: &Page) -> Result<(), String> {
         self.chunks.clear();
+        self.covers.clear();
         self.instances = None;
         self.glyphs(&page.items)?;
         self.groups.clone_from(&page.groups);
         self.slots.clear();
         let mut slots = vec![None; page.groups.len()];
         let mut chunks: Vec<Chunk> = vec![];
+        let mut covers = vec![];
         let mut data = Vec::with_capacity(page.items.len() * STRIDE as usize);
         for item in &page.items {
             let (mut quad, mask) = match item {
@@ -226,6 +239,17 @@ impl Renderer {
                 self.slots.len() as u32 - 1
             });
             quad.write(mask, &mut data);
+            if let (Item::Quad(_), [red, green, blue, 255]) = (item, quad.colour)
+                && quad.outer.corners == Corners::default()
+                && quad.hole == Shape::default()
+            {
+                covers.push(Cover {
+                    end: at + 1,
+                    group,
+                    edges,
+                    colour: [red, green, blue],
+                });
+            }
             let picture = match item {
                 Item::Image(image) => Some(image.key),
                 _ => None,
@@ -259,6 +283,7 @@ impl Renderer {
             ));
         }
         self.chunks = chunks;
+        self.covers = covers;
         self.instances = Some(data);
         Ok(())
     }
@@ -345,7 +370,10 @@ impl Renderer {
             });
         }
 
-        let visible = self.visible(texture, screen, &placed);
+        // Clearing to a colour costs a GPU less than blending it over every pixel.
+        let cover = self.cover(screen, &placed);
+        let (first, background) = cover.map_or((0, background), |it| (it.end, it.colour));
+        let visible = self.visible(texture, screen, &placed, first);
         let mut reads: Vec<u32> = visible.iter().map(|(texture, _)| *texture).collect();
         reads.sort_unstable();
         reads.dedup();
@@ -418,11 +446,32 @@ impl Renderer {
         self.uniform = now;
     }
 
-    /// The instances whose chunks reach the screen, as few ranges as they make, each with the
-    /// texture that it shows.
-    fn visible(&self, atlas: u32, screen: [f32; 2], placed: &[Placed]) -> Vec<(u32, Range<u32>)> {
+    /// The uppermost box that covers the screen.
+    fn cover(&self, screen: [f32; 2], placed: &[Placed]) -> Option<&Cover> {
+        self.covers.iter().rev().find(|cover| {
+            let Placed { offset, clip } = placed[cover.group];
+            (0..2).all(|axis| {
+                let [start, end] = [axis, axis + 2].map(|i| cover.edges[i] + offset[axis]);
+                start.max(clip[axis]) <= 0. && end.min(clip[axis + 2]) >= screen[axis]
+            })
+        })
+    }
+
+    /// The instances from `first` on whose chunks reach the screen, as few ranges as they make,
+    /// each with the texture that it shows.
+    fn visible(
+        &self,
+        atlas: u32,
+        screen: [f32; 2],
+        placed: &[Placed],
+        first: u32,
+    ) -> Vec<(u32, Range<u32>)> {
         let mut out: Vec<(u32, Range<u32>)> = vec![];
         for chunk in &self.chunks {
+            let instances = chunk.instances.start.max(first)..chunk.instances.end;
+            if instances.is_empty() {
+                continue;
+            }
             let texture = match &chunk.picture {
                 None => atlas,
                 Some(key) => match self.pictures.get(key) {
@@ -438,12 +487,10 @@ impl Renderer {
             });
             if shown {
                 match out.last_mut() {
-                    Some((last, range))
-                        if *last == texture && range.end == chunk.instances.start =>
-                    {
-                        range.end = chunk.instances.end;
+                    Some((last, range)) if *last == texture && range.end == instances.start => {
+                        range.end = instances.end;
                     }
-                    _ => out.push((texture, chunk.instances.clone())),
+                    _ => out.push((texture, instances)),
                 }
             }
         }

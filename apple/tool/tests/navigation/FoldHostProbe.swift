@@ -248,8 +248,10 @@ struct FoldHostProbeMain {
     changing.scheduleViewportUpdate()
     check(changing.sampledWidth, "missed the safe area before a fold")
     let written = ViewportScroll(frame: changing.bounds)
-    written.setContentOffset(.zero, animated: false)
-    check(written.widthCancelled, "an explicit offset left the old row active")
+    changing.acceptScrollPosition(written, id: 9, axes: 1)
+    check(!written.widthCancelled, "a horizontal scroll released the row")
+    changing.acceptScrollPosition(written, id: 9, axes: 2)
+    check(written.widthCancelled, "an explicit scroll left the old row active")
 
     // 1. Continuous 1x1 fold (no divisions, not folded).
     let flat = FoldHost.computeFold(

@@ -20,11 +20,6 @@ import UIKit
   class ViewportScroll: ViewportScrollBase {
     fileprivate weak var insetOwner: SessionView?
 
-    override func setContentOffset(_ offset: CGPoint, animated: Bool) {
-      cancelWidthReader(self)
-      super.setContentOffset(offset, animated: animated)
-    }
-
     private func horizontalTravel(_ inset: UIEdgeInsets) -> CGFloat {
       max(0, contentSize.width + inset.left + inset.right - bounds.width)
     }

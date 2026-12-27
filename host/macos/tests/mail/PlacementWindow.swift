@@ -170,13 +170,16 @@ extension ExactMacAppDelegate {
     }
     let plain = list("plain")
     let reply = host.views[find("plain-10")!]!
-    move("plain", 207)
-    wait("plain list settlement") { !plain.isLiveScrolling }
-    settle()
-    func checkReply(_ height: CGFloat) {
-      let box = reply.convert(reply.bounds, to: plain)
-      check(box.height == height && abs(box.minY + 7) <= 1, "plain reply moved to \(box)")
+    func placeReply(_ offset: Double) {
+      move("plain", offset)
+      wait("plain list settlement") { !plain.isLiveScrolling }
+      settle()
     }
+    func checkReply(_ height: CGFloat, _ depth: CGFloat = 7) {
+      let box = reply.convert(reply.bounds, to: plain)
+      check(box.height == height && abs(box.minY + depth) <= 1, "plain reply moved to \(box)")
+    }
+    placeReply(207)
     checkReply(20)
     let top = readingY()
     check(abs(top - 24) <= 1, "expected text near the top, got \(top)")
@@ -184,8 +187,13 @@ extension ExactMacAppDelegate {
       press("side")
       wait("chat resized") { chat.frame.width == width }
       settle()
-      checkReply(width == 180 ? 40 : 20)
+      if width == 180 { checkReply(40) } else { checkReply(20, 19.5) }
       check(abs(readingY() - top) <= 1, "text moved from \(top) to \(readingY()) on resize")
+      if width == 180 {
+        // The widened reply ends above this point. Its last pixel stays visible.
+        placeReply(425)
+        checkReply(40, 25)
+      }
     }
     rest(at: 750)
     guard let passage = host.views[find("passage")!] as? SceneTextView,

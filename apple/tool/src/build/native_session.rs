@@ -372,6 +372,7 @@ impl Host {
         let prominent_glass = hooks.button && exact_core_link::plan_uses_prominent_glass(plan);
         files.swift(prominent_glass, "glass/ButtonInk");
         files.swift(hooks.button, "swift/BoxlessControl");
+        files.swift(hooks.scroll, "list-placement/ReadingPosition");
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(hooks.line_room, "fonts/LineRoom");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
@@ -432,6 +433,8 @@ impl Host {
             files.swift(hooks.field_length, "controls/FieldLength");
             let refuses = hooks.field_length || selection::field_refuses(plan);
             files.swift(refuses, "controls/FieldPaste");
+            files.swift(refuses, "controls/FieldLimit");
+            files.swift(selection::field_graphemes(plan), "controls/FieldGraphemes");
             let fields = FieldEntries {
                 selected: Some(carrier),
                 submit,

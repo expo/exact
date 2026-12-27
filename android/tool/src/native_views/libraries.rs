@@ -587,6 +587,9 @@ impl Libraries {
         let id = schema.package_id.clone();
         let inputs = local::inputs(app, &id)?;
         let requests = self.link(&id, &module.join("android"), &inputs, out, min_sdk)?;
+        if local::records_location(app, schema)? {
+            self.approvals.recorder = Some(id);
+        }
         local::android_permissions(app, schema, &requests)
     }
 

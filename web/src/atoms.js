@@ -82,8 +82,8 @@ function drawAtom(span,run){
   if(aria&&kind.role!=='none')span.setAttribute('aria-label',aria);
   if(title)span.title=title;
   if(dir)span.dir=dir;
-  span.style.color=color;
-  span.style.backgroundColor=background;
+  span.style.color=/*theme{*/atomColor(color)/*}else{*/color/*}theme*/;
+  span.style.backgroundColor=/*theme{*/atomColor(background)/*}else{*/background/*}theme*/;
 }
 function tokenSelection(n,token){
   const atom=token?n.value.slice(token[0],token[1]):'';
