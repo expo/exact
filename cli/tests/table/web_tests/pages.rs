@@ -132,3 +132,88 @@ fn every_wrong_check_is_reported_as_without_a_browser() {
         r#"expected text "mor" to be "12", but no node has testId "mor" (did you mean "more"?)"#
     );
 }
+
+/// The web keeps the rows of such a list as a group of their own.
+#[test]
+#[ignore = "launches a browser"]
+fn a_list_that_reads_the_viewport_leaves_every_text_readable() {
+    let app = br#"type View = { width: number }
+component App:
+  state names = ["Ada", "Bo"]
+  state draft = "note"
+  resource view = exactViewport() as shape View
+  view:
+    column testId="all":
+      column testId="people":
+        for name in names key=name:
+          column testId=name:
+            for part in [name, "!"] key=part:
+              text part font-size=(view.width >= 600 ? 20 : 14)
+      column testId="form":
+        for name in names key=name:
+          input value=draft aria-label=name testId=`${name}-field` width=(view.width >= 600 ? 200 : 100)
+      text "Hello" testId="hello"
+"#;
+    let suite = r#"test "beside, in and around the list" on web:
+  size 800x600
+  expect text "hello" == "Hello"
+  expect text "Bo" == "Bo!"
+  expect text "people" == "Ada!Bo!"
+  expect text "Ada-field" == "note"
+  resize 390x600
+  expect text "people" == "Ada!Bo!"
+  expect text "people" == "x" // wrong
+test "a list of fields" on web:
+  expect text "form" == "notenote"
+"#;
+    let files: super::super::Files = &[
+        ("app.json", MANIFEST),
+        ("app.contract", app),
+        ("app.test.contract", suite.as_bytes()),
+    ];
+    let (out, _) = run("exact test web", files);
+    let [wrong, field] = &out.findings[..] else {
+        panic!("{:#?}", out.findings)
+    };
+    assert_eq!(wrong.range.as_ref().unwrap().line, 9, "{wrong:?}");
+    assert!(
+        field
+            .message
+            .contains("because it contains field `Ada-field`"),
+        "{field:?}"
+    );
+}
+
+/// Every control that runs an action refuses the same lines of it.
+#[test]
+fn an_error_of_one_place_is_reported_once() {
+    let app = br#"component App:
+  state on = false
+  action trace:
+    startTrace_EXPERIMENTAL("a")
+    stopTrace_EXPERIMENTAL("a")
+    on = true
+  view:
+    column:
+      button "A" press=trace
+      button "B" press=trace
+      button "C" press=trace
+"#;
+    let files: super::super::Files = &[
+        ("app.json", MANIFEST),
+        ("app.contract", app),
+        (
+            "app.test.contract",
+            b"test \"opens\" on web:\n  expect no requests\n",
+        ),
+    ];
+    for command in ["exact check web", "exact test web"] {
+        let (out, _) = run(command, files);
+        let errors = out
+            .findings
+            .iter()
+            .filter(|f| f.id == "web.static-required");
+        let lines: Vec<_> = errors.map(|f| f.range.as_ref().unwrap().line).collect();
+        assert_eq!(lines, [4, 5], "{command}: {:#?}", out.findings);
+    }
+}

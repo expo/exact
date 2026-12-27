@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 mod linux;
 mod web;
 pub use linux::library as linux_library;
-pub use web::{crates, module as web_module, Module as WebModule};
+pub use web::{module as web_module, repairs, Module as WebModule};
 
 /// A Swift function that tells an app's own surface from a game's, by its name.
 pub fn drawn_selector(rows: &Rows) -> String {

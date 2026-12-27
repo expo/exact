@@ -20,7 +20,7 @@ fn a_listed_file_or_folder_is_there_on_every_host() {
         let json = format!(r#"{{"app":{{"id":"test.listed","name":"Listed"}},"assets":{assets}}}"#);
         fs::write(dir.join("app.json"), json).unwrap();
         let manifest = Manifest::read(&dir)?;
-        let listed = manifest.assets(&dir);
+        let listed = manifest.assets(&dir, "ios");
         for host in ["web", "ios", "macos", "android", "linux", "windows"] {
             assert_eq!(manifest.check_files(&dir, host).err(), listed.clone().err());
         }
@@ -54,5 +54,52 @@ fn a_listed_file_or_folder_is_there_on_every_host() {
         let why = list(r#"["assets/words"]"#).unwrap_err();
         assert!(why.contains("link"), "{why}");
     }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_file_listed_under_one_host_is_in_that_app_alone() {
+    let dir = std::env::temp_dir().join(format!("contract-listed-hosts-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let (app, bundle) = (dir.join("app"), dir.join("bundle"));
+    let files = ["assets/tape/1.mp3", "assets/one.png", "assets/both.mp3"];
+    let manifest = r#"{"app":{"id":"test.hosts","name":"Hosts"},"assets":["assets/both.mp3"],
+        "host":{"web":{"assets":["assets/tape","assets/both.mp3"]},"android":{"assets":["assets/one.png"]}}}"#;
+    let source = "component App:\n  view:\n    image \"assets/one.png\" alt=\"One\"\n";
+    fs::create_dir_all(app.join("assets/tape")).unwrap();
+    fs::write(app.join("app.json"), manifest).unwrap();
+    let plan = contract::compile(source).unwrap();
+    let manifest = Manifest::read(&app).unwrap();
+    let missing = manifest.check_files(&app, "ios").unwrap_err();
+    assert!(
+        missing.contains("assets/tape") || missing.contains("both.mp3"),
+        "{missing}"
+    );
+    for file in files {
+        fs::write(app.join(file), "data").unwrap();
+    }
+    let web = Vec::from_iter(manifest.assets(&app, "web").unwrap());
+    assert_eq!(web, ["assets/both.mp3", "assets/tape/1.mp3"]);
+    let holds = |host: &str, prefix: &str| {
+        for file in files {
+            let copy = bundle.join(format!("{prefix}{file}"));
+            fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            fs::copy(app.join(file), copy).unwrap();
+        }
+        let page = Default::default();
+        manifest.omit_assets(&app, host, &bundle, &page).unwrap();
+        files.map(|file| bundle.join(format!("{prefix}{file}")).exists())
+    };
+    assert_eq!(holds("ios", ""), [false, false, true]);
+    assert_eq!(holds("android", "app_"), [false, true, true]);
+    // The page names a file that the iOS app leaves out. The web publishes what a page names.
+    let refused = manifest.check_assets(&app, "ios", &plan).unwrap_err();
+    let built = manifest.omit_assets(&app, "ios", &bundle, &plan);
+    assert_eq!(built.unwrap_err(), refused);
+    for part in ["assets/one.png", "`host.ios.assets`"] {
+        assert!(refused.contains(part), "{refused}");
+    }
+    manifest.check_assets(&app, "android", &plan).unwrap();
+    manifest.check_assets(&app, "web", &plan).unwrap();
     fs::remove_dir_all(dir).unwrap();
 }

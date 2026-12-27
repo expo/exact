@@ -592,7 +592,7 @@ func macCaptionColor(_ light: UInt32, _ dark: UInt32) -> NSColor {
 /// tracking areas or cursor rects; hover/cursor come from `SessionView`'s single root tracker.
 class SceneControlView: MacInterestControl {
   var onPress: ((NSEvent?) -> Void)?
-  private var pressed = false
+  private(set) var pressed = false
   private var face: MacButtonFace?
   var showsSpinner: Bool { hasMacButtonSpinner(face) }
   private(set) var choiceSelected = false

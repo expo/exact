@@ -1,5 +1,7 @@
 use super::*;
-use crate::local::rust::{inputs, left_out, lock_folder, named, selected, staged_manifest};
+use crate::local::rust::{
+    inputs, left_out, lock_folder, named, repairs, selected, staged_manifest,
+};
 
 const ID: &str = "local/barcode";
 const PROVIDER: &str = "apps/shop/modules/barcode/rust";
@@ -553,6 +555,34 @@ fn a_crate_that_a_workspace_excludes_has_its_own_lock() {
     assert_eq!(folder(), root);
     repository.file("Cargo.toml", "[workspace]\nexclude = [\"data\"]\n");
     assert_eq!(folder(), root.join("data"));
+}
+
+#[test]
+fn a_broken_or_missing_crate_can_be_repaired_with_those_beyond_it() {
+    let repository = App::new();
+    for (path, text) in [
+        ("Cargo.toml", "[workspace"),
+        ("meter/Cargo.toml", "[workspace]\n[dependencies]\nscale = { path = \"../scale\" }\nticks = { path = \"../ticks\" }\n[dev-dependencies]\nother = { path = \"../other\" }\n"),
+        // Its workspace cannot be read.
+        ("scale/Cargo.toml", "[dependencies]\nlines = { workspace = true }\n"),
+        ("other/Cargo.toml", ""),
+    ] {
+        repository.file(path, text);
+    }
+    let root = repository.0.canonicalize().unwrap();
+    let found = repairs(vec![root.join("meter")]);
+    let found: Vec<_> = found
+        .iter()
+        .filter(|path| path.starts_with(&root))
+        .collect();
+    let ticks = root.join("meter").join("../ticks");
+    let expected = [
+        root.join("Cargo.toml"),
+        root.join("meter"),
+        ticks,
+        root.join("scale"),
+    ];
+    assert_eq!(found, expected.iter().collect::<Vec<_>>());
 }
 
 /// The part of the Linux host that the bindings of a view name.

@@ -484,6 +484,8 @@ fn a_passkey_ceremony_answers_in_webauthn_json() {
         "passkeys",
         &exact_pkg_passkeys::schema(),
         &[
+            package.join("swift/Module.swift"),
+            package.join("swift/Capabilities.swift"),
             package.join("swift/Passkeys.swift"),
             package.join("swift/PasskeyOptions.swift"),
             package.join("tests/Ceremonies.swift"),
@@ -491,7 +493,7 @@ fn a_passkey_ceremony_answers_in_webauthn_json() {
     );
 }
 
-/// Builds `sources` with the app-module runtime and the `core` interface, then runs them.
+/// Builds `sources` with the app-module runtime and the generated interface, then runs them.
 fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[PathBuf]) {
     let out = scratch().join(name);
     std::fs::create_dir_all(&out).unwrap();
@@ -515,8 +517,16 @@ fn mac_probe(name: &str, schema: &exact_module_schema::ModuleSchema, sources: &[
         .arg("-o")
         .arg(&app));
     let bindings = out.join("Bindings.swift");
-    let stub = generate_swift6(schema, "core", "ExactModules").unwrap();
-    std::fs::write(&bindings, stub.content).unwrap();
+    let slices: Vec<_> = schema
+        .slices
+        .iter()
+        .map(|slice| slice.name.as_str())
+        .collect();
+    let files =
+        exact_module_schema::codegen::generate_swift6_package(schema, &slices, "ExactModules")
+            .unwrap();
+    let source: String = files.into_iter().map(|file| file.content).collect();
+    std::fs::write(&bindings, source).unwrap();
     let probe = out.join("probe");
     run(swift()
         .arg(bindings)

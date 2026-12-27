@@ -71,6 +71,13 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
             false,
             "MacPointerInput",
         ),
+        (
+            r#"gesture="tap(taps=2)" pan=shift panrelease=shift"#,
+            "",
+            false,
+            false,
+            "MacPointerInput",
+        ),
         (swipe, "", true, false, "MacSwipeInput"),
         (
             r#"gesture="swipe(left, haptic=none)" swipeleft=done"#,
@@ -92,6 +99,8 @@ fn a_swipe_and_a_reorder_list_select_the_gesture_runtime_on_their_own() {
         let plan = contract::compile(&format!(
             r#"component App:
   state tasks = ["a", "b"]
+  action shift(x: number, y: number):
+    tasks = []
   action done:
     tasks = []
   action over(inside: bool):

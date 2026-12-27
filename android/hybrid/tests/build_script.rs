@@ -1069,6 +1069,11 @@ echo "$f"
             "scroll/PullRefresh.kt",
         ),
         (
+            "RevealResultsStub.kt",
+            "has_reveal_results",
+            "lists/RevealResults.kt",
+        ),
+        (
             "ScrollZoomStub.kt",
             "has_scroll_zoom",
             "scroll/ScrollZoom.kt",
@@ -1157,7 +1162,7 @@ plan_answers() {{
     done
     echo
 }}
-rustflags= app_dir=app has_audio_level=0 has_event_streams=0 has_canvas_capture=0
+rustflags= app_dir=app has_audio_level=0 has_event_streams=0 has_socket_streams=0 has_canvas_capture=0
 {questions}
 {flags}
 done
@@ -1181,6 +1186,7 @@ printf '%s' "$rustflags""#
         "--has-slider",
         "--has-pull-refresh",
         "--has-scroll-zoom",
+        "--has-reveal-results",
         "--has-own-spinbutton",
         "--has-text-selection",
         "--has-selection-events",
@@ -1202,6 +1208,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_android_slider --cfg exact_slider_text ",
             "--cfg exact_pull_refresh ",
             "--cfg exact_scroll_zoom ",
+            "--cfg exact_reveal_results ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
             "--cfg exact_selection_events ",
@@ -1297,41 +1304,6 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .status()
         .unwrap()
         .success());
-}
-
-/// The script of `package-apk.sh` that packages what `assets` in `app.json` lists.
-#[cfg(unix)]
-#[test]
-fn the_build_stages_the_files_that_an_app_lists() {
-    let script = include_str!("../package-apk.sh");
-    let (_, listed) = script
-        .split_once("# The files that `assets` in app.json lists")
-        .unwrap();
-    let (listed, _) = listed.split_once("delivery_assets\n").unwrap();
-    let root = std::env::temp_dir().join(format!("exact-listed-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let probe = format!(
-        r#"set -e
-app_dir=$1/app stage=$1/stage
-mkdir -p "$app_dir/assets/words/nl" "$stage/assets"
-cd "$app_dir/assets"
-for file in words/en.wav words/nl/een.txt words/.note one.json draft.json; do echo data > $file; done
-echo '{{"assets":["assets/words","assets/one.json"]}}' > ../app.json
-#{listed}
-cd "$stage/assets"
-test "$(find . -type f | sort | tr '\n' ' ')" = "./app_assets/one.json ./app_assets/words/en.wav ./app_assets/words/nl/een.txt "
-rm -r app_assets "$app_dir/app.json"
-#{listed}
-test ! -e app_assets
-"#
-    );
-    let status = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe, "sh"])
-        .arg(&root)
-        .status()
-        .unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
-    assert!(status.success());
 }
 
 /// The markers of a map take their pictures from the APK, also in an app without an `image`.

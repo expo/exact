@@ -40,7 +40,7 @@ import os
   public func start(activity: () throws -> End) async throws {
     guard !busy else { throw ModuleCallError.busy(resource: "microphone") }
     guard AVAudioApplication.shared.recordPermission == .granted else {
-      throw ModuleCallError.grantDenied(capability: "media.microphone")
+      throw ModuleCallError.permissionDenied(detail: "Allow microphone access to record.")
     }
     try Task.checkCancellation()
     let end = try activity()

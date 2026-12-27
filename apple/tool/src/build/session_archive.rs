@@ -19,6 +19,7 @@ pub(super) struct SessionArchive {
     pub date_styles: bool,
     pub route_results: bool,
     pub send_keys: bool,
+    pub file_drops: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -90,6 +91,7 @@ impl SessionArchive {
             date_styles: !plan.date_styles.is_empty(),
             route_results: plan.has_route_results(),
             send_keys: plan.has_send_keys(),
+            file_drops: crate::selection::file_drops(plan),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -116,7 +118,7 @@ impl SessionArchive {
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
             localized: exact_origin_state::time::reads_region(plan),
-            wall_clock: exact_origin_state::time::reads_wall_clock(plan),
+            wall_clock: crate::selection::reads_wall_clock(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
             activities: exact_core_plan::uses_activities(plan),
         };
@@ -202,6 +204,7 @@ impl SessionArchive {
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
         for (needed, suffix, flag) in [
+            (self.file_drops, "-file-drops", "exact_mac_file_drops"),
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
             (self.access_options, "-access", "exact_access_options"),

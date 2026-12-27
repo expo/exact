@@ -337,6 +337,7 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_vector_clips",
         "exact_vector_gradients",
         "exact_file_input",
+        "exact_mac_file_drops",
         "exact_file_cancel",
         "exact_slider_neutral",
         "exact_select_push",
@@ -1162,12 +1163,17 @@ component App:
 "#,
     )
     .unwrap();
+    let time = contract::compile("component App:\n  view:\n    time datetime=0\n").unwrap();
+    let interval =
+        contract::compile("component App:\n  view:\n    progress start=0 end=1\n").unwrap();
     let catalog =
         contract::compile_path(&root().join("semantics/corpus/localized/texts.contract")).unwrap();
     for (app, selected) in [
         (&hello, false),
         (&viewport, false),
         (&wall, true),
+        (&time, true),
+        (&interval, true),
         (&place, true),
         (&catalog, true),
     ] {
