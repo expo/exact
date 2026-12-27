@@ -69,10 +69,26 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
     super.textInputApplyStyle(
       font: font, adjustsFont: adjustsFont, color: color, alignment: alignment)
     let enabled = (fieldHints?.markdown ?? 0) != 0
-    if enabled != showsTasks {
-      showsTasks = enabled
+    guard enabled != showsTasks else { return }
+    if enabled {
+      showsTasks = true
       readTasks()
+    } else {
+      hideTasks()
     }
+  }
+
+  override func textInputResetRecycled() {
+    hideTasks()
+    undoManager?.removeAllActions(withTarget: self)
+    super.textInputResetRecycled()
+  }
+
+  private func hideTasks() {
+    showsTasks = false
+    present([])
+    for box in boxes { box.removeFromSuperview() }
+    backing = nil
   }
 
   @objc private func sourceChanged() {
@@ -98,7 +114,6 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
         present(found)
         return
       }
-      present([])
     }
   }
 
@@ -175,17 +190,8 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   }
 
   @discardableResult fileprivate func tick(_ task: MarkdownTask) -> Bool {
-    guard isEditable, (fieldHints?.markdown ?? 0) != 0,
-      textInputHost?.textInputPermitsEdit(self) == true,
-      let edit = task.toggle(textStorage), fits(edit),
-      delegate?.textView?(self, shouldChangeTextIn: edit.span, replacementText: edit.text.string)
-        != false
-    else { return false }
-    if let marked = candidateRange, NSIntersectionRange(marked, edit.span).length > 0 {
-      return false
-    }
-    replaceMark(edit.span, with: edit.text.string)
-    return true
+    guard let edit = task.toggle(textStorage) else { return false }
+    return editMark(edit.span, edit.text.string)
   }
 
   private var candidateRange: NSRange? {
@@ -196,26 +202,38 @@ final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextCo
   }
 
   func replaceMark(_ range: NSRange, with value: String) {
+    _ = editMark(range, value)
+  }
+
+  // Undo and Redo must ask the current field for permission too.
+  private func editMark(_ range: NSRange, _ value: String) -> Bool {
+    guard isEditable, showsTasks, let host = textInputHost, host.textInputPermitsEdit(self),
+      NSMaxRange(range) <= textStorage.length,
+      textStorage.length <= (fieldLimit(fieldHints) ?? Int.max),
+      host.textView(self, shouldChangeTextIn: range, replacementText: value)
+    else { return false }
     if let marked = candidateRange {
+      guard NSIntersectionRange(marked, range).length == 0 else { return false }
       // A storage edit can clear the candidate even in another paragraph.
-      // Restore it without delivering another edit or adding an undo step.
       let word = (textStorage.string as NSString).substring(with: marked)
-      let inside = NSRange(
-        location: selectedRange.location - marked.location, length: selectedRange.length)
-      let owner = delegate
+      let selection = selectedRange
       delegate = nil
       changeMark(textStorage, undoManager, range, value)
       if markedTextRange == nil {
         undoManager?.disableUndoRegistration()
         selectedRange = marked
-        setMarkedText(word, selectedRange: inside)
+        let inside = NSIntersectionRange(selection, marked)
+        let offset = min(marked.length, max(0, selection.location - marked.location))
+        setMarkedText(word, selectedRange: NSRange(location: offset, length: inside.length))
         undoManager?.enableUndoRegistration()
       }
-      delegate = owner
+      if selectedRange != selection { selectedRange = selection }
+      delegate = host
     } else {
       changeMark(textStorage, undoManager, range, value)
     }
-    textInputHost?.textInputDidEdit(self)
+    host.textInputDidEdit(self)
+    return true
   }
 
   // BlockMoves.swift takes this over for a plan that moves blocks.

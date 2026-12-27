@@ -74,7 +74,32 @@ component App:
     textarea value="[Sam](who:1)" markup="markdown" atoms="who" atomFaces=[] aria-label="To"
 "#;
     let error = boot(source).err().unwrap();
-    assert!(error.contains("a plain `textarea`"), "{error}");
+    assert!(error.contains("prop.markup"), "{error}");
+}
+
+#[cfg(all(
+    not(exact_core_product),
+    exact_native,
+    exact_inline_atoms,
+    exact_atom_press
+))]
+#[test]
+fn a_dynamic_host_refuses_atompress_on_a_plain_field() {
+    let source = r#"atom at prefix="@"
+component App:
+  state said = ""
+  action pressed(e: AtomEvent):
+    said = e.source
+  view:
+    textarea value="@sam" atoms="at" atomFaces=[] atompress=pressed aria-label="To"
+"#;
+    let error = boot(source)
+        .err()
+        .expect("accepted a press on a field atom");
+    assert!(
+        error.contains("prop.atomFaces") && error.contains("`atompress`"),
+        "{error}"
+    );
 }
 
 #[cfg(all(exact_native, exact_markdown_labels, exact_android_canvas))]

@@ -262,6 +262,13 @@ extension AtomPressChecks {
             delivered(3, off) && area.text == off && area.selectedRange == range
               && area.isFirstResponder,
             "focused task press")
+          let history = area.undoManager
+          area.isEditable = false
+          self.check(history?.canUndo == true, "task missing from Undo")
+          history?.undo()
+          self.check(area.text == off, "Undo changed a read-only task")
+          area.isEditable = true
+          area.becomeFirstResponder()
           self.compose(area)
         }
       }
@@ -278,16 +285,40 @@ extension AtomPressChecks {
         == "字Send the notes to everyone who came to the meeting"
     }) {
       self.check(area.markedTextRange != nil, "composition ended before the press")
+      let selection = area.selectedRange
       self.boxes().last?.sendActions(for: .touchUpInside)
       let expected = source.replacingOccurrences(of: "[ ] Book", with: "[x] Book")
       self.check(
         area.text == expected && area.markedTextRange.flatMap { area.text(in: $0) } == "字",
         "press on \(source.debugDescription) made \(area.text.debugDescription), mark \(String(describing: area.markedTextRange))"
       )
+      self.check(area.selectedRange == selection, "press moved the caret in the marked word")
       area.setMarkedText("文字", selectedRange: NSRange(location: 2, length: 0))
       self.check(area.text == expected.replacingOccurrences(of: "字", with: "文字"), "lost candidate")
-      area.unmarkText()
-      self.finish()
+      self.wait({ self.boxes().last?.isSelected == true }) {
+        // UIKit can keep the marked word while the selection moves outside it.
+        let before = NSRange(location: 0, length: 0)
+        area.selectedRange = before
+        self.check(area.markedTextRange != nil, "moving the caret ended composition")
+        self.check(self.boxes().last?.accessibilityActivate() == true, "press before commit")
+        self.check(
+          area.selectedRange == before
+            && area.markedTextRange.flatMap { area.text(in: $0) } == "文字",
+          "press moved the caret or lost the marked word")
+        area.unmarkText()
+        area.resignFirstResponder()
+        self.recycle(area)
+      }
     }
+  }
+
+  private func recycle(_ area: UITextView) {
+    let content = area.textLayoutManager?.textContentManager as? NSTextContentStorage
+    let controls = boxes()
+    check(!controls.isEmpty && content?.delegate === area, "missing tasks before recycling")
+    host?.resetRecycledInput(UInt32(area.tag), area)
+    check(controls.allSatisfy { $0.superview == nil }, "recycled editor kept a task button")
+    check(content?.delegate !== area, "recycled editor kept the task delegate")
+    finish()
   }
 }

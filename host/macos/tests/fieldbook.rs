@@ -845,9 +845,13 @@ fn native_typing_traits_require_text_and_booleans() {
 }
 
 #[test]
-fn markdown_editor_selects_only_editable_markdown_plans() {
+fn markdown_editor_links_only_for_markdown_fields() {
     let config = exact_macos::MacosAppConfig::defaults_for("Drafts");
     for (view, expected) in [
+        (
+            r#"textarea value=draft readonly=true markup="markdown" aria-label="Body""#,
+            true,
+        ),
         (
             r#"textarea bind=draft markup="markdown" aria-label="Body""#,
             true,
@@ -880,6 +884,7 @@ fn markdown_editor_selects_only_editable_markdown_plans() {
         assert_eq!(links.contains("class MacInlineImage:"), expected, "{view}");
         assert_eq!(links.contains("import libxml2"), expected, "{view}");
         if expected {
+            assert!(links.contains("func deliverMarked("), "{view}");
             assert!(selected.native_hints && !selected.no_std);
             assert!(links.contains(r#"["http", "https", "mailto", "tel"].contains(scheme)"#));
             assert_ne!(
