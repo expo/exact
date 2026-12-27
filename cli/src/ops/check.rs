@@ -1221,6 +1221,12 @@ fn check_report(
         {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         }
+        // Another command that runs this check has no such argument.
+        let pack = (request.args.get("host-pack")).and_then(|_| request.string("host-pack"));
+        let admitted = host == "ios" && !findings.iter().any(is_error);
+        if let Some(pack) = pack.filter(|_| admitted && request.verb == "check") {
+            findings.extend(super::release::check_host_pack(request, app_dir, pack));
+        }
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");
         if warn && !findings.iter().any(is_error) {

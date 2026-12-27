@@ -628,6 +628,7 @@ for option in \
     "$has_sounds:sounds" \
     "$has_root_settings:root_settings" \
     "$has_shared_settings:shared_settings" \
+    "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
     "$has_wakelock:wakelock"
 do
@@ -1018,6 +1019,7 @@ for f in "$host_dir"/*.kt; do
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
             ;;
         ScrollDragsStub.kt) [ "$has_scroll_drags" = 0 ] || f="$host_dir/scroll/ScrollDrags.kt" ;;
+        SwipeRowsStub.kt) [ "$has_swipe_rows" = 0 ] || f="$host_dir/scroll/SwipeRows.kt" ;;
         TileReorderStub.kt) [ "$has_tile_reorder" = 0 ] || f="$host_dir/gestures/TileReorder.kt" ;;
         PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
         PointerInputStub.kt) [ "$has_pointer_events" = 0 ] || f="$host_dir/press/PointerInput.kt" ;;

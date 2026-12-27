@@ -144,6 +144,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-slider", features::needs_slider),
     ("--has-snap-changes", features::snap_changes),
     ("--has-status-bar-style", link::plan_uses_status_bar_style),
+    ("--has-swipe-rows", features::swipes::has_delete_rows),
     (
         "--has-swipe-toggles",
         features::presentation::has_swipe_toggles,
