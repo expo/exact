@@ -306,6 +306,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             "android/graphics/Matrix",
             "android/graphics/Shader",
             "android/graphics/Typeface",
+            "android/os/LocaleList",
             "android/widget/OverScroller",
             "org/json/JSONArray",
         ]
