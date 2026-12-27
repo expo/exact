@@ -220,17 +220,15 @@ impl World {
 
     /// The app launched as the system launches it, `startup` saying whether it prewarms.
     pub fn launch(&self, startup: Startup) -> Host {
+        self.launch_with(startup, self.launching())
+    }
+
+    pub fn launch_with(&self, startup: Startup, launch: Launch) -> Host {
         let signal = Arc::new(Signal::default());
         let carrier = Arc::new(Loopback::default());
         let wake = signal.clone();
         let wake = Arc::new(move || wake.ring());
-        let origin = Origin::new(
-            self.backend(),
-            self.launching(),
-            carrier.clone(),
-            wake,
-            startup,
-        );
+        let origin = Origin::new(self.backend(), launch, carrier.clone(), wake, startup);
         let mut host = Host::new(origin, carrier, signal);
         if startup == Startup::Active {
             host.settle();

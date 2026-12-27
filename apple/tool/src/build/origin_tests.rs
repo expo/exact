@@ -1173,12 +1173,25 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
     let cards = ORIGIN
         .replace("  view:", "  state selected: string[]? = none\n  view:")
         .replace("list virtualized", "list bind=selected virtualized");
+    let page = format!("type Page = {{ visibilityState: string }}\n{ORIGIN}")
+        .replace(
+            "  view:",
+            "  resource page = exactPage() as shape Page\n  view:",
+        )
+        .replace(
+            "    column:",
+            "    column:\n      text page.visibilityState",
+        );
+    let kept = ORIGIN.replace("  view:", "  state choice = true persist\n  view:");
     let weekly = ORIGIN
         .replace("  view:", "  resource clock = exactTime()\n  view:")
         .replace(
             "    column:",
             "    column:\n      text `${clock.firstDayOfWeek}`",
         );
+    let clock = format!("type Clock = {{ epochAtZero: number }}\n{weekly}")
+        .replace("clock.firstDayOfWeek", "clock.epochAtZero")
+        .replace("exactTime()", "exactTime() as shape Clock");
     let versioned = format!("type Build = {{ version: string }}\n{ORIGIN}")
         .replace(
             "  view:",
@@ -1188,8 +1201,14 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
     let tagged = ORIGIN.replace("    column:", "    column lang=\"ja\":");
     for (app, selects) in [
         (App::new("plain-origin", ORIGIN), &[][..]),
-        (app, &["-localized"]),
-        (App::new("weekly-origin", &weekly), &["-localized"]),
+        (app, &["-localized", "-clock"]),
+        (App::new("page-origin", &page), &["-page"]),
+        (App::new("kept-origin", &kept), &["-settings"]),
+        (
+            App::new("weekly-origin", &weekly),
+            &["-localized", "-clock"],
+        ),
+        (App::new("clock-origin", &clock), &["-clock"]),
         (App::new("versioned-origin", &versioned), &["-version"]),
         (App::new("spaced-origin", &spaced(ORIGIN)), &["-spacing"]),
         (App::new("tagged-origin", &tagged), &["-language"]),
@@ -1240,6 +1259,14 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
         let (_, account) =
             delivery::archive_command(target, "account-origin", Some(account), false)?;
         assert!(account.iter().any(|s| s.contains("exact_context_events")));
+        for (flag, suffix) in [
+            ("exact_wall_clock", "-clock"),
+            ("exact_page", "-page"),
+            ("exact_root_settings", "-settings"),
+        ] {
+            let expected = selects.contains(&suffix);
+            assert_eq!(account.iter().any(|s| s.contains(flag)), expected, "{flag}");
+        }
         let mut archives = vec![account];
         // The qualification archive has no reports of geometry.
         if !geometry {

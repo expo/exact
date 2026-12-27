@@ -192,8 +192,6 @@ On iOS, `visibilityState` is `"hidden"` while the window's
 is in the background: the person went to the Home Screen or another app, or
 locked the screen. `hasFocus` is `true` while the scene is active. A call or
 Control Center over the app makes it `false` and leaves the page `"visible"`.
-In an iOS app that declares an origin collection, both keep the value in the
-last column.
 
 On macOS, `visibilityState` is `"hidden"` and `hasFocus` is `false` in these
 cases:
