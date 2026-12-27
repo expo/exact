@@ -317,7 +317,6 @@ struct GroupData {
     single: Cell<bool>,
     // A previous frame may have installed a controller that stays attached.
     bound: Cell<bool>,
-    line: Cell<Option<worker::lines::Line>>,
 }
 
 #[glib::object_subclass]
@@ -331,25 +330,20 @@ impl ObjectImpl for GroupData {}
 impl FixedImpl for GroupData {}
 // SAFETY: A group has no class structure of its own, so its subclass inherits only that of `Fixed`.
 unsafe impl IsSubclassable<fading::FadingData> for Group {}
+// SAFETY: As above.
+unsafe impl IsSubclassable<lined::RowData> for Group {}
+// SAFETY: As above.
+unsafe impl IsSubclassable<lined::FadingRowData> for Group {}
 impl WidgetImpl for GroupData {
+    #[cfg(feature = "glass-trial")]
     fn snapshot(&self, frame: &gtk4::Snapshot) {
-        #[cfg(feature = "glass-trial")]
         if glass::snapshot(&self.obj(), frame).is_none() {
             self.parent_snapshot(frame);
         }
-        #[cfg(not(feature = "glass-trial"))]
-        self.parent_snapshot(frame);
-        draw_line(self.obj().upcast_ref(), frame, self.line.get());
     }
 
     fn contains(&self, x: f64, y: f64) -> bool {
         !self.passive.get() && self.parent_contains(x, y)
-    }
-}
-
-fn draw_line(w: &Widget, frame: &gtk4::Snapshot, line: Option<worker::lines::Line>) {
-    if let Some(line) = line {
-        raster::fill(frame, line.rect(w.width(), w.height()), line.colour);
     }
 }
 
@@ -506,6 +500,7 @@ pub(super) mod content;
 mod fading;
 mod fields;
 mod hints;
+mod lined;
 mod pressable;
 mod roles;
 mod rows;
@@ -565,7 +560,8 @@ impl Native {
             && self.role == c.role
             && (!canvas && standalone_image(c)) == self.widget.is::<DrawingArea>()
             && self.parent == c.parent
-            && (c.fades && c.port.is_none()) == self.widget.is::<fading::Fading>()
+            && (c.fades && c.port.is_none()) == fading::fades(&self.widget)
+            && lined::fits(&self.widget, c.row.is_some())
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
             && (c.kind != Kind::Progress
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
@@ -747,7 +743,8 @@ impl Native {
                 let button = if c.kind == Kind::Pressable
                     && (c.row.is_some() || c.role == Role::Button && !c.group)
                 {
-                    revealed.map_or_else(|| mounts.button(), |w| w.downcast::<Button>().unwrap())
+                    let new = || mounts.button(c.row.is_some());
+                    revealed.map_or_else(new, |w| w.downcast::<Button>().unwrap())
                 } else {
                     Button::builder().has_frame(c.kind == Kind::Button).build()
                 };
@@ -863,7 +860,9 @@ impl Native {
     #[allow(deprecated)]
     pub fn apply(&mut self, c: &Control, ack: u64, sources: &mut raster::Sources) {
         let w = &self.widget;
-        let line = c.row.and_then(|row| row.line);
+        if let Some(row) = c.row {
+            lined::set(w, row.line);
+        }
         if let (Some(mount), Some(handle)) = (&self.handle, &c.handle) {
             mount.displayed.set((handle.height, handle.deliveries));
         }
@@ -875,9 +874,6 @@ impl Native {
             }
             group.imp().passive.set(c.passive);
             group.imp().single.set(false);
-            if group.imp().line.replace(line) != line {
-                group.queue_draw();
-            }
             // Fixed clips by default, including a child's shadow and focus ring.
             w.set_overflow(if (c.passive || c.spills) && !c.meta.height_owner {
                 gtk4::Overflow::Visible
@@ -892,11 +888,6 @@ impl Native {
         }
         let mut properties = String::new();
         let pressable = w.downcast_ref::<Pressable>();
-        if let Some(button) = pressable {
-            if button.imp().line.replace(line) != line {
-                button.queue_draw();
-            }
-        }
         if w.is::<Button>() {
             w.set_focus_on_click(!c.meta.retain_focus);
             if pressable.is_none() {

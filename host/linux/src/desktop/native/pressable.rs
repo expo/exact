@@ -11,7 +11,6 @@ glib::wrapper! {
 pub(super) struct PressableData {
     pub(super) click: std::cell::OnceCell<Box<dyn Fn(&Button)>>,
     fill: Cell<u32>,
-    pub(super) line: Cell<Option<worker::lines::Line>>,
     pub(super) caption: RefCell<Option<(String, pango::AttrList, Option<text::Run>)>>,
 }
 
@@ -28,6 +27,9 @@ impl ObjectSubclass for PressableData {
 }
 
 impl ObjectImpl for PressableData {}
+// SAFETY: A pressable has no class structure of its own, so its subclass inherits only that of
+// `Button`.
+unsafe impl IsSubclassable<lined::PressData> for Pressable {}
 impl ButtonImpl for PressableData {
     fn clicked(&self) {
         self.parent_clicked();
@@ -43,7 +45,6 @@ impl WidgetImpl for PressableData {
         let rect = crate::Rect::new(0, 0, w.width(), w.height());
         raster::fill(snapshot, rect, self.fill.get());
         self.parent_snapshot(snapshot);
-        draw_line(w.upcast_ref(), snapshot, self.line.get());
         // Rows can leave the list before GTK draws them. Shape text only here.
         let caption = self.caption.borrow();
         let Some((text, attrs, _)) = caption.as_ref() else {

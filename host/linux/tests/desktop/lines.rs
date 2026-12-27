@@ -54,6 +54,8 @@ fn a_line_stands_between_two_rows_and_starts_at_their_text() {
         let id = |c: &&Control| c.meta.test_id.as_deref() == Some(name);
         frames[0].controls.iter().find(id).unwrap().rect
     };
+    // Without an `intersect` action the window reports no page scrolls.
+    assert!(!frames[0].observed);
     let drawn = lines(&frames[0]);
     assert_eq!(drawn.len(), 1, "{drawn:?}");
     let (name, [_, _, width, height]) = &drawn[0];
@@ -103,11 +105,13 @@ fn a_border_of_the_app_replaces_the_line() {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn a_window_draws_the_lines_of_its_rows() {
-    let rows = "          row testId=\"above\" height=40:\n            text \"Above\"\n          details open=open toggle=turn testId=\"more\":\n            summary:\n              text \"More\"\n            text \"Inside\" height=60\n          button press=drop testId=\"below\" height=40:\n            text \"Below\"\n          row height=40:\n            text \"End\"\n";
+    let rows = "          row testId=\"above\" height=40 opacity=0.5:\n            text \"Above\"\n          details open=open toggle=turn testId=\"more\":\n            summary:\n              text \"More\"\n            text \"Inside\" height=60\n          button press=drop testId=\"below\" height=40:\n            text \"Below\"\n          row height=40:\n            text \"End\"\n";
     let mut state = opacity::window();
     let mut previous = Vec::new();
     for frame in frames(rows, ["flip", "flip"]) {
-        let expected = lines(&frame);
+        let mut expected = lines(&frame);
+        // A row that fades stands after its neighbours in the scene.
+        expected.sort_by_key(|(_, line)| line[1]);
         assert_eq!(expected.len(), 3);
         state.present(frame).unwrap();
         state.window.present();
