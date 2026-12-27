@@ -2,10 +2,11 @@
 //! that a text may be cut.
 use exact_canonical_text::{Face, InterShaper};
 use exact_layout::{
-    BidiLevel, FeatureSetId, FontId, FontStyle, Lang, Script, ShapeRequest, ShapedRun, Shaper,
+    BidiLevel, DeterministicShaper, FeatureSetId, FontId, FontMetrics, FontStyle, Lang, Script,
+    Segmentation, ShapeRequest, ShapedRun, Shaper, ShaperCapabilities,
 };
 use exact_text_tables::script;
-use std::ops::Range;
+use std::{cell::RefCell, ops::Range, rc::Rc};
 
 fn styled(weight: u16, size: f32) -> FontStyle {
     FontStyle {
@@ -129,4 +130,97 @@ fn an_index_holds_its_whole_face() {
     assert_eq!(face(resolved, 400), face(FontId(0), 600));
     let absent = face(FontId::generic(2, true), 600).absent();
     assert_eq!(absent, Some("in a monospaced font"));
+}
+
+/// A platform's shaper, whose one fallback font is number 7 of its catalogue.
+struct Platform(Vec<ShapeRequest<'static>>);
+
+impl Shaper for Platform {
+    fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
+        self.0.push(ShapeRequest {
+            paragraph: "",
+            shared: None,
+            ..req.clone()
+        });
+        DeterministicShaper::default().shape(req)
+    }
+
+    fn metrics(&mut self, font: FontId) -> FontMetrics {
+        DeterministicShaper { em: font.size() }.metrics(font)
+    }
+
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        FontId(3).at_size(style.size)
+    }
+
+    fn fallback(&mut self, text: &str, style: &FontStyle, _: Lang) -> Vec<(Range<usize>, FontId)> {
+        vec![(0..text.len(), FontId(7).at_size(style.size))]
+    }
+
+    fn word_boundaries(&mut self, _: &str, _: Lang) -> Option<Segmentation> {
+        None
+    }
+
+    fn language(&mut self, _: &str) -> Lang {
+        Lang(40)
+    }
+
+    fn capabilities(&self) -> ShaperCapabilities {
+        DeterministicShaper::default().capabilities()
+    }
+}
+
+#[test]
+fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
+    let platform = Rc::new(RefCell::new(Platform(vec![])));
+    let mut shaper = InterShaper::with_platform(platform.clone());
+    let style = styled(700, 20.);
+    let mut parts = |text: &str, style: &FontStyle| {
+        let parts = shaper.fallback(text, style, Lang(0)).into_iter();
+        let parts = parts.map(|(range, font)| (text[range].to_owned(), Face::of(font.0)));
+        parts.collect::<Vec<_>>()
+    };
+    let (ours, theirs) = (Face::of(700), Face::lent(7));
+    let row = |parts: &[(&str, Face)]| {
+        let own = parts.iter().map(|(text, face)| (text.to_string(), *face));
+        own.collect::<Vec<_>>()
+    };
+    assert_eq!(parts("all “plain”", &style), row(&[("all “plain”", ours)]));
+    // Spaces and joiners stay with what is before them, and a character that is to look like an
+    // emoji is not the bundled font's.
+    assert_eq!(
+        parts("a 日本 語, b ❤\u{fe0f}1\u{fe0f}\u{20e3}", &style),
+        row(&[
+            ("a ", ours),
+            ("日本 語", theirs),
+            (", b ", ours),
+            ("❤\u{fe0f}1\u{fe0f}\u{20e3}", theirs)
+        ])
+    );
+    let italic = FontStyle {
+        font: FontId::generic(0, true),
+        ..style.clone()
+    };
+    assert_eq!(parts("slanted", &italic), row(&[("slanted", theirs)]));
+    assert_eq!(
+        shaper.primary(&italic),
+        FontId(Face::lent(3).index()).at_size(20.)
+    );
+
+    let font = shaper.fallback("日", &style, Lang(0))[0].1;
+    let request = ShapeRequest {
+        paragraph: "日",
+        shared: None,
+        context: 0..3,
+        target: 0..3,
+        font,
+        features: FeatureSetId(0),
+        level: BidiLevel(0),
+        script: Script(0),
+        lang: shaper.language("ja"),
+    };
+    assert_eq!(shaper.shape(&request).font, font);
+    // The platform is asked by its own numbers.
+    let asked = &platform.borrow().0[0];
+    assert_eq!((asked.font, asked.lang), (FontId(7).at_size(20.), Lang(40)));
 }

@@ -71,6 +71,15 @@ pub(super) fn read<'a>(step: &'a Step, root: &Path) -> Option<Result<Gesture<'a>
             ..
         } => return Some(Ok(edit(kind, target, json!({ "text": text })))),
         Step::Drag { .. } => return Some(drag(step)),
+        Step::Pick {
+            target,
+            failed: true,
+            ..
+        } => {
+            return Some(Err(format!(
+                "a file input has no `error` action on the web. Run `pick {target:?} error` with `exact test` without a host"
+            )));
+        }
         Step::Pick { target, paths, .. } => {
             let files = files(paths, root);
             return Some(files.map(|files| one("pick", target, json!({ "files": files }))));

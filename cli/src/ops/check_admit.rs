@@ -27,6 +27,28 @@ pub(super) fn read_entry(root: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(path)
 }
 
+pub(super) fn android_queries(
+    ctx: &AdmissionContext<'_>,
+    request: &exact_op::Request,
+    pack: bool,
+    origin: bool,
+) -> Result<(), String> {
+    if let Some((manifest, _)) = ctx.map.admitted_manifest() {
+        let standalone = !pack
+            && request.flags.get("export-host-pack") != Some(&true)
+            && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
+            && !(cfg!(windows) && request.verb == "build");
+        exact_android_tool::queries::select(
+            ctx.map.compiled_app_root(),
+            manifest,
+            ctx.plan,
+            standalone,
+            origin,
+        )?;
+    }
+    Ok(())
+}
+
 /// Check grants before invoking the compiler so a refusal keeps its source
 /// range even on a machine without the TypeScript tools.
 pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagnostic> {
@@ -38,14 +60,6 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     let root = ctx.map.compiled_app_root();
     let entry = root.join("app.ts");
     if !entry.is_file() {
-        if ctx.host == "android" {
-            let (manifest, _) = ctx.map.admitted_manifest()?;
-            let package = exact_apple_tool::build::queries::package(root, manifest)?;
-            let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
-            return Some(Diagnostic::new(ids::CHECK_FINDING, format!(
-                "Android cannot answer app sources from rust.module.package `{package}`. Export {sources} from app.ts or call Rust through a local module."
-            )).actual("rust.module.package"));
-        }
         return None;
     }
     let file = rel_display(ctx.cwd, &entry.to_string_lossy());
@@ -111,7 +125,7 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
     ])
 }
 
-pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web only. Pin the box with `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside it."#;
+pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web and in Linux windows only. Pin the box with `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside it."#;
 
 pub(super) const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in an entry for the web, iOS or macOS.";
 

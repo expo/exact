@@ -51,6 +51,8 @@ pub struct Detail {
     pub skipped_action: bool,
     /// Each write's value before the turn, in the turn's order; none at launch.
     pub old: Vec<Option<String>>,
+    /// The action that wrote each state last in the turn.
+    pub writers: BTreeMap<String, exact_plan::ActionsId>,
     /// The cause of a refused turn or a dropped command in an accepted turn.
     pub refusal: Option<String>,
 }
@@ -292,6 +294,8 @@ pub(super) struct DevState {
     declarations: Arc<Declarations>,
     files: Vec<PathBuf>,
     details: BTreeMap<u64, Detail>,
+    /// The writers of the turn that is not recorded yet.
+    writers: BTreeMap<String, exact_plan::ActionsId>,
     pub(super) viewport: Viewport,
     /// Held only by an authored test engine whose plan binds a scroll offset.
     scroll_requests: Option<authored_scroll::Requests>,
@@ -322,6 +326,7 @@ impl DevState {
             declarations: Arc::default(),
             files: Vec::new(),
             details: BTreeMap::new(),
+            writers: BTreeMap::new(),
             viewport,
             scroll_requests: None,
             list_error: None,
@@ -374,7 +379,16 @@ impl DevState {
 
 impl InspectionState {
     pub(super) fn locate_write(&mut self, mut write: Write, pc: Option<u64>) -> Write {
-        write.source = pc.and_then(|key| self.dev.as_mut()?.source(1, key));
+        if let Some(dev) = self.dev.as_mut() {
+            write.source = pc.and_then(|key| dev.source(1, key));
+            match pc {
+                Some(key) => {
+                    let action = exact_plan::ActionsId((key >> 32) as u32);
+                    dev.writers.insert(write.slot.clone(), action);
+                }
+                None => drop(dev.writers.remove(&write.slot)),
+            }
+        }
         write
     }
 }
@@ -930,6 +944,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
             Event::Press { node } | Event::MousePress { node, .. } => (*node, EventKind::Press),
             Event::Pick { node, wire: None } => (*node, EventKind::Cancel),
+            Event::Pick {
+                node,
+                wire: Some(wire),
+            } if wire.is_empty() => (*node, EventKind::Error),
             Event::Text { node, .. } | Event::Paste { node, .. } | Event::Pick { node, .. } => {
                 (*node, EventKind::Input)
             }
@@ -954,7 +972,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Paste { .. } if session.handler(id, EventKind::Paste).is_some() => {
                 EventKind::Paste
             }
-            Event::Paste { .. } | Event::Pick { wire: Some(_), .. } => {
+            Event::Paste { .. } | Event::Pick { .. } if kind == EventKind::Input => {
                 self.edit_kind(id).unwrap_or(kind)
             }
             Event::Press { .. } | Event::MousePress { .. } => self.authored_kind(id, kind),
@@ -1010,12 +1028,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 None => action.message(&self.plan),
             },
         });
-        let detail = Detail {
-            old: vec![None; turn.writes.len()],
-            refusal,
-            ..Detail::default()
-        };
         if let Some(dev) = &mut self.inspect.dev {
+            let detail = Detail {
+                old: vec![None; turn.writes.len()],
+                writers: core::mem::take(&mut dev.writers),
+                refusal,
+                ..Detail::default()
+            };
             dev.details.insert(turn.index, detail);
         }
     }
@@ -1366,6 +1385,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(session) = self.session.as_ref() else {
             return Ok(false);
         };
+        session.failure_read_target(&self.shown_slots(visible), resource, mutation)
+    }
+
+    /// Whether a visible node would show something else with `before` in those root states.
+    pub fn shows_change_from(
+        &self,
+        visible: &[u32],
+        before: &[(exact_plan::SlotsId, exact_plan::Value)],
+    ) -> Result<bool, String> {
+        let Some(session) = self.session.as_ref() else {
+            return Ok(false);
+        };
+        session.shows_change_from(&self.shown_slots(visible), before)
+    }
+
+    /// Whether the last send of `mutation` failed.
+    pub fn mutation_failed(&self, mutation: usize) -> bool {
+        (self.session.as_ref()).is_some_and(|session| session.mutation_failed(mutation))
+    }
+
+    /// A root state's value.
+    pub fn root_state(&self, id: exact_plan::SlotsId) -> Option<exact_plan::Value> {
+        self.session.as_ref()?.slot(id).cloned()
+    }
+
+    fn shown_slots(&self, visible: &[u32]) -> Vec<exact_core::SlotId> {
+        let Some(session) = self.session.as_ref() else {
+            return Vec::new();
+        };
         let reader = session.reader();
         let mut slots: Vec<_> = visible
             .iter()
@@ -1383,7 +1431,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .filter_map(|&node| numbers.resolve(&reader, node))
                 .collect();
         }
-        session.failure_read_target(&slots, resource, mutation)
+        slots
     }
 
     /// Test-only helper for W1 seeded stamp-relation mutation: clears the acknowledged stamp.
