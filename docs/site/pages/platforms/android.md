@@ -74,7 +74,7 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - The share sheet
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
 
-A [run-time dial](../forma.md#let-a-person-change-a-dial) recolours the canvas, the text fields, an open sheet and the area behind the system bars. Alerts and the menus and pickers of the list above keep Android's own colours.
+A [run-time dial](../forma.md#let-a-person-change-a-dial) recolours the canvas, text fields and an open sheet. To change the colour behind the system bars too, set `viewport-fit="cover"` and give the root a background that follows the dial. With the default `auto`, that area keeps the system colour. Alerts and the menus and pickers of the list above keep Android's own colours.
 
 The canvas draws switches, checkboxes, sliders, progress bars and spinners in the accent colour. The arrow, Page Up, Page Down, Home and End keys move the slider that was touched last. `exact check android` refuses the inputs that Android cannot draw. For `input type="radio"`, use a `select` or a `radiogroup` of buttons. For a month, a week or a colour, use a `select` or a text field. Which controls Android draws next is decided by measurement on phones.
 

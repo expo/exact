@@ -227,8 +227,6 @@ internal inline fun SceneNode.syncFieldTypeface(previous: Long, apply: (Int, Int
     return key
 }
 
-private const val DRAW_PAINTS = 512
-
 /**
  * Synchronous Android text measurer called from the owner thread during layout.
  * Caches Typeface and TextPaint instances per session so repeated measurements avoid allocation.
@@ -333,7 +331,7 @@ open class TextMeasurer(
         }
         created.color = argb
         // A colour that a person slides through its range leaves a paint at every step. A layout keeps its own.
-        if (drawPaints.size == DRAW_PAINTS) drawPaints.clear()
+        if (MAX_DIAL_PAINTS > 0 && drawPaints.size == MAX_DIAL_PAINTS) drawPaints.clear()
         drawPaints[fullKey] = created
         return created
     }

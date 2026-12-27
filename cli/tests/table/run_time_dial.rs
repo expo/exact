@@ -65,3 +65,26 @@ fn a_run_time_dial_is_refused_by_name_where_no_host_shows_it() {
         }
     }
 }
+
+#[test]
+fn android_refuses_a_dial_on_an_atom_by_token_name() {
+    let app = br#"atom chip link="chip:" color="text.page"
+component App:
+  view:
+    text "[A](chip:a)" markup="markdown" atoms="chip" atomFaces=[]
+"#;
+    let files: Files = &[
+        ("app.contract", app),
+        ("app.forma", DESIGN),
+        ("app.json", MANIFEST),
+    ];
+    let (out, _scratch) = run("exact check android", files);
+    assert_ne!(out.exit_code, 0);
+    assert!(
+        out.findings
+            .iter()
+            .any(|d| d.message.contains("`text.page` follows a dial")),
+        "{:?}",
+        out.findings
+    );
+}

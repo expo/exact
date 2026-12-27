@@ -44,7 +44,7 @@ const PLACES: &str = r##"component App:
   action clear:
     name = ""
   view:
-    column background-color="surface.page" color="brand.fill" testId="page":
+    column viewport-fit="cover" width="100%" height="100%" background-color="surface.page" color="brand.fill" testId="page":
       input type="range" min=0 max=360 step=1 value=dial("hue") input=pick aria-label="Hue" testId="hue"
       text "Inherited" testId="inherited"
       text "Own" color="surface.page" testId="own"
@@ -97,7 +97,11 @@ struct Page {
 impl Page {
     fn open(hue: u32, dark: bool) -> Self {
         let plan = compile(&design(hue), PLACES).encode();
-        let insets = SafeAreaInsets::default();
+        let insets = SafeAreaInsets {
+            top: 48.,
+            bottom: 24.,
+            ..Default::default()
+        };
         let session = Session::boot(&plan, 1, DEFAULT_VIEWPORT, insets, FixedMeasure).unwrap();
         let mut page = Self {
             session,
@@ -196,6 +200,12 @@ fn every_place_has_the_colours_of_an_app_that_starts_at_the_value() {
             let [surface, fill] = colours[usize::from(dark)];
             let node = |name| page.node(name);
             let at = format!("{hue}, dark {dark}");
+            assert!(
+                page.session.viewport_cover(),
+                "the canvas stops at the safe area"
+            );
+            let window = [0., 0., DEFAULT_VIEWPORT.width, DEFAULT_VIEWPORT.height];
+            assert_eq!(node("page").frame, window, "{at}");
             assert_eq!(node("page").background, surface, "{at}");
             assert_eq!(node("inherited").text_color, fill, "{at}");
             assert_eq!(node("own").text_color, surface, "{at}");
@@ -260,4 +270,24 @@ fn a_step_sends_the_boxes_that_read_the_dial_and_no_other() {
     assert_eq!(names, readers);
     page.slide("hue", 120);
     assert!(page.sent.is_empty(), "the dial has the value already");
+}
+
+#[cfg(all(exact_inline_atoms, not(exact_core_product)))]
+#[test]
+fn a_dynamic_host_refuses_an_atom_that_cannot_follow_the_dial() {
+    let source = r#"atom chip link="chip:" color="brand.fill"
+component App:
+  view:
+    text "[A](chip:a)" markup="markdown" atoms="chip" atomFaces=[]
+"#;
+    let plan = compile(&design(295), source).encode();
+    let result = Session::boot(
+        &plan,
+        1,
+        DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    );
+    let error = result.err().expect("the host accepted a fixed atom paint");
+    assert!(error.contains("`brand.fill` follows a dial"), "{error}");
 }
