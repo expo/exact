@@ -259,7 +259,7 @@ source-line = ( "url" STRING
 | Line | Meaning |
 | --- | --- |
 | `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). |
-| `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. Not on Android. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
+| `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
 | `origin serving` | Lets `url` be a path on the server that serves the app. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
 | `header "Name" "value"` | A request header. `{id}` inserts a parameter, and `{secret:name}` a stored secret. |
@@ -835,7 +835,7 @@ component App:
 - `every` and `after` can compute their milliseconds, as in `every(pace, poll)`. They read the number when the timer starts and when `key=` changes, never while the timer runs. To slow a poller down, use `key=pace`. The number cannot read `performanceNow()`.
 - A computed number rounds up to a whole millisecond. It must be finite and at most 4,294,967,295. `every` also needs at least 1, and `after` runs a number below 1 as 1. Any other number refuses the action that starts the timer, and undoes its writes.
 - `change(act)` calls the action when the component appears (at launch in a tab panel, before its tab is selected) and after the `key=` value changes. If the value changes again before the action runs, the action runs once and reads the latest state. It needs `key=` and takes no options.
-- `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. So far only macOS runs `wait=update`, and `exact check` refuses the other three on every host. To act on the next frame, use `every(frame, …)` with a `when` that the action ends. `max=` limits that wait in milliseconds (`1` to `4,294,967,295`), for `scrollend` and `idle`. `tolerance=` (`0` to `4,294,967,295`) lets the host group timers, and a positive tolerance cannot be used with `wait=`. `every(frame, …)` takes no `wait=` or `tolerance=`.
+- `wait=` holds the action for the next frame, the next update, the end of a scroll or an idle moment. So far only macOS runs `wait=update`, and `exact check` refuses the other three on every host. To act on the next frame, use `every(frame, …)` with a `when` that the action ends. `max=` limits that wait in milliseconds (`1` to `4,294,967,295`), for `scrollend` and `idle`. `tolerance=` (`0` to `4,294,967,295`) is for a host that groups timers. None does yet, so `exact check` refuses a positive tolerance on every host. `every(frame, …)` takes no `wait=` or `tolerance=`.
 - In a visible window, `every(frame, step)` follows the display's refresh rate on the web, on Android and in iOS and macOS apps without collections. On a 120 Hz display, `step` can run 120 times a second. On Linux, on Windows and in iOS and macOS apps with collections, the timer aims for 60 times a second. For motion at a constant speed, use `performanceNow()` in `step` to calculate the position from elapsed time.
 
 ### Sequences and tools
@@ -1819,7 +1819,7 @@ Android sends them only from a focused text field, `canvas` or `view` with `tabi
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. Web, iOS and macOS also take [`(off ? none : action)`](interactions.md#turn-a-pan-off). |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
-| `panrelease` | Any element | `vx: number`, `vy: number` | [`PanEvent`](motion.md#tell-one-pan-from-another) | All five. iOS needs `pan` or a matching `gesture`. macOS needs `pan` and refuses the record. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. The record needs a matching `gesture`. |
+| `panrelease` | Any element | `vx: number`, `vy: number` | [`PanEvent`](motion.md#tell-one-pan-from-another) | All five. iOS and macOS need `pan` or a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. The record needs a matching `gesture`. |
 
 On the web, iOS and macOS, `characterRange` says which character of a `text` the pointer is on:
 

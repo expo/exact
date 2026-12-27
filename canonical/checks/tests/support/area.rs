@@ -111,6 +111,40 @@ impl Seen<'_> {
                 quad.outer.edges.map(f64::from),
                 &|moved, x, y| covered(&quad.outer, moved, x, y) - covered(&quad.hole, moved, x, y),
             ),
+            Item::Shadow(shadow) if shadow.inset => {
+                let mask = shadow.mask.mask();
+                let edges = shadow.of.edges.map(f64::from);
+                part(shadow.group, edges, &|moved, column, row| {
+                    let [x, y] = shadow.origin.map(f64::from);
+                    let [right, down] = [
+                        f64::from(column) - moved[0] - x,
+                        f64::from(row) - moved[1] - y,
+                    ];
+                    let [cell, line] = shadow.at(right as i32, down as i32);
+                    let held = mask.coverage[(line * mask.width + cell) as usize];
+                    (1. - f64::from(held) / 255.) * covered(&shadow.of, moved, column, row)
+                })
+            }
+            Item::Shadow(shadow) => {
+                let mask = shadow.mask.mask();
+                let [x, y] = shadow.origin;
+                let side = |axis: usize| {
+                    ((shadow.mask.size[axis] + shadow.again[axis]) * shadow.cell) as i32
+                };
+                let edges = [x, y, x + side(0), y + side(1)].map(f64::from);
+                part(shadow.group, edges, &|moved, column, row| {
+                    let from =
+                        |at: u32, axis: usize| (f64::from(at) - moved[axis] - edges[axis]) as i32;
+                    let [cell, line] = shadow.at(from(column, 0), from(row, 1));
+                    let held = mask.coverage[(line * mask.width + cell) as usize];
+                    f64::from(held) / 255. * (1. - covered(&shadow.of, moved, column, row))
+                })
+            }
+            Item::Gradient(gradient) => part(
+                gradient.group,
+                gradient.shape.edges.map(f64::from),
+                &|moved, x, y| covered(&gradient.shape, moved, x, y),
+            ),
             Item::Image(image) => part(
                 image.group,
                 image.shape.edges.map(f64::from),
@@ -146,7 +180,8 @@ impl Seen<'_> {
             Item::Quad(quad) => quad.colour,
             Item::Glyph(glyph) => glyph.colour,
             Item::Outlined(outlined) => outlined.colour,
-            Item::Image(_) => [0; 4],
+            Item::Shadow(shadow) => shadow.colour,
+            Item::Image(_) | Item::Gradient(_) => [0; 4],
         };
         let alpha = f64::from(colour[3]);
         let [red, green, blue, _] = colour.map(|channel| f64::from(channel) * alpha / 255.);
@@ -156,20 +191,32 @@ impl Seen<'_> {
                 .resample(&self.pictures[image.key.picture as usize]),
             _ => vec![],
         };
+        let ramp = match item {
+            Item::Gradient(gradient) => gradient.ramp.mask().coverage,
+            _ => vec![],
+        };
+        let start = |group: u32, shape: &Shape| {
+            let (moved, _) = self.placed(group);
+            [0, 1].map(|axis| (f64::from(shape.edges[axis]) + moved[axis]).floor() as i32)
+        };
         let start = match item {
-            Item::Image(image) => {
-                let (moved, _) = self.placed(image.group);
-                [0, 1].map(|axis| (f64::from(image.shape.edges[axis]) + moved[axis]).floor() as i64)
-            }
+            Item::Image(image) => start(image.group, &image.shape),
+            Item::Gradient(gradient) => start(gradient.group, &gradient.shape),
             _ => [0; 2],
         };
         let ink = |x: u32, y: u32| {
-            let Item::Image(image) = item else {
-                return [red, green, blue, alpha];
-            };
-            let [x, y] = [i64::from(x) - start[0], i64::from(y) - start[1]];
-            let at = (y * i64::from(image.key.size[0]) + x) as usize * 4;
-            std::array::from_fn(|channel| f64::from(raster[at + channel]))
+            let [x, y] = [x as i32 - start[0], y as i32 - start[1]];
+            match item {
+                Item::Image(image) => {
+                    let at = (y as u32 * image.key.size[0] + x as u32) as usize * 4;
+                    std::array::from_fn(|channel| f64::from(raster[at + channel]))
+                }
+                Item::Gradient(gradient) => {
+                    let entry = |row| row * gradient.ramp.length + gradient.entry(x, y);
+                    [0, 1, 2, 3].map(|row| f64::from(ramp[entry(row) as usize]))
+                }
+                _ => [red, green, blue, alpha],
+            }
         };
         let covers = self.covers(item, size).into_iter();
         covers

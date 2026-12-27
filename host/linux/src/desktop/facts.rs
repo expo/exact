@@ -27,6 +27,8 @@ pub(super) fn resource_window(
 ) -> Result<(), String> {
     let settings = settings::open(&plan, || data_dir(&app));
     let installed = api::delivery::installed(&app).map(|v| v.facts());
+    #[cfg(feature = "surfaces")]
+    let surfaces = surface::App::new(&app);
     show(
         app,
         plan,
@@ -37,6 +39,8 @@ pub(super) fn resource_window(
             settings,
             entry,
             dev,
+            #[cfg(feature = "surfaces")]
+            surfaces,
             ..Default::default()
         },
     )

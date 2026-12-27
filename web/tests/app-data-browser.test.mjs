@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { publishedPage, scriptIn, webPublisher } from './support/browser.mjs';
+import { publishedPage, scriptIn, webPublisher, withBrowserApp, withDelayedWebModule, withWebModule } from './support/browser.mjs';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 
 test('an image-only page renders one error for a missing image after a live mount', async () => {
@@ -155,9 +155,7 @@ test('the published page calls a local TypeScript helper through a Contract reso
 }, 60000);
 
 test('a nested press during commit preserves the outer TypeScript answer', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-nested-read-'));
-  const browser = await suiteBrowser();
-  try {
+  await withBrowserApp('nested-read', async (app, browser) => {
     copyFileSync('apps/hello/app.json', join(app, 'app.json'));
     writeFileSync(join(app, 'app.ts'), 'export async function read(query: string) { return query + " received" }');
     writeFileSync(join(app, 'app.contract'), `component App:
@@ -212,10 +210,7 @@ test('a nested press during commit preserves the outer TypeScript answer', async
       outcomes: [['ab', '1', 'ab received'], ['abb', '1', 'abb received']],
       refused: 1,
     });
-  } finally {
-    await browser.close();
-    rmSync(app, {recursive: true, force: true});
-  }
+  });
 }, 30000);
 
 test('app source families settle in key order and discard retired answers', async () => {
@@ -769,9 +764,7 @@ component App:
 }, 60000);
 
 test('development test hooks read committed values and intercept reads, pages and saves', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-test-hooks-'));
-  let browser;
-  try {
+  await withBrowserApp('test-hooks', async (app, browser) => {
     mkdirSync(join(app, 'modules/web'), {recursive: true});
     writeFileSync(join(app, 'app.json'), JSON.stringify({
       app: {id: 'dev.example.editor', name: 'Editor'}, modules: ['app-sources'],
@@ -813,7 +806,6 @@ component App:
       text (match saved { case some(s) => s, case none => "waiting" })
       button "Change" press=change
 `);
-    browser = await suiteBrowser();
     const page = await publishedPage(app, join(app, 'site'), browser, {
       flags: ['--dev', '--test-hooks'],
       init: () => {
@@ -852,16 +844,11 @@ component App:
       stored: ['1', '"changed"'],
       calls: [['batch', [null]], ['load', [0]], ['load', [2]], ['store', [1]]],
     });
-  } finally {
-    await browser?.close();
-    rmSync(app, {recursive:true, force:true});
-  }
+  });
 }, 30000);
 
 test('development test hooks can replace a TypeScript answer normally baked into the page', async () => {
-  const site = mkdtempSync(join(tmpdir(), 'exact-test-answer-'));
-  const browser = await suiteBrowser();
-  try {
+  await withBrowserApp('test-answer', async (site, browser) => {
     const page = await publishedPage('apps/web-fixture/data', join(site, 'out'), browser, {
       flags: ['--dev', '--test-hooks'],
       init: () => {
@@ -873,17 +860,12 @@ test('development test hooks can replace a TypeScript answer normally baked into
     await page.waitForFunction(() => __exactTest.pending() === 0);
     expect(await page.getByTestId('data-answer').textContent()).toBe('17');
     expect(await page.evaluate(() => __exactTest.read('answer'))).toBe(17);
-  } finally {
-    await browser.close();
-    rmSync(site, {recursive:true, force:true});
-  }
+  });
 }, 30000);
 
 test('a bundled app source loads its setting on demand and keeps state between calls', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-app-sources-'));
-  const site = join(app, 'site');
-  let browser;
-  try {
+  await withBrowserApp('app-sources', async (app, browser) => {
+    const site = join(app, 'site');
     writeFileSync(join(app, 'app.json'), JSON.stringify({
       app: { id: 'org.exact.fixture.data', name: 'Letter count' },
       modules: ['app-sources'], env: [{ name: 'TEST_LETTER', launch: true }, 'TEST_OFFSET'],
@@ -905,7 +887,6 @@ export async function countLetters(text: string) {
       text answer testId="answer"
       button "Again" press=again
 `);
-    browser = await suiteBrowser();
     const env = { ...process.env, TEST_OFFSET: '0' };
     delete env.TEST_LETTER;
     const page = await publishedPage(app, site, browser, {env});
@@ -917,19 +898,11 @@ export async function countLetters(text: string) {
     const chunks = await page.evaluate(() => performance.getEntriesByType('resource')
       .filter(entry => /\/exact-app-modules\/[0-9a-f]{12}\/chunk-/.test(entry.name)).length);
     expect(chunks).toBe(1);
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
+  });
 }, 30000);
 
 test('an app stream keeps its identity during refresh and retires on close', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-stream-'));
-  const site = join(app, 'site');
-  let browser;
-  try {
-    mkdirSync(join(app, 'modules/web'), { recursive: true });
-    writeFileSync(join(app, 'modules/web/index.mjs'), `export function implementation() {
+  await withWebModule('Notes', `export function implementation() {
       window.live = new Set();
       return { watch(id, revision) {
         return new ReadableStream({
@@ -941,9 +914,7 @@ test('an app stream keeps its identity during refresh and retires on close', asy
           cancel() { window.live.delete(revision); }
         });
       }};
-    }`);
-    writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.notes', name: 'Notes' }, modules: ['app-sources'] }));
-    writeFileSync(join(app, 'app.contract'), `type Reply = { text: string, error: string }
+    }`, `type Reply = { text: string, error: string }
 type Page = { platform: string, navigationType: string, visibilityState: string, onLine: bool }
 type Clock = { epochAtZero: number }
 type Viewport = { keyboardHeight: number, safeAreaBottom: number, displayMode: string, prefersReducedTransparency: bool }
@@ -967,9 +938,7 @@ component App:
       text changes
       text (viewport.keyboardHeight == 0 && viewport.safeAreaBottom == 0 && !viewport.prefersReducedTransparency ? viewport.displayMode : "inset")
       button "Next" press=step
-`);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, site, browser);
+`, async page => {
     const show = text => page.getByText(text, { exact: true }).waitFor();
     const next = () => page.getByRole('button').click();
     await show('first');
@@ -1007,23 +976,13 @@ component App:
     });
     await show('stale');
     expect(await page.evaluate(() => window.live.size)).toBe(0);
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
+  });
 }, 30000);
 
 test('a padded virtual list pins requested keys and observes its outer lane', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-pin-'));
-  const site = join(app, 'site');
-  let browser;
-  try {
-    mkdirSync(join(app, 'modules/web'), { recursive: true });
-    writeFileSync(join(app, 'modules/web/index.mjs'), `export function implementation() {
+  await withWebModule('Pins', `export function implementation() {
       return { load: () => Array.from({length: 100}, (_, i) => String(i)) };
-    }`);
-    writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.pins', name: 'Pins' }, modules: ['app-sources'] }));
-    writeFileSync(join(app, 'app.contract'), `component App:
+    }`, `component App:
   resource names = load() as shape string[]
   state pin = "50"
   state shown = false
@@ -1040,9 +999,7 @@ test('a padded virtual list pins requested keys and observes its outer lane', as
             for name in names key=name:
               column:
                 text name
-`);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, site, browser);
+`, async page => {
     const row = id => page.getByText(id, {exact: true});
     await row('50').waitFor({state:'attached'});
     expect(await row('99').count()).toBe(0);
@@ -1050,17 +1007,12 @@ test('a padded virtual list pins requested keys and observes its outer lane', as
     await row('99').waitFor({state:'attached'});
     await row('50').waitFor({state:'detached'});
     await page.waitForFunction(() => document.querySelector('[data-k=window-rail]')?.offsetHeight > 2500);
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
+  });
 }, 30000);
 
 test('local web head scripts, CSS and install metadata work on an element scroller', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-head-'));
-  const site = join(app, 'site');
-  let browser;
-  try {
+  await withBrowserApp('head', async (app, browser) => {
+    const site = join(app, 'site');
     mkdirSync(join(app, 'assets'));
     writeFileSync(join(app, 'assets/skin.css'), '#exact-root [navigationPresentation=modal]{--sheet:yes}');
     writeFileSync(join(app, 'assets/setup.js'), 'window.ready = !!document.getElementById("pane")');
@@ -1085,7 +1037,6 @@ test('local web head scripts, CSS and install metadata work on an element scroll
     }
     const result = build('/assets/setup.js');
     expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
-    browser = await suiteBrowser();
     const page = await browser.newPage();
     await page.route('https://app.test/**', route => {
       const path = new URL(route.request().url()).pathname;
@@ -1102,14 +1053,10 @@ test('local web head scripts, CSS and install metadata work on an element scroll
     for (const path of ['//host/setup.js', '/assets/../setup.js', '/assets/%2e/setup.js']) {
       expect(build(path).exitCode).not.toBe(0);
     }
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
+  });
 }, 30000);
 
 test('committed app replies can feed a different read in each direction', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-replies-'));
   const contract = `component App:
   state second = false
   state denied = false
@@ -1128,21 +1075,14 @@ test('committed app replies can feed a different read in each direction', async 
       text (current(left) && current(right) ? left + "/" + right : "no access")
       text (failed(left) && failed(right) ? "denied" : "")
 `;
-  let browser;
-  try {
-    mkdirSync(join(app, 'modules/web'), { recursive: true });
-    writeFileSync(join(app, 'modules/web/index.mjs'), `export function implementation() {
+  await withWebModule('Replies', `export function implementation() {
       window.calls = [];
       return { echo(text, denied) {
         if (!denied) return text;
         window.calls.push(text);
         throw Error("refused");
       } };
-    }`);
-    writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.replies', name: 'Replies' }, modules: ['app-sources'] }));
-    writeFileSync(join(app, 'app.contract'), contract);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, join(app, 'site'), browser);
+    }`, contract, async (page, app) => {
     await page.getByText('left/left').waitFor();
     await page.getByRole('button', { name: 'Next' }).click();
     await page.getByText('right/right').waitFor();
@@ -1161,18 +1101,11 @@ test('committed app replies can feed a different read in each direction', async 
       expect(build.exitCode).not.toBe(0);
       expect(build.stdout.toString() + build.stderr.toString()).toContain('cycle');
     }
-  } finally {
-    await browser?.close();
-    rmSync(app, {recursive: true, force: true});
-  }
+  });
 }, 30000);
 
 test('a loaded pure source updates in the same turn and rolls back with its key', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-pure-'));
-  let browser;
-  try {
-    mkdirSync(join(app, 'modules/web'), { recursive: true });
-    writeFileSync(join(app, 'modules/web/index.mjs'), `export function implementation() {
+  await withWebModule('Pure', `export function implementation() {
       window.calls = [];
       return {
         compute: Object.assign(id => {
@@ -1182,9 +1115,7 @@ test('a loaded pure source updates in the same turn and rolls back with its key'
         }, { pure: true }),
         request: Object.assign(id => { window.calls.push(id); return id; }, { pure: 'true' })
       };
-    }`);
-    writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.pure', name: 'Pure' }, modules: ['app-sources'] }));
-    writeFileSync(join(app, 'app.contract'), `component App:
+    }`, `component App:
   state revision = 0
   resource answer = compute(revision) as shape string
   resource count = request(revision) as shape number
@@ -1198,9 +1129,7 @@ test('a loaded pure source updates in the same turn and rolls back with its key'
       text count width=(100 / (answer == "result -1" ? 0 : 1))
       button "Next" press=step
       button "Refuse" press=refuse
-`);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, join(app, 'site'), browser);
+`, async page => {
     await page.getByText('result 0', { exact: true }).waitFor();
     const turn = (name = 'Next') => page.getByRole('button', { name }).evaluate(button => {
       button.click();
@@ -1212,24 +1141,15 @@ test('a loaded pure source updates in the same turn and rolls back with its key'
     expect(await turn()).toBe('failed');
     expect(await turn()).toBe('result 4');
     expect(await page.evaluate(() => window.calls)).toEqual([0, 1, 2, 3, 4]);
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
+  });
 });
 
 test('pure app methods return synchronously for ordinary reads, pages and mutations', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-pure-dispatch-'));
-  let browser;
-  try {
-    mkdirSync(join(app, 'modules/web'), {recursive: true});
-    writeFileSync(join(app, 'app.json'), JSON.stringify({app:{id:'dev.example.reads',name:'Reads'}, modules:['app-sources']}));
-    writeFileSync(join(app, 'modules/web/index.mjs'), `export function implementation() {
+  await withWebModule('Reads', `export function implementation() {
       const method = (value, wrong) => Object.assign(
         mode => mode === 'late' ? Promise.resolve(value) : mode === 'wrong' ? wrong : value, {pure:true});
       return { read:method('ok', 7), batch:method({token:null}, {token:7}), store:method('ok', 7) };
-    }`);
-    writeFileSync(join(app, 'app.contract'), `type Page = { token: string? }
+    }`, `type Page = { token: string? }
 component App:
   state mode = "late"
   resource greeting = read(mode) as shape string
@@ -1254,9 +1174,7 @@ component App:
       button "Store" press=storeValue
       button "Retry" press=retry
       button "Mistake" press=mistake
-`);
-    browser = await suiteBrowser();
-    const page = await publishedPage(app, join(app, 'site'), browser);
+`, async page => {
     const show = text => page.getByText(text, {exact:true}).waitFor();
     const store = () => page.getByRole('button', {name:'Store'}).click();
     const refused = name => show(name + ': A pure source must return a synchronous value');
@@ -1275,16 +1193,11 @@ component App:
     await show('read: ' + misfit + found);
     await show('batch: ' + misfit + 'field `token`: ' + found);
     await show('store: ' + misfit + found);
-  } finally {
-    await browser?.close();
-    rmSync(app, {recursive:true, force:true});
-  }
+  });
 }, 30000);
 
 test('the visible row survives scrolling past virtual list padding', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-list-padding-'));
-  let browser;
-  try {
+  await withBrowserApp('list-padding', async (app, browser) => {
     copyFileSync('apps/hello/app.json', join(app, 'app.json'));
     const names = Array.from({length: 60}, (_, i) => String(i));
     writeFileSync(join(app, 'app.contract'), `component App:
@@ -1296,7 +1209,6 @@ test('the visible row survives scrolling past virtual list padding', async () =>
           column height=20:
             text name
 `);
-    browser = await suiteBrowser();
     const page = await publishedPage(app, join(app, 'site'), browser);
     const rail = page.locator('[data-k=window-rail]');
     for (const index of [0, 30, 0]) {
@@ -1310,17 +1222,12 @@ test('the visible row survives scrolling past virtual list padding', async () =>
         return document.elementFromPoint(left + 10, top + 10)?.closest('[role=listitem]')?.textContent === String(i);
       }, index);
     }
-  } finally {
-    await browser?.close();
-    rmSync(app, {recursive: true, force: true});
-  }
+  });
 }, 30000);
 
 test('named sources keep bytes and concurrent queue appends through a reload', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-offline-'));
-  const site = join(app, 'site');
-  let browser;
-  try {
+  await withBrowserApp('offline', async (app, browser) => {
+    const site = join(app, 'site');
     writeFileSync(join(app, 'app.json'), JSON.stringify({
       app: { id: 'org.exact.fixture.files', name: 'Notes' },
       modules: ['app-sources'],
@@ -1359,7 +1266,6 @@ export async function offline() {
   }
   return [first, saved.length, saved[0], jobs.sort().join('')].join(':')
 }`);
-    browser = await suiteBrowser();
     const page = await publishedPage(app, site, browser);
     await page.getByTestId('answer').filter({ hasText: /^true:80000:11:123$/ }).waitFor();
     await page.reload();
@@ -1379,16 +1285,11 @@ export async function offline() {
     expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
     await page.reload();
     await page.getByTestId('answer').filter({ hasText: /^empty$/ }).waitFor();
-  } finally {
-    await browser?.close();
-    rmSync(app, { recursive: true, force: true });
-  }
+  });
 }, 30000);
 
 test('a pull at the scroll origin refreshes once and waits for the app to finish', async () => {
-  const app = mkdtempSync(join(tmpdir(), 'exact-refresh-'));
-  let browser;
-  try {
+  await withBrowserApp('refresh', async (app, browser) => {
     copyFileSync('apps/hello/app.json', join(app, 'app.json'));
     writeFileSync(join(app, 'app.contract'), `component App:
   state busy = false
@@ -1404,7 +1305,6 @@ test('a pull at the scroll origin refreshes once and waits for the app to finish
         text \`Refresh \${count}\` height=500
       button "Done" press=done
 `);
-    browser = await suiteBrowser();
     const page = await publishedPage(app, join(app, 'site'), browser);
     const list = page.locator('[data-exact-refreshing]');
     const pull = (dy, options = {}) => list.evaluate((el, {dy, dx = 0, y = 0, cancel = false}) => {
@@ -1432,8 +1332,46 @@ test('a pull at the scroll origin refreshes once and waits for the app to finish
     await page.getByText('Done').click();
     await pull(100);
     expect(await list.textContent()).toBe('Refresh 2');
-  } finally {
-    await browser?.close();
-    rmSync(app, {recursive: true, force: true});
-  }
+  });
+}, 30000);
+
+test('a linked host can report a selection without a canvas', async () => {
+  await withDelayedWebModule('Selection', `export function implementation({root}) {
+    const doc = root.ownerDocument;
+    const changed = () => globalThis.exact?.surfaceRecord('selection', JSON.stringify({words: String(doc.getSelection())}));
+    doc.addEventListener('selectionchange', changed);
+    changed();
+    return {dispose() { doc.removeEventListener('selectionchange', changed); }};
+  }`, `type SelectedWords = { words: string }
+component App:
+  resource selection = exactSurface("selection") as shape SelectedWords
+  view:
+    column:
+      text "The west gate"
+      text (failed(selection) ? "Unreadable selection" : \`Selected: \${selection.words}\`)
+`, async (page, app) => {
+    const html = readFileSync(join(app, 'site/index.html'), 'utf8');
+    expect(html).toContain('worldExact.surfaceRecord=');
+    expect(html).not.toContain('worldMount(');
+    await page.waitForFunction(() => typeof window.loadProvider === 'function');
+    await page.getByText('The west gate', {exact:true}).selectText();
+    await page.evaluate(() => window.loadProvider());
+    await page.getByText('Selected: The west gate', {exact:true}).waitFor();
+    await page.evaluate(() => document.getSelection().removeAllRanges());
+    await page.getByText('Selected:', {exact:true}).waitFor();
+    const report = record => page.evaluate(value => exact.surfaceRecord('selection', value), record);
+    await report('{"words":42}');
+    await page.getByText('Unreadable selection').waitFor();
+    await report('{"words":"east"}');
+    const east = page.getByText('Selected: east', {exact:true});
+    await east.waitFor();
+    await page.evaluate(() => {
+      exact.surfaceRecord('selection', JSON.stringify({words:'too large', extra:'é'.repeat(8 << 20)}));
+      return new Promise(requestAnimationFrame);
+    });
+    expect(await east.isVisible()).toBe(true);
+    await report(null);
+    await page.getByText('Selected:', {exact:true}).waitFor();
+    expect(await page.locator('canvas').count()).toBe(0);
+  });
 }, 30000);
