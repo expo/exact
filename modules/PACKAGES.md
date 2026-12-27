@@ -1817,7 +1817,14 @@ component Alerts:
     column:
       button "Enable alerts" press=enable
       button "Stop alerts" press=disable
+      if (failure(registered)?.code ?? "") == "PermissionDenied":
+        text "Notifications are off. Allow them in Settings."
 ```
+
+A refused permission fails `subscribePush` with `PermissionDenied` on iOS,
+Android and the web, whether the person refuses now or did so earlier. In
+`exact test`, use
+`fail call "subscribePush" as error "PermissionDenied" times 1` for that case.
 
 Add the origin of your service to `grants`. A token can change, so this app
 registers again at each launch while alerts are on. `provider` is `"apns"` on
