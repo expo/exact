@@ -259,7 +259,7 @@ source-line = ( "url" STRING
 | Line | Meaning |
 | --- | --- |
 | `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). |
-| `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. Web only. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
+| `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. Web, iOS and macOS only. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
 | `origin serving` | Lets `url` be a path on the server that serves the app. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
 | `header "Name" "value"` | A request header. `{id}` inserts a parameter, and `{secret:name}` a stored secret. |
