@@ -77,6 +77,8 @@ mod apply_work;
 #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
 mod entry_index;
 #[cfg(not(exact_core_no_std))]
+pub mod fixed;
+#[cfg(not(exact_core_no_std))]
 mod placement;
 #[cfg(not(exact_core_no_std))]
 pub mod stacking;

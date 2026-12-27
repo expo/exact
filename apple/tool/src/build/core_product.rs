@@ -320,7 +320,7 @@ impl Selected {
             && !self.config.uikit.remote_tab_icons
             && !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
-            && self.config.event_streams.is_empty()
+            && (!standalone || self.config.event_streams.is_empty())
             && !self.uses_local_provider(plan)
             && !self.config.uikit.field_decorations
             && !self.config.inline_atoms
@@ -608,6 +608,7 @@ impl Selected {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
+        self.config.uikit.scroll_drag_end = crate::selection::scroll_drag_end(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         self.config.uikit.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);

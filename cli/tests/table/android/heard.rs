@@ -203,7 +203,7 @@ fn only_android_wraps_an_input() {
 }
 
 #[test]
-fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
+fn scroll_drag_listeners_match_each_native_host() {
     let app = |container: &str| {
         format!(
             "component App:\n  state held = false\n  action drag:\n    held = true\n  view:\n    {container} height=300 scrolldragstart=drag scrolldragend=drag:\n      text \"Harbor\"\n"
@@ -223,9 +223,16 @@ fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
         )
         .0
     };
-    for host in ["android", "macos"] {
-        let result = check(host, &list);
-        assert!(result.findings.is_empty(), "{host}: {:?}", result.findings);
+    for host in ["android", "ios", "macos"] {
+        for source in [
+            &list,
+            &list.replace(" scrolldragend=drag", ""),
+            &app("scroll"),
+            &list.replace(" scrolldragstart=drag", ""),
+        ] {
+            let report = check(host, source);
+            assert!(report.findings.is_empty(), "{host}: {:?}", report.findings);
+        }
     }
     let column = check("android", &app("column"));
     for event in ["scrolldragstart", "scrolldragend"] {
@@ -239,16 +246,13 @@ fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
         "handlers.event.scrolldragstart",
         "handlers.event.scrolldragend",
     );
-    assert!(finding(&check("ios", &list), start).is_none());
-    for (host, keys) in [("ios", &[end][..]), ("linux", &[start, end])] {
-        let out = check(host, &list);
-        for key in keys {
-            let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
-            assert!(
-                hint.contains("`scrollend`") && hint.contains("Android"),
-                "{hint}"
-            );
-        }
+    let out = check("linux", &list);
+    for key in [start, end] {
+        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(
+            hint.contains("`scrollend`") && hint.contains("Android"),
+            "{hint}"
+        );
     }
     let web = check("web", &list);
     let text = format!("{:?}", web.findings);

@@ -1136,20 +1136,24 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
 fn emit_canonical_links(selected: &SelectedPlan, swift: &mut String) {
     hooks! { swift, selected.canonical;
         @MainActor "applyMacCanonical(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot)" =>
-            "MacCanonical.of(host)?.apply(revision, snapshot)";
-        @MainActor "showMacCanonical(_ host: SessionView)" => "MacCanonical.of(host)?.show()";
-        @MainActor "scrollMacCanonical(_ host: SessionView, _ node: UInt32, _ to: CGPoint)" =>
-            "MacCanonical.of(host)?.scroll(node, to)";
-        @MainActor "closeMacCanonical(_ host: SessionView)" => "MacCanonical.close(host)";
-        @MainActor "stillMacCanonical(_ host: SessionView) -> [(CALayer, Any?)]" =>
-            ["{ MacCanonical.still(host) }"], "[]";
+            "CanonicalPages.of(host)?.apply(revision, snapshot)";
+        @MainActor "showMacCanonical(_ host: SessionView)" => "CanonicalPages.of(host)?.show()";
+        @MainActor "scrollMacCanonical(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
+            "CanonicalPages.of(host)?.scrolled(node, view: view)";
+        @MainActor "closeMacCanonical(_ host: SessionView)" => "CanonicalPages.close(host)";
+        @MainActor "stillMacCanonical(_ host: SessionView, _ view: NSView) -> [(CALayer, Any?)]" =>
+            ["{ canonicalStill(host, view) }"], "[]";
     }
     hooks! { swift, selected.canonical;
         @MainActor "giveMacCanonical(_ host: SessionView, _ source: String, _ image: CGImage)" =>
-            "MacCanonical.of(host)?.give(source, image)";
+            "CanonicalPages.of(host)?.give(source, image)";
     }
     hooks! { swift, selected.canonical && selected.archive_plan.images;
         @MainActor "offerMacPicture(_ view: NSView)" => "(view as? SceneImageView)?.givePicture()";
+    }
+    hooks! { swift, selected.canonical && selected.dialogs;
+        @MainActor "macCanonicalDialogs(_ host: SessionView) -> Set<UInt32>" =>
+            ["{ (host.dialogHostStorage as? MacDialogHost)?.openDialogIds ?? [] }"], "[]";
     }
     hooks! { swift, selected.canonical && selected.vectors;
         "macCanonicalDrawings() -> Data" => ["{ macVectorData() }"], "Data()";

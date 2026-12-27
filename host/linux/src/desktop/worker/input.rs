@@ -151,6 +151,8 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "origin")]
     WriterReleased,
     Size(i32, i32),
+    /// How far the window has scrolled its page to the right and down.
+    Page([f32; 2]),
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     CanvasSize(canvas::WindowSample),
     Back(u64),
@@ -200,6 +202,7 @@ pub(in crate::desktop) enum Action {
     Kept(bool, u16),
     Submit(Target, u64),
     Hover(Target, Option<[f32; 4]>),
+    Intersect(Target, exact_core_engine::Intersection),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     /// A key by name, and the lock keys that are on.

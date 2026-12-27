@@ -124,6 +124,13 @@ extension NSClipView {
     )
   }
 
+  /// Elastic travel beyond an edge does not change the direction of a swipe.
+  var boundedScrollPosition: CGPoint {
+    let m = scrollMetrics()
+    return CGPoint(
+      x: min(m.range.width, max(0, m.position.x)), y: min(m.range.height, max(0, m.position.y)))
+  }
+
   var scrollPosition: CGPoint {
     CGPoint(
       x: bounds.minX + contentInsets.left,
@@ -360,8 +367,6 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     rowImages = nil
   }
   override var wantsUpdateLayer: Bool { true }
-  // Beneath the views, a page that Exact draws moves with them on the main thread.
-  override class var isCompatibleWithResponsiveScrolling: Bool { !macosIsCanonical }
 
   override func setAccessibilityIdentifier(_ value: String?) {
     axIdentifier = value ?? ""
@@ -842,8 +847,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     guard host?.views[nodeId] === self else { return }
     if !endsByTimer { movedGeneration = nil }
     if host?.scrollReports.pending[nodeId]?.completed == true {
+      let owner = incarnation
       host?.flushMacScrollReports(finishedOnly: true)
-      guard host?.views[nodeId] === self else { return }
+      guard incarnation == owner, host?.views[nodeId] === self else { return }
     }
     settleTimer?.invalidate()
     settleTimer = nil
@@ -858,14 +864,14 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if notification != nil {
       if macosHasSnap && snapAxis != 0 { snapSwipe = MacSnapSwipe(self) }
       lineWheel?.stop()
+      if endsByTimer { handleDidLiveScroll(nil) }
     }
-    if endsByTimer, notification != nil { handleDidLiveScroll(nil) }
   }
 
   /// AppKit animates a page for about 0.2 seconds. A stalled frame must not end it.
   @objc private func handleDidLiveScroll(_ notification: Notification?) {
     if !isLiveScrolling { handleWillStartLiveScroll(nil) }
-    if macosHasSnap && snapAxis != 0 { snapSwipe.move(to: contentView.scrollPosition) }
+    if macosHasSnap && snapAxis != 0 { snapSwipe.move(to: contentView.boundedScrollPosition) }
     if endsByTimer { scheduleDeferredSettle(0.3) }
   }
 
@@ -926,7 +932,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       flushDeferredDisplays()
     }
     sectionHeaders.position(self)
-    if let host { scrollMacCanonical(host, nodeId, contentView.bounds.origin) }
+    if let host { scrollMacCanonical(host, nodeId, self) }
     if let host { host.geometryObservers.moved(host, nodeId) }
     if let knob {
       let event = NSApp.currentEvent
@@ -1316,6 +1322,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   override func updateLayer() {
     super.updateLayer()
+    if macosIsCanonical { return }
     let rgba = fill.light != fill.dark && macViewIsDark(self) ? fill.dark : fill.light
     if rgba & 255 == 0 {
       if layer?.backgroundColor != nil { layer?.backgroundColor = nil }

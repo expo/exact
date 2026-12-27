@@ -198,18 +198,43 @@ fn a_video_plays_a_part_of_its_file_on_apple_and_android() {
 }
 
 #[test]
-fn desktop_video_refusals_name_the_part_and_its_remedy() {
-    for host in ["linux", "windows"] {
-        let out = check(host, &["startTime=1", "endTime=2"]);
-        assert_eq!(out.exit_code, 1, "{host}: {:?}", out.findings);
-        for (name, line) in [("startTime", 5), ("endTime", 6)] {
-            let found = out.findings.iter().any(|f| {
-                f.message.contains(name)
-                    && f.message.contains("Remove")
-                    && f.range.as_ref().is_some_and(|r| r.line == line)
-            });
-            assert!(found, "{host}: {name}: {:?}", out.findings);
-        }
+fn windows_plays_parts_of_a_packaged_video() {
+    let page = br#"component App:
+  state start = 0
+  state stop = 2.5
+  action next:
+    start = 2.5
+    stop = 4
+  action jump:
+    fastSeek("clip", 3)
+  view:
+    column:
+      video "assets/numbers.mp4" id="clip" muted=true autoplay=true startTime=start endTime=stop ended=next width=128 height=32
+      button "Jump" press=jump
+"#;
+    let files: &[(&str, &[u8])] = &[
+        ("app.contract", page),
+        (
+            "assets/numbers.mp4",
+            include_bytes!("../../../web/tests/fixtures/video-part/assets/numbers.mp4"),
+        ),
+    ];
+    let out = run("exact check windows --strict", files).0;
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+}
+
+#[test]
+fn linux_video_refusals_name_the_part_and_its_remedy() {
+    let host = "linux";
+    let out = check(host, &["startTime=1", "endTime=2"]);
+    assert_eq!(out.exit_code, 1, "{host}: {:?}", out.findings);
+    for (name, line) in [("startTime", 5), ("endTime", 6)] {
+        let found = out.findings.iter().any(|f| {
+            f.message.contains(name)
+                && f.message.contains("Remove")
+                && f.range.as_ref().is_some_and(|r| r.line == line)
+        });
+        assert!(found, "{host}: {name}: {:?}", out.findings);
     }
 }
 
