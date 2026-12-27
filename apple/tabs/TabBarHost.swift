@@ -381,11 +381,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     if !hidden, let scene = session.snapshot, let box = UInt32(exactly: scene.parent(barNode)),
       let (parent, frame) = session.placement(box), frame.width > 0
     {
-      var room = parent.convert(frame, to: tbc.view)
-      // Undo only the distance the keyboard lifted the box. A fixed box stays put.
-      let rest = tbc.listBox?.maxY ?? room.maxY
-      room.size.height += min(underKeyboard, max(0, rest - room.maxY))
-      tbc.listBox = room
+      tbc.placeList(parent.convert(frame, to: tbc.view), keyboard: underKeyboard)
     } else {
       tbc.listBox = nil
     }
@@ -767,6 +763,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     let mountTarget: UIView
     var routeSibling: UIView?
     #if NAVIGATION
+      let outletParent = session.placement(outlet)?.0 ?? session
       // The adopted stack's superview is a UIKit slot, not its scene parent.
       // Keep later siblings (such as floating order controls) above the stack.
       if let scene = session.snapshot, let barParent = session.placement(barNode)?.0,
@@ -777,7 +774,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           if let ancestor = session.views[UInt32(at)] {
             if barParent.isDescendant(of: ancestor) { break }
             if let parent = ancestor.superview, barParent.isDescendant(of: parent) {
-              if canPlaceTabs(in: parent, over: session.placement(outlet)?.0 ?? session) {
+              if canPlaceTabs(in: parent, over: outletParent) {
                 routeSibling = ancestor
               }
               break
@@ -795,14 +792,16 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       {
         mountTarget = navParent
       } else {
-        mountTarget = session.placement(outlet)?.0 ?? session
+        mountTarget = outletParent
       }
+      // A painted route sets the stacking order. The outlet still sets the bounds.
+      mountParent = routeSibling == nil ? mountTarget : outletParent
     #else
       let _ = outlet
       mountTarget = session
+      mountParent = session
     #endif
 
-    mountParent = mountTarget
     if routeSibling == nil, placeAtList(tbc, barNode, outlet, in: mountTarget, on: session) {
       return
     }

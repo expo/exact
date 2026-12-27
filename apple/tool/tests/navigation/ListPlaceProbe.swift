@@ -142,7 +142,7 @@ struct ListPlaceProbe {
     fit(40, 0)
     fit(0, 0)
 
-    // A window without a scene gets a bottom bar even on a Duo. Give its last tab a
+    // A window without a scene gets a bottom bar even on a Duo. Give its tabs a
     // full-size hit target beside the bar, as UIKit does for the vertical capsule.
     if #available(iOS 27, *) {
       guard let tabs = tabs(), let barParent = tabs.tabBar.superview else {
@@ -156,6 +156,8 @@ struct ListPlaceProbe {
       other.addSubview(column)
       bar.frame = CGRect(x: 333, y: 0, width: 69, height: tabs.view.bounds.height)
       bar.layoutIfNeeded()
+      // Only the first tab can lead to the column. A tab under More has no hit target.
+      let cover = UIView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
       for gap: CGFloat in [60, 90, 0] {
         session.frames[20] = CGRect(x: 0, y: root.bounds.height - gap, width: 402, height: 0)
         session.layoutTabBarHost()
@@ -163,6 +165,10 @@ struct ListPlaceProbe {
         if other.superview == nil {
           // The first pass can finish before UIKit mounts the buttons.
           barParent.addSubview(other)
+          if let last = tabs.tabs.last?.frame(in: tabs.view) {
+            cover.center = CGPoint(x: last.midX, y: last.midY)
+          }
+          tabs.view.addSubview(cover)
           var finished = false
           DispatchQueue.main.async { finished = true }
           let limit = Date().addingTimeInterval(5)
@@ -174,6 +180,7 @@ struct ListPlaceProbe {
         check(column.frame.height == root.bounds.height - gap, "the column ignores the list bottom")
       }
       check(tabs.view.bounds == root.bounds, "the column shortened the page")
+      cover.removeFromSuperview()
       other.removeFromSuperview()
       bar.frame = original
     } else {

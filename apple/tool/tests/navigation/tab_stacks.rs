@@ -475,9 +475,27 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
     let seeds = [
         (
             "lowers-fixed-box",
-            "min(underKeyboard, max(0, rest - room.maxY))",
-            "underKeyboard",
+            "room.size.height += lift",
+            "room.size.height += keyboard",
             "cover: the tab list ends at",
+        ),
+        (
+            "open-keyboard",
+            "room.size.height += lift",
+            "room.size.height += listBox == nil ? 0 : lift",
+            "mounted with a keyboard the list ends at",
+        ),
+        (
+            "stale-bottom",
+            "room.size.height += lift",
+            "room.size.height += min(keyboard, max(0, (listBox?.maxY ?? box.maxY) - box.maxY))",
+            "the moved list ends at",
+        ),
+        (
+            "painted-root",
+            "mountParent = routeSibling == nil ? mountTarget : outletParent",
+            "mountParent = mountTarget",
+            "inside a painted root the tabs end at",
         ),
         (
             "lifts-bar",
@@ -705,12 +723,7 @@ const LIST_PLACE_PROBE_SWIFT: &str = concat!(
 #[test]
 fn later_and_higher_siblings_cover_the_pages_of_tabs() {
     let seeds = [
-        (
-            "full-width",
-            "tbc.listBox = room",
-            "tbc.listBox = nil",
-            "bar spans",
-        ),
+        ("full-width", "listBox = room", "listBox = nil", "bar spans"),
         (
             "no-width-restore",
             "if frame != bar {",
@@ -728,6 +741,18 @@ fn later_and_higher_siblings_cover_the_pages_of_tabs() {
             "column.frame = parent.bounds",
             "_ = parent.bounds",
             "the column ignores the list bottom",
+        ),
+        (
+            "column-last-only",
+            "for tab in tabs.reversed()",
+            "for tab in tabs.suffix(1)",
+            "the column ignores the list bottom",
+        ),
+        (
+            "clipped-route",
+            "if canPlaceTabs(in: parent, over: outletParent)",
+            "if true",
+            "clipped route: the bar is covered",
         ),
         (
             "hidden-chrome",

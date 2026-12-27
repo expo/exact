@@ -7,6 +7,24 @@ final class PageTabController: UITabBarController {
   }
   private var fitted: CGRect?
   private weak var column: UIView?
+  private var lift: CGFloat = 0
+
+  func placeList(_ box: CGRect, keyboard: CGFloat) {
+    // The session can resize before the scene moves the box. Once it follows the keyboard,
+    // keep that offset through changes to the space below the list.
+    if let bottom = listBox?.maxY, keyboard > 0 {
+      let shift = bottom - box.maxY
+      if abs(shift - keyboard) < 1 || (lift > 0 && abs(shift - lift) >= 1) {
+        lift = keyboard
+      }
+    } else {
+      // A list first shown over an open keyboard starts in the shortened viewport.
+      lift = keyboard
+    }
+    var room = box
+    room.size.height += lift
+    listBox = room
+  }
 
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
@@ -55,9 +73,19 @@ final class PageTabController: UITabBarController {
   /// host. Leave the layout alone if that would resize the bar itself or the page.
   @available(iOS 27.0, *)
   private func columnHost() -> UIView? {
-    guard let page = selectedViewController?.viewIfLoaded, let rect = tabs.last?.frame(in: view),
-      !rect.isEmpty, var hit = view.hitTest(CGPoint(x: rect.midX, y: rect.midY), with: nil)
-    else { return nil }
+    guard let page = selectedViewController?.viewIfLoaded else { return nil }
+    // Tabs under More have no frame in the capsule.
+    for tab in tabs.reversed() {
+      guard let rect = tab.frame(in: view), !rect.isEmpty,
+        let hit = view.hitTest(CGPoint(x: rect.midX, y: rect.midY), with: nil)
+      else { continue }
+      if let host = columnHost(from: hit, beside: page) { return host }
+    }
+    return nil
+  }
+
+  private func columnHost(from button: UIView, beside page: UIView) -> UIView? {
+    var hit = button
     while let parent = hit.superview, !tabBar.isDescendant(of: parent),
       !page.isDescendant(of: parent)
     {
