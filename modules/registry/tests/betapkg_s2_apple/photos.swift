@@ -18,14 +18,6 @@ final class Outcome: @unchecked Sendable {
   var value: Result<[PhotoAsset], Error>? { lock.withLock { result } }
 }
 
-/// Raised once, from any thread.
-final class Flag: @unchecked Sendable {
-  private let lock = NSLock()
-  private var up = false
-  func raise() { lock.withLock { up = true } }
-  var raised: Bool { lock.withLock { up } }
-}
-
 func gesture(_ session: UInt64, _ request: UInt64) -> CallContext {
   context(session: session, request: request, gesture: true)
 }
@@ -38,8 +30,8 @@ func isCancelled(_ outcome: Outcome) -> Bool {
 }
 
 @MainActor
-func settles(_ outcome: Outcome, seconds: Int = 2) async -> Bool {
-  for _ in 0..<(seconds * 100) {
+func settles(_ outcome: Outcome) async -> Bool {
+  for _ in 0..<200 {
     if outcome.value != nil { return true }
     try? await Task.sleep(nanoseconds: 10_000_000)
   }
@@ -66,25 +58,42 @@ func pick(_ session: ExactPhotosSession, _ ctx: CallContext) -> (Task<Void, Neve
   return (task, outcome)
 }
 
-/// A photo whose load ends once `ready` is true.
-func photo(_ file: URL, when ready: @escaping @Sendable () -> Bool) -> ExactPhotosSelection {
-  let provider = NSItemProvider()
-  provider.registerFileRepresentation(
-    forTypeIdentifier: UTType.png.identifier, fileOptions: [], visibility: .all
-  ) { done in
-    DispatchQueue.global().async {
-      for _ in 0..<1_000 where !ready() { usleep(10_000) }
-      done(file, false, nil)
-    }
-    return nil
+/// Hold each callback until the picker has requested both files.
+final class Page: NSItemProvider {
+  typealias Load = @Sendable (URL?, Error?) -> Void
+  private(set) var load: Load?
+
+  override func hasItemConformingToTypeIdentifier(_ typeIdentifier: String) -> Bool {
+    typeIdentifier == UTType.image.identifier
   }
-  return ExactPhotosSelection(provider: provider, assetIdentifier: nil)
+
+  override func loadFileRepresentation(
+    forTypeIdentifier typeIdentifier: String, completionHandler: @escaping Load
+  ) -> Progress {
+    load = completionHandler
+    return Progress()
+  }
+}
+
+@MainActor
+func finishPages(_ picker: PHPickerViewController, first: URL?, second: URL, checks: Checks) {
+  let a = Page()
+  let b = Page()
+  (picker.delegate as? ExactPhotosPickerDelegate)?.finish([
+    ExactPhotosSelection(provider: a, assetIdentifier: "page-z"),
+    ExactPhotosSelection(provider: b, assetIdentifier: nil),
+  ])
+  checks.that(a.load != nil && b.load != nil, "the picker did not start both loads")
+  DispatchQueue.global().async { [loadA = a.load, loadB = b.load] in
+    loadB?(second, nil)
+    loadA?(first, nil)
+  }
 }
 
 @main
 struct Probe {
   @MainActor
-  static func main() async {
+  static func main() async throws {
     let checks = Checks()
     let base = FileManager.default.temporaryDirectory.appendingPathComponent(
       "photos-\(UUID().uuidString)")
@@ -114,7 +123,10 @@ struct Probe {
       _ = try session.makePickerViewController(context: context(session: 4)) { _ in }
     } catch { noGesture = error }
     checks.that(noGesture != nil, "a pick without user activation was accepted")
-    let unpresented = ExactPhotosSession(sessionId: 6, generation: 1, tempBaseDir: base)
+    let unpresented = ExactPhotosSession(
+      sessionId: 6, generation: 1, policy: ExactPhotoPickPolicy(maxCount: 1), tempBaseDir: base)
+    checks.that(
+      unpresented.makeConfiguration().selection == .default, "single selection requested tap order")
     var noPresenter: Error?
     do {
       _ = try await unpresented.pickMedia(context: gesture(6, 1), args: ExactPhotos_PickMediaArgs())
@@ -155,33 +167,40 @@ struct Probe {
     checks.that(free == nil, "a settled pick kept the sheet busy: \(String(describing: free))")
     session.destroy()  // retires the pick held by the call above
 
-    // The second photo is staged before the first one loads; the pick keeps their order.
+    let source = base.appendingPathComponent("page.png")
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    try Data("x".utf8).write(to: source)
     let ordering = ExactPhotosSession(
       sessionId: 9, generation: 1, tempBaseDir: base,
-      presentPicker: { presented.pickers.append($0) })
-    let source = base.appendingPathComponent("page.png")
-    try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-    try? Data("x".utf8).write(to: source)
-    let stagedSecond = base.appendingPathComponent("exact-photos-9-1/picked-2.png").path
-    let (_, pages) = pick(ordering, gesture(9, 1))
-    await presenting()
-    let loadedLate = Flag()
+      presentPicker: { picker in
+        checks.that(
+          picker.configuration.selection == .ordered, "the picker did not request tap order")
+        finishPages(picker, first: source, second: source, checks: checks)
+      })
     checks.step("returning the picked photos")
-    (presented.pickers.last?.delegate as? ExactPhotosPickerDelegate)?.finish([
-      photo(source) {
-        let staged = FileManager.default.fileExists(atPath: stagedSecond)
-        if staged { loadedLate.raise() }
-        return staged
-      },
-      photo(source) { true },
-    ])
-    checks.that(
-      await settles(pages, seconds: 20) && loadedLate.raised, "the first photo did not load last")
+    let pages = try await ordering.pickMedia(
+      context: gesture(9, 1), args: ExactPhotos_PickMediaArgs())
     checks.endStep()
     checks.that(
-      (try? pages.value?.get())?.map(\.id) == ["picked-1", "picked-2"],
+      pages.map(\.id) == ["page-z", "picked-2"],
       "the photos came back in the order they loaded")
     ordering.destroy()
+
+    // An empty reply for page one must not turn page two into a successful one-page pick.
+    let missing = ExactPhotosSession(
+      sessionId: 10, generation: 1, tempBaseDir: base,
+      presentPicker: { finishPages($0, first: nil, second: source, checks: checks) })
+    var refused = false
+    do {
+      _ = try await missing.pickMedia(context: gesture(10, 1), args: ExactPhotos_PickMediaArgs())
+    } catch ModuleCallError.custom("MissingFile", _) {
+      refused = true
+    }
+    checks.that(refused, "the picker did not report the missing file")
+    let staged = base.appendingPathComponent("exact-photos-10-1/picked-2.png")
+    checks.that(
+      !FileManager.default.fileExists(atPath: staged.path), "a failed pick left a staged page")
+    missing.destroy()
 
     // Destroy settles a pending pick and deletes only this session's staging directory.
     let destroying = ExactPhotosSession(

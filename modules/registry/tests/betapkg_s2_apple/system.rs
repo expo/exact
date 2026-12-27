@@ -62,7 +62,7 @@ pub const PROBES: &[Probe] = &[
         swift: "photos.swift",
         support: &[],
         rust_core: None,
-        checks: 15,
+        checks: 20,
     },
 ];
 
@@ -542,13 +542,51 @@ pub const SEEDS: &[Seed] = &[
         message: "a second pick while one is pending was accepted",
     },
     Seed {
+        tag: "photos-selection",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[("config.selection = .ordered", "config.selection = .default")],
+        message: "the picker did not request tap order",
+    },
+    Seed {
+        tag: "photos-single",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[("if policy.maxCount > 1 {", "if policy.maxCount >= 1 {")],
+        message: "single selection requested tap order",
+    },
+    Seed {
+        tag: "photos-missing",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[(
+            "if let error { throw error }",
+            "if let error { throw error }\n          if url == nil { return }",
+        )],
+        message: "the picker did not report the missing file",
+    },
+    Seed {
+        tag: "photos-partial",
+        probe: "photos",
+        dir: "photos",
+        file: "ExactPhotos.swift",
+        edits: &[(
+            "if let err {\n        self.unstage(items.map(\\.stagedFileUrl))",
+            "if let err {",
+        )],
+        message: "a failed pick left a staged page",
+    },
+    Seed {
         tag: "photos-order",
         probe: "photos",
         dir: "photos",
         file: "ExactPhotos.swift",
         edits: &[(
-            "(0..<count).compactMap",
-            "(0..<count).reversed().compactMap",
+            "collected.picked[index] = staged",
+            "collected.picked.append(staged)",
         )],
         message: "the photos came back in the order they loaded",
     },

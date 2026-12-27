@@ -116,8 +116,7 @@ private final class PhotosSessionState: @unchecked Sendable {
   }
 }
 
-/// One selected item: what the adapter reads from a `PHPickerResult`, which only the system
-/// can create.
+/// Only the system can create a `PHPickerResult`. The adapter needs just these two fields.
 struct ExactPhotosSelection {
   let provider: NSItemProvider
   let assetIdentifier: String?
@@ -259,6 +258,9 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
   public func makeConfiguration() -> PHPickerConfiguration {
     var config = PHPickerConfiguration()
     config.selectionLimit = policy.maxCount
+    if policy.maxCount > 1 {
+      config.selection = .ordered
+    }
     if policy.allowImages && policy.allowVideos {
       config.filter = .any(of: [.images, .videos])
     } else if policy.allowVideos {
@@ -303,9 +305,8 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
     return picker
   }
 
-  /// Loads and stages `pick`'s selection. The pick stays active until its loads finish, so
-  /// cancellation and `destroy()` can still win it; a lost claim unstages what was loaded.
-  /// The loads finish in any order; the pick returns the items in the order of `selection`.
+  /// Each load fills its slot in picker order. Cancellation and `destroy()` can still claim
+  /// the pick while files load. A failed batch or a lost claim removes every staged file.
   @MainActor
   fileprivate func finishPicking(_ pick: PendingPick, selection: [ExactPhotosSelection]) {
     guard state.lock.withLock({ state.active === pick }) else { return }
@@ -325,11 +326,14 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
     let group = DispatchGroup()
     let resultsLock = NSLock()
     final class CollectBox: @unchecked Sendable {
-      var picked: [Int: ExactPickedPhoto] = [:]
+      var picked: [ExactPickedPhoto?]
       var firstError: Error?
+
+      init(count: Int) {
+        picked = Array(repeating: nil, count: count)
+      }
     }
-    let collected = CollectBox()
-    let count = selection.count
+    let collected = CollectBox(count: selection.count)
 
     for (index, item) in selection.enumerated() {
       let provider = item.provider
@@ -359,12 +363,14 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
         [weak self] url, error in
         defer { group.leave() }
         guard let self else { return }
-        if let error {
-          resultsLock.withLock { collected.firstError = collected.firstError ?? error }
-          return
-        }
-        guard let sourceUrl = url else { return }
         do {
+          if let error { throw error }
+          guard let sourceUrl = url else {
+            throw ModuleCallError.custom(
+              code: "MissingFile",
+              message: "The picker returned no file for item \(index + 1). Select it again."
+            )
+          }
           let staged = try self.stageFile(
             for: pick,
             sourceUrl: sourceUrl,
@@ -386,11 +392,10 @@ public final class ExactPhotosSession: NSObject, ExactPhotosPickerSlice, @unchec
       }
     }
 
-    // `@Sendable` keeps this block off the main actor. Without it Swift 6 gives the block this
-    // method's isolation and traps when the global queue runs it.
+    // Without `@Sendable` this closure inherits the main actor and traps on the global queue.
     group.notify(queue: .global(qos: .userInitiated)) { @Sendable in
       let (picked, err) = resultsLock.withLock { (collected.picked, collected.firstError) }
-      let items = (0..<count).compactMap { picked[$0] }
+      let items = picked.compactMap { $0 }
       if let err {
         self.unstage(items.map(\.stagedFileUrl))
         _ = self.settle(pick, .failure(err))
