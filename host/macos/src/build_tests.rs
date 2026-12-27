@@ -1449,9 +1449,10 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
 
 #[test]
 fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() {
-    let source = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
-    let plan = contract::compile(source).unwrap();
-    for canonical in [false, true] {
+    let text = "component App:\n  view:\n    column:\n      text \"Hello\"\n";
+    let picture = format!("{text}      image \"https://example.com/a.png\" width=9 height=9\n");
+    for (source, canonical) in [(text, false), (text, true), (&picture, true)] {
+        let plan = contract::compile(source).unwrap();
         let mut config = super::MacosAppConfig::defaults_for("Drawn");
         config.canonical = canonical;
         let (selected, args) = super::preview_recipe_args(&plan, &config, true).unwrap();
@@ -1465,11 +1466,12 @@ fn an_app_that_chooses_the_canonical_renderer_links_it_and_every_row_it_reads() 
             "canonical-text",
             "exact_tier2_text",
             "exact_typography",
-            "exact_canvas_images",
             "exact_vectors",
         ] {
             assert_eq!(args.contains(flag), canonical, "{flag}: {args}");
         }
+        // Only an app that shows pictures has their rows, with either renderer.
+        assert_eq!(args.contains("exact_canvas_images"), source == picture);
         assert!(!(canonical && selected.worker_engine));
     }
 }

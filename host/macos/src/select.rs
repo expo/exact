@@ -861,13 +861,13 @@ pub(crate) fn select_with_modules(
         None if s.transport => "transport",
         None => "session",
     };
-    // The canonical renderer reads one catalogue at least, so that apps can share its archive.
+    // The canonical renderer reads the rows of vectors and of native looks in every app.
     let catalogue = scene_catalogue(
         s.vectors || s.canonical,
         s.scene_admission,
         s.native_hints || s.canonical,
         s.typography,
-        images || s.canonical,
+        images,
     );
 
     s.route_dividers.extend(

@@ -894,7 +894,7 @@ fn build_compiled(
         (build()?, swift)
     };
     let canonical_archive = apple_tool!("build the canonical renderer" => selected.canonical
-        .then(|| canonical_archive(&selected.archive_plan, &config.minimum_os, &local_work))
+        .then(|| canonical_archive(&selected.archive_plan, &config.minimum_os, options.release, &local_work))
         .transpose());
     let mut swift_args = driver.clone();
     swift_args.extend_from_slice(&clipboard_args);
