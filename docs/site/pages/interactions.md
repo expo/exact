@@ -92,7 +92,7 @@ component App:
 ```
 
 - `"on-drag"` hides the keyboard when the drag starts.
-- `"interactive"` moves the keyboard with the finger once a downward drag reaches it. On Android 10 it hides the keyboard when the drag starts. In a dialog or sheet on Android 11 and later, the keyboard hides when the finger reaches it. In a page that resizes for the keyboard, a field below the list moves with it.
+- `"interactive"` moves the keyboard with the finger once a downward drag reaches it. On Android 10 it hides the keyboard when the drag starts. A dialog or sheet moves with it. In a popover on Android, the keyboard hides when the finger reaches it. In a page that resizes for the keyboard, a field below the list moves with it.
 - `"none"`, or no attribute, leaves the keyboard up during a drag.
 
 The web, macOS, Linux and Windows accept the attribute on a `list` or `scroll`, and it has no effect there.
@@ -235,7 +235,7 @@ component Terminal:
       text typed
 ```
 
-With `inputmode="text"`, a focused canvas on iOS opens the software keyboard. With `"none"`, or without `inputmode`, only a hardware keyboard types into it. A software key sends `keydown` and then `keyup` at once. Changing the value opens or closes the keyboard and keeps the focus. A canvas accepts no other value.
+With `inputmode="text"`, a focused canvas on iOS opens the software keyboard. With `"none"`, or without `inputmode`, only a hardware keyboard types into it. A software key sends `keydown` and then `keyup` at once. Changing the value opens or closes the keyboard and keeps the focus. On Android, a keyboard that was open when a sheet covered the canvas opens again when the sheet closes. A canvas accepts no other value.
 
 Each software key calls `keydown` once, with the character, `Enter` or `Backspace` as the key and an empty `code`. The keyboard does not correct, capitalize or replace what a person types, and Backspace always arrives. A held hardware key repeats with `repeat` set to `true`.
 
