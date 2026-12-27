@@ -713,7 +713,7 @@ fn only_smooth_element_reveals_at_the_end_link_the_display_link() {
             links
                 .matches("extension SessionView: UIScrollViewDelegate")
                 .count(),
-            usize::from(enabled && container == "scroll"),
+            usize::from(container == "scroll"),
             "{container} {options}"
         );
     }
