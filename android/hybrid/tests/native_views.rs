@@ -957,7 +957,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
     override fun onTouchEvent(event: android.view.MotionEvent) = fieldTouch(event, null)
     var isAnnouncementSurfaceActive: () -> Boolean = { true }
     var passThroughUnclaimedTouches = false
-    internal var videoInRow: ((SceneNode, android.graphics.Canvas, Float, Float) -> Unit)? = null
+    internal var videoInRow: ((SceneNode, android.graphics.Canvas?, Float, Float) -> Unit)? = null
     internal var stackedVideo: ((SceneNode, android.graphics.Canvas?, Float, Float) -> Boolean)? = null
     var videoLiveSpecCheck: ((Int) -> Boolean)? = null
     var nativeViewAncestorCheck: ((Int) -> Boolean)? = null

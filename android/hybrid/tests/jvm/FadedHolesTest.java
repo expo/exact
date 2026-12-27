@@ -2,6 +2,7 @@ package exact.android;
 
 import android.graphics.Canvas;
 import android.graphics.RenderNode;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import kotlin.Unit;
@@ -10,16 +11,26 @@ import static exact.android.SceneKt.*;
 /** The holes that a fading page or overlay leaves for the native views and videos under the canvas. */
 final class FadedHolesTest {
     private static final int BLUE = 0xff0000ff;
+    private static final int GREEN = 0x00ff00;
     private final CanvasHandoffTest test;
     private final SceneState scene;
     private final SceneNode list;
     private final ExactCanvasView canvas;
+    private boolean shadow;
 
     FadedHolesTest(CanvasHandoffTest test) {
         this.test = test;
         scene = test.scene;
         list = test.list;
         canvas = test.canvas;
+    }
+
+    /** The host needs the optional shadows. */
+    void fadeShadow() {
+        var layer = ByteBuffer.allocate(23).put((byte) 0x80).putFloat(4).putFloat(4).putFloat(0).putFloat(0);
+        scene.readShadow$main(scene, list, layer.putInt(0xff000000 | GREEN).rewind());
+        shadow = true;
+        fadeOverlay(KIND_VIDEO, false);
     }
 
     void fadeOverlay(int kind, boolean ancestor) {
@@ -74,6 +85,9 @@ final class FadedHolesTest {
             var layers = draw.ops.stream().filter(op -> op.op.equals("saveLayerAlpha")).map(op -> op.alpha).toList();
             test.expect(border.isEmpty() == (frame[1] == 0), "a border at " + frame[1] + ": " + draw.ops);
             test.expect(layers.equals(frame[1] == .5f ? List.of(128) : List.of()), "a border's layer at " + frame[1] + ": " + layers);
+            var shadows = draw.ops.stream().filter(op -> (op.color & 0xffffff) == GREEN).map(op -> op.color >>> 24).toList();
+            test.expect(shadows.equals(!shadow || frame[1] == 0 ? List.of() : List.of(Math.round(255 * frame[1]))),
+                    "a shadow at " + frame[1] + ": " + shadows);
         }
     }
 
@@ -142,8 +156,10 @@ final class FadedHolesTest {
             canvas.setNativeViewAncestorCheck$main(id -> false);
         }
         var inRow = new ArrayList<Canvas>();
+        int[] rested = {0};
         canvas.setVideoInRow$main((node, target, w, h) -> {
-            inRow.add(target);
+            if (target != null) inRow.add(target);
+            else rested[0]++;
             return Unit.INSTANCE;
         });
         if (still) canvas.getEdges$main().setBehind(List.of(id -> id == 3));
@@ -157,6 +173,7 @@ final class FadedHolesTest {
         SdkLevel.at(31, () -> canvas.draw(frame.get(0)));
         test.expect(inRow.equals(kind == KIND_VIDEO && stretched && !still ? List.of(frame.get(1)) : List.of()),
                 "the video is drawn in the stretched rows alone");
+        test.expect(rested[0] > 0 == (kind == KIND_VIDEO && !(stretched && !still)), "a video at rest shows behind the canvas");
         return frame.stream().map(c -> c.ops.stream().filter(op -> op.isClear).count()).toList();
     }
 

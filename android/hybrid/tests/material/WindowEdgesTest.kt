@@ -13,10 +13,12 @@ import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -119,22 +121,41 @@ class WindowEdgesTest {
         // While it fades in or out, it has them from halfway.
         val fade = GestureController.TransformState()
         val gestures = canvas.gestures
-        fun samples(name: String) =
-            GestureController::class.java.getDeclaredField(name).apply { isAccessible = true }.get(gestures) as MutableMap<Any, Any>
-        samples("photos")[header.id] = 99
-        samples("transforms")[99] = fade
-        for ((target, drawn, wins) in listOf(
-            Triple(1f, 0f, false), Triple(1f, 0.4f, false), Triple(1f, 0.6f, true), Triple(1f, Float.NaN, true),
-            Triple(0f, 1f, true), Triple(0f, 0.6f, true), Triple(0f, 0.4f, false), Triple(0f, Float.NaN, false),
-            Triple(0.4f, 0.1f, false), Triple(0.4f, 0.3f, true), Triple(0.4f, Float.NaN, true),
+        val styles = GestureController::class.java.getDeclaredField("styles").apply { isAccessible = true }.get(gestures)
+            as MutableMap<Int, GestureController.StyleSlot>
+        val motion = CanvasMotion(0, 0, 0, 0f, 0f, 1f, null)
+        for ((ends, drawn, wins) in listOf(
+            Triple(0f to 1f, 0f, false), Triple(0f to 1f, 0.4f, false), Triple(0f to 1f, 0.6f, true), Triple(0f to 1f, Float.NaN, true),
+            Triple(1f to 0f, 1f, true), Triple(1f to 0f, 0.6f, true), Triple(1f to 0f, 0.4f, false), Triple(1f to 0f, Float.NaN, false),
+            Triple(0f to 0.4f, 0.1f, false), Triple(0f to 0.4f, 0.3f, true), Triple(0f to 0.4f, Float.NaN, true),
+            Triple(0.4f to 0f, 0.3f, true), Triple(0.4f to 0f, 0.1f, false),
+            // A header that is seen at both ends keeps them.
+            Triple(0.4f to 1f, 0.4f, true), Triple(1f to 0.4f, 0.5f, true),
         )) {
-            header.opacity = target
+            val (from, to) = ends
+            styles[header.id] = GestureController.StyleSlot(0, motion, to, fade, from)
+            header.opacity = to
             fade.opacityOverride = drawn
-            assertEquals("toward $target, drawn at $drawn", if (wins) STATUS else 0, icons(dark = true))
+            assertEquals("from $from to $to, drawn at $drawn", if (wins) STATUS else 0, icons(dark = true))
         }
         header.opacity = 1f
         // Below the bar it has no say.
         header.y = 100f
         assertEquals(0, icons(dark = true))
+    }
+
+    @Test fun aModeThatChangesInAPauseShowsAfterIt() {
+        // Other apps show the mode after their session took it, and this one has no engine.
+        assumeFalse(VIEWPORT_SCHEME || APP_SCHEME)
+        val app = Robolectric.buildActivity(ExactActivity::class.java)
+        val shown = app.get().apply { setTheme(android.R.style.Theme_DeviceDefault_Light_NoActionBar) }
+        app.create().start().resume()
+        assertEquals(false, shown.canvasView.isDarkMode)
+        app.pause()
+        // The resources change, and nothing calls onConfigurationChanged.
+        RuntimeEnvironment.setQualifiers("+night")
+        assertEquals(false, shown.canvasView.isDarkMode)
+        app.resume()
+        assertEquals(true, shown.canvasView.isDarkMode)
     }
 }

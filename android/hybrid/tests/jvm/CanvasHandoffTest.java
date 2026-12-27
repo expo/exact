@@ -1271,6 +1271,7 @@ final class CanvasHandoffTest {
         var sample = canvas.gestureTransform$main(1);
         expect(sample.getTx() == -60 && sample.getTy() == -15, "translation applied twice");
         expect(sample.getRotateDeg() == 90 && sample.getOpacityOverride() == 0.5f, "lost the angle or the fade");
+        expect(canvas.getGestures$main().fadesFrom$main(1) == 1, "lost where the fade began");
         box.setFlags(FLAG_PRESSABLE);
         box.setOpacity(1);
         // The box is 80 wide and 200 high now, with its centre at 160, 55.
@@ -1375,6 +1376,7 @@ final class CanvasHandoffTest {
         ScaledField.run();
         new FadedHolesTest(new CanvasHandoffTest(false)).fadeOverlay(KIND_NATIVE_VIEW, true);
         new FadedHolesTest(new CanvasHandoffTest(false)).fadeOverlay(KIND_NATIVE_VIEW, false);
+        new FadedHolesTest(new CanvasHandoffTest(false)).fadeShadow();
         new FadedHolesTest(new CanvasHandoffTest(false)).stackedVideo();
         FadedHolesTest.stretchedList();
         for (var change : DragChange.values()) new CanvasHandoffTest().changedDuringDrag(change);

@@ -149,6 +149,13 @@ internal object VideoPlaybackTest {
         check(row.ops.map { it.op } == listOf("saveLayerAlpha", "drawTextureLayer") && row.ops[0].alpha == 128) {
             "the video as it shows at rest: ${row.ops}"
         }
+        // Another hole beside the list would show the picture that stays behind the canvas.
+        val behind = clip.layout.getChildAt(0)
+        clip.scene.nodes.getValue(1).opacity = 0.75f
+        clip.host.sync()
+        check(behind.alpha == 0f) { "a stretched video shows behind the canvas too" }
+        clip.canvas.videoInRow!!(clip.scene.nodes.getValue(1), null, 100f, 100f)
+        check(behind.alpha == 0.75f) { "after the stretch the video shows at ${behind.alpha}" }
         clip.leaveAndReturn {
             val left = Canvas()
             clip.canvas.videoInRow!!(clip.scene.nodes.getValue(1), left, 100f, 100f)
@@ -159,6 +166,12 @@ internal object VideoPlaybackTest {
         check(still(2) && !still(3)) { "a world under the canvas would show the video twice" }
         if (ExactVideoControls.ENABLED) {
             check(list(PAUSED or CONTROLS).canvas.edges.behind.single()(2)) { "the bar above the canvas cannot stretch" }
+            val pulled = list(PAUSED)
+            pulled.canvas.videoInRow!!(pulled.scene.nodes.getValue(1), Canvas(), 100f, 100f)
+            pulled.row(PAUSED or CONTROLS)
+            pulled.canvas.videoInRow!!(pulled.scene.nodes.getValue(1), null, 100f, 100f)
+            val shown = (0 until pulled.layout.childCount).map { pulled.layout.getChildAt(it).alpha }
+            check(shown.all { it == 1f }) { "a bar that comes during a pull stays unseen: $shown" }
         }
     }
 

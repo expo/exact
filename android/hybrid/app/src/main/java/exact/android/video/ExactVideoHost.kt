@@ -94,11 +94,24 @@ internal class ExactVideoHost(
         var heightPx: Int = -1
         var radiusPx: Float = -1f
         var alpha: Float = 1f
+        /** A stretched list draws the video, so its view behind the canvas stays out of sight. */
+        var inRow = false
+            set(value) {
+                if (field == value) return
+                field = value
+                applyAlpha()
+                // The bar has the opacity of the view.
+                if (EXACT_VIDEO_CONTROLS_ENABLED) controls?.syncGeometry(view, clipRect)
+            }
         var scale: Float = 1f
         var scaleY: Float = 1f
         var rotation: Float = 0f
         var clipRect: Rect? = null
         var surfaceReady: Boolean = false
+
+        fun applyAlpha() {
+            view.alpha = if (inRow) 0f else alpha
+        }
     }
 
     private val specs = HashMap<Int, VideoSpec>(4)
@@ -513,9 +526,11 @@ internal class ExactVideoHost(
     }
 
     /** Draws a video in its scroller's recording, with the opacity of its view behind the canvas. */
-    private fun drawInRow(node: SceneNode, canvas: Canvas, wPx: Float, hPx: Float) {
-        val view = bindings[node.id]?.view ?: return
-        if (view.width == 0 || view.height == 0) return
+    private fun drawInRow(node: SceneNode, canvas: Canvas?, wPx: Float, hPx: Float) {
+        val binding = bindings[node.id] ?: return
+        val view = binding.view
+        binding.inRow = canvas != null
+        if (canvas == null || view.width == 0 || view.height == 0) return
         val opacity = node.opacity * (canvasView.gestureTransform(node.id)?.opacity ?: 1f)
         if (opacity < 0.999f) canvas.saveLayerAlpha(0f, 0f, wPx, hPx, (opacity * 255f).roundToInt())
         view.draw(canvas)
@@ -663,7 +678,7 @@ internal class ExactVideoHost(
 
         if (binding.alpha != projection.alpha) {
             binding.alpha = projection.alpha
-            binding.view.alpha = projection.alpha
+            binding.applyAlpha()
         }
         if (binding.scale != projection.scale || binding.scaleY != projection.scaleY) {
             binding.scale = projection.scale
