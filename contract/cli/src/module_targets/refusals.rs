@@ -462,7 +462,7 @@ pub use exact_core_plan::{binds_dialog, closes_bound_dialog};
 pub(crate) fn can_bind_dialog(target: &str) -> bool {
     matches!(
         target,
-        "web" | "ios" | "macos" | "android" | "linux" | "windows"
+        "web" | "ios" | "macos" | "android" | "linux" | "windows" | "terminal"
     )
 }
 
