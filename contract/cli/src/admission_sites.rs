@@ -604,7 +604,7 @@ pub(crate) fn check_saved_host_support(
         errors.extend(section_reorder_error(target, Span::default()));
     }
     // Only the rows that Contract writes name a look: an app's own text can hold any words. A list
-    // that takes no row from its word, as `readable` never does, leaves no trace.
+    // that takes no row from its word leaves no trace.
     let sheet: BTreeSet<_> = (plan.bindings.iter())
         .filter(|b| b.kind == BindingKind::Style && !b.written)
         .flat_map(|b| exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0).flatten())
@@ -687,7 +687,6 @@ fn system_spacing_error(target: &str, span: Span) -> Option<CompileError> {
 fn list_look_error(target: &str, word: &str, span: Span) -> Option<CompileError> {
     let (look, remedy) = match (word, target) {
         ("compact", "ios") => ("the `compact` spacing of a `listStyle`", "Remove `compact`. For less space now, set `margin-top` and `margin-bottom` on the sections."),
-        ("readable", "ios") => ("the `readable` margins of a `listStyle`", "Remove `readable`. For those margins now, pad each row and header by the `readableContentGuide` of `exactGeometry`."),
         ("strong", "ios" | "macos") => ("the prominent heading of a section, a `strong` in its `header`,", "Write a `text` there. For a larger one now, set `font-size=\"-exact-title3\"` on the `header`."),
         _ => return None,
     };
@@ -775,7 +774,7 @@ impl SourceMap {
         let refusal = |id, span, message| {
             CompileError::from(contract_lower::LowerError { id, message, span })
         };
-        for (name, message) in crate::module_targets::clipboard_option_refusals(full, target) {
+        for (name, message) in crate::module_targets::option_refusals(full, target) {
             let span = crate::module_targets::import(map.parts().1, name).unwrap_or_default();
             errors.push(refusal("contract-module-target-unsupported", span, message));
         }
@@ -849,6 +848,12 @@ impl SourceMap {
             errors.push(error);
         }
         errors.extend(crate::module_targets::drag_file_refusals(target, sites));
+        if let Some(error) = sites
+            .max_zoom
+            .and_then(|span| crate::module_targets::max_zoom_refusal(target, span))
+        {
+            errors.push(error);
+        }
         // A browser moves its own keyboard, so a shared editor needs no change there.
         if let Some(span) = sites
             .textarea_dismissal
@@ -989,7 +994,7 @@ impl SourceMap {
         }
         let unfitted = sites.frame_sizing.iter().filter(|_| target != "android");
         for &span in unfitted {
-            let own = if matches!(target, "macos" | "linux" | "windows") {
+            let own = if matches!(target, "ios" | "macos" | "linux" | "windows") {
                 " Without `height`, a document of the app already sets the height of its `iframe` there."
             } else {
                 ""
@@ -1202,7 +1207,7 @@ impl SourceMap {
         host: &str,
         key: &str,
     ) -> Vec<exact_diag::Range> {
-        use AdmissionSite::{Binding, Handler, Node};
+        use AdmissionSite::{Binding, Handler, Node, Resource};
         if let Some(name) = key.strip_prefix("command.") {
             return self.command_ranges(plan, host, name);
         }
@@ -1240,6 +1245,15 @@ impl SourceMap {
                         .is_some_and(|ty| ty.name().eq_ignore_ascii_case(name))
                 {
                     sites.insert(Node(NodesId(idx as u32)));
+                }
+            }
+        } else if let Some(name) = ["resource.", "completion."]
+            .iter()
+            .find_map(|part| key.strip_prefix(part))
+        {
+            for (idx, resource) in plan.resources.iter().enumerate() {
+                if plan.str(resource.source) == name {
+                    sites.insert(Resource(exact_plan::ResourcesId(idx as u32)));
                 }
             }
         } else if key == "regions.container" {

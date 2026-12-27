@@ -558,6 +558,7 @@ fn check_report(
             return None;
         }
         let compiled = session.check_target(&path, request.host, &mut report.files);
+        let mut account = false;
         let (plan, map, is_origin) = match compiled {
             Ok(Ordinary(plan, map)) if host == "ios" => {
                 match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
@@ -579,6 +580,7 @@ fn check_report(
                 }
             }
             Ok(Collection(coll)) => {
+                account = coll.plan.account_partition().is_some();
                 let admission = match host {
                     "linux" => {
                         super::linux::collection(&coll.map, coll.envelope, &coll.plan, false, false)
@@ -618,14 +620,25 @@ fn check_report(
             }
             Err(errors) => {
                 report.diagnostics.retain(|d| d.error.is_warning());
-                report.ok = false;
-                report
-                    .diagnostics
-                    .extend(errors.into_iter().map(Into::into));
+                session.add_target_errors(&path, report, errors);
                 None
             }
         }?;
-        // Scroll view selection also checks the app's bundle resources.
+        let untold = match host {
+            "ios" if is_origin => Some("An iPhone app with a collection"),
+            "macos" if account => Some("A Mac app with an account collection"),
+            _ => None,
+        };
+        if let Some(app) = untold {
+            let ctx = admit::AdmissionContext {
+                plan: &plan,
+                map: &map,
+                // The loop below reads the files of these findings from the app's folder.
+                cwd: map.compiled_app_root(),
+                host,
+            };
+            target_findings.extend(admit::untold_languages(&ctx, app));
+        }
         if host == "macos"
             && (!direct_profile(request) || request.flags.get("unsigned") == Some(&true))
         {
@@ -882,10 +895,18 @@ fn check_report(
             calculations(&ctx, &mut findings);
         }
         let mut ios_refusals = Vec::new();
+        // Prepared archives supply their own Info.plist and pictures, checked at export.
+        let from_source = request.verb == "check"
+            || (request.verb == "build" && request.string("store-input").is_none());
+        if from_source && matches!(host, "ios" | "macos") {
+            let refused = exact_apple_stamp::stamp::picture_refusals(app_dir, &plan, map);
+            findings.extend(
+                refused
+                    .into_iter()
+                    .map(|message| Diagnostic::new(ids::CHECK_FINDING, message)),
+            );
+        }
         if host == "ios" {
-            // Prepared archives supply their own Info.plist, checked at export.
-            let from_source = request.verb == "check"
-                || (request.verb == "build" && request.string("store-input").is_none());
             if let Some((manifest, _)) = map
                 .admitted_manifest()
                 .filter(|(m, _)| from_source && exact_apple_stamp::icons::has_alternates(&m.json))
@@ -1002,6 +1023,7 @@ fn check_report(
             }
         }
         let previous = findings.len();
+        let mut in_app_module = Vec::new();
         let mut refuse = |message: String, key: Option<String>, hint: Option<String>, sites| {
             // The desktop presenters group unsupported engine bindings in one message.
             let (message, key, hint, sites) =
@@ -1029,6 +1051,18 @@ fn check_report(
             }
             findings.push(admit::host_finding(message, key, hint, ranges));
         };
+        if matches!(host, "linux" | "windows") {
+            for (id, key) in exact_core_plan::native_tables::video_parts(&plan) {
+                let name = key.trim_start_matches("prop.");
+                let hint = format!("Remove `{name}` or use a video on the web, iOS or macOS.");
+                refuse(
+                    format!("The `{host}` host cannot play part of a video. {hint}"),
+                    Some(key.into()),
+                    Some(hint),
+                    [AdmissionSite::Binding(id)].into(),
+                );
+            }
+        }
         if host == "windows" {
             for refusal in super::windows::check(app_dir, map, &plan) {
                 refuse(
@@ -1147,6 +1181,14 @@ fn check_report(
                 engine_admitted,
             ) {
                 for r in refusals {
+                    if let Some(mut range) = r.range {
+                        let file = app_dir.join(&range.file);
+                        range.file = rel_display(&request.cwd, &file.to_string_lossy());
+                        let ranges = vec![range];
+                        let finding = admit::host_finding(r.message, r.key, r.guidance, ranges);
+                        in_app_module.push(finding);
+                        continue;
+                    }
                     refuse(r.message, r.key, r.guidance, r.sites);
                 }
             }
@@ -1162,6 +1204,7 @@ fn check_report(
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
+        findings.append(&mut in_app_module);
         if let Some(Err(why)) = (map.admitted_manifest()).map(|(m, _)| m.check_files(app_dir, host))
         {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));

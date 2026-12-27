@@ -58,6 +58,11 @@ pub enum ScriptAction {
         attr: String,
         value: String,
     },
+    /// `<target>.innerText = "<value>";`, admitted by `model/flex_overlap.rs`.
+    SetText {
+        target: ElementRef,
+        value: String,
+    },
     /// Set a physical size expectation from the window and an optional CSSOM width difference.
     SetViewportSize {
         target: ElementRef,
@@ -1303,6 +1308,20 @@ fn parse_mutation_body(
             body = skip_comments(rest.strip_prefix(';').unwrap_or(rest))?;
             continue;
         }
+        if let Some(after_text) = dot.strip_prefix("innerText") {
+            let after_eq = after_text
+                .trim_start_matches(js_space)
+                .strip_prefix('=')
+                .ok_or("script")?;
+            let (value, rest) = parse_string_lit(after_eq).ok_or("script")?;
+            actions.push(ScriptAction::SetText {
+                target,
+                value: value.to_owned(),
+            });
+            let rest = skip_comments(rest)?;
+            body = skip_comments(rest.strip_prefix(';').unwrap_or(rest))?;
+            continue;
+        }
         if let Some(after_set) = dot.strip_prefix("setAttribute") {
             let after_set = after_set
                 .trim_start_matches(js_space)
@@ -1327,6 +1346,7 @@ fn parse_mutation_body(
             continue;
         }
         if let Some(rest) = layout_read(tail) {
+            target.resolve(doc).ok_or("script")?;
             actions.push(ScriptAction::ForceLayout);
             body = rest;
             continue;
