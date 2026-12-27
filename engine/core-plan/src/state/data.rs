@@ -576,13 +576,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
     /// After the server refused resource `index` to this person, no earlier answer comes back.
     pub fn drop_kept(&mut self, index: usize) {
-        if let Some(state) = self.state.as_mut() {
-            if let Some(seed) = &mut state.kept_seed {
-                seed.remove_resource(&self.plan, index);
-            }
-            if let Some(data) = &mut state.data {
-                data.forget_answer(index);
-            }
+        if let Some(data) = self.data_mut() {
+            data.forget_answer(index);
+        }
+    }
+    /// A gate that opens later in this launch starts with `entry`, and not with what the launch
+    /// had for resource `index`.
+    pub fn renew_kept(&mut self, index: usize, entry: Option<exact_core_data::kept::KeptEntry>) {
+        let state = self.state.as_mut();
+        if let Some(seed) = state.and_then(|state| state.kept_seed.as_deref_mut()) {
+            seed.remove_resource(&self.plan, index);
+            let name = self.plan.str(self.plan.resources[index].name);
+            seed.entries
+                .extend(entry.map(|entry| (name.to_owned(), entry)));
         }
     }
     /// Another window called `reset`.

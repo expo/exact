@@ -1066,3 +1066,110 @@ fn a_kept_answer_feeds_the_next_kept_request_and_only_for_the_same_person() {
     let (_, texts) = launched(4, "alice", &image);
     assert!(texts.is_empty(), "{texts:?}");
 }
+
+/// `SIGNED_IN` with a button that closes and opens the list's gate.
+fn board(session: u64, image: &[u8]) -> SignOut {
+    let gate = "state token = \"alice\" persist\n  state open = true persist";
+    let source = SIGNED_IN
+        .replace("state token = \"alice\" persist", gate)
+        .replace("when opened", "when open && opened")
+        .replace("  view:", "  action toggle:\n    open = !open\n  view:")
+        .replace(
+            "    column:\n",
+            "    column:\n      button \"Board\" press=toggle\n",
+        );
+    let plan = contract::compile(&source).unwrap();
+    let mut engine = CoreEngine::new(&plan, session, test_host(VIEWPORT)).unwrap();
+    engine.open_kept("/", image).unwrap();
+    let scene = exact_scene::Snapshot::default();
+    SignOut { engine, scene }
+}
+
+/// What a launch with an earlier list shows once the list has had `reply`, and its gate has
+/// closed and opened again without a connection.
+#[track_caller]
+fn reopened(status: u16, cache: &str, body: &str) -> Vec<String> {
+    let mut first = board(1, b"");
+    answer(&mut first.engine, "/open", KEEP, OPENED);
+    let page = r#"{"kind":"Page","rows":[{"title":"Oak table"}]}"#;
+    answer(&mut first.engine, "/jobs", KEEP, page);
+    let image = first.engine.take_kept().unwrap();
+
+    let mut app = board(2, &image);
+    assert_eq!(app.texts(), ["Board", "Oak table"]);
+    let work = app.engine.take_work();
+    let list = work.iter().find(|w| w.url.ends_with("/jobs")).unwrap();
+    let reply = Reply::Response {
+        status,
+        headers: vec![("Cache-Control".into(), cache.into())],
+        body: body.into(),
+    };
+    app.engine.deliver(&list.capability, reply);
+    let image = app.engine.take_kept();
+    app.press(0);
+    assert_eq!(app.texts(), ["Board"], "the closed gate shows none");
+    app.press(0);
+    let texts = app.texts();
+    // The next launch agrees with what this one shows.
+    let mut next = board(3, &image.expect("the reply changed what is stored"));
+    assert_eq!(next.texts(), texts);
+    texts
+}
+
+#[test]
+fn a_withdrawn_answer_does_not_come_back_from_the_launch() {
+    let gone = r#"{"kind":"Unavailable"}"#;
+    assert_eq!(reopened(200, "no-store", gone), ["Board"]);
+    assert_eq!(reopened(401, "no-store", "{}"), ["Board"]);
+    // The server withdraws the answer also with a body that this app cannot read.
+    assert_eq!(reopened(200, "no-store", "<p>Closed</p>"), ["Board"]);
+}
+
+#[test]
+fn a_newer_answer_replaces_the_one_of_the_launch() {
+    let page = r#"{"kind":"Page","rows":[{"title":"Pine shelf"}]}"#;
+    assert_eq!(reopened(200, KEEP, page), ["Board", "Pine shelf"]);
+}
+
+/// The 401 closes the `when` of the list, whose own ask then ends without an answer.
+#[test]
+fn a_refusal_deletes_the_rows_that_waited_for_the_refused_answer() {
+    for status in [401, 403] {
+        let mut app = board(1, b"");
+        answer(&mut app.engine, "/open", KEEP, OPENED);
+        let page = r#"{"kind":"Page","rows":[{"title":"Oak table"}]}"#;
+        answer(&mut app.engine, "/jobs", KEEP, page);
+        let image = app.engine.take_kept().unwrap();
+        let mut app = board(2, &image);
+        let work = app.engine.take_work();
+        let open = work.iter().find(|w| w.url.ends_with("/open")).unwrap();
+        let reply = Reply::Response {
+            status,
+            headers: vec![],
+            body: b"{}".to_vec(),
+        };
+        app.engine.deliver(&open.capability, reply);
+        assert_eq!(app.engine.take_kept(), Some(vec![]), "{status}");
+    }
+}
+
+/// RFC 9110 13.1.2: a met `If-None-Match` gives a `POST` 412, which is a failure.
+#[test]
+fn only_a_get_asks_whether_the_stored_answer_still_holds() {
+    let mut first = board(1, b"");
+    let work = first.engine.take_work();
+    let reply = Reply::Response {
+        status: 200,
+        headers: vec![("ETag".into(), "\"1\"".into())],
+        body: OPENED.into(),
+    };
+    first.engine.deliver(&work[0].capability, reply);
+    let image = first.engine.take_kept().unwrap();
+    let work = board(2, &image).engine.take_work();
+    let headers = &work[0].headers;
+    assert!(work[0].url.ends_with("/open"));
+    assert!(
+        headers.iter().all(|(k, _)| k != "If-None-Match"),
+        "{headers:?}"
+    );
+}
