@@ -513,7 +513,11 @@ export class RingDevice {
     if(s.pass&&['Destroy','WriteBuffer','WriteTexture',...(mipCommands?['WriteTextureMip']:[]),'ReadTexture','CopyTexture','Present'].includes(c.name))fail('command inside render pass');
     if(computeCommands&&s.pass&&c.name==='ReadBuffer')fail('command inside render pass');
     if(computeCommands&&s.cpass&&['Destroy','WriteBuffer','WriteTexture',...(mipCommands?['WriteTextureMip']:[]),'ReadTexture','ReadBuffer','CopyTexture','Present'].includes(c.name))fail('command inside compute pass');
-    if(kind)this.#insert(overlay,kind,c.handle.index,{generation:this.#epoch,desc:c.desc??c.entries});
+    if(kind) {
+      // Deferred draws keep this entry. Staging fills it only after the whole frame passes.
+      c.entry={generation:this.#epoch,desc:c.desc??c.entries};
+      this.#insert(overlay,kind,c.handle.index,c.entry);
+    }
   }
   #preflight(frame) {
     for(const c of frame.commands)if(c)this.#preflightCommand(c,frame,frame.overlay);
@@ -592,17 +596,13 @@ export class RingDevice {
       const refusal=this.#validator?.prepare(bytes,id);
       if(refusal){this.#reply(id,{name:'Refused',refusal});work.done=true;this.#recycle(work);return;}
       work.objects=staged;work.ready=false;
-      if(work.encoded){
-        const frame=work.frame=this.#encodedFrame(work);
-        // Only creations touch the device during decoding. Other commands wait
-        // until the entire frame has passed the direct reader's checks.
-        if(frame.staging)this.#preflightDirect(frame);
-        if(frame.plan)work.resume=frame.plan.run;
+      const frame=work.frame=work.encoded?this.#encodedFrame(work):this.#scan(bytes);
+      if(work.encoded) {
+        work.resume=frame.plan?.run??this.#commands(frame,id,staged,work);
         work.previous=frame.plan===this.#plan?this.#previous:this.#plan;
-        this.#plan=this.#previous=null;this.#finish(work);return;
-      }
+      }else this.#preflight(frame);
       this.#plan=this.#previous=null;
-      const frame=this.#scan(bytes);this.#preflight(frame);work.frame=frame;
+      if(frame.direct&&!frame.staging){this.#finish(work);return;}
       const scopes=[];
       for(const c of frame.commands) {
         const kind=createKind(c);
@@ -615,29 +615,16 @@ export class RingDevice {
     } catch(e) {
       for(const entries of staged.values())for(const entry of entries.values()){this.#dropUploads(entry.value);entry.value?.destroy?.();}
       this.#validator?.finish(false);
-      this.#reply(id,{name:'Refused',refusal:{command_index:index,reason:String(e)}});
+      this.#reply(id,{name:'Refused',refusal:{command_index:work.frame?.failedAt??index,reason:String(e)}});
       work.done=true;this.#recycle(work);
     }
-  }
-  #preflightDirect(frame) {
-    const r=frame.reader,at=r.at,dummy={desc:{targets:[]}};
-    const s={frame,index:0,run:false,direct:false,pass:false,ref:()=>dummy,check:c=>{
-      if(c.name==='BeginRenderPass')s.pass=true;
-      else if(c.name==='EndRenderPass')s.pass=false;
-      else if(c.name==='CreateTexture'||mipCommands&&c.name==='CreateMipTexture')textureUsage(c.desc.usage,globalThis.GPUTextureUsage);
-      else if(c.name==='CreateBindGroupLayout')for(const e of c.entries){
-        if(!(e.visibility.tag<3||(computeCommands&&e.visibility.tag===3)))fail('binding visibility');
-        if(!(e.kind.tag<7||(computeCommands&&e.kind.tag<=12)))fail('binding kind');
-      }
-    }};
-    try {
-      for(;s.index<frame.count;s.index++)this.#visit(r,s);
-    } finally { r.at=at; frame.commands.length=0; }
   }
   #stage(c,frame,staged,scopes,index) {
     this.#raw.pushErrorScope('out-of-memory');this.#raw.pushErrorScope('internal');this.#raw.pushErrorScope('validation');
     try {
-      const value=this.#create(c,frame,staged),entry={value,desc:c.desc??c.entries,generation:this.#epoch};this.#insert(staged,createKind(c),c.handle.index,entry);
+      const value=this.#create(c,frame,staged),entry=c.entry;
+      entry.value=value;
+      this.#insert(staged,createKind(c),c.handle.index,entry);
       // A pipeline compiles beside the frame's other creations; the frame waits for it as for their checks.
       // A pipeline refused as its device is lost is the loss: its refusal waits for the queue's next answer, before which
       // the device's notice comes and refuses the frame as lost. It waits as `settled` does, on the device's one loss handler.
@@ -672,11 +659,7 @@ export class RingDevice {
     }
     this.#raw.pushErrorScope('validation');
     try {
-      if(work.encoded&&!work.resume) {
-        const scopes=[];work.resume=this.#execute(work.frame,work.id,work.objects,scopes,work);
-        if(scopes.length){this.#waitScopes(work,scopes);return;}
-      }
-      if(work.resume)work.resume(work.frame.bytes,work.id,work);else this.#execute(work.frame,work.id,work.objects,[],work);
+      if(work.resume)work.resume(work.frame.bytes,work.id,work);else this.#commands(work.frame,work.id,work.objects,work);
       for(const [kind,entries] of work.objects)for(const [index,entry] of entries) {
         this.#insert(this.#objects,kind,index,entry);
         if(kind==='RenderPipeline')this.#reply(work.id,{name:'PipelineReady',handle:{index,generation:entry.generation}});
@@ -843,7 +826,7 @@ export class RingDevice {
       }fail('creation command');
     }
   }
-  #execute(frame,id,staged=new Map(),scopes=[],work={}) {
+  #commands(frame,id,staged,work) {
     const get=(kind,h)=>this.#lookup(kind,h,staged).value;let encoder,passId,tsSlot,tsTimed,tsFlushed=false,tsCount=0;
     const overlay=frame.direct?new Map():staged;
     const s={frame,index:0,run:true,pass:null,direct:frame.direct,defer:frame.direct?[]:null,ref:(kind,index,g)=>this.#reference(kind,index,g,overlay)};
@@ -936,15 +919,11 @@ export class RingDevice {
     };
     s.command=c=>{
       if(!s.direct)return command(c);
-      const pass=s.pass;let cpass;if(computeCommands)cpass=s.cpass;
-      this.#checkCommand(c,s,overlay);s.pass=pass;if(computeCommands)s.cpass=cpass;
+      this.#checkCommand(c,s,overlay);
       this.#preflightCommand(c,frame,overlay);
       if(createKind(c)) {
         if(!frame.staging)fail('encoder creation metadata');
-        this.#stage(c,frame,staged,scopes,s.index);this.#insert(overlay,createKind(c),c.handle.index,staged.get(createKind(c)).get(c.handle.index));return;
-      }
-      if(s.defer){s.defer.push(()=>command(c));if(c.name==='BeginRenderPass')s.pass=true;if(c.name==='EndRenderPass')s.pass=null;if(computeCommands){if(c.name==='BeginComputePass')s.cpass=true;if(c.name==='EndComputePass')s.cpass=null;}}
-      else command(c);
+      }else s.defer.push(()=>command(c));
     };
     const r=frame.reader;
     try { if(frame.direct) {
@@ -971,7 +950,7 @@ export class RingDevice {
       flush();tsSlot=undefined;tsFlushed=false;
       if(passes){const raw=this.#raw,epoch=this.#epoch;this.#track(tsReadback(this,slot,passes,id,()=>raw===this.#raw&&!this.#dead&&!this.#closed&&epoch===this.#epoch,(sub,body)=>this.#reply(sub,body)),work);}
       else tsRelease(this,slot);
-    }else{if(gpuTimestamps){tsSlot=undefined;tsFlushed=false;}flush();}}catch(e){abandon();throw e;}
+    }else{if(gpuTimestamps){tsSlot=undefined;tsFlushed=false;}flush();}}catch(e){frame.failedAt=s.index;abandon();throw e;}
   }
 
   #readback(c,id,staged) {

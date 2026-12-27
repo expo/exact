@@ -268,13 +268,10 @@ async function limits(api) {
     }
     try {
       const reply = await submit(1n, over);
-      assert.equal(reply?.name, direct ? 'Fault' : 'Refused', label);
-      const reason = direct ? reply.reason : reply.refusal.reason;
-      const effects = '; frame may have run part-way; applied 0 write bytes and 0 command buffers; creations unpublished';
-      assert.equal(reason, direct ? text + effects : text, label);
+      assert.equal(reply?.name, 'Refused', label);
+      assert.equal(reply.refusal.reason, text, label);
       assert.equal(s.counts().allocations, 0, label);
-      // The direct reader can stage a texture before seeing the readback.
-      if (!direct || over.length === 1) assert.equal(textures, 0, label);
+      assert.equal(textures, 0, label);
       assert.equal((await submit(2n, fits))?.name, 'Committed', `${label} at the limit`);
       if (fits.length > 1) {
         assert.equal(s.buffers[0].size, 1024, label);
