@@ -142,8 +142,8 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
         (sway("scale=\"0.5 1\""), "windows"),
         (sway("transform=\"rotate(5deg) scale(2)\""), ""),
         (app("svg width=9 height=9 viewBox=\"0 0 9 9\":\n      rect width=9 height=9 transform=\"skewX(5deg)\""), ""),
-        (dialog("background-color=\"#00000066\""), "ios macos windows"),
-        (dialog("backdrop-filter=\"blur(4px)\""), "ios macos windows"),
+        (dialog("background-color=\"#00000066\""), "windows"),
+        (dialog("backdrop-filter=\"blur(4px)\""), "windows"),
         (dialog("background-color=\"oklch(0.7 0.2 30)\""), "ios macos android linux windows"),
         (app("dialog aria-label=\"exact-backdrop-color\":\n      text \"Edit\""), ""),
     ] {
