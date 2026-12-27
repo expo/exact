@@ -7,7 +7,10 @@ import java.util.TreeMap
 internal const val INLINE_PARAGRAPHS = false
 internal typealias PlanTextMeasurer = TextMeasurer
 
-internal class InlineStyle(val style: TextPaint)
+internal inline fun CharSequence.visitInlinePaints(start: Int, end: Int, visit: (TextPaint, Int, Int) -> Unit) = false
+internal inline fun CharSequence.hasInlineGap() = false
+internal inline fun CharSequence.inlinePaintAt(at: Int): TextPaint? = null
+internal inline fun CharSequence.nextInlineChange(at: Int) = length
 
 internal inline fun SceneState.textRuns(
     node: SceneNode, accessible: Boolean, background: Int = 0, visit: (SceneNode, Int) -> Unit,
