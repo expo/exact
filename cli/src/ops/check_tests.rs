@@ -618,3 +618,23 @@ fn a_strict_build_skipping_target_checks_keeps_ellipsis_advisory() {
     let warnings = build_source_warnings(&request);
     assert!(warnings.is_empty(), "{warnings:?}");
 }
+
+#[test]
+fn macos_explains_why_it_ignores_a_text_size_limit() {
+    let app = tempfile::tempdir().unwrap();
+    let source = "component App:\n  view:\n    row -exact-max-text-size=\"xxx-large\":\n      text \"Speed\"\n";
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    for host in ["ios", "macos"] {
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        assert_eq!(out.result["ok"], true, "{:?}", out.findings);
+        let warning = out
+            .findings
+            .iter()
+            .find(|d| d.message.contains("-exact-max-text-size"));
+        assert_eq!(warning.is_some(), host == "macos", "{:?}", out.findings);
+        if let Some(warning) = warning {
+            assert_eq!(warning.id, ids::CHECK_WARNING.name);
+            assert_eq!(warning.range.as_ref().unwrap().line, 3);
+        }
+    }
+}

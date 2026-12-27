@@ -972,6 +972,15 @@ fn check_report(
             cwd: &request.cwd,
             host,
         };
+        if host == "macos" && exact_core_plan::text_size_limit(&plan) {
+            let key = "style.max_text_size";
+            let message = "macOS ignores `-exact-max-text-size` because Exact uses a fixed body size there. Keep the limit for iOS or omit it on macOS.";
+            let mut warning = Diagnostic::new(ids::CHECK_WARNING, message).actual(key);
+            warning.range = admit::refusal_ranges(&ctx, Some(key), &Default::default())
+                .into_iter()
+                .next();
+            findings.push(warning);
+        }
         let android_url = (host == "android")
             .then(|| exact_core_link::android_open_url(&plan, app_dir, is_origin))
             .and_then(Result::err);

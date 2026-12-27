@@ -592,7 +592,7 @@ On macOS, the cards of a list with `listStyle="inset-grouped"` or `"grouped"` ge
 
 ### Limit the text size of a compact row
 
-On iOS, `-exact-max-text-size` stops the text of a group from growing with the reader's text size. The rest of the page still follows the reader:
+On iPhone and iPad, `-exact-max-text-size` lets a group grow with the reader’s text size up to a limit. In this player the time, speed button and caption stop at XXXL. The chapter title keeps growing.
 
 ```contract
 component App:
@@ -608,12 +608,12 @@ component App:
         text "The harbour" font="-exact-caption1"
 ```
 
-- Use a limit only where the words are also elsewhere in the app at the reader's size, as in the bar of a collapsed player whose full screen shows the same title and buttons. Give no limit to body text, forms or anything else that people have to read: they chose the larger size because they need it. First try to stack the row with `accessibilityTextSize`.
-- The value is `none`, `x-small`, `small`, `medium`, `large`, `x-large`, `xx-large`, `xxx-large` or `accessibility-1` to `accessibility-5`. `large` is the size of a new iPhone, and `xxx-large` is the largest one outside the accessibility sizes. A state can supply it, and with `none` the group follows the reader again at once.
-- The limit covers everything inside the element: named fonts, `rem`, line heights, symbols and the platform's own buttons and fields. A size in points stays as it is.
+- First try stacking the controls when `accessibilityTextSize` is true. Use a limit only when people can read the same words and use the same controls at full size elsewhere, as in the expanded player. Never limit body text or forms.
+- The value is `none`, `x-small`, `small`, `medium`, `large`, `x-large`, `xx-large`, `xxx-large` or `accessibility-1` to `accessibility-5`. `large` is the size of a new iPhone, and `xxx-large` is the largest one outside the accessibility sizes. A state can supply the value. Setting it to `none` removes the local limit immediately.
+- Named fonts, `rem` lengths and the line heights that depend on them use the group’s text size. So do symbols sized with a font and the titles of native buttons. A size in points stays fixed.
 - An element inside can only lower the limit. `accessibility-3` or `none` inside a group at `xxx-large` changes nothing.
 - `accessibilityTextSize` still reports the size that the reader chose.
-- macOS accepts the attribute and ignores it, because its text has one size. `exact check` refuses it for the web, Android, Linux and Windows, where the row would keep growing.
+- `exact check macos` warns that Exact ignores the limit because it uses a fixed body size on macOS. `exact check` refuses the property for the web, Android, Linux and Windows.
 
 ## Windows and the terminal
 
