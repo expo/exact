@@ -4,6 +4,7 @@
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::*;
+use exact_sort::SmallSort;
 
 pub(crate) fn range<T>(table: &[T], offset: u32, count: u32) -> Refused<&[T]> {
     let start = offset as usize;
@@ -145,7 +146,7 @@ impl Runs {
             return Self::from_sorted(ids);
         }
         let mut sorted: Vec<_> = ids.collect();
-        sorted.sort_unstable();
+        sorted.small_sort();
         Self::from_sorted(sorted)
     }
 

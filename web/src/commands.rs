@@ -172,7 +172,13 @@ fn admits(event: EventKind, name: &str) -> bool {
         || name == "preventDefault"
             && matches!(
                 event,
-                E::Wheel | E::Cancel | E::Beforeunload | E::Beforeinput | E::Copy | E::Paste
+                E::Wheel
+                    | E::Cancel
+                    | E::Beforeunload
+                    | E::Beforeinput
+                    | E::Copy
+                    | E::Cut
+                    | E::Paste
             )
         || name == "stopPropagation" && matches!(event, E::Focusin | E::Focusout)
 }
@@ -186,7 +192,7 @@ fn inert(event: EventKind, name: &str) -> bool {
     matches!(
         event,
         E::Hover | E::Focus | E::Blur | E::Focusin | E::Focusout | E::Scroll | E::Close | E::Toggle
-    ) || name == "stopPropagation" && matches!(event, E::Copy | E::Paste)
+    ) || name == "stopPropagation" && matches!(event, E::Copy | E::Cut | E::Paste)
 }
 
 fn unlowered(name: &str) -> String {
@@ -1234,8 +1240,9 @@ pub(crate) fn wire(
         script.push_str(&crate::outbound::script(plan));
     }
     if selection.copy_text {
-        // In a `copy` action the text takes the place of the selection, also over plain HTTP.
-        let copies = plan.handlers.iter().any(|h| h.event == EventKind::Copy);
+        // In a `copy` or `cut` action the text takes the place of the selection, also over plain HTTP.
+        let copies =
+            (plan.handlers.iter()).any(|h| matches!(h.event, EventKind::Copy | EventKind::Cut));
         let source = include_str!("copy-text.js");
         script.push_str(&select_template(source, "event", copies));
     }

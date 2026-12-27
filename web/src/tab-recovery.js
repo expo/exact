@@ -40,9 +40,8 @@ function uniquePanel(all,stop){
 const state=new WeakMap();
 let focused=doc.activeElement;
 function update(p){
-    if(!p?.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||/*grid{*/p.role==='grid'&&!supplied(p)||/*}else{*//*}grid*/
+    if(!p?.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||/*grid{*/p.role==='grid'&&!supplied(p)||/*}else{*//*}grid*//*bound{*/p.role==='grid'||/*}else{*//*}bound*/
         p.closest('[data-exact-tabs]')!==mount)return;
-    /*widgets{*/if(supplied(p))p.addEventListener('keydown',arrows);/*}else{*//*}widgets*/
     /*grid{*/const grid=p.role==='grid'&&rows(p);/*}else{*//*}grid*/
     const all=/*panels{*/p.role==='tablist'?members(p):[]/*}else{*//*grid{*/grid?grid.flatMap(line):/*}else{*//*}grid*/members(p)/*}panels*/;
     const live=all.filter(eligible),active=doc.activeElement;

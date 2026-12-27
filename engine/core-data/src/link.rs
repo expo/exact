@@ -196,7 +196,12 @@ fn lower<
         } else {
             SampleKind::None
         };
-        if (!sampled && !answers(plan, signature.ty, ty)) || signature.params.len != row.args.len {
+        // Geometry admission checks each reader's optional threshold. The shared
+        // source signature records only the first reader's arguments.
+        let arity_matches = signature.params.len == row.args.len
+            || source == "exactGeometry"
+                && matches!((signature.params.len, row.args.len), (1, 2) | (2, 1));
+        if !arity_matches || (!sampled && !answers(plan, signature.ty, ty)) {
             return Err(format!("declare {name} with its source's signature"));
         }
         if !stand_in_fits_cached(plan, ty, &mut fit_cache, &mut fit_stack) {

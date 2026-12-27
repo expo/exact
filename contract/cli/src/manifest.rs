@@ -15,7 +15,7 @@ pub use web_routes::{
     admit_external_paths, external_paths, separate_routes, shared_urls_refusal,
     WEB_OUTPUT_DIRECTORIES,
 };
-pub use widgets::{Configuration, Parameter, Widget};
+pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
 mod channels;
 pub use activities::Activity;
@@ -436,8 +436,8 @@ impl Manifest {
                 message,
                 span: source.span,
             };
-            if !web && !matches!(host, Some("ios" | "macos")) {
-                return Err(fail(format!("WebSocket source `{name}` requires the web publisher or an iOS or macOS build. Use a separate HTTP source on this target.")));
+            if !web && !matches!(host, Some("ios" | "macos" | "linux" | "windows")) {
+                return Err(fail(format!("WebSocket source `{name}` needs the web publisher or an iOS, macOS, Linux or Windows build. Use a separate HTTP source on this target.")));
             }
             // The browser's constructor takes a URL and subprotocols.
             let mut headers = source.lines.iter().filter(|line| line.key == "header");

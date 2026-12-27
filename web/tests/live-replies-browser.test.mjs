@@ -812,6 +812,83 @@ component LinkTool:
   }
 },30000);
 
+test('a link with a formatted label is one Tab stop in fixed and in changing Markdown',async()=>{
+  const app=mkdtempSync(join(tmpdir(),'exact-links-')),out=join(app,'site');
+  const links='[plain **bold** end](https://example.org/one)[**next** one](https://example.org/one)';
+  let browser;
+  try{
+    writeFileSync(join(app,'app.json'),JSON.stringify({
+      name:'Links',app:{name:'Links',id:'dev.exact.links'},web_live_markdown:true,data:['markdown-links','markdown-tables']
+    }));
+    writeFileSync(join(app,'app.contract'),`component App:
+  state body = "${links}"
+  action edit(value: string):
+    body = value
+  view:
+    column:
+      textarea value=body input=edit markup="markdown" aria-label="Source"
+      text "${links}" markup="markdown" testId="fixed"
+      text body markup="markdown" data-markdown-links="true" data-markdown-tables="true" testId="live"
+      button "After"
+`);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    expect(built.exitCode,built.stdout.toString()).toBe(0);
+    browser=await suiteBrowser();
+    const page=await browser.newPage(),errors=[];
+    page.setDefaultTimeout(4000);
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.context().route('https://example.org/**',route=>route.fulfill({contentType:'text/html',body:'opened'}));
+    await page.goto('file://'+out+'/index.html');
+    const names=id=>page.getByTestId(id).getByRole('link').evaluateAll(all=>all.map(a=>a.textContent));
+    const live=page.getByTestId('live'),field=page.getByLabel('Source');
+    const labels=['plain bold end','next one'];
+    await until(async()=>await live.locator('a').count()===2,'live links');
+    // Tab goes once to each link, from the field to the button.
+    const walk=async(...expected)=>{
+      await field.focus();
+      for(const text of [...expected,'After']){
+        await page.keyboard.press('Tab');
+        expect(await page.evaluate(()=>document.activeElement.textContent)).toBe(text);
+      }
+    };
+    await walk(...labels,...labels);
+    for(const id of ['fixed','live']){
+      expect(await names(id)).toEqual(labels);
+      const link=page.getByTestId(id).getByRole('link',{name:'plain bold end',exact:true});
+      for(const run of ['plain','bold']){
+        const [opened]=await Promise.all([page.waitForEvent('popup'),link.getByText(run).click()]);
+        expect(opened.url()).toBe('https://example.org/one');
+        await opened.close();
+      }
+    }
+    // Later text leaves the focus on the link.
+    const last=live.getByRole('link',{name:'next one'});
+    await last.focus();
+    await field.evaluate(node=>{node.value+=' and **more**';node.dispatchEvent(new Event('input',{bubbles:true}))});
+    await until(async()=>(await live.textContent()).endsWith('one and more'),'later text');
+    expect(await last.evaluate(node=>node===document.activeElement)).toBe(true);
+    expect(await names('live')).toEqual(labels);
+    // A plain label takes formatting, in a list, a quotation and a table.
+    for(const around of ['- *','> *','| *\n| ---\n| x']){
+      for(const label of ['plain','plain **bold**','plain **bold** `code`']){
+        await field.fill(around.replace('*','['+label+'](https://example.org/guide)'));
+        const text=label.replace(/[*`]/g,'');
+        await until(async()=>JSON.stringify(await names('live'))===JSON.stringify([text]),around+' '+label);
+      }
+    }
+    await field.fill('[[a](https://example.org/a)[b](https://example.org/a)](https://example.org/x)');
+    await until(async()=>await live.textContent()==='ab','nested labels');
+    expect(await names('live')).toEqual(['a','b']);
+    await field.fill('[a **b**](javascript:alert(1))');
+    await until(async()=>await live.textContent()==='a b','refused address');
+    expect(await names('live')).toEqual([]);
+    expect(errors).toEqual([]);
+  }finally{
+    await browser?.close();
+    rmSync(app,{recursive:true,force:true});
+  }
+},60000);
+
 test('a reader grants same-origin workers only with an inventoried app worker', async () => {
   const app = mkdtempSync(join(tmpdir(), 'exact-owned-worker-'));
   const out = join(app, 'site');

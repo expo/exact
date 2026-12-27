@@ -15,7 +15,10 @@ pub mod launch;
 pub mod layout_seam;
 pub mod order_tree;
 pub mod ordered;
-pub use ordered::{small_map, Ordered};
+#[path = "../../../kernel/sort/src/sort.rs"]
+mod sort;
+pub use ordered::Ordered;
+pub use sort::{small_map, small_set, SmallSort};
 pub mod scene_delta;
 mod scene_delta_host;
 pub use scene_delta_host::HostPublication;
