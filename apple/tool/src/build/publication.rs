@@ -711,7 +711,7 @@ pub(super) fn verify_executable_markers(
         ),
         (
             "sceneDidBecomeActive",
-            index.has_root("sceneDidBecomeActive"),
+            expect.development && index.has_root("sceneDidBecomeActive"),
             expect.development,
         ),
         ("org.exact.skeleton", has_skeleton, expect.observed),

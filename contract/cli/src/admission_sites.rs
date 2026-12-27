@@ -723,6 +723,11 @@ impl SourceMap {
         &self.sites.event_fields
     }
 
+    /// What the source says about the files that links drag.
+    pub fn drag_paths(&self) -> &[contract_lower::DragPath] {
+        &self.sites.drag_paths
+    }
+
     /// The `fn` bodies that the plan holds in place of calls.
     pub fn expansions(&self) -> &contract_lower::Expansions {
         &self.sites.expansions
@@ -820,6 +825,7 @@ impl SourceMap {
         {
             errors.push(error);
         }
+        errors.extend(crate::module_targets::drag_file_refusals(target, sites));
         // A browser moves its own keyboard, so a shared editor needs no change there.
         if let Some(span) = sites
             .textarea_dismissal

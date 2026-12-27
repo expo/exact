@@ -2105,6 +2105,7 @@ dependencies = [
  "exact-engine-carrier",
  "exact-filesystem",
  "exact-governs",
+ "exact-grants",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
  "exact-linux-api",
