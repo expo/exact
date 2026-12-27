@@ -207,14 +207,19 @@ pub(super) fn check_canvas(plan: &exact_plan::Plan) -> Result<()> {
         "`exact dev ios` cannot send requests for HTTP source `{name}` {app}. Remove the canvas or the source."
     )))
 }
-/// Refuse a page that the host's engine would not start. The window could only show the names of
-/// the missing constructs. The link options stated here have their own checks and messages.
-fn check_engine(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) -> Result<()> {
-    let mut links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Web, true)
+fn resident_links() -> exact_core_plan::Links {
+    let mut links = exact_core_link::apple_window(false, true)
         .with_clipboard_writer(true)
         .with_wakelock(true)
         .with_orientationlock(true);
     links.native = Some(&exact_core_plan::native_tables::NativeTables::COMMAND_OBSERVER);
+    links
+}
+
+/// Refuse a page that the host's engine would not start. The window could only show the names of
+/// the missing constructs. The link options stated here have their own checks and messages.
+fn check_engine(app: &Path, plan: &exact_plan::Plan, map: &contract::SourceMap) -> Result<()> {
+    let links = resident_links();
     let mut sites = BTreeMap::<_, BTreeSet<_>>::new();
     let host = exact_core_plan::AdmissionHost::UIKit;
     let admission = links.admit_on(host, plan, |site, key| {

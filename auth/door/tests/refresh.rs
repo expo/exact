@@ -869,6 +869,19 @@ fn an_answer_with_an_expired_access_token_keeps_its_rotated_refresh_token() {
     assert_eq!(host.results, [Ok(Refreshed::Committed)]);
     assert_eq!((record(&world).0, host.sent.len()), (1, 1));
     assert_eq!(host.account().0, "signed-in");
+
+    // A stream cannot replay a request after a refresh.
+    let handle = host.engine().sealed_handle(SECRET).unwrap();
+    let headers = vec![("Authorization".into(), format!("Bearer {handle}"))];
+    let url = format!("{}/edits", world.issuer());
+    let refused = host
+        .door
+        .open_stream(host.door.generation(), &url, headers, |_| panic!("sent"));
+    assert!(
+        matches!(refused, Err(exact_auth_door::Unopened::Refused(why)) if why.contains("expired_token"))
+    );
+    assert!(host.door.take_outbound().refresh.is_empty());
+
     provider(&world).set_faults(FaultConfig::default());
     assert_eq!(other(&world).refresh_access(), Ok(Refreshed::Committed));
     assert_eq!(provider(&world).refreshes(), 2);

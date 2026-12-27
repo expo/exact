@@ -14,7 +14,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref();
         session.map_or(vec![], |session| session.journal().to_vec())
     }
-    fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
+    pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();
         let id = self
             .view
@@ -555,6 +555,8 @@ pub(super) fn button_face_row(
     }
     face.line_break =
         exact_core::style_ir::ComputedStyle::title_line_break(caption_style, computed_style);
+    face.title_scale =
+        exact_core::style_ir::ComputedStyle::title_scale(caption_style, computed_style);
     if let Some(r) = paint
         .filter(|p| p.corners_written)
         .map(|p| p.corners[0][0])

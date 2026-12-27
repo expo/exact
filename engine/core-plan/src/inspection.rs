@@ -304,9 +304,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit("value.style.safe_area");
         }
         #[cfg(not(exact_core_no_std))]
-        // Only the Apple hosts paint a radial gradient or a second layer.
+        // Only the Apple and Android hosts paint a radial gradient or a second layer.
         if paint::LAYERS
-            && !apple
+            && !(apple || host == AdmissionHost::AndroidCanvas)
             && b.is_style(StyleId::BackgroundImage)
             && styles.is_some_and(|s| paint::paints_layers(p, &b, s.parse))
         {
@@ -1092,6 +1092,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 Some(StyleId::Fit) if apple || host == AdmissionHost::Gtk => {
                     let runs = |id| leaf(id) || runs::sized_runs(&opt_outs.mounts, id);
                     !sites::shrinks_lines(p, node_id, &b, runs)
+                        && !(apple && sites::shrinks_title(p, node_id))
                 }
                 #[cfg(exact_text_fit)]
                 Some(StyleId::Fit) => !sites::shrinks_one_line(p, node_id, &b, leaf),

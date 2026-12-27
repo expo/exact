@@ -1,6 +1,6 @@
 //! Desktop input stays live while the app has a pinned preference.
 use super::{worker::Action, Sender};
-use crate::paint::Palette;
+use crate::{host::WindowFacts, paint::Palette};
 use gtk4::{gio, glib, prelude::*, Settings, Window};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -9,6 +9,32 @@ pub(super) struct System {
     pub accent: Option<u32>,
     /// The person turned the desktop's animations off.
     pub reduced: bool,
+}
+
+/// What the window tells its app beside its size.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Seen {
+    pub system: System,
+    /// The window fills its display.
+    pub full: bool,
+}
+
+impl Seen {
+    pub fn hear(&mut self, action: &Action) {
+        match *action {
+            Action::Appearance(system) => self.system = system,
+            Action::Screen(full) => self.full = full,
+            _ => {}
+        }
+    }
+
+    pub fn facts(self) -> WindowFacts {
+        WindowFacts {
+            full: self.full,
+            dark: self.system.dark,
+            reduced: self.system.reduced,
+        }
+    }
 }
 
 pub(super) fn resolve(preference: u8, system: System) -> Palette {

@@ -272,7 +272,21 @@ const checks = {
     check(pkg, "the browser gets the properties and one contact by default", JSON.stringify(asked) === '[["name","tel"],{"multiple":false}]', JSON.stringify(asked));
     answer([{ name: ["Ada"], tel: ["555-0100"] }]);
     const found = JSON.stringify(await picked);
-    check(pkg, "a property that was not requested is an empty list", found === '[{"name":["Ada"],"email":[],"tel":["555-0100"]}]', found);
+    check(pkg, "a property that was not requested is an empty list", found === '[{"name":["Ada"],"email":[],"tel":["555-0100"],"address":[]}]', found);
+    const homes = people.selectContacts({ properties: ["address"] });
+    answer([{ name: ["Ada"], address: [
+      { country: "FR", addressLine: ["1 rue A", "Bat. B"], city: "Paris", postalCode: "75001", region: "", dependentLocality: "", sortingCode: "CEDEX", recipient: "Ada", phone: "555-0100", organization: "Works" },
+      { country: "US", addressLine: ["2 Main St"], city: "Springfield", region: "IL", postalCode: "62701" },
+    ] }]);
+    const sent = JSON.stringify(await homes);
+    check(pkg, "addresses keep their order and carry only the declared parts", sent === '[{"name":[],"email":[],"tel":[],"address":['
+      + '{"addressLine":["1 rue A","Bat. B"],"dependentLocality":"","city":"Paris","region":"","postalCode":"75001","country":"FR"},'
+      + '{"addressLine":["2 Main St"],"dependentLocality":"","city":"Springfield","region":"IL","postalCode":"62701","country":"US"}]}]', sent);
+    const without = api({ contacts: { select: async () => { throw new TypeError("not supported"); }, getProperties: async () => ["email", "name", "tel"] } });
+    const lacks = await messageOf(() => without.selectContacts({ properties: ["address", "name", "address"] }));
+    check(pkg, "a picker without addresses is named", lacks === "This browser's contact picker does not offer address. Let the person type it instead.", lacks);
+    const refused = await messageOf(() => without.selectContacts({ properties: ["name"] }));
+    check(pkg, "another refusal keeps its own words", refused === "not supported", refused);
     const several = people.selectContacts({ properties: ["email"], multiple: true });
     answer([]);
     check(pkg, "closing the picker chooses nobody", asked[1].multiple === true && (await several).length === 0);

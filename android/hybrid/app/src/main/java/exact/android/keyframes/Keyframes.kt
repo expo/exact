@@ -8,7 +8,11 @@ internal const val KEYFRAMES = true
 
 private object KeyframesNative {
     @JvmStatic external fun play(handle: Long, node: Long, wire: String, now: Double, still: Boolean): Int
+    @JvmStatic external fun fill(handle: Long, node: Long, resting: Int): Int
 }
+
+/** The fill that keyframes show on a box with the [resting] one, at the time of the last sample. */
+internal fun keyframeFill(handle: Long, key: Long, resting: Int): Int = KeyframesNative.fill(handle, key, resting)
 
 /**
  * Play a box's `animation` list over the styles of its slot, or stop it without a [wire]. Returns

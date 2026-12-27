@@ -319,3 +319,15 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
         }
     }
 }
+
+#[test]
+fn ios_packs_and_resident_admission_use_the_running_hosts_column() {
+    use exact_apple_stamp::{host_manifest::HostPackManifest, SdkTarget};
+    let running = exact_core_link::apple_window(false, true).style_column;
+    assert_eq!(running, Some(exact_core_plan::StyleColumn::Ios));
+    assert_eq!(resident_links().style_column, running);
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let pack = HostPackManifest::default_for(sdk);
+        assert_eq!(Some(pack.hosts[0].parse_style_column().unwrap()), running);
+    }
+}

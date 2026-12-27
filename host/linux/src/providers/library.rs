@@ -1,7 +1,8 @@
 //! A provider that the build compiled into a library of its own (LLP 1172.008.003 D3).
 use super::{
+    later::Reply,
     stream::{Outlet, Output},
-    Context, Fields, Json, Package, Service,
+    Context, Fields, Json, Later, Package, Service,
 };
 use interface::{Call, Hook, Interface, Stream, Text, Window, VERSION};
 use std::{
@@ -18,7 +19,7 @@ type Entry = unsafe extern "C" fn() -> *const Interface;
 #[path = "../../../../modules/rust-runtime/interface.rs"]
 mod interface;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 impl Package {
     /// `file` is beside the program. No other folder can supply it. `window` finds the app's
@@ -128,21 +129,24 @@ impl Module {
             Err(_) => "",
         };
         let stream = context.output.clone().map(stream);
-        let mut answer: Option<Result<String, String>> = None;
+        let mut caller = Caller {
+            context,
+            answer: None,
+        };
         let call = Call {
             operation: Text::new(operation),
             fields: Text::new(&fields),
             folder: Text::new(folder),
             cancelled: Arc::as_ptr(&context.cancelled),
-            owner: (&raw mut answer).cast(),
+            owner: (&raw mut caller).cast(),
             reply,
+            later,
             stream: stream.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
             window,
         };
         // SAFETY: everything in `call` lives until the function returns.
         unsafe { (self.interface.call)(self.provider, &call) };
-        let text = answer.ok_or("the module gave no answer")??;
-        serde_json::from_str(&text).map_err(|e| e.to_string())
+        caller.answer.ok_or("the module gave no answer")?
     }
 }
 
@@ -153,14 +157,48 @@ impl Drop for Module {
     }
 }
 
+/// The program's side of the call that runs.
+struct Caller<'a> {
+    context: &'a Context,
+    answer: Option<Result<Json, String>>,
+}
+
+/// # Safety
+/// `text` lives until the function returns.
+unsafe fn answer(answered: bool, text: Text) -> Result<Json, String> {
+    let text = unsafe { text.get() };
+    match answered {
+        true => serde_json::from_str(text).map_err(|e| e.to_string()),
+        false => Err(text.into()),
+    }
+}
+
 /// # Safety
 /// `owner` and `text` are those of the call that runs.
 unsafe extern "C" fn reply(owner: *mut c_void, answered: bool, text: Text) {
-    unsafe {
-        let text = text.get().to_owned();
-        let answer = if answered { Ok(text) } else { Err(text) };
-        *owner.cast::<Option<Result<String, String>>>() = Some(answer);
+    unsafe { (*owner.cast::<Caller>()).answer = Some(answer(answered, text)) }
+}
+
+/// # Safety
+/// `owner` is that of the call that runs.
+unsafe extern "C" fn later(owner: *mut c_void) -> interface::Later {
+    let context = unsafe { (*owner.cast::<Caller>()).context };
+    let owner = context.reply().map(|later| Box::into_raw(Box::new(later)));
+    interface::Later {
+        owner: owner.map_or(std::ptr::null_mut(), <*mut Later>::cast),
+        cancelled,
+        give,
     }
+}
+
+// SAFETY, for the two below: `owner` is that of `later`, and the library has not called `give`.
+unsafe extern "C" fn cancelled(owner: *mut c_void) -> bool {
+    unsafe { &*owner.cast::<Later>() }.cancelled()
+}
+
+unsafe extern "C" fn give(owner: *mut c_void, answered: bool, text: Text) {
+    let (later, answer) = unsafe { (Box::from_raw(owner.cast::<Later>()), answer(answered, text)) };
+    caught(|| later.give(answer));
 }
 
 /// The library releases `output`, which ends the stream if it was the last.

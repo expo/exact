@@ -30,6 +30,7 @@ pub use catalog::AdmissionHost;
 pub use catalog::IMAGE_NODES;
 pub mod backdrops;
 pub mod baked;
+pub mod slider_parts;
 pub use code::{
     admit_clipboard, builtin_clipboard_command, clipboard_command, clipboard_module,
     clipboard_writer_required, copy_image_required, deferred_evaluation_order,
@@ -197,7 +198,7 @@ pub use sites::{
     needs_date_picker, needs_slider_text, needs_switch, needs_time_picker, needs_toggle,
     node_bindings, own_spinbutton, permanent_title, plain_line, pointer_events, pressed_look,
     pressed_row, pressed_rows, range_input, range_inputs, reads_display_corner, scroll_drags,
-    shrinks_one_line, sizing_titles, snap_changes, text_fields, unkept_date_step,
+    shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, text_fields, unkept_date_step,
     uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
 };
 pub use sites::{

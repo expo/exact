@@ -15,7 +15,11 @@ const CARD: &str = r#"component App:
 
 #[test]
 fn hosts_without_element_details_refuse_the_attribute() {
-    super::speak_as::check_hosts(CARD, 5, "Remove `aria-details`");
+    let hosts = (
+        &["web", "ios", "macos", "linux"][..],
+        "iOS, macOS, Linux or web entry",
+    );
+    super::speak_as::check_hosts_of(hosts, CARD, 5, "Remove `aria-details`");
 }
 
 #[test]

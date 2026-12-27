@@ -5105,6 +5105,15 @@
           "0 omitted, 1 nowrap (truncate tail), 2 wrap"
         ],
         [
+          "title_scale",
+          "f32",
+          [
+            0.0,
+            1.0
+          ],
+          "the smallest share of its font size that a title too wide for its button shrinks to, 0 when it keeps its size"
+        ],
+        [
           "tint_light",
           "u32"
         ],
