@@ -10,6 +10,7 @@ use crate::{
     projection::props,
 };
 use exact_kernel_style::{NodeType, PropId, PropList};
+use exact_module_schema::local::media;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow};
 use std::collections::BTreeSet;
 
@@ -116,6 +117,15 @@ pub(crate) fn seek_target(plan: &Plan, from: Option<usize>, argument: &str) -> R
         |_, _, node| node.node_type == NodeType::Video as u8,
         "fastSeek needs a player. Pass the id of a video or audio.",
     )
+}
+
+/// Whether an imported operation is `playbackLevel`.
+pub(crate) fn is_level(plan: &Plan, row: &exact_plan::ModulesRow) -> bool {
+    plan.str(row.declared) == media::PLAYBACK_LEVEL && plan.str(row.package) == media::PACKAGE_ID
+}
+
+pub(crate) fn reads_level(plan: &Plan) -> bool {
+    plan.modules.iter().any(|row| is_level(plan, row))
 }
 
 pub(crate) fn level_target(plan: &Plan, argument: &str) -> Result<(), String> {

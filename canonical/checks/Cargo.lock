@@ -690,6 +690,7 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-schema",
  "serde",
  "serde_json",
 ]

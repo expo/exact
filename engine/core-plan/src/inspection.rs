@@ -474,7 +474,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && theme::dynamic_text_input_type(p, &b);
                     if const { links::positions(SELECT) } && style == Some(P::POSITION) && !closed {
                         // Defer this finding until the box pass can name its node.
-                    } else if !c.computed && style == Some(P::OVERFLOW_X) {
+                    } else if !c.computed && matches!(style, Some(P::OVERFLOW_X | P::OVERFLOW_Y)) {
                         let gap = binding_gap(false, closed);
                         c.refused_axis = Some(gap);
                         refused_axes.insert(id, gap);
@@ -1202,7 +1202,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     mark(AdmissionSite::Binding(id), key, true);
                 }
             }
-            if SELECT & BOUND_STYLE != 0 && checked.computed && b.is_style(StyleId::OverflowX) {
+            let overflow = b.is_style(StyleId::OverflowX) || b.is_style(StyleId::OverflowY);
+            if SELECT & BOUND_STYLE != 0
+                && checked.computed
+                && overflow
+                && !clips
+                    .and_then(|unit| unit.choice)
+                    .is_some_and(|choice| choice(p, &n))
+            {
                 // A scroll view can be a cell even when no list binds its own axis.
                 // Native frames omit the end padding the list adds at mount.
                 let list_parent = || {
@@ -1256,9 +1263,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 let grid = style_selection::grid_binding(&b);
                 let display = b.id == StyleId::Display as u16;
                 let filter = SELECT & GUARD_CALLS != 0 && b.id == StyleId::Filter as u16;
-                // The block reader checks its own narrower set of root guards and theme names.
+                // The block reader checks its own narrower set of root guards and theme names
+                // for a panel. A text takes any guard that its frame can read.
                 if (display || filter)
-                    && checked.block_choice.is_none()
+                    && (checked.block_choice.is_none() || n.node_type == NodeType::Text as u8)
                     && ((checked.themed_display && in_region(n))
                         || !display_scope.is_some_and(|check| {
                             let key = (u128::from(filter) << 96)

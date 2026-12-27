@@ -589,3 +589,40 @@ fn seeded_a_photo_of_any_shape_or_length_settles_when_its_box_grows() {
         assert_eq!(page.display.host.text("told").unwrap(), "told loaded.");
     }
 }
+
+#[test]
+fn record_icons_paint_the_portable_role() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = root.path().join("app.contract");
+    std::fs::write(
+        root.path().join("app.forma"),
+        "forma editor\nicons\n  icon.gestures = icon(sf \"hand.tap\", role \"pencil\")\n",
+    )
+    .unwrap();
+    for list in ["state entries: Entry[]", "derive entries"] {
+        let source = format!(
+            r##"type Entry = {{ icon: string }}
+component App:
+  {list} = [Entry(icon="symbol:icon.gestures")]
+  view:
+    column align-items="start" color="#008000":
+      image "symbol:pencil" width=32 height=32 testId="control"
+      for entry in entries key=entry.icon:
+        image entry.icon width=32 height=32 testId="token"
+"##
+        );
+        std::fs::write(&entry, source).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        let app = Default::default();
+        let mut art = Art::collect(root.path(), &plan).unwrap();
+        let key = "icon|hand.tap||role:pencil|";
+        assert_eq!(art.symbols.get(key), Some(&art.symbols["pencil"]), "{list}");
+        art.symbols.remove(key);
+        let bytes = encode(&app, &plan, &art).unwrap();
+        assert!(check(&bytes, Runner::Standard).is_err(), "{list}");
+        let display = launch(root.path(), app, plan, None, || {});
+        let ink = count(&display, "control", GREEN);
+        assert!(ink > 10);
+        assert_eq!(count(&display, "token", GREEN), ink, "{list}");
+    }
+}

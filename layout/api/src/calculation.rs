@@ -118,6 +118,15 @@ impl CalcValue {
         }
     }
 
+    /// Whether a term is not a number, which makes the whole calculation so (CSS Values 4 §10.9).
+    pub fn has_nan(&self) -> bool {
+        match self {
+            Self::Number(value) => value.is_nan(),
+            Self::Linear(value) => value.has_nan(),
+            Self::Compare(value) => value.arguments.iter().any(Self::has_nan),
+        }
+    }
+
     #[inline]
     fn invalid(&self) -> bool {
         match self {

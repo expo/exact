@@ -28,8 +28,9 @@ internal fun ExactCanvasView.ensurePbRender(): ExactPredictiveBackRenderer =
         if (more) pbRender?.stepRunnable?.let { postOnAnimation(it) }
     }.also { pbRender = it }
 
-internal fun ExactCanvasView.notifyPredictiveBackTransform() {
+internal fun ExactCanvasView.notifyPredictiveBackTransform(renewed: Boolean = false) {
     if (!ExactPredictiveBack.ENABLED) return
+    if (SHARED_ELEMENTS && renderRootOverride == 0) scene.shared.follow(this, renewed)
     val listener = onPredictiveBackTransformChanged ?: return
     val pb = predictiveBack
     val outId = when {
@@ -58,7 +59,7 @@ internal fun ExactCanvasView.heldPage(): FloatArray? {
     )
 }
 
-/** End the preview, because a shared element carries the gesture on. */
+/** End the preview, because its picture of the page holds an element that flies on. */
 internal fun ExactCanvasView.letGoOfPage() {
     predictiveBack?.suppressVisualPreviewKeepSwipe()
     pbRender?.discardExitSnapshot()
@@ -112,7 +113,6 @@ internal fun ExactCanvasView.onPredictiveBackStarted(swipeEdge: Int, touchYPx: F
     val started = pb.onStarted(scene, swipeEdge, touchYPx, keepsPagesStill(), hasOpenDialog)
     if (wheeling && pb.inProgress) stopScroll()
     if (started) {
-        if (SHARED_ELEMENTS) scene.shared.land(scene)
         if (outgoingHasRenderConflict(pb)) {
             if (LAYOUT_PANS) gestures.cancelLayoutPan(downHit)
             if (POINTER_EVENTS) pointers.takeAway()
@@ -222,7 +222,7 @@ internal fun ExactCanvasView.keepLeavingPage(removed: IntArray) {
     val pb = predictiveBack ?: return
     val page = pb.leavingPage(scene, removed, density) ?: return
     if (isOutOfPlace(page.id)) return pb.forgetLeavingPage()
-    record(page, pb.leavesOver)
+    if (SHARED_ELEMENTS) scene.shared.without(scene, page.id, pb.leavesTo) { record(page, pb.leavesOver) } else record(page, pb.leavesOver)
     leaveRipple(page.id)
 }
 
@@ -309,8 +309,9 @@ internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean
         pbRender?.discardExitSnapshot()
         pb.suppressVisualPreviewKeepSwipe()
     }
-    val still = hasOpenDialog || MOTION_TRANSACTION && scene.still || SHARED_ELEMENTS && scene.shared.flying || !movesPages()
-    if (pb.onPagesChanged(scene, still, density, width.toFloat(), height.toFloat(), SystemClock.uptimeMillis())) {
+    val still = hasOpenDialog || MOTION_TRANSACTION && scene.still || !movesPages()
+    val grows = !(SHARED_ELEMENTS && scene.shared.moves(scene))
+    if (pb.onPagesChanged(scene, still, density, width.toFloat(), height.toFloat(), SystemClock.uptimeMillis(), grows)) {
         clearCommitSafetyTimer()
         val old = scene.nodes[pb.coveredNodeId]
         if (outgoingHasRenderConflict(pb) || pb.slidesOver && old != null && isOutOfPlace(old.id)) {
@@ -325,7 +326,7 @@ internal fun ExactCanvasView.onPredictiveBackSceneUpdated(hasOpenDialog: Boolean
         }
     }
     pbRender?.settleLeaving(pb.sliding && pb.outgoingNodeId == 0)
-    notifyPredictiveBackTransform()
+    notifyPredictiveBackTransform(renewed = true)
 }
 
 internal fun ExactCanvasView.onPredictiveBackCommitSettled(token: Long, hasOpenDialog: Boolean) {
