@@ -49,6 +49,11 @@ pub fn record_signing_plan(
         .map_err(|refusals| presentation(whole.clone(), sites.clone(), refusals))?;
     admit_manifest(app_dir, &plan, !use_pack && !origin, options.release)
         .map_err(BuildError::Admission)?;
+    if use_pack && crate::calls::live_queries(&plan, app_dir, &config) {
+        return Err(BuildError::Admission(
+            exact_apple_tool::build::queries::MAC_STANDALONE.into(),
+        ));
+    }
     if use_pack && config.store {
         crate::calls::store_package(app_dir, &config, use_pack).map_err(BuildError::Admission)?;
     }

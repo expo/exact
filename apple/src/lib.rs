@@ -365,7 +365,7 @@ impl<E: Engine> SessionState<E> {
         })
     }
 
-    #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
+    #[cfg(any(exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
     fn ordinary_calls(&mut self) -> Result<Vec<Call<E::Capability>>, String>
     where
         E: Calls,
@@ -1328,7 +1328,7 @@ pub mod gestures;
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
-#[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
+#[cfg(any(exact_mac_store, exact_live_queries, feature = "ibex-carrier"))]
 pub mod mac_calls;
 #[cfg(any(test, feature = "share-handler"))]
 mod share_handler;

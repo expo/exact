@@ -729,7 +729,7 @@ impl ModuleSchema {
             "settings" => "Remove notificationSettings() or use iOS or macOS.",
             "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
             "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
-            "badge" => "Use iOS, macOS or the web to set the number on an icon.",
+            "badge" => "Use iOS, macOS, Linux or the web to set the number on an icon.",
             "push" => "Use iOS, Android or the web for push registration.",
             "events" => "Remove pushEvents() or use Android or the web.",
             _ => return Some(reason),
@@ -786,6 +786,13 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
 
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
+}
+
+pub fn subscribes_to_push(plan: &exact_plan::Plan) -> bool {
+    plan.modules.iter().any(|m| {
+        provider_interface(plan.str(m.package)) == NOTIFICATIONS
+            && plan.str(m.declared) == SUBSCRIBE
+    })
 }
 
 pub const SCHEDULE: &str = "scheduleLocal";
@@ -959,7 +966,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
         (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => matches!(target, "ios" | "macos"),
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
-            matches!(target, "ios" | "macos")
+            matches!(target, "ios" | "macos" | "linux")
         }
         _ => false,
     }
@@ -1192,6 +1199,7 @@ pub fn reminder_provider(
         &[
             ("local", &[SCHEDULE]),
             ("dismiss", &[CANCEL]),
+            BADGE,
             ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
             ("events", &[PUSH_EVENTS]),
         ],
