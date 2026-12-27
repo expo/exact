@@ -1,8 +1,7 @@
 //! Measure the currently mounted wrappers before exchanging their window. A refused
-//! layout restores both the measurement index and the previously installed rows. A
-//! report at another width or another body than the last one's invalidates every
-//! measured height first: a row's height can follow either. After a change of body
-//! alone the mounted wrappers are then measured, since they stand at the new body.
+//! layout restores the measurement index and the previously installed rows. A width
+//! or body font change invalidates all measurements. A change in port height also
+//! invalidates rows that take a percentage of that height.
 use super::*;
 use crate::lists::{directional_lead, jumps_window, WindowTarget, QUIET_MARGIN};
 
@@ -825,6 +824,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let index = list.index.borrow();
         if height <= 0.
             || (last_h - height).abs() > 0.5
+            || list.options.row_height.is_some() && last_h != height
             || last_w != row_width(&port)
             || last_body != self.core.body_font()
             || index.leading() != f64::from(port.padding[0])

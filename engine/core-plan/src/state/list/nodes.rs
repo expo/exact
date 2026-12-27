@@ -27,13 +27,18 @@ pub(super) fn fields(list: &List, child: Child) -> Vec<(Field, Option<Value>)> {
     match child {
         Child::Space(_, height) => spacer_fields(height),
         Child::Row(i) => {
+            let sizing = if list.options.row_height.is_some() {
+                "content-box"
+            } else {
+                "border-box"
+            };
             let mut fields = vec![
                 width,
                 shrink,
                 style(P::DISPLAY, Value::str("flex")),
                 style(P::FLEX_DIRECTION, Value::str("column")),
                 style(P::MIN_WIDTH, Value::Number(0.)),
-                style(P::BOX_SIZING, Value::str("border-box")),
+                style(P::BOX_SIZING, Value::str(sizing)),
                 #[cfg(all(target_os = "ios", exact_list_selection))]
                 style(
                     P::PAD_INLINE_START,
@@ -56,18 +61,30 @@ pub(super) fn fields(list: &List, child: Child) -> Vec<(Field, Option<Value>)> {
 }
 
 pub(super) fn view(list: &List, child: Child, mut children: Vec<Node<Value>>) -> Node<Value> {
-    // The measuring wrapper is the direct child of the port. Resolve the
-    // percentage there once and let the authored row fill that height.
+    let mut wrapper = fields(list, child);
+    // The port sizes the wrapper's content box. Its padding holds the row's
+    // margins, so the measured frame includes them outside the height limits.
     if list.options.row_height.is_some() {
         for row in &mut children {
             for (field, value) in &mut row.fields {
-                if matches!(field, Field::Style(P::HEIGHT, _)) {
-                    *value = Some(Value::str("100%"));
-                }
+                let Field::Style(prop, written) = *field else {
+                    continue;
+                };
+                let outer = match prop {
+                    P::HEIGHT => {
+                        *value = Some(Value::str("100%"));
+                        continue;
+                    }
+                    P::MARGIN_TOP => P::PAD_TOP,
+                    P::MARGIN_BOTTOM => P::PAD_BOTTOM,
+                    P::MIN_HEIGHT | P::MAX_HEIGHT => prop,
+                    _ => continue,
+                };
+                wrapper.push((Field::Style(outer, written), value.take()));
             }
         }
     }
-    container(list.key(child), fields(list, child), children)
+    container(list.key(child), wrapper, children)
 }
 
 /// The space of rows that are not in the scene.

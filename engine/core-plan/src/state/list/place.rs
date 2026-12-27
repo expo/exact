@@ -115,10 +115,17 @@ impl List {
             } else {
                 if let (Some(Child::Row(a)), Child::Row(b)) = (held.map(|m| m.child), child) {
                     if a != b || self.len() != old.len() {
+                        let slot = slot.unwrap();
+                        let mut fields = nodes::fields(&self, child);
+                        if self.options.row_height.is_some() {
+                            // A move updates the position columns without rendering the
+                            // row that supplied the wrapper's margins and limits.
+                            fields.extend(previous.fields(slot).iter().skip(fields.len()).cloned());
+                        }
                         tree::publish_fields(
                             turn,
-                            slot.unwrap(),
-                            nodes::fields(&self, child),
+                            slot,
+                            fields,
                             previous,
                             &mut live,
                             crate::held,

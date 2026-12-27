@@ -907,3 +907,69 @@ fn a_page_at_the_start_goes_in_front_of_the_reader_and_behind_a_leading_row() {
         }
     }
 }
+
+const HALF_ROWS: &str = r#"component App:
+  view:
+    list virtualized=true listStyle="none" height="100%" width=120 estimated-item-height=40 testId="window":
+      for i in range(80) key=i:
+        view height="50%" testId=`item-${i}`
+"#;
+
+#[test]
+fn resizing_percentage_rows_invalidates_offscreen_measurements() {
+    let mut s = boot(HALF_ROWS);
+    let id = s.target("window").unwrap();
+    let first_measured = |s: &Session| s.list(id).unwrap().index.borrow().range_measured(0..1);
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 1600.);
+    assert!(!mounted_rows(&s, id).contains(&0));
+    assert!(first_measured(&s));
+    s.resize_roots(&[id], Constraints::new(120 * 64, 300 * 64))
+        .unwrap();
+    settle(&mut s, id, 1600.);
+    assert!(!first_measured(&s));
+    settle(&mut s, id, 0.);
+    assert_eq!(s.list(id).unwrap().index.borrow().height(0), Some(150.));
+}
+
+#[cfg(not(exact_core_no_std))]
+#[test]
+fn a_half_point_resize_ends_quiet_travel_for_percentage_rows() {
+    let mut s = boot(HALF_ROWS);
+    let id = s.target("window").unwrap();
+    settle(&mut s, id, 0.);
+    assert!(s.move_quiet_window(id, 1.));
+    s.resize_roots(&[id], Constraints::new(120 * 64, 250 * 64 + 32))
+        .unwrap();
+    assert!(!s.move_quiet_window(id, 2.));
+    settle(&mut s, id, 2.);
+    assert_eq!(s.list(id).unwrap().index.borrow().height(0), Some(125.25));
+    assert!(s.move_quiet_window(id, 3.));
+}
+
+#[test]
+fn percentage_rows_measure_the_margin_box_after_clamping() {
+    for (style, top, height, extent) in [
+        ("margin-bottom=8", 0, 150, 632.),
+        ("max-height=80", 0, 80, 320.),
+        ("min-height=160 margin-top=4", 4, 160, 656.),
+    ] {
+        let source = HALF_ROWS
+            .replace("range(80)", "range(4)")
+            .replace("view height", &format!("view {style} height"));
+        let mut s = boot(&source);
+        let id = s.target("window").unwrap();
+        s.resize_roots(&[id], Constraints::new(120 * 64, 300 * 64))
+            .unwrap();
+        settle(&mut s, id, 0.);
+        let reader = s.reader();
+        let row = reader
+            .get(s.target("item-0").unwrap())
+            .unwrap()
+            .layout
+            .unwrap()
+            .rect;
+        assert_eq!((row.y, row.height), (top * 64, height * 64), "{style}");
+        assert_eq!(s.window_extent(id), Some(extent), "{style}");
+    }
+}
