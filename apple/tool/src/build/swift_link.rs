@@ -468,6 +468,9 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.native_views, "native-views/NativeViewHost");
     sources.swift(hooks.hatches, "native-views/HatchHost");
     sources.swift(hooks.select_control, "swift/Select");
+    hooks.select_push =
+        hooks.select_control && (reloadable || exact_core_plan::pushes_select(plan));
+    sources.swift(hooks.select_push, "controls/NavigationPicker");
     sources.swift(hooks.slider || hooks.stepper, "swift/RangeSteps");
     sources.swift(hooks.slider, "swift/Slider");
     sources.swift(hooks.stepper, "swift/Stepper");
@@ -598,10 +601,9 @@ pub(super) fn deployment_target(
     simulator: bool,
     app: Option<&contract::Manifest>,
 ) -> Result<(String, String)> {
-    const FLOOR: &str = "16.0";
+    use exact_apple_stamp::plist::{minimum_os, LINKED_MINIMUM as FLOOR};
     let minimum_os = match app {
-        Some(manifest) => exact_apple_stamp::plist::minimum_os(manifest, Some(FLOOR))
-            .map_err(|error| error.to_string())?,
+        Some(manifest) => minimum_os(manifest, Some(FLOOR)).map_err(|error| error.to_string())?,
         None => FLOOR.into(),
     };
     let suffix = if simulator { "-simulator" } else { "" };

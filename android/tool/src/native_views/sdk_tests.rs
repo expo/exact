@@ -1088,7 +1088,9 @@ fn seeded_the_build_creates_the_service_of_a_module() {
     let package = crate::hybrid_verify::normalize_package("dev.exact.sdk").unwrap();
     let service = RECORDER.replace("location|", "location|specialUse|")
         + r#"<property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the user's &quot;ride&quot; &amp; map"/>"#;
-    declare_service(&root, &service, &service);
+    // The app adds the types and the text to what the module declares.
+    let types = r#" android:foregroundServiceType="location|mediaPlayback""#;
+    declare_service(&root, &RECORDER.replace(types, ""), &service);
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &root, &out).unwrap();
     let tree = linked_manifest(&out, &package);
@@ -1108,25 +1110,24 @@ fn seeded_the_build_creates_the_service_of_a_module() {
     assert!(keep.contains("-keep class exact.local.one.Recorder$Service "));
 }
 
-fn linked_manifest(out: &Path, package: &str) -> String {
+pub(crate) fn linked_manifest(out: &Path, package: &str) -> String {
     let file = out.join("AndroidManifest.xml");
     let xml = fs::read_to_string(&file).unwrap();
     fs::write(file, xml.replace("EXACT_PACKAGE", package)).unwrap();
     let aapt = std::env::var("EXACT_AAPT2").unwrap();
     let jar = std::env::var("EXACT_ANDROID_JAR").unwrap();
-    run(
-        out,
-        &aapt,
-        &[
-            "link",
-            "-I",
-            &jar,
-            "--manifest",
-            "AndroidManifest.xml",
-            "-o",
-            "app.apk",
-        ],
-    );
+    let mut link = vec![
+        "link",
+        "-I",
+        &jar,
+        "--manifest",
+        "AndroidManifest.xml",
+        "-o",
+        "app.apk",
+    ];
+    let archives = [super::channels::SOUNDS, "resources.zip"];
+    link.extend(archives.iter().filter(|name| out.join(name).exists()));
+    run(out, &aapt, &link);
     let dump = run(
         out,
         &aapt,

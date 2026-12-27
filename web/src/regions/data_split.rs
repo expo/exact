@@ -615,7 +615,8 @@ fn select_parts<'a>(
     moved: bool,
     media: &[(&str, bool)],
 ) -> Result<std::borrow::Cow<'a, str>, String> {
-    let parts = || media.iter().copied().chain([("split-blur", moved)]);
+    let rest = [("split-blur", moved), ("split-reads", false)];
+    let parts = || media.iter().copied().chain(rest);
     if !parts().any(|(name, _)| source.contains(&format!("/*{name}{{*/"))) {
         return Ok(source.into());
     }
@@ -762,7 +763,11 @@ pub(crate) fn split(
             }
         }
     }
-    let early = crate::media::parts(media, false, sources);
+    // A turn that waits for a view holds reads only if some document can send one early.
+    let mut texts = library.iter().chain(modules.values());
+    let reads = moved && texts.any(|text| text.contains(crate::routes::requests::EARLY_READ));
+    let mut early = crate::media::parts(media, false, sources).to_vec();
+    early.push(("split-reads", reads));
     let mut library = library
         .as_deref()
         .map(|text| select_parts(text, moved, &early))

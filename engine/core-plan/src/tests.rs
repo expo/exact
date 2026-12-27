@@ -772,7 +772,10 @@ component App:
         }
         if !matches!(
             host,
-            AdmissionHost::AppKit | AdmissionHost::Gtk | AdmissionHost::AndroidCanvas
+            AdmissionHost::AppKit
+                | AdmissionHost::UIKit
+                | AdmissionHost::Gtk
+                | AdmissionHost::AndroidCanvas
         ) {
             assert!(expected.remove("style.caret_color"));
         }
@@ -819,10 +822,14 @@ component App:
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }
-            for key in ["style.resize", "style.overscroll_behavior_y"] {
-                assert!(expected.remove(key));
-                assert!(lookup(key).is_none());
+            if host != AdmissionHost::UIKit {
+                assert!(expected.remove("style.resize"));
+                assert!(lookup("style.resize").is_none());
+            } else {
+                assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
             }
+            assert!(expected.remove("style.overscroll_behavior_y"));
+            assert!(lookup("style.overscroll_behavior_y").is_none());
         } else {
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));
@@ -929,9 +936,11 @@ fn image_errors_require_a_provider_and_an_image_target() {
             inspect(&iframe).missing.get("handlers.error-target"),
             Some(&1)
         );
-        use AdmissionHost::Gtk;
         let refused = inspect(&file).missing;
-        assert_eq!(refused.contains_key("handlers.file-error"), host != Gtk);
+        assert_eq!(
+            refused.contains_key("handlers.file-error"),
+            !matches!(host, AdmissionHost::Gtk | AdmissionHost::AppKit)
+        );
         assert!(!refused.contains_key("handlers.error-target"));
         let draws = host != AdmissionHost::Portable;
         assert_eq!(

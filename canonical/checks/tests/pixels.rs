@@ -4,14 +4,18 @@
 mod area;
 #[path = "support/device.rs"]
 mod device;
+#[cfg(target_os = "macos")]
+#[path = "support/layers.rs"]
+mod layers;
 #[path = "../../../painted/tests/support/mod.rs"]
 mod support;
 
 use area::Seen;
-use device::Screen;
-use exact_canonical::{Corners, Glyph, Item, Page, Picture, Pictures, Scheme, lower};
+use device::{Screen, Window};
+use exact_canonical::{Corners, Glyph, Item, Page, Picture, Pictures, Scheme, Vectors, lower};
 use exact_canonical_text::InterShaper;
 use exact_painted::Read;
+use exact_vector::{Catalogue, lower::lower_catalogue, shapes::Drawing};
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -29,11 +33,23 @@ struct Own {
     size: [u32; 2],
     moved: &'static [[i32; 2]],
 }
-const OWN: [Own; 6] = [
+const OWN: [Own; 8] = [
     Own {
         name: "text",
         page: "text",
         size: [200, 176],
+        moved: &[],
+    },
+    Own {
+        name: "vector",
+        page: "vector",
+        size: [200, 168],
+        moved: &[],
+    },
+    Own {
+        name: "button",
+        page: "button",
+        size: [280, 204],
         moved: &[],
     },
     scroll("scroll-start", &[]),
@@ -72,24 +88,50 @@ fn own(name: &str) -> Option<&'static Own> {
     OWN.iter().find(|own| own.name == name)
 }
 
-fn list(name: &str) -> Read {
+fn list(name: &str) -> Listed {
     let path = match own(name) {
         Some(own) => directory("tests/pages").join(own.page),
         None => directory("../../painted/tests/pixels").join(name),
     };
-    page_list(&std::fs::read_to_string(path.with_extension("contract")).unwrap()).unwrap()
+    let app = path.join("app.contract");
+    let plan = if app.exists() {
+        contract::compile_path(&app)
+    } else {
+        contract::compile(&std::fs::read_to_string(path.with_extension("contract")).unwrap())
+    };
+    plan_list(plan.unwrap()).unwrap()
 }
 
-/// A page's display list, with its text laid out in the renderer's font.
-fn page_list(page: &str) -> Result<Read, String> {
-    let session = support::start_with(contract::compile(page).unwrap(), |engine| {
+/// A page's display list, and the drawings of its vectors.
+type Listed = (Read, Vectors);
+
+/// A page with its text laid out in the renderer's font. One in a folder has a manifest too.
+fn page_list(page: &str) -> Result<Listed, String> {
+    plan_list(contract::compile(page).unwrap())
+}
+
+fn plan_list(plan: exact_plan::Plan) -> Result<Listed, String> {
+    let vectors = vectors(&plan)?;
+    let session = support::start_with(plan, |engine| {
         let driver = || {
             let shaper = Rc::new(RefCell::new(InterShaper::default()));
             exact_core_layout::driver_all_with_inline(shaper)
         };
         engine.set_tier2_layout_factory(Box::new(driver), Box::new(()));
     });
-    exact_painted::read(session.snapshot())
+    Ok((exact_painted::read(session.snapshot())?, vectors))
+}
+
+fn vectors(plan: &exact_plan::Plan) -> Result<Vectors, String> {
+    let (records, refused) = lower_catalogue(plan, None, Catalogue::Desktop);
+    if let Some(refused) = refused.first() {
+        return Err(format!("{}; fix: {}", refused.what, refused.fix));
+    }
+    let mut vectors = Vectors::default();
+    for record in records {
+        vectors.insert(record.site, Drawing::read(&record.encode()?)?);
+    }
+    Ok(vectors)
 }
 
 /// A page's width and height in device pixels.
@@ -143,7 +185,7 @@ fn exact2(name: &str, scale: u32) -> Image {
     read(&directory("../../painted/tests/pixels").join(format!("{name}-{scale}x.png")))
 }
 
-fn page(list: &Read, scale: u32) -> Page {
+fn page((list, vectors): &Listed, scale: u32) -> Page {
     let mut known = Pictures::default();
     for (name, picture) in NAMES.iter().zip(pictures()) {
         known.insert(name, picture.size);
@@ -152,6 +194,7 @@ fn page(list: &Read, scale: u32) -> Page {
         &list.display,
         &list.clippers,
         &known,
+        vectors,
         Scheme::Light,
         scale as f32,
     )
@@ -330,13 +373,17 @@ fn every_device_covers_the_same_part_of_each_pixel() {
         let mut all = vec![0; (width * height * 4) as usize];
         // Each box alone. Every other glyph is clear of the last, so two frames show them all.
         let mut frames = vec![vec![], vec![]];
-        for mut item in page.items.iter().copied().skip(1) {
+        for mut item in page.items.iter().skip(1).cloned() {
             match &mut item {
                 Item::Quad(quad) => {
                     quad.colour = [255; 4];
                     frames.push(vec![item]);
                 }
                 Item::Image(_) => frames.push(vec![item]),
+                Item::Outlined(outlined) => {
+                    outlined.colour = [255; 4];
+                    frames.push(vec![item]);
+                }
                 Item::Glyph(glyph) => {
                     glyph.colour = [255; 4];
                     frames[0].push(item);
@@ -365,6 +412,74 @@ fn every_device_covers_the_same_part_of_each_pixel() {
     });
 }
 
+/// A page as tiles, scrolled there and back, is the page drawn whole. A pixel that is blended in
+/// a layer over another is rounded once more.
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn tiles_put_together_are_the_page() {
+    let mut screen = Screen::open();
+    for (own, scale) in OWN.iter().flat_map(|own| [(own, 1), (own, 2)]) {
+        let page = page(&list(own.name), scale);
+        let size = own.size.map(|side| side * scale);
+        let mut window = Window::open();
+        window.show(&page);
+        let there = scrolled(own.name, &page, scale);
+        let still: &dyn Fn(u32) -> [i32; 2] = &still;
+        for (step, moved) in [still, &there, still].into_iter().enumerate() {
+            let whole = screen.draw(size, PAGE, &page, &pictures(), moved);
+            let tiled = window.look(size, PAGE, &pictures(), moved);
+            let wrong = differing(&tiled, &whole, size[0], 1);
+            assert!(
+                wrong.is_empty(),
+                "{} at {scale}x, step {step}: {} pixels, first {:?}",
+                own.name,
+                wrong.len(),
+                &wrong[..wrong.len().min(4)]
+            );
+            eprintln!(
+                "{} at {scale}x, step {step}: {} pixels a step off, {} tiles drawn",
+                own.name,
+                differing(&tiled, &whole, size[0], 0).len(),
+                window.drawn
+            );
+        }
+    }
+}
+
+/// Core Animation, asked to draw the layers that hold the tiles, draws the page. It may round once
+/// more where a tile is over another colour.
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "requires a GPU and its shader compiler"]
+fn layers_of_tiles_show_the_page() {
+    let mut screen = Screen::open();
+    for (own, scale) in OWN.iter().flat_map(|own| [(own, 1), (own, 2)]) {
+        let page = page(&list(own.name), scale);
+        let size = own.size.map(|side| side * scale);
+        let mut layers = layers::Layers::open(size, scale);
+        layers.show(&page);
+        let there = scrolled(own.name, &page, scale);
+        let still: &dyn Fn(u32) -> [i32; 2] = &still;
+        for (step, moved) in [still, &there, still].into_iter().enumerate() {
+            let whole = screen.draw(size, PAGE, &page, &pictures(), moved);
+            let shown = layers.look(&pictures(), moved);
+            let wrong = differing(&shown, &whole, size[0], 1);
+            let exact = differing(&shown, &whole, size[0], 0).len();
+            eprintln!(
+                "{} at {scale}x, step {step}: {exact} pixels a step off",
+                own.name
+            );
+            assert!(
+                wrong.is_empty(),
+                "{} at {scale}x, step {step}: {} pixels, first {:?}",
+                own.name,
+                wrong.len(),
+                &wrong[..wrong.len().min(4)]
+            );
+        }
+    }
+}
+
 /// A page drawn wrongly must fail the check that the right one passes.
 fn refused(name: &str, wrong: impl Fn(&mut Read), fault: impl Fn(&mut Page)) {
     let mut screen = Screen::open();
@@ -379,7 +494,7 @@ fn refused(name: &str, wrong: impl Fn(&mut Read), fault: impl Fn(&mut Page)) {
             scrolled: &scrolled,
         };
         let right = seen.draw(size, PAGE);
-        wrong(&mut list);
+        wrong(&mut list.0);
         let mut page = page(&list, scale);
         fault(&mut page);
         let drawn = screen.draw(size, PAGE, &page, &pictures(), &scrolled);
@@ -458,6 +573,19 @@ fn seeded_glyphs_on_whole_pixels_are_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_glyphs_a_pixel_low_are_refused() {
     refused("text", |_| (), every_glyph(|glyph| glyph.origin[1] += 1));
+}
+
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn seeded_vector_a_pixel_to_the_right_is_refused() {
+    let fault = |page: &mut Page| {
+        for item in &mut page.items {
+            if let Item::Outlined(outlined) = item {
+                outlined.origin[0] += 1;
+            }
+        }
+    };
+    refused("vector", |_| (), fault);
 }
 
 /// Glyph lines carry a run's text and not its box.

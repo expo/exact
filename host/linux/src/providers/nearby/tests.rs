@@ -10,6 +10,7 @@ use gtk4::{
 };
 use std::{
     fs,
+    future::Future,
     sync::{atomic::AtomicBool, mpsc::Receiver, Mutex},
     time::{Duration, Instant},
 };
@@ -336,4 +337,56 @@ fn seeded_a_refused_search_and_a_missing_network_are_not_an_empty_list() {
     fs::write(&wifi, "down\n").unwrap();
     avahi.browser("ItemRemove", "Kitchen", V6);
     window.shows(&[("status", "unavailable"), ("Kitchen", "")]);
+}
+
+/// The threads that wake a search.
+#[derive(Default)]
+struct Wakers(Mutex<Vec<thread::ThreadId>>);
+
+impl std::task::Wake for Wakers {
+    fn wake(self: Arc<Self>) {
+        self.0.lock().unwrap().push(thread::current().id());
+    }
+}
+
+/// GLib before 2.86 can free the context of a search while another thread wakes its future.
+#[test]
+fn seeded_only_the_thread_of_a_search_wakes_it() {
+    if !private_session() {
+        return;
+    }
+    let (links, avahi) = (links(true), Avahi::start());
+    let policy = StreamContract::LatestValue { window_ms: 16 };
+    let (output, line, mailbox) = stream::tests::output(policy);
+    let page = Sender::new(Arc::new(output));
+    let main = glib::MainContext::new();
+    let run = main.with_thread_default(|| {
+        let wakers = Arc::<Wakers>::default();
+        let waker = wakers.clone().into();
+        let mut polls = std::task::Context::from_waker(&waker);
+        let search = super::follow(page, "_speaker._tcp".into(), links.path().into());
+        let mut search = std::pin::pin!(search);
+        let mut run = |until: &dyn Fn(bool) -> bool| {
+            let end = Instant::now() + LIMIT;
+            while !until(search.as_mut().poll(&mut polls).is_ready()) {
+                assert!(
+                    Instant::now() < end,
+                    "the search neither answered nor ended"
+                );
+                if !main.iteration(false) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+            }
+        };
+        // Its first answer follows Avahi's signals and a call.
+        run(&|_| !mailbox.take(true).is_empty());
+        assert!(avahi.call().starts_with("ServiceBrowserNew"));
+        thread::spawn(move || line.close()).join().unwrap();
+        run(&|ended| ended);
+        assert_eq!(avahi.call(), format!("Free {BROWSER}"));
+        let woken = wakers.0.lock().unwrap();
+        assert!(!woken.is_empty());
+        assert!(woken.iter().all(|id| *id == thread::current().id()));
+    });
+    run.unwrap();
 }
