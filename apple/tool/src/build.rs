@@ -166,7 +166,7 @@ pub(crate) mod sharing;
 mod swift_flags;
 mod swift_hooks;
 mod swift_link;
-mod watch;
+pub(crate) mod watch;
 #[cfg(test)]
 use launch_link_tests::plist;
 pub use paths::{build_scroll_only_automation_seed, catalogue_archive, fold_sdk_source};
@@ -1284,14 +1284,7 @@ fn build_at(
             simulator_checks,
         );
         if let Some(target) = app_target {
-            let account = origin.as_ref().is_some_and(|o| o.account.is_some());
-            share_target::link(
-                &target.json,
-                &identifier,
-                account,
-                &mut registry,
-                &mut sources,
-            );
+            share_target::link(&target.json, &identifier, &mut registry, &mut sources);
         }
         fs::write(out.join("Links.h"), header).map_err(|e| e.to_string())?;
         fs::write(out.join("Links.swift"), registry).map_err(|e| e.to_string())?;

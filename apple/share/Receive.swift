@@ -6,8 +6,7 @@ import UIKit
   UnsafeRawPointer(Unmanaged.passUnretained(pendingShare).toOpaque())
 }
 
-/// The build writes `ShareScreen`: the controller whose `soleSession` opens a share.
-extension ShareScreen {
+extension ScreenController {
   @objc fileprivate func shareSceneActivated(_ note: Notification) {
     NotificationCenter.default.removeObserver(self, name: note.name, object: note.object)
     receiveSharedText(self, foreground: true)
@@ -41,7 +40,7 @@ func openedShare(_ view: SessionView) -> String? {
 }
 
 @MainActor @discardableResult
-func receiveSharedText(_ screen: ShareScreen, foreground: Bool) -> Task<Void, Never>? {
+func receiveSharedText(_ screen: ScreenController, foreground: Bool) -> Task<Void, Never>? {
   // Only an early foreground entry needs a marker on the controller until its first layout.
   guard foreground || objc_getAssociatedObject(screen, shareKey) != nil else { return nil }
   guard let view = screen.soleSession else {
@@ -55,7 +54,7 @@ func receiveSharedText(_ screen: ShareScreen, foreground: Bool) -> Task<Void, Ne
     let center = NotificationCenter.default
     center.removeObserver(screen, name: UIScene.didActivateNotification, object: scene)
     center.addObserver(
-      screen, selector: #selector(ShareScreen.shareSceneActivated(_:)),
+      screen, selector: #selector(ScreenController.shareSceneActivated(_:)),
       name: UIScene.didActivateNotification, object: scene)
     return nil
   }

@@ -11,7 +11,6 @@ let sharePrefix = "/share?text="
 }
 @MainActor final class Window { let windowScene: UIScene? = UIScene() }
 @MainActor final class ScreenController: NSObject { var soleSession: SessionView? }
-typealias ShareScreen = ScreenController
 @MainActor final class SessionView {
   var window: Window? = Window()
   var session: Int? = 1

@@ -114,13 +114,7 @@ pub(crate) fn check(
     Ok(())
 }
 
-pub(super) fn link(
-    manifest: &Value,
-    id: &str,
-    account: bool,
-    registry: &mut String,
-    sources: &mut Vec<PathBuf>,
-) {
+pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &mut Vec<PathBuf>) {
     let_or_return!(Some(target) = manifest.get("share_target") => ());
     sources.group("share", &["Inbox", "Receive"]);
     let mut prefix = target["action"].as_str().unwrap().to_owned();
@@ -131,13 +125,8 @@ pub(super) fn link(
         let names = PARTS.map(|part| parameter(target, part).unwrap_or_default());
         *registry += &format!("let shareNames = {names:?}\n");
     }
-    let screen = if account {
-        "AccountOriginStartup"
-    } else {
-        "ScreenController"
-    };
     *registry += &format!(
-        "typealias ShareScreen = {screen}\nlet shareGroup = {:?}\nlet sharePrefix = {prefix:?}\n",
+        "let shareGroup = {:?}\nlet sharePrefix = {prefix:?}\n",
         share_group(id),
     );
 }
