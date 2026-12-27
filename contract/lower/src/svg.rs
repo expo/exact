@@ -506,9 +506,8 @@ impl Lowerer<'_> {
                     if let Some(sites) = self.sites.as_mut().filter(|_| rule.has_scale_pair()) {
                         sites.scale_pair.get_or_insert(pair.unwrap_or(decl.span));
                     }
-                    self.b.keyframes(&decl.name, &rule.css());
                     *properties = rule.properties();
-                    self.note_keyframes(&decl.name, &lists);
+                    self.declare_rule(&decl.name, rule, lists, file);
                 }
                 Err(e) => errors.push(LowerError {
                     id: "lower-keyframes",
