@@ -62,11 +62,34 @@ async function openFirst(page) {
   await shows(page, 'log one:open');
 }
 
-test('a tap below a short page closes its open row', () => withPage(app, async page => {
+test('only a primary tap below the page closes a row, even without scrollend on an instant close', () => withPage(app, async page => {
   await openFirst(page);
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await page.mouse.click(180, 600, {button: 'right'});
+  expect(await page.getByTestId('one').evaluate(el => el.scrollLeft)).toBe(80);
+  await page.evaluate(() => window.addEventListener('scrollend', e => e.stopPropagation(), true));
   await page.mouse.click(180, 600);
   await shows(page, 'log one:open one:closed');
 }));
+
+const pair = app.replace('ids=["archive"]', 'ids=["archive", "pin"]')
+  .replace('scroll swipeContent', 'scroll direction="rtl" swipeContent')
+  .replace('          button id="archive"', `          button "Pin" id="pin" press=note("pin") width="5rem" flex-shrink=0 scroll-snap-align="end"
+          button id="archive" scroll-snap-align=(word == "one" ? "start" : "end")`);
+
+test('a right-to-left swipe opens both actions and a reduced-motion tap picks the one under the finger', () => withPage(pair, async page => {
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  const row = page.getByTestId('one');
+  await row.hover();
+  await page.mouse.wheel(-110, 0);
+  await shows(page, 'log one:open');
+  expect(await row.evaluate(el => el.scrollLeft)).toBe(-160);
+  const {x, y} = await row.getByText('Pin').boundingBox();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: x + 20, y: y + 10}]});
+  await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+  await shows(page, 'log one:open pin one:closed');
+}, 'chromium'));
 
 test('a row closes when focus leaves without a new target', () => withPage(app, async page => {
   const action = page.getByTestId('one').getByRole('button', {name: 'Archive'});

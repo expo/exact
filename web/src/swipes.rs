@@ -17,8 +17,12 @@ pub(crate) const SCRIPT: BoxScript = BoxScript {
 
 /// The browser rests the row where its content fills it and where its last action ends. A swipe
 /// past either end is not the browser's own swipe through its history.
-pub(crate) const RULE: &str =
-    "[data-exact-swipe]{overscroll-behavior-x:contain}[data-exact-swipe]>:first-child{scroll-snap-align:start}[data-exact-swipe]>:last-child{scroll-snap-align:end}";
+pub(crate) const RULE: &str = concat!(
+    "[data-exact-swipe]{overscroll-behavior-x:contain}",
+    "[data-exact-swipe]>:first-child{scroll-snap-align:start!important}",
+    "[data-exact-swipe]>:not(:first-child,:last-child){scroll-snap-align:none!important}",
+    "[data-exact-swipe]>:last-child{scroll-snap-align:end!important}",
+);
 
 /// What the web does not do for the swipe of this element, and what to write instead.
 pub(crate) fn refusal(plan: &exact_plan::Plan, node: &NodesRow) -> Option<[&'static str; 2]> {

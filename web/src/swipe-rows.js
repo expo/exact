@@ -46,6 +46,8 @@ on('scroll',({target})=>{
   // A smooth close only moves toward zero. A reversal takes the row back before scrollend.
   if(row?.closing!=null){
     const left=Math.abs(target.scrollLeft);
+    // An instant close can reach zero without a scrollend.
+    if(!left)return rest(target,false);
     if(left<=row.closing){row.closing=left;return}
     row.closing=undefined;
   }
@@ -58,15 +60,17 @@ on('scrollend',({target})=>{
   rest(target,shown(target));
 });
 // A tap can land outside the app. Scrolling the page cancels the pointer.
-let down;
-on('pointerdown',e=>{down=open.size&&e.isPrimary?e:null},root.ownerDocument);
+let down,tap;
+on('pointerdown',e=>{down=open.size&&e.isPrimary&&e.button===0?e:null},root.ownerDocument);
 on('pointercancel',()=>{down=null},root.ownerDocument);
 on('pointerup',e=>{
-  if(down?.pointerId===e.pointerId&&Math.hypot(e.clientX-down.clientX,e.clientY-down.clientY)<10)dismiss();
+  tap=down?.pointerId===e.pointerId&&Math.hypot(e.clientX-down.clientX,e.clientY-down.clientY)<10;
   down=null;
+  // A tap elsewhere can hit a disabled control, which sends no click.
+  if(tap)dismiss(swipe(e.composedPath()[0]));
 },root.ownerDocument);
-// A click from the keyboard has no pointer.
-on('click',e=>{if(!e.detail)dismiss()},root.ownerDocument);
+// On touch the browser picks the button after pointerup. Leave it in place until then.
+on('click',e=>{if(!e.detail||tap)dismiss();tap=false},root.ownerDocument);
 on('focusout',e=>{
   const node=swipe(e.target);
   if(open.has(node)&&!node.contains(e.relatedTarget))close(node);
