@@ -12,8 +12,8 @@ export function rowNoteSource(source, selection) {
     '  action note(row: number):', '    noted = row',
     '  action mark:', '    marked = !marked',
     '  state capitals = false', '  action capitalize:', '    capitals = !capitals',
-    ...(words ? ['  state words = "few"', '  state picked2 = false', '  action say:', '    words = "other"',
-      '  action choose(checked: bool):', '    picked2 = checked'] : []), '',
+    ...(words ? ['  state words = "few"', '  state ticked = false', '  action say:', '    words = "other"',
+      '  action choose(checked: bool):', '    ticked = checked'] : []), '',
   ].join('\n'));
   source = once(source, '            text `${edges}`', [
     '            button press=note(2) testId="show-note":', '              text "Show note"',
@@ -32,7 +32,7 @@ export function rowNoteSource(source, selection) {
     '                if noted == position:',
     '                  text "A note" height=18 text-transform=(capitals ? "uppercase" : "none")',
     ...(words ? ['                if position == 2:', '                  text words height=18',
-      '                  input type="checkbox" checked=picked2 input=choose height=18 aria-label="Pick"'] : []), '',
+      '                  input type="checkbox" checked=ticked input=choose height=18 aria-label="Pick"'] : []), '',
   ].join('\n'));
 }
 
