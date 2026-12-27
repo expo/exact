@@ -95,7 +95,7 @@ internal class LoopItems<T>(private val items: List<LoopItem<T>>) {
         }
     }
 
-    fun parts(): List<T> = items.map { it.part }
+    val size get() = items.size
 
     private companion object {
         val NONE = IntArray(0)

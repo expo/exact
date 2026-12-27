@@ -342,6 +342,60 @@ component App:
         }
     }
 
+    /// R8 stops at a call to the stub, which the packager leaves out, and D8 keeps each class.
+    #[cfg(exact_vector_loops)]
+    #[test]
+    #[ignore = "needs a JDK, Kotlin and android.jar"]
+    fn an_app_without_loops_links_nothing_of_them() {
+        use super::tools;
+        use std::{fs, path::Path};
+        let jdk = tools::Jdk::resolve(&["java"]);
+        let android_jar = tools::android_jar(36, false);
+        let (kotlinc, stdlib) = tools::kotlin(&jdk);
+        let stage = tempfile::tempdir().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let host = root.join("app/src/main/java/exact/android");
+        let mut compile = kotlinc();
+        compile
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-nowarn"])
+            .arg("-cp")
+            .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
+            .args(["BoundShapes.kt", "BoundDashes.kt"].map(|f| host.join("vectors").join(f)))
+            .arg(host.join("vectors/ExactVectorRenderer.kt"))
+            .arg(host.join("VectorLoopsStub.kt"))
+            .arg(root.join("tests/jvm/VectorLoopsTest.kt"));
+        let built = compile.arg("-d").arg(stage.path()).status().unwrap();
+        assert!(built.success());
+        let stub = "VectorLoopsStubKt";
+        assert!(include_str!("../compile/compile-only.txt").contains(&format!("{stub}.class")));
+        let classes = stage.path().join("exact/android");
+        fs::remove_file(classes.join(format!("{stub}.class"))).unwrap();
+        for entry in fs::read_dir(&classes).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(!name.starts_with("Loop"), "{name}");
+            let code = fs::read(&path).unwrap();
+            let calls = code.windows(stub.len()).any(|w| w == stub.as_bytes());
+            assert!(!calls, "{name} calls {stub}");
+        }
+        let javap = jdk
+            .command("javap")
+            .args(["-p", "-c", "-cp"])
+            .arg(stage.path())
+            .arg("exact.android.ExactVectorRenderer")
+            .output()
+            .unwrap();
+        let code = String::from_utf8(javap.stdout).unwrap();
+        let mut steps = code
+            .split("\n\n")
+            .filter(|method| method.contains(" step$") && method.contains("DashCuts.advance"));
+        let step = steps.next().expect("a frame moves the dashes");
+        assert!(
+            !step.contains("java/util/List"),
+            "a frame makes a list: {step}"
+        );
+    }
+
     #[cfg(not(exact_bound_dashes))]
     #[test]
     fn a_bound_dash_needs_the_library_that_sends_it() {

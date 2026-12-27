@@ -123,8 +123,10 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         val cuts: DashCuts?,
         val items: LoopItems<PartOverride>?,
     ) {
-        fun allCuts(): List<DashCuts> =
-            if (VECTOR_LOOPS && items != null) items.parts().mapNotNullTo(arrayListOf(cuts!!)) { it.cuts } else listOf(cuts!!)
+        inline fun eachCuts(visit: (DashCuts) -> Unit) {
+            visit(cuts!!)
+            if (VECTOR_LOOPS) for (i in 0 until items!!.size) visit(items.part(i).cuts!!)
+        }
 
         /** What the element at [site] binds, for the shape of [item] or for one outside loops. */
         fun part(item: Int, site: Int): PartOverride? =
@@ -164,7 +166,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         }
         scene.vectorRemoveHook = { id -> removeNode(id) }
         if (BOUND_DASHES && MOTION_TRANSACTION) {
-            scene.landed = { for (id in moving) nodeStates[id]?.allCuts()?.forEach { it.settle(scene.still) } }
+            scene.landed = { for (id in moving) nodeStates[id]?.eachCuts { it.settle(scene.still) } }
         }
     }
 
@@ -259,10 +261,11 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         ensureCatalogue()
         val record = records[next.site] ?: return false
         val now = SystemClock.uptimeMillis()
-        val loops = if (VECTOR_LOOPS) record.loops else null
-        fun NodeVectorState.dashes(site: Int) = if (loops?.has(site) == true) null else overrides[site]?.dashes
+        val loops = record.loops
+        fun NodeVectorState.dashes(site: Int) =
+            if (VECTOR_LOOPS && loops?.has(site) == true) null else overrides[site]?.dashes
         var moves = next.cuts!!.follow(last.cuts!!, now, record.moving, { last.dashes(it) }, { next.dashes(it) })
-        if (loops != null) {
+        if (VECTOR_LOOPS && loops != null) {
             next.items!!.pairs(last.items!!, loops) { site, old, new ->
                 fun PartOverride.at(other: Int) = dashes.takeIf { other == site }
                 if (new.cuts!!.follow(old.cuts!!, now, record.moving, { old.at(it) }, { new.at(it) })) moves = true
@@ -280,7 +283,9 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         if (!BOUND_DASHES || moving.isEmpty()) return false
         moving.removeAll { id ->
             scene.markEnclosingRowDirty(id)
-            nodeStates[id]?.allCuts().orEmpty().count { it.advance(now, animated) } == 0
+            var ended = true
+            nodeStates[id]?.eachCuts { if (it.advance(now, animated)) ended = false }
+            ended
         }
         return moving.isNotEmpty()
     }
@@ -745,7 +750,7 @@ class ExactVectorRenderer internal constructor(private val files: ReleaseFiles) 
         }
         if (BOUND_DASHES && (flags and 64) != 0) readDashTimings(r) { nodes.getOrNull(it)?.shape?.liveDashes }
         if (BOUND_DASHES && (flags and 128) != 0) readPathLengths(r) { nodes.getOrNull(it)?.shape?.liveDashes }
-        val loops = if (looped) readLoops(r, IntArray(nodeCount) { nodes[it].parent }) else null
+        val loops = if (VECTOR_LOOPS && looped) readLoops(r, IntArray(nodeCount) { nodes[it].parent }) else null
         return VectorRecord(
             hasViewBox = hasViewBox,
             vbX = vbX,
