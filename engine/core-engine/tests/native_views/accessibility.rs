@@ -372,9 +372,8 @@ fn slider_neutral_value_follows_its_bounds_and_clears_without_moving_the_thumb()
     }
 }
 
-/// Bit 9 of a `select` says that its options open as a page of the navigation stack.
 #[test]
-fn a_select_says_that_its_options_open_as_a_page() {
+fn a_select_says_that_its_options_open_as_a_page_or_show_on_a_wheel() {
     use exact_scene::FormControl;
     let path = std::path::Path::new("app.contract");
     let mut session = contract::CompileSession::new();
@@ -386,6 +385,8 @@ fn a_select_says_that_its_options_open_as_a_page() {
     column:
       select bind=voice navigationPresentation="push" aria-label="Voice" testId="page":
         option "Alto" value="Alto"
+      select bind=voice appearance="-exact-wheel" aria-label="Voice" testId="wheel":
+        option "Alto" value="Alto"
       select bind=voice aria-label="Voice" testId="menu":
         option "Alto" value="Alto"
 "#,
@@ -394,10 +395,12 @@ fn a_select_says_that_its_options_open_as_a_page() {
     let Ok(contract::PortCompiled::Ordinary(plan, _)) = checked else {
         panic!("the app compiles for iOS")
     };
-    let (_, scene, ids) = mount(plan, &["page", "menu"]);
+    let (_, scene, ids) = mount(plan, &["page", "menu", "wheel"]);
     let flags = |id| scene.row::<FormControl>(id).map(|row| row.0.flags);
     assert_eq!(flags(ids[0]), Some(1 << 9));
     assert_eq!(flags(ids[1]), None);
+    assert_eq!(flags(ids[2]), Some(1 << 10));
+    assert_eq!(scene.window_frame(ids[2]).unwrap().3, 216.);
 }
 
 #[test]

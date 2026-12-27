@@ -13,6 +13,7 @@ public class MediaPlayer {
     public interface OnPreparedListener { void onPrepared(MediaPlayer mp); }
     public interface OnCompletionListener { void onCompletion(MediaPlayer mp); }
     public interface OnSeekCompleteListener { void onSeekComplete(MediaPlayer mp); }
+    public interface OnMediaTimeDiscontinuityListener { void onMediaTimeDiscontinuity(MediaPlayer mp, MediaTimestamp at); }
     public interface OnErrorListener { boolean onError(MediaPlayer mp, int what, int extra); }
 
     public static final List<MediaPlayer> made = new ArrayList<>();
@@ -37,6 +38,10 @@ public class MediaPlayer {
     public void setOnPreparedListener(OnPreparedListener value) { prepared = value; }
     public void setOnCompletionListener(OnCompletionListener value) { completed = value; }
     public void setOnErrorListener(OnErrorListener value) { failed = value; }
+    private OnMediaTimeDiscontinuityListener clock;
+    public void setOnMediaTimeDiscontinuityListener(OnMediaTimeDiscontinuityListener l) { clock = l; }
+    /** The playhead starts to run, or stops with a rate of 0. */
+    public void runs(float rate) { clock.onMediaTimeDiscontinuity(this, new MediaTimestamp(rate)); }
     public void setOnSeekCompleteListener(OnSeekCompleteListener value) {}
     public void setAudioAttributes(AudioAttributes value) {}
     public void setDataSource(FileDescriptor file) { call("file"); }

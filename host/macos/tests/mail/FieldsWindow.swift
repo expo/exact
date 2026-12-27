@@ -658,12 +658,11 @@ extension ExactMacAppDelegate {
     else { fatalError("focus draft") }
     let prior = text("events")!
     mark(draft, "海")
-    guard text("draft-value") == "", text("events") == prior else {
-      fatalError("unconfirmed text reached the app")
-    }
+    until("marked draft") { text("draft-value") == "海" && text("events") == prior + "MM" }
+    precondition(draft.hasMarkedText())
     guard window.makeFirstResponder(host) else { fatalError("blur draft") }
     until("blur draft") { text("events")?.last == "B" }
-    guard text("events") == prior + "IB", text("draft-value") == "海", draft.string == "海",
+    guard text("events") == prior + "MMB", text("draft-value") == "海", draft.string == "海",
       !draft.hasMarkedText()
     else {
       fatalError(
@@ -675,13 +674,14 @@ extension ExactMacAppDelegate {
       fatalError("missing review shortcut")
     }
     until("review draft") { text("reviewed") != "" }
-    guard text("reviewed") == "海風|in", text("events") == prior + "IBI",
+    guard text("reviewed") == "海風|in", text("events") == prior + "MMBMM",
       window.firstResponder === draft, !draft.hasMarkedText()
     else { fatalError("review read stale text \(text("reviewed") ?? "-")") }
     guard window.makeFirstResponder(filter), let input = filter.activeEditor else {
       fatalError("refocus filter")
     }
     mark(input, "語")
+    until("marked filter") { text("filter-value") == "in語" }
     let marked = input.markedRange()
     filter.applyMacAlignment(.right)
     host.refreshAllAppearances()
@@ -691,7 +691,7 @@ extension ExactMacAppDelegate {
     guard
       !filter.control(
         filter, textView: input, doCommandBy: #selector(NSResponder.insertNewline(_:))),
-      input.hasMarkedText(), text("filter-value") == "in"
+      input.hasMarkedText(), text("filter-value") == "in語"
     else { fatalError("Return submitted marked text") }
     guard host.performKeyEquivalent(with: stroke("j", 38, .command)) else {
       fatalError("missing filter review shortcut")
@@ -1022,6 +1022,7 @@ extension ExactMacAppDelegate {
       guard search.currentEditor() === composing, composing.markedRange() == marked else {
         fatalError("scope press \(mode) changed \(marked) to \(composing.markedRange())")
       }
+      searches += (all ? "one" : "all") + "かな"
       precondition(text("searches") == searches)
       composing.insertText("仮名", replacementRange: marked)
       searches += (all ? "all" : "one") + "仮名"

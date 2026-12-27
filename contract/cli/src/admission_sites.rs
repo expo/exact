@@ -293,11 +293,16 @@ fn middle_ellipsis_refusals(
 /// has not learned to report the display's corners is refused instead of showing a fallback for a
 /// value that its platform has.
 fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    use exact_core_plan::BindingKey;
     use exact_core_plan::{follows_box_around, gaps_lines, node_bindings, reads_display_corner};
+    let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
     let lines = !matches!(target, "ios" | "macos" | "android" | "terminal");
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
+            if !intervals && b.is_prop(PropId::Start) {
+                return Some((b, crate::terminal::no_interval_progress(target)));
+            }
             if corners && follows_box_around(plan, &b) {
                 return Some((b, crate::terminal::no_concentric_corner(target)));
             }
@@ -306,7 +311,10 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             }
             (lines && gaps_lines(plan, &b)).then(|| (b, crate::terminal::no_line_gap(target)))
         })?;
-        let source = map.and_then(|m| m.binding_source(index, BindingKind::Style, value.id));
+        let source = map.and_then(|m| {
+            m.binding_source(index, value.kind, value.id)
+                .or_else(|| m.node(index).map(|(file, (span, _))| (file, span)))
+        });
         let refusal = contract_lower::LowerError {
             id: "lower-attr-value",
             span: source.map_or(Span::default(), |(_, span)| span),
