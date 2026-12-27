@@ -90,7 +90,7 @@ impl Product {
     }
 }
 
-pub(super) fn collection(
+fn collection(
     map: &contract::SourceMap,
     bytes: Vec<u8>,
     plan: &exact_plan::collection::CollectionPlan,
@@ -173,6 +173,15 @@ pub(super) fn collection(
         .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
     api::account::prepare(root, bytes, config, dev, module, &streams)
+}
+
+pub(super) fn check_collection(
+    map: &contract::SourceMap,
+    bytes: Vec<u8>,
+    plan: &exact_plan::collection::CollectionPlan,
+) -> Result<(), String> {
+    let (app, plan) = collection(map, bytes, plan, false, false)?;
+    surface::library(map, &plan, &app).map(drop)
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
@@ -405,8 +414,12 @@ fn compile(
             Ok((app, folded.unwrap_or(plan), extras))
         }
         contract::PortCompiled::Collection(c) => {
-            collection(&c.map, c.envelope, &c.plan, dev, release.is_some())
-                .map(|(app, plan)| (app, plan, Extras::default()))
+            let (app, plan) = collection(&c.map, c.envelope, &c.plan, dev, release.is_some())?;
+            let extras = Extras {
+                surfaces: surface::library(&c.map, &plan, &app)?,
+                ..Default::default()
+            };
+            Ok((app, plan, extras))
         }
     }
 }

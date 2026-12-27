@@ -38,6 +38,14 @@ pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagn
     let root = ctx.map.compiled_app_root();
     let entry = root.join("app.ts");
     if !entry.is_file() {
+        if ctx.host == "android" {
+            let (manifest, _) = ctx.map.admitted_manifest()?;
+            let package = exact_apple_tool::build::queries::package(root, manifest)?;
+            let sources = exact_core_plan::app_sources(ctx.plan).join(", ");
+            return Some(Diagnostic::new(ids::CHECK_FINDING, format!(
+                "Android cannot answer app sources from rust.module.package `{package}`. Export {sources} from app.ts or call Rust through a local module."
+            )).actual("rust.module.package"));
+        }
         return None;
     }
     let file = rel_display(ctx.cwd, &entry.to_string_lossy());
@@ -246,13 +254,14 @@ fn audio_repair(plan: &Plan) -> Option<String> {
     let audios = plan.nodes.iter().filter(|node| is_audio(plan, node));
     let bindings = audios.flat_map(|node| node.bindings.iter());
     let names = bindings.map(|id| plan.binding(id)).filter_map(|b| {
-        let timed = [PropId::CurrentTime, PropId::StartTime, PropId::EndTime];
+        let timed = [PropId::StartTime, PropId::EndTime];
         let refused = timed.iter().any(|&id| b.is_prop(id)) || !audio_takes(plan, &b);
         let name = PropId::from_wire(b.id).filter(|_| refused)?.name();
         Some(format!("`{name}`"))
     });
     let names = Vec::from_iter(names.collect::<BTreeSet<_>>()).join(", ");
-    (!names.is_empty()).then(|| format!("Remove {names} from the audio. Android has no such player setting. To move the sound, use `fastSeek`."))
+    (!names.is_empty())
+        .then(|| format!("Remove {names} from the audio. Android has no such player setting."))
 }
 
 fn omit_call(host: &str) -> String {

@@ -154,6 +154,10 @@ pub fn run_providers(
             let mut options = Options::collection(&app.id, commands, &plan, dev);
             options.entry = entry;
             options.hint_delays = app.hint_delays;
+            #[cfg(feature = "surfaces")]
+            {
+                options.surfaces = surface::App::new(&app);
+            }
             options.editors = editors;
             options.reminders = receiver;
             #[cfg(feature = "tray")]

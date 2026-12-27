@@ -28,10 +28,10 @@ a host that cannot link these providers.
   video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux
   apps without collections or `app.ts`, can read the clipboard's text with
-  [`readText`](#exactclipboard). The same Android and Linux apps
-  can copy HTML with `writeHtml`. Android can also mark a copy as sensitive.
-  Linux can copy addresses with `writeUrl` and report changes with
-  `clipboardKinds`.
+  [`readText`](#exactclipboard) and copy HTML with `writeHtml`. The same iOS,
+  macOS and Linux apps can copy addresses with `writeUrl` and report changes
+  with `clipboardKinds`. Android can also mark a copy as sensitive, and iOS
+  can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
   position with [`@exact/location`](#exactlocation).
 - Standalone iOS and Android apps without collections can let a person
@@ -152,9 +152,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
 | Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -164,7 +164,7 @@ Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders and set the number on the icon there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl`, `at`, `daily`,
-`sensitive` and `expiresIn` are Contract options.
+`sensitive`, `expiresIn` and `localOnly` are Contract options.
 
 If a platform refuses one of a package's operations in `app.ts`, import the
 others by name. `exact check` refuses `const m = media` after
@@ -537,17 +537,21 @@ Every host except Windows supports `readText`. On Windows, let a person
 paste into a text field. To receive what a person pastes into a field, use its
 [`paste` event](BUILTINS.md#read-the-html-of-a-paste), which needs no grant.
 
-Android, Linux and the web support `writeHtml`. Linux and the web support
-`writeUrl`, and only Linux supports `clipboardKinds`. On the other hosts,
-`exact check` refuses each of these calls and says what to use instead. On
-Linux, an app with collections or `app.ts` cannot use this package.
+Every host except Windows supports `writeHtml`. iOS, macOS, Linux and the
+web support `writeUrl`, and iOS, macOS and Linux support `clipboardKinds`.
+On the other hosts, `exact check` refuses each of these calls and says what
+to use instead. On iOS and Android, an app with collections can use
+only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
+be present and it has no effect. On macOS, an app with collections cannot
+use this package. On Linux, an app with collections or `app.ts` cannot use
+this package.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
 | `readText` | none | `ClipboardText` | `clipboard.read` |
 | `hasProbableWebURL` | none | `bool` | `clipboard.read` |
-| `writeText` | `text: string`, `sensitive: boolean?`, `expiresIn: number?` | none | `clipboard.write` |
-| `writeHtml` | `html: string`, `text: string?`, `sensitive: boolean?`, `expiresIn: number?` | `string` | `clipboard.write` |
+| `writeText` | `text: string` and the [options of a copy](#keep-a-copy-short-or-private) | none | `clipboard.write` |
+| `writeHtml` | `html: string`, `text: string?` and the [options of a copy](#keep-a-copy-short-or-private) | `string` | `clipboard.write` |
 | `writeUrl` | `url: string`, `title: string?` | none | `clipboard.write` |
 | `writePng` | `png: bytes` | none | `clipboard.write` |
 
@@ -636,14 +640,16 @@ as `日`.
 
 `writeUrl` writes an absolute address, such as `https://example.org/a` or
 `mailto:ada@example.org`. A plain-text field gets the address. With a
-`title`, formatted text gets a link that shows the title, for `http`,
-`https` and `mailto` addresses. On Linux, apps that take addresses, such as
-browsers, also get it as one. The call fails with `INVALID_URL` for an
-address without a scheme, or with a space in it.
+`title`, formatted text on Linux and the web gets a link that shows the
+title, for `http`, `https` and `mailto` addresses. On iOS, macOS and Linux,
+apps that take addresses, such as browsers, also get it as one. On iOS and
+macOS the title goes with that address, as its `public.url-name`. The call
+fails for an address without a scheme, or with a space in it. The code is
+`invalidArgument` on iOS and macOS, and `INVALID_URL` on Linux and the web.
 
 On Linux, the calls of a press run in their order, so its last write stays on
-the clipboard. On Android and the web, make one copy per press. If you
-make two, either can be the one that stays.
+the clipboard. On the other hosts, make one copy per press. If you make two,
+either can be the one that stays.
 
 ```contract
 use writeHtml, writeUrl from "@exact/clipboard"
@@ -660,13 +666,23 @@ component App:
       button "Copy the link" press=address
 ```
 
-In a standalone Android app without collections, pass `sensitive=true` to
-either write when a person copies a password or code. Android 13 and later
-[hide the content in the copy preview](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#SensitiveContent).
-Other apps can still read it and a keyboard may keep it. Earlier versions
-have no system preview. The flag has no effect on Linux or the web. iOS
-and macOS refuse it. In an app for those hosts too, use
-[a platform condition](#call-a-package-on-some-platforms-only).
+On iOS and macOS, `writeHtml`, `writeUrl` and `writeText` with options need
+the app in front unless a press made the call. The view must still be in a
+window.
+
+#### Keep a copy short or private
+
+`writeText` and `writeHtml` take three options.
+
+| Option | iOS | macOS | Android | Linux and the web |
+|---|---|---|---|---|
+| `expiresIn: number?` | The system removes the copy after this many milliseconds | Refused | Refused | Refused |
+| `localOnly: boolean?` | The copy stays off the person's other devices | The same | No effect | No effect |
+| `sensitive: boolean?` | Refused | Refused | The system hides the content in its preview | No effect |
+
+`exact check` refuses an option where the table says so. Use
+[a platform condition](#call-a-package-on-some-platforms-only) in an app for
+several hosts:
 
 ```contract
 use writeText from "@exact/clipboard"
@@ -675,17 +691,31 @@ type Page = { platform: string }
 component App:
   resource page = exactPage() as shape Page
   action copy:
-    if page.platform == "android":
+    if page.platform == "ios":
+      writeText(text="314159", expiresIn=60000, localOnly=true)
+    elif page.platform == "android":
       writeText(text="314159", sensitive=true)
     else:
-      writeText(text="314159")
+      writeText(text="314159", localOnly=true)
   view:
     button "Copy the code" press=copy
 ```
 
-The `expiresIn` option specifies a lifetime in milliseconds. No host supports
-it yet. Android offers no way to set it. Starting with Android 13 the system
-clears the clipboard automatically after about an hour.
+macOS, Linux and the web have no expiry, and Android offers no way to set
+one. Starting with Android 13 the system clears the clipboard automatically
+after about an hour. An app that clears the clipboard with a timer could
+remove what the person copied since.
+
+`localOnly` keeps a copy out of
+[Universal Clipboard](https://support.apple.com/en-us/102430). Android,
+Linux and the web have no such setting, and a keyboard or clipboard manager
+there may still copy the text elsewhere.
+
+Pass `sensitive=true` when a person copies a password or code in a
+standalone Android app without collections. Android 13 and later
+[hide the content in the copy preview](https://developer.android.com/develop/ui/views/touch-and-input/copy-paste#SensitiveContent).
+Other apps can still read it and a keyboard may keep it. Earlier versions
+have no system preview.
 
 Android limits the text and HTML together to 1,000,000 bytes per copy. On
 Android 10 each UTF-16 unit costs two bytes. Later versions can fit more
@@ -732,10 +762,16 @@ address counts too. The clipboard can change before the person chooses to
 paste, so check the text that `readText` returns. On Android, Windows and the
 web, always offer to paste.
 
-On Linux, `clipboardKinds` tells an app what the clipboard holds without
-reading it. It has four bools: `text`, `url`, `html` and `image`. `url` is
-also true for copied files. The values follow the clipboard while the window
-is active, and update when it becomes active again.
+On iOS, macOS and Linux, `clipboardKinds` tells an app what the clipboard
+holds without reading its contents or asking for permission. Its four flags
+are `text`, `url`, `html` and `image`. A copied file sets `url`. On iOS and
+macOS its name does not count as text, even beside a picture.
+
+The values update when the app becomes active. While it is active, they
+follow the clipboard on Linux, and on iOS they follow what the app itself
+copies. macOS does not report a change, so there they also update when a menu
+opens. When a copy with `expiresIn` runs out while the app stays in front,
+the flags keep their values until the app next becomes active or copies.
 
 ```contract
 use clipboardKinds, ClipboardKinds from "@exact/clipboard"
@@ -2101,6 +2137,31 @@ Add `notifications.push` to `grants`. On iOS, enable push on the app identifier
 and use a matching provisioning profile. On Android, add Firebase, and on the
 web, set the public key, as described below. Request registration from a button
 press.
+
+In a standalone iOS app that calls `subscribePush`, a visible push requests a
+banner, list entry, sound and badge even while the app is open. The system
+applies the person's notification settings. To open a conversation on a tap,
+send its app path beside `aps` in the APNs payload.
+
+```json
+{ "aps": { "alert": "New message" }, "navigate": "/conversations/c1" }
+```
+
+The host also reads `body.navigate`. A tap uses the same routes as an outside
+link, including on a cold start. Without a path, a tap brings the app forward.
+
+If the open conversation already displays incoming messages, set
+`"quiet_push_when_shown": true` at the top level of `app.json`. The push stays
+quiet only when the active window that receives the tap shows the same path
+and query, including in a routed sheet or modal. A window with several
+sessions or an unrelated controller over the route keeps the alert. Query
+field order and the fragment make no difference. A trailing slash matters
+because the router matches path segments. Use a path of at most 2048 bytes
+without dot segments, even when percent encoded.
+
+Enabling this setting requires routes and a call to `subscribePush()`.
+Leave it off or set it to `false` on other hosts. Android still shows
+Firebase notifications in front. macOS lacks push registration.
 
 ```contract
 use PushSubscription, subscribePush, unsubscribePush from "@exact/notifications"
