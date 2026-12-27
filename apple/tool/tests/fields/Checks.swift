@@ -851,3 +851,11 @@ final class FieldChecks {
     try! JSONSerialization.data(withJSONObject: row).write(to: path, options: .atomic)
   }
 }
+
+// Field checks also compile in apps that have no composition events. A start check must
+// reach the editor overload in CompositionStart.swift even when the session rejects it.
+extension SessionView {
+  fileprivate func beginComposition(_: Any, _: Int, _: Int, _: UInt32) -> Bool {
+    preconditionFailure("the composition start check needs a compositionstart handler")
+  }
+}

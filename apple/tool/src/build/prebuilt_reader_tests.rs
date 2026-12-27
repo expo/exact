@@ -367,3 +367,5 @@ fn tab_menu_readers_follow_the_presentation_and_action() {
         );
     }
 }
+#[path = "../../tests/appearance/hit.rs"]
+mod hit;
