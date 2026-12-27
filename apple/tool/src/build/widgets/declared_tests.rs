@@ -220,8 +220,9 @@ component Card
   props
     title: string
   view
-    text title font-size=20
-    text (snapshot_configuration.pot ?? "Any pot")
+    column
+      text title font-size=20
+      text (snapshot_configuration.pot ?? "Any pot")
 "#;
         let manifest = json!({
             "app": {"id": "example.card", "name": "Card"},
