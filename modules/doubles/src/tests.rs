@@ -385,3 +385,35 @@ fn door_trace_parity_matches_double_and_real_and_refuses_divergence() {
     });
     assert!(compare_door_traces(&t_double, &diverged).is_err());
 }
+
+#[test]
+fn parity_distinguishes_which_of_two_identical_calls_finished() {
+    let trace = |binding, first, second, finished, cancelled| {
+        let admit = |request_id| DoorTraceEvent::CallAdmitted {
+            request_id,
+            package_id: "@exact/demo".into(),
+            operation: "inspect".into(),
+            binding,
+            inherited_lease: false,
+        };
+        [
+            admit(first),
+            admit(second),
+            DoorTraceEvent::CallCompleted {
+                request_id: finished,
+                package_id: "@exact/demo".into(),
+                operation: "inspect".into(),
+            },
+            DoorTraceEvent::CallCancelled {
+                request_id: cancelled,
+            },
+        ]
+    };
+    let actual = trace(Binding::Real, 90, 12, 12, 90);
+    let matches = trace(Binding::Double, 1, 2, 2, 1);
+    compare_door_traces(&matches, &actual).unwrap();
+    let crossed = trace(Binding::Double, 1, 2, 1, 2);
+    assert!(compare_door_traces(&crossed, &actual).is_err());
+    let wrong_cancel = trace(Binding::Double, 1, 2, 2, 2);
+    assert!(compare_door_traces(&wrong_cancel, &actual).is_err());
+}
