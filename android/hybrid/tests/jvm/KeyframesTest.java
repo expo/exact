@@ -315,6 +315,36 @@ final class KeyframesTest {
         check(asked == 1, "the dialog's canvas asked " + asked + " times");
     }
 
+    private void endsADialogFadeDuringPublication() {
+        box.setFlags(FLAG_PRESSABLE | FLAG_DIALOG_ROOT);
+        var sheet = canvas();
+        sheet.setRenderRootOverride(2);
+        mountsAFade();
+        sheet.onSceneUpdated();
+        box.setOpacity(0);
+        draws(0.5);
+        update();
+        sheet.onSceneUpdated();
+        check(counts(sheet), "the dialog lost a running fade");
+        draws(0);
+        Native.active = false;
+        kotlin.jvm.functions.Function0<Unit> skip = () -> Unit.INSTANCE;
+        OwnerGateKt.publishAppliedScene(false, false, false, false, skip, skip,
+                () -> {
+                    check(!counts(sheet), "images saw the previous frame of the dialog fade");
+                    return Unit.INSTANCE;
+                }, skip,
+                () -> {
+                    update();
+                    return Unit.INSTANCE;
+                },
+                () -> {
+                    sheet.onSceneUpdated();
+                    return Unit.INSTANCE;
+                },
+                skip, skip, skip, skip, skip);
+    }
+
     private void countsABoxThatItsGestureFades() {
         box.setGestureSpec("photo-transform()");
         scene.getGestureNodeIds().add(2);
@@ -369,6 +399,7 @@ final class KeyframesTest {
         new KeyframesTest().offersOnlyADrawnButton();
         new KeyframesTest().countsAsShownOnlyWhileItFades();
         new KeyframesTest().endsAFadeAtOnceWithAnimatorsOff();
+        new KeyframesTest().endsADialogFadeDuringPublication();
         new KeyframesTest().countsInsideADialog();
         new KeyframesTest().countsABoxThatItsGestureFades();
         new KeyframesTest().isFoundOnlyWhileDrawn(0);
