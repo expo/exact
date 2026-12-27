@@ -791,6 +791,19 @@ fn check_report(
             }
         }
         findings.extend(settings.and_then(|m| widgets_elsewhere(host, m)));
+        if let Some(message) =
+            exact_macos::admit::unsaved(&plan).filter(|_| host == "macos" && !is_origin)
+        {
+            findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("app.id"));
+        }
+        let blank = |m: &Value| {
+            let icon = exact_apple_stamp::icons::catalog(app_dir, m, false);
+            m["icons"].get(0).is_some() && icon.is_ok_and(|sets| sets.is_empty())
+        };
+        if host == "ios" && settings.is_some_and(blank) {
+            let message = "No PNG in `icons` of app.json has `\"sizes\": \"1024x1024\"`, so the app that `exact build ios` links whole has a blank icon. List an opaque PNG of 1024 × 1024 pixels with that size.";
+            findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("icons"));
+        }
         let instead = match host {
             "web" | "android" => None,
             "ios" => Some("A world on iOS receives two fingers: name it in `apple.twoFingerWorlds` instead."),
