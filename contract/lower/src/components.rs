@@ -24,6 +24,8 @@ pub(crate) use crate::components_admit::{prepare_with_expanded_tier, Prepared};
 pub(crate) struct ContextKey {
     pub(crate) popover_child: bool,
     pub(crate) a11y_merged: bool,
+    /// The `with style` rows around the call ([`crate::components_styles`]), 0 for none.
+    pub(crate) style: u32,
 }
 
 /// A helper can put the same call under a popover and an ordinary parent.
@@ -41,7 +43,10 @@ impl ContextKey {
     }
 
     pub(crate) fn def_name(self, base: &str) -> String {
-        format!("{base}{}", self.suffix())
+        match self.style {
+            0 => format!("{base}{}", self.suffix()),
+            style => format!("{base}{}$style{style}", self.suffix()),
+        }
     }
 }
 
@@ -100,6 +105,7 @@ impl<'a> Mappings<'a> {
 pub(crate) struct Compiled<'a> {
     pub(crate) defs: BTreeMap<(String, ContextKey), CompiledDef<'a>>,
     pub(crate) site_contexts: SiteContexts,
+    pub(crate) styled: crate::components_styles::Styled<'a>,
     /// Known answers of [`Lowerer::fill_parents`].
     pub(crate) fill_parents: BTreeMap<(String, Parents), Parents>,
     pub(crate) active_component: usize,
@@ -283,6 +289,7 @@ impl<'a> Lowerer<'a> {
         defs: &BTreeMap<(String, ContextKey), ()>,
         site_contexts: &SiteContexts,
         body_instances: &BTreeMap<String, Vec<contract_syntax::Instance>>,
+        owners: &[contract_syntax::Owner],
     ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         self.components.site_contexts = site_contexts.clone();
@@ -294,6 +301,8 @@ impl<'a> Lowerer<'a> {
             .collect();
         let grouped =
             crate::components_frames::grouped_calls(self.root, &comp_by_name, self.cx.native_scene);
+        let styled = self.styled_defs(&comp_by_name, defs, owners);
+        let defs = styled.as_ref().unwrap_or(defs);
         let mut roots = BTreeMap::new();
         for (name, context) in defs.keys() {
             let Some(&(ci, c)) = comp_by_name.get(name.as_str()) else {
@@ -494,7 +503,7 @@ impl<'a> Lowerer<'a> {
         let flags = (self.menu_parent, self.button_context);
         // Each call can put the body in a different element.
         let flex = self.parent_horizontal_flex.take();
-        let lowered = self.lower_bodies(&root.resources);
+        let lowered = self.lower_bodies(&root.slots, &root.resources);
         (self.menu_parent, self.button_context) = flags;
         self.parent_horizontal_flex = flex;
         self.components.active_def = None;
@@ -502,7 +511,11 @@ impl<'a> Lowerer<'a> {
         lowered
     }
 
-    fn lower_bodies(&mut self, root_resources: &[ResourcesId]) -> Result<(), LowerError> {
+    fn lower_bodies(
+        &mut self,
+        root_slots: &[SlotsId],
+        root_resources: &[ResourcesId],
+    ) -> Result<(), LowerError> {
         let unit = self.b.constant(&Value::Unit);
         let mut child_templates = None;
         for def in self.components.defs.values().cloned().collect::<Vec<_>>() {
@@ -571,6 +584,9 @@ impl<'a> Lowerer<'a> {
                 tables.slots.push(router);
                 scope.push(router_names(name, bound, !c.declares(name)));
             }
+            let around = self.rows_around(def.context);
+            self.bind_page_states(&around, root_slots, &mut tables.slots, &mut scope);
+            self.inherited_styles = vec![around];
             self.swap_mappings(&mut tables);
             self.derives = vec![DerivesId(0); c.derives.len()];
             for &di in &def.derives {
@@ -711,11 +727,13 @@ impl<'a> Lowerer<'a> {
         let popover = self
             .menu_parent
             .is_some_and(crate::menu_rows::Parent::popover);
+        let style = self.style_here();
         let Some(def) = self
             .components
             .site_contexts
             .get(&(name.to_owned(), span, popover))
-            .and_then(|&context| self.components.defs.get(&(name.to_owned(), context)))
+            .map(|&context| ContextKey { style, ..context })
+            .and_then(|context| self.components.defs.get(&(name.to_owned(), context)))
         else {
             return err(
                 "lower-uninlined-use",
@@ -730,6 +748,7 @@ impl<'a> Lowerer<'a> {
             def.props.clone(),
             def.action_props.clone(),
         );
+        self.check_style_inputs(name, crate::components_styles::named(args), scope)?;
         let mut codes = Vec::new();
         for (prop, _) in component_inputs(component)
             .zip(&props)
@@ -820,6 +839,8 @@ impl<'a> Lowerer<'a> {
             // The element around `children` in the body lays the fill out, not the caller's.
             let outer_flex = self.parent_horizontal_flex.take();
             self.fills.push((fill_arm, (parent, arm)));
+            let rows = self.rows_of_children(name, args);
+            self.inherited_styles.push(rows);
             self.nodes_ordered(
                 children,
                 None,
@@ -829,6 +850,7 @@ impl<'a> Lowerer<'a> {
                 locals,
                 parent_tag,
             );
+            self.inherited_styles.pop();
             self.fills.pop();
             self.parents = outer;
             self.parent_horizontal_flex = outer_flex;

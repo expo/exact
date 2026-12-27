@@ -47,6 +47,7 @@ pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
 mod components_drawings;
 mod components_frames;
 mod components_inputs;
+mod components_styles;
 mod components_svg_tint;
 pub use collection::check_collection_port;
 mod color_profile;
@@ -1023,6 +1024,7 @@ fn lower_body<'a>(
             &prep.defs,
             &prep.site_contexts,
             &ex.body_instances,
+            &ex.owners,
         )?;
     }
     let view = l.scene_view(view);

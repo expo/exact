@@ -260,6 +260,7 @@ fn use_contexts<'a>(
                         Some(ContextKey {
                             popover_child: pop,
                             a11y_merged: merged,
+                            style: 0,
                         }),
                         None,
                     )
