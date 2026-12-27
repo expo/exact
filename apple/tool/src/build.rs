@@ -439,6 +439,7 @@ fn build_at(
         own.config.slider_neutral = hooks.slider_neutral;
         own.config.select_push = hooks.select_push;
         own.config.uikit.slider_thumbless = hooks.slider_thumbless;
+        own.config.uikit.select_wheel = hooks.select_wheel;
         own.config.slider_limits = hooks.slider_limits;
         own.config.suggestions = hooks.suggestions;
         own.config.bound_path = plan

@@ -510,6 +510,8 @@ impl Lowerer<'_> {
         let expanded = canonical_type.as_deref().unwrap_or(expanded);
         controls::check_rel_and_tab_role(tag, in_text, expanded)?;
         let control = controls::control(tag, expanded, button.as_ref().is_some_and(|b| b.native))?;
+        let wheel = options::wheel(tag, expanded, children)?;
+        let expanded = wheel.as_ref().map_or(expanded, |(rest, _)| rest);
         let stepper = controls::stepper_attrs(control, expanded)?;
         if let (Some((_, at)), Some(sites)) = (&stepper, &mut self.sites) {
             sites.stepper.get_or_insert(*at);
@@ -842,6 +844,16 @@ impl Lowerer<'_> {
                     titles,
                     IMPLIED,
                 ));
+            }
+        }
+        if let Some((_, at)) = wheel.as_ref() {
+            if let Some(sites) = &mut self.sites {
+                sites.select_wheel.get_or_insert(*at);
+            }
+            let on = self.b.constant(&Value::Bool(true));
+            bindings.push(prop_row(exact_kernel_style::PropId::SelectWheel, on, true));
+            for (style, value) in [(StyleId::Width, "100%"), (StyleId::Height, "216px")] {
+                bindings.push(style_row(style, self.fixed(true, value), IMPLIED));
             }
         }
         if let Some((_, true)) = option_text {

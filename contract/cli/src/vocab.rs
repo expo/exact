@@ -814,6 +814,7 @@ const COLOR_SCHEME: &str = "`light` or `dark` fixes the node and its subtree in 
 const APPEARANCE: &str = concat!(
     "Explicit none on a header or root tablist keeps the authored bar. On a header button it keeps only that button authored in place while the rest of the header projects. ",
     "A title button keeps its contents. An authored Back replaces UIKit Back. Search or a header tablist can opt out on that element. A tab button alone keeps its parent segmented. Tabs retain their panels and navigation stacks. Auto restores platform projection. ",
+    r#"On iOS, use `appearance="-exact-wheel"` on a single-choice `select` to show its options on a wheel. Omit it for the menu. "#,
     r#"On an `input type="range"`, use "-exact-stepper" for plus and minus buttons on iOS and macOS. On iOS 26 and later, "-exact-thumbless" hides the slider thumb. Switch to "auto" to show it again at the same value. Earlier iOS versions keep the thumb."#,
 );
 

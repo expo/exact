@@ -326,6 +326,37 @@ struct Probe {
     precondition(host.choices.last!.utf8.elementsEqual(decomposed.utf8))
     controlledSelection()
     if groups { groupedOptions() }
+    if CommandLine.arguments.contains("--live") { wheelOptions() }
+  }
+
+  static func wheelOptions() {
+    let host = SessionView()
+    let scene = Snapshot()
+    host.snapshot = scene
+    let wheel = WheelSelect(frame: CGRect(x: 0, y: 0, width: 300, height: 216))
+    host.views[1] = wheel
+    wheel.tag = 1
+    func turn(_ row: Int) {
+      wheel.selectRow(row, inComponent: 0, animated: false)
+      wheel.pickerView(wheel, didSelectRow: row, inComponent: 0)
+    }
+    scene.options = [3, 2, 4]
+    scene.values[4] = "s"
+    wheel.apply(host, 1)
+    turn(1)
+    precondition(host.choices == ["s"], "skip the disabled option")
+    host.posted?(true)
+    precondition(wheel.selectedRow(inComponent: 0) == 0, "the action kept the old value")
+    scene.value = "absent"
+    wheel.apply(host, 1)
+    precondition(wheel.numberOfRows(inComponent: 0) == 4, "include the blank selection")
+    turn(1)
+    precondition(host.choices == ["s", "p"])
+    scene.select.generation += 1
+    turn(3)
+    precondition(host.choices == ["s", "p"], "ignore the old wheel")
+    wheel.removeOptions()
+    precondition(wheel.dataSource == nil && wheel.delegate == nil)
   }
 
   static func groupedOptions() {

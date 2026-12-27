@@ -204,6 +204,7 @@ pub(super) fn link_and_finalize(
         hooks.icon_rows, "a row in the menu of the app's icon", "IconMenu.swift" => ["IconMenu"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
+        hooks.select_wheel, "a wheel select", "WheelSelect.swift" => ["WheelSelect"];
         hooks.select_push, "a `select` with a pushed list", "NavigationPicker.swift" => ["NavigationPicker"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.stepper, "a stepper", "Stepper.swift" => ["SceneStepper"];

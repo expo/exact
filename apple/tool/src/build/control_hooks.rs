@@ -288,12 +288,16 @@ impl SwiftHooks {
             );
         }
         let scopes = self.select_control && (self.owner.search_controls || self.owner.reloadable);
+        let selects = [
+            (scopes, 1 << 8, "SearchSegments"),
+            (self.select_wheel, 1 << 10, "WheelSelect"),
+        ];
+        let variants = selects.into_iter().filter(|row| row.0);
         if self.select_control {
-            let reset = if scopes {
-                "(child as? SearchSegments)?.removeOptions()"
-            } else {
-                ""
-            };
+            let mut reset = String::new();
+            for (_, _, class) in variants.clone() {
+                let _ = writeln!(reset, "(child as? {class})?.removeOptions()");
+            }
             let deliver = if self.captured_shown || self.canvas_field_events {
                 "guard let shown = snapshot.shown(target) else { return false }; var t = shown.target; var queued = false; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, shown.authority.raw, $0.baseAddress, $0.count, &queued) }; if !ok { refuse(sessionError()) }; if queued { runPosted(shown: true, activation: true, completion: completion) }\n    return queued"
             } else {
@@ -335,10 +339,13 @@ impl SwiftHooks {
         let mut factories = String::new();
         let mut faces = String::new();
         let mut pickers = Vec::new();
-        if scopes {
-            types.push_str("  case SceneKind.select.rawValue where (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?)?.flags == 256: return SearchSegments.self\n");
-            factories.push_str("  if type == SearchSegments.self { return SearchSegments() }\n");
-            faces.push_str("  case SceneKind.select.rawValue where view.views[id] is SearchSegments: (view.views[id] as? SearchSegments)?.apply(view, id)\n");
+        for (_, flags, class) in variants {
+            let _ = writeln!(types, "  case SceneKind.select.rawValue where (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?)?.flags == {flags}: return {class}.self");
+            let _ = writeln!(
+                factories,
+                "  if type == {class}.self {{ return {class}() }}"
+            );
+            let _ = writeln!(faces, "  case SceneKind.select.rawValue where view.views[id] is {class}: (view.views[id] as? {class})?.apply(view, id)");
         }
         for (_, kind, class, args, face) in controls.into_iter().filter(|row| row.0) {
             let case = format!("  case SceneKind.{kind}.rawValue:");
