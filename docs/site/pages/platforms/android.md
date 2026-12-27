@@ -90,6 +90,8 @@ Give a `role="menu"` popover an `aria-label`. Android exposes the menu as a list
 
 A native view, such as a module's widget or a map, erases text, images and borders that come before it and lie inside its box, even where the view is transparent. `exact check android` accepts this. Put the native view first and give what goes above it `position="relative"`. For a transparent view that belongs above the whole page, such as confetti, [draw it above the canvas](../../../@main/modules/AUTHORING.md#cover-the-page-with-a-transparent-android-view).
 
+An APK holds bundled videos of up to 10 MiB each and 32 MiB together. `exact check android` accepts larger ones, and `exact build android` refuses them at its end. Play a longer video from a web address. A bundled sound for `audio` can be any size.
+
 `exact check android` refuses these, which other platforms accept:
 
 - `input type="file"`. To open and save files, [install the documents module](../../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android).
