@@ -87,6 +87,7 @@ final class Snapshot {
   func hrefValue(_ id: UInt32) -> String { path }
 }
 final class SessionView: UIView {
+  var selection: URL?
   var pendingScroll: (() -> Void)?
   func flushReports() {
     let send = pendingScroll
@@ -115,12 +116,13 @@ final class SessionView: UIView {
 
 final class HeldDrop: NSObject, UIDropSession, UIDragSession {
   var localContext: Any?
-  var localDragSession: UIDragSession? { self }
+  var external = false
+  var localDragSession: UIDragSession? { external ? nil : self }
   var progressIndicatorStyle = UIDropSessionProgressIndicatorStyle.none
   let progress = Progress(totalUnitCount: 1)
   let allowsMoveOperation = false
   let isRestrictedToDraggingApplication = true
-  let items = [UIDragItem(itemProvider: NSItemProvider())]
+  var items = [UIDragItem(itemProvider: NSItemProvider())]
   var point = CGPoint(x: 70, y: 140)
   func location(in view: UIView) -> CGPoint { point }
   func hasItemsConforming(toTypeIdentifiers: [String]) -> Bool { false }
@@ -130,6 +132,105 @@ final class HeldDrop: NSObject, UIDropSession, UIDragSession {
   ) -> Progress {
     fatalError("local release requested provider data")
   }
+}
+
+@MainActor func registerPickedFiles(
+  _ host: SessionView, _ directory: URL, _ paths: [(String, String)]
+) {
+  host.selection = directory
+}
+@MainActor func forgetPickedFiles(_ host: SessionView, _ directory: URL) {
+  host.selection = nil
+}
+
+@MainActor func checkFileDrop(_ host: SessionView, _ destination: UIDropInteraction) {
+  let scene = host.snapshot!
+  let saved = scene.dropBytes
+  scene.dropBytes = Data("x-exact/file".utf8) as NSData
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer {
+    try? FileManager.default.removeItem(at: root)
+    scene.dropBytes = saved
+    host.actions.removeAll()
+  }
+  let drop = HeldDrop()
+  drop.external = true
+  var releaseFirst: (() -> Void)?
+  drop.items = ["first", "second"].map { name in
+    let url = root.appendingPathComponent(name + ".epub")
+    try! Data(name.utf8).write(to: url)
+    let provider = NSItemProvider()
+    provider.registerFileRepresentation(
+      forTypeIdentifier: "org.idpf.epub-container", fileOptions: [], visibility: .all
+    ) { done in
+      if name == "first" {
+        DispatchQueue.main.async { releaseFirst = { done(url, false, nil) } }
+      } else {
+        done(url, false, nil)
+      }
+      return nil
+    }
+    return UIDragItem(itemProvider: provider)
+  }
+  precondition(host.dropInteraction(destination, canHandle: drop), "external EPUBs refused")
+  precondition(host.dropInteraction(destination, sessionDidUpdate: drop).operation == .copy)
+  host.dropInteraction(destination, performDrop: drop)
+  host.dropInteraction(destination, sessionDidEnd: drop)
+  func wait(_ transfer: FileDrop) {
+    let deadline = Date().addingTimeInterval(5)
+    let second = transfer.directory.appendingPathComponent("1")
+    while !transfer.item.ended && Date() < deadline {
+      if let release = releaseFirst, FileManager.default.fileExists(atPath: second.path) {
+        precondition(host.actions.isEmpty && host.selection == nil)
+        releaseFirst = nil
+        release()
+      }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+    }
+    precondition(transfer.item.ended)
+  }
+  wait(FileDrop.transfer(drop)!)
+  precondition(host.actions == [.localdrop])
+  let dir = host.selection!
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let fields = host.lastValue.split(separator: "\n", maxSplits: 5)[5].split(separator: "\0")
+  precondition(fields.count == 8)
+  for (index, name) in ["first", "second"].enumerated() {
+    precondition(fields[index * 4] == "app:/tmp/picked/\(dir.lastPathComponent)/\(index)")
+    precondition(fields[index * 4 + 1] == name + ".epub")
+    let data = try! Data(contentsOf: dir.appendingPathComponent(String(index)))
+    precondition(data == Data(name.utf8))
+  }
+
+  host.actions.removeAll()
+  host.selection = nil
+  let stale = HeldDrop()
+  stale.external = true
+  stale.items = drop.items
+  let transfer = FileDrop.transfer(stale)!
+  host.dropInteraction(destination, performDrop: stale)
+  scene.published.generation += 1
+  wait(transfer)
+  scene.published.generation -= 1
+  precondition(host.actions.isEmpty && host.selection == nil)
+  precondition(!FileManager.default.fileExists(atPath: transfer.directory.path))
+
+  let failed = HeldDrop()
+  failed.external = true
+  let unreadable = NSItemProvider()
+  unreadable.registerFileRepresentation(
+    forTypeIdentifier: "org.idpf.epub-container", fileOptions: [], visibility: .all
+  ) { done in
+    done(nil, false, CocoaError(.fileReadUnknown))
+    return nil
+  }
+  failed.items = [UIDragItem(itemProvider: unreadable), drop.items[1]]
+  let partial = FileDrop.transfer(failed)!
+  host.dropInteraction(destination, performDrop: failed)
+  wait(partial)
+  precondition(host.actions.isEmpty && host.selection == nil)
+  precondition(!FileManager.default.fileExists(atPath: partial.directory.path))
 }
 
 @main
@@ -257,6 +358,7 @@ enum Probe {
     control.tag = 9
     let destination = UIDropInteraction(delegate: host)
     host.addInteraction(destination)
+    checkFileDrop(host, destination)
     let drop = HeldDrop()
     func offer() {
       drop.items[0].localObject = LocalLinkTransfer(type: "x-exact/test", data: "42")

@@ -257,7 +257,7 @@ impl SwiftHooks {
 }
 "#];
         }
-        if self.file_picker || self.paste {
+        if self.file_picker || self.paste || self.file_drops {
             out.when(self.picked_files, "@_spi(Picker) import ExactAppModules\n");
             out.method(
                 "@MainActor @inline(__always) ",
@@ -274,7 +274,7 @@ impl SwiftHooks {
                 ),
             );
         }
-        if self.paste {
+        if self.paste || self.file_drops {
             out.method(
                 "@MainActor @inline(__always) ",
                 "forgetPickedFiles(_ view: SessionView, _ directory: URL)",
