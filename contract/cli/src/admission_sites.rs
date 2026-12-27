@@ -848,6 +848,12 @@ impl SourceMap {
             errors.push(error);
         }
         errors.extend(crate::module_targets::drag_file_refusals(target, sites));
+        if let Some(error) = sites
+            .max_zoom
+            .and_then(|span| crate::module_targets::max_zoom_refusal(target, span))
+        {
+            errors.push(error);
+        }
         // A browser moves its own keyboard, so a shared editor needs no change there.
         if let Some(span) = sites
             .textarea_dismissal
@@ -988,7 +994,7 @@ impl SourceMap {
         }
         let unfitted = sites.frame_sizing.iter().filter(|_| target != "android");
         for &span in unfitted {
-            let own = if matches!(target, "macos" | "linux" | "windows") {
+            let own = if matches!(target, "ios" | "macos" | "linux" | "windows") {
                 " Without `height`, a document of the app already sets the height of its `iframe` there."
             } else {
                 ""

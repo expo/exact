@@ -1574,13 +1574,9 @@
         "android": "View"
       },
       "presented": [
-        "appkit"
+        "appkit",
+        "uikit"
       ],
-      "uikit_refusal": {
-        "key": "host.ios.unpresented-iframe",
-        "description": "an `iframe`",
-        "guidance": "Use Contract content or an app-owned widget. For hosted pages, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it."
-      },
       "uikit_catalogue": "native"
     },
     {
@@ -5444,6 +5440,17 @@
       "rules": {
         "flags": "bit 0 has_opacity, bit 1 has_scale, bit 2 has_bg, bit 3 has_ink, bits 4 to 7 a border side (top, right, bottom, left) that takes its own colour, bits 8 to 11 one that follows the ink. Every value replaces the resting one"
       }
+    },
+    {
+      "name": "ScrollZoom",
+      "rows": "scroll_zooms",
+      "feature": "scroll_zoom",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["max", "f32", "The most that a person can zoom the scroller's child, at least 1."]
+      ]
     }
   ],
   "uikit_styles": {

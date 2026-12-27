@@ -204,7 +204,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "command.format" => FORMAT_REPAIR,
         "command.motion" => exact_core_link::MOTION_REPAIR,
         "command.motion.then" => exact_core_link::MOTION_THEN_REPAIR,
-        "command.openFind" => "Remove `openFind` from this entry. Only macOS opens the system's Find bar in an `iframe`.",
+        "command.openFind" => "Remove `openFind` from this entry. Only iOS and macOS open the system's Find bar in an `iframe`.",
         "command.setSelectionRange.then" => "Remove `then=` from this call. Only the web, iOS and macOS can say what a field has selected.",
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
         "style.fit" => "Omit `text-fit`. `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"` cuts off a long line at its font size.",

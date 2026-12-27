@@ -336,6 +336,19 @@ pub(crate) fn map_user_refusal(
     })
 }
 
+pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {
+    let instead = match target {
+        "web" | "android" => return None,
+        "ios" => "`gesture=\"photo-transform(...)\"` on the photo pinches and moves it here",
+        _ => "To show more of a photo here, give it a larger `width` and `height` from a button and let the `scroll` scroll",
+    };
+    Some(contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` does not zoom a `scroll` yet. Remove `-exact-max-zoom` from this entry. {instead}. The web and Android zoom it."),
+    }.into())
+}
+
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
         "route-sizing",

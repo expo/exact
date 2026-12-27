@@ -906,6 +906,29 @@ component Shelf:
 
 On Android it also works on a vertical `scroll`, where it shows more at the left and right.
 
+### Zoom a photo
+
+On the web and Android, set `-exact-max-zoom` on a `scroll` to let people zoom its child. The number is the most that the child grows, so this photo zooms up to four times its size:
+
+```contract
+component App:
+  state photo = "https://picsum.photos/id/10/1200/800"
+  view:
+    scroll height=300 -exact-max-zoom=4:
+      image photo width="100%" height="100%" object-fit="contain" alt="A lake between hills"
+```
+
+- A pinch zooms around the fingers. A double tap zooms to the point under the finger, and a second one returns to the full photo. With Reduce Motion the double tap changes the size at once. In a browser, Control with the wheel and a pinch on a trackpad zoom too.
+- The `scroll` moves over the enlarged photo. While the photo is smaller than the `scroll`, it stays in the middle.
+- In a [row of pages](#rest-on-a-card-or-a-page), a swipe turns the page. On an enlarged photo, a swipe moves the photo first, and a swipe that begins at its edge turns the page.
+- Put one element in the `scroll`. To zoom a photo together with its caption, put both in a `column`. The `scroll` moves and scales that element, so give it no `transform`, `translate`, `rotate`, `scale` or `gesture`.
+- A new image source starts again at the full size.
+- Two taps on a button, a link or a field inside press it and do not zoom. To turn the double tap off everywhere, set `touch-action="manipulation"` on the `scroll`.
+- TalkBack offers "Zoom in" and "Zoom out" as actions of the photo.
+- On Android a `scroll` action receives positions within the size before the zoom.
+
+`exact check` refuses `-exact-max-zoom` for iOS, macOS, Linux and Windows. On iOS, use [`gesture="photo-transform(...)"`](motion.md#gestures). On the others, let a button give the photo a larger `width` and `height`.
+
 ### Open a sideways scroll at its end
 
 On the web, iOS, macOS and Android, set `scroll-start="end"` on a sideways `scroll` to open it at its trailing edge. The newest week comes last in this chart, and the chart opens there:

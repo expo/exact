@@ -460,7 +460,7 @@ fn solve_simple_flex_items(
                     if let Some(cb) = cross_known {
                         probe_space.fixed[b] = Some((cb, Definite(true)));
                         probe_space.available[b] = Available::Definite(cb);
-                    } else if let Some(v) = offer {
+                    } else if let Some(v) = offer.filter(|_| b == 0 || c_definite[1]) {
                         // A non-stretched column item needs its fitted width before layout.
                         if b == 0 && !stretch {
                             return None;

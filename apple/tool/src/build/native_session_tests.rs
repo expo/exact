@@ -419,6 +419,24 @@ fn seeded_host_commands_work_with_a_plan_that_has_no_commands_yet() {
 }
 
 #[test]
+fn reloading_a_document_needs_the_command_drain() {
+    let plan = contract::compile(
+        r#"component App:
+  action again:
+    reload("chapter")
+  view:
+    column:
+      button "Again" press=again
+      iframe "/chapter.html" id="chapter" sandbox=""
+"#,
+    )
+    .unwrap();
+    let missing = refusals(host_without("command_drain"), &plan);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(missing[0].0, "command_drain");
+}
+
+#[test]
 fn a_focus_command_for_a_box_needs_the_command_drain() {
     let plan = contract::compile(
         r#"component App:

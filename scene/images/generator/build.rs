@@ -614,6 +614,7 @@ fn main() {
         "text_language",
         "scroll_clip",
         "hover_look",
+        "scroll_zoom",
         "tier2_text",
     ] {
         println!("cargo:rustc-check-cfg=cfg(exact_{cfg})");
@@ -741,7 +742,7 @@ fn main() {
     select_standalone(&mut table, |name| !runtime.native && optional::named(name));
     runtime.filter(&mut table);
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-        for feature in ["sdui", "text_language", "scroll_clip", "hover_look"] {
+        for feature in ["sdui", "text_language", "scroll_clip", "hover_look", "scroll_zoom"] {
             if !optional::named(feature) {
                 omit(&mut table, &["tables"], feature);
             }
@@ -855,27 +856,6 @@ impl Runtime {
 }
 
 #[cfg(test)]
-pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
-    select_geometry(&mut source, cfg!(exact_geometry_observers));
-    let mut selected = runtime.catalogue(&source);
-    omit(&mut selected, &["tables"], "audio");
-    omit(&mut selected, &["tables", "records"], "field_decorations");
-    #[cfg(not(exact_access_sets))]
-    omit(&mut selected, &["tables"], "access_sets");
-    omit(&mut selected, &["tables"], "hatches");
-    runtime.filter(&mut selected);
-    #[cfg(all(target_os = "android", not(exact_sdui)))]
-    omit(&mut selected, &["tables"], "sdui");
-    #[cfg(all(target_os = "android", not(exact_text_language)))]
-    omit(&mut selected, &["tables"], "text_language");
-    #[cfg(all(target_os = "android", not(exact_scroll_clip)))]
-    omit(&mut selected, &["tables"], "scroll_clip");
-    #[cfg(all(target_os = "android", not(exact_hover_look)))]
-    omit(&mut selected, &["tables"], "hover_look");
-    runtime.reader_table(selected)
-}
-
-#[cfg(test)]
 pub(crate) fn android_reader_from_source(source: Value, runtime: &Runtime) -> (String, String) {
     codegen_kotlin::generate(
         &selected_android(source, runtime),
@@ -947,6 +927,8 @@ fn select_standalone(table: &mut Value, selected: impl Fn(&str) -> bool) {
 }
 
 mod optional;
+#[cfg(test)]
+pub(crate) use optional::selected_android;
 
 fn generate_tier2_headers(source: &Value) {
     let base = vector_build::select(source, false, 0);

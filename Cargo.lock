@@ -1937,6 +1937,7 @@ dependencies = [
  "exact-pkg-media",
  "exact-pkg-notifications",
  "exact-pkg-passkeys",
+ "exact-pkg-webview",
  "exact-plan",
  "exact-scene",
  "exact-scene-images",

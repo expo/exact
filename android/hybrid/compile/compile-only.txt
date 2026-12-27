@@ -78,6 +78,7 @@ SceneOverflowStubKt.class
 ScrollClipStubKt.class
 ScrollDragsStubKt.class
 ScrollSnapStubKt.class
+ScrollZoomStubKt.class
 SelectMenuStubKt.class
 SettingsStubKt.class
 ShapedSelectionStubKt.class
