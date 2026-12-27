@@ -25,7 +25,12 @@ private const val FIELDS = "android.provider.extra.PICK_CONTACTS_REQUESTED_DATA_
 private const val SYSTEM = "android.intent.extra.USE_SYSTEM_CONTACTS_PICKER"
 private val DATA = listOf("lookup", "display_name", "mimetype", "data1")
 
-private data class Person(val name: List<String>, val email: List<String>, val tel: List<String>)
+private data class Person(
+    val name: List<String>,
+    val email: List<String>,
+    val tel: List<String>,
+    val address: List<List<Any>> = emptyList(),
+)
 
 /** One call. The person chooses `rows`, or closes the picker without a choice. */
 private class Pick(val properties: List<String>, val multiple: Boolean? = null, val rows: Cursor? = null) {
@@ -57,9 +62,11 @@ private class Pick(val properties: List<String>, val multiple: Boolean? = null, 
         val value = Arguments(reply.get(10, TimeUnit.SECONDS))
         fun texts() = value.list(9, value::text)
         return value.list(9) {
-            value.record(3) {
+            value.record(4) {
+                // A record holds its fields in alphabetical order, so an address starts with its line and its city.
+                val address = value.list(9) { value.record(6) { listOf(texts()) + List(5) { value.text() } } }
                 val email = texts()
-                Person(email = email, name = texts(), tel = texts())
+                Person(email = email, name = texts(), tel = texts(), address = address)
             }
         }.also { value.end() }
     }
@@ -101,6 +108,29 @@ fun main() {
     same(checkNotNull(closed.asked).extras, mapOf(SYSTEM to true, Intent.EXTRA_ALLOW_MULTIPLE to false, FIELDS to arrayListOf("name")))
     check(runCatching { Pick(emptyList()).people() }.isFailure) { "a pick without a property opened" }
 
+    val postal = Cursor(
+        DATA + listOf("data4", "data7"),
+        listOf("a", "Ada", "address", null, "Main St", "Springfield"),
+        listOf("a", "Ada", "address", "Oak St", "Oak St", null),
+        listOf("a", "Ada", "address", "3 Elm St\nShelbyville", null, null),
+        listOf("a", "Ada", "address", null, null, null),
+    )
+    val addresses = Pick(listOf("address"), rows = postal)
+    same(
+        addresses.people().single(),
+        Person(
+            emptyList(), emptyList(), emptyList(),
+            listOf(
+                listOf(listOf("Main St"), "Springfield", "", "", "", ""),
+                listOf(listOf("Oak St"), "", "", "", "", ""),
+                // Without parts, the whole address is its lines. A row without text is no address.
+                listOf(listOf("3 Elm St", "Shelbyville"), "", "", "", "", ""),
+            ),
+        ),
+    )
+    same(addresses.asked?.action, "android.provider.action.PICK_CONTACTS")
+    same(addresses.asked?.extras?.get(FIELDS), arrayListOf("address"))
+
     Build.VERSION.SDK_INT = 36
     for ((properties, rows) in mapOf(
         listOf("name", "email", "tel") to "phones", listOf("name", "email") to "emails", listOf("name") to "contacts",
@@ -109,6 +139,21 @@ fun main() {
         same(pick.people(), emptyList<Person>())
         same(pick.asked?.action to pick.asked?.data, Intent.ACTION_PICK to Uri(rows))
     }
+    val home = Cursor(
+        DATA + listOf("data4", "data5", "data6", "data7", "data8", "data9", "data10"),
+        listOf("a", "Ada", "address", "1 Main St", "1 Main St\nApt 2", "PO Box 3", null, "Springfield", "IL", "62701", "US"),
+    )
+    val sent = Pick(listOf("address"), rows = home)
+    same(
+        sent.people(),
+        listOf(
+            Person(
+                emptyList(), emptyList(), emptyList(),
+                listOf(listOf(listOf("1 Main St", "Apt 2", "PO Box 3"), "Springfield", "US", "", "62701", "IL")),
+            ),
+        ),
+    )
+    same(sent.asked?.data, Uri("addresses"))
     val name = Cursor(listOf("lookup", "display_name"), listOf("a", "Ada"))
     same(Pick(listOf("name"), rows = name).people(), listOf(Person(listOf("Ada"), emptyList(), emptyList())))
 }

@@ -117,7 +117,7 @@ pub(super) fn bridges(
         (
             "KeyframesNative",
             exact_core_link::plan_uses_entry_keyframes(plan),
-            &["play"],
+            &["play", "fill"],
         ),
         ("KeyframesStubKt", false, &[]),
         (

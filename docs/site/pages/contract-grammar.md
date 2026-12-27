@@ -1611,7 +1611,7 @@ component App:
         text("Remember me")
 ```
 
-Linux refuses the `::slider-track` in this example. iOS, macOS and Android accept it and keep the look of their own sliders.
+Linux refuses the `::slider-track` in this example. Android draws the track 6 px high. iOS and macOS accept the block and keep the look of their own sliders.
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
@@ -1623,7 +1623,7 @@ Linux refuses the `::slider-track` in this example. iOS, macOS and Android accep
 | `::slider-thumb` | A range `input` | `width`, `background-color`, `box-shadow`, `transition` | Web, iOS, macOS, Android |
 | `::color-swatch` | A colour `input` | `border-width`, `border-radius` | Web, iOS, macOS, Android |
 
-Only the web draws `::selection`, the slider parts and `::color-swatch`. The other hosts in the table accept these parts without drawing them.
+Only the web draws `::selection` and `::color-swatch`. The slider parts are drawn on the web and Android, where Android leaves out the `box-shadow` and `transition` of the thumb. The other hosts in the table accept these parts without drawing them.
 
 Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`), and `transition` on `::slider-thumb` accepts a single easing transition on `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` set the shadow of the thumb in those states.
 

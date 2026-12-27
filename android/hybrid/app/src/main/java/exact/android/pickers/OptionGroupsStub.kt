@@ -5,4 +5,4 @@ import android.view.Menu
 
 internal const val OPTION_GROUPS = false
 
-internal inline fun Menu.addSections(choices: Choices) {}
+internal inline fun Menu.addSections(choices: Choices, title: (Choice) -> CharSequence) {}
