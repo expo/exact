@@ -78,6 +78,8 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::CompositionStart => EventKind::Compositionstart,
         NativeEvent::CompositionEnd => EventKind::Compositionend,
         NativeEvent::AtomPress => EventKind::Atompress,
+        NativeEvent::Playing => EventKind::Playing,
+        NativeEvent::Waiting => EventKind::Waiting,
         NativeEvent::Play => EventKind::Play,
         NativeEvent::Pause => EventKind::Pause,
         NativeEvent::Ended => EventKind::Ended,

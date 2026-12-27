@@ -121,6 +121,7 @@ pub(crate) const WITHIN: &str = "FocusEvent.within";
 /// What saves a canvas picture on the web, where an app writes no file by path.
 pub(crate) const CANVAS_FILE: &str =
     "Call `toBlob` on the canvas in the app's own browser module, and save the blob it gives";
+const CAPTURE: &str = "the web sends no capture event. Call `toBlob` on the canvas in the app's own browser module, and save the blob it gives";
 const FOCUS_IDS: &str = "[e.target.id??'',e.relatedTarget?.id||null]";
 
 #[rustfmt::skip]
@@ -211,7 +212,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Atompress => Disposition::Lowered(Lowered { dom: "atompress", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Listener }),
         E::Newwindow => Disposition::Refused("newwindow needs its own web delivery mechanism"),
         E::Download => Disposition::Refused("download needs its own web delivery mechanism"),
-        E::Capture => Disposition::Refused(CANVAS_FILE),
+        E::Capture => Disposition::Refused(CAPTURE),
         E::Userpromptopened => Disposition::Refused("userpromptopened needs its own web delivery mechanism"),
         E::Enterpictureinpicture => Disposition::Lowered(Lowered { dom: "enterpictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Leavepictureinpicture => Disposition::Lowered(Lowered { dom: "leavepictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),

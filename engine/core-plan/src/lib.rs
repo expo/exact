@@ -117,13 +117,16 @@ const VIDEO_PICTURE: bool = cfg!(any(
     exact_video_picture,
     not(any(exact_core_product, target_os = "android"))
 ));
-/// Whether this product can draw the system's colour well, as UIKit and AppKit do.
-pub const COLOR_WELLS: bool = cfg!(all(
-    exact_native,
-    not(target_os = "linux"),
-    any(
-        exact_color_input,
-        not(any(exact_core_product, exact_android_canvas))
+/// Whether this product can draw the system's colour well, as UIKit, AppKit and GTK do.
+pub const COLOR_WELLS: bool = cfg!(any(
+    feature = "color-wells",
+    all(
+        exact_native,
+        not(target_os = "linux"),
+        any(
+            exact_color_input,
+            not(any(exact_core_product, exact_android_canvas))
+        )
     )
 ));
 /// Whether a reveal can run an action with its result (LLP 1070.000 §1).
@@ -1070,7 +1073,8 @@ impl Links {
                 .or_else(|| metadata(support::CAPTURE_ROWS && host == AdmissionHost::AndroidCanvas && key == "handlers.event.capture"))
                 .or_else(|| metadata(image_errors && key == "handlers.event.error"))
                 .or_else(|| metadata(players
-                    && native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)))
+                    && (native_tables::PLAYER_EVENTS.iter().any(|row| row.1 == key)
+                        || uikit && native_tables::BUFFER_EVENTS.iter().any(|row| row.1 == key))))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && VIDEO_PICTURE
                     && native_tables::PICTURE_EVENTS.iter().any(|row| row.1 == key)))
                 .or_else(|| (routes && key == "command.stopPropagation").then_some(Lower::Metadata))

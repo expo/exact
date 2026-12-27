@@ -115,7 +115,6 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::ControlChange
             | NativeEvent::FileCancel
             | NativeEvent::FileError
-            | NativeEvent::Capture
             | NativeEvent::MarkedInput
             | NativeEvent::CompositionStart
             | NativeEvent::CompositionEnd
@@ -155,6 +154,9 @@ fn legacy_native_identity_matrix() {
             | NativeEvent::Ended
             | NativeEvent::MediaError
             | NativeEvent::TimeUpdate
+            | NativeEvent::Capture
+            | NativeEvent::Waiting
+            | NativeEvent::Playing
             | NativeEvent::DurationChange
             | NativeEvent::PictureEnter
             | NativeEvent::PictureLeave
