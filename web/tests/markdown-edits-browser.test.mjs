@@ -511,6 +511,14 @@ test.each(engines)('%s: a block handle works in a dialog over an inert page and 
     await handle.click();
     await page.getByRole('menuitem',{name:'Move block down'}).click();
     expect(await field.evaluate(n=>[n.value,n.closest('[popover]').matches(':popover-open')])).toEqual(['Second\n\nFirst',true]);
+    // The host can remove the controls with the same DOM operation as any other element.
+    expect(await handle.evaluate(button=>{
+      const panel=button.parentElement,status=panel.parentElement.querySelector('[role=status]');
+      panel.remove();
+      status.remove();
+      return panel.isConnected||status.isConnected;
+    })).toBe(false);
+    await handle.waitFor();
     await page.keyboard.press('Escape');
     await until(async()=>await handles()===0,'removed handle');
   }),30000);

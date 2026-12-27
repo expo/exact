@@ -50,11 +50,8 @@ if(matchMedia('(any-hover:hover)').matches){
     close();
     if(panel.matches(':popover-open'))panel.hidePopover();
   }
-  // In a dialog or popover the app draws the elements around the panel and removes each one without a row.
-  const detach=()=>{
-    for(const node of [panel,status])node.parentNode?.removeChild(node);
-  };
-  panel.remove=status.remove=()=>{};
+  // The editor owns these children even when the app redraws the dialog or popover.
+  panel._blockHandle=status._blockHandle=true;
   function reset(){
     field=null;
     cancel();
@@ -65,7 +62,8 @@ if(matchMedia('(any-hover:hover)').matches){
   }
   function hide(){
     reset();
-    detach();
+    panel.remove();
+    status.remove();
   }
   const valid=()=>liveReader&&canMove(field)&&field.value===source&&r.contains(field)&&
     !field.closest('[inert]')&&field.getClientRects().length;
