@@ -26,7 +26,7 @@ internal const val FIELD_MOTION = NODE_TRANSFORMS || LAYOUT_MOTION
 
 // Walk from the editor toward the surface. Each viewport clips in editor
 // coordinates, before its own position is added to the running origin.
-/** With [open] the box itself cuts nothing, only what is around it. */
+/** With [open] the caller clips on the canvas in each ancestor’s own coordinates. */
 internal class FieldPlacement(val turns: Boolean = false, private val open: Boolean = false) {
     var x = 0f
     var y = 0f
@@ -40,10 +40,10 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
     var port = 0
     var portX = 0f
     var portY = 0f
-    var left = if (open) Float.NEGATIVE_INFINITY else 0f
-    var top = left
-    var right = -left
-    var bottom = -left
+    var left = 0f
+    var top = 0f
+    var right = 0f
+    var bottom = 0f
 
     inline fun resolve(
         scene: SceneState, field: SceneNode, root: Int, density: Float,
@@ -56,10 +56,10 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
         x = 0f
         y = 0f
         port = 0
-        left = if (open) Float.NEGATIVE_INFINITY else 0f
-        top = left
-        right = if (open) Float.POSITIVE_INFINITY else field.width
-        bottom = if (open) Float.POSITIVE_INFINITY else field.height
+        left = 0f
+        top = 0f
+        right = field.width
+        bottom = field.height
         var node = field
         for (depth in 0 until scene.nodes.size) {
             // The scene can turn a box in an app that has none of these.
@@ -143,6 +143,7 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
     fun around(l: Float, t: Float, r: Float, b: Float): RectF = bounds(l, t, r, b, ::shown)
 
     private fun intersect(l: Float, t: Float, w: Float, h: Float) {
+        if (open) return
         if (turn == 0f) {
             // Every frame that moves a field comes here, so this makes no objects. A negative factor swaps the edges.
             val x1 = (l - x) / scale

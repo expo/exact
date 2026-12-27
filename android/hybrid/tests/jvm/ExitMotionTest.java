@@ -267,11 +267,14 @@ final class ExitMotionTest {
 
     /** A page with fields, which are views above the canvas. */
     private static final class Fields {
-        final ExitMotionTest trial = new ExitMotionTest();
+        final ExitMotionTest trial;
         final FieldScrollLayout page = new FieldScrollLayout(new Context());
         final ExactFieldHost host;
 
-        Fields() {
+        Fields() { this(1); }
+
+        Fields(float density) {
+            trial = new ExitMotionTest(density);
             page.addView(trial.canvas);
             host = new ExactFieldHost(new Context(), "test", page, trial.scene, trial.canvas, () -> true, null,
                 (i, r, g, v, s, done) -> {}, (i, r, g, v, s, done) -> {}, (i, r, g, focus) -> Unit.INSTANCE, () -> false);
@@ -365,6 +368,43 @@ final class ExitMotionTest {
         var inPanel = corners(fields.trial.at(100), "clipOutPath").stream().map(Math::round).toList();
         same(List.of(60, 110, 60, 10, 80, 10, 80, 110), inPanel, "the same place in the panel");
         same(null, fields.over(300), "the exit is over");
+    }
+
+    private static void clipsBeforeTurning() {
+        var fields = new Fields();
+        var trial = fields.trial;
+        fields.field(6, 1, 60, 40);
+        var root = trial.scene.getNodes().get(1);
+        root.setChildren(new int[]{6, 2});
+        root.setClipEnabled(true);
+        root.setClipW(95);
+        root.setClipH(100);
+        trial.turn(2, 0, 45);
+        trial.remove(2, new int[]{4}, 3);
+        var over = fields.over(100);
+        same(null, fields.over(300), "the exit is over");
+        var clips = over.ops.stream().filter(op -> op.op.equals("clipRect") || op.op.equals("rotate")).toList();
+        same(2, clips.size(), "one clip and one turn");
+        same(List.of("clipRect", 95f, "rotate", 45f),
+                List.of(clips.get(0).op, clips.get(0).r, clips.get(1).op, clips.get(1).l),
+                "the ancestor cuts in its own axes");
+    }
+
+    private static void bothHalvesStartOnTheSamePixel() {
+        var fields = new Fields(2.75f);
+        var trial = fields.trial;
+        fields.field(5, 2, 40, 10);
+        trial.scene.getNodes().get(2).setY(30.25f);
+        trial.scene.getNodes().get(3).setLayoutSample$main(new double[]{10, 10.25, 50, 20});
+        trial.turn(3, 0.25f, 0);
+        trial.remove(2, new int[]{4, 5}, 3);
+        var page = trial.at(0);
+        var over = fields.over(0);
+        var picture = pictures(page).get(0);
+        var below = stands(page, page.drawn.get(picture));
+        var above = stands(over, over.drawn.get(picture));
+        same(null, fields.over(300), "the exit is over");
+        same(below, above, "the exit lines up across the field");
     }
 
     private SceneNode list() {
@@ -534,6 +574,8 @@ final class ExitMotionTest {
         startsTurnedAsItWas();
         passesOverTheFieldsBeforeIt();
         turnsWithItsBoxOverAField();
+        clipsBeforeTurning();
+        bothHalvesStartOnTheSamePixel();
         staysInItsListOverAField();
         passesOverTheFieldsOfItsList();
         clearsEachCanvas();
