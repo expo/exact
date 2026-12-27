@@ -437,7 +437,7 @@ extension NowPlayingArtwork {
 
 extension StoryPlayback {
   fileprivate func checkCoverRetry(_ assets: URL) throws {
-    let player = AVPlayer(url: assets.appendingPathComponent("clip.mp4"))
+    let player = AVPlayer(url: assets.appendingPathComponent("chapter.wav"))
     let item = player.currentItem
     let commands = MPRemoteCommandCenter.shared()
     let info = MPNowPlayingInfoCenter.default()
@@ -445,7 +445,7 @@ extension StoryPlayback {
       info.nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
     }
     func show(_ path: String) {
-      _ = source("clip.mp4\0Story\0\0\0https://picture.test/\(path)", 128)
+      _ = source("chapter.wav\0Story\0\0\0https://picture.test/\(path)", 128)
       follow(player)
     }
     player.play()
@@ -542,6 +542,7 @@ struct BackgroundPlayback {
       .write(to: assets.appendingPathComponent("cover.png"))
     AudioPlayer().checkDuration(assets.appendingPathComponent("clip.mp4"))
     checkSourcePaths()
+    try silence(seconds: 120, at: assets.appendingPathComponent("chapter.wav"))
     try checkRemoteArtwork(assets)
     SceneVideoView(frame: .zero).checkVideo()
     let audio = SceneAudioView()
@@ -549,7 +550,6 @@ struct BackgroundPlayback {
     audio.startStory()
     audio.audio.checkPausedSeek()
     audio.stop()
-    try silence(seconds: 120, at: assets.appendingPathComponent("chapter.wav"))
     AudioPlayer().checkRemoteSeek()
     let targets = Activations()
     autoreleasepool {
