@@ -144,8 +144,12 @@ internal class MapSurface(context: Context, events: ExactNativeEvents) : MapMark
         val rest = super.layers(props)
         return {
             sets = next.map { (place, color, filter) ->
-                val old = before.find { it.src to it.cluster == place }
-                (old ?: Points(place.first, place.second).also(::load)).also { it.color = color; it.filter = filter }
+                val same = before.find { it.src == place.first }
+                val set = same?.takeIf { it.cluster == place.second } ?: Points(place.first, place.second).also {
+                    it.spots = same?.spots
+                    if (it.spots == null) load(it)
+                }
+                set.also { it.color = color; it.filter = filter }
             }
             for (old in before - sets.toSet()) {
                 old.gone = true

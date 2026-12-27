@@ -160,6 +160,12 @@ fun main() {
     library.load(next)
     check(next.layers.map { it.id } == listOf("exact-line-x", id, "$id-count")) { "a new style lost the points" }
 
+    // Without circles, the same points come at once.
+    show(points("places"))
+    val alone = next.sources.singleOrNull() as GeoJsonSource?
+    check(alone != null && !alone.options.cluster && ids(alone) == listOf("a", "b", "c")) { "another grouping reads the file again" }
+    show(places)
+
     // A second file, one that is wrong and one that is not there.
     show("$places,${points("more")}")
     arrive()

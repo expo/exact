@@ -1026,6 +1026,57 @@ component App:
     }
 }
 
+/// The level of the map of an app that shows no points, and whether its plan names their records.
+fn map_without_points(
+    name: &str,
+    child: &str,
+    target: &str,
+) -> (exact_module_schema::local::maps::Level, bool) {
+    let app = App::new(name);
+    app.write("app.json", r#"{"app":{"id":"example.shops","name":"Shops"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#);
+    app.write(
+        "assets/shops.geojson",
+        r#"{"type":"FeatureCollection","features":[]}"#,
+    );
+    let source = r#"use Map, MapCenter from "@exact/maps"
+component App:
+  state points = 100
+  view:
+    column:
+      map center=MapCenter(latitude=1, longitude=2) zoom=12 width=300 height=320CHILD
+      text `Earn ${points} points`
+"#;
+    app.write("app.contract", &source.replace("CHILD", child));
+    let path = app.0.join("app.contract");
+    let mut session = contract::CompileSession::default();
+    let checked = session.check_target(&path, Some(target), &mut Default::default());
+    let contract::PortCompiled::Ordinary(plan, map) = checked.unwrap() else {
+        unreachable!("the app has no port");
+    };
+    contract::check_plan_target(&plan, target, Some(&map), &path).unwrap();
+    let named = plan.strings.iter().any(|s| s.contains("MapFilter"));
+    (exact_module_schema::local::maps::Level::of(&plan), named)
+}
+
+#[test]
+fn points_in_a_branch_that_never_shows_link_no_code() {
+    let child = ":\n        if false:\n          map-points src=\"assets/shops.geojson\"";
+    for target in ["ios", "macos", "android", "web"] {
+        let (level, _) = map_without_points("map-points-hidden", child, target);
+        assert_eq!(
+            level,
+            exact_module_schema::local::maps::Level::Camera,
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn the_word_points_brings_no_records_of_points() {
+    let (_, named) = map_without_points("map-points-word", "", "web");
+    assert!(!named);
+}
+
 fn conditional_markers(name: &str, declarations: &str, members: &str) {
     let app = App::new(name);
     app.write(

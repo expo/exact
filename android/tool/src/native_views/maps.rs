@@ -4,6 +4,7 @@ use super::{libraries::Libraries, protocol, Result};
 use exact_core_plan::BindingKey;
 use exact_module_schema::local::maps::Level;
 use exact_module_schema::{local, ModuleSchema};
+use exact_schema::PropId;
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, collections::BTreeMap, path::Path};
 
@@ -78,16 +79,22 @@ pub(super) fn points(plan: &exact_plan::Plan, config: &serde_json::Value) -> Res
     if Level::of(plan) != Level::Points {
         return Ok(());
     }
-    let props = plan.nodes.iter().flat_map(|node| node.bindings.iter());
-    let props = props
-        .map(|id| plan.binding(id))
-        .filter(|b| b.is_prop(exact_schema::PropId::NativeViewProps));
-    for code in props.flat_map(|b| exact_plan::bytecode::instructions(plan.code(b.expr)).flatten())
-    {
-        if code.op != exact_plan::Opcode::Str {
-            continue;
-        }
-        let name = plan.str(exact_plan::StrId(code.args[0] as u32));
+    let mut views = plan.views.iter();
+    let map = views.find(|view| plan.str(view.package) == local::MAPS_PROVIDER);
+    let tag = map.map(|view| plan.str(view.tag));
+    let strings = |node: exact_plan::NodesRow, prop| {
+        let bindings = node.bindings.iter().map(|id| plan.binding(id));
+        let code = bindings
+            .filter(move |b| b.is_prop(prop))
+            .flat_map(|b| exact_plan::bytecode::instructions(plan.code(b.expr)).flatten());
+        code.filter(|code| code.op == exact_plan::Opcode::Str)
+            .map(|code| plan.str(exact_plan::StrId(code.args[0] as u32)))
+    };
+    let maps = plan
+        .nodes
+        .iter()
+        .filter(|&node| strings(node, PropId::NativeViewModuleName).any(|name| Some(name) == tag));
+    for name in maps.flat_map(|node| strings(node, PropId::NativeViewProps)) {
         let file = Path::new(name).extension().and_then(|ext| ext.to_str());
         if name.starts_with("assets/") && matches!(file, Some("geojson" | "json")) {
             packed(config, name)?;

@@ -1256,12 +1256,21 @@ impl Loader<'_, '_> {
         }
         let mut shared = HashSet::new();
         // The plan holds every record of the map. An app that names no points goes without theirs.
-        let points = (self.sources.origins.iter().zip(&self.sources.texts))
-            .filter(|(origin, _)| !matches!(origin, Origin::Pinned(_)))
-            .any(|(_, text)| {
-                ["points", "MapPoints", "MapFilter"]
+        let maps = exact_module_schema::local::MAPS_PROVIDER;
+        let map = self.sources.views.values().find(|v| v.package == maps);
+        let places = |node: &contract_syntax::Node| {
+            matches!(node, contract_syntax::Node::Element { tag, attrs, .. } if tag == "map-points"
+                || map.is_some_and(|m| m.tag == *tag) && attrs.iter().any(|a| a.name == "points"))
+        };
+        let points = (self.units.iter().zip(&self.sources.origins))
+            .zip(&self.sources.texts)
+            .filter(|((_, origin), _)| !matches!(origin, Origin::Pinned(_)))
+            .any(|((unit, _), text)| {
+                let mut components = unit.file.components.iter();
+                ["MapPoints", "MapFilter"]
                     .iter()
                     .any(|name| text.contains(name))
+                    || components.any(|c| contract_syntax::Node::walk(&c.view).any(places))
             });
         for (unit, origin) in self.units.iter_mut().zip(&self.sources.origins) {
             if !points

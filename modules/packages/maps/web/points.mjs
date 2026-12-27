@@ -57,15 +57,24 @@ class PointsView extends MapView {
       this.events.emit('unavailable', error.message);
       return;
     }
+    this.next = next;
+    super.setProps(props);
+    for (const set of this.sets.values()) if (!set.load) this.load(set);
+  }
+
+  // The first step of the map after it has accepted all props.
+  setCamera(...camera) {
     const before = this.sets;
-    this.sets = next;
+    const next = this.sets = this.next;
     for (const [src, set] of before ?? []) {
       const now = next.get(src);
       if (now?.cluster === set.cluster) next.set(src, Object.assign(set, now));
-      else this.drop(set);
+      else {
+        this.drop(set);
+        if (now && set.points) Object.assign(now, { points: set.points, load: set.load });
+      }
     }
-    super.setProps(props);
-    for (const set of this.sets.values()) if (!set.load) this.load(set);
+    super.setCamera(...camera);
   }
 
   address(src) {
@@ -94,7 +103,8 @@ class PointsView extends MapView {
     for (const set of this.sets.values()) {
       if (!set.points) continue;
       const id = 'exact-points-' + set.src;
-      const { property, values } = set.filter ?? {};
+      const { property } = set.filter ?? {};
+      const values = [...new Set(set.filter?.values)].sort();
       const filter = set.filter && JSON.stringify([property, values]);
       const source = map.getSource(id);
       if (!source || set.drawn !== filter) {

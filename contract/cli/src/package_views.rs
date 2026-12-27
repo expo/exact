@@ -530,6 +530,7 @@ pub(crate) fn map_level(
                 nodes.extend(if *test { then } else { otherwise });
                 continue;
             }
+            Node::Element { tag: name, .. } if name == "map-points" => return Level::Points,
             Node::Element {
                 tag: name,
                 attrs,
@@ -541,9 +542,7 @@ pub(crate) fn map_level(
                     _ => true,
                 };
                 let has = |names: &[&str]| attrs.iter().any(|a| names.contains(&a.name.as_str()));
-                let points =
-                    |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "map-points");
-                if has(&["points"]) || Node::walk(children).any(points) {
+                if has(&["points"]) {
                     return Level::Points;
                 }
                 if children.iter().any(live) || has(&["markers", "polygons", "polylines"]) {

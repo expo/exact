@@ -367,6 +367,7 @@ export default {
     }
     on(event, handler) { this[event] = handler }
     setStyle(url) {
+      this.style = url
       if (url === '/style.json') queueMicrotask(this['style.load'])
     }
     jumpTo({padding, ...camera}) {
@@ -385,7 +386,10 @@ export default {
         setData(next) { this.data = next; this.geometry = next.geometry; this.writes++ },
         getClusterExpansionZoom: async id => id})
     }
-    getSource(id) { return this.sources.get(id) }
+    getSource(id) {
+      if (!this.style) throw TypeError('the map has no style')
+      return this.sources.get(id)
+    }
     removeSource(id) { this.sources.delete(id) }
     addLayer(layer) { this.layers.push(layer) }
     removeLayer(id) { this.layers = this.layers.filter(layer => layer.id !== id) }
@@ -1353,6 +1357,47 @@ test('every map reads a file of points as the shared table says', async () => {
   }
   const said = [/^unavailable,assets\/a\.geojson: /, /no file of the app/, /^unavailable,https:/, /light-dark/, /its own src/];
   for (const [index, pattern] of said.entries()) expect(read.told[index]).toMatch(pattern);
+});
+
+test('points stay through a refused update and a new grouping', async () => {
+  const src = 'assets/places.geojson';
+  const id = 'exact-points-' + src;
+  await openUrl(`http://127.0.0.1:${server.port}/points/?kept`, `window.metro?.getSource('${id}')`);
+  const result = await evaluate(`(async () => {
+    const loaded = part => performance.getEntriesByType('resource').find(r => r.name.includes(part)).name;
+    const { roster } = await import(loaded('/exact-pkg/local/maps/'));
+    const images = {'${src}': loaded('.geojson')};
+    const emitted = [];
+    const make = props => new roster.Map.view({element: document.body, props, implementation: {styleUrl: '/style.json', images},
+      events: {emit: (...args) => emitted.push(args)}});
+    const props = (more, latitude = 0) => ({center: {latitude, longitude: 0}, zoom: 1,
+      points: more && [{src: '${src}', cluster: true, color: '#a92d21', ...more}]});
+    const view = make(props({}));
+    const until = async done => { for (let i = 0; !done() && i < 200; i++) await new Promise(r => setTimeout(r, 10)) };
+    await until(() => view.map.getSource('${id}'));
+    const source = view.map.getSource('${id}');
+    const color = () => view.map.getLayer('${id}')?.paint['circle-color'];
+    for (const wrong of [props(undefined, 91), props({cluster: false, color: '#000000'}, 91)]) view.setProps(wrong);
+    view.draw();
+    const refused = [emitted.length, view.map.getSource('${id}') === source, color()];
+    const filter = values => props({filter: {property: 'kind', values}});
+    for (const values of [['cafe', 'pier'], ['pier', 'cafe', 'cafe']]) view.setProps(filter(values));
+    const writes = source.writes;
+    let reads = 0;
+    const { fetch } = window;
+    window.fetch = (...args) => { reads++; return fetch(...args) };
+    view.setProps(props({cluster: false}));
+    const grouped = [view.map.getSource('${id}')?.cluster, view.map.getSource('${id}')?.data.features.length, reads];
+    window.fetch = fetch;
+    view.destroy();
+    let first;
+    try { make(props({}, 91)) } catch (error) { first = error.message }
+    return {refused, writes, grouped, first};
+  })()`);
+  expect(result).toEqual({
+    refused: [2, true, 'rgba(169,45,33,1)'], writes: 1, grouped: [false, 4, 0],
+    first: 'MapCoordinate needs latitude in [-90,90] and longitude in [-180,180]',
+  });
 });
 
 test('standard map children retain the panned camera and price', async () => {

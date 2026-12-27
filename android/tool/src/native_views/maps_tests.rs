@@ -107,6 +107,33 @@ fn a_file_of_points_has_to_be_in_the_app() {
         }
     }
     assert_eq!(records.len(), 2, "the record leaves the points out");
+
+    // A path that another native view gets is not the map's to check.
+    let listed = r#"["assets/places.geojson"]"#;
+    let app = app(&dir.path().join("two"), "points.contract", STYLE, listed);
+    let edit = |file: &str, from: &str, to: &str| {
+        let text = fs::read_to_string(app.join(file)).unwrap();
+        assert_eq!(text.matches(from).count(), 1, "{file}: {from}");
+        fs::write(app.join(file), text.replace(from, to)).unwrap();
+    };
+    fs::create_dir_all(app.join("modules/film/android")).unwrap();
+    let module = "module:\n  view film-box:\n    prop src: string\n";
+    fs::write(app.join("modules/film/module.contract"), module).unwrap();
+    let kotlin = "package exact.local.film\n// fun exactModule(\n";
+    fs::write(app.join("modules/film/android/Film.kt"), kotlin).unwrap();
+    edit(
+        "app.json",
+        "\"@exact/maps\"]",
+        "\"@exact/maps\", \"local/film\"]",
+    );
+    edit(
+        "app.contract",
+        "component App:",
+        "use film-box from \"local/film\"\n\ncomponent App:",
+    );
+    let film = "      text selected\n      film-box src=\"assets/film.json\" height=40\n";
+    edit("app.contract", "      text selected\n", film);
+    check_manifests(&android_plan(&app), &app, 29).unwrap();
 }
 
 /// Each edit removes one rule of the view. The test refuses it with the message.
@@ -541,6 +568,12 @@ const POINT_SEEDS: &[(&str, &str, &str, &str)] = &[
         "                map?.style?.let { remove(old, it) }\n",
         "",
         "a file that left stayed",
+    ),
+    (
+        "MapPoints.kt",
+        "it.spots = same?.spots",
+        "",
+        "another grouping reads the file again",
     ),
     (
         "MapPoints.kt",
