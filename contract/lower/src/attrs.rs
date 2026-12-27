@@ -891,6 +891,13 @@ impl Lowerer<'_> {
                 );
             }
         }
+        if a.name == "truncationchange" && !tags::paragraph(tag) {
+            return err(
+                "lower-attr-tag",
+                format!("A `{tag}` cannot report `truncationchange`. Put it on the `text` or `p` that may lose words"),
+                a.span,
+            );
+        }
         // @ref LLP 1045 D3 — `none` or `markdown`, styling a `text`'s or a
         // `textarea`'s own string; another word did nothing.
         if a.name == "markup" {

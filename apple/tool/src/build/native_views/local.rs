@@ -56,7 +56,7 @@ pub struct Packages {
     pub views: bool,
     pub calls: bool,
     pub background_calls: bool,
-    /// A tap on a reminder can open a page.
+    /// A notification tap can open a page.
     pub(in crate::build) reminder_paths: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
@@ -104,6 +104,11 @@ pub fn shows_definitions(plan: &Plan) -> bool {
     plan.modules
         .iter()
         .any(|m| plan.str(m.package) == PROVIDER && plan.str(m.declared) == LOOK_UP)
+}
+
+/// Whether a linked provider calls the HTML sanitizer of the engine archive.
+pub fn writes_clipboard_html(plan: &Plan) -> bool {
+    local::sanitizes_clipboard(plan, local::clipboard::WRITE_HTML)
 }
 
 /// The engine of a collection has no entry for the commands of a browser tab.
@@ -555,6 +560,7 @@ fn resolve_packages(
         }
         result.receipt = Some(serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?);
     }
+    result.reminder_paths |= result.push_notifications();
     Ok(result)
 }
 
@@ -761,21 +767,32 @@ impl Packages {
     pub(in crate::build) fn link_notifications(
         &self,
         sandbox: bool,
+        plan: &Plan,
+        quiet: bool,
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) {
         let folder = root().join("modules/packages/notifications/swift");
+        if self.push_notifications() {
+            let environment = if sandbox { "sandbox" } else { "production" };
+            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
+            sources.push(folder.join("PushDelegate.swift"));
+            sources.push(folder.join("PushPresentation.swift"));
+            writeln!(registry, "let exactQuietPushWhenShown = {quiet}").unwrap();
+            let fallback = plan
+                .routes
+                .iter()
+                .position(|r| r.notfound)
+                .map_or_else(|| "nil".into(), |i| (i + 1).to_string());
+            writeln!(registry, "let exactPushRoutes = {}", plan.router.is_some()).unwrap();
+            writeln!(registry, "let exactPushNotFound: UInt32? = {fallback}").unwrap();
+        }
         if self.reminder_paths {
             sources.push(folder.join("ReminderTap.swift"));
             // `ModuleLaunch.swift` has the one launch method of the app delegate.
             if !self.launches() {
                 sources.push(folder.join("ReminderLaunch.swift"));
             }
-        }
-        if self.push_notifications() {
-            let environment = if sandbox { "sandbox" } else { "production" };
-            writeln!(registry, "let exactPushEnvironment = {environment:?}").unwrap();
-            sources.push(folder.join("PushDelegate.swift"));
         }
     }
 
@@ -1201,6 +1218,11 @@ impl Packages {
             registry.push_str("@_exported import ExactAppModules\n");
         }
         for provider in &self.providers {
+            // The C interface of the package's Rust, which the app's engine archive links.
+            let headers = provider.directory.with_file_name("swift/include");
+            if !local::app_owned(&provider.package) && headers.is_dir() {
+                search.extend(["-I".into(), headers.display().to_string()]);
+            }
             graph.frameworks(&provider.directory, ctx.sdk_name)?;
         }
         let mut libs = vec![];

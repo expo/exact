@@ -88,7 +88,10 @@ pub(in crate::desktop) fn compiled(
 ) -> (api::App, exact_plan::collection::CollectionPlan) {
     let fixture =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
-    std::fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
+    let manifest = root.join("app.json");
+    if !manifest.exists() {
+        std::fs::copy(fixture.join("app.json"), manifest).unwrap();
+    }
     let path = root.join("app.contract");
     std::fs::write(&path, source).unwrap();
     let compiled = contract::compile_path_collection_mapped(&path).unwrap();
@@ -1397,7 +1400,7 @@ fn seeded_a_status_row_presses_only_the_button_that_it_showed() {
         true,
     );
     let mut shown = Shown::open(root.path(), &channels);
-    let status = |t: Target| Action::Status(t.node, t.generation);
+    let status = |t: Target| Action::Status(0, t.node, t.generation);
     let keep = shown.find("Keep").unwrap();
     let turn = Action::Press(shown.find("Turn").unwrap());
     shown.behind([turn, status(keep)]);

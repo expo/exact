@@ -1119,7 +1119,7 @@ component App:
 
 fn shelf(files: bool) -> exact_plan::Plan {
     let target = if files {
-        r#"dropAccept="x-exact/file" drop=receive"#
+        r#"dropAccept="image/*, .csv" drop=receive"#
     } else {
         ""
     };
@@ -1257,6 +1257,13 @@ component App:
         "",
     );
     assert_eq!(selects(&files), [false; 3]);
+    let filtered = contract::compile(&files.replace("x-exact/file", "image/*, .csv")).unwrap();
+    let errors = crate::admit::admit_ios_plan(&filtered, &super::root().join("apps/hello"), false)
+        .unwrap_err();
+    assert!(
+        errors.iter().any(|r| r.message.contains("native iOS tab")),
+        "{errors:?}"
+    );
 }
 
 #[test]

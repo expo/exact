@@ -126,6 +126,12 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     Ok(())
 }
 
+#[test]
+#[ignore = "drives two fingers, a scroll and a sheet on an owned iOS simulator"]
+fn a_pointer_hold_has_one_end() -> Result<()> {
+    drag_test("gestures/pointer", "pointer", "testPointer")
+}
+
 fn drag_test(dir: &str, app: &str, test: &str) -> Result<()> {
     let source = root()
         .join("apple/tool/tests")
