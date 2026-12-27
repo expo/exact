@@ -169,6 +169,23 @@ fn each_file_that_a_map_can_choose_has_to_be_in_the_app() {
             r#"["assets"]"#,
             Some("Invalid map-points path \"assets//west.geojson\""),
         ),
+        (
+            r#"("assets/" + "dir\\west.geojson")"#,
+            r#"["assets"]"#,
+            Some(r#"Invalid map-points path "assets/dir\\west.geojson""#),
+        ),
+        (
+            r#"("assets/" + (kind == "" ? "east.geojson" : "../secret.txt"))"#,
+            r#"["assets"]"#,
+            Some("Invalid map-points path \"assets/../secret.txt\""),
+        ),
+        (r#"("assets/" + area)"#, EAST, None),
+        // The condition keeps the empty start of `area` out of this path.
+        (
+            r#"(area == "" ? "assets/east.geojson" : `assets/${area}/west.geojson`)"#,
+            r#"["assets/east.geojson", "assets/west"]"#,
+            None,
+        ),
         (part, EAST, WEST),
         (part, BOTH, None),
         ("(\"assets/\" + file)", EAST, WEST),
@@ -203,7 +220,7 @@ fn each_file_that_a_map_can_choose_has_to_be_in_the_app() {
             ("src=\"assets/places.geojson\"", &*format!("src={src}")),
             (
                 "  state kind = \"\"\n",
-                "  state kind = \"\"\n  state side = \"east\"\n  state typed = \"\"\n  derive file = (kind == \"\" ? \"east.geojson\" : \"west.geojson\")\n  action turn:\n    side = \"west\"\n",
+                "  state kind = \"\"\n  state side = \"east\"\n  state area = \"\"\n  state typed = \"\"\n  derive file = (kind == \"\" ? \"east.geojson\" : \"west.geojson\")\n  action turn:\n    side = \"west\"\n    area = \"west\"\n",
             ),
             (
                 "      text selected\n",

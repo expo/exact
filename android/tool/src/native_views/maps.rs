@@ -106,11 +106,14 @@ pub(super) fn points(
         let props = node.bindings.iter();
         let props = props.filter(|&id| plan.binding(id).is_prop(PropId::NativeViewProps));
         let paths = props.flat_map(|id| exact_core_link::record_texts(plan, id, "src"));
-        for (name, certain) in paths.filter(|(name, _)| is_data(name)) {
-            reject_if!(!plain_path(&name) => "Invalid map-points path {name:?}. Write `src` under assets/ with no empty, `.` or `..` segments and use `/` between them.");
+        for (name, certain) in paths.filter(|(name, _)| name.starts_with("assets/")) {
+            let plain = plain_path(&name);
+            // A state that starts empty leaves the name out until the app chooses a file.
+            let unnamed = name == "assets/";
+            // A condition can rule out a path that is not certain.
+            reject_if!(certain && !plain && !unnamed => "Invalid map-points path {name:?}. Write `src` under assets/ with no empty, `.` or `..` segments and use `/` between them.");
             let exists = app.join(&name).is_file();
-            // A condition can rule the others out.
-            if certain || exists {
+            if plain && is_data(&name) && (certain || exists) {
                 packed(config, &name)?;
                 reject_if!(!exists => "The app has no file {name:?}, which a map-points can name. Add it, or change the `src`.");
             }
