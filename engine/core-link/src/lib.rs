@@ -430,7 +430,7 @@ fn link_product<const EMIT: bool>(
         return Ok((out, false, 0));
     }
     let (flex, grid) = exact_core_plan::solvers::<STYLE_CHOICES>(p);
-    let grid = grid || any;
+    let grid = grid || any || terminal_surface;
     let sheet_headers =
         host == AdmissionHost::UIKit && exact_core_plan::native_tables::needs_sheet_headers(p);
     let flex = flex || sheet_headers;

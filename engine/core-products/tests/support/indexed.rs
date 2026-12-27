@@ -209,6 +209,23 @@ fn a_plain_table_opens_under_update_links() {
     let plan = contract::compile(
         "component App\n  view\n    table\n      tbody\n        tr\n          td\n            view\n",
     ).unwrap();
+    const TEXT: Links = include!(concat!(env!("OUT_DIR"), "/text_updates.links.rs"));
+    assert!(TEXT.product.unwrap().grid);
+    let mut number = exact_plan::asm::Asm::new();
+    number.number(1.);
+    let wire = number.finish();
+    assert!(!TEXT.body.admits.unwrap()(&wire));
+    assert!((TEXT.body.lower)(&wire).is_err());
+    boot_linked::<false, { TEXT.selection() }>(
+        plan.clone(),
+        7,
+        Default::default(),
+        "/",
+        0.,
+        TEXT.in_column(StyleColumn::Web),
+    )
+    .unwrap();
+
     assert!(links.product.unwrap().grid);
     boot_linked::<false, { STATEFUL | PROPERTY_WORDS }>(
         plan,

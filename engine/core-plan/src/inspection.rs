@@ -590,17 +590,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     if links.layout.is_none() && needs_layout(p) {
         a.count_str("layout.container-unlinked", 1, true);
     }
-    if styled {
-        if let Some(product) = links.product.filter(|g| !g.flex || !g.grid) {
-            let (flex, grid) = if SELECT & links.property_mask & LISTS != 0 {
-                computed::solvers::<SELECT>(p)
-            } else {
-                computed::declared_solvers::<SELECT>(p)
-            };
-            let flex = flex || (!product.flex && links.sheet_headers(p, host).is_some());
-            a.count_str(UnlinkedFlex.key(), usize::from(flex && !product.flex), true);
-            a.count_str(UnlinkedGrid.key(), usize::from(grid && !product.grid), true);
-        }
+    if let Some(product) = links.product.filter(|g| !g.flex || !g.grid) {
+        let (flex, grid) = if !styled {
+            (false, !product.grid && computed::has_table(p))
+        } else if SELECT & links.property_mask & LISTS != 0 {
+            computed::solvers::<SELECT>(p)
+        } else {
+            computed::declared_solvers::<SELECT>(p)
+        };
+        let flex = flex || (styled && !product.flex && links.sheet_headers(p, host).is_some());
+        a.count_str(UnlinkedFlex.key(), usize::from(flex && !product.flex), true);
+        a.count_str(UnlinkedGrid.key(), usize::from(grid && !product.grid), true);
     }
     let mut boxes = Vec::with_capacity(p.nodes.len());
     let children = selected::child_counts(p);

@@ -348,6 +348,21 @@ pub struct Bodies {
     pub lower: BodyLink,
 }
 
+impl Bodies {
+    /// A replacement for a single text node can introduce literal table tags.
+    pub const LITERAL_STRINGS: Self = Self {
+        admits: Some(|wire| direct(wire, Opcode::Str).is_some()),
+        lower: |wire| {
+            direct(wire, Opcode::Str).ok_or("expected a literal string")?;
+            exact_core_eval::lower_linked(wire, |op, _| match op {
+                Opcode::Str => Some(exact_core_eval::op::string),
+                Opcode::Return => Some(exact_core_eval::op::finish),
+                _ => None,
+            })
+        },
+    };
+}
+
 /// The immutable plan's decoder and its matching admission check. Keep the
 /// validation entry private so only a PlanView can supply a validated plan.
 #[derive(Clone, Copy)]

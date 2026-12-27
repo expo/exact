@@ -286,10 +286,10 @@ bundle_bytes = 5160960
 "system-imports" = 13312
 
 [images]
-# Store executable 4,607,912 B (LLP 1047.001.002 D1). The plan uses no transitions,
+# Store executable 4,624,296 B (LLP 1047.001.002 D1). The plan uses no transitions,
 # live time, table grids or HTTP request bodies (LLP 1190 C4 and C6).
-executable_bytes = 4620288
-bundle_bytes = 4616192
+executable_bytes = 4636672
+bundle_bytes = 4632576
 "build-source-paths" = 1024
 "headers-alignment-and-linkedit" = 159744
 "linker-synthesized" = 61440
@@ -341,10 +341,10 @@ bundle_bytes = 4616192
 "system-imports" = 15360
 
 [images-control]
-# Store executable 3,657,616 B (LLP 1047.001.002 D1). The plan uses no transitions,
+# Store executable 3,674,000 B (LLP 1047.001.002 D1). The plan uses no transitions,
 # live time, table grids or HTTP request bodies (LLP 1190 C4 and C6).
-executable_bytes = 3670016
-bundle_bytes = 3661824
+executable_bytes = 3686400
+bundle_bytes = 3678208
 "build-source-paths" = 1024
 "headers-alignment-and-linkedit" = 118784
 "linker-synthesized" = 36864
