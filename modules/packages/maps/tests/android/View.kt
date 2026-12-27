@@ -15,7 +15,11 @@ class MotionEvent(var action: Int, val x: Float, val y: Float) {
     }
 }
 
-object Gravity { const val CENTER = 17 }
+object Gravity {
+    const val LEFT = 3
+    const val CENTER = 17
+    const val TOP = 48
+}
 
 class DisplayCutout(val safeInsetLeft: Int, val safeInsetTop: Int, val safeInsetRight: Int, val safeInsetBottom: Int)
 
