@@ -6556,7 +6556,7 @@ virtualized lists nest one level deep: this list is inside a virtualized list th
 ### `lower-collection-edge`
 
 ```text
-`…` belongs to a virtualized list. Write `list virtualized=true` with one direct keyed `for`. Only a non-empty collection reports edges. A plain list lays out all its children and has no collection window. For a plain feed or masonry on the web or macOS, place an `intersect=` marker after the columns as in `contract vocab responsive-columns`. view intersect=loadMore intersect-margin="0px 0px 800px 0px" height=1
+`…` belongs to a virtualized list. Write `list virtualized=true` with one direct keyed `for`. Only a non-empty collection reports edges. A plain list lays out all its children and has no collection window. For a plain feed or masonry on the web, macOS or Linux, place an `intersect=` marker after the columns as in `contract vocab responsive-columns`. view intersect=loadMore intersect-margin="0px 0px 800px 0px" height=1
 ```
 
 ### `lower-collection-envelope`
@@ -10047,7 +10047,6 @@ Remove tapUrl from scheduleLocal on …. Only iOS, Android and Linux open remind
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 Use … from … on … in a standalone app without ….
-Windows does not draw app surfaces yet. Build this app for iOS, macOS, Android, Linux or the web, or leave the canvas out.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
 `shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web only

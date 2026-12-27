@@ -1009,6 +1009,29 @@ component App
 
 #[cfg(exact_native)]
 #[test]
+fn gesture_edges_reach_the_scene_as_mask_plus_one() {
+    for (edges, mask) in [
+        ("top", 1),
+        ("left", 2),
+        ("bottom", 4),
+        ("right", 8),
+        ("left right", 10),
+        ("none", 0),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    column -exact-defer-system-gestures=\"{edges}\"\n"
+        );
+        let plan = compile(&source);
+        let mut engine = CoreEngine::new(&plan, 1, host(sample_at(390., 844.).viewport())).unwrap();
+        engine.open("/").unwrap();
+        let revision = engine.take_revision().unwrap().unwrap();
+        assert_eq!(revision.system_bars.len(), 1, "{edges}");
+        assert_eq!(revision.system_bars[0].deferred_edges, mask + 1, "{edges}");
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
 fn viewport_fit_changes_only_with_the_document() {
     for (root, expected) in [
         ("", [false, false, false]),

@@ -110,7 +110,7 @@ Then read the part you need:
 - [Port a label scanner](#port-a-label-scanner): read text in a photo on the device.
 - [Keep files between launches](#keep-files-between-launches): durable, cached and account files.
 - [Edit documents in place on Android](#edit-documents-in-place-on-android): the system's file and folder pickers.
-- [Send a batch to Supabase on Android](#send-a-batch-to-supabase-on-android).
+- [Send a batch to Supabase](#send-a-batch-to-supabase).
 - [Tell a refresh from a relaunch](#tell-a-refresh-from-a-relaunch): read a process identifier.
 - [Choose the public interface](#choose-the-public-interface): members, records and 64-bit integers.
 - [Read a page from a local module](#read-a-page-from-a-local-module).
@@ -1167,14 +1167,16 @@ provider ends in the middle, part of the text can be lost. Keep the draft in
 the app until `writeText` answers `true`, and the app's file until
 `exportDocument` does. A cloud service may upload it later.
 
-## Send a batch to Supabase on Android
+## Send a batch to Supabase
 
-The [Android example](../android/hybrid/tests/fixtures/supabase/README.md)
+The [example for Android, iOS and macOS](../android/hybrid/tests/fixtures/supabase/README.md)
 uses an app-owned `local/supabase` module. A function in `app.ts` calls
 `pushNotes({ login, bodies })`. The module restores the anonymous session,
 refreshes it if needed and saves the new credentials before the insert.
-Only a login identifier crosses into app code. A `secret.keep` grant alone
-doesn't give a TypeScript function a store.
+The screen checks the session on return to the foreground and every
+30 seconds while visible. To link an Apple identity, pass the identity
+token and original nonce to `linkApple`. The Supabase tokens stay in the
+module. A `secret.keep` grant alone doesn't give a TypeScript function a store.
 
 The same module lists, updates, upserts and deletes notes, uploads, lists and
 removes photos, and calls two Edge Functions. A photo from the system picker
@@ -1336,6 +1338,18 @@ The code has 1 to 64 printable ASCII characters and no space. TypeScript reads
 `failure(value)`. The app can show or log the reason, so put no token or address
 in it. Any other exception gives the message `Android module operation failed`
 and no code of its own.
+
+On the web, an operation can throw an error with a `code` of 1 to 64 printable
+ASCII characters and no space, as in
+`throw Object.assign(new Error("The meter is off"), { code: "Unavailable" })`.
+When Contract calls the operation, it reads the `code` and `message` from
+`failure(value)`. If the error has no valid code, Contract reads the code
+`refused` and the same message. When `app.ts` awaits the operation, it can
+catch the original error. If it lets the rejection through without a valid
+`code`, Contract reads `error`.
+
+The app can show or log the message of any error that a web module throws, so
+put no token or address in it.
 
 In `exact test`, set up a reply before the step that makes `app.ts` call
 a local module operation. For the starter's `read`, add
@@ -1603,11 +1617,14 @@ call received. Releasing a pick prevents new reads, lets a running
 `withFile` finish and leaves other picks available for retry. Exact removes
 the selection directory after the last release or when the session closes.
 
-On macOS, the same calls work for Finder drops on a view with
-`dropAccept="x-exact/file"`. Pass the `path` of a file in the drop action’s
-`e.files`. `exact check macos` refuses `requires fs.write`. On iOS,
-`removeFile` requires both `requires fs.write` in the module and
-`"fs.write app:/tmp"` in `app.json`.
+On iOS and macOS, the same calls work for regular files that a view with
+`dropAccept="x-exact/file"` receives from another app, such as Files on iOS or
+Finder on macOS. Pass the `path` of a file in the drop action’s `e.files`.
+
+`exact check macos` refuses `requires fs.write`. On macOS, use
+`releasePickedFile` with `requires fs.read` instead. On iOS, `removeFile`
+requires both `requires fs.write` in the module and `"fs.write app:/tmp"` in
+`app.json`.
 
 ### Keep 64-bit IDs and revisions exact
 
