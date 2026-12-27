@@ -1131,6 +1131,8 @@ component App:
 
 Every screen that shows a live resource sends about one request a second unless your server holds the requests, so give each one an answer that is cheap to compute. Writes sent more often than the server can answer delay other people's changes until a pause.
 
+On iOS, macOS, Android, Linux and Windows, declare a live resource in the root and `provide` its value. A live source that a route's screen or a row of a `for` reads is asked only once there, and `exact check` warns about it (`lower-live-page`). The web keeps those up to date too.
+
 `live` works on a source that only reads: a `GET`, a `POST` or a GraphQL query. Its resource holds one answer. For a `send`, a resource with `for` or `pages`, a collection or a placeholder, declare a second source without `live`. [Keep a long list up to date](#keep-a-long-list-up-to-date) uses both for one list. [Test a live read](testing.md#test-a-live-read) shows how a test moves the clock.
 
 #### Hold a live request
@@ -1377,7 +1379,7 @@ component DishRow(dish: Dish, busy: bool, failed: bool, take: action(string)):
         text("Could not save. Try again.")
 ```
 
-- `refreshes items` asks the named resources again after a reply or a failure.
+- `refreshes items` asks the named resources again after a reply or a failure. It reaches only resources that the same component declares. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
 - `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there. An action such as `action act(r: Reply):` receives that reply.
 - Give each mutation its own action after `then` when the action has to know which of them answered, and put what they share in another action that both call. Each mutation keeps its last reply, so in one action with `if accepted(added)` and `elif accepted(removed)`, the first branch stays true after the first addition and later removals take it too (`lower-shared-then`).
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
@@ -1406,6 +1408,24 @@ After a `timeout` or a lost connection, you don't know whether the server made t
 - In a `queue`, the next send leaves as soon as the one before it ends, even at its limit or offline. The server may still be working on the earlier write and can apply the two in either order. If the order matters, send a sequence number for the server to check.
 
 For an editor that saves as the person types, see [Send text as a person types](data.md#send-text-as-a-person-types). It keeps the unsent words through a lost connection, a closed screen and a relaunch.
+
+#### Refresh a page from its sheet
+
+Two components that ask the same source hold two answers. If a page and the sheet over it each declare the resource, a save in the sheet with `refreshes` leaves the page's answer as it was. Declare the resource and the mutation once in the root, and `provide` the answer and the action to both:
+
+```text
+component App:
+  derive openId = stack(nav).slice(-20).find(e => e.name == "batch")?.params?.id ?? ""
+  resource open = getBatch(openId) when openId != ""
+  mutation saved as shape Saved refreshes open
+  action save(size: number):
+    send saved = resize(openId, size)
+  provide:
+    open = open
+    save
+```
+
+`stack(nav)` still holds the page while its sheet is on top, so `openId` stays the same.
 
 ### Data from a file at build time
 

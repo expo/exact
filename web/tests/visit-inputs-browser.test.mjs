@@ -31,7 +31,10 @@ beforeAll(async () => {
   writeFileSync(join(guarded, 'app.contract'), open
     .replace(' Search\n', ' Search:\n    when signedIn else redirect home\n')
     .replace('component App:\n', 'component App:\n  state signedIn = true\n'));
-  const folders = {private: app, guarded};
+  const live = join(root, 'live');
+  cpSync(join(fixtures, 'search'), live, {recursive: true});
+  writeFileSync(join(live, 'app.contract'), open.replace('?q={term}"\n', '?q={term}"\n  live\n'));
+  const folders = {private: app, guarded, live};
   for (const app of ['search', 'refresh', 'outlet', 'results', 'child']) folders[app] = join(fixtures, app);
   for (const [app, folder] of Object.entries(folders)) {
     for (const mode of modes) servers[`${app}/${mode}`] = publish(folder, app, mode);
@@ -211,6 +214,14 @@ each('search', '/search?q=plans', 'a request that is switched off drops its answ
   await app.text('hits-2', '');
   await app.page.goBack();
   await app.text('hits-1', 'Plans');
+});
+
+// LLP 1016.004 D1: the native engine asks for a page's live read once.
+each('live', '/search?q=plans', 'a live read of a page stays up to date', async app => {
+  await app.answerNext('plans', 'Plans');
+  await app.text('hits-1', 'Plans');
+  await app.answerNext('plans', 'More');
+  await app.text('hits-1', 'More');
 });
 
 each('results', '/results?q=sea', 'a screen without handlers asks with its initial state', async app => {
