@@ -239,6 +239,9 @@ final class PlatformScroll: CompletionScroll {
   var simulatesTracking = false
   var simulatesCoasting = false
   override var isDecelerating: Bool { simulatesCoasting || super.isDecelerating }
+  var simulatesAnimation = false
+  @available(iOS 17.4, *)
+  override var isScrollAnimating: Bool { simulatesAnimation || super.isScrollAnimating }
   override var isTracking: Bool { simulatesTracking || super.isTracking }
   var portBorder: CGFloat = 0
   var material: UIVisualEffectView?
@@ -845,7 +848,11 @@ struct FoldApplierProbeMain {
     func rowHeight(_ width: CGFloat) -> CGFloat {
       ceil(label.sizeThatFits(CGSize(width: width, height: 200)).height)
     }
-    func render(_ width: CGFloat, height: CGFloat = 480, inset: CGFloat = 0, omit: UInt32? = nil) {
+    var generation: UInt32 = 1
+    func render(
+      _ width: CGFloat, height: CGFloat = 480, inset: CGFloat = 0, tail: Float = 0,
+      omit: UInt32? = nil
+    ) {
       revision += 1
       let h = rowHeight(width)
       let change = SceneRevision()
@@ -859,16 +866,19 @@ struct FoldApplierProbeMain {
       for (index, id) in rows.enumerated() {
         change.nodes.append(
           ExactSceneNode(
-            node: id, kind: SceneKind.text.rawValue, y: Float(index) * Float(h),
-            width: Float(width), height: Float(h)))
+            node: id, generation: generation, kind: SceneKind.text.rawValue,
+            y: Float(index) * Float(h), width: Float(width), height: Float(h)))
       }
+      change.nodes[rows.count].height += tail
       if let omit {
         change.nodes[0].children_count -= 1
         change.children.removeAll { $0 == omit }
         change.nodes.removeAll { $0.node == omit }
         change.removals = [.init(table: SceneTable.node.rawValue, key: UInt64(omit))]
       }
-      change.scroll_extents = [.init(node: 1, width: 0, height: Float(rows.count) * Float(h))]
+      change.scroll_extents = [
+        .init(node: 1, width: 0, height: Float(rows.count) * Float(h) + tail)
+      ]
       list.nextInset = inset
       _ = try! list.apply(change)
     }
@@ -893,8 +903,36 @@ struct FoldApplierProbeMain {
       verify(width)
     }
 
-    // Another scroll within the second releases the row. Wrapping can shorten
-    // the next one past the reading point.
+    // Another scroll within the second releases the row, also after the list
+    // or its content changed height.
+    for (height, tail) in [(CGFloat(480), Float(0)), (600, 0), (480, 200)] {
+      render(382, height: height, tail: tail)
+      port.contentOffset.y = 0
+      render(867)
+      check(port.contentOffset.y == 0, "a scroll to the top was undone at \(height) + \(tail)")
+      render(382)
+      port.contentOffset.y = row.frame.minY + 7
+      render(867)
+      render(382)
+      verify(382)
+    }
+    if #available(iOS 17.4, *) {
+      port.simulatesAnimation = true
+      port.contentOffset.y = 0
+      render(867)
+      port.simulatesAnimation = false
+      render(382)
+      check(port.contentOffset.y == 0, "a width change undid an animated scroll")
+      port.contentOffset.y = row.frame.minY + 7
+      render(867)
+    }
+    // New rows can take the place of the saved ones.
+    generation += 1
+    render(867)
+    render(382)
+    verify(382)
+
+    // Wrapping can shorten a row past the reading point.
     port.contentOffset.y = row.frame.minY + 25
     render(867)
     check(
@@ -902,10 +940,6 @@ struct FoldApplierProbeMain {
       "a shorter row left the top edge, offset \(port.contentOffset.y) in \(row.frame)")
     render(382)
     check(port.contentOffset.y == row.frame.minY + 25, "the longer row lost its reading point")
-    port.contentOffset.y = 0
-    render(867)
-    check(port.contentOffset.y == 0, "a width change undid a scroll to the top")
-    render(382)
     port.contentOffset.y = row.frame.minY + 7
     render(867)
     func saved() -> Bool { SessionView.ReadingPosition.saved(on: port) != nil }

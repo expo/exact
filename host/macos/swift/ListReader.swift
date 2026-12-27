@@ -5,7 +5,7 @@ extension SceneScrollView: MacResizeReader {
     let clip = contentView
     let rows = readingRows
     guard !isLiveScrolling, !isHiddenOrHasHiddenAncestor,
-      clip.scrollPosition.y > 0, leavesMeasuredEnd(at: clip.scrollPosition.y),
+      clip.scrollPosition.y > 0, rows == 0 || leavesMeasuredEnd(at: clip.scrollPosition.y),
       !inspectorReader.holdsPosition,
       let host, let snapshot = host.snapshot, !snapshot.inert(nodeId),
       rows > 0 || (listRowCount == 0 && snapshot.role(nodeId) == .list)

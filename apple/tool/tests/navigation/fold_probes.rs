@@ -87,6 +87,12 @@ pub fn compile_applier_probe(
             "width 867.0 showed row",
         ),
         (
+            "skip_height_change",
+            "old?.width != n.width || old?.height",
+            "old?.width != n.width || false && old?.height",
+            "a scroll to the top was undone at 600.0 + 0.0",
+        ),
+        (
             "skip_reader_capture",
             "resizedReaders[extent.node] == nil ? readingPosition(extent) : nil",
             "nil as ReadingPosition?",
@@ -251,15 +257,35 @@ pub fn compile_applier_probe(
             fs::write(&seed_path, applier_src.replacen(old, new, 1)).unwrap();
             compile(&seed_path, &mount_path, &probe_path, &out);
         }
-        seeds.push((out, expected, true));
+        // These fail before the probe needs the hinge.
+        let any_ios = matches!(name, "skip_width_reader" | "skip_height_change");
+        seeds.push((out, expected, !any_ios));
     }
     let links = fs::read_to_string(&links_path).unwrap();
     for (name, old, new, expected) in [
         (
             "keep_scrolled_reader",
-            "if !saved.scrolledAway { return saved }",
-            "return saved",
-            "a shorter row left the top edge",
+            "revealing || old.scrolledAway ||",
+            "revealing ||",
+            "a scroll to the top was undone at 480.0 + 0.0",
+        ),
+        (
+            "keep_reader_before_growth",
+            "    if let saved { return saved }",
+            "    if resizing, let saved { return saved }",
+            "a scroll to the top was undone at 480.0 + 200.0",
+        ),
+        (
+            "keep_revealed_reader",
+            "if let old = saved, revealing ||",
+            "if let old = saved, !revealing,",
+            "a width change undid an animated scroll",
+        ),
+        (
+            "keep_replaced_reader",
+            " || !old.holdsRow(in: self)",
+            "",
+            "width 382.0 showed row 71",
         ),
         (
             "lose_shorter_row",
@@ -281,8 +307,8 @@ pub fn compile_applier_probe(
         ),
         (
             "forget_first_reader",
-            "if resizing, let saved = ReadingPosition.saved(on: scroll) {",
-            "if resizing, let saved = ReadingPosition.saved(on: scroll), saved.scrolledAway {",
+            "    if let saved { return saved }",
+            "",
             "the longer row lost its reading point",
         ),
     ] {
@@ -294,7 +320,8 @@ pub fn compile_applier_probe(
         fs::write(&links_path, links.replacen(old, new, 1)).unwrap();
         let out = tmp.join(name);
         compile(&applier_path, &mount_path, &probe_path, &out);
-        seeds.push((out, expected, true));
+        // UIKit names a scroll animation since iOS 17.4.
+        seeds.push((out, expected, name == "keep_revealed_reader"));
     }
     fs::write(&links_path, links).unwrap();
     // Also verify omitting the reversal apply or disabling its animation fails FoldApplierProbe.

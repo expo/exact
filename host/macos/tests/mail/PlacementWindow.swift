@@ -219,5 +219,13 @@ extension ExactMacAppDelegate {
     press("side")
     settle()
     check(chat.mainAxis().offset == chat.mainAxis().maximum, "reader left the end on resize")
+    // A plain list has no end to follow. It keeps its first row here too.
+    let lastPage = host.views[find("plain-20")!]!
+    placeReply(plain.mainAxis().maximum)
+    press("side")
+    wait("narrow list at its end") { plain.frame.width == 180 }
+    settle()
+    let top20 = lastPage.convert(lastPage.bounds, to: plain).minY
+    check(abs(top20) <= 1, "the last page of the plain list moved to \(top20)")
   }
 }

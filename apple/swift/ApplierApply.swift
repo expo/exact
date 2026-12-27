@@ -116,7 +116,12 @@ extension SessionView {
       let children = revision.children[start..<(start + Int(n.children_count))]
       let sameChildren = oldKids.elementsEqual(children)
       #if SCROLL || NOTES
-        if !whole, !shape, n.flags & SceneFlag.scrolls != 0, old?.width != n.width {
+        // A new height alone must not hide a later scroll from a saved position.
+        if !whole, !shape, n.flags & SceneFlag.scrolls != 0,
+          old?.width != n.width
+            || old?.height != n.height
+              && scrollPort(views[n.node]).flatMap(ReadingPosition.saved) != nil
+        {
           resizedReaders[n.node] = readingPosition(n.node, resizing: true)
         }
       #endif

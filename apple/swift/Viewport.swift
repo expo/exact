@@ -489,7 +489,6 @@ import UIKit
     }
     func retireScrollInset(_ id: UInt32, _ view: UIView?, keepingDisplay: Bool) {
       let port = view as? ViewportScroll
-      if let port { cancelWidthReader(port) }
       port?.insetOwner = nil
       port?.stripReader = nil
       let old = scrollInsets.remove(id)

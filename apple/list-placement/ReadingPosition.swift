@@ -58,6 +58,11 @@ extension SessionView {
       }
     }
 
+    /// Whether the scroll view still shows one of the rows. A recycled one shows others.
+    func holdsRow(in host: SessionView) -> Bool {
+      rows.contains { host.snapshot?.node($0.id)?.generation == $0.generation }
+    }
+
     @objc func cancel() {
       guard let scroll, Self.saved(on: scroll) === self else { return }
       scroll.panGestureRecognizer.removeTarget(self, action: #selector(cancel))
@@ -88,15 +93,18 @@ extension SessionView {
   }
 
   func readingPosition(_ id: UInt32, resizing: Bool) -> ReadingPosition? {
-    guard let scroll = scrollPort(views[id]), scroll.maximumZoomScale == 1,
-      !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating,
-      !endRevealActive(scroll), !placesListRows(self, id)
-    else { return nil }
-    if #available(iOS 17.4, *), scroll.isScrollAnimating { return nil }
-    if resizing, let saved = ReadingPosition.saved(on: scroll) {
-      if !saved.scrolledAway { return saved }
-      saved.cancel()
+    guard let scroll = scrollPort(views[id]) else { return nil }
+    var revealing = endRevealActive(scroll)
+    if #available(iOS 17.4, *) { revealing = revealing || scroll.isScrollAnimating }
+    var saved = ReadingPosition.saved(on: scroll)
+    if let old = saved, revealing || old.scrolledAway || !old.holdsRow(in: self) {
+      old.cancel()
+      saved = nil
     }
+    guard !revealing, scroll.maximumZoomScale == 1,
+      !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating, !placesListRows(self, id)
+    else { return nil }
+    if let saved { return saved }
     let port = scroll.bounds.inset(by: scroll.adjustedContentInset)
     guard port.minY > 0, !port.isEmpty else { return nil }
 
