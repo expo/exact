@@ -286,8 +286,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let state = self.state.as_mut();
         state.is_some_and(|state| state.modals.close(id))
     }
-    /// The open dialogs that actions closed since the last call, in order.
-    #[cfg(all(not(exact_core_product), not(exact_native)))]
+    /// The open dialogs that actions closed since the last call, in order. None on a host that
+    /// takes dialog commands.
+    #[cfg(not(exact_core_product))]
     pub fn take_closed_dialogs(&mut self) -> Vec<super::modals::ClosedDialog> {
         let state = self.state.as_mut();
         state.map_or_else(Vec::new, |state| state.modals.take_closed())

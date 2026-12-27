@@ -92,7 +92,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // Allow even a chain that mounts one listener at each level. A cyclic
         // size binding must fail the test instead of hanging the test worker.
         for _ in 0..=exact_core::layout_seam::MAX_LAYOUT_DEPTH {
-            #[cfg(not(exact_native))]
             if self.run_close_actions(writes) {
                 continue;
             }

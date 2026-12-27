@@ -434,6 +434,27 @@ fn back_targets_the_open_alert_even_when_a_label_shares_its_id() {
 }
 
 #[test]
+fn a_close_call_ends_the_open_alert_even_when_a_label_shares_its_id() {
+    let app = r#"component App:
+  state log = ""
+  action ask:
+    showModal("ask")
+  action leave:
+    close("ask")
+  action finish:
+    log = log + "finish "
+  view:
+    column:
+      text "Delete" id="ask"
+      button "Ask" press=ask
+      column id="ask" role="alertdialog" popover="manual" aria-label="Delete?" close=finish:
+        text "Delete this item?"
+        button "Leave" press=leave
+"#;
+    assert_eq!(pressed(app, "  tap \"Ask\"\n  tap \"Leave\"\n"), "finish ");
+}
+
+#[test]
 fn back_dismisses_the_first_dialog_with_the_open_id() {
     // The first dialog in the document is the last to mount.
     let app = r#"component App:

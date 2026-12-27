@@ -86,7 +86,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let verdict = self.flush_removed_focus(verdict, &mut writes);
         #[cfg(any(not(exact_core_product), exact_swipe_toggles))]
         let verdict = self.close_gone_swipes(verdict, &mut writes);
-        #[cfg(all(exact_dynamic_host, not(exact_native)))]
+        #[cfg(exact_dynamic_host)]
         if verdict == Verdict::Accepted {
             self.settle_closed_dialogs(&mut writes);
         }

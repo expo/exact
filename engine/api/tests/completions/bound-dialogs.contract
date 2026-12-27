@@ -11,6 +11,8 @@ component App:
     confirmed = false
   action dismiss:
     pending = none
+  action leave:
+    close("remove")
   action confirm:
     confirmed = true
   action arrive:
@@ -45,5 +47,6 @@ component App:
       text closes testId="closes"
       dialog id="remove" role="alertdialog" bind=pending close=finish cancel=keep aria-label="Remove" testId="remove":
         text target testId="target"
+        button "Leave" press=leave testId="leave"
         button "Cancel" commandfor="remove" command="close" testId="cancel"
         button "Remove" press=confirm destructive=true commandfor="remove" command="close" testId="confirm"

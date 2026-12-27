@@ -846,7 +846,9 @@ fn install<const DATA: bool, const SELECT: u32>(
                 if name == "showModal" {
                     state.modals.show(id);
                 } else {
-                    state.modals.close_from_action(id);
+                    // A host that takes dialog commands reports the close itself.
+                    let keep = state.dialog_host.is_none();
+                    state.modals.close_from_action(id, keep);
                 }
             }
         }

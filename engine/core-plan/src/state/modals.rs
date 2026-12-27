@@ -9,12 +9,12 @@ struct Lists {
     /// In the order of opening.
     open: Vec<String>,
     /// Each close that an action made, until the engine takes it.
-    #[cfg(all(not(exact_core_product), not(exact_native)))]
+    #[cfg(not(exact_core_product))]
     closed: Vec<ClosedDialog>,
 }
 
 /// An open dialog that an action closed with `close(id)`.
-#[cfg(all(not(exact_core_product), not(exact_native)))]
+#[cfg(not(exact_core_product))]
 #[derive(Debug, PartialEq)]
 pub struct ClosedDialog {
     pub id: String,
@@ -41,7 +41,7 @@ impl Modals {
         self.close(id);
         let lists = self.0.get_or_insert_default();
         lists.open.push(id.to_owned());
-        #[cfg(all(not(exact_core_product), not(exact_native)))]
+        #[cfg(not(exact_core_product))]
         for closed in lists.closed.iter_mut().filter(|closed| closed.id == id) {
             closed.reopened = true;
         }
@@ -57,11 +57,11 @@ impl Modals {
         lists.open.len() != before
     }
 
-    /// Close the dialog for an action, whose `close` event is still to come.
-    pub fn close_from_action(&mut self, id: &str) {
+    /// Close the dialog for an action. Keep the close if the engine has to send its event.
+    pub fn close_from_action(&mut self, id: &str, _keep: bool) {
         let _closed = self.close(id);
-        #[cfg(all(not(exact_core_product), not(exact_native)))]
-        if let Some(lists) = self.0.as_mut().filter(|_| _closed) {
+        #[cfg(not(exact_core_product))]
+        if let Some(lists) = self.0.as_mut().filter(|_| _closed && _keep) {
             lists.closed.push(ClosedDialog {
                 id: id.to_owned(),
                 reopened: false,
@@ -69,7 +69,7 @@ impl Modals {
         }
     }
 
-    #[cfg(all(not(exact_core_product), not(exact_native)))]
+    #[cfg(not(exact_core_product))]
     pub fn take_closed(&mut self) -> Vec<ClosedDialog> {
         let lists = self.0.as_mut();
         lists.map_or_else(Vec::new, |lists| core::mem::take(&mut lists.closed))
