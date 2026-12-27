@@ -77,9 +77,9 @@ import AppKit
     // Inline images occupy one editor position but expand in the draft.
     let data = String(editor.string.utf16.dropFirst(marked.prefix).dropLast(marked.suffix)) ?? ""
     let text = field.draftText
-    // A conversion or cancellation gives the binding a new edit to transform.
-    // Keep an explicit Clear so confirmation cannot put the word back.
-    if !field.changeOnly, field.pendingValue?.isEmpty == false,
+    // A conversion gives the binding a new edit to transform. A cancellation
+    // keeps the pending app write, and a clear always survives confirmation.
+    if !field.changeOnly, !data.isEmpty, field.pendingValue?.isEmpty == false,
       !macSameUTF8(text, field.lastAuthoredValue)
     {
       field.pendingValue = nil
