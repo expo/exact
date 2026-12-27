@@ -6269,6 +6269,20 @@ component App:
 10:9 warning [lower-back-twice] this is the route's Back control (`id="close"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role="heading"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar="none"` on the route (docs/recipes/navigation-stack.md)
 ```
 
+### `lower-border-no-style`
+
+```contract
+component App:
+  state name = ""
+  view:
+    column:
+      input bind=name aria-label="Name" border-width=1 border-color="-exact-separator"
+```
+
+```text
+5:41 warning [lower-border-no-style] this `input` has a `border-width` and no `border-style`, so no border is drawn: as in CSS, `border-style` starts as `none`. Add `border-style="solid"`
+```
+
 ### `lower-button-content`
 
 ```contract
@@ -10669,12 +10683,12 @@ Remove duplicate ….
 ### `manifest-grant-missing`
 
 ```text
-Add `… app:/tmp` to grants.
+Add `… app:/tmp` to grants in app.json.
 Add `… …` to `grants` in app.json.
-Add `…` and the programs that the app runs to grants, as in `… git node`.
+Add `…` and the programs that the app runs to grants in app.json, as in `… git node`.
 Add `…` to `… …` in grants of app.json.
-Add `…` to grants.
-Add one of … to grants.
+Add `…` to grants in app.json.
+Add one of … to grants in app.json.
 ```
 
 ### `manifest-grant-scope-owed`
@@ -10745,6 +10759,8 @@ Write a nonempty usage description for `…`.
 Add the required array entries.
 Choose one of … instead of ….
 Declare `…` in `worlds` or remove it from `multiTouchWorlds`.
+Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.
+Remove U+…. An associated domain cannot contain this character.
 Remove `…`. `…` opens the system's picker, which gives the app only the contacts that a person chooses and needs no permission.
 Remove the excess object members.
 Set `…` to a ….

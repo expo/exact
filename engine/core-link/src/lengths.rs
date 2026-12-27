@@ -291,7 +291,10 @@ fn guarded(plan: &Plan, index: usize, property: StyleId, branches: bool, op: Op,
     match op {
         // A line height refuses a malformed write and keeps its value (LLP 1190).
         Op::LoadSlot => {
-            branches || property == StyleId::LineHeight || binding_arm(plan, index).is_some()
+            branches
+                || property == StyleId::LineHeight
+                || binding_arm(plan, index)
+                    .is_some_and(|arm| !plan.is_component_region(plan.arm(arm).region))
         }
         Op::LoadDerive if plan.component_prop(id).is_none() => {
             branches

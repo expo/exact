@@ -176,6 +176,7 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
 func groupedPaint(_: SessionView, _: UInt32) -> Bool { false }
 func presentsTransforms(_: SessionView) -> Bool { true }
 func setViewportAck(_: SessionView, _: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?) {}
+func settleLeavingField(_: SessionView, through: UInt64, next: Bool) {}
 
 func loadBundledPlan() throws -> Data { Data() }
 func exact_session_plan_flags(_ bytes: UnsafePointer<UInt8>?, _ count: Int) -> UInt32 { 16 }

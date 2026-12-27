@@ -1659,6 +1659,7 @@ A browser offers Undo only while the field has an edit of its own to undo. When 
 | --- | --- | --- | --- | --- |
 | `focus`, `blur` | The control itself | | `FocusEvent` | All five |
 | `focusin`, `focusout` | The control or an ancestor | | `FocusEvent` | All five. On iOS, Android and Linux, listen for focus on text fields. |
+| `accessibilityfocuschange` | Any element | `within: bool` | | iOS. See [when it runs](accessibility.md#know-when-voiceover-is-in-a-group). |
 
 On the web, Android and Linux, use `within` to close a popup only when focus leaves it. Tabbing from First to Last keeps this popup open. Tabbing to Outside closes it.
 
