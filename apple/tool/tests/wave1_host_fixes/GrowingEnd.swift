@@ -37,6 +37,7 @@ private final class Page: UIScrollView {
       print("growing end passed")
       return
     }
+    checkResize()
     for line in 1...100 {
       grow(280 + CGFloat(line) * 20)
       for _ in 0..<3 { frame() }
@@ -164,5 +165,66 @@ private final class Page: UIScrollView {
     scroll.isHidden = true
     precondition(!endRevealActive(scroll), "hidden scroll kept the display link")
     print("growing end passed")
+  }
+
+  @MainActor private static func checkResize() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 300))
+    let host = SessionView()
+    let scroll = Transcript(frame: window.bounds)
+    window.addSubview(scroll)
+    scroll.contentInsetAdjustmentBehavior = .never
+    scroll.contentSize = CGSize(width: 200, height: 900)
+    scroll.contentOffset.y = 600
+    scroll.tag = 1
+    host.views[1] = scroll
+    host.snapshot?.height = 900
+    let clock = FoldClock(window.layer)
+    defer { clock.resume() }
+
+    func resize(_ height: CGFloat) {
+      var frame = scroll.frame
+      frame.size.height = height
+      let follow = prepareEndResize(scroll, frame, scroll.canRestoreReader)
+      scroll.frame = frame
+      follow?(host)
+      host.revealElement([(18, 2)])
+      precondition(scroll.contentOffset.y == 900 - height, "the model must reach the end at once")
+    }
+
+    func travel(from start: CGFloat, to end: CGFloat) {
+      var previous = start
+      for _ in 0..<18 {
+        clock.step()
+        let shown = scroll.layer.presentation()!.bounds.origin.y
+        precondition(abs(shown - previous) < 12, "jumped from \(previous) to \(shown)")
+        precondition((shown - previous) * (end - start) >= 0, "reversed direction")
+        previous = shown
+      }
+      precondition(abs(previous - end) < 0.5, "missed the new end")
+    }
+
+    resize(222)
+    travel(from: 600, to: 678)
+    resize(300)
+    travel(from: 678, to: 600)
+
+    scroll.coasting = true
+    resize(222)
+    clock.step()
+    precondition(scroll.layer.presentation()!.bounds.origin.y == 678, "eased during a fling")
+    scroll.coasting = false
+
+    // Send empties the field before the new row arrives.
+    resize(300)
+    clock.step()
+    let drawn = scroll.layer.presentation()!.bounds.origin.y
+    precondition(drawn > 666, "dropped the thread on send")
+    scroll.contentSize.height += 100
+    host.snapshot?.height = 1000
+    host.revealElement([(46, 2)])
+    precondition(abs(scroll.contentOffset.y - drawn) < 0.5, "lost the displayed offset")
+    scroll.advanceEndReveal(by: 1.0 / 60)
+    precondition(scroll.contentOffset.y > drawn, "the new row did not move up")
+    scroll.cancelEndReveal()
   }
 }

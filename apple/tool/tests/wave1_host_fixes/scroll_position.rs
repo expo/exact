@@ -44,6 +44,7 @@ fn check_reveals(row: &str, probe: &str, passed: &str) {
             include_str!("../../../swift/Reports.swift"),
             include_str!("RevealScene.swift"),
             row,
+            include_str!("../navigation/FoldClock.swift"),
             &format!("{movement}\n{probe}"),
         ],
         passed,

@@ -7,6 +7,10 @@ import UIKit
 
   private func endRevealActive(_: some UIScrollView) -> Bool { false }
 
+  private func prepareEndResize(
+    _: some UIScrollView, _: CGRect, _: @autoclosure () -> Bool
+  ) -> ((SessionView?) -> Void)? { nil }
+
   extension UIScrollView {
     fileprivate var halfPixel: CGFloat { 0.5 / max(1, traitCollection.displayScale) }
     fileprivate var readerIsMoving: Bool {
@@ -105,7 +109,9 @@ import UIKit
         let leavingFit =
           stripReader?.expected == 0 && stripInsets == .zero
           && bounds.width >= contentSize.width && newValue.width < bounds.width
+        let follow = prepareEndResize(self, newValue, canRestoreReader)
         super.frame = newValue
+        follow?(insetOwner)
         clearBar()
         if fitted, canRestoreAutomatic, contentOffset.y > -adjustedContentInset.top,
           abs(bounds.maxY - contentSize.height - adjustedContentInset.bottom) <= 0.5
