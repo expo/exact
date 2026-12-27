@@ -103,27 +103,44 @@ component Tokens:
     }
 }
 
-/// A page follows the colour scheme for a pair that a face can have, and not for words about one.
+/// A page that draws atoms follows the colour scheme for a pair that a face can have. Words about a
+/// pair do not count, and a page without atoms keeps its own scheme.
 #[test]
-fn only_a_pair_of_colours_makes_a_page_with_atoms_follow_the_scheme() {
+fn only_a_page_with_atoms_follows_the_scheme_of_their_colours() {
     for (words, color, follows) in [
-        ("Write light-dark(a, b) in CSS", "#123456", false),
+        ("light-dark(a, b) is a function", "#123456", false),
         ("Plain", " light-dark(#123456, #abcdef)", true),
     ] {
-        let (_temp, request) = crate::regressions_tests::fixture(&format!(
-            "atom mention prefix=\"@\"
+        let (_temp, mut request) = crate::regressions_tests::fixture(&format!(
+            "routes nav:
+  tab home \"/\" render=build:
+    detail \"/detail\" render=build
+  notfound render=build
+
+atom mention prefix=\"@\"
 component Tokens:
   state draft = \"@ada\"
   view:
     column:
-      text \"{words}\"
-      textarea bind=draft atoms=\"mention\" atomFaces=[AtomFace(source=\"@ada\", label=\"\", icon=\"\", title=\"\", color=\"{color}\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")] aria-label=\"Draft\"
+      if top(nav).name == \"home\":
+        text \"{words}\"
+        textarea bind=draft atoms=\"mention\" atomFaces=[AtomFace(source=\"@ada\", label=\"\", icon=\"\", title=\"\", color=\"{color}\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")] aria-label=\"Draft\"
+      if top(nav).name == \"detail\":
+        text \"Detail\"
 "
         ));
+        // The routes of a development build share one script, and with it one scheme.
+        request.development = false;
         let result = crate::build(&request);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-        assert_eq!(html.contains("color-scheme:light dark"), follows, "{html}");
+        for (file, follows) in [("index.html", follows), ("detail/index.html", false)] {
+            let html = std::fs::read_to_string(request.out.join(file)).unwrap();
+            assert_eq!(
+                html.contains("color-scheme:light dark"),
+                follows,
+                "{file}: {html}"
+            );
+        }
     }
 }
 

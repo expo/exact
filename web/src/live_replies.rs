@@ -443,14 +443,14 @@ pub(crate) fn current(plan: &Plan) -> String {
     select_template(&source, "stream", reads_current(plan))
 }
 
-/// Whether a face can have a colour for each scheme. No style holds it, so the text of the plan tells.
-pub(crate) fn pairs_face_colors(plan: &Plan) -> bool {
-    let replies = &plan.facts.replies;
-    (replies.atoms || !replies.atom_texts.is_empty())
-        && plan
-            .strings
-            .iter()
-            .any(|text| text.trim_start().starts_with("light-dark("))
+/// Whether an atom at this site can have a colour for each scheme. No style holds it, so the text of
+/// the plan tells.
+pub(crate) fn pairs_face_colors(plan: &Plan, site: usize) -> bool {
+    let pair = |text: &str| {
+        text.trim_start().starts_with("light-dark(")
+            && decorations::face_color(text.trim()).is_some()
+    };
+    props::has_prop(plan, site, PropId::Atoms) && plan.strings.iter().any(pair)
 }
 
 /// The entries of an object from the name of each theme colour to its CSS. A face that arrives in

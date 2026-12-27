@@ -603,6 +603,24 @@ for (const [name, shown, heard] of [
     expect(await filters(page)).toEqual([shown, heard]);
   } finally { await page.close(); }
 });
+for (const [name, kept, mutate] of [
+  ['a select without a value keeps the choice that the browser restores', true, s => s],
+  ['a select that only tells its action of a restored choice fails that check', false, s => once(s, 'n._picked=p.value', '0')],
+]) browserTest(name, async () => {
+  const host = await suiteBrowser();
+  const page = await host.newPage();
+  try {
+    html = mutate(readFileSync(resolve(temp, 'select-unbound-release.html'), 'utf8'));
+    await page.goto(server.url.href);
+    await page.getByTestId('flat').selectOption('hard');
+    await page.goto(new URL('/leave', server.url).href);
+    await page.goBack({waitUntil: 'load'});
+    await page.waitForFunction(() => document.querySelector('[data-testid=seen]').textContent);
+    await page.getByTestId('turn').click();
+    expect(await page.getByTestId('seen').textContent()).toBe('hard ');
+    expect(await page.getByTestId('flat').inputValue() === 'hard').toBe(kept);
+  } finally { await page.close(); }
+});
 async function suggestions(e, send) {
   const chosen = () => e(`document.querySelector('[data-testid=chosen]').textContent`);
   const offered = id => e(`[...document.querySelector('[data-testid=${id}]').list.options].map(o => o.value)`);
