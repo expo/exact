@@ -50,6 +50,23 @@ component App
             text trace testId="trace"
 "#;
 
+fn host(work: &str) -> Host {
+    let mut h = Host::new(&contract::compile(&DUE.replace("DUE", work)).unwrap());
+    h.engine.install_field_submit();
+    h.engine.install_key_receiver();
+    h.engine.set_captured_mode(true, true);
+    h.engine.open("/").unwrap();
+    h.apply(&Op::Present);
+    h
+}
+
+fn trace<const D: bool, const E: bool, const R: bool, const S: u32>(
+    engine: &CoreEngine<D, E, R, S>,
+) -> String {
+    let trace = engine.session.as_ref().unwrap().slot_by_name("trace");
+    trace.unwrap().as_str().unwrap().into()
+}
+
 /// Posts an input at `at`, with work due at 5 and the live clock at 10. `queued` posts the same
 /// work as an earlier press instead. Returns the input's verdict and the trace of what ran.
 fn deliver(
@@ -59,13 +76,7 @@ fn deliver(
     at: f64,
     queued: bool,
 ) -> (Verdict, String) {
-    let source = DUE.replace("DUE", work);
-    let mut h = Host::new(&contract::compile(&source).unwrap());
-    h.engine.install_field_submit();
-    h.engine.install_key_receiver();
-    h.engine.set_captured_mode(true, true);
-    h.engine.open("/").unwrap();
-    h.apply(&Op::Present);
+    let mut h = host(work);
     let (node, due) = (h.node(name), h.node("due"));
     let target = Target::new(
         h.scene.header.revision,
@@ -89,9 +100,7 @@ fn deliver(
         h.engine.run();
     }
     let verdict = h.engine.run();
-    let session = h.engine.session.as_ref().unwrap();
-    let trace = session.slot_by_name("trace").unwrap();
-    (verdict, trace.as_str().unwrap().into())
+    (verdict, trace(&h.engine))
 }
 
 fn native(kind: NativeEvent) -> impl FnOnce(Target) -> Event {
@@ -124,8 +133,10 @@ fn an_input_is_judged_after_the_work_due_before_it() {
             ("edit", "field", Blur, Accepted, "!TB"),
             ("edit", "field", RequestClose, Accepted, "!TC"),
             ("edit", "ask", Close, Accepted, "!TB"),
-            // An inert field reports nothing.
+            // An inert field reports nothing. A modal dialog leaves its inert region.
             ("veil", "field", Blur, Dropped, "!T"),
+            ("veil", "field", RequestClose, Dropped, "!T"),
+            ("veil", "ask", Close, Accepted, "!TB"),
         ] {
             let seen = deliver(work, name, native(kind), 6., queued);
             let case = format!("{work} {name} {kind:?} queued={queued}");
@@ -146,4 +157,72 @@ fn a_dropped_input_reports_the_failure_of_the_work_due_before_it() {
     let press = |target: Target| Event::Press { node: target.node };
     assert_eq!(deliver("fail", "off", native(Activate), 6., false), failed);
     assert_eq!(deliver("fail", "off", press, 6., false), failed);
+}
+
+#[test]
+fn a_blur_posted_before_the_host_refuses_a_revision_is_dropped_during_recovery() {
+    let mut h = host("act");
+    let (node, act) = (h.node("field"), h.node("act"));
+    let generation = h.scene.item(node).unwrap().node.generation;
+    let target = Target::new(h.scene.header.revision, node, generation);
+    h.engine.post(Event::Press { node: act });
+    assert_eq!(h.engine.run(), Verdict::Accepted);
+    let frame = h.engine.take_revision().unwrap().unwrap().header;
+    let shown = h.engine.shown_identity();
+    let blur = native(Blur)(target);
+    let posted = h
+        .engine
+        .post_shown(shown, target.revision, generation, blur);
+    assert_eq!(posted, Verdict::Queued);
+    let refused = Acknowledgement::new(frame.session, frame.revision, frame.generation);
+    assert_eq!(h.engine.refuse(refused), Verdict::Accepted);
+    assert_eq!(h.engine.run(), Verdict::Dropped);
+    assert_eq!(trace(&h.engine), "!A");
+}
+
+#[cfg(all(exact_canvas_draw, feature = "canvas-draw"))]
+#[test]
+fn a_blur_on_a_drawing_is_judged_at_its_translated_revision() {
+    use exact_engine_api::{DrawList, DrawSession, Draws, Reply};
+    let source = DUE.replace("DUE", "disable").replace(
+        "            text trace",
+        "            canvas surface=chart(1) width=120 height=80\n            text trace",
+    );
+    for (ahead, verdict, seen) in [(0, Verdict::Accepted, "!TB"), (1, Verdict::Dropped, "!T")] {
+        let core = Host::new(&contract::compile(&source).unwrap()).engine;
+        let draws = DrawSession::new(7).advance();
+        let mut e = CoreDrawing::new(core, draws, &["chart"], 1.).unwrap();
+        e.set_captured_mode(true, true);
+        e.open("/").unwrap();
+        let present = |e: &mut CoreDrawing| {
+            let frame = e.take_canvas_revision().unwrap().unwrap();
+            e.acknowledge_canvas(&frame.acknowledgement);
+            frame.scene.header.revision
+        };
+        present(&mut e);
+        let draw = e.take_draws().unwrap().pop().unwrap();
+        let reply = Reply::Drawn(Ok(DrawList {
+            lists: vec![],
+            wants_frame: false,
+        }));
+        assert_eq!(e.deliver(&draw.capability, reply), Verdict::Accepted);
+        let outer = present(&mut e);
+        let mut find = |id: &str| match e.sync(Question::Find { test_id: id.into() }) {
+            Ok(Answered::Node(Some(node))) => node,
+            _ => panic!("missing {id}"),
+        };
+        let (node, due) = (find("field"), find("due"));
+        let scene = e.view.scene.snapshot();
+        assert!(outer > scene.header.revision);
+        let generation = scene.item(node).unwrap().node.generation;
+        let shown = e.shown_identity();
+        assert_eq!(e.post(Event::Press { node: due }), Verdict::Queued);
+        let revision = outer + ahead;
+        let blur = native(Blur)(Target::new(revision, node, generation));
+        let posted = e.post_shown(shown, revision, generation, blur);
+        assert_eq!(posted, Verdict::Queued);
+        assert_eq!(e.run(), Verdict::Accepted);
+        assert_eq!(e.run(), verdict, "ahead={ahead}");
+        assert_eq!(trace(&e), seen, "ahead={ahead}");
+    }
 }

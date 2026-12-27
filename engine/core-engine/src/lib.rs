@@ -1068,12 +1068,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(not(exact_core_no_std))]
         let admitted = match queued.event {
             #[cfg(exact_native)]
-            Event::Shown {
-                revision, input, ..
-            } if queued.finishes
-                && (1..=self.view.scene.snapshot().header.revision).contains(&revision)
-                && self.receiver.refused.binary_search(&revision).is_err() =>
-            {
+            Event::Shown { input, .. } if queued.finishes && self.finishes_use(&input) => {
                 Ok(*input)
             }
             event => self.admit_shown_input(event, queued.captured),
