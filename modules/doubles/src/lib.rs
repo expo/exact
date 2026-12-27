@@ -794,22 +794,32 @@ pub fn normalize_door_trace(events: &[DoorTraceEvent]) -> Vec<NormalizedDoorActi
         .collect()
 }
 
-// Bindings allocate their own IDs. Number calls by first appearance so a completion,
-// cancellation or callback must refer to the same request even when operations repeat.
-fn call_order(events: &[DoorTraceEvent]) -> impl Iterator<Item = usize> + '_ {
+// Each binding allocates three independent ID sequences. First appearance identifies
+// the same work across runs even when two commands or operations share a name.
+fn target_order(events: &[DoorTraceEvent]) -> impl Iterator<Item = usize> + '_ {
+    use DoorTraceEvent::*;
     let mut calls = BTreeMap::new();
+    let mut commands = BTreeMap::new();
+    let mut writes = BTreeMap::new();
     events.iter().filter_map(move |event| {
-        let id = match event {
-            DoorTraceEvent::CallAdmitted { request_id, .. }
-            | DoorTraceEvent::CallRefused { request_id, .. }
-            | DoorTraceEvent::CallCompleted { request_id, .. }
-            | DoorTraceEvent::CallCancelled { request_id } => *request_id,
-            DoorTraceEvent::CallbackInvoked { authority, .. }
-            | DoorTraceEvent::CallbackDroppedStale { authority, .. } => authority.request_id,
+        let (ids, id) = match event {
+            CallAdmitted { request_id, .. }
+            | CallRefused { request_id, .. }
+            | CallCompleted { request_id, .. }
+            | CallCancelled { request_id } => (&mut calls, *request_id),
+            CallbackInvoked { authority, .. } | CallbackDroppedStale { authority, .. } => {
+                (&mut calls, authority.request_id)
+            }
+            ViewCommandRecorded { command_seq, .. }
+            | ViewCommandDelivered { command_seq, .. }
+            | ViewCommandDiscarded { command_seq, .. } => (&mut commands, *command_seq),
+            DurableIssued { operation_id, .. } | DurableSettled { operation_id, .. } => {
+                (&mut writes, *operation_id)
+            }
             _ => return None,
         };
-        let next = calls.len();
-        Some(*calls.entry(id).or_insert(next))
+        let next = ids.len();
+        Some(*ids.entry(id).or_insert(next))
     })
 }
 
@@ -818,6 +828,19 @@ pub fn compare_door_traces(
     double_trace: &[DoorTraceEvent],
     reference_trace: &[DoorTraceEvent],
 ) -> Result<(), String> {
+    // Normalization erases the binding. A double cannot be its own reference.
+    fn admissions(trace: &[DoorTraceEvent]) -> impl Iterator<Item = Binding> + '_ {
+        trace.iter().filter_map(|event| match event {
+            DoorTraceEvent::CallAdmitted { binding, .. } => Some(*binding),
+            _ => None,
+        })
+    }
+    if admissions(double_trace).any(|b| b != Binding::Double) {
+        return Err("expected a double for every admitted call in the double trace".into());
+    }
+    if admissions(reference_trace).any(|b| !matches!(b, Binding::Fixture | Binding::Real)) {
+        return Err("expected a fixture or real binding for every admitted reference call".into());
+    }
     let a = normalize_door_trace(double_trace);
     let b = normalize_door_trace(reference_trace);
     if a != b {
@@ -825,15 +848,15 @@ pub fn compare_door_traces(
             "door-alphabet trace parity mismatch:\n  double:    {a:?}\n  reference: {b:?}"
         ));
     }
-    // Equal action sequences have the same number of call events.
-    for (index, (a, b)) in call_order(double_trace)
-        .zip(call_order(reference_trace))
+    // Equal action sequences have the same sequence of target kinds.
+    for (index, (a, b)) in target_order(double_trace)
+        .zip(target_order(reference_trace))
         .enumerate()
     {
         if a != b {
             return Err(format!(
-                "door-alphabet trace parity mismatch at call event {index}: \
-                 double refers to call {a}, reference to call {b}, numbered by first appearance"
+                "door-alphabet trace parity mismatch at target event {index}: \
+                 double refers to target {a}, reference to target {b}, numbered by first appearance"
             ));
         }
     }

@@ -875,6 +875,8 @@ object PlainStubParityTest {
             "MotionActivity.class",
             "WindowScheme.class",
             "ExactDocumentActivity.class",
+            "PictureActivity.class",
+            "PictureInsets.class",
         ] {
             assert_eq!(host.join(name).exists(), selected, "{name} in {classes:?}");
         }
@@ -926,8 +928,9 @@ object PlainStubParityTest {
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
-        let level = "extends exact.android.PlaybackLevelActivity";
-        assert_eq!(activity.contains(level), selected);
+        let picture = "extends exact.android.PictureActivity";
+        assert_eq!(activity.contains(picture), selected);
+        assert!(!activity.contains("VideoPictureStubKt."));
         assert_eq!(activity.contains("Method bindAudio"), selected);
         assert!(!activity.contains("ExactAudioHostStubKt."));
         assert!(!activity.contains("java.lang.Object audio;"));
@@ -946,9 +949,11 @@ object PlainStubParityTest {
                     .arg(host.join("HapticActivity.class"))
                     .arg(host.join("MotionActivity.class"))
                     .arg(host.join("OpenUrlKt.class"))
-                    .arg(host.join("PlaybackLevelActivity.class")),
+                    .arg(host.join("PlaybackLevelActivity.class"))
+                    .arg(host.join("PictureActivity.class")),
                 "javap action and motion bridges",
             );
+            assert!(bases.contains("PictureActivity extends exact.android.PlaybackLevelActivity"));
             assert!(bases.contains("PlaybackLevelActivity extends exact.android.ShortcutActivity"));
             assert!(bases.contains("ShortcutActivity extends exact.android.AudioActivity"));
             assert!(bases.contains("AudioActivity extends exact.android.HapticActivity"));
@@ -1285,6 +1290,7 @@ object PlainStubParityTest {
         .unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/PlaybackLevelStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/VideoAlphaStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/VideoPictureStubKt.class")).unwrap();
     let plain_video = run_checked(
         jdk.command("javap")
             .args(["-p", "-c"])
@@ -1292,6 +1298,7 @@ object PlainStubParityTest {
         "javap ExactVideoHost",
     );
     assert!(!plain_video.contains("VideoAlphaStubKt."));
+    assert!(!plain_video.contains("VideoPictureStubKt."));
     fs::remove_file(stub_video_classes.join("exact/android/TogglesStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/KeySurfaceStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ShortcutsStubKt.class")).unwrap();

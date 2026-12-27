@@ -1084,7 +1084,7 @@ fn native_checks_and_builds_refuse_an_icon_that_cannot_be_decoded() {
         drop(writer);
         file
     };
-    let icons = r#""icons":[{"src":"assets/icon.png"}]"#;
+    let icons = r#""icons":[{"src":"assets/icon.png","sizes":"1024x1024"}]"#;
     let findings = |command: &str, icons: &str, png: &[u8]| {
         let manifest = format!(r#"{{"app":{{"id":"org.example.kiln","name":"Kiln"}},{icons}}}"#);
         let files: Files = &[

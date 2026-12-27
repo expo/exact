@@ -368,8 +368,13 @@ exact build ios --sdk simulator
 `Watch/<Name>.app` in the iPhone app then has the bundle id `<id>.watchkitapp`, the iPhone app's
 name and versions, and `<id>` as its companion. It runs on watchOS 26 or later on an arm64 watch.
 Install the iPhone app on a simulator and its `Watch/<Name>.app` on the paired watch simulator with
-`xcrun simctl install`. `exact open ios` and `exact dev ios` run the iPhone app without the watch
-app.
+`xcrun simctl install`. `exact open ios` runs the iPhone app without the watch app.
+
+From a checkout, `exact dev ios` also starts the watch app if the iPhone simulator is paired with a
+booted watch simulator. Pair them once with `xcrun simctl pair <watch udid> <iPhone udid>`, and
+start the watch with `xcrun simctl boot <watch udid>`. After an edit of the watch app, a save
+builds and starts it again. The prebuilt development host sends no `watch.sync` state, so the watch
+app then shows its own initial values.
 
 For a watch, run `rustup target add aarch64-apple-watchos` and
 `exact build ios --sdk device --unsigned`. `<id>.watchkitapp` needs a provisioning profile of its
