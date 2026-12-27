@@ -22,8 +22,7 @@ const { chromium: choose } = await import('../../tools/browser/launch.mjs');
 
 const owner = new Owner(), steps = new Steps(seed, owner), started = performance.now();
 let server, directory, delivery, checks, report;
-const target = resolve('game/target');
-const run = (args, dist = delivery) => steps.build(args, dist, target);
+const run = (args, dist = delivery) => steps.build(args, dist);
 const outcome = await owner.run(async () => {
   directory = await ownedDirectory(owner, resolve('game/web/dist/run-')).ready;
   delivery = join(directory, 'delivery');
@@ -60,8 +59,7 @@ const outcome = await owner.run(async () => {
     else await steps.group('seed', () => Promise.resolve());
     throw Error('seed was not refused');
   }
-  await mkdir(target, { recursive: true });
-  await run([process.execPath, 'game/web/tests/wire.mjs']);
+  await steps.command([process.execPath, 'game/web/tests/wire.mjs'], delivery);
   if (!seed) await authoredShaders(steps, selected.executable);
   // The layered example: a page's frames are a window's, and the ring draws them (LLP 1183.006 lane 0).
   await run([process.execPath, 'game/2d/tests/layered.mjs']);

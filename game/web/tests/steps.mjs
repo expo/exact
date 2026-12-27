@@ -1,4 +1,3 @@
-import { watch } from 'node:fs';
 import { Owner } from '../../scripts/check-owner.mjs';
 import { connectedBrowser, runCommand } from '../../scripts/check-resources.mjs';
 export { signingCopyOf } from '../../scripts/check-resources.mjs';
@@ -10,33 +9,29 @@ const never = () => new Promise(() => {});
 // One owner per run; a timeout prevents the abandoned operation starting another step.
 export class Steps {
   constructor(seed = '', owner = new Owner()) { this.seed = seed; this.owner = owner; this.failure = null; this.pages = 0; }
-  async step(name, waiting, milliseconds, run, cleanup = false, buildTarget) {
+  async step(name, waiting, milliseconds, run, cleanup = false) {
     if (!cleanup && (this.failure || this.owner.closing)) throw this.failure ?? Error('check cleanup has begun');
     const start = performance.now();
     console.error(JSON.stringify({ step: name, waiting, limitMs: milliseconds, state: 'start' }));
-    let timer, progress;
+    let timer;
     try {
       return await Promise.race([Promise.resolve().then(run), new Promise((_, reject) => {
         timer = setTimeout(() => {
           const error = Error(`${name}: deadline ${milliseconds} ms waiting for ${waiting}; fix: inspect this step's browser or worker completion`);
           this.failure ??= error; reject(error);
         }, milliseconds);
-        if (buildTarget) {
-          progress = watch(buildTarget, { recursive: true }, (_, file) => {
-            if (/\.(rlib|rmeta|wasm)$/.test(file)) timer.refresh();
-          });
-          progress.on('error', reject);
-        }
       })]);
     } finally {
-      progress?.close();
       clearTimeout(timer);
       console.error(JSON.stringify({ step: name, elapsedMs: Math.round(performance.now() - start), state: 'end' }));
     }
   }
-  build(args, directory, buildTarget) {
-    return this.step(args.join(' '), 'command to exit successfully', limits.build,
-      () => runCommand(this.owner, args, { GAME_WEB_DIST: directory }), false, buildTarget);
+  build(args, directory) {
+    return this.command(args, directory, 600000);
+  }
+  command(args, directory, milliseconds = 120000) {
+    return this.step(args.join(' '), 'command to exit successfully', milliseconds,
+      () => runCommand(this.owner, args, { GAME_WEB_DIST: directory }));
   }
   group(name, run) {
     const seeded = this.seed === 'never-settles';
