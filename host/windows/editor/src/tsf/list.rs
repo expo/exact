@@ -41,7 +41,7 @@ impl Font {
 
 struct List {
     fonts: Box<[Font]>,
-    /// The printable ASCII characters that the first font has.
+    /// The first font covers these ASCII characters. Controls need no glyph.
     ascii: u128,
 }
 
@@ -60,7 +60,7 @@ impl FontList {
     pub fn new(fonts: Vec<Font>) -> Option<Self> {
         let first = fonts.first()?;
         let ascii = (b' '..=b'~').filter(|&c| first.has(c.into()));
-        let ascii = ascii.fold(0, |all, c| all | 1 << c);
+        let ascii = ascii.fold(u128::from(u32::MAX) | (1 << 127), |all, c| all | 1 << c);
         let fonts = fonts.into();
         Some(Self(Arc::new(List { fonts, ascii })))
     }

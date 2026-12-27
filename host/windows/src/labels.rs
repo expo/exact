@@ -31,7 +31,7 @@ use std::{
     rc::Rc,
 };
 use windows::{
-    core::{w, Result, HRESULT, PCWSTR},
+    core::{w, Result, HRESULT},
     Win32::{
         Foundation::ERROR_INSUFFICIENT_BUFFER,
         Graphics::{
@@ -74,21 +74,24 @@ impl Style {
     }
 
     pub fn format(&self, factory: &IDWriteFactory) -> Result<IDWriteTextFormat> {
-        let face = &self.face;
-        let weight = DWRITE_FONT_WEIGHT(face.weight.into());
-        self.format_with(factory, (face.family(), None, weight, face.slant()))
+        self.format_with(
+            factory,
+            #[cfg(feature = "forms")]
+            None,
+        )
     }
 
     fn format_with(
         &self,
         factory: &IDWriteFactory,
-        (family, collection, weight, slant): (
-            PCWSTR,
-            Option<&IDWriteFontCollection>,
-            DWRITE_FONT_WEIGHT,
-            DWRITE_FONT_STYLE,
-        ),
+        #[cfg(feature = "forms")] list: Option<&FontList>,
     ) -> Result<IDWriteTextFormat> {
+        let face = &self.face;
+        let weight = DWRITE_FONT_WEIGHT(face.weight.into());
+        let choice = (face.family(), None, weight, face.slant());
+        #[cfg(feature = "forms")]
+        let choice = list.map_or(choice, |list| list.lead().asked());
+        let (family, collection, weight, slant) = choice;
         unsafe {
             let format = factory.CreateTextFormat(
                 family,
@@ -136,14 +139,6 @@ impl Measurer {
         self.fonts.as_ref().map(list).transpose()
     }
 
-    fn format(&self, style: &Style) -> Result<IDWriteTextFormat> {
-        #[cfg(feature = "forms")]
-        if let Some(list) = self.list(&style.face)? {
-            return style.format_with(&self.factory, list.lead().asked());
-        }
-        style.format(&self.factory)
-    }
-
     pub fn check(&self) -> std::result::Result<(), String> {
         match self.failure.get() {
             Some(code) => Err(format!("Windows label failed: {code:?}")),
@@ -160,7 +155,11 @@ impl Measurer {
     ) -> Result<(IDWriteTextLayout, Metrics)> {
         let factory = &self.factory;
         let layout = unsafe {
-            let format = self.format(style)?;
+            let format = style.format_with(
+                factory,
+                #[cfg(feature = "forms")]
+                self.list(&style.face)?.as_ref(),
+            )?;
             factory.CreateTextLayout(&runs.chars, &format, width.max(1.), height.max(1.))?
         };
         runs.apply(self, &layout, &style.face)?;
@@ -204,7 +203,12 @@ impl Measurer {
 /// The height and baseline of a field's line. They depend only on the font, so
 /// the text stays in place as other scripts are typed, and the painter and the
 /// editor agree.
-pub(crate) fn line_box(measure: &Measurer, face: &Face, height: Option<f32>) -> Result<(f32, f32)> {
+pub(crate) fn line_box(
+    factory: &IDWriteFactory,
+    face: &Face,
+    height: Option<f32>,
+    #[cfg(feature = "forms")] list: Option<&FontList>,
+) -> Result<(f32, f32)> {
     let style = Style {
         face: *face,
         rtl: false,
@@ -216,10 +220,12 @@ pub(crate) fn line_box(measure: &Measurer, face: &Face, height: Option<f32>) -> 
     };
     let mut lines = [DWRITE_LINE_METRICS::default()];
     unsafe {
-        let format = measure.format(&style)?;
-        let layout = measure
-            .factory
-            .CreateTextLayout(&[u16::from(b'x')], &format, 1e6, 1e6)?;
+        let format = style.format_with(
+            factory,
+            #[cfg(feature = "forms")]
+            list,
+        )?;
+        let layout = factory.CreateTextLayout(&[u16::from(b'x')], &format, 1e6, 1e6)?;
         layout.GetLineMetrics(Some(&mut lines), &mut 0)?;
     }
     let natural = lines[0].height;
@@ -499,7 +505,13 @@ impl Labels {
                     layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)?;
                 }
                 if label.field(view) {
-                    let (height, baseline) = line_box(&self.measure, &face, style.height)?;
+                    let (height, baseline) = line_box(
+                        &self.measure.factory,
+                        &face,
+                        style.height,
+                        #[cfg(feature = "forms")]
+                        self.measure.list(&face)?.as_ref(),
+                    )?;
                     let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
                     layout.SetLineSpacing(uniform, height, baseline)?;
                 }

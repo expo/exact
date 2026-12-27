@@ -13,8 +13,8 @@ use windows::{
     Win32::{Foundation::DWRITE_E_NOFONT, Graphics::DirectWrite::*},
 };
 
-/// Opens the files. It stays registered until the process ends, because a layout, a list or the
-/// editor's worker can read a font after this set is gone.
+/// The factory owns this registration. Isolate it so that lists and layouts can outlive
+/// the set without leaving the app's files registered in the shared factory.
 struct Loader {
     factory: IDWriteFactory6,
     files: IDWriteInMemoryFontFileLoader,
@@ -23,7 +23,7 @@ struct Loader {
 impl Loader {
     fn new() -> Result<Self> {
         unsafe {
-            let factory: IDWriteFactory6 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let factory: IDWriteFactory6 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)?;
             let files = factory.CreateInMemoryFontFileLoader()?;
             factory.RegisterFontFileLoader(&files)?;
             Ok(Self { factory, files })
@@ -52,6 +52,9 @@ impl Loader {
                 });
                 axes = paired.collect();
             }
+            // Exercise the same collection and name lookup as layout before accepting the file.
+            let checked = instance(&self.factory, &file, DWRITE_FONT_SIMULATIONS_NONE, &[])?;
+            checked.font.CreateFontFace()?;
             Ok(File { file, axes })
         }
     }
@@ -177,58 +180,38 @@ impl Set {
         Ok(list)
     }
 
-    /// The declared face nearest to a weight and slant. DirectWrite thickens or slants a font
-    /// whose family declares no bold or italic face, as a browser does.
     fn packed(&self, faces: &[Face], weight: u16, italic: bool, size: f32) -> Result<Font> {
         let known = faces.iter().map(|face| (face.weights, face.italic));
         let face = &faces[nearest(known, weight, italic).ok_or(DWRITE_E_NOFONT)?];
         let drawn = weight.clamp(face.weights[0], face.weights[1]);
+        let slanted = italic || face.italic;
+        let has_italic = face.file.axes.iter().any(|(axis, range)| {
+            axis.axisTag == DWRITE_FONT_AXIS_TAG_ITALIC && range.maxValue >= 1.
+        });
         let axes = face.file.axes.iter().map(|&(mut value, range)| {
             let wanted = match value.axisTag {
                 DWRITE_FONT_AXIS_TAG_WEIGHT => f32::from(drawn),
-                // As `font-optical-sizing: auto`.
                 DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE => size,
-                DWRITE_FONT_AXIS_TAG_ITALIC => f32::from(u8::from(face.italic)),
+                DWRITE_FONT_AXIS_TAG_ITALIC => f32::from(u8::from(slanted)),
+                DWRITE_FONT_AXIS_TAG_SLANT if slanted && !has_italic => -14.,
                 _ => value.value,
             };
             value.value = wanted.max(range.minValue).min(range.maxValue);
             value
         });
         let axes: Vec<_> = axes.collect();
-        unsafe {
-            let factory = &self.factory;
-            let none = DWRITE_FONT_SIMULATIONS_NONE;
-            let instance = factory.CreateFontFaceReference(&face.file.file, 0, none, &axes)?;
-            let fonts = factory.cast::<IDWriteFactory3>()?;
-            let builder = fonts.CreateFontSetBuilder()?;
-            builder.AddFontFaceReference2(&instance)?;
-            let collection = fonts.CreateFontCollectionFromFontSet(&builder.CreateFontSet()?)?;
-            let collection: IDWriteFontCollection = collection.cast()?;
-            let family = collection.GetFontFamily(0)?;
-            let font = family.GetFont(0)?;
-            let names = family.GetFamilyNames()?;
-            let mut name = vec![0; names.GetStringLength(0)? as usize + 1];
-            names.GetString(0, &mut name)?;
-            name.pop();
-            // The file's own weight gets the font as it is.
-            let bold = weight >= 600 && drawn < 600;
-            let slanted = italic && !face.italic;
-            Ok(Font {
-                family: HSTRING::from_wide(&name),
-                weight: if bold {
-                    DWRITE_FONT_WEIGHT_BOLD
-                } else {
-                    font.GetWeight()
-                },
-                slant: if slanted {
-                    DWRITE_FONT_STYLE_ITALIC
-                } else {
-                    font.GetStyle()
-                },
-                collection,
-                font,
-            })
+        // Inherited styles can ask for a face the family did not declare.
+        let mut simulations = DWRITE_FONT_SIMULATIONS_NONE;
+        if weight >= 600 && drawn < 600 {
+            simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
         }
+        let tilted = axes
+            .iter()
+            .any(|v| v.axisTag == DWRITE_FONT_AXIS_TAG_SLANT && v.value != 0.);
+        if italic && !face.italic && !has_italic && !tilted {
+            simulations |= DWRITE_FONT_SIMULATIONS_OBLIQUE;
+        }
+        instance(&self.factory, &face.file.file, simulations, &axes)
     }
 
     /// A family of the system, or none if this computer lacks it.
@@ -256,4 +239,44 @@ impl Set {
             }))
         }
     }
+}
+
+fn instance(
+    factory: &IDWriteFactory6,
+    file: &IDWriteFontFile,
+    simulations: DWRITE_FONT_SIMULATIONS,
+    axes: &[DWRITE_FONT_AXIS_VALUE],
+) -> Result<Font> {
+    unsafe {
+        let instance = factory.CreateFontFaceReference(file, 0, simulations, axes)?;
+        let fonts = factory.cast::<IDWriteFactory3>()?;
+        let builder = fonts.CreateFontSetBuilder()?;
+        builder.AddFontFaceReference2(&instance)?;
+        let collection = fonts.CreateFontCollectionFromFontSet(&builder.CreateFontSet()?)?;
+        let collection: IDWriteFontCollection = collection.cast()?;
+        let family = collection.GetFontFamily(0)?;
+        let font = family.GetFont(0)?;
+        let names = family.GetFamilyNames()?;
+        if names.GetCount() == 0 {
+            return Err(DWRITE_E_NOFONT.into());
+        }
+        let mut name = vec![0; names.GetStringLength(0)? as usize + 1];
+        names.GetString(0, &mut name)?;
+        name.pop();
+        Ok(Font {
+            family: HSTRING::from_wide(&name),
+            weight: font.GetWeight(),
+            slant: font.GetStyle(),
+            collection,
+            font,
+        })
+    }
+}
+
+#[test]
+fn seeded_apps_register_their_files_in_distinct_factories() -> Result<()> {
+    let first = Loader::new()?;
+    let second = Loader::new()?;
+    assert_ne!(first.factory, second.factory);
+    Ok(())
 }

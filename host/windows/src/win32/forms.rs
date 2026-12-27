@@ -113,7 +113,7 @@ fn worded(a: &Face, b: &Face) -> bool {
     words(a) == words(b) && a.label == b.label
 }
 
-fn typeface(active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<Typeface> {
+fn typeface(line: &Line, active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<Typeface> {
     let style = &active.style;
     let face = labels::Face {
         size: style.size,
@@ -124,11 +124,15 @@ fn typeface(active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<Typeface> {
         tabular: style.tabular,
         decoration: 0,
     };
-    let measure = labels::Measurer::new()?.with_fonts(fonts.clone());
-    let (height, baseline) = labels::line_box(&measure, &face, style.line_height)?;
+    let list = fonts
+        .as_ref()
+        .map(|fonts| fonts.list(face.family, face.weight, face.italic, face.size))
+        .transpose()?;
+    let (height, baseline) =
+        labels::line_box(line.factory(), &face, style.line_height, list.as_ref())?;
     Ok(Typeface {
         family: face.family(),
-        list: measure.list(&face)?,
+        list,
         size: face.size,
         weight: face.weight.into(),
         italic: face.italic,
@@ -423,7 +427,7 @@ impl Editor {
         control.line.keep_hint_color();
         control
             .store()
-            .set_typeface(Some(typeface(&active, &self.fonts)?))?;
+            .set_typeface(Some(typeface(&control.line, &active, &self.fonts)?))?;
         let hwnd = control.hwnd;
         let open = Rc::new(Open {
             control,
@@ -615,7 +619,9 @@ impl Open {
         let recolor = control.line.contrast() != colors;
         control.line.set_contrast(colors);
         if now.style != next.style {
-            control.store().set_typeface(Some(typeface(next, fonts)?))?;
+            control
+                .store()
+                .set_typeface(Some(typeface(&control.line, next, fonts)?))?;
         }
         if !placed || (now.face.area, now.clip, &now.covers) != (area, next.clip, &next.covers) {
             cut(hwnd, area, next.clip, &next.covers)?;

@@ -46,6 +46,19 @@ fn seeded_a_declared_font_travels_in_the_package() {
         .contains("no font `assets/Inter.ttf`"));
 }
 
+#[cfg(unix)]
+#[test]
+fn seeded_a_font_link_replaced_after_compilation_cannot_leave_the_app() {
+    let (folder, plan) = app(CLOCK);
+    let outside = tempfile::tempdir().unwrap();
+    let path = folder.path().join("assets/Inter.ttf");
+    let moved = outside.path().join("Inter.ttf");
+    std::fs::rename(&path, &moved).unwrap();
+    std::os::unix::fs::symlink(moved, path).unwrap();
+    let result = Art::collect(folder.path(), &plan);
+    assert!(result.is_err_and(|errors| errors[0].message.contains("assets/Inter.ttf")));
+}
+
 #[test]
 fn seeded_a_file_that_is_no_font_is_refused_by_name() {
     let (folder, plan) = app(CLOCK);
@@ -116,6 +129,19 @@ mod drawn {
         }
         assert!((widths(&display, "system").0 - 202).abs() > 1);
         assert!((widths(&display, "mixed").0 - 202).abs() <= 1);
+    }
+
+    #[test]
+    fn seeded_an_inherited_italic_slants_a_packed_upright_face() {
+        let display = page(
+            r#"      text "IIII" font-family="Inter" font-size=64 testId="upright"
+      column font-style="italic" align-items="start":
+        text "IIII" font-family="Inter" font-size=64 testId="slanted"
+"#,
+        );
+        let upright = widths(&display, "upright").1;
+        let slanted = widths(&display, "slanted").1;
+        assert!(slanted > upright + 2, "{upright} {slanted}");
     }
 
     #[test]

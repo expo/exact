@@ -207,10 +207,18 @@ impl Art {
     }
 }
 
-/// A font file that DirectWrite can read from memory. The compiler checked its path.
+/// Resolve the path again when packing. A link can change after compilation.
 fn font(root: &Path, source: &str) -> Result<Vec<u8>, String> {
     let failed = |e| format!("cannot read this font: {e}");
-    let file = root.join(source);
+    let remedy = "use a font under the app's assets/ directory.";
+    if !source.starts_with("assets/") || !exact_plan::is_portable_asset_path(source) {
+        return Err(remedy.into());
+    }
+    let root = root.canonicalize().map_err(failed)?;
+    let file = root.join(source).canonicalize().map_err(failed)?;
+    if !file.starts_with(&root) {
+        return Err(remedy.into());
+    }
     if std::fs::metadata(&file).map_err(failed)?.len() > 32 * MIB as u64 {
         return Err("Windows takes up to 32 MiB a font.".into());
     }
