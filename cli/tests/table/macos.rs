@@ -360,8 +360,11 @@ fn frame_sizing_names_the_targets_that_take_it() {
         };
         assert_eq!(lines, refused, "{host} {:?}", out.findings);
         let backdrop = |e: &exact_diag::Diagnostic| e.message.contains("::backdrop");
-        let paints = matches!(host, "android" | "linux");
-        assert_eq!(out.findings.iter().any(backdrop), !paints, "{host}");
+        assert_eq!(
+            out.findings.iter().any(backdrop),
+            host == "windows",
+            "{host}"
+        );
         assert!(finding(&out, "[mouse-detail-target]").is_none());
     }
 }
@@ -383,7 +386,12 @@ fn check_says_what_linux_leaves_out_of_a_backdrop() {
             br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#,
         ),
     ];
-    for (host, line) in [("linux", Some(6)), ("android", None)] {
+    for (host, line) in [
+        ("linux", Some(6)),
+        ("ios", Some(5)),
+        ("macos", Some(5)),
+        ("android", None),
+    ] {
         let (out, _) = run(&format!("exact check {host}"), files);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         let note = |f: &&exact_diag::Diagnostic| f.message.contains("::backdrop");

@@ -41,13 +41,15 @@ object BoundShapesTest {
         out.putInt(0x45585643).put(0).putInt(0).putInt(1)
         out.putInt(NODE).putInt(root).put(0).putInt(0).putInt(parts.size)
         for (part in parts) {
-            out.putInt(part.site).put(if (part.dashes == null) 8 else 24).putInt(0).putInt(0).putInt(0)
+            out.putInt(part.site).put(if (part.dashes == null) 40 else 56).putInt(0).putInt(0).putInt(0)
             out.putFloat(part.radius).putFloat(part.width).putFloat(part.opacity)
             out.putInt(part.outline.size).put(part.outline)
             part.dashes?.let { dashes ->
                 out.putFloat(0f).putInt(dashes.size)
                 dashes.forEach(out::putFloat)
             }
+            // The place of the part: its scene id, generation and parent.
+            out.putInt(NODE + part.site).putInt(1).putInt(NODE)
         }
         out.flip()
         return out
@@ -109,7 +111,7 @@ object BoundShapesTest {
 
         val whole = tail(first, listOf(Part(1, outline = wire)))
         val dashed = tail(first, listOf(Part(1, outline = wire, dashes = floatArrayOf(4f, 2f))))
-        for ((table, end) in listOf(whole to 1, whole to wire.size + 2, dashed to 1, dashed to 10).map { (t, n) -> t to t.limit() - n }) {
+        for ((table, end) in listOf(whole to 1, whole to 13, whole to wire.size + 14, dashed to 13, dashed to 22).map { (t, n) -> t to t.limit() - n }) {
             val cut = table.duplicate().order(ByteOrder.LITTLE_ENDIAN).apply { limit(end) }
             val refused = runCatching { renderer.applyTail(cut) {} }.exceptionOrNull()
             same(IllegalStateException::class.java, refused?.javaClass, "a cut table of $end bytes")

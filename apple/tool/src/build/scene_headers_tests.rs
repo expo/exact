@@ -9,12 +9,29 @@ use crate::build::{
 #[test]
 fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
     let dir = tempfile::tempdir().unwrap();
-    for (images, area) in [
-        (false, ""),
-        (true, r#"position-area="right""#),
-        (false, r#"position-anchor="--word""#),
+    for (images, area, backdrop) in [
+        (false, "", false),
+        (true, r#"position-area="right""#, false),
+        (false, r#"position-anchor="--word""#, true),
+        (false, "", true),
     ] {
-        let plan = crate::build::scene_headers::panel(area);
+        let rows = if backdrop {
+            "        ::backdrop:\n          backdrop-filter=\"blur(8px)\"\n"
+        } else {
+            ""
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Word" anchor-name="--word" popovertarget="definition"
+      column id="definition" popover="auto" {area}:
+        text "Definition"
+      dialog aria-label="Edit":
+{rows}        text "exact-backdrop-color"
+"#
+        ))
+        .unwrap();
         let side = !area.is_empty();
         let named = area.contains("position-anchor");
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
@@ -25,6 +42,7 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         own.config.piece = "session".into();
         let args = crate::build::core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
         for (flag, selected) in [
+            ("exact_apple_backdrop", backdrop),
             ("exact_popover_side", side),
             ("exact_popover_anchor", named),
         ] {
@@ -48,7 +66,7 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
         hooks.alerts = crate::selection::alerts(&plan);
         // Swift chains the transport header before the host's bridging header.
         let mut bridge = String::from("#include \"Carrier.h\"\n");
-        hooks.link_popover_side(&mut bridge, &mut sources);
+        hooks.link_dialog_fields(&mut bridge, &mut sources);
         for (file, selected) in [("PopoverSide.swift", side), ("PopoverAnchor.swift", named)] {
             assert_eq!(
                 sources.iter().any(|p| p.ends_with(file)),
@@ -56,7 +74,13 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
                 "{file}"
             );
         }
-        let bytes = if side { 36 } else { 32 };
+        let mut registry = String::new();
+        hooks.emit(&mut registry);
+        assert_eq!(
+            registry.contains("UIBlurEffect(style: .systemUltraThinMaterial)"),
+            backdrop
+        );
+        let bytes = 32 + 4 * u32::from(side) + 12 * u32::from(backdrop);
         let (h, _) = scene_headers(false, true, true, true, images, false);
         std::fs::write(dir.path().join("Scene.h"), h).unwrap();
         let source = dir.path().join("bridge.c");
@@ -82,6 +106,159 @@ fn session_bridge_compiles_for_vectors_with_and_without_image_records() {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+}
+
+/// The archive lends the host its dialog rows. With a different size on each side, the host reads
+/// each row after the first from the wrong place.
+#[test]
+fn the_archive_and_the_host_agree_on_the_dialog_row_in_every_product() {
+    use crate::build::{
+        canvas::{Configuration, Host},
+        catalogue, core_archive, delivery, native_session, origin, origin_product,
+        prebuilt::{Recipe, ResidentKind},
+        session_archive::SessionArchive,
+        swift_link,
+    };
+    const CFG: &str = "exact_apple_backdrop";
+    const DEVICE: &str = "aarch64-apple-ios";
+    let named = |args: &[String]| args.iter().any(|arg| arg.contains(CFG));
+    let dir = tempfile::tempdir().unwrap();
+    let notes = crate::root().join("apps/notes/release");
+    let source = notes.join("app.contract");
+    let target = origin::Target::Standalone(&notes, false);
+    let account = origin::compile_for_build(None, &source, target, false, |errors| {
+        contract::format_compile_errors(&errors).into()
+    });
+    let account = account.unwrap().1.expect("an account app");
+    let canvas = Host::Standalone {
+        declares_activities: false,
+        ibex_carrier: false,
+        app_http: false,
+        app_upload: false,
+        app_download: false,
+        app_secrets: false,
+    };
+    for (rows, declared) in [
+        ("", false),
+        (
+            "      ::backdrop:\n        background-color=\"red\"\n",
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    dialog id=\"edit\" aria-label=\"Edit\":\n{rows}      text \"Draft\"\n"
+        ))
+        .unwrap();
+        // The host's own choice, as the product builder makes it.
+        let host = |action: BuildAction<'_>, product: (bool, bool, bool)| {
+            let mut own = Selected::of(&action);
+            own.configure_plan_providers(&plan, &serde_json::json!({}), product)
+                .unwrap();
+            own.config.target = DEVICE.into();
+            own.config.catalogue = "rust-native".into();
+            own.config.piece = "session".into();
+            let (canvas, resident, _) = product;
+            let dynamic = own.is_dynamic_core();
+            let mut sources = Vec::new();
+            let hooks = swift_link::select_opt_in_hosts(
+                &plan,
+                dir.path(),
+                canvas,
+                resident,
+                dynamic,
+                &mut sources,
+                &own,
+            )
+            .unwrap();
+            let mut bridge = String::new();
+            hooks.link_dialog_fields(&mut bridge, &mut sources);
+            (
+                bridge.contains("#define EXACT_APPLE_BACKDROP 1"),
+                hooks,
+                own,
+            )
+        };
+        let ordinary = (false, false, false);
+        let mut products = Vec::new();
+
+        let (swift, ..) = host(BuildAction::Link, ordinary);
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let (.., args) = archive.recipe("out", DEVICE, "rust-native", "session");
+        products.push(("session", swift, named(&args), declared));
+        for (name, own) in [("core", Own::Core), ("tier 2", Own::Tier2)] {
+            let (swift, _, own) = host(BuildAction::LinkOwn(own), ordinary);
+            let args = core_archive_recipe("out", &own.config, Some("links.rs")).unwrap();
+            products.push((name, swift, named(&args), declared));
+        }
+        for (name, action) in [
+            ("development host", BuildAction::LinkOwn(Own::DynamicCore)),
+            ("module host", BuildAction::ModuleHost(dir.path(), false)),
+        ] {
+            let (swift, _, own) = host(action, ordinary);
+            let pieces = ("rust-typography", "inputs");
+            let args = core_archive::ios_dynamic_recipe("out", DEVICE, pieces, &own);
+            products.push((name, swift, named(&args), true));
+        }
+        for (name, kind) in [
+            ("resident", ResidentKind::Core),
+            ("resident with calls", ResidentKind::Calls),
+            ("resident canvas", ResidentKind::Canvas),
+            ("resident canvas with calls", ResidentKind::CanvasCalls),
+        ] {
+            let (swift, ..) = host(BuildAction::Link, (kind.draws(), true, false));
+            let rust = if kind.draws() {
+                let host = Host::Resident(kind);
+                Configuration::for_host(&plan, host).rust_flags(host, true)
+            } else {
+                Recipe::new(kind).rust_flags(true, None)
+            };
+            products.push((name, swift, rust.contains(CFG), true));
+        }
+        let (swift, ..) = host(BuildAction::Link, (true, false, false));
+        let rust = Configuration::for_host(&plan, canvas).rust_flags(canvas, false);
+        products.push(("canvas", swift, rust.contains(CFG), declared));
+
+        let (swift, hooks, _) = host(BuildAction::Link, (false, false, true));
+        let scene = if declared { "rust-native" } else { "rust" };
+        let (_, args) = origin_product::command(
+            dir.path(),
+            (catalogue::target(true), false),
+            (scene, "shown"),
+            (false, account.archive, &hooks),
+        )
+        .unwrap();
+        products.push(("collection", swift, named(&args), declared));
+        let archive = origin_product::account_archive(scene, account.archive, &account, &hooks);
+        let target = catalogue::target(true);
+        let (_, args) =
+            delivery::archive_command(target, "account-origin", Some(archive), false).unwrap();
+        products.push(("account", swift, named(&args), declared));
+
+        for product in products {
+            let (name, swift, rust, expected) = product;
+            assert_eq!((swift, rust), (expected, expected), "{name}: {rows}");
+        }
+        // The app builds its own session archive and declares what it holds.
+        let app = || {
+            native_session::Host::default()
+                .alerts()
+                .scene_content()
+                .accessibility()
+                .appearance()
+                .native_hints()
+        };
+        assert_eq!(app().emit(&plan).is_err(), declared);
+        for (host, holds) in [(app(), false), (app().apple_backdrop(), true)] {
+            let Ok(bindings) = host.emit(&plan) else {
+                continue;
+            };
+            let c = bindings
+                .required_flags
+                .contains(&"-DEXACT_APPLE_BACKDROP".to_owned());
+            assert_eq!((c, bindings.required_cfgs.contains(&CFG)), (holds, holds));
+            assert_eq!(bindings.swift.contains("func paintDialogBackdrop("), holds);
+        }
     }
 }
 

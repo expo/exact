@@ -1,11 +1,8 @@
 //! A page as tiles in Core Animation's layers, put together by Core Animation.
 use super::device::open;
-#[path = "../../scroll/layers.rs"]
-mod host;
-
 use exact_canonical::{Page, Picture, Renderer, Tiles};
+use exact_canonical_apple::layers::Host;
 use exact_gpu_device::*;
-use host::Host;
 use objc2::{
     rc::Retained,
     runtime::{AnyObject, ProtocolObject},
@@ -61,6 +58,7 @@ impl Layers {
         screen.setBackgroundColor(Some(&CGColor::new_srgb(1., 1., 1., 1.)));
         screen.setSublayerTransform(CATransform3D::new_scale(scale_by, scale_by, 1.));
         screen.addSublayer(&root);
+        root.setGeometryFlipped(true);
 
         // SAFETY: The keys are Core Animation's own, and each value has the type of its key.
         let renderer = unsafe {
@@ -76,8 +74,10 @@ impl Layers {
         renderer.setLayer(Some(&screen));
         renderer.setBounds(bounds);
         let [width, height] = size;
+        let mut host = Host::new(device, root);
+        host.fit(Size { width, height }, scale_by);
         Self {
-            host: Host::new(device, root, scale, Size { width, height }),
+            host,
             tiles: Tiles::new(Renderer::new(key, Format::Bgra8Unorm, 1)),
             renderer,
             queue,
@@ -93,7 +93,7 @@ impl Layers {
     /// What the layers show once every tile is drawn, as `Screen::draw` gives it.
     pub fn look(&mut self, pictures: &[Picture], scrolled: impl Fn(u32) -> [i32; 2]) -> Vec<u8> {
         loop {
-            let plan = self.host.refresh(&mut self.tiles, &scrolled);
+            let plan = self.host.refresh(&mut self.tiles, [255; 3], &scrolled);
             if !plan.busy && plan.wanted.is_empty() {
                 break;
             }

@@ -29,17 +29,19 @@ internal fun Window.dim(amount: Float, spec: ExactDialogHost.DialogSpec) {
     val backdrop = spec.backdrop
     // A floating window casts its shadow through a translucent background.
     if (backdrop != null) setElevation(0f)
-    setDimAmount(if (backdrop == null) amount else 0f)
+    val dim = if (backdrop == null) amount else 0f
+    if (attributes.dimAmount != dim) setDimAmount(dim)
     val argb = backdrop?.argb ?: Color.TRANSPARENT
     val alpha = (argb ushr 24) * amount / ExactDialogHost.DEFAULT_SHEET_DIM
     setBackgroundDrawable(ColorDrawable((argb and 0xFFFFFF) or (alpha.roundToInt() shl 24)))
     if (Build.VERSION.SDK_INT < 31) return
     // The system leaves the blur out while `isCrossWindowBlurEnabled` is false.
     val radius = ((backdrop?.blur ?: 0f) * context.resources.displayMetrics.density).roundToInt()
-    if (attributes.blurBehindRadius != radius) {
-        attributes = attributes.apply {
-            flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-            blurBehindRadius = radius
-        }
-    }
+    val current = attributes
+    val flag = WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+    val flags = if (radius > 0) current.flags or flag else current.flags and flag.inv()
+    if (current.blurBehindRadius == radius && current.flags == flags) return
+    current.flags = flags
+    current.blurBehindRadius = radius
+    attributes = current
 }

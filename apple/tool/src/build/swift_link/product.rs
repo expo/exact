@@ -90,7 +90,7 @@ pub(super) fn link_and_finalize(
     }
     // The deferred registry entry is private to standalone app construction.
     let exports_restricted =
-        !development && !has_app_swift(&ctx.own.packages, false) && ctx.app_worlds.is_empty();
+        !development && restrict_ios_exports(&ctx.own.packages, !ctx.app_worlds.is_empty());
     if !reference && ctx.resident.is_none() && !exports_restricted {
         args.extend(swift_args(
             "-Xlinker",
@@ -118,14 +118,9 @@ pub(super) fn link_and_finalize(
         ctx.origin.is_some_and(|origin| origin.account.is_some()) || ctx.own.config.app_secrets,
     );
     let sections = entitle_simulator(&mut args, ctx.bundle, simulator, &entitlements)?;
-    world::link_if_selected(
-        &root(),
-        ctx.app_dir,
-        (ctx.app_worlds, ctx.given),
-        simulator,
-        ctx.out,
-        &mut args,
-    )?;
+    if let Some(archive) = &ctx.world_archive {
+        world::link(archive, &mut args);
+    }
     sdui::link_if_selected(&root(), ctx.hooks.sdui, simulator, ctx.out, &mut args)?;
     args.push("-liconv".into());
     // LLP 1177.013: re-read on a new OS/device; withdraw below 15 ms paired saving,
@@ -204,7 +199,7 @@ pub(super) fn link_and_finalize(
         ctx.own.placed_widgets.is_some(), "placedWidgets", "Placed.swift" => ["PlacedWidgets"];
         ctx.own.config.geometry_observers, "resize or intersect", "GeometryObservers.swift" => ["GeometryObservers"];
         ctx.manifest.json.get("controls").is_some(), "controls", "RecordingIntent.swift" => ["RecordAudio", "RecordingAttributes"];
-        ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
+        ctx.manifest.json.get("share_target").is_some(), "share_target", "the sources in apple/share" => ["ShareInbox", "receiveSharedText", "AccountShare"];
         hooks.shortcuts && hooks.pad_buttons, "a controller button in `aria-keyshortcuts`", "PadKeys.swift" => ["PadKeys"];
         hooks.icon_rows, "a row in the menu of the app's icon", "IconMenu.swift" => ["IconMenu"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap"];
@@ -221,6 +216,7 @@ pub(super) fn link_and_finalize(
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.paste, "`paste` handlers", "PasteReport.swift" => ["FieldPastes", "PasteOrder"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
+        hooks.date_suggestions, "date suggestions", "DateSuggestions.swift" => ["DateSuggestions"];
         hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
         hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
         hooks.video, "video", "VideoView.swift" => ["SceneVideoView"];

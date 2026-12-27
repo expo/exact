@@ -579,6 +579,7 @@ pub(super) struct AccountArchive<'a> {
     pub access_focus: bool,
     pub press_detail: bool,
     pub context_events: bool,
+    pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
@@ -613,6 +614,11 @@ pub(super) fn archive_command(
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
         (account.is_some_and(|a| a.context_events), "-context"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
+        (account.is_some_and(|a| a.apple_backdrop), "-apple-backdrop"),
+        (
+            account.is_some_and(|a| a.origin.account_modal_panels),
+            "-modal-panels",
+        ),
         (account.is_some_and(|a| a.popover_side), "-popover-side"),
         (account.is_some_and(|a| a.popover_anchor), "-popover-anchor"),
         (
@@ -628,6 +634,10 @@ pub(super) fn archive_command(
         (
             account.is_some_and(|a| a.origin.account_secrets),
             "-secrets",
+        ),
+        (
+            account.is_some_and(|a| a.archive.conditional_pan),
+            "-conditional-pan",
         ),
         (
             account.is_some_and(|a| a.archive.slider_limits),
@@ -683,6 +693,8 @@ pub(super) fn archive_command(
             (account.access_focus, "exact_access_focus"),
             (account.press_detail, "exact_press_detail"),
             (account.context_events, "exact_context_events"),
+            (account.apple_backdrop, "exact_apple_backdrop"),
+            (app.account_modal_panels, "exact_popovers"),
             (account.popover_side, "exact_popover_side"),
             (account.popover_anchor, "exact_popover_anchor"),
             (account.background_layers, "exact_background_layers"),
@@ -693,6 +705,7 @@ pub(super) fn archive_command(
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
             (account.archive.text_language, "exact_text_language"),
+            (account.archive.conditional_pan, "exact_layout_pan"),
             (account.archive.slider_limits, "exact_slider_limits"),
             (account.archive.suggestions, "exact_suggestions"),
             (account.archive.bundle_version, "exact_bundle_version"),

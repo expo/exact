@@ -516,6 +516,18 @@ fn build_window_fixture(
     if name == "TextExport" {
         links = export::isolated_panel(&links, &root);
     }
+    if name == "ListSheetReturn" {
+        // Let the host mount the authored editors. Supply only the plain paste action.
+        let source = fs::read_to_string(&links).unwrap();
+        let area = "typealias MacAreaView = SceneTextAreaView";
+        assert!(source.contains(area));
+        links = root.join("Links.swift");
+        fs::write(
+            &links,
+            source.replace(area, "typealias MacAreaView = SheetEditor"),
+        )
+        .unwrap();
+    }
     if name == "ListProtocol" && selected.worker_engine {
         // Hold admission at the worker boundary until the test delivers the capacity wake.
         let source = fs::read_to_string(&links).unwrap();

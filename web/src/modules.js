@@ -328,7 +328,9 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       // Ordered sources are backpressured by the synchronous commit.
       for await (const value of values) {
         if (destroyed || signal?.aborted) throw Error("module-cancelled");
-        last = convert(api, type, value, true);
+        /*keyed{*/// This stream goes on after a failure, for the next file of its player.
+        if (value instanceof Error) { sample(value); continue; }
+        /*}else{*//*}keyed*/last = convert(api, type, value, true);
         sample(last);
         if (destroyed || signal?.aborted) throw Error("module-cancelled");
         seen = true;
@@ -409,8 +411,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   // A view reports on its own, so another page over it does not stop the report. An `inert` that the
   // app wrote does. The live patch keeps a cover in `row.inert` and the app's own in `row.attrs`.
   function silenced(node, name) {
-    if (!/^(load$|message$|exact:event:)/.test(name)) return node.closest?.("[inert],[hidden],[aria-hidden=true]");
-    for (let at = node; at; at = at.parentElement) {
+    if (!/^(load$|message$|exact:event:)/.test(name)) return node.closest("[inert],[hidden],[aria-hidden=true]");
+    for (let at = node; at; at = /*modal{*/at.matches?.("dialog:modal") ? null : /*}else{*//*}modal*/at.parentElement) {
       const row = at._row;
       if (at.inert && (row ? row.attrs?.inert === "" : at.dataset?.routePane !== "")) return true;
     }

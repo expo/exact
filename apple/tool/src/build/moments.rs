@@ -114,6 +114,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "stageListPlacementsHook(host)",
             "finishRowRasterApply(host, shown)",
             "applySystemBars(host, revision)",
+            "refreshDateSuggestions(host, shown, changed())",
         ],
     ),
 ];

@@ -175,7 +175,7 @@ pub struct Applied {
 }
 
 /// The node table built from every delta applied in order.
-#[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+#[cfg(all(exact_native, any(exact_markdown_labels, exact_field_decorations)))]
 pub type SchemedRows = (Vec<u32>, Vec<(u32, bool, String)>);
 
 #[derive(Clone, Debug, Default)]
@@ -191,7 +191,7 @@ pub struct Mirror {
     #[cfg(all(exact_native, exact_gradients))]
     pub gradients: Option<gradients::GradientTail>,
     /// The removals and the rows of the last `ATOM` tail: node, dark scheme and runs with pills.
-    #[cfg(all(exact_native, exact_inline_atoms))]
+    #[cfg(all(exact_native, exact_markdown_labels))]
     pub atoms: Option<SchemedRows>,
     /// The removals and the rows of the last `DECO` tail: node, dark scheme and painted ranges.
     #[cfg(all(exact_native, exact_field_decorations))]
@@ -202,6 +202,9 @@ pub struct Mirror {
     pub dialogs: Option<exact_android::dialogs::DialogTail>,
     #[cfg(all(exact_native, exact_native_views))]
     pub native_views: Option<exact_android::native_views::NativeViewTail>,
+    /// The views whose colours the last delta sent: whether each is dark, and its authored accent.
+    #[cfg(all(exact_native, exact_native_views))]
+    pub native_colours: Vec<(u32, bool, Option<u32>)>,
 }
 
 pub(super) fn field_hints_len(bytes: &[u8]) -> usize {
@@ -252,7 +255,7 @@ impl Reader<'_> {
         let n = self.u32() as usize;
         String::from_utf8(self.take(n).to_vec()).expect("utf-8 string on the wire")
     }
-    #[cfg(all(exact_native, any(exact_inline_atoms, exact_field_decorations)))]
+    #[cfg(all(exact_native, any(exact_markdown_labels, exact_field_decorations)))]
     fn schemed_rows(&mut self, magic: &[u8; 4]) -> Option<SchemedRows> {
         if !self.bytes[self.at..].starts_with(magic) {
             return None;
@@ -856,6 +859,9 @@ impl Mirror {
                             let _length = r.f32();
                         }
                     }
+                    if pflags & 32 != 0 {
+                        let _place = [r.u32(), r.u32(), r.u32()];
+                    }
                 }
             }
         }
@@ -890,7 +896,7 @@ impl Mirror {
                 r.at += consumed;
             }
         }
-        #[cfg(all(exact_native, exact_inline_atoms))]
+        #[cfg(all(exact_native, exact_markdown_labels))]
         {
             self.atoms = r.schemed_rows(b"ATOM");
         }
@@ -938,6 +944,16 @@ impl Mirror {
         #[cfg(all(exact_native, exact_native_views))]
         {
             self.native_views = None;
+            self.native_colours.clear();
+            let colours = exact_android::native_views::NATIVE_COLOURS_TAIL_MAGIC.to_le_bytes();
+            if bytes[r.at..].starts_with(&colours) {
+                r.at += 4;
+                for _ in 0..r.u32() {
+                    let (node, flags, argb) = (r.u32(), r.u8(), r.u32());
+                    let accent = (flags & 2 != 0).then_some(argb);
+                    self.native_colours.push((node, flags & 1 != 0, accent));
+                }
+            }
             if r.at + 4 <= bytes.len()
                 && u32::from_le_bytes(bytes[r.at..r.at + 4].try_into().unwrap())
                     == NATIVE_VIEW_TAIL_MAGIC

@@ -4,7 +4,7 @@ let dragAt, dragOver = [];
 function dragTo(event, at, taker) {
   const past = dragOver, path = [];
   let drops;
-  for (let n = dragAt = at; n; n = n.parentElement) if (n._drag) {
+  for (let n = dragAt = at; n; n = n.parentElement) if (n._drag/*modal{*/ && !n.closest('[inert]')/*}else{*//*}modal*/) {
     /*accept{*/// The nearest target decides, as on the other hosts.
     const {drop} = n._drag, fits = !drop || dropFits(event, n);
     if (drop) drops ??= fits;
@@ -27,7 +27,7 @@ if (!r._dragged) {
   }, true);
   r.addEventListener('drop', e => {
     let taker = e.dataTransfer/*accept{*//*}else{*/?.files.length/*}accept*/ ? e.target : null;
-    while (taker && !taker._drag?.drop) taker = taker.parentElement;
+    while (taker && (!taker._drag?.drop/*modal{*/ || taker.closest('[inert]')/*}else{*//*}modal*/)) taker = taker.parentElement;
     /*accept{*/if (taker && !dropFits(e, taker)) taker = null;/*}else{*//*}accept*/
     if (dragAt) dragTo(e, null, taker);
   }, true);

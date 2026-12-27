@@ -149,6 +149,9 @@ pub struct MacosAppConfig {
     /// Include buttons and form controls in the Tab order and let Tab leave text areas.
     #[serde(default)]
     pub keyboard_navigation: bool,
+    /// Draw the page with the canonical renderer (LLP 1172.023.007).
+    #[serde(default)]
+    pub canonical: bool,
     /// Prepare one unused local document view after first presentation.
     #[serde(default)]
     pub prewarm_reader: bool,
@@ -236,6 +239,7 @@ impl MacosAppConfig {
         let tips = contract::TooltipSettings::from_manifest(&value)
             .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
         config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
+        config.canonical = value["renderer"] == "canonical";
         let app = &value["app"];
         let macos = &value["host"]["macos"];
         let field = |key: &str| app.get(key).unwrap_or_else(|| &value[key]);
@@ -357,6 +361,7 @@ impl MacosAppConfig {
             workspace: None,
             document: None,
             worker_engine: default_worker_engine(),
+            canonical: false,
             keyboard_navigation: false,
             prewarm_reader: false,
             explicit_otp_autofill: true,

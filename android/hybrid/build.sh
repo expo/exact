@@ -346,7 +346,7 @@ has_inputs=$(provider_flag single_line_inputs)
 has_keyboard=$(provider_flag keyboard)
 has_image_data=$(provider_flag image_data)
 for name in child_order material_backdrop text_root tap_positions gestures bound_shapes \
-    bound_dashes bound_outlines field_length viewport_scheme shared_streams
+    bound_dashes bound_outlines vector_loops field_length viewport_scheme shared_streams
 do
     eval "$name=\$(provider_flag $name)"
 done
@@ -464,6 +464,9 @@ fi
 if [ "$bound_dashes" = 1 ]; then
     rustflags="--cfg exact_bound_dashes $rustflags"
 fi
+if [ "$vector_loops" = 1 ]; then
+    rustflags="--cfg exact_vector_loops $rustflags"
+fi
 if [ "$bound_outlines" = 1 ]; then
     rustflags="--cfg exact_bound_path $rustflags"
 fi
@@ -489,8 +492,12 @@ rustflags="$rustflags$scene_cfg"
 # A pill stands among styled runs, and its icon can be a picture that only the running app names.
 if [ "$has_atoms" = 1 ]; then
     has_images=1
+    has_markdown=1
+    rustflags="--cfg exact_inline_atoms $rustflags"
+fi
+if [ "$has_markdown" = 1 ]; then
     has_paragraphs=1
-    rustflags="--cfg exact_inline_atoms --cfg exact_markdown_labels $rustflags"
+    rustflags="--cfg exact_markdown_labels $rustflags"
 fi
 if [ "$has_video_poster" = 1 ]; then
     has_images=1
@@ -688,9 +695,6 @@ if [ "$has_native_views$has_local_calls$has_event_streams" != 000 ]; then
 fi
 if [ "$has_tier2" = "1" ]; then
     rustflags="--cfg exact_tier2_text --cfg exact_typography $rustflags"
-    if [ "$has_markdown" = "1" ]; then
-        rustflags="--cfg exact_markdown_runs $rustflags"
-    fi
     cargo_feature_flags="$cargo_feature_flags --features tier2-text"
 fi
 for option in \
@@ -1033,8 +1037,10 @@ for f in "$host_dir"/*.kt; do
         PressDetailStub.kt) [ "$has_press_detail" = 0 ] || f="$host_dir/press/PressDetail.kt" ;;
         HoverLookStub.kt) [ "$has_hover_look" = 0 ] || f="$host_dir/hover/HoverLook.kt" ;;
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
+        LineRoomStub.kt) [ "$has_line_room" = 0 ] || f="$host_dir/text/LineRoom.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         DialPaintsStub.kt) [ "$has_dials" = 0 ] || f="$host_dir/text/DialPaints.kt" ;;
+        AtomsStub.kt) [ "$has_atoms$has_markdown" != 01 ] || f="$host_dir/atoms/MarkdownLabels.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
         ScrollClipStub.kt) [ "$has_scroll_clip" = 0 ] || f="$host_dir/scroll/ScrollClip.kt" ;;
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
@@ -1079,6 +1085,7 @@ for f in "$host_dir"/*.kt; do
         MaterialBackdropStub.kt) [ "$material_backdrop" = 0 ] || f="$host_dir/glass/MaterialBackdrop.kt" ;;
         BoundShapesStub.kt) [ "$bound_shapes" = 0 ] || f="$host_dir/vectors/BoundShapes.kt" ;;
         BoundDashesStub.kt) [ "$bound_dashes" = 0 ] || f="$host_dir/vectors/BoundDashes.kt" ;;
+        VectorLoopsStub.kt) [ "$vector_loops" = 0 ] || f="$host_dir/vectors/VectorLoops.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
         TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
         SelectMenuStub.kt)
@@ -1218,6 +1225,9 @@ for f in "$host_dir"/*.kt; do
     done
     set -- "$@" "$f"
 done
+if [ "$has_markdown" = 1 ]; then
+    set -- "$@" "$host_dir/atoms/TextRuns.kt"
+fi
 if [ "$has_atoms" = 1 ]; then
     set -- "$@" "$host_dir/atoms/FieldAtoms.kt"
 fi
@@ -1367,44 +1377,6 @@ fi
 printf '%s\0' "$@" > "$stage/kt-sources.list"
 
 . "$root/android/hybrid/host-products.sh"
-
-compile_host() {
-    if [ -n "$drawn" ]; then
-        xargs -0 javac -source 17 -target 17 -cp "$android_jar" -d "$stage/classes" < "$stage/java-sources.list"
-    fi
-    host_cp="$android_jar:$kotlin_stdlib:$stage/classes"
-    if [ "$has_frame_tabs" = 1 ]; then
-        for lib in "$nv_stage"/src/*.jar; do
-            host_cp="$host_cp:$lib"
-        done
-    fi
-    compile_kotlin java -classpath "$host_cp" \
-        -d "$stage/classes" "$@"
-
-    if [ "$has_native_views$has_local_calls" != "00" ]; then
-        mkdir -p "$nv_stage/api/exact/android" "$nv_stage/api/META-INF"
-        for cls in \
-            ExactActivityResult ExactCallFailure ExactPermissionDenied ExactOperationEntry ExactPromptSlot ExactModule ExactModuleEntry ExactModuleContext ExactTicket ExactFrameTick \
-            ExactNativeEvents ExactNativeInstance ExactNativeFactory ExactNativeApiKt ExactPlaybackLevels; do
-            for cf in "$stage/classes/exact/android/${cls}.class" "$stage/classes/exact/android/${cls}"'$'*.class; do
-                if [ -f "$cf" ]; then
-                    cp "$cf" "$nv_stage/api/exact/android/"
-                fi
-            done
-        done
-        for km in "$stage"/classes/META-INF/*.kotlin_module; do
-            if [ -f "$km" ]; then
-                cp "$km" "$nv_stage/api/META-INF/"
-            fi
-        done
-        (cd "$nv_stage/api" && zip -q -r "$nv_stage/exact-native-api.jar" .)
-        if [ -f "$nv_stage/src/ExactProtocol.kt" ]; then
-            rm "$stage/classes/exact/android/ExactProtocolKt.class"
-        fi
-    fi
-    omit_compile_only
-    (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
-}
 
 if host_dex load; then
     echo "Reusing verified host DEX." >&3

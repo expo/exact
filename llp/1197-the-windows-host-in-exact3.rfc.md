@@ -1027,7 +1027,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   - With `Sources::MEDIA_RATE`, wait for `MediaOpened` before setting
     [PlaybackRate](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplaybacksession.playbackrate)
     on the session. Apply the latest ratio before the first play.
-    Report `ratechange` without arguments after the session confirms it,
+    Report `ratechange` with the speed after the session confirms it,
     or `error("playbackRate")` if it refuses. Keep the track playable
     and preserve pending seeks. Discard replies for a superseded request
     or load. Let Player carry the preference to the next track and

@@ -39,6 +39,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-transform-drag-ineligible"
         | "lower-row-delete-button"
         | "lower-delete-row"
+        | "lower-row-motion"
         | "lower-byte-bound"
         | "lower-saved-size"
         | "lower-lowest-param"

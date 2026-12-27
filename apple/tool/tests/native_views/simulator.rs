@@ -153,6 +153,17 @@ fn an_app_with_an_origin_limits_its_fields() -> exact_apple_tool::Result<()> {
 }
 
 #[test]
+#[ignore = "presses a cluster and a point on an owned iOS simulator"]
+fn map_points_open_a_cluster_and_send_the_place_id() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "d-maps-points-apple",
+        "../../../modules/packages/maps/tests/places/points.contract",
+        "testMapPoints",
+        include_str!("../../../../modules/packages/maps/tests/places/Observe.swift"),
+    )
+}
+
+#[test]
 #[ignore = "drags a MapKit view on an owned iOS simulator"]
 fn map_reports_a_pan_and_a_camera_change_across_the_date_line() -> exact_apple_tool::Result<()> {
     check_native_fixture(
@@ -287,7 +298,7 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
     use exact_apple_tool::{build::native_views::local, run, run_swift, strings};
     let package = repo_root().join("modules/packages/maps");
     let app = package.join("tests/places");
-    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let plan = contract::compile_path(&app.join("points.contract")).unwrap();
     let temp = tempfile::tempdir()?;
     let out = temp.path();
     let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
@@ -309,7 +320,31 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
     local::macos(&bare, &app)?.attach(&bare_ctx, &mut vec![])?;
     let bindings = std::fs::read_to_string(camera.path().join("ExactMapsBindings.swift"))?;
     assert!(!bindings.contains("MapPolyline"));
+    let layers = tempfile::tempdir()?;
+    let overlays = contract::compile_path(&app.join("app.contract")).unwrap();
+    let layers_ctx = local::Build {
+        out: layers.path(),
+        ..ctx
+    };
+    local::macos(&overlays, &app)?.attach(&layers_ctx, &mut vec![])?;
+    let bindings = std::fs::read_to_string(layers.path().join("ExactMapsBindings.swift"))?;
+    assert!(bindings.contains("typealias MapSurface = MapLayers"));
+    let symbols = |folder: &std::path::Path| {
+        run(
+            "nm",
+            &strings(&[folder.join("libExactMaps.a").to_str().unwrap()]),
+        )
+    };
+    let minimal = symbols(layers.path())?;
     local::macos(&plan, &app)?.attach(&ctx, &mut vec![])?;
+    let full = symbols(out)?;
+    for name in ["MapPoints", "MapFilter", "PointFile", "DotView"] {
+        assert!(
+            !bindings.contains(name) && !minimal.contains(name),
+            "{name}"
+        );
+        assert!(full.contains(name), "{name}");
+    }
     let bin = out.join("viewport");
     run_swift(
         &strings(&[
@@ -326,13 +361,17 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
             out.join("ExactMapsBindings.swift").to_str().unwrap(),
             package.join("swift/MapProvider.swift").to_str().unwrap(),
             package.join("swift/MapLayers.swift").to_str().unwrap(),
+            package.join("swift/MapPoints.swift").to_str().unwrap(),
             package.join("tests/Viewport.swift").to_str().unwrap(),
             "-o",
             bin.to_str().unwrap(),
         ]),
         out,
     )?;
-    run(bin.to_str().unwrap(), &[])?;
+    run(
+        bin.to_str().unwrap(),
+        &[package.join("tests").to_string_lossy().into_owned()],
+    )?;
     Ok(())
 }
 

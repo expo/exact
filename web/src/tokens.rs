@@ -428,12 +428,15 @@ impl Design {
             self.make_current_paint_exclusive();
             self.revision = Arc::new(());
         }
-        let settings = census.test_plan.map(|(plan, auth)| crate::TestSettings {
-            plan,
-            auth,
-            app_id: census.app_id.unwrap_or_default(),
-            settings: census.settings,
-        });
+        let settings = census
+            .test_plan
+            .map(|(plan, auth, streams)| crate::TestSettings {
+                plan,
+                auth,
+                streams,
+                app_id: census.app_id.unwrap_or_default(),
+                settings: census.settings,
+            });
         (result, settings)
     }
     pub fn prepare(&self, name: &str, value: &str) -> Result<(String, serde_json::Value), String> {

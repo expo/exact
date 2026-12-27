@@ -221,9 +221,10 @@ fn every_secret_the_app_keeps_is_granted_once() {
 /// The scenes of an account app share its origin, and an app with one window links nothing for it.
 #[test]
 fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
-    for (line, several) in [
-        ("nav = push(nav, path(\"note\", \"other\"))", false),
-        ("openWindow(path(\"note\", \"other\"))", true),
+    for (line, several, panel) in [
+        ("nav = push(nav, path(\"note\", \"other\"))", false, false),
+        ("openWindow(path(\"note\", \"other\"))", true, false),
+        ("showModal(\"panel\")", false, true),
     ] {
         let app = tempfile::tempdir().unwrap();
         let notes = root().join("apps/notes/release");
@@ -239,6 +240,10 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
         ] {
             assert_eq!(source.matches(at).count(), 1);
             source = source.replace(at, &(more + at));
+        }
+        if panel {
+            let dialog = "        dialog id=\"panel\" popover=\"manual\" aria-label=\"Review\":\n          text \"Review\"\n";
+            source = source.replace(button, &(dialog.to_owned() + button));
         }
         let path = app.path().join("app.contract");
         fs::write(&path, source).unwrap();
@@ -256,6 +261,7 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             access_focus: false,
             press_detail: false,
             context_events: false,
+            apple_backdrop: false,
             popover_side: false,
             popover_anchor: false,
             background_layers: false,
@@ -282,6 +288,13 @@ fn an_ios_account_app_that_can_open_another_window_shares_its_origin() {
             compiles("AccountWindows.swift") && compiles("AccountScenes.swift"),
         ];
         assert_eq!(found, [several; 6], "{line}");
+        for flag in ["exact_popovers", "-modal-panels"] {
+            assert_eq!(
+                archive.iter().any(|arg| arg.contains(flag)),
+                panel,
+                "{line} {flag}"
+            );
+        }
         assert!(compiles("AccountOriginStartup.swift"));
     }
 }
@@ -1188,8 +1201,21 @@ fn admit(
     action: BuildAction<'_>,
     options: Options,
 ) -> crate::Result<(core_product::Selected, admission::Admitted)> {
+    admit_origin(dir, manifest, action, options, false)
+}
+
+/// `qualify_origin` also takes a collection outside an account, for the maintainers' origin build.
+pub(in crate::build) fn admit_origin(
+    dir: &Path,
+    manifest: &contract::Manifest,
+    action: BuildAction<'_>,
+    options: Options,
+    qualify_origin: bool,
+) -> crate::Result<(core_product::Selected, admission::Admitted)> {
     let mut own = core_product::Selected::of(&action);
-    assert!(own.is_core());
+    if !qualify_origin {
+        assert!(own.is_core());
+    }
     own.select_watch(&action, manifest).unwrap();
     let admitted = admission::admit(
         &mut own,
@@ -1201,7 +1227,7 @@ fn admit(
             options,
             platform: catalogue::names(options.simulator).0,
             compile_only: false,
-            qualify_origin: false,
+            qualify_origin,
             shared_host: false,
             resident: None,
             selected_canvas: None,

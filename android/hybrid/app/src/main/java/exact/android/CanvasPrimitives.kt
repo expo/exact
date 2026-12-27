@@ -51,6 +51,23 @@ internal fun ExactCanvasView.drawPoster(
 internal fun ExactCanvasView.drawsVideo(node: SceneNode, wPx: Float, hPx: Float) =
     isStackedVideo(node) || (VIDEO_POSTER && poster(node, wPx, hPx) != null)
 
+/** Where the view of a video or a web page lies, or null when the canvas keeps the place of the layout. */
+internal fun ExactCanvasView.mediaPlace(node: SceneNode): MediaPlace? = when {
+    renderRootOverride != 0 -> null
+    EXACT_VIDEO_ENABLED && node.kind == KIND_VIDEO -> videoPaint?.place?.invoke(node.id)
+    WEB_FRAMES && node.kind == KIND_FRAME -> scene.frames?.place(node.id)
+    else -> null
+}?.takeIf { it.upright }
+
+/** Cut the hole of [node] before the layer of a box around it opens. [canvas] is at its place in the layout. */
+internal fun ExactCanvasView.punchAhead(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
+    val place = mediaPlace(node) ?: return punchVideoShape(canvas, node, wPx, hPx)
+    val save = canvas.save()
+    canvas.translate(place.dx, place.dy)
+    punchVideoShape(canvas, node, place.boxWidth.toFloat(), place.boxHeight.toFloat())
+    canvas.restoreToCount(save)
+}
+
 internal fun ExactCanvasView.punchVideoShape(canvas: Canvas, node: SceneNode, wPx: Float, hPx: Float) {
     if (drawsVideo(node, wPx, hPx)) return
     if (EXACT_NATIVE_VIEWS_ENABLED && node.kind == KIND_NATIVE_VIEW) {
@@ -69,7 +86,12 @@ internal fun ExactCanvasView.punchVideoShape(canvas: Canvas, node: SceneNode, wP
         return
     }
     if (videoVisibleCheck?.invoke(node.id) == true || (WEB_FRAMES && scene.frames?.visible(node.id) == true)) {
+        val clip = mediaPlace(node)?.clip
+        val save = if (clip != null) canvas.save() else -1
+        // The edge of a box around the view can fall between two pixels, and the view has one of them.
+        if (clip != null) canvas.clipRect(clip.left.toFloat(), clip.top.toFloat(), clip.right.toFloat(), clip.bottom.toFloat())
         primitives.punchClearShape(canvas, node, wPx, hPx)
+        if (save >= 0) canvas.restoreToCount(save)
     }
 }
 
@@ -690,14 +712,16 @@ internal class CanvasPrimitives(
         return node.singleLineWidthPx > wPx + LINE_ROUNDING_PX
     }
 
-    fun fitsLine(node: SceneNode, paint: Paint, wPx: Float): Boolean {
+    fun fitsLine(node: SceneNode, paint: LabelPaint, wPx: Float): Boolean {
         if (node.singleLineState == 0) {
             val text = node.text
             node.singleLineState = 2
+            val grows = lineOf(node.lineHeight) == 0f && paint.growsFor(text, node.fontFamily)
             if (text.indexOf('\n') < 0 && (!node.singleLine || text.indexOf('\r') < 0)) {
                 val tw = paint.measureText(text)
                 if (tw <= wPx || (!node.singleLine && tw <= wPx + 1.5f)) {
-                    node.singleLineState = 1
+                    // The layout places a line that a glyph of another font makes higher.
+                    node.singleLineState = if (grows) 3 else 1
                     node.singleLineWidthPx = tw
                 }
             }
@@ -707,7 +731,7 @@ internal class CanvasPrimitives(
 
     fun drawTextFast(canvas: Canvas, node: SceneNode, wPx: Float, fallbackInk: Int) {
         val color = if (node.hasTextColor) node.textColor else fallbackInk
-        if (node.singleLineState != 2) {
+        if (node.singleLineState < 2) {
             val drawPaint = measurer.drawPaintFor(node, color)
             if (fitsLine(node, drawPaint, wPx)) {
                 canvas.drawText(node.text, lineLeft(node, wPx), leading(node, drawPaint) - drawPaint.ascent(), drawPaint)
@@ -752,7 +776,7 @@ internal class CanvasPrimitives(
     }
 
     private fun drawnLine(node: SceneNode, paint: LabelPaint): Float =
-        if (FONT_LINES && node.lineHeight == 0f) paint.normalLine(density) else node.lineHeight
+        lineOf(node.lineHeight).let { if (FONT_LINES && it == 0f) paint.normalLine(density) else it }
 
     internal inline fun obtainLayout(
         node: SceneNode,
@@ -780,10 +804,12 @@ internal class CanvasPrimitives(
         val lineWidth = if (node.cutsLine) {
             node.singleLineWidthPx = Layout.getDesiredWidth(text, drawPaint)
             maxOf(widthInt, ceil(node.singleLineWidthPx).toInt())
-        } else widthInt
+        } else if (node.singleLineState == 3) maxOf(widthInt, ceil(node.singleLineWidthPx).toInt()) else widthInt
+        val line = lineOf(node.lineHeight)
+        val grows = FONT_LINES && line == 0f && text is String && drawPaint.tallGlyphs(text, 0, text.length) != null
         val layout = measurer.layout(
-            text, drawPaint, lineWidth, if (text is String) drawnLine(node, drawPaint) else node.lineHeight, node.maxLines, align, node.ellipsize,
-            if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END,
+            text, drawPaint, lineWidth, if (text is String && !grows) drawnLine(node, drawPaint) else line, node.maxLines, align, node.ellipsize,
+            if (node.cutsMiddle) TextUtils.TruncateAt.MIDDLE else TextUtils.TruncateAt.END, lineRoom(node.lineHeight),
         )
         node.cachedLayout = layout
         node.cachedLayoutWidthPx = widthInt

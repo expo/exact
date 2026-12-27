@@ -3,19 +3,24 @@ mod pictures;
 #[path = "tiles_tests.rs"]
 mod tiles;
 
-use crate::{atlas::Atlas, lower::placed, *};
+use crate::{
+    atlas::{Atlas, MaskKey},
+    lower::placed,
+    *,
+};
 use exact_canonical_text::InterShaper;
 use exact_gpu_device::*;
 use exact_layout::{
     BidiLevel, FeatureSetId, FontId, FontStyle, Lang, Script, ShapeRequest, Shaper,
 };
-use exact_painted::{Clip, Clipper, Drawing};
+use exact_painted::{Clip, Clipper, Drawing, Faded, Figure};
 use exact_scene::{
     Paint, Role, TextColour,
     exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
 };
+use std::sync::Arc;
 
-fn boxed(paint: Paint) -> Drawing {
+pub(crate) fn boxed(paint: Paint) -> Drawing {
     Drawing {
         node: 7,
         rectangle: (10., 20., 100., 40.),
@@ -26,11 +31,12 @@ fn boxed(paint: Paint) -> Drawing {
         font: None,
         heading: None,
         colour: None,
-        picture: None,
+        figure: None,
         drawn_by_role: None,
         unread: None,
         clip: Clip::Unclipped,
         within: None,
+        faded: None,
     }
 }
 
@@ -59,9 +65,16 @@ fn bordered(width: f32) -> Paint {
 }
 
 fn one(drawing: Drawing, scheme: Scheme) -> Quad {
-    match lower(&[drawing], &[], &Pictures::default(), scheme, 2.)
-        .unwrap()
-        .items[..]
+    match lower(
+        &[drawing],
+        &[],
+        &Pictures::default(),
+        &Vectors::default(),
+        scheme,
+        2.,
+    )
+    .unwrap()
+    .items[..]
     {
         [Item::Quad(quad)] => quad,
         ref items => panic!("not one box: {items:?}"),
@@ -125,7 +138,15 @@ fn glyphs(drawing: Drawing, scheme: Scheme, scale: f32) -> Vec<Glyph> {
         Item::Glyph(glyph) => glyph,
         other => panic!("no glyph: {other:?}"),
     };
-    let page = lower(&[drawing], &[], &Pictures::default(), scheme, scale).unwrap();
+    let page = lower(
+        &[drawing],
+        &[],
+        &Pictures::default(),
+        &Vectors::default(),
+        scheme,
+        scale,
+    )
+    .unwrap();
     page.items.into_iter().map(glyph).collect()
 }
 
@@ -170,7 +191,15 @@ fn a_line_through_text_spans_it_on_whole_pixels_over_its_letters() {
         let mut struck = written("$158", &style);
         run(&mut struck).decorations = 2;
         let end = run(&mut struck).glyphs[3];
-        let page = lower(&[struck], &[], &Pictures::default(), Scheme::Light, scale).unwrap();
+        let page = lower(
+            &[struck],
+            &[],
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            scale,
+        )
+        .unwrap();
         let [.., Item::Glyph(_), Item::Quad(line)] = page.items[..] else {
             panic!("no line last: {:?}", page.items)
         };
@@ -235,7 +264,15 @@ fn seeded_undrawn_parts_are_refused_by_name() {
     let refused = |change: &dyn Fn(&mut Drawing), part: &str| {
         let mut drawing = boxed(bordered(4.));
         change(&mut drawing);
-        let why = lower(&[drawing], &[], &Pictures::default(), Scheme::Light, 1.).unwrap_err();
+        let why = lower(
+            &[drawing],
+            &[],
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            1.,
+        )
+        .unwrap_err();
         assert!(
             why.starts_with("node 7: ") && why.contains(part) && why.contains("fix: "),
             "{why}"
@@ -285,7 +322,7 @@ fn seeded_undrawn_parts_are_refused_by_name() {
         move |d: &mut Drawing| {
             let mut picture = pictures::shown(1);
             change(&mut picture);
-            d.picture = Some(Box::new(picture));
+            d.figure = Some(Box::new(Figure::Picture(picture)));
         }
     };
     refused(&shows(|p| p.kind = 2), "a symbol");
@@ -363,10 +400,22 @@ impl Host {
 
 /// `items` in one group that the window does not clip.
 fn page(items: Vec<Item>) -> Page {
-    let groups = lower(&[], &[], &Pictures::default(), Scheme::Light, 1.)
-        .unwrap()
-        .groups;
-    Page { items, groups }
+    let groups = lower(
+        &[],
+        &[],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap()
+    .groups;
+    let fades = vec![];
+    Page {
+        items,
+        groups,
+        fades,
+    }
 }
 
 /// `count` boxes 40 high, one below another, in a scroller 64 high.
@@ -383,7 +432,15 @@ fn list(count: usize) -> Page {
         clip: (0., 0., 64., 64.),
         content: Some((64., count as f32 * 40.)),
     };
-    lower(&rows, &[scroller], &Pictures::default(), Scheme::Light, 1.).unwrap()
+    lower(
+        &rows,
+        &[scroller],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap()
 }
 
 fn count(frame: &Frame, what: impl Fn(&Command) -> bool) -> usize {
@@ -533,6 +590,7 @@ fn a_nested_scroller_moves_and_is_clipped_with_the_one_around_it() {
         &[],
         &[around, nested],
         &Pictures::default(),
+        &Vectors::default(),
         Scheme::Light,
         2.,
     )
@@ -568,7 +626,15 @@ fn clipped(count: u32, width: f32) -> Page {
     };
     let clippers: Vec<_> = (1..=count).map(clipper).collect();
     let rows: Vec<_> = (1..=count).map(row).collect();
-    lower(&rows, &clippers, &Pictures::default(), Scheme::Light, 1.).unwrap()
+    lower(
+        &rows,
+        &clippers,
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -583,12 +649,68 @@ fn a_clip_that_cuts_nothing_takes_no_group() {
 #[test]
 fn seeded_page_of_too_many_clips_is_refused() {
     let mut host = Host::new();
-    host.show(&clipped(255, 99.), 0);
-    let why = host.renderer.show(&clipped(256, 99.)).unwrap_err();
+    host.show(&clipped(511, 99.), 0);
+    let why = host.renderer.show(&clipped(512, 99.)).unwrap_err();
     assert!(
-        why.contains("256 boxes that scroll or cut") && why.contains("fix: "),
+        why.contains("512 boxes that scroll or cut") && why.contains("fix: "),
         "{why}"
     );
+    // A rounded clip takes twice as much again.
+    let rounded = |count| {
+        let mut page = clipped(count, 99.);
+        for group in &mut page.groups[1..] {
+            group.corners.x = [9.; 4];
+            group.corners.y = [9.; 4];
+        }
+        page
+    };
+    host.show(&rounded(170), 0);
+    let why = host.renderer.show(&rounded(171)).unwrap_err();
+    assert!(why.contains("171 that are rounded"), "{why}");
+}
+
+#[test]
+fn a_rounded_clip_takes_the_corners_inside_the_border_and_cuts_only_there() {
+    let card = Drawing {
+        rectangle: (0., 0., 100., 40.),
+        paint: Some(Paint {
+            top_left_x: 12.,
+            top_left_y: 12.,
+            ..bordered(4.)
+        }),
+        ..boxed(filled())
+    };
+    let clipper = Clipper {
+        node: card.node,
+        within: None,
+        clip: (4., 4., 92., 32.),
+        content: None,
+    };
+    let group_of = |rectangle| {
+        let inside = Drawing {
+            node: 8,
+            rectangle,
+            within: Some(card.node),
+            ..boxed(filled())
+        };
+        let page = lower(
+            &[card.clone(), inside],
+            std::slice::from_ref(&clipper),
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            2.,
+        )
+        .unwrap();
+        assert_eq!(page.groups[1].corners.x, [16., 0., 0., 0.]);
+        let mut host = Host::new();
+        writes(&host.show(&page, 0))[1]
+    };
+    // The viewport and the page's own group; then the clip's too, with its rounded box.
+    let (free, cut) = (16 + 32, 16 + 2 * 32 + 64);
+    assert_eq!(group_of((4., 12., 92., 24.)), free);
+    assert_eq!(group_of((12., 4., 84., 32.)), free);
+    assert_eq!(group_of((11., 4., 84., 32.)), cut);
 }
 
 #[test]
@@ -610,6 +732,7 @@ fn text(text: &str, style: &FontStyle) -> Vec<Item> {
         &[written(text, style)],
         &[],
         &Pictures::default(),
+        &Vectors::default(),
         Scheme::Light,
         2.,
     );
@@ -673,11 +796,65 @@ fn a_full_atlas_grows_and_keeps_the_frame() {
         let items = letters(size);
         host.show(&page(items.clone()), 0);
         let held = |item: &Item| match item {
-            Item::Glyph(glyph) => host.renderer.atlas.places.contains_key(&glyph.key),
+            Item::Glyph(glyph) => host
+                .renderer
+                .atlas
+                .places
+                .contains_key(&MaskKey::Glyph(glyph.key)),
             _ => false,
         };
         assert!(items.iter().all(held));
         sides.push(host.renderer.atlas.side);
     }
     assert_eq!((sides[0], sides[11]), (1024, 4096));
+}
+
+/// A translucent node in the page's own group.
+fn faded(node: u32, opacity: f32, around: Option<Arc<Faded>>) -> Option<Arc<Faded>> {
+    Some(Arc::new(Faded {
+        node,
+        opacity,
+        within: None,
+        around,
+    }))
+}
+
+/// The page of these drawings, and how many passes it takes.
+fn passes(drawings: &[Drawing]) -> (Page, usize) {
+    let (none, some) = (Pictures::default(), Vectors::default());
+    let page = lower(drawings, &[], &none, &some, Scheme::Light, 1.).unwrap();
+    let mut renderer = Renderer::new(ShaderKey([0; 32]), Format::Rgba8Unorm, 1);
+    renderer.show(&page).unwrap();
+    let size = Size {
+        width: 400,
+        height: 400,
+    };
+    let frame = renderer.draw(Handle::new(900, 1), size, [255; 3], |_| [0; 2]);
+    let passes = count(&frame, |command| {
+        matches!(command, Command::BeginRenderPass(_))
+    });
+    (page, passes)
+}
+
+#[test]
+fn translucent_boxes_share_a_sheet_where_none_covers_another() {
+    let at = |y: f32, faded| Drawing {
+        rectangle: (0., y, 90., 40.),
+        faded,
+        ..boxed(filled())
+    };
+    let half = |node| faded(node, 0.5, None);
+    assert_eq!(passes(&[at(0., None)]).1, 1);
+    // Side by side, then one over another, then one in another.
+    assert_eq!(passes(&[at(0., half(1)), at(40., half(2))]).1, 2);
+    assert_eq!(passes(&[at(0., half(1)), at(39., half(2))]).1, 3);
+    let (page, count) = passes(&[at(0., half(1)), at(9., faded(2, 0.2, half(1)))]);
+    assert_eq!(count, 3);
+    let fades = page.fades.iter();
+    let fades: Vec<_> = fades.map(|it| (it.items.clone(), it.opacity)).collect();
+    assert_eq!(fades, [(0..2, 128), (1..2, 51)]);
+    // One off the screen takes none, and what no one can see is not on the page.
+    assert_eq!(passes(&[at(0., None), at(500., half(1))]).1, 1);
+    let (page, count) = passes(&[at(0., None), at(9., faded(1, 0., None))]);
+    assert_eq!((page.items.len(), page.fades.len(), count), (1, 0, 1));
 }

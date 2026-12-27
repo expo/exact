@@ -369,6 +369,7 @@ pub(super) struct SwiftHooks {
     pub undo_button: bool,
     pub pad_buttons: bool,
     pub press_detail: bool,
+    pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub background_layers: bool,
@@ -452,6 +453,7 @@ pub(super) struct SwiftHooks {
     pub slider_thumbless: bool,
     pub slider_limits: bool,
     pub suggestions: bool,
+    pub date_suggestions: bool,
     pub switch_control: bool,
     pub control_label: bool,
     pub file_picker: bool,
@@ -533,6 +535,7 @@ pub(super) struct SwiftHooks {
     pub tabs_acceptance: bool,
     pub navigation_acceptance: bool,
     pub review_checks: bool,
+    pub gesture_timing: bool,
     pub appearance_acceptance: bool,
     pub alerts_acceptance: bool,
     pub fields_acceptance: bool,
@@ -670,6 +673,7 @@ impl SwiftHooks {
             tabs_acceptance, "tabs", "TabChecks";
             navigation_acceptance, "navigation", "NavigationChecks";
             review_checks, "review", "ReviewChecks";
+            gesture_timing, "gesture-timing", "GestureTimingChecks";
             appearance_acceptance, "appearance", "AppearanceChecks";
             alerts_acceptance, "alerts", "AlertChecks";
             decoration_checks, "decorations", "DecorationChecks";

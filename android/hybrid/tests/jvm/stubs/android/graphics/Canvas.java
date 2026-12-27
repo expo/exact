@@ -76,6 +76,14 @@ public class Canvas {
         return count;
     }
 
+    public int saveLayerAlpha(RectF bounds, int alpha) {
+        return saveLayerAlpha(0f, 0f, width, height, alpha);
+    }
+
+    public void drawBitmap(Bitmap bitmap, Rect from, Rect to, Paint paint) {
+        throw new UnsupportedOperationException();
+    }
+
     public int saveLayer(float left, float top, float right, float bottom, Paint paint) {
         int count = saveLayerAlpha(left, top, right, bottom, 255);
         clipRect(left, top, right, bottom);
