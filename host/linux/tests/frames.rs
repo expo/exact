@@ -124,6 +124,22 @@ fn seeded_round_corners_are_smooth_over_any_picture() {
         [pixel(&frame, 20, 1), pixel(&frame, 20, 20)],
         [[255, 0, 0, 255], [0, 0, 255, 255]]
     );
+    // The white ground of a button does not show around its black border.
+    let mut button = open(
+        r#"component App
+  state n = 0
+  action add
+    n = n + 1
+  view
+    button "a" press=add width=40 height=30
+"#,
+    );
+    let frame = button.frame();
+    let rim = [(0, 0), (1, 0), (0, 1), (38, 29)].map(|(x, y)| pixel(&frame, x, y));
+    assert!(
+        rim.iter().all(|p| p[..3] == [0; 3] && !matches!(p[3], 0 | 255)),
+        "{rim:?}"
+    );
 }
 
 const TIMED: &str = r#"component App

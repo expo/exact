@@ -322,11 +322,14 @@ impl Load {
         const BLOCKED: i32 = 104;
         let stopped = self.moves.stopped.take();
         let code = unsafe { (*error.as_ptr()).code };
-        if !stopped && code == CANCELLED && self.ready.get() {
-            return; // Another page has taken its place.
-        }
         if self.ready.get() {
             self.moves.broken.set(true);
+            if !stopped && code == CANCELLED {
+                // Another step has taken its place.
+                self.moves.busy.set(false);
+                self.moves.arrived.set(false);
+                return;
+            }
             if code == BLOCKED && self.site.before.borrow().is_none() {
                 // The page tried to leave its site.
                 self.moves.busy.set(false);

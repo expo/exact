@@ -388,6 +388,9 @@ fn answer(mut stream: std::net::TcpStream, port: u16, seen: &Asked) {
         _ => "200 OK",
     };
     let slow = path == "/slow";
+    if path == "/late" {
+        std::thread::sleep(Duration::from_millis(500));
+    }
     seen.lock().unwrap().push((path, head));
     if slow {
         // Keep the page waiting until it goes away.
@@ -629,12 +632,18 @@ fn seeded_an_app_moves_a_web_page_and_hears_where_it_goes() {
         until("a slow page", || went("/slow")).await;
         tab.mount.ask(Ask::Stop);
         hears(&tab, &[&fails("HOME/first", ">", "AbortError")]).await;
-        // Stopped before it starts, and replaced by another one.
+        // Stopped before it starts.
         tab.mount.ask(Ask::Navigate(format!("{away}/never")));
         tab.mount.ask(Ask::Stop);
         hears(&tab, &[&fails("HOME/first", ">", "AbortError")]).await;
         assert_eq!(tab.address(), format!("{home}/first"));
+        // Another one takes the place of a page that has started, which then has no end.
         tab.mount.ask(Ask::Navigate(format!("{away}/slow")));
+        until("a second slow page", || {
+            let asked = asked.lock().unwrap();
+            asked.iter().filter(|(at, _)| at == "/slow").count() == 2
+        })
+        .await;
         tab.mount.ask(Ask::Traverse(1));
         arrives!("AWAY/second", "<");
         // The page can go back too, and is then bound to the site that it left before.
@@ -667,6 +676,12 @@ fn seeded_an_app_moves_a_web_page_and_hears_where_it_goes() {
         .await;
         let place = format!("currententrychange {home}/leave#end <");
         assert_eq!(trail.take(), [place]);
+        // The page cannot leave its site while it waits for the page of the app.
+        const LEAVE: &str = "setInterval(() => document.querySelector('button').click(), 20)";
+        tab.run(LEAVE).await;
+        tab.mount.ask(Ask::Navigate(format!("{home}/late")));
+        arrives!("HOME/late", "<");
+        assert!(!went("/left"), "the other site had a request");
         tab.mount.ask(Ask::Navigate(format!("{home}/missing")));
         let missing = "currententrychange HOME/missing <~";
         hears(

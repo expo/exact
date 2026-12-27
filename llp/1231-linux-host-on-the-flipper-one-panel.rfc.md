@@ -96,8 +96,8 @@ These are the system interface's own rules, from its guide to writing an app (`d
     with the caller, so the host needs no device.
     - A frame goes over a picture that it does not know, so a jagged corner
       would show there. A row of a rounded shape is cut at sixteen heights,
-      and a pixel at the rim takes the mean of what is inside. Every round
-      clip above it takes part in the same cut. A border is painted over
+      and a pixel at the rim takes the mean of what is inside. The nearest
+      round clip above it takes part in the same cut. A border is painted over
       its ground before the rim blends, or the ground would show around it.
       Straight edges stay on whole pixels. The other presenters of this
       painter keep whole pixels everywhere, since their display has few
