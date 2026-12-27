@@ -28,6 +28,15 @@ public class Path {
 
     public void close() {}
 
+    public void transform(Matrix matrix, Path to) {
+        float[] v = new float[9];
+        matrix.getValues(v);
+        for (int i = 0; i < points.size(); i += 2) {
+            float x = points.get(i), y = points.get(i + 1);
+            to.points.addAll(java.util.List.of(v[0] * x + v[1] * y + v[2], v[3] * x + v[4] * y + v[5]));
+        }
+    }
+
     public void addCircle(float x, float y, float radius, Direction dir) {
         points.addAll(java.util.List.of(x, y));
         this.radius = radius;

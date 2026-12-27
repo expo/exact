@@ -137,6 +137,7 @@ impl Session {
         }
     }
     pub(crate) fn hide(&mut self, hidden: bool) {
+        self.take_passed();
         self.hidden = hidden;
         if let Some(surface) = &mut self.surface {
             surface.hide(hidden);

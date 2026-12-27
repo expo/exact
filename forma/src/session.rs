@@ -510,7 +510,11 @@ fn shape(f: &Folding, retention: Option<&Retention>, vocab: &Vocab) -> String {
     let mut s = String::with_capacity(f.tokens.len() * 64 + 128);
     // An icon's sources are the plan's table and the asset set (D10).
     for i in &f.icons {
-        let _ = writeln!(s, "icon {} {:?} {:?} {:?}", i.name, i.sf, i.material, i.svg);
+        let _ = writeln!(
+            s,
+            "icon {} {:?} {:?} {:?} {:?}",
+            i.name, i.sf, i.material, i.svg, i.role
+        );
     }
     for a in &f.design.axes {
         let _ = writeln!(s, "axis {} {:?} {}", a.name.value, a.values, a.under_dark);

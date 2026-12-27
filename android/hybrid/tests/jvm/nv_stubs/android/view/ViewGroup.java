@@ -45,6 +45,9 @@ public class ViewGroup extends View implements ViewParent {
     public int getDescendantFocusability() { return descendantFocusability; }
     public void setDescendantFocusability(int f) { descendantFocusability = f; }
 
+    private final ViewGroupOverlay overlay = new ViewGroupOverlay();
+    public ViewGroupOverlay getOverlay() { return overlay; }
+
     public int getChildCount() { return children.size(); }
     public View getChildAt(int idx) { return (idx >= 0 && idx < children.size()) ? children.get(idx) : null; }
     public int indexOfChild(View child) { return children.indexOf(child); }
@@ -92,6 +95,7 @@ public class ViewGroup extends View implements ViewParent {
         for (View c : children) {
             if (c.getVisibility() != GONE) c.draw(canvas);
         }
+        for (var drawable : overlay.drawables) drawable.draw(canvas);
     }
 
     private void cancelTouchTarget(long down, long now) {

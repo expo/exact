@@ -83,6 +83,11 @@ internal class PredictiveBackController {
     val sliding get() = false
     val slidesOver get() = false
     val leavesOver get() = false
+    val leavesTo get() = 0
+    val followed get() = 0
+    val incomingNodeIds get() = SceneNode.EMPTY_INTS
+    val easedProgress get() = 0f
+    var fades = false
     val coveredNodeId get() = 0
     val incomingNodeId get() = 0
     val outgoingNodeId: Int = 0
@@ -114,6 +119,7 @@ internal class PredictiveBackController {
         widthPx: Float,
         heightPx: Float,
         nowMs: Long,
+        grows: Boolean = true,
     ): Boolean = false
 
     fun suppressVisualPreviewKeepSwipe() {}
@@ -226,3 +232,5 @@ internal object Api34PredictiveBack {
         onInvoked: () -> Unit,
     ): OnBackInvokedCallback = OnBackInvokedCallback { onInvoked() }
 }
+
+internal fun SceneState.isDrawn(node: SceneNode): Boolean = true

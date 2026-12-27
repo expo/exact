@@ -346,7 +346,7 @@ has_inputs=$(provider_flag single_line_inputs)
 has_keyboard=$(provider_flag keyboard)
 has_image_data=$(provider_flag image_data)
 for name in child_order material_backdrop text_root tap_positions gestures bound_shapes \
-    bound_dashes bound_outlines field_length viewport_scheme shared_streams
+    bound_dashes bound_outlines vector_loops field_length viewport_scheme shared_streams
 do
     eval "$name=\$(provider_flag $name)"
 done
@@ -463,6 +463,9 @@ if [ "$bound_shapes" = 1 ]; then
 fi
 if [ "$bound_dashes" = 1 ]; then
     rustflags="--cfg exact_bound_dashes $rustflags"
+fi
+if [ "$vector_loops" = 1 ]; then
+    rustflags="--cfg exact_vector_loops $rustflags"
 fi
 if [ "$bound_outlines" = 1 ]; then
     rustflags="--cfg exact_bound_path $rustflags"
@@ -1082,6 +1085,7 @@ for f in "$host_dir"/*.kt; do
         MaterialBackdropStub.kt) [ "$material_backdrop" = 0 ] || f="$host_dir/glass/MaterialBackdrop.kt" ;;
         BoundShapesStub.kt) [ "$bound_shapes" = 0 ] || f="$host_dir/vectors/BoundShapes.kt" ;;
         BoundDashesStub.kt) [ "$bound_dashes" = 0 ] || f="$host_dir/vectors/BoundDashes.kt" ;;
+        VectorLoopsStub.kt) [ "$vector_loops" = 0 ] || f="$host_dir/vectors/VectorLoops.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
         TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
         SelectMenuStub.kt)

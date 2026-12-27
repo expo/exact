@@ -60,6 +60,25 @@ ${status}  view
           column height=40
             text item.title
 `;
+/** Two lists swap a computed id, so the compiler cannot compare their keys with `kind`. */
+const swapped = kind => `type Row = { n: number, s: string }
+${shape(kind)}component App
+  state first = "seen"
+  state second = "other"
+  state rows: Row[] = range(60).map(n => Row(n=n, s=\`w\${n}\`))
+  resource seen = exactGeometry("seen", threshold=0.5) as shape Seen
+${status.replace('p.visibleKeys', 'p.visibleKeys.map(k => `<${k}>`)')}  action swap
+    first = first == "seen" ? "other" : "seen"
+    second = second == "seen" ? "other" : "seen"
+  view
+    column width=390
+      text shown testId="status"
+      button "swap" press=swap testId="swap"
+${[['first', 's'], ['second', 'n']].map(([id, key]) => `      list listStyle="none" id=${id} testId="${id}" virtualized=true estimated-item-height=40 height=120 overflow-y="auto"
+        for r in rows key=r.${key}
+          row height=40
+            text r.s
+`).join('')}`;
 /** The first turn divides by zero in a window of 420 px, so the page keeps its published rows. */
 const refused = words('').replace(' as shape Seen\n', ` as shape Seen
   resource view = exactViewport() as shape View
@@ -72,7 +91,9 @@ const refused = words('').replace(' as shape Seen\n', ` as shape Seen
 /** Every answer is waited for: the browser reports what shows a frame after the layout. */
 async function drive(browser, html, act) {
   const page = await browser.newPage({ viewport: { width: 420, height: 900 } }), errors = [];
+  const warnings = [];
   page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'warning') warnings.push(message.text()); });
   try {
     await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: html }));
     await page.goto('https://window.example/');
@@ -99,7 +120,7 @@ async function drive(browser, html, act) {
       await shows(keys, note);
     };
     await act({
-      shows, agrees,
+      shows, agrees, warnings,
       resize: width => page.setViewportSize({ width, height: 900 }),
       press: name => page.getByTestId(name).click(),
       scroll: top => page.getByTestId('words').evaluate((list, top) => { list.scrollTop = top; }, top),
@@ -172,6 +193,25 @@ const reuse = async ({ shows, scroll }) => {
   await shows('10,11,12', 'elements that other rows used');
 };
 
+const pairs = {
+  string: ['<w0>,<w1>,<w2>', ''],
+  number: ['', '<0>,<1>,<2>'],
+};
+const mismatch = (kind, mode) => async ({ shows, press, warnings }) => {
+  const said = [];
+  for (const turn of [0, 1, 0, 1]) {
+    await shows(pairs[kind][turn], `${kind} keys of the ${['first', 'second'][turn]} list`);
+    said.push(warnings.length);
+    await press('swap');
+  }
+  const wrong = mode === 'development' ? 1 : 0;
+  expect(said, 'one warning, once the other keys arrive').toEqual(kind === 'string' ? [0, wrong, wrong, wrong] : [wrong, wrong, wrong, wrong]);
+  for (const text of warnings) {
+    expect(text).toContain(`\`visibleKeys\` is declared \`${kind}[]\``);
+    expect(text).toContain('the list "seen" have keys of another type');
+  }
+};
+
 export function registerVisibleKeys({ cli, engine }) {
   test('a virtualized list reports the keys of the rows that show', async () => {
     const work = mkdtempSync(join(tmpdir(), 'list-visible-'));
@@ -187,7 +227,7 @@ export function registerVisibleKeys({ cli, engine }) {
         expect(result.exitCode, String(result.stdout) + String(result.stderr)).toBe(0);
         return await Bun.file(join(out, 'index.html')).text();
       };
-      let page, any, reused, held;
+      let page, any, reused, held, other;
       for (const mode of ['release', 'development']) {
         page = await build(words(', threshold=0.5'), mode);
         const plain = await build(words(', threshold=0.5', ''), mode);
@@ -198,6 +238,10 @@ export function registerVisibleKeys({ cli, engine }) {
         await drive(browser, any, touching);
         await drive(browser, await build(words('', undefined, '[]'), mode), empty);
         await drive(browser, reused, reuse);
+        for (const kind of ['string', 'number']) {
+          other = await build(swapped(kind), mode);
+          await drive(browser, other, mismatch(kind, mode));
+        }
         held = await build(refused, mode);
         expect(held).toContain('restoringWindow');
         await drive(browser, held, later);
@@ -207,6 +251,7 @@ export function registerVisibleKeys({ cli, engine }) {
         [reused, 'if(rows.get(row)===key)continue;', 'if(rows.has(row))continue;', reuse, 'elements that other rows used'],
         [any, 'if(empty===flat.has(target))continue;', 'continue;', touching, 'a row without height'],
         [held, "rail?.dataset.k==='window-rail'?rail:node", 'node', later, 'the first accepted turn'],
+        [other, 'typeof key===kind', 'true', mismatch('number', 'development'), 'number keys of the first list'],
         [page, 'order.filter(row=>shown.has(row))', '[...shown]', order, 'the order of the list'],
       ];
       await Promise.all(seeds.map(async ([html, text, replacement, act, refusal]) =>

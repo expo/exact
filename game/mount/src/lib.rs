@@ -68,6 +68,8 @@ pub struct Mount<E, D: Device, H: FrameHost<D>> {
     window: Option<H::Window>,
     surface: SurfaceId,
     window_id: Option<WindowId>,
+    /// Whether a frame has drawn to the attached window.
+    drawn: bool,
     asking: bool,
     viewed: bool,
     closed: Option<lifecycle::ClosedWindow>,
@@ -157,6 +159,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
             closed: None,
             format,
             pixels: [0, 0],
+            drawn: false,
             shown: true,
             hidden: false,
             active: true,
@@ -330,7 +333,9 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
             )
             .map_err(Refusal)?;
         let began = self.host.monotonic();
-        if matches!(result, Wait::Rest) && asking {
+        // A silent display rests a window that has its picture. A new window is still owed one,
+        // and nothing else would wake the mount to draw it.
+        if matches!(result, Wait::Rest) && asking && self.drawn {
             self.notices.take_draw();
             self.next = Next::Rest;
             self.updates(false)?;
@@ -396,6 +401,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
             });
             index
         });
+        self.drawn |= present.is_some();
         let restored = self.occupancy.entries - self.ledger.accepted.len();
         let consumed = self
             .occupancy

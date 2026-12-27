@@ -420,11 +420,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-canonical-apple"
+version = "0.1.0"
+dependencies = [
+ "exact-canonical",
+ "exact-gpu-bake",
+ "exact-gpu-device",
+ "exact-gpu-manifest",
+ "exact-gpu-metal",
+ "exact-painted",
+ "exact-scene",
+ "exact-vector",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-quartz-core",
+]
+
+[[package]]
 name = "exact-canonical-checks"
 version = "0.1.0"
 dependencies = [
  "contract",
  "exact-canonical",
+ "exact-canonical-apple",
  "exact-canonical-text",
  "exact-core-engine",
  "exact-core-layout",
@@ -690,6 +709,7 @@ dependencies = [
  "exact-motion",
  "exact-num",
  "exact-plan",
+ "exact-schema",
  "serde",
  "serde_json",
 ]

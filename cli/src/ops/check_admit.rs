@@ -191,7 +191,7 @@ fn picture_in_picture(key: &str) -> bool {
 
 const LINUX_TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. To shrink a button title, put that `text` in a `button appearance="none"`. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
-/// iOS, macOS and Linux also shrink a text that wraps and have their own hint.
+/// The web, iOS, macOS and Linux also shrink a text that wraps. A native host of these has its own hint.
 const TEXT_FIT_REPAIR: &str = r#"Put `text-fit` on a `text` that has a literal `white-space="nowrap"` and no children. To shrink a button title, put that `text` in a `button appearance="none"`. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
 
 const GRID_REPAIR: &str = r#"Write one literal track list, which can fit its columns to the width: `repeat(auto-fill, minmax(160px, 1fr))`. For other tracks in a wide window, put a grid for each width under an `if` that reads `exactViewport()`, not in `@media`. A `state` of type `bool` can choose between two literals, as in `(open ? "1fr 1fr" : "1fr")`, in an app that sets no `grid-column` or `grid-row`."#;
@@ -284,6 +284,8 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "timers.wait.1" => "No host runs `wait=frame` yet. Remove it, and the timer runs at its deadline. To act on the next frame, use `every(frame, action)` in a task with `when`, and let the action end that condition.",
         "timers.wait.2" => "Only macOS runs `wait=update`. Remove it, and the timer runs at its deadline.",
         "timers.wait.3" | "timers.wait.4" => "No host runs `wait=scrollend` or `wait=idle` yet. Remove `wait=` and `max=`, and the timer runs at its deadline.",
+        "handlers.ratechange-target" => "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`.",
+        "handlers.event.ratechange" => "Remove `ratechange` here. The player on this host has no speed menu, so the speed is the `playbackRate` that the app binds.",
         "handlers.audio-target" | "handlers.event.waiting" | "handlers.event.playing" => exact_apple_tool::admit::AUDIO_BUFFER_HINT,
         "handlers.player-target" => "Put this handler on a `video` or an `audio`.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",

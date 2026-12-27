@@ -131,7 +131,8 @@ function encodeArgs(values) {
   const fields=kinds.flatMap(([name,known],i)=>{
     // JSON has no NaN and writes null for it.
     const given=values[i]??NaN,kind=known||typeof given;
-    const value=kind==='number'?new Uint8Array(new Float64Array([given]).buffer):encoder.encode(given);
+    const value=kind==='number'?new Uint8Array(new Float64Array([given]).buffer):
+      typeof given==='boolean'?Uint8Array.of(Number(given)):encoder.encode(given);
     return [encoder.encode(name),encoder.encode(kind),value];
   });
   const bytes=new Uint8Array(fields.reduce((n,field)=>n+4+field.length,0));
@@ -147,21 +148,20 @@ function encodeArgs(values) {
 
 function hear([name,given,...numbers]) {
   if(ended)return;
-  if(name==='visible'){
-    visible=numbers[0]!==0;
+  if(name==='hide'){
+    visible=!numbers[0];
     if(!visible){
       cancelAnimationFrame(raf);
       raf=0;
     }
-  }else{
-    if(name==='resize'){
-      size=numbers.slice(0,2).map(n=>Math.min(n,most));
-      numbers=[...size,numbers[2]];
-    }
-    if(given!==null)put(name==='args'?encodeArgs(JSON.parse(given)):encoder.encode(given));
-    wasm[name](session,...numbers);
-    tell();
   }
+  if(name==='resize'){
+    size=numbers.slice(0,2).map(n=>Math.min(n,most));
+    numbers=[...size,numbers[2]];
+  }
+  if(given!==null)put(name==='args'?encodeArgs(JSON.parse(given)):encoder.encode(given));
+  wasm[name](session,...numbers);
+  tell();
   look();
 }
 

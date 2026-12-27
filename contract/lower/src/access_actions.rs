@@ -72,6 +72,7 @@ pub(crate) struct Uses {
     pub marks: Option<Span>,
     /// `list` on a text field.
     pub suggestions: Option<Span>,
+    pub dates: Option<Span>,
     pub picker: Option<Span>,
 }
 
@@ -150,6 +151,7 @@ pub(crate) fn check(view: &[Node], ids: &mut HintIds) -> Result<Uses, LowerError
                 let color = literal(attrs, "type").is_some_and(|v| v.eq_ignore_ascii_case("color"));
                 let first = match control {
                     Some("range") => &mut uses.marks,
+                    Some("date") => &mut uses.dates,
                     None if !color => &mut uses.suggestions,
                     _ => &mut uses.picker,
                 };

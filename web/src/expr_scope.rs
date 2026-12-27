@@ -6,6 +6,7 @@ impl Scope {
     pub(crate) fn for_another_action(&self) -> Self {
         Self {
             command_site: None,
+            action: None,
             command_args: None,
             callback_event: false,
             ..self.clone()

@@ -224,13 +224,18 @@ impl Accum {
     }
 }
 
+/// [`Drawing::unread`] of what a view of its own shows.
+pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];
+/// [`Drawing::unread`] of a box with a shadow.
+pub const SHADOW: &str = "a shadow";
+
 fn unread(s: &Snapshot, node: u32, kind: Kind, held: bool) -> Option<&'static str> {
     match kind {
         Kind::Svg | Kind::SvgPart if !held => Some("a vector"),
-        Kind::Canvas => Some("a canvas"),
-        Kind::NativeView => Some("a native view"),
-        Kind::WebView => Some("a web view"),
-        Kind::Video => Some("a video"),
+        Kind::Canvas => Some(VIEWS[0]),
+        Kind::NativeView => Some(VIEWS[1]),
+        Kind::WebView => Some(VIEWS[2]),
+        Kind::Video => Some(VIEWS[3]),
         _ => effect(s, node),
     }
 }
@@ -262,7 +267,7 @@ fn effect(s: &Snapshot, node: u32) -> Option<&'static str> {
         .is_some_and(|(row, _)| row.opacity != 1.);
     [
         (translucent, "an opacity"),
-        (s.row::<BoxShadow>(node).is_some(), "a shadow"),
+        (s.row::<BoxShadow>(node).is_some(), SHADOW),
         (s.row::<ForegroundBlur>(node).is_some(), "a blur"),
         (s.row::<KeyframeAnim>(node).is_some(), "an animation"),
         (s.row::<LinearGradient>(node).is_some(), "a gradient"),
@@ -570,6 +575,8 @@ fn count_display(s: &Snapshot, node: u32) -> usize {
 
 /// Read the applied records at scroll offset zero; live offsets await observations.
 pub fn read(s: &Snapshot) -> Result<Read, String> {
+    // Without colour roles in the scene, every colour is literal.
+    #[cfg(not(exact_no_scene_colours))]
     s.require_literal_colours("painted")?;
     let mut acc = Accum::default();
     acc.display
