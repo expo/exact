@@ -15,6 +15,4 @@
   }
 
   deinit { exact_gesture_session_free(raw) }
-
-  func playHaptic(_ kind: UInt32, in host: SessionView) {}
 }

@@ -13,20 +13,23 @@ struct PickedFiles: Sendable {
   #endif
 
   @MainActor static func types(_ accept: String, owner: AnyObject? = nil) -> [UTType] {
-    let types: [UTType] = accept.split(separator: ",").compactMap { part in
+    let types: [UTType] = accept.split(separator: ",").flatMap { part -> [UTType] in
       let token = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       switch token {
-      case "*/*": return .data
-      case "image/*": return .image
-      case "video/*": return .movie
-      case "audio/*": return .audio
+      case "*/*": return [.data]
+      case "image/*": return [.image]
+      case "video/*": return [.movie]
+      case "audio/*": return [.audio]
       default:
-        guard !token.isEmpty else { return nil }
-        let type =
-          token.hasPrefix(".")
-          ? UTType(filenameExtension: String(token.dropFirst())) : UTType(mimeType: token)
-        // An unknown tag can produce a dynamic identifier instead of nil.
-        if let type, !type.isDynamic { return type }
+        guard !token.isEmpty else { return [] }
+        if token.hasPrefix(".") {
+          let matches = UTType.types(
+            tag: String(token.dropFirst()), tagClass: .filenameExtension, conformingTo: .data
+          ).filter(\.isDeclared)
+          if !matches.isEmpty { return matches }
+        } else if let type = UTType(mimeType: token), !type.isDynamic {
+          return [type]
+        }
         #if DEVELOPMENT
           if let owner {
             let key = UnsafeRawPointer(Unmanaged.passUnretained(warnings).toOpaque())
@@ -38,10 +41,11 @@ struct PickedFiles: Sendable {
             }
           }
         #endif
-        return nil
+        return []
       }
     }
-    return types.isEmpty ? [.data] : types
+    var seen = Set<UTType>()
+    return types.isEmpty ? [.data] : types.filter { seen.insert($0).inserted }
   }
 
   /// A new place for the copies of one selection.

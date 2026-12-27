@@ -455,6 +455,7 @@ fn build_at(
         own.config.file_cancel = hooks.file_cancel;
         own.config.slider_text = hooks.slider_text;
         own.config.slider_neutral = hooks.slider_neutral;
+        own.config.select_push = hooks.select_push;
         own.config.uikit.slider_thumbless = hooks.slider_thumbless;
         own.config.slider_limits = hooks.slider_limits;
         own.config.suggestions = hooks.suggestions;
@@ -468,14 +469,7 @@ fn build_at(
         own.config.sizing_titles = exact_core_plan::sizing_titles(&plan);
         let enabled = |test: fn(&exact_plan::Plan) -> bool| reloadable || test(&plan);
         own.config.button_subtitles = enabled(exact_core_plan::button_subtitles);
-        sources.swift(own.config.button_subtitles, "glass/ButtonSubtitle");
-        sources.swift(
-            enabled(exact_core_link::plan_uses_prominent_glass),
-            "glass/ButtonInk",
-        );
-        let spinner = enabled(exact_core_plan::button_spinner);
-        sources.swift(spinner, "glass/ButtonSpinner");
-        sources.swift(spinner, "scene/SpinnerWords");
+        button_metrics::link_faces(&plan, reloadable, &mut sources);
         sources.swift(hooks.visual_effects, "swift/NativeAppearance");
         sources.swift(hooks.snap, "swift/Snap");
         sources.swift(hooks.snap, "swift/SnapRests");
@@ -594,6 +588,13 @@ fn build_at(
         let field_input = limited || selection::field_handles(&plan, EventKind::Input);
         flags.field_input = field_input || flags.field_change || own.config.composition;
         hooks.select_gestures(&plan, &own, resident);
+        hooks.review_checks = options.simulator && app == "review-cues" && hooks.gestures;
+        sources.swift(hooks.review_checks, "tool/tests/gestures/ReviewChecks");
+        hooks.gesture_timing = options.simulator && app == "gesture-timing" && hooks.gestures;
+        sources.swift(
+            hooks.gesture_timing,
+            "tool/tests/gestures/GestureTimingChecks",
+        );
         own.config.gestures = hooks.gestures;
         let separator_keys = shared_submit || selection::separator_keys(&plan);
         sources.swift(separator_keys, "accessibility/Separator");
@@ -688,6 +689,10 @@ fn build_at(
             prebuilt::registry(every_row, lists, &bytes)?
         };
         let navigation = router || dynamic_core;
+        sources.swift(
+            hooks.native_tab_bar && selection::tab_fade(&plan, navigation, reloadable),
+            "tabs/TabFade",
+        );
         sources.swift(owner.samples_bands(), "swift/SessionChain");
         let reserved = owner.insets.reserved || owner.reloadable;
         sources.sdk_swift(reserved, "panes/ReservedRegions", &sdk)?;
@@ -744,6 +749,7 @@ fn build_at(
         };
         let reports = enabled(selection::reports);
         let scroll = reloadable || selection::native(&plan, "Scroll");
+        sources.swift(scroll || app == "notes", "list-placement/ReadingPosition");
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
@@ -1310,7 +1316,7 @@ fn build_at(
         let press_feedback = haptics::link_press(&plan, reloadable, &mut registry, &mut sources);
         haptics.link(
             haptic_commands.then_some(prefix),
-            press_feedback || hooks.gestures || !app_worlds.is_empty(),
+            press_feedback || hooks.gesture_cues || !app_worlds.is_empty(),
             &mut header,
             &mut registry,
             &mut sources,
@@ -1419,6 +1425,9 @@ fn build_at(
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let keeps = simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });
+    let drawing = (&app_worlds, &given);
+    let target = (!compile_only).then(|| catalogue::target(simulator));
+    let keep_world = keeps && own.packages.selected();
     let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
             share_code: share_code.as_ref(),
@@ -1456,7 +1465,7 @@ fn build_at(
             probe,
             selected_inputs,
             app_worlds: &app_worlds,
-            given: &given,
+            world_archive: world::prepare(app_dir, drawing, &out, target, keep_world)?,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),

@@ -22,6 +22,7 @@ pub(super) const NATIVE_ROWS: &[StyleId] = &[
     StyleId::FontFamily,
     StyleId::WhiteSpace,
     StyleId::LineClamp,
+    StyleId::Fit,
     StyleId::TextAlign,
     StyleId::TextColor,
     StyleId::BorderRadiusTopLeft,

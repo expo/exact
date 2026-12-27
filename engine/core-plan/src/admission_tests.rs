@@ -72,6 +72,11 @@ fn adaptive_panel_reserves_detents_for_the_uikit_sheet() {
     };
     use AdmissionHost::*;
     for mode in ["manual", "auto"] {
+        let automatic = plan(mode, r#"navigationDetent="auto""#, "");
+        assert!(supports(&automatic, UIKit));
+        for host in [AppKit, Gtk, AndroidCanvas] {
+            assert!(!supports(&automatic, host));
+        }
         let p = plan(mode, r#"navigationDetent="medium large""#, "");
         assert!(supports(&p, UIKit));
         assert_eq!(supports(&p, Portable), !cfg!(exact_native));
@@ -604,13 +609,13 @@ fn only_a_host_that_plays_a_swipe_cue_takes_the_choice() {
     let built = "`swipe(both, haptic=${n > 1 ? \"both\" : \"none\"})`";
     for (gesture, refused) in [
         (r#""swipe(both)""#, &[][..]),
-        (both, &[UIKit, AppKit, Gtk]),
-        (none, &[UIKit]),
-        (bound, &[UIKit, AppKit, Gtk]),
-        (quiet, &[UIKit]),
-        (cut, &[UIKit]),
-        (built, &[UIKit, AppKit, Gtk]),
-        (r#""swipe(both, haptic=outward)""#, &[UIKit, AppKit, Gtk]),
+        (both, &[Gtk]),
+        (none, &[]),
+        (bound, &[Gtk]),
+        (quiet, &[]),
+        (cut, &[]),
+        (built, &[Gtk]),
+        (r#""swipe(both, haptic=outward)""#, &[Gtk]),
     ] {
         let source =
             format!("component App:\n  state n = 0\n  view:\n    column gesture={gesture}\n");
@@ -665,13 +670,18 @@ component App
 
 #[cfg(exact_native)]
 #[test]
-fn a_native_drop_target_takes_one_type_of_the_app() {
+fn only_appkit_takes_file_filters_on_native_drop_targets() {
     for (accepted, gap) in [
         ("x-exact/card", None),
         ("x-exact/card, x-exact/note", Some(&1)),
         ("x-exact/card ", Some(&1)),
         ("X-Exact/card", Some(&1)),
+        ("text/plain", Some(&1)),
+        ("text/uri-list", Some(&1)),
+        ("x-exact/card,.csv", Some(&1)),
         ("files", Some(&1)),
+        ("text/csv", Some(&1)),
+        ("text/csv,.csv", Some(&1)),
         ("image/*, .csv", Some(&1)),
     ] {
         let plan = contract::compile(&format!(
@@ -691,7 +701,16 @@ fn a_native_drop_target_takes_one_type_of_the_app() {
             AdmissionHost::AndroidCanvas,
         ] {
             let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
-            assert_eq!(missing.get("value.prop.dropAccept"), gap, "{accepted}");
+            let filter = matches!(
+                accepted,
+                "files" | "text/csv" | "text/csv,.csv" | "image/*, .csv"
+            );
+            let expected = if host == AdmissionHost::AppKit && filter {
+                None
+            } else {
+                gap
+            };
+            assert_eq!(missing.get("value.prop.dropAccept"), expected, "{accepted}");
         }
     }
 }
@@ -1170,6 +1189,30 @@ fn only_linux_keeps_a_dragged_item_in_the_app() {
             assert_eq!(ours, expected, "{} {offer} {action}", host as u8);
             assert!(expected.iter().all(|key| sites.iter().any(|s| s == key)));
         }
+    }
+}
+
+/// A list that names only values of a drawing leaves the box to its gesture, as an omitted one does.
+#[test]
+fn only_none_turns_off_the_spring_of_a_gesture() {
+    let off = |node: &str, parse| {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      {node} gesture=\"pan\" transition="
+        );
+        ["none", " NONE ", "", "stroke-dashoffset 1s", "translate 1s"].map(|text| {
+            let plan = contract::compile(&format!("{source}\"{text}\"\n")).unwrap();
+            let rows = presentation::resolve_for(&plan, parse, AdmissionHost::AndroidCanvas);
+            rows.iter()
+                .any(|(_, row)| row.timing[2].curve == u32::MAX && row.transitions == 1 | 4 | 128)
+        })
+    };
+    for parse in [
+        None,
+        Some(presentation::css_declaration as crate::StyleLink),
+    ] {
+        let svg = "svg width=10 height=10 viewBox=\"0 0 10 10\"";
+        assert_eq!(off("view", parse), [true, true, false, false, false]);
+        assert_eq!(off(svg, parse), [true, true, false, false, false]);
     }
 }
 

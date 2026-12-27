@@ -117,7 +117,8 @@ open class ExactActivity : CaptureActivity() {
     private val flushImagesRunnable = Runnable {
         if (scene.takeReadyImages(images, readyImageUrls)) {
             canvasView.invalidate()
-            if (::dialogHost.isInitialized) dialogHost.invalidateCanvases()
+            if (::dialogHost.isInitialized) dialogHost.invalidateCanvases(readyImageUrls)
+            if (INLINE_ATOMS && ::fieldHost.isInitialized) fieldHost.redrawPills(readyImageUrls)
         }
     }
 
@@ -174,7 +175,7 @@ open class ExactActivity : CaptureActivity() {
         val density = resources.displayMetrics.density
         fonts = ExactFontRegistry(assets)
         scene.tier2.attachFonts(fonts)
-        measurer = PlanTextMeasurer(density, fonts, scene.tier2.createShaper())
+        measurer = PlanTextMeasurer(density, fonts, scene.tier2.createShaper(density))
 
         // Boot from a sample taken before the first inset callback.
         windowInsets = measureWindow(this, density, ::resizeWindow)
@@ -1185,10 +1186,10 @@ open class ExactActivity : CaptureActivity() {
                                 val sheet = ::dialogHost.isInitialized && dialogHost.hasOpenDialog()
                                 val sheetCanvas = if (sheet) dialogHost.topCanvas() else null
                                 if (FIELD_COMMANDS) {
+                                    val fields = if (sheet) dialogHost.topFields() else fieldHost
                                     commands.applyFieldCommands({ run, last ->
                                         run.revealOn(canvasView, sheetCanvas) { it.revealRows(run, last) }
-                                    }) { id, blur ->
-                                        val fields = if (sheet) dialogHost.topFields() else fieldHost
+                                    }, { id, anchor, edge -> fields?.selectRange(id, anchor, edge) }) { id, blur ->
                                         fields?.applyFieldCommand(id, blur)
                                         if (KEY_SURFACES) (if (sheet) sheetCanvas else canvasView)?.commandKeys(id, blur)
                                     }

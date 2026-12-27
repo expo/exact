@@ -192,16 +192,23 @@ pub fn product(
     let timed = services::needs_clock(p);
     #[cfg(not(feature = "wall-clock"))]
     let timed = false;
-    if !timed && !requested(p) {
+    // The presenter of a window with requests or sample rows has the clock as a part.
+    let carried = !p.fetches.is_empty() || manifest(root)?.pointer("/host/linux/local").is_some();
+    if !requested(p) && (!timed || carried) {
         return super::describe(root, p, dev);
     }
     let installed = read(root, p, release)?;
     describe_inner(root, p, dev, Some(Payload::Facts(installed)))
 }
 
-pub(super) fn standalone(p: &Plan, identity: Option<&Identity>, timed: bool) -> Result<(), String> {
+pub(super) fn standalone(
+    p: &Plan,
+    identity: Option<&Identity>,
+    timed: bool,
+    page: bool,
+) -> Result<(), String> {
     let allowed = |name: &str| {
-        name == "exactViewport" || (timed && name == "exactPage") || status(name, timed)
+        name == "exactViewport" || (page && name == "exactPage") || status(name, timed)
     };
     let sources = p.sources.iter().map(|s| p.str(s.name));
     let read = sources.chain(p.resources.iter().map(|r| p.str(r.source)));
@@ -213,10 +220,10 @@ pub(super) fn standalone(p: &Plan, identity: Option<&Identity>, timed: bool) -> 
         None => None,
     };
     if let Some(other) = other {
-        let clock = if timed {
-            "translations, `exactTime()` or a countdown"
-        } else {
+        let clock = if requested(p) {
             "`exactDelivery()` or `exactActivities()`"
+        } else {
+            "translations, `exactTime()` or a countdown"
         };
         return Err(format!(
             "Linux does not combine {other} with {clock}. Leave one of them out on Linux."

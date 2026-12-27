@@ -22,6 +22,10 @@ component Targets:
     log = `${log} leave`
   action receive(e: DragEvent):
     log = `${log} got-${e.items.slice(0, 10).map((item) => item.data).join(",")}-${e.offsetY > 0 && e.offsetY < 60}`
+  action imported(e: DragEvent):
+    log = `${log} files-${e.files.length}`
+  action failed(reason: string):
+    log = `${log} ${reason}`
   action remove:
     gone = !gone
   view:
@@ -40,7 +44,7 @@ component Targets:
       column id="options" popover="auto" role="menu":
         button "Settings" press=settings popovertarget="options" popovertargetaction="hide"
       row role="tablist" toolbarPlacement="sidebar-adaptable":
-        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library") dropAccept="text/csv,.csv" drop=imported error=failed:
           image "symbol:book"
           text "Library"
         if !gone:

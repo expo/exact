@@ -476,6 +476,7 @@ extension SessionView {
         (view as? SceneTextView)?.backgroundTransition.active == false
           || (type(of: view) == SceneBoxView.self
             && (view as? SceneBoxView)?.backgroundTransition.active == false),
+        !macPanChanged(view, snapshot, id),
         !view.isHidden, !macScaleCollapsed(snapshot, id)
       {
         continue
@@ -1179,6 +1180,7 @@ extension SessionView {
             isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim)
           stack?.show(face, snapshot, &fonts)
           if stack == nil { showLanguage(face, snapshot, owner) }
+          shrinkMacTitle(face, snapshot, id)
           tintMacButton(face, snapshot, id)
           configureMacButtonSymbol(face, caption.symbol, leading: caption.leading, snapshot, self)
         } else {
@@ -1248,7 +1250,7 @@ private let axRoles: [SceneRole: MacAXRole] = [
   .complementary: axGroup("AXLandmarkComplementary"), .search: axGroup("AXLandmarkSearch"),
   .article: axGroup("AXDocumentArticle"), .note: axGroup("AXDocumentNote"),
   .tooltip: axGroup("AXUserInterfaceTooltip"), .application: axGroup("AXWebApplication"),
-  .code: axGroup("AXCodeStyleGroup"),
+  .code: axGroup("AXCodeStyleGroup"), .log: axGroup("AXApplicationLog"),
 ]
 
 // A whole revision resets the system faces. The window resolves custom faces separately.

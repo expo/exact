@@ -10,7 +10,7 @@ mod widget_values;
 #[derive(Debug)]
 /// A product with a session archive of its own: Hello on the incremental core, the same
 /// build with the current engine in the core's place, or the stampable `dev-device` host
-/// linked against `exact_core_link::dynamic(StyleColumn::Web)` (LLP 1242 D2.2).
+/// linked against `exact_core_link::apple_window(false, images)` (LLP 1242 D2.2).
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Own {
     Core,
@@ -164,7 +164,7 @@ pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
 }
 
 /// Build the stampable unsigned physical-device development host (`dev-device`,
-/// `PLATFORM_IOS = 2`) on `engine/core` with `StyleColumn::Web`, live clock, and
+/// `PLATFORM_IOS = 2`) on `engine/core` with `StyleColumn::Ios`, live clock, and
 /// unconditional `URLSession` transport, compiled without `-D RESIDENT` (LLP 1242 D2.2).
 pub fn build_dev_device() -> Result<Product> {
     hello(Options::development(false), Own::DynamicCore, false)
@@ -236,6 +236,11 @@ impl Selected {
         self.own == Some(Own::Tier2)
     }
 
+    fn uses_local_provider(&self, plan: &exact_plan::Plan) -> bool {
+        (!self.account_files && native_views::local::has_calls(plan))
+            || native_views::local::has_views(plan)
+    }
+
     pub(super) fn select_app_providers(
         &mut self,
         plan: &exact_plan::Plan,
@@ -263,10 +268,6 @@ impl Selected {
             per_app && exact_core_link::native_tabs(plan, true).remote_icons;
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
-        let local = (!self.account_files && super::native_views::local::has_calls(plan))
-            || super::native_views::local::has_views(plan);
-        reject_if!(local && !standalone =>
-            "Local Swift providers require a standalone UIKit app".into());
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;
         let tasks = manifest["background_tasks"].as_array();
         self.background_tasks = tasks.is_some_and(|entries| !entries.is_empty());
@@ -315,7 +316,7 @@ impl Selected {
             && !self.config.playback.needs_own_app()
             && self.config.data_actor.is_empty()
             && self.config.event_streams.is_empty()
-            && !local
+            && !self.uses_local_provider(plan)
             && !self.config.uikit.field_decorations
             && !self.config.inline_atoms
             && !hatches
@@ -365,7 +366,10 @@ impl Selected {
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
-        let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
+        let app_host = !resident && !origin && !has_canvas;
+        reject_if!(!app_host && self.uses_local_provider(plan) =>
+            "Local Swift providers require a standalone UIKit app".into());
+        let standalone = app_host && !self.config.worlds;
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_selection = true;

@@ -14,7 +14,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref();
         session.map_or(vec![], |session| session.journal().to_vec())
     }
-    fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
+    pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();
         let id = self
             .view
@@ -273,7 +273,7 @@ pub(super) fn publish_media(
         flags |= append_metadata(&mut src, set.as_ref())?;
     }
     #[cfg(exact_video_part)]
-    if !audio {
+    {
         flags |= append_part(&mut src, set.as_ref());
     }
     let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
@@ -300,7 +300,7 @@ fn append_metadata(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::C
     Ok(128)
 }
 
-/// The part of its file that a video plays: `startTime` and `endTime`, each as the hexadecimal bits
+/// The part of a media file to play: `startTime` and `endTime`, each as the hexadecimal bits
 /// of a double, or empty.
 #[cfg(any(test, exact_video_part))]
 fn append_part(src: &mut String, set: &dyn Set) -> u32 {
@@ -555,6 +555,8 @@ pub(super) fn button_face_row(
     }
     face.line_break =
         exact_core::style_ir::ComputedStyle::title_line_break(caption_style, computed_style);
+    face.title_scale =
+        exact_core::style_ir::ComputedStyle::title_scale(caption_style, computed_style);
     if let Some(r) = paint
         .filter(|p| p.corners_written)
         .map(|p| p.corners[0][0])

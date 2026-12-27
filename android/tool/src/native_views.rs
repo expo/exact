@@ -379,6 +379,22 @@ fn films(schema: &ModuleSchema) -> bool {
     schema.package_id == local::media::PACKAGE_ID && schema.slice(local::media::VIDEO).is_some()
 }
 
+/// What the release record of an APK with this plan holds, for `exact module inspect`.
+pub fn inspect(app: &Path, plan: &exact_plan::Plan) -> Result<local::Release> {
+    match push::release(app, plan)? {
+        Some(release) => Ok(release),
+        None => local::inspect(app, plan, Target::Android),
+    }
+}
+
+/// Whether the app starts this module with its process (LLP 1172.008.003 D2).
+fn launches(app: &Path, schema: &ModuleSchema, library: Option<&Library>) -> Result<bool> {
+    let launches = local::launches(app, schema)?;
+    reject_if!(launches && library.is_some() =>
+        "{} requires {}, which needs a provider written in Kotlin", schema.package_id, local::LAUNCH);
+    Ok(launches)
+}
+
 /// Inspect selected modules without running Gradle or publishing provider files.
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     crate::world_table::check_world(app, plan)?;
@@ -422,7 +438,8 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         let module = root.join("modules").join(local::slug(id)?);
         let mut schema = local::load(&root, id, Target::Android)?;
         local::check_operation_modes(plan, &schema)?;
-        Library::select(&root, &schema)?;
+        let library = Library::select(&root, &schema)?;
+        launches(&root, &schema, library.as_ref())?;
         if let Err(error) = libraries.inspect(&root, &module, None, &mut schema, min_sdk) {
             libraries.refusals.push(error);
         }
@@ -524,6 +541,7 @@ pub(crate) fn stage_or_check(
     let mut held = String::new();
     let mut closes = Vec::new();
     let mut camera = false;
+    let mut starts = String::new();
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
         libraries::Libraries::for_app(&root, &routes)?
     } else {
@@ -579,8 +597,22 @@ pub(crate) fn stage_or_check(
             };
             let mut channels = channels::stage(&root, dir, settings)?;
             if pushes {
-                push::sources(dir, &channels)?;
+                push::sources(dir, &channels, !schema.streams.is_empty())?;
                 channels = format!("{}.pushChannels", notifications::KOTLIN_PACKAGE);
+            }
+            if push::waits(plan) {
+                write(
+                    dir,
+                    "ReminderAlarms.kt",
+                    notifications::ANDROID_ALARMS_SOURCE,
+                )?;
+                channels = format!(
+                    "{}, {}.ReminderAlarms()",
+                    Some(channels.as_str())
+                        .filter(|c| !c.is_empty())
+                        .unwrap_or("emptyList()"),
+                    notifications::KOTLIN_PACKAGE
+                );
             }
             held.push_str(&format!("    private val reminders = exact.modules.exact_notifications.ReminderProvider({channels})\n"));
             closes.push("reminders.close()");
@@ -590,8 +622,10 @@ pub(crate) fn stage_or_check(
                 ("PushProvider", "push", true),
             ] {
                 let mut part = schema.clone();
-                part.slices.retain(|s| (s.name == "push") == push);
-                part.operations.retain(|op| (op.slice == "push") == push);
+                let serves = |slice: &str| matches!(slice, "push" | "events") == push;
+                part.slices.retain(|s| serves(&s.name));
+                part.operations.retain(|op| serves(&op.slice));
+                part.streams.retain(|stream| serves(&stream.slice));
                 let provider = Some((notifications::KOTLIN_PACKAGE, class));
                 if let Some(bindings) = bindings(&part, "exact.android.app", provider)? {
                     let file = class.replace("Provider", "Bindings.kt");
@@ -612,7 +646,7 @@ pub(crate) fn stage_or_check(
                 permissions.insert(permission);
             }
             let receiver = match targets[..] {
-                [_, _] => "(if (operation.endsWith(\"Push\")) push::invokeExact else reminders::invokeExact)".into(),
+                [_, _] => "(if (operation.endsWith(\"Local\")) reminders::invokeExact else push::invokeExact)".into(),
                 [one] => format!("{one}.invokeExact"),
                 _ => bail!("Missing reminder operations"),
             };
@@ -631,6 +665,13 @@ pub(crate) fn stage_or_check(
             for (name, source) in clipboard::android_sources(&schema) {
                 write(dir, name, source)?;
                 sources += 1;
+            }
+            if schema
+                .operations
+                .iter()
+                .any(|op| op.name == clipboard::WRITE_PNG)
+            {
+                libraries.declare(clipboard::android_pictures());
             }
             (schema, clipboard::KOTLIN_PACKAGE.into(), Vec::new())
         } else if local::provider_interface(id) == contacts::PACKAGE_ID {
@@ -693,6 +734,9 @@ pub(crate) fn stage_or_check(
             let module = root.join("modules").join(slug);
             let pkg = local::kotlin_package(slug);
             library = Library::select(&root, &schema)?;
+            if launches(&root, &schema, library.as_ref())? {
+                starts.push_str(&format!("        {pkg}.launch(app)\n"));
+            }
             let paths = schema.slices[0]
                 .adapter_sources(Target::Android)
                 .ok_or_else(|| format!("missing Android source for {id}"))?;
@@ -760,6 +804,9 @@ pub(crate) fn stage_or_check(
         // After the app's modules, so that none of them uses what only this package approves.
         push::link(&mut libraries, dir, min_sdk)?;
     }
+    if push::waits(plan) {
+        push::link_alarms(&mut libraries, dir, min_sdk)?;
+    }
     if tabs {
         webkit::link(&mut libraries, dir, min_sdk)?;
     }
@@ -792,6 +839,10 @@ pub(crate) fn stage_or_check(
             prompts = format!("    override fun prompts(packageId: String, operation: String, slot: ExactPromptSlot) {{\n        slot.allow(when (\"$packageId/$operation\") {{\n{prompts}        else -> return\n        }})\n    }}\n");
         }
         write(dir, "calls.kt", &format!("{API}class GeneratedLocalCalls : ExactOperationEntry{header}\n{account}{prompts}    override fun presentation(packageId: String, operation: String): Set<String>? = when (\"$packageId/$operation\") {{\n{presentations}        else -> null\n    }}\n    override suspend fun invoke(context: ExactModuleContext, packageId: String, operation: String, arguments: ByteArray, command: ExactCommand): ByteArray = when (packageId) {{\n{calls}        else -> error(\"Unknown local package\")\n    }}\n}}\n"))?;
+    }
+    if !starts.is_empty() {
+        // A module without `launch(app)` does not compile here.
+        write(dir, "launch.kt", format!("package exact.android.app\n\nimport android.app.Application\nimport java.util.function.Consumer\n\nclass GeneratedLaunch : Consumer<Application> {{\n    override fun accept(app: Application) {{\n{starts}    }}\n}}\n"))?;
     }
     if has_local && views.is_empty() && calls.is_empty() {
         return Err("no supported Android call or view for the selected local package".into());
@@ -876,6 +927,9 @@ pub(crate) fn stage_or_check(
     let mut manifest = protocol::stage(dir, manifest, &routes, document, pushes)?;
     if plain_http {
         manifest = network::stage(&dir.join(channels::RESOURCES), &manifest)?;
+    }
+    if pushes {
+        manifest = channels::name_icon(&root, &manifest)?;
     }
     channels::pack(dir)?;
     write(dir, "AndroidManifest.xml", &manifest)?;
@@ -1042,4 +1096,4 @@ mod scanner;
 mod webkit;
 
 #[cfg(test)]
-mod sdk_tests;
+pub(crate) mod sdk_tests;

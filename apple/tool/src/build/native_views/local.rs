@@ -685,6 +685,25 @@ enum Composition<'a> {
 }
 
 impl Packages {
+    pub(crate) fn check_widget_product(&self, manifest: &contract::Manifest) -> Result<(), String> {
+        if let Some(name) = crate::build::widgets::own::product(manifest) {
+            self.graph.widget(name)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::build) fn attach_widget_product(
+        &self,
+        name: &str,
+        ctx: &Build<'_>,
+        args: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let mut graph = self.graph.widget(name)?;
+        let search = graph.build(ctx, &self.lock, args)?;
+        args.extend(search);
+        graph.copy_bundles(ctx.resources)
+    }
+
     pub(in crate::build) fn ios_entitlements(
         &self,
         manifest: &contract::Manifest,
@@ -951,8 +970,13 @@ impl Packages {
         &mut self,
         plan: &Plan,
         manifest: &serde_json::Value,
+        origin: bool,
     ) -> Result<(), String> {
         self.share_claim = manifest["share_target"]["claim"] == "acknowledged";
+        // The view holds the claim, and a change of login replaces the view.
+        if self.share_claim && origin {
+            return Err("An app with an account collection cannot use share_target.claim. Remove claim to take a share out of the inbox when its route opens.".into());
+        }
         if self.share_claim
             && !calls(plan).any(|row| {
                 let id = plan.str(row.package);

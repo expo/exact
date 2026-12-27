@@ -980,12 +980,11 @@ component App:
     let compile = || {
         contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android").map(drop)
     };
-    for host in ["ios", "macos", "android"] {
+    for host in ["ios", "macos", "android", "linux"] {
         contract::preflight(&app.0, Some(host)).unwrap();
     }
     for (host, words) in [
         ("web", "A page cannot search the local network"),
-        ("linux", "the device's address"),
         ("windows", "the device's address"),
         ("tvos", "the device's address"),
     ] {
@@ -1079,7 +1078,9 @@ component App:
     );
     manifest["config"] = json!({});
     app.manifest(&manifest);
-    check("web").unwrap();
+    for target in ["web", "android"] {
+        check(target).unwrap();
+    }
     assert!(check("ios")
         .unwrap_err()
         .iter()

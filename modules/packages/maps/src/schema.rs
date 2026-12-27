@@ -309,7 +309,11 @@ pub fn projected(level: Level) -> ModuleSchema {
         overlay
             .props
             .into_iter()
-            .filter(|p| p.optional && p.name != "cameraPaddingBottom"),
+            .filter(|p| matches!(p.ty, TypeRef::Option { .. }) && p.name != "cameraPaddingBottom")
+            .map(|p| FieldDecl {
+                optional: true,
+                ..p
+            }),
     );
     schema.shapes.extend(
         interface

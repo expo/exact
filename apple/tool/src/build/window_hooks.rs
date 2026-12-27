@@ -469,6 +469,7 @@ pub(crate) struct OwnerPolicy {
     pub scroll_geometry: bool,
     pub scroll_indicators: bool,
     pub scroll_drag_start: bool,
+    pub sibling_scrolls: bool,
     pub scroll_changes: bool,
     pub scroll_completion: bool,
 }
@@ -586,6 +587,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         scroll_geometry: selection::geometry_scroll(plan),
         scroll_indicators: selection::scroll_indicators(plan),
         scroll_drag_start: selection::scroll_drag_start(plan),
+        sibling_scrolls: super::sibling_scrolls(plan),
         scroll_changes: listens(exact_plan::EventKind::Scroll),
         scroll_completion: listens(exact_plan::EventKind::Scrollend)
             || exact_core_plan::presentation::has_swipe_toggles(plan),
@@ -618,6 +620,11 @@ fn fits_route(hooks: &super::SwiftHooks, host: &str) -> Option<String> {
 fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
     let sheets = hooks.window_host && hooks.modal_sheets;
     let routes = sheets || hooks.page_grounds;
+    out.when(
+        hooks.window_host && hooks.colour_scopes
+            || hooks.appearance && routes && (hooks.page_grounds || hooks.chrome_badges),
+        include_str!("../../../swift/BarInk.swift"),
+    );
     return_if!(!hooks.appearance || !(routes || hooks.alerts));
     let paint = hooks.paint_layer();
     out.push_str(include_str!("../../../swift/FitSheet.swift"));
@@ -761,10 +768,6 @@ fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
         out.push_str("  return nil\n");
     }
     out.push_str("}\n");
-    out.when(
-        hooks.page_grounds || hooks.chrome_badges,
-        include_str!("../../../swift/BarInk.swift"),
-    );
     out.when(
         hooks.chrome_badges,
         include_str!("../../../swift/SheetBar.swift"),

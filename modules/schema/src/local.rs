@@ -571,16 +571,25 @@ pub fn android_permissions(
 /// Whether an Android module records the location after the user leaves the app. The app grants
 /// that as it does on iOS.
 pub fn records_location(app: &Path, schema: &ModuleSchema) -> Result<bool, String> {
+    approved_together(app, schema, &[apple::RECORDING, "geolocation"])
+}
+
+/// Whether an Android module runs at each start of the process. The app grants that as on iOS.
+pub fn launches(app: &Path, schema: &ModuleSchema) -> Result<bool, String> {
+    approved_together(app, schema, &[LAUNCH])
+}
+
+/// Whether the module requires the first of these capabilities. The app must then approve each one
+/// that the module requires.
+fn approved_together(app: &Path, schema: &ModuleSchema, names: &[&str]) -> Result<bool, String> {
     let grants = &schema.slices[0].grants;
-    let names = |grant: &GrantSpec, wanted| matches!(grant, GrantSpec::Capability { name } if name == wanted);
-    if !grants.iter().any(|grant| names(grant, apple::RECORDING)) {
+    let named = |grant: &GrantSpec, names: &[&str]| matches!(grant, GrantSpec::Capability { name } if names.contains(&name.as_str()));
+    if !grants.iter().any(|grant| named(grant, &names[..1])) {
         return Ok(false);
     }
     let manifest = release::read_manifest(app)?;
-    for grant in grants {
-        if names(grant, "geolocation") || names(grant, apple::RECORDING) {
-            approved_capability(&manifest, &schema.package_id, grant)?;
-        }
+    for grant in grants.iter().filter(|grant| named(grant, names)) {
+        approved_capability(&manifest, &schema.package_id, grant)?;
     }
     Ok(true)
 }
@@ -706,6 +715,26 @@ pub fn vapid_encoding(key: &str) -> bool {
 }
 
 pub const NOTIFICATIONS: &str = "@exact/notifications";
+
+impl ModuleSchema {
+    /// Use a slice-specific remedy when a target excludes several different features.
+    pub fn slice_refusal(&self, row: &TargetSupport, slice: &str) -> Option<String> {
+        let reason = row.refusal_for_slice(slice)?;
+        if self.package_id != local::NOTIFICATIONS || !row.supported {
+            return Some(reason);
+        }
+        Some(match slice {
+            "settings" => "Remove notificationSettings() or use iOS or macOS.",
+            "dismiss" => "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it.",
+            "badge" if row.target == Target::Android => "Android has no call that sets the number on an icon. A launcher counts the notifications.",
+            "badge" => "Use iOS, macOS or the web to set the number on an icon.",
+            "push" => "Use iOS, Android or the web for push registration.",
+            "events" => "Remove pushEvents() or use Android or the web.",
+            _ => return Some(reason),
+        }.into())
+    }
+}
+
 /// The options of `scheduleLocal` that only some hosts take. A plan records whether a call
 /// passes them.
 pub const REMINDER_PATH: &str = "tapUrl";
@@ -761,6 +790,7 @@ pub const SCHEDULE: &str = "scheduleLocal";
 pub const CANCEL: &str = "cancelLocal";
 pub const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
+const NOTIFICATION_SETTINGS: &str = "notificationSettings";
 const BADGE: (&str, &[&str]) = ("badge", &["setAppBadge", "clearAppBadge"]);
 
 /// A scoped name after `local/` is reserved for a linked provider.
@@ -887,9 +917,11 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
-        | (local_network::PACKAGE_ID, local_network::CORE, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
+        }
+        (local_network::PACKAGE_ID, local_network::CORE, _) => {
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {
@@ -898,7 +930,9 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::READ_TEXT) => {
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
-        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT) => target == "android",
+        (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_TEXT | clipboard::WRITE_PNG) => {
+            target == "android"
+        }
         (clipboard::PACKAGE_ID, clipboard::CORE, clipboard::WRITE_HTML) => {
             matches!(target, "android" | "linux")
         }
@@ -917,6 +951,8 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
             matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => matches!(target, "ios" | "android"),
+        (NOTIFICATIONS, "events", PUSH_EVENTS) => target == "android",
+        (NOTIFICATIONS, "settings", NOTIFICATION_SETTINGS) => matches!(target, "ios" | "macos"),
         (NOTIFICATIONS, slice, name) if slice == BADGE.0 && BADGE.1.contains(&name) => {
             matches!(target, "ios" | "macos")
         }
@@ -961,13 +997,14 @@ pub fn browser_provider(
     )
 }
 
-/// Whether the plan's `writeHtml` runs in a linked provider, which calls the native sanitizer.
-pub fn writes_clipboard_html(plan: &exact_plan::Plan) -> bool {
+/// Whether the plan's `call`, `writeHtml` or `writePng`, runs in a linked provider, which calls the
+/// native sanitizer.
+pub fn sanitizes_clipboard(plan: &exact_plan::Plan, call: &str) -> bool {
     plan.modules.iter().any(|m| {
         let id = plan.str(m.package);
         id.starts_with("local/")
             && provider_interface(id) == clipboard::PACKAGE_ID
-            && plan.str(m.declared) == clipboard::WRITE_HTML
+            && plan.str(m.declared) == call
     })
 }
 
@@ -984,6 +1021,7 @@ pub fn clipboard_provider(
         (CORE, READ_TEXT),
         (CORE, WRITE_TEXT),
         (CORE, WRITE_HTML),
+        (CORE, WRITE_PNG),
         (LINK, WRITE_URL),
         (KINDS, CHANGES),
         (DETECT, HAS_WEB_URL),
@@ -1133,6 +1171,7 @@ pub fn reminder_provider(
             ("local", &[SCHEDULE]),
             ("dismiss", &[CANCEL]),
             ("push", &[SUBSCRIBE, UNSUBSCRIBE]),
+            ("events", &[PUSH_EVENTS]),
         ],
         include_bytes!("../../registry/declarations/notifications.json"),
     )

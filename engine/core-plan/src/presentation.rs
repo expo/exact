@@ -52,6 +52,14 @@ pub fn hears_pan(plan: &Plan) -> bool {
     plan.handlers.iter().any(|h| h.event == EventKind::Pan)
 }
 
+/// Only a pan whose dataset can switch it off needs the condition reader.
+pub fn conditional_pan(plan: &Plan) -> bool {
+    plan.strings.iter().any(|key| key == "exact-pan")
+        && crate::native_tables::listeners(plan, EventKind::Pan).any(|(_, node)| {
+            dataset_key::<false>(plan, &node, "exact-pan", None) != Some(DatasetKey::Absent)
+        })
+}
+
 pub(crate) fn owns_drag(plan: &Plan, node: &NodesRow) -> bool {
     may_have_gesture(plan, node)
         || node_bindings(plan, node).any(|b| {
@@ -370,6 +378,28 @@ impl Presentation {
             x2,
             y2,
         })
+    }
+
+    /// A gesture on the Android canvas moves with its own spring unless it has a timing. Record a
+    /// `transition` that is always `none` as the disabled timings that a bound `none` selects.
+    fn keep_none(
+        &mut self,
+        plan: &Plan,
+        binding: &BindingsRow,
+        requires_gesture: Option<&NodesRow>,
+    ) {
+        const MOVES: u32 = 1 | 4 | 128;
+        let none = crate::binding_closed_values(plan, binding, |value| {
+            (transition_text(&value)?.eq_ignore_ascii_case("none")).then_some(())
+        });
+        if none.is_some() && requires_gesture.is_none_or(|node| may_have_gesture(plan, node)) {
+            let disabled = TransitionTiming {
+                curve: u32::MAX,
+                ..Default::default()
+            };
+            (self.timing[0], self.timing[2], self.rotate) = (disabled, disabled, disabled);
+            self.transitions |= MOVES;
+        }
     }
 
     fn layout_transition(&mut self, text: &str) -> Option<()> {
@@ -800,12 +830,15 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
     let uikit = matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
     let mut rows = BTreeMap::<u32, Presentation>::new();
     let selection = crate::uses_selection_group(plan, uikit);
+    let canvas = host.presenter() == AdmissionHost::AndroidCanvas;
+    let mut photos = Vec::new();
     for (i, node) in plan.nodes.iter().enumerate() {
         // A part of a drawing has no box to present.
         if crate::sites::svg_part(&node) {
             continue;
         }
         let mut row = Presentation::default();
+        let mut transition = None;
         if uikit && list_symbol(plan, &node) {
             row.grouped_edges = 8;
         }
@@ -851,10 +884,16 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
                 continue;
             } else if b.kind == BindingKind::Style {
                 row.style(plan, &b, parse);
+                if canvas && b.is_style(StyleId::Transition) {
+                    transition = Some(b);
+                }
             } else {
                 let photo = b.id == PropId::TransformDragFor as u16;
                 if let Some((target, depth)) = drag(plan, NodesId(i as u32), photo) {
                     rows.entry(target.0).or_default().target = true;
+                    if canvas && photo {
+                        photos.push(target);
+                    }
                     row.depth = depth;
                     row.photo = photo;
                 }
@@ -866,11 +905,14 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
         }
         // Without a layout transition of its own, a shared element flies on Android. Only a policy
         // tells the host that the element turns its motion off (LLP 1013.000 D2).
-        if host.presenter() == AdmissionHost::AndroidCanvas
+        if canvas
             && node_bindings(plan, &node).any(|b| b.is_style(StyleId::LayoutTransition))
             && node_bindings(plan, &node).any(|b| b.is_prop(PropId::SharedElement))
         {
             row.transitions |= 16;
+        }
+        if let Some(binding) = transition.filter(|_| row.transitions & !16 == 0) {
+            row.keep_none(plan, &binding, Some(&node));
         }
         let hears = |event| {
             node.handlers
@@ -910,6 +952,15 @@ pub fn resolve_for(plan: &Plan, parse: Option<StyleLink>, host: AdmissionHost) -
             row.target = entry.target;
             row.grouped_edges |= entry.grouped_edges;
             *entry = row;
+        }
+    }
+    for id in photos {
+        let node = plan.node(id);
+        let timings = node_bindings(plan, &node).filter(|b| b.is_style(StyleId::Transition));
+        if let Some(binding) = timings.last() {
+            rows.entry(id.0)
+                .or_default()
+                .keep_none(plan, &binding, None);
         }
     }
     rows.into_iter().collect()
@@ -1137,30 +1188,132 @@ fn whole_gesture<'a>(p: &'a Plan, b: &BindingsRow) -> Option<&'a str> {
 /// that reads a value can.
 #[cfg(not(exact_core_product))]
 pub fn may_drag_along(p: &Plan, node: &NodesRow, x: bool) -> bool {
-    use exact_motion::gesture::{parse_gesture_dsl, GestureClause, GestureProgram, InputChannel};
+    use exact_motion::gesture::{GestureClause, GestureProgram, InputChannel};
+    may_have_gesture(p, node)
+        && known_gesture(p, node).is_none_or(|dsl| {
+            dsl.clauses.iter().any(|clause| match clause {
+                GestureClause::Program(GestureProgram::Single(program)) => {
+                    program.property == Property::Translate
+                        && match program.channel {
+                            InputChannel::PanX => x,
+                            InputChannel::PanY => !x,
+                            _ => true,
+                        }
+                }
+                GestureClause::Program(GestureProgram::TransformPair(_)) => true,
+                GestureClause::Recognizer { .. } => false,
+            })
+        })
+}
+
+#[cfg(not(exact_core_product))]
+fn known_gesture(p: &Plan, node: &NodesRow) -> Option<exact_motion::gesture::GestureDsl> {
     let spec = node_bindings(p, node)
         .filter(|b| b.is_prop(PropId::Dataset))
         .find_map(|b| match crate::native_tables::literal_string(p, b.expr) {
             Some(json) => gesture_spec(json),
             None => whole_gesture(p, &b).map(str::to_owned),
         });
-    may_have_gesture(p, node)
-        && spec
-            .and_then(|spec| parse_gesture_dsl(&spec).ok())
-            .is_none_or(|dsl| {
+    exact_motion::gesture::parse_gesture_dsl(&spec?).ok()
+}
+
+/// A computed gesture may acquire a cue after launch.
+#[cfg(not(exact_core_product))]
+pub fn gesture_cues(plan: &Plan) -> bool {
+    use exact_motion::gesture::{CrossingDirection, GestureClause, GestureProgram, GestureSpec};
+    plan.nodes.iter().any(|node| {
+        may_have_gesture(plan, &node)
+            && known_gesture(plan, &node).is_none_or(|dsl| {
                 dsl.clauses.iter().any(|clause| match clause {
-                    GestureClause::Program(GestureProgram::Single(program)) => {
-                        program.property == Property::Translate
-                            && match program.channel {
-                                InputChannel::PanX => x,
-                                InputChannel::PanY => !x,
-                                _ => true,
-                            }
-                    }
-                    GestureClause::Program(GestureProgram::TransformPair(_)) => true,
-                    GestureClause::Recognizer { .. } => false,
+                    GestureClause::Program(GestureProgram::Single(program)) => program
+                        .haptics
+                        .iter()
+                        .any(|cue| cue.direction != CrossingDirection::Never),
+                    GestureClause::Recognizer {
+                        spec: GestureSpec::LongPress { .. },
+                        ..
+                    } => true,
+                    _ => false,
                 })
             })
+    })
+}
+
+/// A fixed gesture needs no code to change its cues, even in a computed dataset.
+#[cfg(not(exact_core_product))]
+pub fn changes_swipe_cues(plan: &Plan) -> bool {
+    use exact_motion::gesture::{
+        parse_gesture_dsl, CrossingDirection, GestureClause, GestureProgram, ReleaseRule,
+    };
+    plan.bindings.iter().any(|b| {
+        if !b.is_prop(PropId::Dataset)
+            || crate::native_tables::literal_string(plan, b.expr).is_some()
+            || whole_gesture(plan, &b).is_some()
+        {
+            return false;
+        }
+        // Keys are unconditional. The next key follows the join of the gesture's arms.
+        let mut join = 0;
+        let mut first: Option<Vec<_>> = None;
+        for i in gesture_code(plan, &b) {
+            if matches!(
+                i.op,
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
+            ) {
+                join = join.max(i.args[0] as usize);
+            }
+            if i.op != Opcode::Str {
+                continue;
+            }
+            if join != 0 && i.pc >= join {
+                break;
+            }
+            let text = plan.str(StrId(i.args[0] as u32));
+            // An interpolation can supply the value immediately after haptic=.
+            if option_values(text, "haptic").any(str::is_empty) {
+                return true;
+            }
+            let Ok(dsl) = parse_gesture_dsl(text) else {
+                continue;
+            };
+            let cues: Vec<_> = dsl
+                .clauses
+                .iter()
+                .filter_map(|clause| {
+                    let GestureClause::Program(GestureProgram::Single(p)) = clause else {
+                        return None;
+                    };
+                    if !matches!(p.release, ReleaseRule::CommitThreshold { .. }) {
+                        return None;
+                    }
+                    // Both sides of one swipe share a policy. Outward depends on its side.
+                    Some(match p.haptics.first()?.direction {
+                        CrossingDirection::Falling => CrossingDirection::Rising,
+                        direction => direction,
+                    })
+                })
+                .collect();
+            if cues.is_empty() {
+                continue;
+            }
+            if first
+                .as_ref()
+                .is_some_and(|old| old.len() == cues.len() && *old != cues)
+            {
+                return true;
+            }
+            first = Some(cues);
+        }
+        false
+    })
+}
+
+/// Only explicit cues play on a trackpad.
+#[cfg(not(exact_core_product))]
+pub fn trackpad_swipe_cues(plan: &Plan) -> bool {
+    let mut found = false;
+    gesture_option_sites(plan, swipe_cue, |_| found = true);
+    found
 }
 
 /// Report the site of each gesture whose text `has` an option, or `None` when a gesture that

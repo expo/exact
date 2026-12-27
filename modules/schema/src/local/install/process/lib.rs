@@ -1,8 +1,11 @@
 //! Runs the command-line tools that `process.run` in app.json names. Each has a process group of
 //! its own, which ends with the call, the stream, the session or the app.
-use super::api::{Context, Operations, ProcessLine, ProcessResult, RunArgs, Sender, StartArgs};
+use super::api::{
+    CloseInputArgs, Context, Operations, ProcessLine, ProcessResult, RunArgs, Sender, StartArgs,
+    WriteInputArgs,
+};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     ffi::{OsStr, OsString},
     fs::File,
@@ -13,7 +16,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, Instant},
 };
@@ -25,7 +28,7 @@ const LINE: usize = 64 << 10;
 /// Between the request to end and the end by force.
 const GRACE: Duration = Duration::from_secs(2);
 const LOGIN: Duration = Duration::from_secs(5);
-/// How soon `run` notices that its call was cancelled.
+/// How soon a call notices that it was cancelled.
 const TICK: Duration = Duration::from_millis(100);
 const PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
@@ -34,6 +37,8 @@ type Variables = BTreeMap<OsString, OsString>;
 #[derive(Default)]
 pub struct Provider {
     guard: Option<Arc<Guard>>,
+    /// The commands that read what the page writes, by the name that `start` gave.
+    inputs: BTreeMap<String, Reader>,
     /// The variables of the login shell once it was asked, or none if it did not give them.
     login: Option<Option<Variables>>,
 }
@@ -43,26 +48,42 @@ impl Operations for Provider {
         let cancelled = || context.cancelled();
         let (variables, env) = self.variables(args.env.as_deref(), &cancelled)?;
         let mut command = command(&args.command, &args.args, args.cwd.as_deref(), variables)?;
-        let mut group = Group::spawn(&mut command, self.guard()?)?;
-        let mut texts = [Vec::new(), Vec::new()];
-        let code = group.follow(&cancelled, None, |output, bytes| {
-            texts[output].extend_from_slice(bytes);
-            texts[output].len() <= OUTPUT
-        })?;
-        let code = code.ok_or_else(|| match cancelled() {
-            true => "the call was cancelled".into(),
-            false => format!(
-                "TooLarge: `{}` wrote more than 1 MiB. Read its lines with `start`",
-                args.command
-            ),
-        })?;
-        let [stdout, stderr] = texts.map(|text| String::from_utf8_lossy(&text).into_owned());
-        let env = env.into();
-        Ok(ProcessResult {
-            code,
-            stdout,
-            stderr,
-            env,
+        let mut group = Group::spawn(&mut command, self.guard()?, Stdio::null())?;
+        context.later(move |cancelled| {
+            let mut texts = [Vec::new(), Vec::new()];
+            let code = group.follow(cancelled, None, |output, bytes| {
+                texts[output].extend_from_slice(bytes);
+                texts[output].len() <= OUTPUT
+            })?;
+            let code = code.ok_or_else(|| match cancelled() {
+                true => CANCELLED.into(),
+                false => format!(
+                    "TooLarge: `{}` wrote more than 1 MiB. Read its lines with `start`",
+                    args.command
+                ),
+            })?;
+            let [stdout, stderr] = texts.map(|text| String::from_utf8_lossy(&text).into_owned());
+            let env = env.into();
+            Ok(ProcessResult {
+                code,
+                stdout,
+                stderr,
+                env,
+            })
+        })
+    }
+
+    fn write_input(&mut self, context: &Context, args: WriteInputArgs) -> Result<bool, String> {
+        let turn = self.turn(&args.command, &args.input)?;
+        context.later(move |cancelled| turn.write(args.text.as_bytes(), cancelled))
+    }
+
+    fn close_input(&mut self, context: &Context, args: CloseInputArgs) -> Result<(), String> {
+        let turn = self.turn(&args.command, &args.input)?;
+        context.later(move |cancelled| {
+            turn.pipe(cancelled)?;
+            turn.input.end();
+            Ok(())
         })
     }
 
@@ -75,9 +96,27 @@ impl Operations for Provider {
         let asked = args.env.as_deref();
         let (variables, env) = self.variables(asked, &|| context.cancelled())?;
         let mut command = command(&args.command, &args.args, args.cwd.as_deref(), variables)?;
-        let mut group = Group::spawn(&mut command, self.guard()?)?;
+        self.inputs.retain(|_, reader| reader.input.open());
+        let name = args.input.as_ref();
+        if let Some(name) = name.filter(|name| self.inputs.contains_key(*name)) {
+            return Err(format!("another command that runs has the input {name:?}"));
+        }
         let (mut wake, woken) = UnixStream::pair().map_err(|e| e.to_string())?;
+        let stdin = name.map_or_else(Stdio::null, |_| Stdio::piped());
+        let mut group = Group::spawn(&mut command, self.guard()?, stdin)?;
+        let pipe = group.child.as_mut().and_then(|child| child.stdin.take());
+        let input = Arc::new(Input::new(pipe));
+        if let Some(name) = args.input {
+            let reader = Reader {
+                command: args.command,
+                input: input.clone(),
+            };
+            self.inputs.insert(name, reader);
+        }
+        let closed = input.clone();
         sender.on_close(move || {
+            // The next command can take the name at once.
+            closed.end();
             let _ = wake.write_all(b"x");
         });
         let mut number = 0.;
@@ -95,13 +134,14 @@ impl Operations for Provider {
         let fell_back = asked.is_some_and(|asked| asked != env);
         thread::spawn(move || {
             if fell_back && !send("env", env.into()) {
-                return;
+                return input.end();
             }
             let mut lines = [Vec::new(), Vec::new()];
             let code = group.follow(&|| false, Some(&woken), |output, bytes| {
                 lines[output].extend_from_slice(bytes);
                 give(&mut lines[output], |text| send(OUTPUTS[output], text))
             });
+            input.end();
             let Ok(Some(code)) = code else { return };
             for (line, output) in lines.iter().zip(OUTPUTS) {
                 if !line.is_empty() && !send(output, text(line)) {
@@ -150,7 +190,125 @@ fn give(waiting: &mut Vec<u8>, mut send: impl FnMut(String) -> bool) -> bool {
     open
 }
 
+/// The least `PIPE_BUF` of POSIX. When `poll` says that a pipe can be written to, it takes this
+/// much without a wait.
+const PIECE: usize = 512;
+const CANCELLED: &str = "the call was cancelled";
+
+/// What the page writes to a command. Each write and the end have a turn, in the order of the calls.
+struct Input {
+    state: Mutex<Writes>,
+    changed: Condvar,
+}
+
+struct Writes {
+    /// None once the input has ended or the command has.
+    pipe: Option<Arc<ChildStdin>>,
+    turns: BTreeSet<u64>,
+}
+
+impl Input {
+    fn new(pipe: Option<ChildStdin>) -> Self {
+        Self {
+            state: Mutex::new(Writes {
+                pipe: pipe.map(Arc::new),
+                turns: BTreeSet::new(),
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, Writes> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn open(&self) -> bool {
+        self.state().pipe.is_some()
+    }
+
+    fn end(&self) {
+        self.state().pipe = None;
+        self.changed.notify_all();
+    }
+}
+
+struct Reader {
+    command: String,
+    input: Arc<Input>,
+}
+
+/// The place of one call among those that wait for an input. Dropping it lets the next one run.
+struct Turn {
+    input: Arc<Input>,
+    number: u64,
+}
+
+impl Turn {
+    /// Wait for the turn, and give the pipe.
+    fn pipe(&self, cancelled: &dyn Fn() -> bool) -> Result<Arc<ChildStdin>, String> {
+        let mut state = self.input.state();
+        loop {
+            if cancelled() {
+                return Err(CANCELLED.into());
+            }
+            let pipe = state.pipe.as_ref().ok_or(ENDED)?;
+            if state.turns.first() == Some(&self.number) {
+                return Ok(pipe.clone());
+            }
+            let woken = self.input.changed.wait_timeout(state, TICK);
+            state = woken.unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    /// Write no more than the pipe has room for, so that a command that does not read leaves the
+    /// call free to end.
+    fn write(&self, mut text: &[u8], cancelled: &dyn Fn() -> bool) -> Result<bool, String> {
+        loop {
+            let pipe = self.pipe(cancelled)?;
+            if text.is_empty() {
+                return Ok(true);
+            }
+            let mut room = [Wait::on(Some(&*pipe), POLLOUT)];
+            // SAFETY: `room` has as many entries as the call says.
+            if unsafe { poll(room.as_mut_ptr(), 1, TICK.as_millis() as i32) } <= 0 {
+                continue;
+            }
+            match (&*pipe).write(&text[..text.len().min(PIECE)]) {
+                Ok(count) => text = &text[count..],
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => {
+                    self.input.end();
+                    return Err(ENDED.into());
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.input.state().turns.remove(&self.number);
+        self.input.changed.notify_all();
+    }
+}
+
+const ENDED: &str = "the command has ended or reads no more input";
+
 impl Provider {
+    /// The next turn at the input `name`, which `start` gave to `command`.
+    fn turn(&self, command: &str, name: &str) -> Result<Turn, String> {
+        let reader = self.inputs.get(name);
+        let reader = reader.filter(|reader| reader.command == command);
+        let input = reader.ok_or_else(|| format!("`{command}` has no input {name:?}"))?;
+        let input = input.input.clone();
+        let mut state = input.state();
+        state.pipe.as_ref().ok_or(ENDED)?;
+        let number = state.turns.last().map_or(0, |last| last + 1);
+        state.turns.insert(number);
+        drop(state);
+        Ok(Turn { input, number })
+    }
+
     fn guard(&mut self) -> Result<Arc<Guard>, String> {
         if let Some(guard) = &self.guard {
             return Ok(guard.clone());
@@ -175,7 +333,7 @@ impl Provider {
             let guard = self.guard()?;
             let found = login(guard, cancelled);
             if cancelled() {
-                return Err("the call was cancelled".into());
+                return Err(CANCELLED.into());
             }
             self.login = Some(found);
         }
@@ -215,7 +373,7 @@ fn login(guard: Arc<Guard>, cancelled: &dyn Fn() -> bool) -> Option<Variables> {
             _ => Ok(()),
         });
     }
-    let mut group = Group::spawn(&mut command, guard).ok()?;
+    let mut group = Group::spawn(&mut command, guard, Stdio::null()).ok()?;
     let mut said = Vec::new();
     let end = Instant::now() + LOGIN;
     let over = || cancelled() || Instant::now() >= end;
@@ -347,9 +505,9 @@ struct Group {
 }
 
 impl Group {
-    fn spawn(command: &mut Command, guard: Arc<Guard>) -> Result<Self, String> {
+    fn spawn(command: &mut Command, guard: Arc<Guard>, input: Stdio) -> Result<Self, String> {
         command
-            .stdin(Stdio::null())
+            .stdin(input)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let child = command.spawn();
@@ -396,10 +554,10 @@ impl Group {
         let mut last = false;
         loop {
             let mut waits = [
-                Wait::on(outputs[0].as_ref()),
-                Wait::on(outputs[1].as_ref()),
-                Wait::on(Some(&ended).filter(|_| !last)),
-                Wait::on(woken),
+                Wait::on(outputs[0].as_ref(), POLLIN),
+                Wait::on(outputs[1].as_ref(), POLLIN),
+                Wait::on(Some(&ended).filter(|_| !last), POLLIN),
+                Wait::on(woken, POLLIN),
             ];
             let limit = if last { Duration::ZERO } else { TICK };
             let limit = if woken.is_some() && !last {
@@ -473,6 +631,9 @@ impl Drop for Group {
 const SIGTERM: i32 = 15;
 const SIGKILL: i32 = 9;
 
+const POLLIN: i16 = 1;
+const POLLOUT: i16 = 4;
+
 /// `struct pollfd` of POSIX.
 #[repr(C)]
 struct Wait {
@@ -483,12 +644,11 @@ struct Wait {
 
 impl Wait {
     /// A negative number makes `poll` leave the entry out.
-    fn on(file: Option<&impl AsRawFd>) -> Self {
-        const POLLIN: i16 = 1;
+    fn on(file: Option<&impl AsRawFd>, asked: i16) -> Self {
         let file = file.map_or(-1, |file| file.as_raw_fd());
         Self {
             file,
-            asked: POLLIN,
+            asked,
             ready: 0,
         }
     }

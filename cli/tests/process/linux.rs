@@ -62,6 +62,15 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
         fs::write(&presenter, script).unwrap();
         fs::set_permissions(&presenter, fs::Permissions::from_mode(0o700)).unwrap();
         let source = format!("component App:\n  view:\n    column:\n      {view}\n");
+        let source = match view.contains("countdown") {
+            true => source
+                .replace(
+                    "component",
+                    "source due() -> string:\n  url \"https://a.test/\"\ncomponent",
+                )
+                .replace("  view", "  resource next = due() as shape string\n  view"),
+            false => source,
+        };
         fs::write(root.join("app.contract"), source).unwrap();
         let output = Command::new(&cli)
             .current_dir(root)
@@ -75,7 +84,10 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
     let status = r#"button "Away" -exact-menu="status""#;
     let canvas = r#"canvas surface=meter width=100 height=40"#;
     let page = r#"iframe "https://example.invalid/" sandbox="" height=200"#;
+    let reads = exact_linux_api::Provider::Reads;
+    let countdown = r#"time datetime=1700000300000 format="countdown""#;
     for (provider, view, answer) in [
+        (reads, countdown, "+clock"),
         (commands, file, ""),
         (commands, file, "+tray+reader"),
         (commands, status, "+tray"),
@@ -90,6 +102,7 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
     for (provider, view, answer, feature) in [
         (commands, status, "", "`tray`"),
         (commands, status, "+reader", "`tray`"),
+        (reads, countdown, "+tray", "`wall-clock`"),
         (desktop, page, "", "`reader`"),
         (desktop, page, "+tray", "`reader`"),
         (desktop, canvas, "+tray+reader", "`surfaces`"),

@@ -9,6 +9,8 @@ mod progressive_blur;
 mod solid_direct_corner_radius;
 #[path = "appearance/system_background.rs"]
 mod system_background;
+#[path = "support/ui.rs"]
+mod ui;
 use exact_apple_tool::{
     build::{self, Options},
     root,
@@ -226,14 +228,19 @@ const uint8_t *exact_snapshot_side_text(const void *s, uint32_t t, uint64_t k, s
 private func gestureMotionVisual(_: SessionView?, _: UInt64, _: GestureProbe.Sample) -> (CATransform3D, CGFloat)? { nil }
 private func followDragTimeline(_: SessionView?, _: UInt64, _: CGPoint) {}
 
-typealias SceneScrollBase = SceneTapScroll
+typealias ChainScrollBase = SceneTapScroll
+typealias SceneScrollBase = ChainScroll
 typealias SceneContentBase = UIView
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func bindLinkDestination(_: SessionView, _: UIView) {}
 @MainActor func makePolicyPan(_ policy: UInt32, in host: SessionView, node: UInt32) -> ScrollPolicyPan {
     if policy & 4 != 0 {
         return LayoutPan { [weak host] sample in
-            if case .move(let point) = sample { host?.moves.append(point.x) }
+            switch sample {
+            case .move(let point): host?.moves.append(point.x)
+            case .release: host?.panEnds.append("release")
+            case .cancel: host?.panEnds.append("cancel")
+            }
         }
     }
     return ScrollPolicyPan(target: nil, action: nil)
@@ -446,6 +453,7 @@ typealias PlatformLabel = UILabel
             source("swift/App.swift"),
             source("swift/NoTestIdentifiers.swift"),
             source("swift/ScrollTouch.swift"),
+            source("scroll/ChainScroll.swift"),
             source("swift/ScrollButton.swift"),
             source("selection/ParagraphStorage.swift"),
             source("selection/ParagraphLinks.swift"),
@@ -519,7 +527,11 @@ typealias PlatformLabel = UILabel
         device.stop(pid)?;
         assert_eq!(reports, expected);
         eprintln!("SceneContent hit-testing: {reports}");
-        Ok(())
+        ui::run_xctest(
+            &device,
+            "testVerticalPans",
+            include_str!("appearance/VerticalPans.swift"),
+        )
     })();
     let deleted = device.delete();
     let _ = fs::remove_dir_all(&dir);

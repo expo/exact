@@ -461,6 +461,132 @@ fn seeded_field_font_size_changes_without_an_edit() {
     }
 }
 
+/// The picture of a widget without its caret.
+fn picture(window: &Window, widget: &impl IsA<Widget>) -> Vec<u8> {
+    use gtk4::cairo::{Context, Format, ImageSurface};
+    wait_for_editor_frame(window);
+    let (w, h) = (widget.width(), widget.height());
+    let frame = gtk4::Snapshot::new();
+    gtk4::WidgetPaintable::new(Some(widget)).snapshot(&frame, w.into(), h.into());
+    let image = ImageSurface::create(Format::ARgb32, w, h).unwrap();
+    let context = Context::new(&image).unwrap();
+    frame.to_node().unwrap().draw(&context);
+    drop(context);
+    image.take_data().unwrap().to_vec()
+}
+
+/// The system's font chooses whether two languages have two shapes, so a label says what to expect.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_field_language_changes_its_glyphs_without_an_edit() {
+    use exact_schema::Language;
+    let label = gtk4::Label::new(Some("骨直"));
+    let shown = Window::builder().child(&label).build();
+    shown.present();
+    let mut native_shape = |tag: &str| {
+        let attrs = gtk4::pango::AttrList::new();
+        attrs.insert(gtk4::pango::AttrLanguage::new(
+            &gtk4::pango::Language::from_string(tag),
+        ));
+        label.set_attributes(Some(&attrs));
+        picture(&shown, &label)
+    };
+    let differ = native_shape("ja") != native_shape("zh-hans");
+    shown.close();
+    let mut frames = replies(note(), [Action::End]);
+    for multiline in [false, true] {
+        let c = frames[0]
+            .controls
+            .iter_mut()
+            .find(|c| c.kind == Kind::Field && c.multiline == multiline)
+            .unwrap();
+        c.title = "骨直".into();
+        let (tx, rx) = mpsc::channel();
+        let (mut native, editor) = mounted_field(c, tx);
+        let window = Window::builder().child(&native.widget).build();
+        window.present();
+        let place = |editor: &Widget| match editor.downcast_ref::<gtk4::TextView>() {
+            Some(view) => view.buffer().cursor_position(),
+            None => editor.downcast_ref::<gtk4::Text>().unwrap().position(),
+        };
+        match editor.downcast_ref::<gtk4::TextView>() {
+            Some(view) => {
+                view.set_cursor_visible(false);
+                view.buffer().place_cursor(&view.buffer().iter_at_offset(1));
+            }
+            None => editor.downcast_ref::<gtk4::Text>().unwrap().set_position(1),
+        }
+        let mut shape = |tag: &str| {
+            c.language = Language::parse(tag);
+            native.apply(c, 0, &mut Default::default());
+            assert_eq!(place(&editor), 1, "multiline={multiline} {tag}");
+            picture(&window, &editor)
+        };
+        let system = shape("");
+        let japanese = shape("ja");
+        assert_eq!(
+            shape("zh-Hans") != japanese,
+            differ,
+            "multiline={multiline}"
+        );
+        assert!(shape("ja") == japanese, "multiline={multiline}");
+        assert!(shape("") == system, "multiline={multiline}");
+        assert!(rx.try_iter().all(|a| !matches!(a, Action::Edit(..))));
+        window.close();
+    }
+}
+
+/// Typed text has the language too, and so has text that Markdown styles again.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_text_typed_into_an_area_takes_its_language() {
+    let mut frames = replies(note(), [Action::End]);
+    let c = frames[0].controls.iter_mut().find(|c| c.multiline).unwrap();
+    c.language = exact_schema::Language::parse("ja");
+    let (mut native, widget) = mounted_field(c, mpsc::channel().0);
+    let buffer = widget.downcast::<gtk4::TextView>().unwrap().buffer();
+    let spoken = || {
+        let tagged = |at| {
+            let tags = buffer.iter_at_offset(at).tags();
+            tags.iter().any(|t| t.language().as_deref() == Some("ja"))
+        };
+        (0..buffer.char_count()).all(tagged)
+    };
+    assert!(spoken());
+    for at in [0, 3, buffer.char_count() + 2] {
+        buffer.insert(&mut buffer.iter_at_offset(at), "骨");
+        assert!(spoken(), "after an insertion at {at}");
+    }
+    c.language = Default::default();
+    native.apply(c, 0, &mut Default::default());
+    assert!(buffer.start_iter().tags().is_empty());
+}
+
+/// The fonts of a language follow the font of the area.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_an_area_with_a_language_changes_its_font() {
+    let mut frames = replies(note(), [Action::End]);
+    let c = frames[0].controls.iter_mut().find(|c| c.multiline).unwrap();
+    c.title = "Wednesday".into();
+    let (mut native, widget) = mounted_field(c, mpsc::channel().0);
+    let window = Window::builder().child(&native.widget).build();
+    window.present();
+    let view = widget.downcast::<gtk4::TextView>().unwrap();
+    view.set_cursor_visible(false);
+    let mut drawn = |family, language| {
+        c.meta.paragraph.as_mut().unwrap().family = family;
+        c.language = exact_schema::Language::parse(language);
+        native.apply(c, 0, &mut Default::default());
+        picture(&window, &view)
+    };
+    let plain = [5, 3].map(|family| drawn(family, ""));
+    assert!(plain[0] != plain[1]);
+    drawn(5, "ja");
+    assert!(drawn(3, "ja") == plain[1]);
+    window.close();
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_composition_submit_follows_the_current_hint() {

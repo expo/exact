@@ -292,3 +292,58 @@ pub(super) fn assert_android_blocked(
     assert_eq!(finding["actual"], "setup.missing-android-prerequisite");
     assert_eq!(finding["message"], missing);
 }
+
+/// A partial installation has the tools that check `app.ts`, without the program that the build runs.
+#[cfg(unix)]
+#[test]
+fn check_android_names_a_missing_typescript_driver_and_its_repair() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let cache = root.join(".cache/exact/ts-tools");
+    for tool in ["bin/esbuild", "lib/tsc"] {
+        android::executable(&cache.join("esbuild-0.28.2-tsc-7.0.2").join(tool));
+    }
+    // No source calls the module. The build compiles it all the same.
+    std::fs::write(
+        root.join("app.contract"),
+        "component App:\n  view:\n    text \"Hi\"\n",
+    )
+    .unwrap();
+    let warnings = |tools: Option<&std::path::Path>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        android::configure(&mut command, root);
+        if let Some(tools) = tools {
+            command.env("EXACT_TS_TOOLS_DIR", tools);
+        }
+        let output = command
+            .current_dir(root)
+            .args(["check", "android", "app.contract", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let checked: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let findings = checked["findings"].as_array().unwrap().clone();
+        findings
+            .into_iter()
+            .filter(|finding| finding["actual"] == "contract-ts-tools-missing")
+            .map(|finding| finding["message"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(warnings(None), [""; 0]);
+    std::fs::write(root.join("app.ts"), "export const greet = () => \"Hi\";\n").unwrap();
+    let repair = format!(
+        "exact-ts-build, which is not installed. Run this from the clone: cargo install --locked --path js/ts-build --root \"{}\"",
+        cache.display()
+    );
+    let missing = warnings(None);
+    assert!(
+        missing.len() == 1 && missing[0].ends_with(&repair),
+        "{missing:?}"
+    );
+    let other = root.join("tools");
+    android::executable(&other.join("bin/exact-ts-build"));
+    assert_eq!(warnings(Some(&other)), [""; 0]);
+    // The repair installs the driver here.
+    android::executable(&cache.join("bin/exact-ts-build"));
+    assert_eq!(warnings(None), [""; 0]);
+}

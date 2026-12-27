@@ -90,10 +90,18 @@ pub(super) fn product_literal(
         column
     };
     let chosen = match value.as_str().filter(|_| !b.written) {
-        Some("-exact-grouped-list-bottom" | "-exact-grouped-compact-list-top") => Some(column),
-        // The section's top margin is a literal, which the session's column decides.
         Some(
-            "-exact-grouped-section-bottom"
+            "-exact-grouped-list-bottom"
+            | "-exact-grouped-cell-min-height"
+            | "-exact-grouped-stack-min-height"
+            | "-exact-grouped-row-min-height"
+            | "-exact-grouped-stack-padding-block"
+            | "-exact-grouped-row-padding-block",
+        ) => Some(column),
+        // A list writes these spaces as literals too, which the session's column decides.
+        Some(
+            "-exact-grouped-compact-list-top"
+            | "-exact-grouped-section-bottom"
             | "-exact-grouped-section-bottom-footer"
             | "-exact-grouped-compact-section-bottom",
         ) => Some(session),
@@ -102,16 +110,14 @@ pub(super) fn product_literal(
     if let Some(column) = chosen {
         return metric_with_roles(plan, b, value, column, allow_roles);
     }
-    let apple_written = literal_colours && b.written;
-    if (apple_written || value.as_str().and_then(calc::math_function).is_some())
+    let calculation = value.as_str().and_then(calc::math_function).is_some();
+    if (calculation || b.written)
         && b.style_id().is_some_and(|id| {
             (is_length(id) && id != StyleId::LineHeight)
                 || matches!(super::paint::field(id.name()), Some(PaintField::Corner(_)))
         })
     {
-        // Apple sessions use the web column for authored lengths, including painted corners.
-        let column = if apple_written { Column::Web } else { session };
-        return parse_in_column(plan, b, value, column);
+        return parse_in_column(plan, b, value, session);
     }
     parse_with_roles(plan, b, value, allow_roles)
 }
@@ -681,7 +687,10 @@ fn set(
     if id == K::Display && !matches!(value.as_str(), Some("block" | "flex" | "none")) {
         return None;
     }
-    if id == K::OverflowX && !matches!(value.as_str(), Some("auto" | "scroll")) {
+    // A computed vertical axis can clip and cannot turn a box into a scroll view.
+    let scrolls = matches!(value.as_str(), Some("auto" | "scroll"));
+    let clips = matches!(value.as_str(), Some("visible" | "hidden" | "clip"));
+    if (id == K::OverflowX && !scrolls || id == K::OverflowY) && !clips {
         return None;
     }
     // A placeholder keeps one pair, whatever accent is around it.
@@ -901,6 +910,7 @@ pub(super) fn appkit_metric(
                 | "-exact-grouped-row-padding-end"
                 | "-exact-grouped-row-padding-block"
                 | "-exact-grouped-row-min-height"
+                | "-exact-grouped-cell-min-height"
                 | "-exact-grouped-value-wrap"
                 | "-exact-grouped-page-ground"
                 | "-exact-grouped-ground",
@@ -930,6 +940,9 @@ pub(super) fn parse_in_column(
         return safe_area(value, column);
     }
     let allow_roles = Roles::read(Some(column));
+    if !b.written && value.as_str() == Some("-exact-grouped-cell-min-height") {
+        return metric_with_roles(plan, b, value, column, allow_roles);
+    }
     let declared = match in_column(plan, b, value, column) {
         Some(written) => parse_metric(plan, b, value, &written, column, allow_roles),
         None => parse_with_roles(plan, b, value, allow_roles),
@@ -1334,7 +1347,7 @@ mod lengths;
 pub use lengths::{loaded_input, record_texts};
 #[path = "open_lengths.rs"]
 mod open_lengths;
-pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing};
+pub(super) use open_lengths::{lowers, moves_by_percent, open_lengths, Missing, Term};
 
 #[path = "open_colours.rs"]
 mod open_colours;
