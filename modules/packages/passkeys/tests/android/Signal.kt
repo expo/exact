@@ -3,18 +3,22 @@ package androidx.credentials
 import android.content.Context
 import androidx.credentials.exceptions.publickeycredential.SignalCredentialStateException
 
-class SignalCurrentUserDetailsRequest(val json: String)
+class SignalCurrentUserDetailsRequest(val json: String) {
+    init {
+        java.util.Base64.getUrlDecoder().decode(org.json.JSONObject(json).getString("userId"))
+    }
+}
 
 class CredentialManager {
     val sent = mutableListOf<String>()
-    var available = true
+    var failure: SignalCredentialStateException? = null
 
     companion object {
         fun create(context: Context) = context.updates
     }
 
     suspend fun signalCredentialState(request: SignalCurrentUserDetailsRequest) {
-        if (!available) throw SignalCredentialStateException()
+        failure?.let { throw it }
         sent.add(request.json)
     }
 }

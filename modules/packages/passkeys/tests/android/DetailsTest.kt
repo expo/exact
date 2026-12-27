@@ -2,6 +2,7 @@ package exact.android
 
 import android.app.Activity
 import android.os.Build
+import androidx.credentials.exceptions.publickeycredential.*
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
@@ -11,14 +12,14 @@ import kotlin.coroutines.*
 fun main() {
     val activity = Activity()
     val context = ExactModuleContext(androidContext = activity)
-    fun send(displayName: String? = "New name"): String {
+    fun send(displayName: String? = "New name", userId: String = "AQID", rpId: String = "example.org"): String {
         val arguments = Answer().apply {
             list(listOf(Unit), 1) {
                 record(4) {
                     option(displayName, ::text)
                     text("new-login")
-                    text("example.org")
-                    text("AQID")
+                    text(rpId)
+                    text(userId)
                 }
             }
         }.finish()
@@ -39,6 +40,15 @@ fun main() {
     val json = JSONObject(activity.updates.sent.single())
     check(json.getString("rpId") == "example.org" && json.getString("userId") == "AQID")
     check(json.getString("name") == "new-login" && json.getString("displayName") == "New name")
-    activity.updates.available = false
+    check(send(userId = "A") == "refused")
+    check(send(rpId = "") == "refused")
+    check(activity.updates.sent.size == 1)
+    activity.updates.failure = SignalCredentialSecurityException()
+    check(send() == "refused")
+    activity.updates.failure = SignalCredentialRateLimitExceededException(1000)
+    check(send() == "refused")
+    activity.updates.failure = SignalCredentialStateProviderConfigurationException()
+    check(send() == "unknown")
+    activity.updates.failure = SignalCredentialUnknownException()
     check(send() == "unknown")
 }
