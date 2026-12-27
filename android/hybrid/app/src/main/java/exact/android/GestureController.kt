@@ -597,9 +597,11 @@ class GestureController(
 
     private fun sampleFill(slot: StyleSlot, node: SceneNode) {
         val fill = keyframeFill(handle, styleKey(node.id), node.bgColor)
-        // A native view paints the boxes behind it itself.
-        if (EXACT_NATIVE_VIEWS_ENABLED && fill != slot.fill) scene.nativeViewLayoutSeq++
+        if (fill == slot.fill) return
         slot.fill = fill
+        node.renderDirty = true
+        // A native view paints the boxes behind it itself.
+        if (EXACT_NATIVE_VIEWS_ENABLED) scene.nativeViewLayoutSeq++
     }
 
     /** Put the fills of the keyframes on the scene for painting. A second call puts the resting ones back. */
