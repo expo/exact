@@ -390,6 +390,32 @@ impl Snapshot {
         true
     }
 
+    /// Modal openings of nodes also eligible for popover presentation.
+    #[cfg(exact_native)]
+    pub fn modal_panels(&self) -> &[(u32, u32)] {
+        #[cfg(exact_popovers)]
+        return &self.modal_panels;
+        #[cfg(not(exact_popovers))]
+        &[]
+    }
+
+    #[cfg(exact_native)]
+    pub fn set_modal_panel(&mut self, _node: u32, _modal: bool) -> bool {
+        #[cfg(exact_popovers)]
+        {
+            let panel = self.item(_node).filter(|_| _modal).map(|i| (_node, i.node.generation));
+            if panel.is_some_and(|key| self.modal_panels.contains(&key)) {
+                return false;
+            }
+            let n = self.modal_panels.len();
+            self.modal_panels.retain(|&(node, _)| node != _node);
+            self.modal_panels.extend(panel);
+            panel.is_some() || n != self.modal_panels.len()
+        }
+        #[cfg(not(exact_popovers))]
+        false
+    }
+
     fn inert_boundary(&self, node: u32) -> bool {
         #[cfg(exact_native)]
         if self.modal_dialog(node) {
@@ -1258,6 +1284,31 @@ mod authored_inert_tests {
             takes
         };
         [(3, 10.), (6, 60.)].iter().filter(|at| takes(at)).map(|at| at.0).collect()
+    }
+
+    #[cfg(exact_popovers)]
+    #[test]
+    fn only_the_open_modal_generation_escapes_an_inert_header() {
+        let layer = Dialog { node: 4, kind: 3, commanded: 1, ..Dialog::default() };
+        let mut scene = page_with_a_layer_in_its_header(Some(layer));
+        let node = Node { flags: flag::AUTHOREDINERT, ..scene.item(2).unwrap().node };
+        scene.put_item(Item { node, children: vec![3, 4] });
+        assert!(!scene.dialog_can_open(4, false));
+        assert!(scene.dialog_can_open(4, true));
+        assert!(scene.set_modal_panel(4, true));
+        assert!(!scene.set_modal_panel(4, true));
+        assert_eq!(pressed_through_the_cover(&scene), [6]);
+        scene.covered.insert(1);
+        assert!(!scene.dialog_can_open(4, true));
+        assert!(pressed_through_the_cover(&scene).is_empty());
+        scene.covered.clear();
+        let node = Node { generation: 2, ..scene.item(4).unwrap().node };
+        scene.put_item(Item { node, children: vec![5] });
+        assert!(pressed_through_the_cover(&scene).is_empty());
+        assert!(scene.set_modal_panel(4, true));
+        assert_eq!(scene.modal_panels(), [(4, 2)]);
+        assert!(scene.set_modal_panel(4, false));
+        assert!(pressed_through_the_cover(&scene).is_empty());
     }
 
     #[test]

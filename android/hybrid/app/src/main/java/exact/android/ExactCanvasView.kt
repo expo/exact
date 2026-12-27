@@ -786,6 +786,12 @@ class ExactCanvasView(
             }
             if (colClipWPx > 0f) colClipWPx = pixelsAcross(gridX, colClipWPx)
         }
+        if (EXACT_HOLES_ENABLED && isOverlayLeaf) mediaPlace(node)?.let {
+            xPx += it.dx
+            yPx += it.dy
+            wPx = it.boxWidth.toFloat()
+            hPx = it.boxHeight.toFloat()
+        }
         if (NATIVE_CONTROLS && buttons?.drawSwitch(canvas, node, xPx, yPx) == true) return
         if (wPx <= 0f && hPx <= 0f && node.children.isEmpty() && !holdsExit) return
         if (!(NATIVE_CONTROLS && node.isPressable) && !holdsExit &&
@@ -1118,7 +1124,7 @@ class ExactCanvasView(
         if (!EXACT_HOLES_ENABLED || punch == null) return
         punch(
             canvas, node, wPx, hPx, density, height.toFloat(), gestures.hiddenReorderRowId, ::gestureTransform,
-            edges.holes(scene, activeScrollId, ::punchVideoShape),
+            edges.holes(scene, activeScrollId, ::punchAhead),
         )
     }
 

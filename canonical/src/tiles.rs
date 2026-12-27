@@ -639,14 +639,14 @@ impl Tiles {
         self.renderer.chunks[self.planes[cell.plane].chunks.clone()]
             .iter()
             .filter(|chunk| {
-                chunk.picture.is_some()
+                chunk.picture().is_some()
                     && !is_empty(shown(
                         chunk.bounds,
                         self.placed[chunk.group],
                         floats(cell.edges),
                     ))
             })
-            .filter_map(|chunk| chunk.picture)
+            .filter_map(|chunk| chunk.picture())
             .collect()
     }
 
@@ -706,7 +706,7 @@ fn scroller(groups: &[Group], window: &[Placed], mut group: usize) -> Option<usi
 fn planes(renderer: &Renderer, window: &[Placed]) -> Vec<Plane> {
     let mut out: Vec<Plane> = vec![];
     for (at, chunk) in renderer.chunks.iter().enumerate() {
-        let scroller = scroller(&renderer.groups, window, chunk.group);
+        let scroller = scroller(&renderer.groups, window, chunk.mover);
         match out.last_mut() {
             Some(last) if last.scroller == scroller => {
                 last.chunks.end = at + 1;

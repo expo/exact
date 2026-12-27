@@ -354,14 +354,19 @@ impl swift_hooks::SwiftHooks {
             || self.context_events
     }
 
-    /// Presenters on the main thread read rows of the native scene catalogue.
-    pub(super) fn reads_native_rows(&self) -> bool {
+    pub(super) fn reads_input_rows(&self) -> bool {
         self.press_detail
             || self.alerts
             || self.hrefs
             || self.hover
             || self.context_events
             || self.refresh
+            || self.input_controls()
+    }
+
+    /// Presenters on the main thread read rows of the native scene catalogue.
+    pub(super) fn reads_native_rows(&self) -> bool {
+        self.reads_input_rows()
             || self.box_shadow
             || self.motion
             || self.native_tab_bar
@@ -372,7 +377,6 @@ impl swift_hooks::SwiftHooks {
             || self.video
             || self.reader.is_some()
             || self.select_control
-            || self.input_controls()
             || self.scroll_edge
     }
 
@@ -413,6 +417,7 @@ pub(super) fn select_opt_in_hosts(
         Ok(!canvas && (resident || used))
     };
     sources.swift(own.config.list_selection, "list-selection/ListSelection");
+    sources.swift(own.config.modal_panels, "controls/ModalPanels");
     let material = dynamic_core || link::plan_uses_material(plan);
     let video = host(link::plan_uses_video(plan), "<video>")?;
     let controls = video && (resident || link::plan_uses_video_controls(plan));

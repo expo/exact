@@ -260,6 +260,7 @@ internal class VideoPaint(
     val endFrame: () -> Unit,
     /** A null canvas asks whether this video has its own mask. */
     val stacked: ((SceneNode, Canvas?, Float, Float) -> Boolean)?,
+    val place: (Int) -> MediaPlace?,
 )
 
 internal class ScrollEdges(context: Context) {

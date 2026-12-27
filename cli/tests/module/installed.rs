@@ -438,7 +438,8 @@ component App:";
         format!("{source}      canvas surface=world() width=40 height=32\n"),
     )
     .unwrap();
-    refused("ios");
+    let beside_world = exact_cli::run(&["check".into(), "ios".into()], app);
+    assert_eq!(beside_world.exit_code, 0, "{:?}", beside_world.findings);
 }
 
 #[test]
