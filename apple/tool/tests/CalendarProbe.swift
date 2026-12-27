@@ -39,6 +39,7 @@ final class Snapshot {
   var blocked = false
   var limits: ExactSceneFormControl?
   var history: [String]?
+  var listInert = false
   var kind: UInt32 { SceneKind.box.rawValue }
   func node(_ id: UInt32) -> Snapshot? {
     (7...10).contains(id) || (history != nil && id >= 11) ? self : nil
@@ -51,7 +52,7 @@ final class Snapshot {
   func option(_ id: UInt32) -> (value: String, name: String?) { (history![Int(id) - 12], nil) }
   var flags: UInt32 = 0
   func row(_ id: UInt32, _ table: Table) -> ExactSceneFormControl? { limits }
-  func inert(_ id: UInt32) -> Bool { blocked }
+  func inert(_ id: UInt32) -> Bool { blocked || (id >= 11 && listInert) }
   func text(_ id: UInt32) -> String { day }
   func name(_ id: UInt32) -> String { "Sample date" }
   func nativeTarget(_ id: UInt32) -> NativeTarget? {
@@ -96,6 +97,21 @@ final class SessionView {
     turns += 1
     precondition(shown && (events == ["filecancel"] || events.count == 2))
     precondition(activation == (events.count == 2))
+  }
+}
+
+final class RecordingCalendar: UICalendarView {
+  var reloads: [DateComponents] = []
+  override func reloadDecorations(forDateComponents dates: [DateComponents], animated: Bool) {
+    reloads.append(contentsOf: dates)
+    super.reloadDecorations(forDateComponents: dates, animated: animated)
+  }
+}
+final class RecordingSelection: UICalendarSelectionSingleDate {
+  var updates = 0
+  override func updateSelectableDates() {
+    updates += 1
+    super.updateSelectableDates()
   }
 }
 
@@ -531,6 +547,10 @@ final class SessionView {
   }
   func run() async {
     await wait { self.picker.window != nil }
+    if CommandLine.arguments.contains("--history-only") {
+      await checkHistory()
+      report("Calendar checks passed")
+    }
     if !CommandLine.arguments.contains("--files-only") {
       await checkCalendar()
       await checkHistory()
@@ -582,6 +602,32 @@ final class SessionView {
     refreshDateSuggestions(host, scene, [7])
     precondition(accepts(next, 12) && !marked(calendar, 12))
     await cancel()
+
+    scene.history = []
+    scene.limits = .init(flags: 32, min: 0, max: 0)
+    let empty = await open()
+    precondition(!accepts(empty, 8) && host.events.isEmpty)
+    await cancel()
+
+    scene.history = ["2026-03-08"]
+    let recorder = RecordingCalendar()
+    let value = PickerValue(.day, text: scene.day, bounds: scene.limits)
+    let delegate = dateSuggestions(picker, recorder, 7, value)!
+    let choice = RecordingSelection(delegate: delegate)
+    recorder.selectionBehavior = choice
+    let updates = choice.updates
+    scene.history?.append("2026-03-15")
+    refreshDateSuggestions(host, scene, [11])
+    if recorder.reloads != [march(15)] { report("Missing decoration reload") }
+    if choice.updates == updates { report("Missing availability update") }
+    scene.listInert = true
+    refreshDateSuggestions(host, scene, [11])
+    if marked(recorder, 15) || accepts(choice, 15) { report("Inert list still offers a day") }
+    scene.listInert = false
+    refreshDateSuggestions(host, scene, [11])
+    precondition(marked(recorder, 15) && accepts(choice, 15) && host.events.isEmpty)
+    endDateSuggestions(picker)
+    scene.limits = nil
     scene.history = nil
   }
   func checkCalendar() async {

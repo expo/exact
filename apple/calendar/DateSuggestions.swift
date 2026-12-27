@@ -33,8 +33,9 @@ private final class DateSuggestions: NSObject, UICalendarViewDelegate,
     let control: ExactSceneFormControl? = scene.row(field, .formcontrol)
     restricted = (control?.flags ?? 0) & 32 != 0
     list = scene.suggestionList(for: field)
+    let options = list.map { scene.inert($0) ? [] : scene.children($0) } ?? []
     marked = Set(
-      (list.map { scene.children($0) } ?? []).compactMap { id in
+      options.compactMap { id in
         guard let row = scene.node(id),
           row.flags & (SceneFlag.disabled | SceneFlag.authoredInert) == 0
         else { return nil }
