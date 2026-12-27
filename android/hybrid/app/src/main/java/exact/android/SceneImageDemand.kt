@@ -3,6 +3,25 @@ package exact.android
 import exact.android.images.*
 import kotlin.math.ceil
 
+/** Marks the nodes whose images became ready, and returns whether there are any. */
+internal fun SceneState.takeReadyImages(images: ImageStore, urls: ArrayList<String>): Boolean {
+    urls.clear()
+    images.drainReadyUrls(urls)
+    var anyDirty = false
+    for (i in 0 until urls.size) {
+        val ids = imageNodesByUrl[urls[i]] ?: continue
+        for (id in ids) {
+            nodes[id]?.let { n ->
+                n.cachedShader = null
+                n.cachedShaderBmp = null
+            }
+            markEnclosingRowDirty(id)
+            anyDirty = true
+        }
+    }
+    return anyDirty
+}
+
 /**
  * Computes live image demand specs from [SceneState], assigning HIGH priority to nodes intersecting
  * the visible viewport (plus 40 dp edge margin) and NORMAL priority to mounted lookahead rows
