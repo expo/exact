@@ -327,7 +327,9 @@ impl WindowState {
             }
             None => (),
         }
-        native::hover::follow_focus(self.window.upcast_ref(), &frame.controls);
+        if frame.watch_focus {
+            native::hover::follow_focus(self.window.upcast_ref());
+        }
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());

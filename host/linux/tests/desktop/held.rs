@@ -35,9 +35,12 @@ const PAGE: &str = r##"component App:
           :active:
             background-color="#ff0000"
           text "Early"
-      input testId="field" aria-label="Field" width=100 height=40 border="none" background-color="#0000ff":
+      column tabindex=0 width=100 height=40:
         :focus-visible:
-          background-color="#00ffff"
+          color="#ff0000"
+        input testId="field" aria-label="Field" width=100 height=40 border="none" background-color="#0000ff":
+          :focus-visible:
+            background-color="#00ffff"
       view testId="bare" width=100 height=40 background-color="#eeeeee":
         :hover:
           background-color="#dddddd"
@@ -119,14 +122,102 @@ fn the_focus_shows_after_a_key_and_not_after_a_click() {
     page.point("bare", &[]);
     assert_eq!(shown(&page), [CYAN, GREEN, BLUE]);
 
+    // Clicking the same button leaves GTK's focus in place.
+    page.point("first", &["click", "1"]);
+    page.point("bare", &[]);
+    assert!(page.widget("first").has_focus());
+    assert_eq!(shown(&page), rest);
+
     page.point("second", &["click", "1"]);
     page.point("bare", &[]);
     assert!(page.widget("second").has_focus());
     assert_eq!(shown(&page), rest);
 
-    // A field shows its focus however it came.
+    // A click focuses the field's editor. The surrounding column keeps its resting ink.
+    let ink = page.ink("field");
+    assert_ne!(ink, [1., 0., 0.]);
     assert_eq!(page.pixel("field", 50., 5.), BLUE);
     page.point("field", &["click", "1"]);
     page.point("bare", &[]);
     assert_eq!(page.pixel("field", 50., 5.), CYAN);
+    assert_eq!(page.ink("field"), ink);
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_press_and_keyboard_focus_replace_the_resting_paint() {
+    let source = r##"component App:
+  state n = 0
+  action go:
+    n = n + 1
+  view:
+    column width=400 height=300 padding=60:
+      button "Dim" testId="dim" press=go appearance="none" width=100 height=40 opacity=0.5 -exact-press-opacity=0.5 background-color="#0000ff"
+      button testId="draw" press=go appearance="none" width=100 height=40 box-sizing="border-box" padding=0 border="4px solid #0000ff" background-color="#0000ff" scale="2 1":
+        :focus-visible:
+          color="#ff0000"
+          border-color="#00ff00"
+          opacity=0.5
+          scale=1.5
+        :active:
+          opacity=0.75
+          scale="1 0.5"
+        text "Draw"
+"##;
+    let page = Page::pressing(source, &["dim", "draw"], None);
+    page.focus();
+    let draw = page.widget("draw");
+    let size = || {
+        let rect = draw.compute_bounds(&draw.parent().unwrap()).unwrap();
+        [rect.width().round() as i32, rect.height().round() as i32]
+    };
+    let alpha = |id| page.pixel(id, 10., 10.) >> 24;
+    assert_eq!(size(), [200, 40]);
+    page.point("dim", &["mousedown", "1"]);
+    assert!(alpha("dim").abs_diff(64) < 2);
+    page.point("dim", &["mouseup", "1"]);
+    assert!(alpha("dim").abs_diff(128) < 2);
+    page.key("Tab");
+    assert!(draw.has_focus());
+    assert_eq!(page.ink("draw"), [1., 0., 0.]);
+    assert_eq!(size(), [150, 60]);
+    assert!(alpha("draw").abs_diff(128) < 2);
+    let [a, r, g, b] = page.pixel("draw", 2., 20.).to_be_bytes();
+    assert!(a.abs_diff(128) < 2);
+    assert_eq!([r, g, b], [0, a, 0], "green at half opacity");
+    draw.set_state_flags(StateFlags::ACTIVE, false);
+    page.settle();
+    assert!(alpha("draw").abs_diff(191) < 2);
+    assert_eq!(size(), [100, 20]);
+    draw.unset_state_flags(StateFlags::ACTIVE);
+    page.settle();
+    assert_eq!(size(), [150, 60]);
+}
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_key_can_focus_the_first_control_with_a_focus_style() {
+    let source = r##"component App:
+  state more = false
+  action show:
+    more = true
+  view:
+    column width=400 height=300:
+      button "Start" testId="start" press=show
+      button "Open" testId="open" press=show
+      if more:
+        button testId="late" press=show appearance="none" width=100 height=40 background-color="#0000ff":
+          :focus-visible:
+            background-color="#00ffff"
+          text "Late"
+"##;
+    let mut page = Page::pressing(source, &["start", "open"], Some("open"));
+    page.focus();
+    page.point("start", &["click", "1"]);
+    page.key("Tab");
+    assert!(page.widget("open").has_focus());
+    page.turn_to("late", "Late");
+    assert!(page.widget("late").grab_focus());
+    page.settle();
+    assert_eq!(page.pixel("late", 5., 5.), CYAN);
 }

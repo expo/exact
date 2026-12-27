@@ -11,8 +11,6 @@ use exact_scene::{motion::hover_flag as flag, ColourRole, HoverFeedback, Snapsho
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::desktop) struct Hover([Look; 3]);
 
-const FOCUS: usize = 1;
-
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Look {
     /// The element whose state shows the paint, where that is not the control.
@@ -128,12 +126,7 @@ impl Hover {
         }
         let washes = if accented { ACCENT_STATES } else { "" };
         let mut css = format!("* {{{rest} transition: {timing};}}{washes}");
-        // A field shows its focus however it came, and a widget inside it holds the focus.
-        let focus = match c.kind {
-            Kind::Field => ":focus-within",
-            _ => KEYED_SELECTOR,
-        };
-        for (look, state) in self.0.iter().zip([":hover", focus, ":active"]) {
+        for (look, state) in self.0.iter().zip([":hover", KEYED_SELECTOR, ":active"]) {
             look.rules(&mut css, c, state, &timing);
         }
         css
@@ -244,6 +237,12 @@ impl Look {
             }
             let id = over.unwrap_or(c.target.node);
             let inside = if over.is_some() { " *" } else { "" };
+            // The inner editor gives a field its own focus, never the focus of an ancestor.
+            let state = if state == KEYED_SELECTOR && over.is_none() && c.kind == Kind::Field {
+                ":focus-within"
+            } else {
+                state
+            };
             write!(
                 css,
                 "\n.{}{state}:not(:disabled){inside} {{{properties} transition: {timing};}}",
@@ -278,14 +277,9 @@ fn class(node: u32) -> String {
 const KEYED: &str = "exact-keyed";
 const KEYED_SELECTOR: &str = ".exact-keyed";
 
-/// Mark the widget that takes the window's focus after a key, and not after a press of a pointer,
-/// once a control has a look for that. GTK's own flag goes out some time after the last key.
-pub(in crate::desktop) fn follow_focus(window: &gtk4::Window, controls: &[Control]) {
+/// GTK's focus indicator times out. Keep the app's look until the focus moves or a pointer presses.
+pub(in crate::desktop) fn follow_focus(window: &gtk4::Window) {
     const NAME: &str = "exact-focus-origin";
-    let looks = |c: &Control| c.hover.as_ref().is_some_and(|h| h.0[FOCUS].flags != 0);
-    if !controls.iter().any(looks) {
-        return;
-    }
     let present = window.observe_controllers();
     let mut present = present.iter::<glib::Object>().flatten();
     if present.any(|c| {
@@ -295,34 +289,41 @@ pub(in crate::desktop) fn follow_focus(window: &gtk4::Window, controls: &[Contro
         return;
     }
     let keyed = Rc::new(Cell::new(false));
+    let marked = Rc::new(glib::WeakRef::<Widget>::new());
+    let mark = move |next: Option<Widget>| {
+        if let Some(old) = marked.upgrade() {
+            old.remove_css_class(KEYED);
+        }
+        if let Some(next) = &next {
+            next.add_css_class(KEYED);
+        }
+        marked.set(next.as_ref());
+    };
+    let focus = mark.clone();
+    let last = keyed.clone();
+    window.connect_focus_widget_notify(move |window| {
+        focus(gtk4::prelude::GtkWindowExt::focus(window).filter(|_| last.get()));
+    });
     let events = gtk4::EventControllerLegacy::new();
     events.set_name(Some(NAME));
     events.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    let last = keyed.clone();
     events.connect_event(move |_, event| {
         use gdk::EventType::{ButtonPress, KeyPress, TouchBegin};
         match event.event_type() {
             KeyPress => {
                 let key = event.downcast_ref::<gdk::KeyEvent>();
-                last.set(last.get() || key.is_some_and(|key| !key.is_modifier()));
+                keyed.set(keyed.get() || key.is_some_and(|key| !key.is_modifier()));
             }
-            ButtonPress | TouchBegin => last.set(false),
+            ButtonPress | TouchBegin => {
+                if keyed.replace(false) {
+                    mark(None);
+                }
+            }
             _ => (),
         }
         glib::Propagation::Proceed
     });
     window.add_controller(events);
-    let marked = glib::WeakRef::<Widget>::new();
-    window.connect_focus_widget_notify(move |window| {
-        if let Some(old) = marked.upgrade() {
-            old.remove_css_class(KEYED);
-        }
-        let next = gtk4::prelude::GtkWindowExt::focus(window).filter(|_| keyed.get());
-        if let Some(next) = &next {
-            next.add_css_class(KEYED);
-        }
-        marked.set(next.as_ref());
-    });
 }
 
 /// The washes that libadwaita puts on an accent.

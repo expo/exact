@@ -56,9 +56,19 @@ impl<const SELECT: u32> Sites<SELECT> {
         paint: Option<&PaintInputs<'_>>,
         opacity: f32,
     ) -> Option<HeldLooks> {
-        let looks = self.hovers.as_ref().and_then(|looks| looks.focus.as_ref());
-        let focus = looks.and_then(|looks| self.look_row(looks, core, row, site, 0, paint));
-        let press = paint.and_then(|paint| self.press_row(core, row, paint, opacity));
+        let looks = self.hovers.as_deref();
+        let focus = looks
+            .and_then(|l| l.focus.as_ref())
+            .and_then(|l| self.look_row(l, core, row, site, 0, paint));
+        // Even a factor of one can undo a hover or focus scale.
+        let scaled = || {
+            focus.is_some_and(|f| f.flags & flag::HAS_SCALE != 0)
+                || looks
+                    .and_then(|l| l.hover.as_ref())
+                    .and_then(|l| l.of(site.declaration, core, row))
+                    .is_some_and(|look| look.scale.is_some())
+        };
+        let press = paint.and_then(|paint| self.press_row(core, row, paint, opacity, scaled));
         (focus.is_some() || press.is_some()).then(|| HeldLooks {
             focus: focus.unwrap_or_default(),
             press: press.unwrap_or_default(),
@@ -72,16 +82,28 @@ impl<const SELECT: u32> Sites<SELECT> {
         row: &TextNode,
         paint: &PaintInputs<'_>,
         opacity: f32,
+        scaled: impl FnOnce() -> bool,
     ) -> Option<HoverFeedback> {
+        use exact_core_plan::paint::{press_opacity_active, press_scale_active};
         let mut out = bare(0);
-        let share = paint.press_opacity.map(|share| share * opacity);
+        let share = paint
+            .press_opacity
+            .filter(|v| press_opacity_active(*v))
+            .map(|share| share * opacity);
         if let Some(to) = paint.press_opacity_to.or(share).filter(|v| v.is_finite()) {
             out.flags |= flag::HAS_OPACITY;
             out.opacity = to.clamp(0., 1.);
         }
-        if let Some(scale) = paint.press_scale.filter(|v| v.is_finite() && *v >= 0.) {
+        if let Some(scale) = paint.press_scale.filter(|v| {
+            press_scale_active(*v) || v.is_finite() && (paint.press_owner.is_some() || scaled())
+        }) {
+            // Contract stores a factor on the pressed element and a target on a named child.
+            let [x, y] = paint
+                .scale
+                .filter(|_| paint.press_owner.is_none())
+                .unwrap_or([1.; 2]);
             out.flags |= flag::HAS_SCALE;
-            (out.scale_x, out.scale_y) = (scale, scale);
+            (out.scale_x, out.scale_y) = (x * scale, y * scale);
         }
         if let Some([light, dark]) = paint.press_background_color {
             out.flags |= flag::HAS_BG;
