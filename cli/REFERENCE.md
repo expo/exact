@@ -66,7 +66,7 @@ Verbs:
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Manage app-owned native modules.
+  module           Manage app-owned modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -1010,7 +1010,7 @@ Arguments:
   --trust-root <path>  optional. Root trust file or enrolled directory for read-only --releases verification.
 Flags:
   --check      Report the qualified pin without changing app.json.
-  --releases   Verify and list qualified releases from the signed release catalog (read-only; requires --check).
+  --releases   With --check, verify and list the releases of the signed catalog.
   --all-pages  Walk hash-chained catalog history pages back to sequence 1 (requires --releases).
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -1299,23 +1299,23 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Manage app-owned native modules.
+exact module: Manage app-owned modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`exact module new barcode` writes modules/barcode and adds it to app.json.
-`exact module install NAME` adds Apple camera, contacts, reminders, scanner or
-speech, Apple/Android storage, Android documents, web camera, maps or
-reading-text, Windows global-shortcuts or screen-capture, Mac/Windows
-desktop-window, audio or midi on standalone iOS, Android, web, or
-speech-synthesis on those and macOS.
-`exact module inspect ios` lists members and grants.
+`new NAME` creates modules/NAME and updates app.json.
+`install NAME` adds Apple camera, contacts, reminders, scanner or speech,
+Apple/Android storage, Android documents, web camera, maps or reading-text,
+Windows global-shortcuts or screen-capture, Mac window-capture, Mac/Windows
+desktop-window, Android/web microphone, audio or midi there and on standalone
+iOS, or speech-synthesis also on macOS.
+`inspect ios` lists members and grants.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
 Arguments:
   <name>  required. Module name, or ios, android, macos or web for inspect.
-  --receipt <string>  optional. For inspect: save a push candidate in this new file.
+  --receipt <string>  optional. New file for inspect's push candidate.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.

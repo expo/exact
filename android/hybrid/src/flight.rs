@@ -343,12 +343,18 @@ impl Session {
                         && !self.need_whole_delta
                         && !self.sent_nodes.is_empty()
                         && self.rev_has_pure_position_move(&rev);
+                    #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+                    let leaving = crate::exit_motion::leaving(&self.snapshot, &rev);
                     if let Err(err) = self.snapshot.apply(&rev) {
                         self.error = err;
                         let _ = self.engine.refuse(ack);
                         self.invalidate_encoder_caches();
                         self.need_whole_delta = true;
                         continue;
+                    }
+                    #[cfg(all(exact_native, any(exact_exit_motion, not(target_os = "android"))))]
+                    {
+                        self.leaving = leaving;
                     }
                     #[cfg(any(exact_back_fence, not(target_os = "android")))]
                     if !self.snapshot.entries().is_empty() {
@@ -458,6 +464,12 @@ impl Session {
             || !self.dialogs.deferred_invokers.is_empty())
         .then(|| std::mem::take(&mut self.host_commands));
         self.encode_delta_with_ids(&rev, &renewed, &renamed, force_whole, rev_has_pos_only_move);
+        #[cfg(all(
+            exact_native,
+            exact_dialogs,
+            any(exact_route_sheets, not(exact_core_product))
+        ))]
+        self.release_route_sheets();
         #[cfg(all(
             exact_native,
             exact_dialogs,

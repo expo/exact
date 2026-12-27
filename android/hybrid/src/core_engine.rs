@@ -8,7 +8,7 @@ use exact_plan::input::{PlanInput, PlanRef};
 use exact_plan::Plan;
 
 // The linked keyframes name `alloc::borrow::Cow`.
-#[cfg(all(exact_core_product, exact_android_keyframes))]
+#[cfg(all(exact_core_product, any(exact_android_keyframes, exact_exit_motion)))]
 extern crate alloc;
 
 #[cfg(exact_core_product)]
@@ -101,6 +101,17 @@ pub(crate) fn boot_with_plan(
     Ok((engine, input.plan().clone()))
 }
 
+#[cfg(all(exact_vectors, not(exact_core_product)))]
+fn binds_unlinked_shapes(plan: &Plan) -> bool {
+    !cfg!(exact_bound_shapes) && exact_vector::lower::binds_shapes(plan)
+        || !cfg!(exact_bound_dashes) && exact_vector::has_live_dashes(plan)
+}
+
+#[cfg(not(any(exact_vectors, exact_core_product)))]
+fn binds_unlinked_shapes(_plan: &Plan) -> bool {
+    false
+}
+
 // Product links handle admission. Check the same presenters for dynamic plans.
 #[cfg(not(exact_core_product))]
 fn check_presenters(plan: &Plan) -> Result<(), String> {
@@ -133,6 +144,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android node.Audio requires --cfg exact_audio"
     } else if !(native && cfg!(exact_audio_reports)) && native_tables::uses_player_events(plan) {
         "Android video and audio handlers require --cfg exact_native --cfg exact_audio_reports"
+    } else if !cfg!(exact_video_alpha) && native_tables::stacked_video(plan) {
+        "alpha on a video requires --cfg exact_video_alpha"
     } else if !cfg!(exact_media_seek) && exact_core_plan::uses_media_seek(plan) {
         "fastSeek requires --cfg exact_media_seek"
     } else if !cfg!(exact_motion_transaction) && exact_core_plan::uses_motion_transaction(plan) {
@@ -192,8 +205,14 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android dialogs require --cfg exact_native --cfg exact_dialogs"
     } else if !cfg!(exact_vectors) && link::plan_uses_vectors(plan) {
         "inline SVG requires --cfg exact_vectors on Android"
+    } else if binds_unlinked_shapes(plan) {
+        "a bound SVG shape requires --cfg exact_bound_shapes on Android, and exact_bound_dashes for its dashes"
     } else if !(native && cfg!(exact_layout_motion)) && presentation::uses_layout_motion(plan) {
         "Android layout transitions require the layout motion presenter"
+    } else if cfg!(all(target_os = "android", not(exact_exit_motion)))
+        && link::plan_uses_exits(plan)
+    {
+        "Android -exact-exit-animation requires --cfg exact_native --cfg exact_exit_motion"
     } else if !(native && cfg!(exact_transforms)) && link::plan_uses_android_transforms(plan) {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
@@ -272,6 +291,7 @@ fn from_plan(
     let mut engine = {
         let mut links = exact_core_link::ANDROID_STYLES
             .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
+            .with_orientationlock(cfg!(exact_orientationlock))
             .with_wakelock(cfg!(exact_wakelock));
         #[cfg(exact_local_calls)]
         {

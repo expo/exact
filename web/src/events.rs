@@ -142,6 +142,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Transformrelease => Disposition::Lowered(Lowered { dom: "transformrelease", inline: false, carried: Carried::Fixed(TRANSFORM_RELEASE_ARGS), attachment: Attachment::Gesture }),
         E::Reorderdrop => Disposition::Lowered(Lowered { dom: "reorderdrop", inline: false, carried: Carried::Fixed(&["e.item", "e.before", "[e.from,e.to]"]), attachment: Attachment::Reorder }),
         E::Reachstart => Disposition::Lowered(Lowered { dom: "reachstart", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
+        E::Delete => Disposition::Refused("delete needs its own web delivery mechanism"),
         E::Reachend => Disposition::Lowered(Lowered { dom: "reachend", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
         E::Loadedmetadata => Disposition::Lowered(Lowered { dom: "loadedmetadata", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Durationchange => Disposition::Lowered(Lowered { dom: "durationchange", inline: false, carried: Carried::Fixed(MEDIA_DURATION_ARGS), attachment: Attachment::Media }),
@@ -324,6 +325,9 @@ pub(crate) fn on_node(
     }
     if kind == EventKind::Toggle && exact_core_plan::presentation::has_swipe(plan, &node) {
         return Err("the web has no swipe actions, so it reports no `toggle` for them. Remove `toggle` here and use explicit buttons".into());
+    }
+    if kind == EventKind::Error && exact_core_plan::file_input(plan, &node) {
+        return Err("the web copies no files for a file input, so it reports no `error` for one. Remove `error` here, and report a failed read where the app's web module reads the files".into());
     }
     if kind == EventKind::Load && node.node_type == exact_kernel_style::NodeType::Image as u8 {
         row.carried = Carried::Fixed(IMAGE_LOAD_ARGS);

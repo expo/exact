@@ -1077,17 +1077,20 @@ component App:
       box animation="none" gesture="pan"
       if busy:
         text "Leaving" -exact-exit-animation="pulse 200ms"
+        box -exact-exit-animation="pulse 200ms" gesture="pan"
+        text "Red" -exact-exit-animation=(busy ? "glow 200ms" : "none")
 "#;
     let warned = |command| {
         let out = run_app(command, source);
         assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-        let line = |f: &exact_diag::Diagnostic| {
+        let lines = |f: &exact_diag::Diagnostic| {
             assert_eq!(f.id, "check.warning", "{f:?}");
-            f.range.as_ref().unwrap().line
+            let places = f.range.iter().chain(f.related.iter().map(|loc| &loc.range));
+            places.map(|range| range.line).collect::<Vec<_>>()
         };
-        out.findings.iter().map(line).collect::<Vec<_>>()
+        out.findings.iter().map(lines).collect::<Vec<_>>()
     };
-    assert_eq!(warned("exact check android"), [16, 17, 21]);
+    assert_eq!(warned("exact check android"), [vec![16, 23], vec![17]]);
     assert!(warned("exact check ios").is_empty());
 }
 
@@ -1267,4 +1270,28 @@ fn android_hears_a_drag_end_and_the_other_hosts_name_it() {
         text.contains("`scrolldragstart`") && text.contains("Only Android"),
         "{text}"
     );
+}
+
+#[test]
+fn linux_check_accepts_a_stopped_key_and_no_stopped_press() {
+    for (handler, code) in [("keydown", 0), ("press", 1)] {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action stop:
+    last = "x"
+    stopPropagation()
+  view:
+    column:
+      button "Go" {handler}=stop
+      text last
+"#
+        );
+        let source = match handler {
+            "keydown" => source.replace("action stop:", "action stop(key: string):"),
+            _ => source,
+        };
+        let out = run_app("exact check linux", &source);
+        assert_eq!(out.exit_code, code, "{handler}: {:?}", out.findings);
+    }
 }

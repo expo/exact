@@ -1,4 +1,5 @@
 <!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+<!-- Published on exact.expo.dev. The toolchain ships this file without docs/site, so link to site pages as https://exact.expo.dev/docs/. -->
 
 # Build an app-owned module
 
@@ -92,7 +93,7 @@ prevents linking.
 The installed CLI uses the simulator SDK pinned by the toolchain.
 If you built the CLI from source, keep Git and the Exact checkout available.
 The first run prepares the SDK from that checkout, also with `--once`. Later
-runs [reuse it](../docs/site/pages/platforms/ios.md#run-the-app-in-the-simulator)
+runs [reuse it](https://exact.expo.dev/docs/platforms/ios#run-the-app-in-the-simulator)
 until Exact's source files, its revision, Xcode, Rust, the CLI or a build
 environment variable changes.
 
@@ -157,6 +158,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`documents`](#edit-documents-in-place-on-android) | Android | `storage.documents` | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
+| [`microphone`](#hear-the-microphone) | Android, web | `media.microphone` | None |
 | [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
@@ -164,6 +166,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
+| [`window-capture`](#capture-one-window) | macOS 15.2+ | `device.window-capture` | None |
 
 Import the members you use, for example
 `use { requestCamera, camera-preview } from "local/camera"`.
@@ -287,6 +290,83 @@ The module lists USB keyboards, and Bluetooth keyboards that the system
 is already connected to. It does not pair a Bluetooth keyboard, send MIDI or
 report pedals and other controllers.
 
+### Hear the microphone
+
+Run `exact module install microphone` for Android or web and add
+`media.microphone` to `grants` in `app.json`. For Android, also approve the
+permission there:
+
+```json
+"android": { "permissions": ["android.permission.RECORD_AUDIO"] }
+```
+
+The samples go to a function in `app.ts`, which returns the few values that
+Contract needs. The clap-along example
+([Contract](schema/src/local/install/microphone/clap-along.contract),
+[TypeScript](schema/src/local/install/microphone/clap-along.ts)) plays a take of
+the [audio module](#schedule-short-sounds) and shows how far into it each clap
+was. This function returns the peak of the new samples:
+
+```ts
+import { readMicrophone } from "local/microphone"
+
+export async function peak(): Promise<number> {
+  const { samples } = await readMicrophone({ overlapMs: 0 })
+  const sound = new DataView(samples.buffer, samples.byteOffset, samples.byteLength)
+  let peak = 0
+  for (let at = 0; at < sound.byteLength; at += 4) peak = Math.max(peak, Math.abs(sound.getFloat32(at, true)))
+  return peak
+}
+```
+
+- `openMicrophone(echoCancellation=…)` answers `granted`, `denied` or
+  `unavailable`. On the web it can also answer `paused`: the microphone is
+  open, but the browser holds the sound back, for example because no press
+  started the call. Read as after `granted`, and ask for another press if
+  the state stays `paused`. A call that a later one replaces, or that
+  `closeMicrophone()` ends, fails. Call it from a button press. On the web use
+  HTTPS or localhost. Choose `false` to score a performance. Gain control and noise
+  suppression are then off too, and the microphone also hears what the
+  speaker plays. `true` removes the app's own sound but changes and delays
+  the rest.
+- `readMicrophone({ overlapMs })` returns what was heard since the last read.
+  `samples` holds little-endian 32-bit floats from -1 to 1, in mono. There
+  are `sampleRate` of them in a second. Read the rate each time, since it
+  depends on the device.
+- `closeMicrophone()` lets the microphone go.
+
+`clockMs` is the time of the first sample on the clock of `startClockMs`
+from `transportTime()`. Sample `i` was heard at
+`clockMs + i * 1000 / sampleRate`. Subtract `startClockMs` to place it in the
+take. `clockMs` is `null` when there are no samples.
+
+A function in `app.ts` keeps nothing between calls. To follow a sound from one
+block into the next, ask for up to 1000 ms that you have already read with
+`overlapMs`. The first `repeated` samples of the block are those. Report only
+what begins after them.
+
+Two seconds of samples wait for a read. After that the oldest are left out and
+counted in `missed`. The samples of one block always follow each other without
+a gap, so a read can return fewer than are waiting. Read every 50 ms from a
+task and keep the `pending` test, as in the example.
+
+`state` is one of these:
+
+- `listening`: the microphone runs.
+- `paused`: the app is in the background, a call or another app has the
+  microphone, or its owner has switched it off. Keep reading. Sound comes
+  again when that ends. The next read still returns the samples from before
+  the pause, and no block joins them to later ones. On the web, samples that
+  nobody read before the sound came back are left out and counted in `missed`.
+- `closed`: the app has not opened the microphone, or it is gone. On the web,
+  unplugging it or taking back the permission closes it.
+
+The platform's own estimate of the delay is taken off, but not all of a
+speaker, a Bluetooth headset or a microphone is in it. That leaves a fixed
+offset. To measure it, play a few clicks through the speaker without echo
+cancellation, take the median of `heard - planned`, and subtract it from later
+scores. Measure again when the player changes the headset.
+
 ### Draw routes and areas on the web
 
 Run `exact module install maps` and `npm install --prefix modules/maps`
@@ -328,6 +408,50 @@ Use positive widths in CSS pixels and `#rrggbb` or `#rrggbbaa` colors.
 Higher `zIndex` paints later. Ties follow list order, polygons first.
 Each list needs unique, nonempty IDs. Keep the ID to edit an item and
 remove it from the list to hide it. Markers stay above both layers.
+
+### Capture one window
+
+Run `exact module install window-capture` and add `device.window-capture` to
+`grants` in `app.json`. Opening the stream shows the Mac's window picker.
+Turning off the resource or leaving the page stops capture.
+
+```contract
+use WindowCaptureState, windowCapture from "local/window-capture"
+
+component App:
+  state sharing = false
+  resource capture = windowCapture() when sharing as shape WindowCaptureState else empty()
+  action toggle:
+    sharing = !sharing
+  view:
+    column:
+      button (sharing ? "Stop" : "Choose a window") press=toggle
+      text capture.state
+      text capture.reason
+      text `Skipped ${capture.skipped}`
+```
+
+The stream reports `choosing`, `running`, `paused` or `ended`. A waiting frame
+adds one to `skipped` if a newer frame replaces it, the window goes blank
+or capture is suspended. A still picture leaves the count alone.
+When capture ends, `reason` is `cancelled`, `window-closed`,
+`stopped`, `invalid-selection`, `failed` or `unsupported`. Another start while
+the picker or capture is open ends with `busy`.
+
+Replace `FrameProbe()` in `macos/Provider.swift` with your own
+`WindowFrameConsumer` in the same module. Its `consume` method runs on a
+serial queue off the main thread. The capture time is a `CMTime`,
+the pixel format is BGRA and `validRect` is in pixels within the texture.
+When the window size stays the same for 100 ms, the stream adjusts the
+texture to match. During a drag, the image can be scaled to fit the
+previous texture. Check each frame's dimensions and read only `validRect`.
+
+Finish reading the texture before `consume` returns, or call `frame.keep()`
+to keep it without copying the pixels. A session can keep two frames at
+once. When both slots are full, `keep()` returns `nil` immediately. Treat
+the texture and `pixelBuffer` as read-only. Hold the `KeptWindowFrame`
+until the GPU or encoder finishes reading it, even if capture stops or the
+window changes size. Releasing the last reference frees the slot.
 
 ### Move the window and hold its shape
 
@@ -848,6 +972,9 @@ must be listed. An import used only for its type brings in no provider.
   An adapter for a push API must bound its own buffering and honor the
   declared delivery policy. Choose `latest-value`, `lossless(n)` or
   `loss-tolerant(n)`. Use a lossless source when every sample matters.
+  Except on the web, declare the resource of a stream in the root component.
+  `provide` its value there for a screen in an `outlet` to `inject`, or pass
+  it as a prop to a component inside a `for`.
   On every host but Linux and tvOS a stream can take arguments, as in
   `stream observeDeck(deck: string, search: string): DeckPage latest-value`.
 - A view has typed props, events with zero or one payload, and commands.
@@ -2845,21 +2972,26 @@ changes, a widget can call `events.intrinsicSize(width, height)` on Android,
 with positive dimensions in dp, or `events.intrinsicSize(size)` on iOS and
 macOS, with a `CGSize` in points. The host ignores stale mount updates.
 
-If an Android widget draws text, add the distance in dp from its top to the
-baseline of its first line, as in
-`events.intrinsicSize(width, height, firstBaseline)`. A row with
-`align-items="baseline"` then lines that text up with the text beside the
-widget.
+A widget that reports no size and gets none is 0 high on the native hosts, so
+nothing shows. To fill the space that is left with `flex=1`, give the `column`
+around it a height, such as `height="100%"` on the app's outermost `column`.
+`exact check` warns about a `flex=1` with no space to fill
+(`lower-view-no-height`).
 
-- The baseline must lie between 0 and the height, or the call throws an
-  `IllegalArgumentException`.
+If a widget draws text, add the distance from its top to the baseline of its
+first line, as in `events.intrinsicSize(width, height, firstBaseline)` on
+Android and `events.intrinsicSize(size, firstBaseline: baseline)` on iOS and
+macOS. A row with `align-items="baseline"` then lines that text up with the text
+beside the widget. [The recipe](../contract/reference/docs/recipes/native-views.md#line-up-a-native-view-with-text)
+shows how to measure it.
+
+- The baseline must lie between 0 and the height. Otherwise the call throws an
+  `IllegalArgumentException` on Android, and iOS and macOS ignore the report
+  and log why.
 - Report again when only the baseline changes, for example after a font
   change.
 - A call without a baseline clears the last one, and the row then uses the
   bottom edge of the widget.
-
-On iOS and macOS, `events.intrinsicSize` takes a size only, so such a row uses
-the bottom edge there.
 
 On Android, a widget is a view behind the page, seen through an opening cut
 in it. The opening also removes text, images and borders that come before the
@@ -3925,7 +4057,9 @@ and request it from a foreground `present` operation.
 For camera capture, supply a localized, nonblank purpose in
 `apple.permissions.NSCameraUsageDescription`. On Android, declare
 `android.permission.CAMERA` as a literal `uses-permission` in the package's
-`android/AndroidManifest.xml` and approve it in `android.permissions`.
+`android/AndroidManifest.xml` and approve it in the array
+`android.permissions` of `app.json`. The top-level `permissions`, with usage
+text for each name, is for the [standard packages](PACKAGES.md).
 Ask for access from the foreground request. For example, call
 `try await self.context.request(.camera, for: call)` in Swift or
 `context.requestPermission("android.permission.CAMERA")` in Kotlin.
