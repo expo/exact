@@ -85,7 +85,9 @@ pub(super) fn hooks(
         census.list_windows.measured_end,
     );
     row_hooks.window_scroll = census.list_windows.scroll;
-    row_hooks.page_events = crate::page_scroll::events(plan);
+    let list =
+        crate::list_window::document_lists(plan).any(|node| crate::page_scroll::hears(plan, &node));
+    row_hooks.page_events = crate::page_scroll::events(plan, list, after_scroll);
     row_hooks.after_scroll = after_scroll;
     row_hooks.window_margin = (census.list_windows.edge_margin, census.list_windows.margin);
     row_hooks.exits = census.motion.leaves_copies();

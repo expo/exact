@@ -679,7 +679,7 @@ pub(crate) fn runtime_for_plan(
             hover_record: hover_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
-            page_events: crate::page_scroll::events(plan),
+            page_events: crate::page_scroll::events(plan, false, false),
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
         },
@@ -1044,9 +1044,9 @@ fn runtime_for(
         }
         out.push_str("return;}");
     }
-    if !hooks.page_events.is_empty() {
-        removal.push_str(&hooks.page_events);
-        out.push_str("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&n.hasAttribute('data-exact-scroll-document'))attachPage(n,row.event[0],run);");
+    if let Some((script, taken)) = &hooks.page_events {
+        removal.push_str(script);
+        out.push_str(&format!("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&({taken}))attachPage(n,row.event[0],run);"));
     }
     // A row that left the page hears that it closed, so its script takes the action itself.
     out.push_if(
@@ -1055,7 +1055,9 @@ fn runtime_for(
     );
     if kinds.contains(&EventKind::Scrollend) {
         // Deliver the last coalesced scroll offset before the end event.
-        out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");
+        out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>{requestAnimationFrame(()=>run(e))");
+        out.push_if(hooks.after_scroll, ";viewportAfterScroll()");
+        out.push_str("});return;}");
     }
     if kinds.contains(&EventKind::Scrollsnapchange) {
         removal.push_str(&compact_script(include_str!("snap-change.js")));

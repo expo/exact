@@ -700,6 +700,12 @@ pub(crate) fn holds_end(plan: &Plan) -> bool {
     windows(plan).values().any(|w| w.hold != 0)
 }
 
+/// The lists that the window scrolls.
+pub(crate) fn document_lists<'a>(plan: &'a Plan) -> impl Iterator<Item = NodesRow> + 'a {
+    let lists = windows(plan).iter().filter(|(_, window)| window.document);
+    lists.map(|(&site, _)| plan.node(NodesId(site as u32)))
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !windows(plan).is_empty()
 }
