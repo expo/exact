@@ -313,7 +313,19 @@ impl NavPlace {
         }
         if has("navigationKey") {
             let shown = match self {
-                NavPlace::InRoot(p, _) => p.join(" > "),
+                NavPlace::InRoot(p, _) => {
+                    // The author wrote the `outlet`, not the key it gives each screen.
+                    let given = |a: &&Attr| a.name == "navigationKey" && a.written == crate::IMPLIED;
+                    if let Some(key) = attrs.iter().find(given) {
+                        let (root, inside) = (&p[0], p.join(" > "));
+                        return err(
+                            "lower-route-place",
+                            format!("the `outlet` that draws this `{tag}` is inside `{inside}`, where no host finds its screens. Put the `outlet` directly in `{root}`. Only an app with tabs has a box around it, beside a `role=\"tablist\"` whose tabs name their panels in `aria-controls`"),
+                            key.span,
+                        );
+                    }
+                    p.join(" > ")
+                }
                 // @ref LLP 1116.020 D2 — 's contacts took its add sheet out of the
                 // tab's stack and drew it beside the tabs: no host presented it, and its
                 // header sat under the status bar with Save and Cancel dead.

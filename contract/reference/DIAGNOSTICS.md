@@ -3306,7 +3306,7 @@ component App:
 ```
 
 ```text
-4:5 [type-motion] `motion(transition="none")` is the one form: the changes that this action makes show at once, and the next action plays each element's own `transition` again
+4:5 [type-motion] `motion` has two forms: `motion(transition="none")` shows the changes of this action at once, and `motion("card", then=advance)` runs `action advance` when the element with that `id` has finished the motion that this action starts
 ```
 
 ### `type-named-argument`
@@ -9565,6 +9565,20 @@ component A:
 `…` has no plan type
 ```
 
+### `lower-view-no-height`
+
+```contract
+component App:
+  view:
+    column flex=1:
+      text "Results"
+      result-rows width="100%" flex=1
+```
+
+```text
+5:7 warning [lower-view-no-height] this module's view grows in a parent that is as tall as its content, so there is no space to fill and nothing shows unless the module reports a size. Write a `height` in place of `flex`, or give each box around it a height, such as `height="100%"`
+```
+
 ### `lower-virtualized-list-slot`
 
 ```contract
@@ -10767,7 +10781,7 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `event-stream-target`
 
 ```text
-Only web, iOS and macOS builds read event_streams. For Android, Linux, Windows or a terminal, remove the declaration and read a separate source that answers once.
+Only web, iOS, macOS, Linux and Windows builds read event_streams. For Android or a terminal, remove the declaration and read a separate source that answers once.
 ```
 
 ### `focus-within-target`
@@ -12024,7 +12038,9 @@ rename the `…` router; the snapshot reader reserves that binding for entry dat
 
 ### `snapshot-refresh`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+widget …: `refresh` names `…` of the root component; give it the type `{ date: number, props: … }[]`, with the date in Unix milliseconds
+```
 
 ### `snapshot-request`
 

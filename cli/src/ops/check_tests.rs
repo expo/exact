@@ -241,9 +241,9 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
             "widgets": [{"kind": "next", "component": "Next", "props": "NextProps", "refresh": "next",
                 "families": ["systemSmall"], "preview": {"set": "Set 1"}}]}"#,
     );
-    let source = |view: &str| {
+    let source = |next: &str, view: &str| {
         let text = format!(
-            "component Gym\n  view\n    text \"Gym\"\ntype NextProps = {{ set: string }}\ncomponent Next\n  props\n    set: string\n  view\n    {view}\n"
+            "type NextProps = {{ set: string }}\ntype Entry = {{ date: number, props: NextProps }}\ncomponent Gym\n  state set = \"Set 1\"\n  {next}\n  view\n    text set\ncomponent Next\n  props\n    set: string\n  view\n    {view}\n"
         );
         write("app.contract", &text);
     };
@@ -251,8 +251,10 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
         let args: Vec<_> = cmd.split_whitespace().map(str::to_string).collect();
         crate::run(&args, app.path()).findings
     };
-    source("text set");
-    assert!(run("check ios --strict").is_empty());
+    let next = "derive next = [Entry(date=0, props=NextProps(set=set))]";
+    source(next, "text set");
+    let findings = run("check ios --strict");
+    assert!(findings.is_empty(), "{findings:?}");
     for (cmd, said) in [
         (
             "check android",
@@ -271,12 +273,47 @@ fn a_widget_is_checked_for_the_iphone_and_other_hosts_name_the_build_that_has_it
         let named = findings.iter().any(|f| f.message.contains(said));
         assert!(named, "{cmd}: {findings:?}");
     }
-    source("video \"set.mp4\"");
+    for (next, said) in [
+        ("derive other = 1", "it shows only the app's name"),
+        (
+            "derive next = set",
+            "`{ date: number, props: NextProps }[]`",
+        ),
+    ] {
+        source(next, "text set");
+        let findings = run("check ios");
+        assert!(
+            matches!(&findings[..], [one] if one.message.contains(said)),
+            "{next}: {findings:?}"
+        );
+    }
+    // These two products link another session, which saves nothing.
+    let warned = |collection| {
+        let manifest = contract::Manifest::read(app.path()).unwrap();
+        let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+        let findings = widgets(app.path(), &manifest, &plan, collection).unwrap();
+        findings.into_iter().map(|f| f.message).collect::<String>()
+    };
+    source(next, "text set");
+    assert_eq!(warned(false), "");
+    assert!(warned(true).contains("An app with a collection"));
+    std::fs::create_dir(app.path().join("data")).unwrap();
+    write("data/Cargo.toml", "");
+    assert_eq!(warned(false), "");
+    let text = std::fs::read_to_string(app.path().join("app.contract")).unwrap();
+    let canvas = text.replacen(
+        "    text set\n",
+        "    canvas surface=tile width=40 height=40\n",
+        1,
+    );
+    write("app.contract", &canvas);
+    assert!(warned(false).contains("An app with canvas drawers"));
+    source(next, "video \"set.mp4\"");
     let findings = run("check ios");
     let range = findings[0].range.as_ref().unwrap();
     assert_eq!(
         (range.file.as_str(), range.line),
-        ("app.contract", 9),
+        ("app.contract", 12),
         "{findings:?}"
     );
 }
