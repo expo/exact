@@ -1,7 +1,7 @@
 //! Local documents (LLP 1253.002 D1 and D4 and LLP 1231.000 D20).
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_core_plan::FRAME_EVENTS;
-use exact_plan::EventKind::{Close, Load, Message, Navigate};
+use exact_plan::EventKind::{Close, Load, Message, Navigate, Newwindow};
 use exact_plan::{BindingKind, EventKind, Opcode, Plan, StrId};
 use std::{fs, path::Path};
 
@@ -351,14 +351,28 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
             r#"takes `message=` only from the web pages that the app trusts. Name their origins, as in messageOrigins="https://pay.example.com""#,
         ));
     }
-    let events = [&FRAME_EVENTS[..], &[Message]].concat();
+    if partition.is_none() && exact_core_plan::handles(plan, &node, Newwindow) {
+        return Err(refuse(
+            r#"opens no window without storage of its own. Add a `partition`, or remove `newwindow=`"#,
+        ));
+    }
+    let events = [&FRAME_EVENTS[..], &[Message, Newwindow]].concat();
     let page = frame(plan, node, &events, true, refuse)?;
     if page.navigates && vetoes(plan, node) {
         return Err(refuse(FOLLOWS));
     }
-    if partition.is_some_and(|name| !name.is_some_and(kept)) {
+    let mut names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
+    let mut unkept = false;
+    names.any(|b| {
+        binding_closed_values(plan, &b, |name| {
+            unkept |= name.as_str().and_then(kept).is_none();
+            Some(())
+        });
+        unkept
+    });
+    if unkept {
         return Err(refuse(
-            r#"keeps the cookies and storage of a partition across launches. Write its name as a literal after `persist:`, as in partition="persist:work". A name has 1 to 64 of A-Z a-z 0-9 . _ -"#,
+            r#"keeps the cookies and storage of a partition across launches. Write its name after `persist:`, as in partition="persist:work". A name has 1 to 64 of A-Z a-z 0-9 . _ -"#,
         ));
     }
     if let Some(origins) = origins {
@@ -410,9 +424,9 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     Ok(())
 }
 
-/// Whether the partition outlives the app. AndroidX WebKit writes every profile to storage.
-fn kept(partition: &str) -> bool {
-    partition.strip_prefix("persist:").is_some_and(|name| {
+/// The name of a partition that outlives the app. AndroidX WebKit writes every profile to storage.
+pub fn kept(partition: &str) -> Option<&str> {
+    partition.strip_prefix("persist:").filter(|name| {
         matches!(name.len(), 1..=64)
             && name
                 .bytes()

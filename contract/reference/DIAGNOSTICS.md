@@ -1022,6 +1022,12 @@ component A:
 5:12 [syntax-method-shadowed] rename this file's `trim`: `.trim(…)` is the built-in method, as in TypeScript, where a function named `trim` never replaces it
 ```
 
+### `syntax-migrate-fit`
+
+```text
+Replace `-exact-fit` with `text-fit` and make each value `none` or `shrink` with a minimum size such as `shrink 50%`.
+```
+
 ### `syntax-migrate-press`
 
 ```text
@@ -4681,7 +4687,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`

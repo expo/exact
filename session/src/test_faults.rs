@@ -649,14 +649,22 @@ impl Table {
 
     /// Only the enclosing TypeScript call has an engine ticket to record in `hits`.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    pub(super) fn local_reply(&mut self, source: &str) -> Result<Vec<u8>, CallFailure> {
+    pub(super) fn local_reply(
+        &mut self,
+        source: &str,
+        provider: bool,
+    ) -> Option<Result<Vec<u8>, CallFailure>> {
+        // A depleted fixture still owns its operation.
+        if provider && !self.calls.contains_key(source) {
+            return None;
+        }
         let Some((armed, name)) = self.lookup(Release::Call(source)) else {
-            return Err(self.missing_module(source));
+            return Some(Err(self.missing_module(source)));
         };
         let Reply::Called(result) = armed.take(name) else {
             unreachable!("a call fixture always returns a call reply")
         };
-        result
+        Some(result)
     }
 
     /// Reply to a request from `app.ts`. The function waits for the reply, so a request with

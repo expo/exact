@@ -452,7 +452,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
         }
         if selected.worker_engine && selected.dialogs {
             header.push_str(
-                "int32_t exact_worker_set_presented_dialogs(void *, const uint32_t *, size_t);\n",
+                "int32_t exact_worker_set_presented_dialogs(void *, const uint32_t *, size_t, const void *);\n",
             );
             swift.push_str(include_str!("../swift/WorkerDialogs.swift"));
         } else if commands {
