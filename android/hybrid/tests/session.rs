@@ -1260,11 +1260,11 @@ mod scroll_end;
 #[path = "session/scroll_drag.rs"]
 mod scroll_drag;
 
+#[path = "session/scroll_zoom.rs"]
+mod scroll_zoom;
 #[cfg(exact_native)]
 #[path = "session/snap_change.rs"]
 mod snap_change;
-#[path = "session/scroll_zoom.rs"]
-mod scroll_zoom;
 
 #[cfg(all(exact_native, exact_android_placement, exact_geometry_observers))]
 #[path = "session/visible_keys.rs"]
