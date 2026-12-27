@@ -136,6 +136,124 @@ fn seeded_picker_shares_input_then_change_and_rechecks_after_input() {
     }
 }
 
+const STEPS: &str = r#"component Steps:
+  state start = "09:05"
+  state week = "2026-12-07"
+  view:
+    column:
+      input type="time" bind=start min="09:05" step="900" aria-label="Quarters"
+      input type="time" bind=start step="5400" aria-label="Midnight"
+      input type="time" bind=start min="22:30" max="02:00" step="3600" aria-label="Night"
+      input type="time" bind=start step="90" aria-label="Seconds"
+      input type="time" bind=start step="any" aria-label="Any"
+      input type="date" bind=week min="2026-12-07" step="7" aria-label="Mondays"
+      input type="date" bind=week step="2" aria-label="Epoch"
+"#;
+
+fn steps() -> Host<(), impl Http> {
+    let plan = contract::compile(STEPS).unwrap();
+    let mut host: Host = Host::boot(plan, "/", (), (), (400, 500)).unwrap();
+    host.frame().unwrap();
+    host
+}
+
+#[test]
+fn seeded_picker_counts_steps_from_the_minimum() {
+    let frame = controls(&steps());
+    for (name, on, off) in [
+        (
+            "Quarters",
+            &["09:05", "09:20", "23:50", ""][..],
+            &["09:15", "09:21"][..],
+        ),
+        (
+            "Midnight",
+            &["00:00", "01:30", "09:00"],
+            &["01:00", "09:05"],
+        ),
+        (
+            "Night",
+            &["22:30", "23:30", "00:30", "01:30"],
+            &["23:00", "00:00"],
+        ),
+        ("Seconds", &["00:00", "00:03"], &["00:01", "00:02"]),
+        ("Any", &["09:07"], &[]),
+        (
+            "Mondays",
+            &["2026-12-07", "2026-12-14", "2027-01-04"],
+            &["2026-12-08", "2027-01-01"],
+        ),
+        // 1970-01-01 is a step.
+        (
+            "Epoch",
+            &["1970-01-01", "1970-01-03", "1969-12-30"],
+            &["1970-01-02"],
+        ),
+    ] {
+        let (_, picker) = selected(&frame, name);
+        for text in on {
+            assert!(picker.accepts(text), "{name} {text}");
+        }
+        for text in off {
+            assert!(!picker.accepts(text), "{name} {text}");
+        }
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_picker_confirms_only_a_choice_on_a_step() {
+    let frame = controls(&steps());
+    for (name, off, on, help) in [
+        ("Quarters", "09:15", "09:20", "From 09:05, every 15 minutes"),
+        (
+            "Mondays",
+            "2026-12-08",
+            "2026-12-14",
+            "From 2026-12-07, every 7 days",
+        ),
+    ] {
+        let control = frame.iter().find(|c| c.name == name).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let field = forms::picker::Field::new(control.target, tx);
+        let parent = Window::new();
+        parent.set_child(Some(&field.button));
+        field.update(control, control.picker.as_ref().unwrap());
+        parent.present();
+        let items = widgets(open(&field.button, &parent).upcast_ref());
+        let label = items
+            .iter()
+            .find_map(|w| w.downcast_ref::<Label>())
+            .unwrap();
+        assert!(label.text().ends_with(help), "{}", label.text());
+        let entry = items
+            .iter()
+            .find_map(|w| w.downcast_ref::<Entry>())
+            .unwrap();
+        let mut buttons = items.iter().filter_map(|w| w.downcast_ref::<Button>());
+        let apply = buttons
+            .find(|b| b.label().as_deref() == Some("Apply"))
+            .unwrap();
+        for (text, valid) in [(off, false), (on, true)] {
+            if let Some(calendar) = items
+                .iter()
+                .find_map(|w| w.downcast_ref::<gtk4::Calendar>())
+            {
+                let noon = glib::DateTime::from_iso8601(&format!("{text}T12:00:00Z"), None);
+                calendar.select_day(&noon.unwrap());
+            } else {
+                entry.set_text(text);
+            }
+            assert_eq!(entry.text(), text);
+            assert_eq!(apply.is_sensitive(), valid, "{text}");
+            apply.emit_clicked();
+        }
+        let sent: Vec<_> = rx.try_iter().collect();
+        assert!(matches!(&sent[..], [Action::Pick(_, _, text)] if text == on));
+        parent.close();
+    }
+}
+
 fn open(button: &Button, parent: &Window) -> Window {
     button.emit_clicked();
     let mut dialogs = Window::list_toplevels()

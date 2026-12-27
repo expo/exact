@@ -146,7 +146,12 @@ fn draft(parent: &Window, field: Arc<Picker>, target: Target, tx: Sender<Action>
         .placeholder_text(format)
         .activates_default(true)
         .build();
-    let help = limits(&field);
+    let mut help = limits(&field);
+    if let Some(step) = field.step {
+        let unit = if date { "days" } else { "minutes" };
+        let comma = if help.is_empty() { "" } else { ", " };
+        help += &format!("{comma}every {step} {unit}");
+    }
     let label = if help.is_empty() {
         format.to_owned()
     } else {

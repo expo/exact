@@ -508,7 +508,7 @@ The iOS and macOS pickers count minutes from the hour, so a `step` has to divide
 
 The iOS, macOS and Android pickers offer every day of a date input. `exact check` refuses a date `step` other than `"1"` there (`host.ios.date-step`, `host.macos.date-step`, `host.android.date-step`). For Mondays only, use a `select` with those days, or check the day in the action.
 
-A browser accepts a typed time between two steps, so check the value in the action there. Linux offers every minute.
+A browser accepts a typed time between two steps, so check the value in the action there. The Linux picker lists every minute and every day, names the step above them, and lets a person apply only a time or a date on a step. It takes a date `step` in days, so `min="2026-12-07" step="7"` allows Mondays. Without a `min`, the days count from 1970-01-01.
 
 ### Choose a colour
 

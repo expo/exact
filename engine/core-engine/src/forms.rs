@@ -41,6 +41,8 @@ mod desktop {
         pub value: String,
         pub min: Option<String>,
         pub max: Option<String>,
+        /// The days or minutes between two choices, counted from `min`, 1970-01-01 or midnight.
+        pub step: Option<i64>,
         pub read_only: bool,
         site: u32,
         row: Option<exact_core::keyed::Scalar>,
@@ -53,6 +55,7 @@ mod desktop {
                 let limit = match id {
                     PropId::Min => &self.min,
                     PropId::Max => &self.max,
+                    PropId::Step => return self.step,
                     _ => return None,
                 };
                 time_units(self.kind, limit.as_deref()?)
@@ -64,7 +67,7 @@ mod desktop {
         CoreEngine<DATA, EDITS, ROUTES, SELECT>
     {
         pub fn picker(&self, node: u32) -> Option<Picker> {
-            use crate::input::controls::time_units;
+            use crate::input::controls::{step_units, time_units};
             use exact_core::scene_delta::columns::Value;
             let target = self.form_target(node)?;
             let session = self.session.as_ref()?;
@@ -94,7 +97,10 @@ mod desktop {
                     .unwrap_or_default(),
                 min,
                 max,
-                read_only: properties.flag(PropId::Editable as u16) == Some(false),
+                step: text(PropId::Step).and_then(|s| step_units(kind, &s)),
+                // In HTML, `readonly` does not apply to a colour.
+                read_only: kind != Kind::Color
+                    && properties.flag(PropId::Editable as u16) == Some(false),
                 site: session.node_site(slot)?.0,
                 row: session
                     .core()
