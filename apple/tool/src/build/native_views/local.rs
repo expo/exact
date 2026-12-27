@@ -54,7 +54,7 @@ pub struct Packages {
     pub views: bool,
     pub calls: bool,
     pub background_calls: bool,
-    /// A tap on a reminder can open a page.
+    /// A notification tap can open a page.
     pub(in crate::build) reminder_paths: bool,
     /// Swift that runs the providers granted `app.launch`.
     launch: String,
@@ -550,6 +550,7 @@ fn resolve_packages(
         }
         result.receipt = Some(serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?);
     }
+    result.reminder_paths |= result.push_notifications();
     Ok(result)
 }
 
@@ -756,11 +757,26 @@ impl Packages {
     pub(in crate::build) fn link_notifications(
         &self,
         sandbox: bool,
+        plan: &Plan,
+        quiet: bool,
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) {
         let folder = root().join("modules/packages/notifications/swift");
         if self.reminder_paths {
+            let policy = if self.push_notifications() {
+                quiet.to_string()
+            } else {
+                "nil".into()
+            };
+            writeln!(registry, "let exactQuietPushWhenShown: Bool? = {policy}").unwrap();
+            let fallback = plan
+                .routes
+                .iter()
+                .position(|r| r.notfound)
+                .map_or_else(|| "nil".into(), |i| (i + 1).to_string());
+            writeln!(registry, "let exactPushRoutes = {}", plan.router.is_some()).unwrap();
+            writeln!(registry, "let exactPushNotFound: UInt32? = {fallback}").unwrap();
             sources.push(folder.join("ReminderTap.swift"));
             // `ModuleLaunch.swift` has the one launch method of the app delegate.
             if !self.launches() {

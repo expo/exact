@@ -45,7 +45,7 @@ fn only_an_app_with_a_reminder_path_links_the_tap() {
         let mut packages = ios(&plan, app.path()).unwrap();
         packages.launch = launch.into();
         let mut sources = Vec::new();
-        packages.link_notifications(true, &mut String::new(), &mut sources);
+        packages.link_notifications(true, &plan, false, &mut String::new(), &mut sources);
         let names: Vec<_> = sources.iter().filter_map(|p| p.file_name()).collect();
         assert_eq!(names, expected);
     }
@@ -217,6 +217,11 @@ component App:
         };
         let package = ios(&plan, app.path()).unwrap();
         assert!(package.push_notifications());
+        let mut sources = Vec::new();
+        let mut registry = String::new();
+        package.link_notifications(true, &plan, false, &mut registry, &mut sources);
+        assert!(sources.iter().any(|s| s.ends_with("ReminderTap.swift")));
+        assert!(registry.contains("exactQuietPushWhenShown: Bool? = false"));
         assert_eq!(package.operations.len(), if local { 3 } else { 2 });
         assert!(package
             .operations
@@ -228,5 +233,46 @@ component App:
             .err()
             .unwrap()
             .contains("notifications.push"));
+    }
+}
+
+#[test]
+fn quiet_push_requires_routes_and_an_ios_target() {
+    let app = tempfile::tempdir().unwrap();
+    let entry = app.path().join("app.contract");
+    let manifest = app.path().join("app.json");
+    let source = "component App:\n  view:\n    text \"Inbox\"\n";
+    let routes = "routes nav:\n  home \"/\"\n";
+    let mut json = serde_json::json!({
+        "app":{"id":"dev.exact.reader","name":"Reader"},
+        "quiet_push_when_shown":true
+    });
+    fs::write(&manifest, json.to_string()).unwrap();
+    for (prefix, host, fix) in [
+        ("", "ios", "Declare routes"),
+        (routes, "android", "Only iOS"),
+        (routes, "macos", "Only iOS"),
+        (routes, "web", "Only iOS"),
+    ] {
+        fs::write(&entry, format!("{prefix}{source}")).unwrap();
+        let errors = contract::compile_path_ported_for_target(&entry, host)
+            .err()
+            .unwrap();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("quiet_push_when_shown") && e.message.contains(fix)),
+            "{errors:?}"
+        );
+    }
+    for enabled in [true, false] {
+        json["quiet_push_when_shown"] = enabled.into();
+        fs::write(&manifest, json.to_string()).unwrap();
+        let plan = contract::compile_path(&entry).unwrap();
+        let package = ios(&plan, app.path()).unwrap();
+        let mut registry = String::new();
+        let mut sources = Vec::new();
+        package.link_notifications(true, &plan, enabled, &mut registry, &mut sources);
+        assert!(sources.is_empty() && registry.is_empty());
     }
 }

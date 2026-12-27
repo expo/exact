@@ -1252,8 +1252,13 @@ fn build_at(
         hooks.select_list_paint(&plan, dynamic_core || ordinary_resident, &mut sources);
         sources.element_actions();
         let sandbox = simulator || development;
-        own.packages
-            .link_notifications(sandbox, &mut registry, &mut sources);
+        own.packages.link_notifications(
+            sandbox,
+            &plan,
+            manifest.json["quiet_push_when_shown"] == true,
+            &mut registry,
+            &mut sources,
+        );
         hooks.emit(&mut registry);
         own.link_companions(app_dir, &manifest, &plan, &mut registry, &mut sources)?;
         let haptic_commands = own.select_haptic_commands(&plan, &hooks);

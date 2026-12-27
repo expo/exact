@@ -343,6 +343,31 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
 
     let seeds = [
         (
+            "entry.route == fallback",
+            "entry.route != fallback",
+            "unknown route hidden",
+        ),
+        (
+            "$0 != \"#\"",
+            "$0 != \"#\" && $0 != \"?\"",
+            "different query hidden",
+        ),
+        (
+            "UIApplication.shared.applicationState == .active,",
+            "",
+            "inactive app hid a push",
+        ),
+        (
+            "completion(quietPush(path, enabled: enabled) ? [] : show)",
+            "completion(quietPush(path, enabled: enabled) ? show : show)",
+            "active window missed a push",
+        ),
+        (
+            "guard enabled, UIApplication.shared.applicationState",
+            "guard UIApplication.shared.applicationState",
+            "default hid a push",
+        ),
+        (
             "  UNUserNotificationCenter.current().delegate = app\n",
             "",
             "no delegate heard the tap",
@@ -368,8 +393,8 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
             "the connection lost its tap",
         ),
         (
-            "actionIdentifier == UNNotificationDefaultActionIdentifier,\n",
-            "",
+            "guard actionIdentifier == UNNotificationDefaultActionIdentifier,\n",
+            "guard ",
             "another action opened a page",
         ),
         (
@@ -383,8 +408,8 @@ fn a_reminder_opens_its_page_once_for_each_delivery() {
             "a foreign notification opened a page",
         ),
         (
-            "if response.exactReminderPath != nil,",
-            "if request.content.userInfo[\"exact.tapUrl\"] != nil,",
+            "|| response.exactReminderPath != nil,",
+            "|| request.content.userInfo[\"exact.tapUrl\"] != nil,",
             "`onTap` missed a response",
         ),
         (

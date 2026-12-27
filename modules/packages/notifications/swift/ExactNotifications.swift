@@ -406,7 +406,9 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     withCompletionHandler completionHandler:
       @escaping @Sendable (UNNotificationPresentationOptions) -> Void
   ) {
-    if let shown = presentation(of: notification.request.identifier) {
+    if !(notification.request.trigger is UNPushNotificationTrigger),
+      let shown = presentation(of: notification.request.identifier)
+    {
       completionHandler(shown)
     } else if let prior,
       prior.responds(
@@ -428,7 +430,8 @@ public final class ExactNotificationsCenterRouter: NSObject, UNUserNotificationC
     withCompletionHandler completionHandler: @escaping @Sendable () -> Void
   ) {
     let request = response.notification.request
-    if response.exactReminderPath != nil, let reminderDelegate,
+    if request.trigger is UNPushNotificationTrigger || response.exactReminderPath != nil,
+      let reminderDelegate,
       reminderDelegate.responds(
         to: #selector(Self.userNotificationCenter(_:didReceive:withCompletionHandler:)))
     {
