@@ -466,6 +466,19 @@ pub fn apple_access(
             }
         }
         let name = approved_capability(&manifest, id, grant)?;
+        if let Some(group) = install::group_id(name) {
+            if target != Target::Ios
+                || !manifest["host"]["ios"]["appGroups"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id == group))
+            {
+                return Err(format!(
+                    "{id} needs {name}. Add \"{group}\" to host.ios.appGroups in app.json."
+                )
+                .into());
+            }
+        }
+
         result.names.push(name.clone());
         let keys: &[&'static str] = match name.as_str() {
             "auth.redirect" => {

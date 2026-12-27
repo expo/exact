@@ -63,7 +63,7 @@ object BoundShapesTest {
         val farthest = limits.getFloat() - 12
         val widest = limits.getFloat()
         val first = baked.getInt(4)
-        val second = baked.getInt(12 + baked.getInt(8))
+        val (second, colored) = generateSequence(4) { it + 8 + baked.getInt(it + 4) }.drop(1).take(2).map(baked::getInt).toList()
         val renderer = ExactVectorRenderer(AssetManager::class.java.getConstructor(File::class.java).newInstance(dir))
 
         fun draw(root: Int, vararg parts: Part, hardware: Boolean = false): List<Drawn> {
@@ -103,6 +103,9 @@ object BoundShapesTest {
         for (radius in listOf(4f, 6f)) {
             same(radius, draw(second, Part(1, radius), hardware = true).single().radius, "an icon draws its new shape")
         }
+
+        // Android shows the new color of an `svg` at once.
+        same(2f, draw(colored, Part(1, width = 2f, opacity = 1f)).last().width, "a drawing with a transition of its color")
 
         val whole = tail(first, listOf(Part(1, outline = wire)))
         val dashed = tail(first, listOf(Part(1, outline = wire, dashes = floatArrayOf(4f, 2f))))

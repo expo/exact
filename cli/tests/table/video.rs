@@ -81,7 +81,11 @@ fn native_video_checks_every_unsupported_binding() {
     let options = [BROWSER, PLAYER].concat();
     for host in ["ios", "macos", "android"] {
         let mut options = options.clone();
-        options.retain(|option| !option.starts_with("disablepicture"));
+        options.retain(|option| {
+            !option.starts_with("disablepicture")
+                && (host == "android"
+                    || !(option.starts_with("startTime") || option.starts_with("endTime")))
+        });
         refused(host, &options);
         let playback = "muted=true loop=true playsinline=true autoplay=true paused=off volume=0.5 playbackRate=1.25 currentTime=2";
         let out = check(host, &[playback]);
@@ -95,6 +99,36 @@ fn a_video_can_keep_the_system_from_floating_it() {
         for value in ["true", "false", "off"] {
             let out = check(host, &[&format!("disablepictureinpicture={value}")]);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn a_video_plays_a_part_of_its_file_on_apple() {
+    for host in ["ios", "macos"] {
+        for options in [
+            "startTime=1",
+            "endTime=2.5",
+            "startTime=1 endTime=2 loop=true",
+        ] {
+            let out = check(host, &[options]);
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        }
+    }
+}
+
+#[test]
+fn desktop_video_refusals_name_the_part_and_its_remedy() {
+    for host in ["linux", "windows"] {
+        let out = check(host, &["startTime=1", "endTime=2"]);
+        assert_eq!(out.exit_code, 1, "{host}: {:?}", out.findings);
+        for (name, line) in [("startTime", 5), ("endTime", 6)] {
+            let found = out.findings.iter().any(|f| {
+                f.message.contains(name)
+                    && f.message.contains("Remove")
+                    && f.range.as_ref().is_some_and(|r| r.line == line)
+            });
+            assert!(found, "{host}: {name}: {:?}", out.findings);
         }
     }
 }

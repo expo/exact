@@ -1306,7 +1306,7 @@ impl Loader<'_, '_> {
                     || !reader.operations.contains_key(name)
                     || refused
                     || linked && host == "linux"
-                    || crate::module_targets::clipboard_refusal(reader.name, name, host).is_some()
+                    || crate::module_targets::call_refusal(reader.name, name, host).is_some()
                 {
                     continue;
                 }
