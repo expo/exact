@@ -73,7 +73,7 @@ final class MacFileDrops {
       exit(nil)
       begin()
     }
-    guard sender.draggingSource == nil, sender.draggingSourceOperationMask.contains(.copy)
+    guard sender.draggingSourceOperationMask.contains(.copy)
     else {
       exit(sender)
       return nil

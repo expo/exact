@@ -369,6 +369,10 @@ pub(super) struct SwiftHooks {
     pub undo_button: bool,
     pub pad_buttons: bool,
     pub press_detail: bool,
+    pub key_target: bool,
+    pub press_pointer: bool,
+    pub key_caps: bool,
+    pub press_caps: bool,
     pub apple_backdrop: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -423,6 +427,7 @@ pub(super) struct SwiftHooks {
     /// An element flies between a page and the page beneath it.
     pub shared_elements: bool,
     pub drag_links: bool,
+    pub drag_files: bool,
     pub local_drops: bool,
     pub file_drops: bool,
     pub images: bool,
@@ -508,6 +513,7 @@ pub(super) struct SwiftHooks {
     pub scroll_touch: bool,
     pub pinned_headers: bool,
     pub grouped_rows: bool,
+    pub sidebar_counts: bool,
     pub delete_rows: bool,
     pub swipe_actions: bool,
     pub chrome_badges: bool,
@@ -592,6 +598,8 @@ pub(super) struct SwiftHooks {
     pub window_split_acceptance: bool,
     pub tier2_text: bool,
     pub tier2_stress_lab: bool,
+    /// Whether the canonical renderer draws the pages (LLP 1172.023.007).
+    pub canonical: bool,
 }
 
 // A resident session keeps its turn records inside the constructor.
@@ -767,6 +775,11 @@ impl SwiftHooks {
             } else if self.scroll_timelines {
                 *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
+        }
+        if self.owner.scroll_drag_end {
+            let _ = writeln!(out, "typealias DragScrollBase = {scroll}");
+            out.push_str(include_str!("../../../scroll/DragScroll.swift"));
+            scroll = "DragScroll";
         }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
         if self.row_recycle && (self.owner.scroll_completion || universal) {

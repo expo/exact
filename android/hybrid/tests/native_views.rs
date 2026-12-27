@@ -991,7 +991,8 @@ class GestureController : CanvasGestureState() {
     fun reorderAvailableActions(id: Int): Array<String>? = null
     fun performReorderAction(id: Int, kind: Int, target: Long): Boolean = false
 }
-class ExactCanvasView(context: android.content.Context) : android.view.View(context) {
+typealias SurfaceCanvas = android.view.View
+class ExactCanvasView(context: android.content.Context) : InterestCanvas(context) {
     override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.isFocusable = true
@@ -1098,6 +1099,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/controls/Spinbutton.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/ButtonValue.kt"))
             .arg(root.join("app/src/main/java/exact/android/controls/StateWords.kt"))
+            .arg(root.join("app/src/main/java/exact/android/InterestStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/DescriptionStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/StatusBarStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FieldLengthStub.kt"))
@@ -1130,6 +1132,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(root.join("app/src/main/java/exact/android/ScrollDragsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/TileReorderStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/SnapChangesStub.kt"))
+            .arg(root.join("app/src/main/java/exact/android/PinchesStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/KeySurfaceStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/EventFactsStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/FocusPairsStub.kt"))

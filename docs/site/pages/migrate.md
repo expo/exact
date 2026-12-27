@@ -45,7 +45,8 @@ pads.contract: `exact check` refuses its sounds on Linux, Windows. To ship there
 - **Refuses its sounds.** Declared sounds and [`playSound`, `playSounds`, `setSounds` and `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources) run on the web and in iOS, macOS and Android apps. The line names the hosts that refuse them. If you do not ship there, keep the file as it is.
   - To ship there too, import the component with `use Pads from "./pads.contract" by platform`. A build for Linux then reads `pads.linux.contract` when that file exists, and a build for Windows reads `pads.windows.contract`. Give those files the same component without sounds.
   - The rest of an app can also rule sounds out. On iOS and macOS, omit collections, `surfaces` and `worlds`. On iOS, omit Canvas drawers too.
-  - `exact dev ios` plays sounds. If the app has its own Swift or Rust module, that needs a CLI [installed from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout). The prebuilt hosts that `exact build ios` stamps refuse sounds, so [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app) instead.
+  - `exact dev ios` plays sounds. If the app uses a Swift or Rust provider, including one from a standard package, run it with a CLI [built from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout).
+  - To [build an iOS app with sounds](platforms/ios.md#build-the-app), use that CLI on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device app separately. Leave out `--host-pack` and `--profile app-drop`. Both options and the installed toolchain require a prebuilt host that lacks the sound player.
   - For Android, build from a source checkout on a Mac or Linux computer.
 
 ## Check Siri and Shortcuts metadata on iOS
@@ -244,6 +245,7 @@ On the web, iOS, Android, macOS and Linux, replace the `answer` dispatcher with 
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
 | A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS, Linux and Windows can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
 | Durable rows | macOS and Linux support local collections. iOS, Linux and macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. Local iOS collections are limited to a qualification build. Web and Android refuse both forms. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
+| `pinch` and `pinchrelease` on a container | Keep both handlers and add `gesture="pinch(min-delta=0.05)"` to the element. The actions get the scale and the midpoint, as before. They run on the web and Android. See [Pinch a grid or a map](motion.md#pinch-a-grid-or-a-map). |
 
 For an app that scans labels, [port the image source](../../@main/modules/AUTHORING.md#port-a-label-scanner) with `exact module install scanner` on iOS and macOS.
 

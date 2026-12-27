@@ -298,10 +298,11 @@ An entry change reconfigures each root whose visibility changed even if its node
 
 Every structural bottleneck observed in exact2's AppKit host is prevented by design while respecting AppKit's actual view, layer, responder, scrolling, and accessibility contracts:
 
-**Geometry observers.** A compiled `resize` or `intersect` handler selects the scene fields,
+**Geometry observers.** A compiled `resize`, `truncationchange` or `intersect` handler selects the scene fields,
 native input and AppKit observer together (LLP 1047.001). After acknowledgement, sample
 only mounted listener sites. Deliver the displayed content size. Compare the live size
 immediately before and after each callback to suppress only that callback's own resize.
+Deliver whether a listening `text` is cut, which the layout decides (LLP 1258.003 D4).
 Report the initial intersection and crossings of the nearest scroll clip or viewport,
 including edge contact. Resolve all percentage margins against the unexpanded root
 width, following [Intersection Observer](https://www.w3.org/TR/intersection-observer/#intersectionobserver-root-intersection-rectangle).
@@ -367,6 +368,7 @@ release window and a virtualized list on the worker.
      stays open when the app stops being active, so end its hover then. When
      the popover closes, remove its area and
      clear only hover that still belongs to it.
+   - Measure pointer movement from the previous delivered point in the flipped viewport. A drag starts at the press point even without a down handler. A context click and the first move after entering a listening box with no button down report zero. A display turn that coalesces moves preserves the distance since the last delivery. A pointer that leaves the box takes the waiting move with it. A mouse has a one-point contact on each axis. A tablet point identifies a pen. Read Caps Lock from the event. The numeric keypad flag identifies a key, so it never sets Num Lock. Check with `mail::leaves::event_facts_in_a_window`.
    - Pointer hover (`SceneNativeEvent.hoverenter`/`hoverleave`) and `NSCursor` (`.arrow`, `.pointingHand`, `.iBeam`) resolve from one hit-test against the published `Snapshot` (accumulating scroll offsets, ancestor clips, and paint order — exposing a clean FFI helper over `Snapshot::hit` / hover-target query in `apple/src/snapshot.rs` so geometry hit-testing stays single-source in Rust, `P11`!).
    - Text, pictures and drawings let clicks through to the control that holds them. One with a hover, pointer or wheel handler holds a clear box of its size, which receives those events under the same node and passes a click on to its button. A plain box with a hover handler gets a view even when it draws nothing.
    - Re-evaluate the resting pointer target after (a) mouse move (throttled to display refresh), (b) revision apply under a stationary pointer, and (c) scroll end / 100 ms scroll rest.
@@ -2001,6 +2003,14 @@ Leave an axis without targets alone. Measure the correction at the
 clip view’s current scale. A difference of at most half a backing
 pixel on each axis needs no scroll. At 200% zoom on a 2× display,
 a quarter of a page point moves a full pixel and must settle.
+
+For a trackpad swipe, pass the starting offset to the shared Apple
+snap solver even when momentum ends at the edge. The first intervening
+`scroll-snap-stop="always"` wins on each axis (LLP 1172.002).
+Clamp each sample to the scroll range so a rebound cannot reverse
+the flick. Glide from the clamped position to the absolute stop so
+elastic travel adds no delay. A scripted jump or scrollbar drag has
+no swipe origin and can cross these stops.
 
 The worker and main-thread scroll action tests
 check separate strips, ties, removed and resized targets, intervals

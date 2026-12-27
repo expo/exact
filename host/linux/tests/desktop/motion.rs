@@ -385,6 +385,177 @@ fn seeded_row_that_replaces_a_moving_one_starts_at_its_own_place() {
     assert_eq!(stage.seen().1[0], rest.1[0] + 50.);
 }
 
+const AWNING: &str = r##"keyframes sway:
+  0% transform="skewX(-3deg) scaleY(1.06)"
+  35% transform="skewX(2deg) scaleY(1)"
+  65% transform="skewX(-1deg) scaleY(1)"
+  100% transform="skewX(0deg) scaleY(1)"
+
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column width=400 height=300 padding=20:
+      button(testId="card", press=toggle, appearance="none", padding=0, width=200, height=200, background-color="#ff0000", transform-origin="50% 0", MOTION):
+        text "Awning"
+"##;
+
+impl Stage {
+    /// A box of 200 by 200 at (20, 20) is drawn with this matrix about the middle of its top.
+    #[track_caller]
+    fn sheared(&self, [a, b, c, d]: [f32; 4]) {
+        for (x, y) in [(0., 0.), (200., 0.), (0., 200.), (200., 200.)] {
+            let widget = self.widget();
+            let seen = widget.compute_point(&self.state.fixed, &Point::new(x, y));
+            let seen = seen.unwrap();
+            let (left, top) = (x - 100., y);
+            let want = [120. + a * left + c * top, 20. + b * left + d * top];
+            assert!(
+                (seen.x() - want[0]).abs() < 0.02 && (seen.y() - want[1]).abs() < 0.02,
+                "({x}, {y}) is at {seen:?}, not {want:?}"
+            );
+        }
+    }
+
+    /// Whether the page shows the awning's red at each place.
+    fn red<const N: usize>(&self, places: [(usize, usize); N]) -> [bool; N] {
+        let page = self.state.fixed.upcast_ref::<Widget>();
+        let (wide, high) = (page.width(), page.height());
+        let snapshot = gtk4::Snapshot::new();
+        gtk4::WidgetPaintable::new(Some(page)).snapshot(&snapshot, wide.into(), high.into());
+        let renderer = gsk::CairoRenderer::new();
+        renderer.realize(None::<&gdk::Surface>).unwrap();
+        let area = gtk4::graphene::Rect::new(0., 0., wide as f32, high as f32);
+        let picture = renderer.render_texture(snapshot.to_node().unwrap(), Some(&area));
+        renderer.unrealize();
+        let row = wide as usize * 4;
+        let mut pixels = vec![0; row * high as usize];
+        picture.download(&mut pixels, row);
+        // Blue, green, red and alpha.
+        places.map(|(x, y)| pixels[y * row + x * 4..][..4] == [0, 0, 255, 255])
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_sheared_box_takes_the_press_where_it_is_drawn() {
+    let tan = |degrees: f32| degrees.to_radians().tan();
+    let still = |list: &str| AWNING.replace("MOTION", &format!("transform=\"{list}\""));
+    let stage = Stage::open(&still("skewX(-30deg) scaleY(1.06)"), "card", 0, true);
+    stage.sheared([1., 0., tan(-30.) * 1.06, 1.06]);
+    // Its foot is 122 px to the left.
+    assert!(stage.hits(30., 200.) && stage.hits(80., 228.));
+    assert!(!stage.hits(210., 200.));
+    // Its top right corner has stayed, and its lower right corner has left a gap.
+    assert_eq!(
+        stage.red([(216, 21), (210, 200), (222, 21)]),
+        [true, false, false]
+    );
+    assert_eq!(stage.red([(90, 228), (106, 228)]), [true, false]);
+    drop(stage);
+    // The list comes after the box's own turn.
+    let source = still("skewX(30deg)\", rotate=\"90deg");
+    let stage = Stage::open(&source, "card", 0, true);
+    stage.sheared([0., 1., -1., tan(30.)]);
+    drop(stage);
+    let stage = Stage::open(&still("matrix(0, 1, 2, 0, 0, 0)"), "card", 0, true);
+    stage.sheared([0., 1., 2., 0.]);
+    drop(stage);
+    // A matrix without an inverse draws nothing.
+    let stage = Stage::open(&still("skewX(45deg) scaleX(0)"), "card", 0, true);
+    assert!(!stage.widget().is_mapped() && !stage.hits(120., 100.));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_awning_sways_by_its_angles() {
+    let sway = |easing: &str| {
+        let motion = format!("animation=(open ? \"sway 1s {easing} both\" : \"none\")");
+        AWNING.replace("MOTION", &motion)
+    };
+    let mut stage = Stage::open(&sway("linear"), "card", 1, true);
+    stage.next();
+    stage.at(10.);
+    stage.sheared([1., 0., -0.055552, 1.06]);
+    // Halfway to the second stop: the tangents and not the angles would give -0.010316.
+    stage.at(10.175);
+    stage.sheared([1., 0., -0.008989, 1.03]);
+    // The lower corners, at 20 - 1.8 and 220 - 1.8.
+    let foot = [(17, 224), (19, 224), (216, 224), (219, 224)];
+    assert_eq!(stage.red(foot), [false, true, true, false]);
+    stage.at(11.);
+    stage.sheared([1., 0., 0., 1.]);
+    assert_eq!(stage.player.step(11.), None);
+    drop(stage);
+    // Chrome's own matrix a quarter of the way, from `transform-chrome.tsv`.
+    let mut stage = Stage::open(&sway("ease-out"), "card", 1, true);
+    stage.next();
+    stage.at(10.);
+    stage.at(10.25);
+    stage.sheared([1., 0., 0.024721, 1.00713]);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_changed_list_moves_by_its_angle_and_takes_the_press() {
+    // Without a value the box still has a place to come from and to go to.
+    for rest in ["\"none\"", "none"] {
+        let motion = format!(
+            "transform=(open ? \"skewX(-60deg)\" : {rest}), transition=\"transform 1s linear\""
+        );
+        let mut stage = Stage::open(&AWNING.replace("MOTION", &motion), "card", 2, true);
+        let half = [1., 0., -(30f32.to_radians().tan()), 1.];
+        stage.next();
+        stage.at(10.);
+        stage.sheared([1., 0., 0., 1.]);
+        stage.at(10.5);
+        stage.sheared(half);
+        assert!(stage.hits(30., 200.) && !stage.hits(210., 200.));
+        // Halfway back it takes half the time, from where it is on screen.
+        stage.next();
+        stage.wait();
+        stage.sheared(half);
+        stage.at(20.);
+        stage.at(20.25);
+        stage.sheared([1., 0., -(15f32.to_radians().tan()), 1.]);
+        stage.at(20.5);
+        stage.sheared([1., 0., 0., 1.]);
+        assert_eq!(stage.player.step(20.5), None);
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_list_is_at_its_end_at_once_with_animations_off() {
+    let settings = gtk4::Settings::default().unwrap();
+    let upright = [1., 0., 0., 1.];
+    let list =
+        "transform=(open ? \"skewX(-60deg)\" : \"none\"), transition=\"transform 1s linear\"";
+    let mut stage = Stage::open(&AWNING.replace("MOTION", list), "card", 1, true);
+    stage.next();
+    stage.at(10.);
+    stage.at(10.5);
+    settings.set_gtk_enable_animations(false);
+    stage.wait();
+    stage.sheared([1., 0., -(60f32.to_radians().tan()), 1.]);
+    assert_eq!(stage.player.step(10.5), None);
+    settings.set_gtk_enable_animations(true);
+    drop(stage);
+    let lean = AWNING.replace("skewX(0deg)", "skewX(45deg)");
+    for (count, end) in [("both", [1., 0., 1., 1.]), ("infinite both", upright)] {
+        let motion = format!("animation=\"sway 1s linear {count}\"");
+        let stage = Stage::open(&lean.replace("MOTION", &motion), "card", 0, true);
+        stage.at(10.);
+        stage.at(10.175);
+        stage.sheared([1., 0., -0.008989, 1.03]);
+        settings.set_gtk_enable_animations(false);
+        stage.wait();
+        stage.sheared(end);
+        settings.set_gtk_enable_animations(true);
+    }
+}
+
 const KEYFRAMES: &str = r##"keyframes turn:
   from rotate="0deg" scale=1 translate="0 0" opacity=0 background-color="#000000"
   to rotate="180deg" scale="1.5 0.5" translate="10px 50%" opacity=1 background-color="#ffffff"
@@ -849,6 +1020,20 @@ fn seeded_player_ticks_only_while_a_box_moves_in_a_shown_window() {
     let stage = Stage::open(&source, "spinner", 0, false);
     until(&stage, || !stage.player.ticks());
     assert!(!stage.player.idle());
+    let list =
+        r#"transform=(open ? "skewX(40deg)" : "none"), transition="transform 600s steps(2)""#;
+    let keyframes = r#"animation="sway 600s steps(2) infinite""#;
+    for (motion, presses) in [(keyframes, 0), (list, 1)] {
+        let source = AWNING.replace("MOTION", motion);
+        let mut stage = Stage::open(&source, "card", presses, false);
+        if presses == 1 {
+            assert!(stage.player.idle());
+            stage.next();
+            assert!(stage.player.ticks());
+        }
+        until(&stage, || !stage.player.ticks());
+        assert!(!stage.player.idle(), "{motion}");
+    }
 }
 
 #[gtk4::test]
@@ -911,6 +1096,24 @@ fn seeded_animation_goes_where_the_drag_it_names_is() {
         assert_eq!(stage.widget().opacity(), 0.);
     }
     settings.set_gtk_enable_animations(true);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_transform_list_follows_a_drag() {
+    let source = DRAG
+        .replace("from opacity=0", "from transform=\"translateX(0px)\"")
+        .replace("to opacity=1", "to transform=\"translateX(40px)\"");
+    let stage = Stage::open(&source, "mark", 0, true);
+    let gestured = |n: &&Target| stage.state.widgets[n].pose.is_some();
+    let card = *stage.state.widgets.keys().find(gestured).unwrap();
+    let rest = stage.seen().1[0];
+    for (x, moved) in [(32., 20.), (64., 40.), (0., 0.)] {
+        stage.player.drag(card, [x, 0.]);
+        stage.wait();
+        assert_eq!(stage.seen().1[0] - rest, moved, "{x}");
+    }
+    assert!(stage.player.idle(), "a drag needs no clock");
 }
 
 #[test]

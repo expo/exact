@@ -223,6 +223,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "aria-description requires --cfg exact_native --cfg exact_advisory"
     } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_interest))
+        && exact_core_plan::interest_hints(plan)
+    {
+        "interestfor requires --cfg exact_native --cfg exact_interest"
+    } else if cfg!(target_os = "android")
         && !(native && cfg!(exact_android_shortcuts))
         && exact_core_plan::key_shortcuts(plan)
     {
@@ -284,7 +289,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "This action reads a field of its event that requires --cfg exact_native --cfg exact_event_facts"
     } else if !(native && cfg!(exact_geometry_observers)) && link::plan_uses_resize(plan) {
-        "Android resize requires --cfg exact_native --cfg exact_geometry_observers"
+        "Android resize and truncationchange require --cfg exact_native --cfg exact_geometry_observers"
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {
         "Android field-sizing=\"content\" requires --cfg exact_native --cfg exact_field_sizing"
     } else if cfg!(target_os = "android")

@@ -2,6 +2,8 @@ use super::*;
 use crate::desktop::wait_tests::wait;
 use futures_channel::mpsc::UnboundedReceiver;
 
+#[path = "origin_tests/intersect.rs"]
+mod intersect;
 #[path = "origin_tests/menus.rs"]
 mod menus;
 #[path = "origin_tests/pickers.rs"]
@@ -482,16 +484,19 @@ fn seeded_collection_commands_recheck_the_winner_and_save_before_close() {
     );
 }
 
-#[cfg(feature = "commands")]
+fn with_controls(declarations: &str, controls: &str) -> String {
+    include_str!("../../../../apps/notes/fixtures/local/app.contract")
+        .replace("  action add:", &format!("{declarations}\n  action add:"))
+        .replace(r#"button "Add note" press=add testId="add""#, controls)
+}
+
 fn saved_by_controls(
     declarations: &str,
     controls: &str,
     edit: impl FnOnce(&Frame, &Sender<Action>),
 ) -> Vec<String> {
     let project = tempfile::tempdir().unwrap();
-    let source = include_str!("../../../../apps/notes/fixtures/local/app.contract")
-        .replace("  action add:", &format!("{declarations}\n  action add:"))
-        .replace(r#"button "Add note" press=add testId="add""#, controls);
+    let source = with_controls(declarations, controls);
     device(
         project.path(),
         &source,
@@ -1248,11 +1253,14 @@ component Notebook:
   state first = true
   state pressed = "none"
   action rename:
-    name = "Choices"
+    name = name == "Options" ? "Choices" : "Options"
   action turn:
     first = !first
   action ask:
     pressed = "asked"
+  action refuse:
+    pressed = "refused"
+    preventDefault()
   action keep:
     pressed = "keep"
   action remove:
@@ -1276,6 +1284,13 @@ component Notebook:
           text "Note" contextmenu=ask
         else:
           text "Other"
+      text "Free words" contextmenu=ask
+      text "Kept words" contextmenu=refuse
+      text "Late words" contextmenu=ask contextPopover="late"
+      if pressed == "late":
+        column id="late" popover="auto" role="menu" position="absolute":
+          button "Late" role="menuitem"
+      text "Cover words" contextmenu=cover
       column id="tools" popover="auto" role="menu" position="absolute":
         button "Close" popovertarget="tools" popovertargetaction="hide"
       button "Turn" press=turn
