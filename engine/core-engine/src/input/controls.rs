@@ -233,8 +233,7 @@ fn valid_settled_text(kind: Kind, text: &str, properties: Option<&Properties>) -
     }
 }
 
-/// A `min` or `max` in its kind's unit, or the minutes between the times a native picker offers.
-/// The desktop's `Picker` checks its own step.
+/// A picker limit in days for dates or minutes for times.
 #[cfg(any(not(exact_core_product), exact_date_input))]
 pub(crate) fn limit(
     kind: Kind,
@@ -243,8 +242,14 @@ pub(crate) fn limit(
 ) -> Option<i64> {
     let text = crate::carried::column_text(set, id)?;
     text.with_str(|text| match id {
-        PropId::Step if cfg!(exact_native) && kind != Kind::Date => step_units(kind, text),
-        PropId::Step => None,
+        PropId::Step => {
+            let supported = if cfg!(exact_native) {
+                kind != Kind::Date
+            } else {
+                cfg!(feature = "form-controls") && matches!(kind, Kind::Date | Kind::Time)
+            };
+            supported.then(|| step_units(kind, text)).flatten()
+        }
         _ => time_units(kind, text),
     })
 }
