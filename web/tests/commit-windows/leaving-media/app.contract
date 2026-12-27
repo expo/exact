@@ -1,0 +1,19 @@
+component App:
+  state count = 0
+  state open = true
+  action leave:
+    count = count + 1
+    open = false
+  action enter:
+    open = true
+  view:
+    column:
+      button "Leave" press=leave testId="leave"
+      button "Enter" press=enter testId="enter"
+      if open:
+        column testId="pane":
+          input aria-label="Draft" testId="draft"
+          video src="/none.mp4" muted=true testId="player"
+      column inert=!open:
+        video src="/none.mp4" muted=true testId="stays"
+      text `${count}` testId="count"

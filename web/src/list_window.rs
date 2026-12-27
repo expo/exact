@@ -1029,7 +1029,7 @@ pub(crate) fn runtime(
     after_scroll: bool,
     adoption: Adoption,
     retained: bool,
-    intersection: bool,
+    (intersection, held): (bool, bool),
     (scoped, qualified_keys, scoped_ids): (bool, bool, bool),
 ) -> Result<String, String> {
     let kept = keep_heights && selection.estimated;
@@ -1083,6 +1083,7 @@ pub(crate) fn runtime(
             ("widgets", selection.widgets),
             ("section-gaps", selection.section_gaps),
             ("sections", selection.sections),
+            ("held-rows", held),
             ("section-roles", selection.project_sections),
             ("work", development),
             ("glides", selection.glides),

@@ -64,8 +64,7 @@ pub(super) fn hooks(
             "const a=r.getRootNode().activeElement;if(a?._control&&n.contains(a))a.blur();",
         )?;
     }
-    // A split's page and route files share one patcher, so any route can need it.
-    row_hooks.holds_leaving = crate::leaving::holds_state(cap_plan);
+    row_hooks.holds_leaving = plan.facts.leaving.get().any;
     row_hooks.option_groups = exact_core_plan::option_groups(cap_plan).next().is_some();
     let range_retire = optional(
         crate::viewport_list::enabled(plan) && !row_hooks.retire.is_empty(),

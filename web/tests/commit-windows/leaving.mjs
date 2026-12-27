@@ -116,4 +116,66 @@ export function leaving(add, {draft, recover, settled, developmentVerdict, modes
   add(range + ' rejects nodes that leave as accepted', 'leaving-range', popover, ['release'], {
     from: 'gone.size?undefined:', to: '', failures: ['entered'],
   });
+  // A control leaves in a turn that a later step refuses. It holds what no row describes.
+  const controls = (name, fixture, ids, fault, go) => add(name, fixture, async (page, url, mode) => {
+    await page.goto(url);
+    await page.waitForFunction(() => !!probe.by('leave')?.onclick);
+    const after = [], extra = {};
+    for (const id of ids) {
+      const control = page.getByTestId(id);
+      if (!await control.count()) await page.evaluate(go ? () => probe.press('leave') : () => probe.press('enter'));
+      if (await control.evaluate(node => node.localName === 'select')) await control.selectOption('two');
+      else await control.fill('typed');
+      await control.focus();
+      await page.evaluate(id => { globalThis.control = probe.by(id); }, id);
+      await page.evaluate(fault);
+      if (go) await go(page);
+      else developmentVerdict(mode, await page.evaluate(() => probe.press('leave')), 'CommitRefused');
+      expect(await page.evaluate(() => probe.faults.splice(0))).toEqual(['step']);
+      // A list draws its rows again in the next frame.
+      await settled(page);
+      after.push(await page.evaluate(id => ({
+        node: probe.by(id) === control, value: control.value, focus: document.activeElement === control,
+      }), id));
+      await page.evaluate(id => probe.press(id), go ? 'enter' : 'leave');
+      await settled(page);
+      extra['left ' + id] = await page.evaluate(id => !control.isConnected && !probe.by(id), id);
+      if (go) continue;
+      await page.evaluate(() => probe.press('enter'));
+      await page.getByTestId(id).waitFor();
+      extra['entered ' + id] = await page.evaluate(id =>
+        document.querySelectorAll(`[data-testid="${id}"]`).length === 1, id);
+      await settled(page);
+    }
+    const value = fixture === 'leaving-route' ? 'two' : 'typed';
+    return {before: {controls: ids.map(() => ({node: true, value, focus: true}))}, after: {controls: after}, extra};
+  });
+  const write = `probe.onCountWrite(() => { probe.faults.push('step'); throw Error('the last write failed'); })`;
+  // Replaces a property of `owner`, so that its next write or call throws.
+  const step = (owner, name, kind = 'value') => `(() => {
+    const owner = ${owner}, was = Object.getOwnPropertyDescriptor(owner, '${name}');
+    const refuse = () => {
+      delete owner['${name}'];
+      if (was) Object.defineProperty(owner, '${name}', was);
+      probe.faults.push('step');
+      throw Error('${name} failed');
+    };
+    Object.defineProperty(owner, '${name}', {configurable: true, ${kind}: refuse});
+  })()`;
+  const fields = ['last-3', 'first-0', 'inner-1', 'part-0'];
+  controls('a refused patch keeps the field in a row of a windowed list', 'leaving-window', fields, write);
+  controls('a refused patch keeps the field in a row beside list regions', 'leaving-window-viewport', fields, write);
+  controls('a refused patch keeps a select and its focus', 'leaving-route', ['choice'], write);
+  controls('a refused Back keeps a select and its focus', 'leaving-route', ['second'], step('document', 'title', 'set'), async page => {
+    await page.evaluate(() => history.back());
+    await page.waitForFunction(() => probe.faults.length);
+  });
+  // What runs after the walk: the title, the address, the players and the columns of a split.
+  controls('a refused title keeps the pane that leaves', 'leaving-route', ['choice'], step('document', 'title', 'set'));
+  controls('a refused address keeps the pane that leaves', 'leaving-route', ['choice'], step('history', 'pushState'));
+  controls('a refused player keeps the pane that leaves', 'leaving-media', ['draft'],
+    // The walk reads the player too, so the step fails from its last write on.
+    `probe.onCountWrite(() => ${step('HTMLMediaElement.prototype', 'paused', 'get')})`);
+  controls('a refused column keeps the pane that leaves', 'leaving-pane', ['draft'],
+    step('CSSStyleDeclaration.prototype', 'setProperty'));
 }

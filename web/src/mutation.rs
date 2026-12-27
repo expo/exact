@@ -121,6 +121,8 @@ pub(crate) fn script(
     let cap_plan = app.as_ref().unwrap_or(plan);
     crate::bindings::select_graph(cap_plan);
     crate::bindings::share_graph(cap_plan, plan);
+    // A split's page and route files share one patcher, so any route can need it.
+    plan.facts.leaving.set(crate::leaving::held(cap_plan));
     let instances = selection::instances(cap_plan, authored);
     let instance_slots = crate::routes::InstanceSlots::select(plan, development, instances)?;
     let flat = selection::flat(plan, census, cold);
@@ -984,7 +986,8 @@ pub(crate) fn script(
     // The guard covers the whole patch, including placing and starting exits.
     crate::projection::nodes::specialize(plan, page, &mut dom)?;
     if row_hooks.holds_leaving {
-        crate::leaving::wire(&mut dom, &row_hooks, crate::viewport_list::enabled(plan))?;
+        let lists = crate::viewport_list::enabled(plan);
+        crate::leaving::wire(&mut dom, &row_hooks, lists, plan.facts.leaving.get())?;
     }
     if patch_guard {
         dom = events::guard_patch(&dom)?;
@@ -1012,7 +1015,7 @@ pub(crate) fn script(
                 artwork: (cold || continued) && page.boot.rows.has_artwork(),
             },
             viewport_lists,
-            kinds.contains(&E::Intersect),
+            (kinds.contains(&E::Intersect), plan.facts.leaving.get().rows),
             (
                 crate::bindings::scoped(plan),
                 crate::resource::repeat_keys_qualified(plan, instances, census),
