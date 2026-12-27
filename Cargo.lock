@@ -3232,6 +3232,7 @@ dependencies = [
  "exact-sdui-server",
  "exact-sdui-wire",
  "exact-secrets",
+ "exact-stdlib",
  "exact-store-api",
  "exact-store-file-host",
  "exact-store-sqlite",

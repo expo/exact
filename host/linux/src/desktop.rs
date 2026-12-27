@@ -53,6 +53,8 @@ mod layers;
 mod markdown;
 mod motion;
 mod native;
+#[cfg(feature = "commands")]
+mod pads;
 mod photo;
 mod raster;
 #[cfg(feature = "reader")]
