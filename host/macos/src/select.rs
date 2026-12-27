@@ -570,6 +570,7 @@ selection_flags! {
             || plan.optional_fields("PointerEvent").any(|name| !matches!(name, "isPrimary" | "characterRange")),
         pointer_movement: true => "macPointerMovement" from plan.optional_fields("PointerEvent")
             .any(|name| matches!(name, "movementX" | "movementY")),
+        pointer_target: true => "macPointerTarget" from plan.optional_fields("PointerEvent").any(|name| name == "target"),
         key_target: true => "macKeyTarget" from plan.optional_fields("KeyboardEvent").any(|name| name == "target"),
         definitions: false from local::shows_definitions(plan),
         focus_events: true => "macFocusEvents" from handles(plan, &[Focusin, Focusout])

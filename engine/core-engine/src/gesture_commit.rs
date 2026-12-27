@@ -96,7 +96,7 @@ pub(super) fn parse_core_gesture_commit(
     edge: [f64; 2],
     names: [bool; 2],
 ) -> Option<Vec<Value>> {
-    parse_commit(kind, value, edge, names, |_, _, _| Vec::new())
+    parse_commit(kind, value, edge, names, |_, _, _, _| Vec::new())
 }
 
 fn parse_commit(
@@ -104,7 +104,7 @@ fn parse_commit(
     value: &str,
     edge: [f64; 2],
     [names_primary, names_character]: [bool; 2],
-    _extra: impl FnOnce(Option<[f64; 2]>, [f64; 2], u8) -> Vec<Value>,
+    _extra: impl FnOnce([f64; 2], Option<u32>, [f64; 2], u8) -> Vec<Value>,
 ) -> Option<Vec<Value>> {
     use exact_scene::NativeEvent::*;
     let pixel = |v: f64| (v as f32).is_finite();
@@ -119,10 +119,21 @@ fn parse_commit(
         #[cfg(any(exact_host_appkit, exact_context_events, exact_pointer_events))]
         PointerDown | PointerMove | PointerUp | PointerCancel | Contextmenu => {
             let mut moved = [0.; 2];
+            let mut holder = None;
             let mut value = value;
             if cfg!(exact_host_appkit) && exact_core_plan::EVENT_FACTS {
+                if value.len() > 256 {
+                    return None;
+                }
+                if let Some((sample, node)) = value.split_once('!') {
+                    if !matches!(kind, PointerMove | PointerUp) {
+                        return None;
+                    }
+                    holder = Some(node.parse().ok()?);
+                    value = sample;
+                }
                 if let Some((sample, delta)) = value.split_once(';') {
-                    if value.len() > 256 || !matches!(kind, PointerDown | PointerMove | PointerUp) {
+                    if !matches!(kind, PointerDown | PointerMove | PointerUp) {
                         return None;
                     }
                     moved = parse_n(delta, 2)?.try_into().ok()?;
@@ -183,14 +194,11 @@ fn parse_commit(
             };
             // As in a browser, only a pointer's own events have a primary pointer.
             let primary = names_primary.then_some(Value::Bool(kind != Contextmenu));
-            // Once captured, the pointer targets the holder even over another child.
-            let hit = (matches!(kind, PointerDown | Contextmenu)
-                || kind == PointerMove && buttons == 0.)
-                .then_some([x, y]);
-            let optional = primary
-                .into_iter()
-                .chain(character)
-                .chain(_extra(hit, moved, flags));
+            let optional =
+                primary
+                    .into_iter()
+                    .chain(character)
+                    .chain(_extra([x, y], holder, moved, flags));
             vec![super::pointer_record(
                 pointer,
                 [x, y],
@@ -432,8 +440,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
         if exact_core_plan::EVENT_FACTS {
             let session = self.session.as_ref()?;
-            return parse_commit(kind, value, edge, names, |point, moved, flags| {
-                let inner = || Self::event_target(&self.view, session, target.node, point);
+            return parse_commit(kind, value, edge, names, |point, holder, moved, flags| {
+                // A drag targets the element that holds the pointer, even over another one.
+                let point = holder.is_none().then_some(point);
+                let node = holder.unwrap_or(target.node);
+                let inner = || Self::event_target(&self.view, session, node, point);
                 self.plan
                     .optional_fields("PointerEvent")
                     .filter(|name| !matches!(*name, "isPrimary" | "characterRange"))

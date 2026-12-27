@@ -220,6 +220,8 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       let last = movement.previous ?? point
       payload += ";\(point.x - last.x),\(point.y - last.y)"
     }
+    // A drag takes the pointer, so its events name the element that holds it.
+    if macPointerTarget, let held, held.dragged { payload += "!\(held.target.node)" }
     send(host, c.target, kind, payload)
   }
 

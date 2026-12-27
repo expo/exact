@@ -134,6 +134,7 @@ fn pointer_samples_only_grow_for_an_action_that_reads_movement() {
             swift.contains("struct MacMovement { var previous: NSPoint? }"),
             moves
         );
+        assert!(swift.contains("let macPointerTarget: Bool = false"));
         assert!(swift.contains("let macKeyTarget: Bool = false"));
         assert!(swift.contains("let macPointerCaps: Bool = false"));
     }
