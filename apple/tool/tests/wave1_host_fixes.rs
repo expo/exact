@@ -1034,6 +1034,14 @@ struct TabBarAccentMain {
 }
 "##;
 
+fn tab_bar_source() -> String {
+    ["TabBarHost", "TabBarLayout"]
+        .map(|file| {
+            fs::read_to_string(repo_root().join(format!("apple/tabs/{file}.swift"))).unwrap()
+        })
+        .concat()
+}
+
 /// Compile `src` as `TabBarHost.swift` with the shared stubs and `harness` for the Simulator.
 fn compile_tab_bar_host(
     dir: &Path,
@@ -1044,7 +1052,6 @@ fn compile_tab_bar_host(
 ) -> PathBuf {
     let tab_path = dir.join(format!("{name}-TabBarHost.swift"));
     let harness_path = dir.join(format!("{name}-Harness.swift"));
-    let layout = repo_root().join("apple/tabs/TabBarLayout.swift");
     let stubs = repo_root().join("apple/tool/tests/navigation/TabBarHostStubs.swift");
     let bin_path = dir.join(name);
     fs::write(&tab_path, src).unwrap();
@@ -1065,7 +1072,6 @@ fn compile_tab_bar_host(
     }
     args.extend([
         tab_path.to_str().unwrap(),
-        layout.to_str().unwrap(),
         stubs.to_str().unwrap(),
         harness_path.to_str().unwrap(),
         "-o",
@@ -1085,7 +1091,7 @@ fn compile_tab_bar_host(
 
 #[test]
 fn tab_bar_host_propagates_accent_color_and_refuses_seed() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source();
     let compile = |dir: &Path, src: &str, name: &str, colour_scopes: bool| -> PathBuf {
         let defines: &[&str] = if colour_scopes {
             &["COLOUR_SCOPES"]
@@ -1171,15 +1177,15 @@ const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "drops-duo-show",
-        "      tbc.setTabBarHidden(true, animated: false)\n      tbc.setTabBarHidden(false, animated: false)\n    }\n    syncHidden",
-        "    }\n    syncHidden",
+        "      tbc.setTabBarHidden(true, animated: false)\n      tbc.setTabBarHidden(false, animated: false)",
+        "",
         "re-entry: a stack entering a shown bar did not hide and show it",
     ),
 ];
 
 #[test]
 fn a_tab_switch_shows_its_stack_and_a_hidden_bar_stays_hidden() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         compile_tab_bar_host(

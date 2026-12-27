@@ -144,7 +144,11 @@ struct ListPlaceProbe {
 
     // A window without a scene gets a bottom bar even on a Duo. Give its last tab a
     // full-size hit target beside the bar, as UIKit does for the vertical capsule.
-    if #available(iOS 27, *), let tabs = tabs(), let barParent = tabs.tabBar.superview {
+    if #available(iOS 27, *) {
+      guard let tabs = tabs(), let barParent = tabs.tabBar.superview else {
+        fputs("FAIL: no bar for the column\n", stderr)
+        exit(2)
+      }
       let bar = tabs.tabBar
       let original = bar.frame
       let other = UIView(frame: tabs.view.convert(tabs.view.bounds, to: barParent))
@@ -172,6 +176,8 @@ struct ListPlaceProbe {
       check(tabs.view.bounds == root.bounds, "the column shortened the page")
       other.removeFromSuperview()
       bar.frame = original
+    } else {
+      print("COLUMN_UNAVAILABLE")
     }
 
     // A painted route column gives the pages their own place below a control before the list.
@@ -184,11 +190,28 @@ struct ListPlaceProbe {
     drawer.removeFromSuperview()
     check(hit(400) === earlier, "the pages cover a control between the route and the list")
 
+    root.frame.size.height = 695
+    root.clipsToBounds = true
+    sync("clipped route", holder: session)
+    root.clipsToBounds = false
+    root.frame = session.bounds
+    sync("unclipped route")
+    let scroller = UIScrollView(frame: session.bounds)
+    session.addSubview(scroller)
+    scroller.addSubview(root)
+    scroller.contentOffset.y = 55
+    sync("scrolling route", holder: session)
+    session.addSubview(root)
+    scroller.removeFromSuperview()
+    sync("restored route")
+    check(hit(400) === earlier, "restoring the route covered a control")
+
     session.groups = [:]
     session.navigation = [:]
     snap.tabBarRow?.hidden = 1
     session.syncTabBarHost()
     check(hit(400) === earlier, "the empty hidden tabs cover sign-in")
+    check(session.tabBarAccessibleViews().isEmpty, "hidden tabs still publish accessible views")
     session.groups = [1: [ExactSceneEntry(node: 11, outlet: 1)]]
     session.navigation[1] = nav
     session.syncTabBarHost()

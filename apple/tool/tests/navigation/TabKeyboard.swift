@@ -56,7 +56,7 @@ struct TabKeyboardMain {
         session.frame.size.height = floor - 300 - rest.minY
       }
       session.syncTabBarHost()
-      let tabs = owner.children.compactMap { $0 as? UITabBarController }.first!
+      let tabs = owner.children.compactMap { $0 as? PageTabController }.first!
 
       func bottom(of view: UIView) -> CGFloat { view.convert(view.bounds, to: root).maxY }
       func content() -> CGFloat {
@@ -93,6 +93,20 @@ struct TabKeyboardMain {
         expect(bottom(of: page), floor - 300, "mounted above the keyboard the page ends at")
       }
       settle(nil)
+      if cover {
+        session.placements[1] = session
+        for fixed in [true, false] {
+          let bottom = fixed ? floor - 350 : floor - 60
+          for height: CGFloat in [0, 200, 300, 0] {
+            session.frames[1] = CGRect(
+              x: 0, y: fixed ? bottom : bottom - height, width: rest.width, height: 0)
+            settle(height == 0 ? nil : floor - height)
+            expect(tabs.listBox?.maxY ?? -1, bottom, "the tab list ends at")
+          }
+        }
+        session.placements[1] = nil
+        settle(nil)
+      }
       let bar = bottom(of: tabs.tabBar)
       let pageEnd = bottom(of: page)
       let clear = content()

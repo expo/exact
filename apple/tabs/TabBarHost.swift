@@ -154,7 +154,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
   }
 
   func shownChrome() -> [UIView] {
-    guard let tbc = tabController else { return [] }
+    guard let tbc = tabController, !tbc.view.isHidden else { return [] }
     if let selected = tbc.selectedViewController as? UINavigationController,
       selected === tbc.moreNavigationController
     {
@@ -382,7 +382,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       let (parent, frame) = session.placement(box), frame.width > 0
     {
       var room = parent.convert(frame, to: tbc.view)
-      room.size.height += underKeyboard
+      // Undo only the distance the keyboard lifted the box. A fixed box stays put.
+      let rest = tbc.listBox?.maxY ?? room.maxY
+      room.size.height += min(underKeyboard, max(0, rest - room.maxY))
       tbc.listBox = room
     } else {
       tbc.listBox = nil
@@ -775,7 +777,9 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           if let ancestor = session.views[UInt32(at)] {
             if barParent.isDescendant(of: ancestor) { break }
             if let parent = ancestor.superview, barParent.isDescendant(of: parent) {
-              routeSibling = ancestor
+              if canPlaceTabs(in: parent, over: session.placement(outlet)?.0 ?? session) {
+                routeSibling = ancestor
+              }
               break
             }
           }
