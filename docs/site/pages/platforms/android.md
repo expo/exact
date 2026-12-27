@@ -38,7 +38,7 @@ The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to wr
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
 ```
 
-The first build from a source checkout compiles the build tools and the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. This development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
+The first build from a source checkout compiles the Android host, which can take 20 minutes. It prints each step as it starts. After an edit, build and install again: a rebuild reuses the host and takes seconds. This development build carries most host features, used or not, so an edit that starts to use one rarely compiles the host again. For an APK to give to someone, or to measure its size, run `exact build android --profile app-drop`. Its host has only what the app uses, and compiles once more when that changes. So does the host of an app with text that needs the full text engine, such as `overflow-wrap="anywhere"`.
 
 ## Diagnose a style refusal
 
@@ -73,6 +73,8 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - Web views and video
 - The share sheet
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
+
+A [run-time dial](../forma.md#let-a-person-change-a-dial) recolours the canvas, text fields and an open sheet. To change the colour behind the system bars too, set `viewport-fit="cover"` and give the root a background that follows the dial. With the default `auto`, that area keeps the system colour. Android's own colours stay in alerts, in the menus and pickers of the list above, and in the handles and highlight of a text selection.
 
 The canvas draws switches, checkboxes, sliders, progress bars and spinners in the accent colour. The arrow, Page Up, Page Down, Home and End keys move the slider that was touched last. `exact check android` refuses the inputs that Android cannot draw. For `input type="radio"`, use a `select` or a `radiogroup` of buttons. For a month, a week or a colour, use a `select` or a text field. Which controls Android draws next is decided by measurement on phones.
 

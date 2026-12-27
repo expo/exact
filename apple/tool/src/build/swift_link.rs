@@ -538,6 +538,8 @@ pub(super) fn select_opt_in_hosts(
     hooks.font_lines = reloadable || link::plan_uses_custom_fonts(plan);
     hooks.custom_fonts =
         hooks.font_lines || !hooks.app_fonts.is_empty() || link::plan_uses_font_typography(plan);
+    hooks.face_options = reloadable || selection::face_options(plan);
+    hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
@@ -547,6 +549,18 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(sidebar, "tabs/SidebarTabs");
     let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
     sources.swift(inert, "tabs/InertTabs");
+    let menus = hooks.native_tab_bar
+        && (reloadable || own.config.uikit.bar_menus && selection::tab_menus(plan));
+    sources.swift(menus, "tabs/TabMenus");
+    sources.sidebar_delegate(menus);
+    let context = hooks.native_tab_bar && (reloadable || selection::tab_contexts(plan));
+    let drops = hooks.native_tab_bar
+        && (reloadable
+            || selection::hrefs(plan)
+                && selection::local_drops(plan)
+                && selection::tab_drops(plan));
+    sources.swift(drops, "tabs/TabDrops");
+    sources.swift(menus || context || drops, "tabs/TabContext");
     sources.swift(hooks.custom_fonts, "fonts/FontsHost");
     sources.swift(hooks.font_lines, "fonts/NormalBox");
     sources.swift(hooks.font_lines, "fonts/NormalLine");
@@ -1059,7 +1073,10 @@ pub(super) fn compile_and_link(
             "tool/tests/dialog_access/Witness",
         );
         if hooks.window_host && ctx.resident.is_none() {
-            sources.group("tool/tests/navigation", &["Walk", "WalkFieldReturn"]);
+            sources.group(
+                "tool/tests/navigation",
+                &["Walk", "WalkDrive", "WalkFieldReturn"],
+            );
             sources.sdk_swift(true, "tool/tests/navigation/WalkBars", ctx.sdk)?;
         }
         if hooks.native_callback_acceptance {

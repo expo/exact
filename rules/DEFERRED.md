@@ -88,6 +88,9 @@ than the beta still needs that reason answered.
   `layout/`, `ibex3` + `TypedSlab`, Exact's store, and `game/` + `gpu/`). Last commit holding the
   retired copied `data/` (`exact-data`) composer crate and unused `secrets/broker` feature:
   `72d12feec` (live `data/crypto/`, `data/actor-api/`, `data/seam/`, and `data/storage.d.ts` remain).
+  The owner's standing waiver of 2026-12-23 for requested features admits `canonical/`, a renderer
+  that an app may choose for the same picture on every platform (LLP 1172.023.007). No app links it
+  until step 3 of that document, where `apps/shop` does. The platform's drawing stays the default.
 - **SQLite in an app.** `store/sqlite` is the yardstick Exact's store is measured against and an arm
   of the power-cut rig. No app links it (D4). Exact's own store at SQLite-comparable binary size
   (~800–880 KB) is accepted without a separate beta size-cut track. Last commit holding the retired
@@ -234,9 +237,12 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   Release stays closed until the owner decides whether this contract
   protects users and the client passes qualification on a physical iPhone.
-  The owner waiver of 2026-12-23 covers eight asynchronous
-  `exact:http` requests at a time under the actor’s `net.fetch` grants.
-  New globals, durable state, streaming and heap migration remain deferred.
+  The owner waiver of 2026-12-23 covers eight asynchronous requests at
+  a time under the actor’s `net.fetch` grants. In standalone Apple development
+  apps the owner also released incremental response reads for chat replies.
+  Readers from `exact:fetch` share the eight slots with `exact:http`.
+  New globals, durable state, streaming source results and heap migration
+  remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,
@@ -441,7 +447,7 @@ than the beta still needs that reason answered.
   arguments, `with` values, `pointer` and `reconnect` on both kinds. It covers
   declared SSE and NDJSON on the web, iOS, macOS, Android, Linux and Windows.
   The same waiver covers declared WebSocket streams on iOS and macOS.
-  Keep ordinary app output unchanged. General actor streaming, CRDTs and
+  Keep ordinary app output unchanged. Streaming source results, CRDTs and
   rich-text editing keep their prior milestones.
 
 

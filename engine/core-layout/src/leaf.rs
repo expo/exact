@@ -34,6 +34,38 @@ mod subtitle;
 mod width_cache;
 use width_cache::TypographicLeaf;
 
+#[cfg(any(test, exact_button_metrics))]
+pub(crate) fn has_custom_caption_style(style: &ComputedStyle) -> bool {
+    use exact_core::style_ir::StylePropId as P;
+    // FONT_VARIANT_CAPS lies outside the 64 properties tracked by written().
+    if style.text.face.numeric & 6 != 0 {
+        return true;
+    }
+    [
+        P::FONT_SIZE,
+        P::WEIGHT,
+        P::LINE_HEIGHT,
+        P::FONT_STYLE,
+        P::FONT_VARIANT_NUMERIC,
+        P::FONT_FAMILY,
+        P::LETTER_SPACING,
+        P::WHITE_SPACE,
+        P::LINE_CLAMP,
+        P::TEXT_ALIGN,
+    ]
+    .iter()
+    .any(|&p| style.written(p))
+}
+
+#[test]
+fn only_capitals_change_the_stock_caption_metrics() {
+    let mut style = ComputedStyle::default();
+    for (numeric, custom) in [(32, false), (2, true), (37, true)] {
+        style.text.face.numeric = numeric;
+        assert_eq!(has_custom_caption_style(&style), custom);
+    }
+}
+
 /// What the leaves of a driver tell it beside their sizes.
 #[derive(Default)]
 pub(crate) struct Asked {
