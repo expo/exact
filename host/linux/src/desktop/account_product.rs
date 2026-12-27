@@ -76,6 +76,7 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
     if arg == Some("--verify") {
         return Ok(());
     }
+    super::fonts::load(&plan)?;
     let dev = arg == Some("--dev");
     if dev && !app.dev {
         return Err("Use a development build for --dev".into());

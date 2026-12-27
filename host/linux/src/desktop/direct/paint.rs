@@ -618,6 +618,11 @@ impl Model {
                 x += (p.rect.w - text.w) / 2 - text.x;
                 y += (p.rect.h - caption.layout.pixel_size().1) / 2 - caption.origin.1;
             }
+            let clip = c.inner.as_ref().and_then(|inner| inner.clip);
+            if let Some(edges) = clip.filter(|_| c.kind == Kind::Text) {
+                path(ctx, p.rect.inset(edges));
+                ctx.clip();
+            }
             if let Some(s) = self.selection.filter(|s| s.target == c.target) {
                 caption.highlight(ctx, x, y, s.ordered(), highlight(c.palette));
             }

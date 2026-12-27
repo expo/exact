@@ -67,7 +67,7 @@ fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> 
         return Ok(());
     };
     let (app, plan) = bundle.decode(|bytes| decode(bytes, provider))?;
-    entry.check(plan.plan())?;
+    entry.admit(plan.plan())?;
     if dev && !app.dev {
         return Err("wrong Linux host or launch mode".into());
     }

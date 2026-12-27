@@ -34,6 +34,7 @@ pub(in crate::desktop) mod facts {
     pub fn font() -> text::Font {
         text::Font {
             row: 20.,
+            edges: 0.,
             slider: 0.,
             round: true,
             theme: None,
