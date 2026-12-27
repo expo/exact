@@ -44,10 +44,10 @@ impl Fixed {
 }
 
 impl Snapshot {
-    /// The fixed boxes, in the order of their numbers.
+    /// The fixed boxes, in tree order.
     pub fn fixed(&self) -> Vec<Fixed> {
         let placed = self.rows::<PaintOrder>().values().map(|(row, _)| row);
-        placed
+        let mut fixed: Vec<_> = placed
             .filter(|row| row.policy > 1)
             .map(|row| Fixed {
                 node: row.node,
@@ -56,6 +56,21 @@ impl Snapshot {
                     .take(row.levels())
                     .collect(),
             })
-            .collect()
+            .collect();
+        fixed.sort_by_cached_key(|f| self.tree_place(f.node));
+        fixed
+    }
+
+    /// The place of each box among its siblings, from the root down to `node`.
+    fn tree_place(&self, node: u32) -> Vec<Option<usize>> {
+        let mut place: Vec<_> = core::iter::successors(Some(node), |&id| self.parent(id))
+            .map(|id| {
+                let above = self.parent(id).and_then(|up| self.item(up));
+                let siblings = above.map_or(self.roots(), |item| &item.children);
+                siblings.iter().position(|&n| n == id)
+            })
+            .collect();
+        place.reverse();
+        place
     }
 }

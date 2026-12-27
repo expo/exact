@@ -16,6 +16,8 @@ const PAGE: &str = r##"component App
           for n in range(40) key=n
             button press=pick(n) width="100%" height=60
               text `Row ${n}`
+          if picked == 200
+            button "Under" position="fixed" right=20 bottom=10 width=80 height=40 press=pick(300)
           view position="fixed" right=20 bottom=10 width=80 height=40 background-color="#aa0000"
             button "Add" press=pick(100) width=60 height=40
       text (picked == 100 ? "Added" : `Picked ${picked}`)
@@ -80,6 +82,8 @@ async fn use_a_fixed_button() {
     assert_eq!(place(), start);
     assert_eq!(page.value(), 60.);
     assert_eq!(local(), before - 60);
+    // The box that Local mounted is written before Add, so Add still takes the press.
+    assert!(labelled(hand.0.upcast_ref(), "Under").is_some());
     // A revision that arrives while the page is scrolled keeps it there.
     hand.click("1", "Add").await;
     hand.shows("Added").await;

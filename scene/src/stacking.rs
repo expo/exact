@@ -87,7 +87,10 @@ impl Stacking {
                     let outside = Own { outside: true, ..Own::default() };
                     let mut own = core::mem::replace(&mut self.rows[index].0, outside);
                     // The outermost stacking context that it is written in sets its level.
-                    let mut between = open[up + 1..].iter().map(|&(at, _)| self.rows[at].0);
+                    let mut between = open[up + 1..].iter().map(|&(at, _)| {
+                        let lifted = moved.iter().find(|m| m.index == at);
+                        lifted.map_or(self.rows[at].0, |m| m.own.0)
+                    });
                     if let Some(context) = between.find(|own| own.stacks) {
                         own.z = context.z;
                     }

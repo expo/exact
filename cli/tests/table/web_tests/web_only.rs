@@ -24,7 +24,7 @@ fn fixed_position_names_the_hosts_that_draw_it_and_stays_outside_virtual_rows() 
         assert!(
             out.findings.iter().any(|f| f
                 .message
-                .contains(r#"`position="fixed"` is drawn on the web and Linux only"#)
+                .contains(r#"`position="fixed"` is drawn on the web and in Linux windows only"#)
                 && f.message.contains("absolute")
                 && f.range.is_some()),
             "{host}: {:?}",
@@ -40,7 +40,7 @@ fn fixed_position_names_the_hosts_that_draw_it_and_stays_outside_virtual_rows() 
     assert!(inactive
         .findings
         .iter()
-        .any(|f| f.message.contains("drawn on the web and Linux only")));
+        .any(|f| f.message.contains("drawn on the web and in Linux windows only")));
     let list = r#"component App:
   view:
     list virtualized=true height=240:
@@ -96,7 +96,7 @@ component Badge:
         native
             .findings
             .iter()
-            .any(|f| f.message.contains("drawn on the web and Linux only")),
+            .any(|f| f.message.contains("drawn on the web and in Linux windows only")),
         "{:?}",
         native.findings
     );

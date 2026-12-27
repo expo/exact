@@ -100,6 +100,10 @@ mod tests {
             ("opacity=0.5", "", "", 0xffff7f7f),
             // A box with a transform moves its fixed boxes with its content.
             ("translate=\"0px 0px\"", "", "", WHITE),
+            ("scale=1", "", "", WHITE),
+            ("rotate=\"0deg\"", "", "", WHITE),
+            ("transform=\"scale(1)\"", "", "", WHITE),
+            ("transition=\"translate 1s\"", "", "", WHITE),
         ] {
             let source = format!(
                 r##"component App:
@@ -113,6 +117,55 @@ mod tests {
 "##
             );
             assert_eq!(seen(&boot(&source)), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn seeded_a_fixed_box_in_another_keeps_its_level() {
+        const BLUE: u32 = 0xff0000ff;
+        for (outer, inner, expected) in [
+            ("z-index=0", "z-index=9", BLUE),
+            ("", "z-index=9", BLUE),
+            ("z-index=5", "", RED),
+            ("z-index=5", "z-index=-1", RED),
+        ] {
+            let source = format!(
+                r##"component App:
+  view:
+    view width="100%" height="100%":
+      scroll width="100%" height="100%" testId="port":
+        view height=300
+        view position="fixed" top=0 left=0 {outer}:
+          view position="fixed" right=0 bottom=0 width=40 height=40 background-color="#ff0000" {inner}
+      view position="absolute" inset=0 z-index=1 background-color="#0000ff"
+"##
+            );
+            assert_eq!(seen(&boot(&source)), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn seeded_an_earlier_fixed_box_that_mounts_later_stays_below() {
+        let mut host = boot(
+            r##"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    view width="100%" height="100%":
+      scroll width="100%" height="100%" testId="port":
+        view height=300
+        view:
+          if on:
+            view position="fixed" right=0 bottom=0 width=40 height=40 background-color="#0000ff"
+          view position="fixed" right=0 bottom=0 width=40 height=40 background-color="#ff0000"
+        button "Flip" press=flip testId="flip"
+"##,
+        );
+        for _ in 0..3 {
+            assert_eq!(seen(&host), RED);
+            host.press(host.find("flip").unwrap()).unwrap();
+            host.frame().unwrap();
         }
     }
 
