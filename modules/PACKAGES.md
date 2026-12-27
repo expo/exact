@@ -221,11 +221,8 @@ of `web`, `ios`, `macos`, `android`, `linux` and `windows` listed under
 `host`, even if the host's settings are empty. Run `exact check web`, for
 example, to check only the web.
 
-A package can be for some platforms only. Import it in a platform's own
-file, such as `links.ios.contract`, and choose the file with
-[`by platform`](../docs/site/pages/styles.md#give-a-platform-its-own-styles).
-List the package in `packages` once. Each target links it, and checks its
-requirements, only if the files of that target use it.
+A package can be for some platforms only. List it in `packages` once, and
+[call it on those platforms only](#call-a-package-on-some-platforms-only).
 
 If the entry file has another name or none of those hosts is configured,
 plain `exact check` can miss a required grant. Name the target you plan
@@ -241,6 +238,38 @@ used by `exact open` and `exact test`.
 | `manifest-usage-description-missing` | An Apple target needs a usage description under `apple.permissions`. |
 | `manifest-android-permission-missing` | Android needs a permission under `permissions`. |
 | `contract-module-target-unsupported` | The package does not run on the selected target. |
+
+## Call a package on some platforms only
+
+Not every package runs on every platform. Put the call under a condition on
+`page.platform`, in an action or in a view. `exact check` then judges it only
+for the platforms that run it, and a build for another platform has nothing of
+the package:
+
+```contract
+use setAppBadge from "@exact/notifications"
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state due = 3
+  action review:
+    let left = due - 1
+    due = left
+    if page.platform == "ios" || page.platform == "macos":
+      setAppBadge(count=left)
+  view:
+    button "Review" press=review disabled=(due == 0)
+```
+
+- The comparison is `==` or `!=` with a platform's name. `&&`, `||` and `!`
+  can join it to other conditions.
+- An action that only such a condition starts is left out with it.
+- Call the package from Contract. A build includes each package that `app.ts`
+  imports, whatever condition a function there tests.
+- For more than a few lines, give the platform its own file, such as
+  `links.ios.contract`, chosen with
+  [`by platform`](../docs/site/pages/contract.md#use-another-file-on-one-platform).
 
 ## Call an operation
 
@@ -1158,10 +1187,23 @@ from a clone of Exact. The
 [simulator build plan](AUTHORING.md#build-for-a-phone) lists other features
 that prevent linking.
 
-On the web, run `npm install maplibre-gl@5.24.2` in the app and set
-`"config": { "@exact/maps": { "styleUrl": "/style.json" } }` in `app.json`.
-Serve your [style](https://maplibre.org/maplibre-style-spec/) and its tile sources.
-The browser needs WebGL 2 and permission to run blob workers.
+On Android and the web, [MapLibre](https://maplibre.org) draws the map from a
+[style](https://maplibre.org/maplibre-style-spec/) and tile sources that you
+serve. Name the style in `app.json`:
+
+```json
+{ "config": { "@exact/maps": { "styleUrl": "https://example.com/style.json" } } }
+```
+
+On the web, run `npm install maplibre-gl@5.24.2` in the app. The address can
+also start at your site, as `/style.json` does. The browser needs WebGL 2 and
+permission to run blob workers.
+
+On Android, build a standalone app. The build links MapLibre Native with
+Gradle. It adds about 11 MB to the app and asks for no device permission.
+Start the address with `https://`, or write the path of a file such as
+`assets/style.json` and list that file under `assets` in `app.json`.
+
 Other targets refuse the package by name.
 
 ```contract
@@ -1197,7 +1239,8 @@ logo, legal link and bottom controls and centers the camera in the
 remaining area. Use a nonnegative height in CSS pixels. If the bottom
 34 px of the screen are unsafe, a map that reaches the screen edge
 reserves 122 px. A map ending at the safe edge reserves 88 px. Omit the
-prop or set it to zero to keep only MapKit’s safe insets. See the
+prop or set it to zero to keep only the safe insets, which the web map
+does not have. See the
 [places example](packages/maps/tests/places/app.contract).
 
 After a pan, pinch or camera update settles, `onregionchange` receives
@@ -1244,7 +1287,7 @@ map-marker id="flat" coordinate=flat label="$249"
 
 On iOS and macOS, `mapType` sets the look of the map: `"standard"`,
 `"muted"` for a quiet map behind your own markers, `"satellite"` or
-`"hybrid"`. On the web the style file does this.
+`"hybrid"`. On Android and the web the style file does this.
 
 Use two distinct points for a line and three for a polygon. The map closes
 the polygon. Use positive widths in logical pixels and `#rrggbb` or
@@ -1513,9 +1556,10 @@ also shows while the app is in front.
 
 `exact check` refuses `at` and `daily` for Android, Linux and the web, where a
 reminder shows when the call runs. Windows has no `scheduleLocal`. An app that
-also ships for one of them makes the call in a component's own file for iOS or
-macOS, such as `fast.ios.contract`, and chooses the file with
-[`by platform`](../docs/site/pages/contract.md#use-another-file-on-one-platform).
+also ships for one of them makes the call under
+`if page.platform == "ios" || page.platform == "macos":`, as
+[Call a package on some platforms only](#call-a-package-on-some-platforms-only)
+shows.
 
 For `scheduleLocal` on Android, explain `android.permission.POST_NOTIFICATIONS`
 under `permissions` in `app.json`. Android 13 and later show the
@@ -1671,9 +1715,7 @@ component App:
 
 `exact check` refuses both calls on Android, where a launcher counts the app's
 notifications itself, and on Linux and Windows. An app that also ships there
-puts the calls in a component and gives such a platform a file without them,
-such as `review.android.contract` beside `review.contract`, chosen with
-[`by platform`](../docs/site/pages/contract.md#use-another-file-on-one-platform).
+makes them [on the other platforms only](#call-a-package-on-some-platforms-only).
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
 it and tell the page:

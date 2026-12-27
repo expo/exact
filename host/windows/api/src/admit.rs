@@ -24,10 +24,18 @@ pub enum Runner {
     Script,
     /// Everything in `Script`, and WebView2 for an `iframe` (LLP 1271.009).
     Web,
+    /// Everything in `Web`, and the reader of `event_streams` (LLP 1016.000 D11).
+    Streams,
 }
 
 impl Runner {
-    pub const ALL: [Self; 4] = [Self::Plain, Self::Standard, Self::Script, Self::Web];
+    pub const ALL: [Self; 5] = [
+        Self::Plain,
+        Self::Standard,
+        Self::Script,
+        Self::Web,
+        Self::Streams,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -35,6 +43,7 @@ impl Runner {
             Self::Standard => "standard",
             Self::Script => "script",
             Self::Web => "web",
+            Self::Streams => "streams",
         }
     }
 
@@ -364,6 +373,7 @@ const EVENTS: &[EventKind] = {
         Pointerdown,
         Pointermove,
         Pointerup,
+        Pointercancel,
         Input,
         Change,
         Submit,
@@ -382,6 +392,7 @@ const POINTER: &[EventKind] = &[
     EventKind::Pointerdown,
     EventKind::Pointermove,
     EventKind::Pointerup,
+    EventKind::Pointercancel,
 ];
 
 const COMMANDS: &[(&str, u64)] = &[
@@ -429,6 +440,7 @@ const STANDARD: &[&str] = &[
     "textarea",
     "shapes that follow state",
     "pointer targets",
+    "event streams",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -492,12 +504,14 @@ impl Report<'_> {
         if kind == NodeType::TextInput {
             return Some(FIELD_POINTER);
         }
-        if exact_core_plan::range_input(self.plan, node) {
-            return Some(RANGE_POINTER);
-        }
+        self.run(kind, node).then_some(RUN_POINTER)
+    }
+
+    /// Whether this is a `text` inside another one, which the painter draws as one paragraph.
+    fn run(&self, kind: NodeType, node: &NodesRow) -> bool {
         let around = exact_core_plan::ancestor_nodes(self.plan, node.parent, node.arm);
         let mut around = around.iter().map(|&id| self.plan.node(id).node_type);
-        (kind == NodeType::Text && around.any(|n| n == NodeType::Text as u8)).then_some(RUN_POINTER)
+        kind == NodeType::Text && around.any(|n| n == NodeType::Text as u8)
     }
 
     fn node(&mut self, id: NodesId, node: &NodesRow, leaf: &dyn Fn(NodesId) -> bool) {
@@ -550,11 +564,20 @@ impl Report<'_> {
                 None => self.refuse("Windows needs a literal control type.".into(), Some(site)),
             }
         }
-        let mut events = node.handlers.iter().map(|id| self.plan.handler(id).event);
-        if events.any(|event| POINTER.contains(&event)) {
+        let hears = |kinds: &[EventKind]| {
+            let mut events = node.handlers.iter().map(|id| self.plan.handler(id).event);
+            events.any(|event| kinds.contains(&event))
+        };
+        if hears(POINTER) {
             if let Some(why) = self.unheard(kind, node) {
                 self.refuse(why.into(), Some(site));
             }
+        }
+        let mut bindings = node.bindings.iter().map(|id| self.plan.binding(id));
+        let acts = hears(&[EventKind::Hover, EventKind::Press])
+            || bindings.any(|b| b.is_prop(PropId::Href));
+        if acts && self.run(kind, node) {
+            self.refuse(RUN.into(), Some(site));
         }
         // A tooltip of the system shows text alone.
         if !self.tips.is_empty() && !matches!(kind, NodeType::View | NodeType::Text) {
@@ -808,13 +831,13 @@ const HINT: &str =
     "Windows shows a hint as text in a tooltip of the system. Put only `text` in the element that `interestfor` names, or show a picture and a control in a `dialog`.";
 
 const FIELD_POINTER: &str =
-    "Windows does not send `pointerdown`, `pointermove` or `pointerup` from a text field, because the field takes the mouse while it has the focus. Use `input` and `change`.";
-
-const RANGE_POINTER: &str =
-    "Windows does not send `pointerdown`, `pointermove` or `pointerup` from an `input` with `type=\"range\"` yet. Use `input` and `change`, which run when the person lets go.";
+    "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a text field, because the field takes the mouse while it has the focus. Use `input` and `change`.";
 
 const RUN_POINTER: &str =
-    "Windows does not send `pointerdown`, `pointermove` or `pointerup` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
+    "Windows does not send `pointerdown`, `pointermove`, `pointerup` or `pointercancel` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
+
+const RUN: &str =
+    "Windows does not send `hover` or `press` from a `text` inside another `text`, and opens no link there. For `hover`, put the handler on the outer `text`. For the other two, put a `button` or a `link` beside the `text` in a `row`.";
 
 const PLACE: &str =
     "Windows needs a literal `position-area` on a hint, such as `bottom` or `right`.";
@@ -887,10 +910,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             report.refuse(
                 if swipe {
                     "Windows does not support `toggle` on a row with swipe actions. Only iOS, Android and macOS report it. Use explicit action buttons.".into()
-                } else if handler.event == EventKind::Pointercancel {
-                    exact_core_plan::lists::repair_for("handlers.event.pointercancel")
-                        .expect("a repair")
-                        .into()
                 } else if handler.event == EventKind::Compositionstart {
                     "Windows does not deliver `compositionstart` yet. Use `input`, which also runs while an input method composes.".into()
                 } else if matches!(handler.event, EventKind::Scrolldragstart | EventKind::Scrolldragend) {
@@ -947,7 +966,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
-        if let Some(action) = exact_plan::command_result(name) {
+        if let Some(action) = name.strip_prefix(exact_plan::MOTION_THEN) {
+            report.refuse(
+                format!("Remove `motion(…, then={action})` from the Windows entry. Windows plays no transition, so each change already shows at once: do what `{action}` does in this action."),
+                None,
+            );
+        } else if let Some(action) = exact_plan::command_result(name) {
             report.refuse(
                 format!("Windows does not run `{action}` when a command names it in `then=` yet."),
                 None,
@@ -1013,6 +1037,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     {
         report.refuse(format!("`local` under `host.windows`: {message}."), None);
     }
+    if app.local.is_some() && !app.streams.is_empty() {
+        report.refuse(
+            "Sample rows cannot answer a stream. Remove `local` under `host.windows`, or remove event_streams.".into(),
+            None,
+        );
+    }
     for resource in plan.resources.iter().filter(|_| app.local.is_none()) {
         let mut named = plan
             .fetches
@@ -1040,7 +1070,10 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     for request in plan.fetches.iter().filter(|_| app.local.is_none()) {
         let (method, url) = (plan.str(request.method), plan.str(request.url));
         let sent = match (method, plan.str(request.body)) {
-            ("GET", "") => request.headers.is_empty(),
+            ("GET", "") => {
+                request.headers.is_empty()
+                    || exact_linux_api::sends_headers(&app.streams, plan, &request)
+            }
             ("POST" | "PATCH", "" | "json") => request.headers.is_empty(),
             _ => false,
         };
@@ -1104,6 +1137,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     }
     let links = exact_core_link::dynamic_desktop(StyleColumn::Neutral).with_clipboard_writer(true);
     match supported(links.admit_selected::<true>(plan)) {
+        Ok(()) if !app.streams.is_empty() => Ok(Runner::Streams),
         Ok(()) if frames => Ok(Runner::Web),
         Ok(()) if calls => Ok(Runner::Script),
         Ok(()) => Ok(Runner::Standard),
