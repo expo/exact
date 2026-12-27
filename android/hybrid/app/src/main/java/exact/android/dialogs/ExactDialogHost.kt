@@ -463,7 +463,9 @@ internal class ExactDialogHost(
         record.predictiveBackTransformed = true
         if (!record.spec.popover && record.dialog.isShowing && abs(frame.dimAmount - record.lastDimAmount) >= 0.015f) {
             record.lastDimAmount = frame.dimAmount
-            record.dialog.window?.dim(frame.dimAmount, record.spec)
+            record.dialog.window?.let {
+                if (DIALOG_BACKDROPS) it.dim(frame.dimAmount, record.spec) else it.setDimAmount(frame.dimAmount)
+            }
         }
     }
 
@@ -481,7 +483,9 @@ internal class ExactDialogHost(
         record.predictiveBackTransformed = false
         if (!record.isAlert && record.dialog.isShowing && record.lastDimAmount != DEFAULT_SHEET_DIM) {
             record.lastDimAmount = DEFAULT_SHEET_DIM
-            record.dialog.window?.dim(DEFAULT_SHEET_DIM, record.spec)
+            record.dialog.window?.let {
+                if (DIALOG_BACKDROPS) it.dim(DEFAULT_SHEET_DIM, record.spec) else it.setDimAmount(DEFAULT_SHEET_DIM)
+            }
         }
     }
 
@@ -1066,7 +1070,7 @@ internal class ExactDialogHost(
             win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             win.attributes = win.attributes.apply { configureSheet(Build.VERSION.SDK_INT) }
             win.applyEdgeToEdge(Color.TRANSPARENT)
-            win.dim(DEFAULT_SHEET_DIM, spec)
+            if (DIALOG_BACKDROPS) win.dim(DEFAULT_SHEET_DIM, spec) else win.setDimAmount(DEFAULT_SHEET_DIM)
         }
         // A press beside the sheet closes it. TalkBack passes the texts inside a clickable layout by.
         record.sheetBackdrop?.setOnTouchListener { _, event ->

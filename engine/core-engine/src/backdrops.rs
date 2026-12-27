@@ -3,7 +3,9 @@ use super::*;
 use exact_core::scene_delta::columns::Value;
 use exact_core_plan::{backdrops, vocab::PropId};
 
-impl CoreEngine {
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+{
     /// The `::backdrop` of the dialog `node`, with its tokens resolved.
     pub fn dialog_backdrop(&self, node: u32) -> Option<backdrops::Backdrop> {
         let reader = self.session.as_ref()?.reader();

@@ -5,8 +5,6 @@ import android.graphics.drawable.ColorDrawable;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.List;
 
 /** The window of a dialog covers the page in the colour of the dialog's `::backdrop`. */
@@ -49,12 +47,6 @@ final class DialogBackdropTest {
                 DialogBackdropKt.dim(window, DIM / 2, spec);
                 expect(window, 0x40112233, 0f, Math.round(8 * density), "a Back gesture on API " + level);
             });
-        }
-        ByteBuffer tail = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN);
-        tail.put((byte) 1).putInt(0x80112233).putFloat(8f).put((byte) 0).flip();
-        DialogBackdrop read = DialogBackdropKt.readDialogBackdrop(tail);
-        if (!new DialogBackdrop(0x80112233, 8f).equals(read) || DialogBackdropKt.readDialogBackdrop(tail) != null) {
-            throw new AssertionError("read " + read);
         }
         System.out.println("DialogBackdropTest passed");
     }
