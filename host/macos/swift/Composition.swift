@@ -11,6 +11,11 @@ import AppKit
   private var start = MacCompositionStart()
   var active: Bool { marked != nil }
 
+  var cancelled: Bool {
+    guard let marked, let editor else { return false }
+    return editor.string.utf16.count == marked.prefix + marked.suffix
+  }
+
   func focus(_ field: any MacTextDraft, _ editor: NSTextView?) {
     guard let editor, let generation = field.host?.compositionGeneration(field) else { return }
     if self.editor === editor && self.generation == generation { return }
@@ -59,7 +64,12 @@ import AppKit
         guard let self, let editor, editor === self.editor, editor.markedRange().length == 0 else {
           return
         }
-        if self.active { self.field?.publishDraftChange() }
+        guard self.active else { return }
+        if let area = editor as? SceneTextAreaView {
+          area.publishEdit()
+        } else {
+          self.field?.publishDraftChange()
+        }
       }
     }
   }

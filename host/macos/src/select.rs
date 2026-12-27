@@ -469,8 +469,7 @@ selection_flags! {
         select_text: true,
         field_selection: true,
         textarea_input: true,
-        marked_input: true derived(base.field && exact_core_plan::native_tables::listeners(plan, Input)
-            .any(|(_, node)| node.node_type == NodeType::TextInput as u8)),
+        marked_input: true,
         composition_start: true from handles(plan, &[Compositionstart]),
         document_selection: true,
         label_selection: false,
@@ -846,7 +845,21 @@ pub(crate) fn select_with_modules(
         s.text_selection && (command("removeAllRanges") || listens(NodeType::Text));
     // A shaped label takes a selection without `user-select`.
     s.label_selection = s.tier2 && command("removeAllRanges");
-    s.archive_plan.composition |= s.marked_input && plan.takes_event_record(Input, 1);
+    if s.field {
+        let mut inputs = plan
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.node_type == NodeType::TextInput as u8
+                    && selection::control_kind(plan, node) != Some(exact_schema::ControlKind::Color)
+            })
+            .flat_map(|node| node.handlers.iter())
+            .map(|id| plan.handler(id))
+            .filter(|handler| handler.event == Input)
+            .peekable();
+        s.marked_input = inputs.peek().is_some();
+        s.archive_plan.composition |= s.marked_input && plan.takes_record(inputs, 1, |_| true);
+    }
     let selection_input = s.textarea_input || s.field_selection || s.document_selection;
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();

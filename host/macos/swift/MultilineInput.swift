@@ -81,6 +81,7 @@ class MacInputArea: MacInputBase {
   }
 
   override func publishEdit(_ kind: String? = nil, data: String? = nil) {
+    let kind = kind ?? (composition.cancelled ? "deleteCompositionText" : nil)
     if kind != nil { inserted = data ?? "" }
     defer { inserted = "" }
     editing(kind) { super.publishEdit(kind, data: data) }

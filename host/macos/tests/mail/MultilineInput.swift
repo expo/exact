@@ -65,6 +65,23 @@ extension ExactMacAppDelegate {
     area.redo(nil)
     check("🌊xy\n", "historyRedo[-]4-4;")
 
+    area.setMarkedText(
+      "に", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
+    area.setMarkedText(
+      "にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: typing)
+    check("🌊xyにほん\n", "marked[🌊xyに\n];marked[🌊xyにほん\n];")
+    area.setMarkedText(
+      "", selectedRange: NSRange(location: 0, length: 0), replacementRange: typing)
+    check("🌊xy\n", "deleteCompositionText[-]4-4;")
+
+    area.setSelectedRange(NSRange(location: 3, length: 1))
+    area.setMarkedText(
+      "仮", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
+    area.insertText("", replacementRange: typing)
+    check("🌊x\n", "marked[🌊x仮\n];deleteCompositionText[-]3-3;")
+    area.insertText("y", replacementRange: typing)
+    check("🌊xy\n", "insertText[y]4-4;")
+
     let both = (host.views[find("both")!] as! SceneTextAreaScroll).textArea
     area.setMarkedText(
       "한", selectedRange: NSRange(location: 1, length: 0), replacementRange: typing)
