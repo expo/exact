@@ -182,7 +182,8 @@ pub fn buffer_event(event: EventKind) -> bool {
     BUFFER_EVENTS.iter().any(|row| row.0 == event)
 }
 
-/// The event of a video whose system controls have a speed menu, with its handler key.
+/// Only video elements support these events on Apple hosts.
+pub(crate) const SEEK_EVENT: (EventKind, &str) = (EventKind::Seeked, "handlers.event.seeked");
 pub(crate) const SPEED_EVENT: (EventKind, &str) =
     (EventKind::Ratechange, "handlers.event.ratechange");
 
@@ -261,16 +262,15 @@ pub fn media_parts(
         })
 }
 
-fn playback_event(event: EventKind) -> bool {
-    matches!(event, EventKind::Error | EventKind::Seeked) || player_event(event)
-}
-
 /// Whether the app listens to the player of this video or audio.
 pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
     let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
     node.node_type == NodeType::Video as u8
-        && events
-            .any(|event| playback_event(event) || event == SPEED_EVENT.0 && !is_audio(plan, node))
+        && events.any(|event| {
+            event == EventKind::Error
+                || player_event(event)
+                || (event == SPEED_EVENT.0 || event == SEEK_EVENT.0) && !is_audio(plan, node)
+        })
 }
 
 /// Whether a video or an audio of the app has a handler.
@@ -297,7 +297,11 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
             .iter()
             .map(|id| plan.handler(id).event)
             // The host checks support for each event separately from the audio element.
-            .all(|event| playback_event(event) || buffer_event(event))
+            .all(|event| {
+                matches!(event, EventKind::Error | EventKind::Seeked)
+                    || player_event(event)
+                    || buffer_event(event)
+            })
         && node_bindings(plan, node).all(|b| {
             b.kind != BindingKind::Prop
                 || match crate::vocab::PropId::from_wire(b.id) {

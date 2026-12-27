@@ -218,6 +218,14 @@ fn foreground_audio_agrees_at_check_and_build() {
         "component App\n  state off = false\n  action finish\n    off = true\n  view\n    column\n      audio \"assets/song.mp3\" seeked=finish\n      video \"assets/clip.mp4\" pause=finish\n",
     )
     .unwrap();
+    let audio = mixed
+        .nodes
+        .iter()
+        .find(|n| exact_core_plan::native_tables::is_audio(&mixed, n))
+        .unwrap();
+    assert!(!exact_core_plan::native_tables::hears_player(
+        &mixed, &audio
+    ));
     let playback = crate::admit::playback(&mixed, &serde_json::Value::Null, true).unwrap();
     assert!(playback.video_reports && !playback.video_seeked);
     assert!(crate::admit_ios_plan(&mixed, dir.path(), false).is_err());
