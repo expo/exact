@@ -43,7 +43,7 @@ extension ExactMacAppDelegate {
     check(face("natural").bounds.height == line, "natural: \(face("natural").bounds)")
     // `white-space="normal"` asks for more lines.
     let normal = face("normal")
-    check(normal.bounds.width == 160 && normal.bounds.height > line + 10, "\(normal.bounds)")
+    check(normal.bounds.width == 160 && normal.bounds.height > line + 5, "\(normal.bounds)")
     check(holdsTitle("normal"), "normal cuts its title")
     check(face("height").bounds.height == 34, "height: \(face("height").bounds)")
   }

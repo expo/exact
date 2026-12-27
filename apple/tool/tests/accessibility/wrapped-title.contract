@@ -5,7 +5,7 @@ component App:
     presses = presses + 1
   view:
     scroll height="100%":
-      column padding=24 gap=16 align-items="flex-start":
+      column padding=24 gap=8 align-items="flex-start":
         button title press=press width=160 testId="ltr"
         column direction="rtl" width=160:
           button "المتابعة بدون إنشاء حساب جديد" press=press width=160 testId="rtl"
@@ -18,9 +18,9 @@ component App:
         button "Continue without an account" press=press width=160 white-space="nowrap" testId="nowrap"
         button press=press width=160 testId="clamp":
           text "Continue without an account" line-clamp=1
+        button press=press width=160 white-space="normal" testId="second":
+          text (presses > 0 ? "Now" : "") white-space="normal"
+          text "Continue without an account" white-space="nowrap"
         button "Continue without an account" press=press width=160 height=34 testId="height"
         button "Continue without an account" press=press width=160 white-space="normal" testId="normal"
         button "Continue without an account" press=press width=276 padding-left=40 testId="padded"
-        button press=press width=160 white-space="normal" testId="second":
-          text "Hidden" display="none"
-          text "Continue without an account" white-space="nowrap"
