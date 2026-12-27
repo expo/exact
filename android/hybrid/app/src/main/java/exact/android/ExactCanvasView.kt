@@ -571,7 +571,7 @@ class ExactCanvasView(
             scene.prepareRings(width / density, height / density, onlyRoot, android.animation.ValueAnimator.areAnimatorsEnabled())
         ) postInvalidateOnAnimation()
         if (TOGGLES && scene.turnToggles(SystemClock.uptimeMillis(), android.animation.ValueAnimator.areAnimatorsEnabled())) postInvalidateOnAnimation()
-        if (EXIT_MOTION && scene.exits.step(scene)) postInvalidateOnAnimation()
+        if (EXIT_MOTION && scene.exits.step(scene, this)) postInvalidateOnAnimation()
         if (SLIDERS) scene.keepThumbs(this)
         val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
         if (STATUS_BAR_STYLE && pb?.inProgress != true) scene.applyStatus(this, primitives)
@@ -607,6 +607,7 @@ class ExactCanvasView(
                     pbRender?.drawCommitExitOverlay(canvas, density, pb)
                 }
             }
+            if (EXIT_MOTION && canvas.isHardwareAccelerated) scene.exits.paint(this)
             gestures.drawReorderOverlay(canvas) { rec, row ->
                 drawNodeBody(rec, row, row.width * density, row.height * density, childrenCanCache = false, childCacheDepth = 1)
             }
