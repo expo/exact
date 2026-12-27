@@ -354,6 +354,7 @@ let exactModule: ExactModule.Type = DualLegacyModule.self
             r.join("apple/swift/NativeInput.swift"),
             r.join("apple/keyboard/KeyboardHost.swift"),
             r.join("apple/tabs/TabBarHost.swift"),
+            r.join("apple/tabs/TabBarLayout.swift"),
         ];
         if colour_scopes {
             sources.push(r.join("apple/swift/ColourScopes.swift"));

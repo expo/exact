@@ -157,6 +157,8 @@
 # text writer (LLP 1172.011.000 §7): 798 to 871 Brotli bytes more on each release script with such a field.
 # Release documents above 12,500 bytes in Brotli keep early presses (LLP 1172.011.000 §9): the script
 # of 249 bytes that records them stands before the content, and the route script delivers them.
+# With a control that takes an edit the script also keeps the edits and choices before each press, and
+# counts a press on a label once: 563 to 608 bytes, and up to 78 more in the route script.
 # A routed page takes a published element only for the view line that wrote it (LLP 1172.007.000):
 # 16 to 62 bytes on the scripts with an exact limit.
 [route_redo_scripts.release_ceilings]
@@ -165,14 +167,14 @@
 # Routed pane visibility and unused tab captures change the compressed scoped scripts.
 # Scoped resource inputs keep independent retained visits outside reply evaluation.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-deep-second-test-release" = [249, 13029]
+"member-deep-second-test-release" = [608, 13029]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 # The queue adds 174 bytes to the route script.
 # A page whose leaving elements can hold a draft removes them after the last write (+171 bytes).
-"member-deep-stack-release" = [294, 249, 15244]
-"member-deep-tab-release" = [249, 12998] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-deep-stack-release" = [294, 608, 15322]
+"member-deep-tab-release" = [608, 12998] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-deep-tabs-twice-release" = [249, 13032]
+"member-deep-tabs-twice-release" = [608, 13032]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "member-equal-release" = [11778]
 # +109 / +0 Brotli bytes by script for the selected root observer and the activation code that drains it.
@@ -181,7 +183,7 @@
 "member-gates-16-release" = [109, 10103]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 # Removing leaving elements last takes the page over 12,500 bytes, so it gets the script for early presses.
-"member-ordinary-panels-release" = [249, 12189]
+"member-ordinary-panels-release" = [563, 12267]
 "member-owned-version-64-release" = [10778]
 "member-owned-version-8-release" = [10753]
 "member-replace-release" = [9945]
@@ -196,8 +198,8 @@
 # A page whose leaving elements can hold a draft removes them after the last write (+37 bytes).
 "member-retire-window-release" = [294, 13995] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-routed-count-release" = [249, 13190]
-"member-routed-release" = [249, 13033] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-routed-count-release" = [606, 13190]
+"member-routed-release" = [608, 13062] # The script checks arguments in bytecode order and settles cancelled edits.
 "member-scroller-release" = [12773] # The script checks arguments in bytecode order and settles cancelled edits.
 # Shared modules use an authenticated import map and one executable boot. The boot tries a failed
 # fetch again and leaves a press on a locked control alone; its limit is the exact count.
@@ -207,13 +209,13 @@
 "member-selector-distinct-16-release" = [153, 409]
 "member-selector-distinct-2-release" = [9980]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-shared-equal-release" = [249, 12929]
-"member-shared-release" = [249, 12974] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-shared-equal-release" = [608, 12929]
+"member-shared-release" = [608, 12974] # The script checks arguments in bytecode order and settles cancelled edits.
 # The queue adds 166 bytes to the route script.
-"member-shared-scroller-release" = [249, 14058] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-shared-scroller-release" = [608, 14168] # The script checks arguments in bytecode order and settles cancelled edits.
 # The queue adds 167 bytes to the route script.
 # A page whose leaving elements can hold a draft removes them after the last write (+187 bytes).
-"member-shared-window-release" = [294, 249, 15187] # The script checks arguments in bytecode order and settles cancelled edits.
+"member-shared-window-release" = [294, 608, 15285] # The script checks arguments in bytecode order and settles cancelled edits.
 "member-window-release" = [294, 13604] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "members-release" = [11781]
@@ -224,12 +226,12 @@
 "notes/routes/1.html-release" = [2075, 238, 496]
 # The start-up fixture publishes the full list with no window helper.
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/404.html-release" = [249, 101, 13521]
+"web-fixture/turn-startup/8/404.html-release" = [605, 101, 13521]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/cart/index.html-release" = [249, 101, 13521]
+"web-fixture/turn-startup/8/cart/index.html-release" = [605, 101, 13521]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/collection/index.html-release" = [249, 101, 13521]
+"web-fixture/turn-startup/8/collection/index.html-release" = [605, 101, 13521]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/index.html-release" = [249, 101, 13521]
+"web-fixture/turn-startup/8/index.html-release" = [605, 101, 13521]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/search/index.html-release" = [249, 101, 13521]
+"web-fixture/turn-startup/8/search/index.html-release" = [605, 101, 13521]

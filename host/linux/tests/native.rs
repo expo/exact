@@ -656,3 +656,87 @@ fn a_host_that_lays_the_backdrop_itself_gets_a_clear_page() {
     assert_eq!(page(backdrop), [over_red(0x0000_ff80), 0xffff_0000]);
     assert_eq!(page(""), [over_red(SCRIM); 2]);
 }
+
+/// Recording labels between the things that only the CPU draws changes no pixel.
+#[test]
+fn seeded_a_painter_that_records_throughout_keeps_the_paint_order() {
+    use exact_linux::frame::{Clip, Grid, SQUARE};
+    use exact_linux::paint::{Label, Native, Quad, View};
+    use exact_linux::Frame;
+
+    #[derive(Default)]
+    struct Painter {
+        records: bool,
+        pending: Vec<(usize, exact_linux::Rect, Clip, u32)>,
+        together: Vec<usize>,
+    }
+    impl Native for Painter {
+        fn label(
+            &mut self,
+            _: &View<'_>,
+            frame: &mut Frame,
+            label: Label<'_>,
+            batch: &mut Option<&mut Vec<Quad>>,
+        ) -> bool {
+            let (rect, clip) = (Grid::ONE.rect(label.rect), Grid::ONE.clip(label.clip));
+            match batch {
+                Some(quads) => self.pending.push((quads.len(), rect, clip, label.ink)),
+                None => frame.fill(rect, SQUARE, clip, label.ink),
+            }
+            true
+        }
+
+        fn records(&self) -> bool {
+            self.records
+        }
+
+        fn replay(&mut self, frame: &mut Frame, quads: &[Quad]) {
+            let labels = std::mem::take(&mut self.pending);
+            if !labels.is_empty() {
+                self.together.push(labels.len());
+            }
+            let mut start = 0;
+            for (at, rect, clip, ink) in labels {
+                quads[start..at].iter().for_each(|q| q.rasterize(frame));
+                frame.fill(rect, SQUARE, clip, ink);
+                start = at;
+            }
+            quads[start..].iter().for_each(|q| q.rasterize(frame));
+        }
+    }
+
+    let source = r##"component App:
+  view:
+    column width=160 height=200 background-color="#ffeedd":
+      text "One" color="#aa000080"
+      column background-color="#00aa0080":
+        text "Two" color="#0000aa80"
+      column border="2px solid #112233" background-color="#ffffff80":
+        text "Three"
+      button "Four"
+      column border-radius=9 overflow="hidden":
+        column height=20 background-color="#aa00aa80":
+          text "Five" color="#00000080"
+      text "Six" color="#00aaaa80"
+      column position="absolute" left=4 top=2 width=60 height=150 background-color="#33333380":
+        text "Seven" color="#ffffff80"
+"##;
+    let mut host = Host::boot(contract::compile(source).unwrap(), "/", (), (), (160, 200)).unwrap();
+    for dark in [false, true] {
+        host.set_dark(dark);
+        let still = |_: u32| Default::default();
+        let mut quads = Vec::new();
+        let at_once = host.stage_native(Vec::new(), &mut Painter::default(), still);
+        let mut painter = Painter {
+            records: true,
+            ..Default::default()
+        };
+        let batch = Some(&mut quads);
+        let recorded = host.stage_native_layers::<false>(Vec::new(), &mut painter, batch, still);
+        assert!(recorded.frame == at_once.frame, "dark {dark}");
+        assert!(quads.is_empty() && painter.pending.is_empty());
+        // It records again after each border, control and rounded clip.
+        assert_eq!(painter.together.iter().sum::<usize>(), 7);
+        assert!(painter.together.len() > 1 && painter.together.iter().any(|&n| n > 1));
+    }
+}

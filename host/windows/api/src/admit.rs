@@ -450,6 +450,7 @@ const STANDARD: &[&str] = &[
     "focus targets",
     "event streams",
     "packed fonts",
+    "the marks of a slider",
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
@@ -755,6 +756,8 @@ impl Report<'_> {
                 // The compiler adds this table to a field with `decorations`.
                 Some(PropId::DecorationStyles) => (),
                 Some(prop) if PROPS.contains(&prop) => (),
+                // A slider marks its suggestions. A text field cannot offer any.
+                Some(PropId::List) if on == NodeType::Control => (),
                 Some(prop) if on == NodeType::TextInput && FIELD.contains(&prop) => (),
                 Some(prop) if on == NodeType::Image && IMAGE.contains(&prop) => (),
                 Some(prop) if on == NodeType::Svg && VECTOR.contains(&prop) => (),

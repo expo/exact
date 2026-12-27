@@ -1154,6 +1154,14 @@ pub(super) fn editor(plan: &Plan, node: &NodesRow, single_line: bool) -> bool {
             || crate::sites::literal_text(plan, node, PropId::SemanticTag) == Some("textarea"))
 }
 
+/// Whether the drag of a `textarea` can put its keyboard away (`keyboardDismissMode`).
+pub fn textarea_dismissal(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        editor(plan, &node, false)
+            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::KeyboardDismissMode))
+    })
+}
+
 /// Whether `node_type` is a `<scroll>` or `<list>` node eligible for pull-to-refresh.
 pub fn is_refresh_owner(node_type: u8) -> bool {
     node_type == NodeType::ScrollView as u8 || node_type == NodeType::List as u8
