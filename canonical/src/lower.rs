@@ -1,5 +1,5 @@
 use crate::{
-    Gradient, Outline, Pictures, Vectors,
+    Gradient, Outline, Pictures, Shadow, Vectors,
     picture::{Fit, RasterKey},
 };
 use exact_canonical_text::{Face, GlyphKey, crossing, line_through};
@@ -96,6 +96,7 @@ pub enum Item {
     Outlined(Outlined),
     Image(Image),
     Gradient(Gradient),
+    Shadow(Shadow),
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -436,7 +437,7 @@ pub fn lower(
             rectangle,
             paint,
             patterns,
-            gradient,
+            decor,
             text,
             glyphs: lines,
             font: _,
@@ -486,9 +487,14 @@ pub fn lower(
             return Err(refuse("inside a clip the scene does not state"));
         }
         let group = within.map_or(0, |node| indices[&node]) as u32;
+        // The first is nearest the reader (CSS Backgrounds 3 §7.1).
+        for shadow in decor.iter().flat_map(|decor| decor.shadows.iter().rev()) {
+            let shape = Shape::border_box(*rectangle, &paint.unwrap_or_default(), scale);
+            out.extend(cast(shadow, shape, scheme, scale, group));
+        }
+        let gradient = decor.as_ref().and_then(|decor| decor.gradient.as_ref());
         if paint.is_some() || gradient.is_some() {
             let paint = &paint.unwrap_or_default();
-            let gradient = gradient.as_deref();
             fills(
                 *rectangle, paint, *patterns, gradient, scheme, scale, group, &mut out,
             )
@@ -530,6 +536,31 @@ pub fn lower(
         items: out,
         groups,
         fades,
+    })
+}
+
+/// The shadow of a box with this border box, if it shows.
+fn cast(
+    shadow: &exact_painted::Shadow,
+    shape: Shape,
+    scheme: Scheme,
+    scale: f32,
+    group: u32,
+) -> Option<Item> {
+    let colour = shadow.colours[scheme as usize].to_be_bytes();
+    let offset = shadow.offset.map(|by| by * scale);
+    let caster = crate::shadow::caster(shape, offset, shadow.spread * scale)?;
+    if colour[3] == 0 || shape.is_empty() {
+        return None;
+    }
+    Some(match shadow.blur * scale {
+        blur if blur > 0. => Item::Shadow(Shadow::new(caster, blur, shape, group, colour)),
+        _ => Item::Quad(Quad {
+            outer: caster,
+            hole: shape,
+            group,
+            colour,
+        }),
     })
 }
 

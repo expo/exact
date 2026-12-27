@@ -1,4 +1,4 @@
-use crate::{Item, Outline, Ramp};
+use crate::{Blurred, Item, Outline, Ramp};
 use exact_canonical_text::{GlyphKey, Mask, rasterize};
 use std::{collections::HashMap, sync::Arc};
 
@@ -8,6 +8,7 @@ pub(crate) enum MaskKey {
     Glyph(GlyphKey),
     Outline(Arc<Outline>),
     Ramp(Arc<Ramp>),
+    Blurred(Blurred),
 }
 
 impl MaskKey {
@@ -16,6 +17,7 @@ impl MaskKey {
             Item::Glyph(glyph) => Some(Self::Glyph(glyph.key)),
             Item::Outlined(outlined) => Some(Self::Outline(outlined.outline.clone())),
             Item::Gradient(gradient) => Some(Self::Ramp(gradient.ramp.clone())),
+            Item::Shadow(shadow) => Some(Self::Blurred(shadow.mask)),
             Item::Quad(_) | Item::Image(_) => None,
         }
     }
@@ -25,6 +27,7 @@ impl MaskKey {
             Self::Glyph(key) => rasterize(key),
             Self::Outline(outline) => outline.rasterize(),
             Self::Ramp(ramp) => Some(ramp.mask()),
+            Self::Blurred(blurred) => Some(blurred.mask()),
         }
     }
 }

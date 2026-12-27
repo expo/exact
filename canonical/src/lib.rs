@@ -11,6 +11,7 @@ mod lower;
 mod outline;
 mod picture;
 mod render;
+mod shadow;
 mod tiles;
 mod vector;
 
@@ -22,6 +23,7 @@ pub use lower::{
 pub use outline::Outline;
 pub use picture::{Picture, Pictures, RasterKey};
 pub use render::{CANONICAL_WGSL, Renderer, vertex_layout};
+pub use shadow::{Blurred, Shadow};
 pub use tiles::{Layer, LayerKey, Plan, Shows, Tile, Tiles};
 pub use vector::Vectors;
 
