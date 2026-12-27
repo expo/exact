@@ -436,6 +436,18 @@ impl CoreEngine {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Ends the turn of an input that is not dispatched. A failure of the work that was due
+    /// before it is the turn's verdict.
+    fn refuse_input(&mut self, refused: Verdict, due: Verdict) -> Verdict {
+        #[cfg(not(exact_core_no_std))]
+        self.finish_timed_arrival(false);
+        if due == Verdict::Accepted {
+            refused
+        } else {
+            due
+        }
+    }
+
     // A native reveal owns both the list window seek and the post-apply scroll.
     const HOST_REVEALS: bool = cfg!(all(
         any(exact_host_appkit, exact_list_reveals, target_os = "ios"),
