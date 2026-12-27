@@ -274,3 +274,13 @@ internal fun ExactCanvasView.cancelPredictiveBackImmediate(clearGestureFence: Bo
         invalidate()
     }
 }
+
+internal fun ExactCanvasView.currentPredictiveBackFrame(): ExactPredictiveBack.StackFrame? {
+    if (!ExactPredictiveBack.ENABLED) return null
+    val pb = predictiveBack ?: return null
+    if (!pb.isActive) return null
+    val outNode = if (pb.outgoingNodeId != 0) scene.nodes[pb.outgoingNodeId] else null
+    val wPx = if (outNode != null && outNode.width > 0f) outNode.width * density else width.toFloat()
+    val hPx = if (outNode != null && outNode.height > 0f) outNode.height * density else height.toFloat()
+    return pb.currentFrame(wPx, hPx, density)
+}

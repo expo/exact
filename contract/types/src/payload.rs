@@ -475,7 +475,13 @@ pub fn handler_arity_message(
             declare(&["location: string".into()])
         );
     }
-    format!("{calls}; declare {declaration}")
+    let hint = match event {
+        "close" if !params.is_empty() => {
+            ". To learn which button closed the dialog, use dialog `bind` and give the button a `value`"
+        }
+        _ => "",
+    };
+    format!("{calls}; declare {declaration}{hint}")
 }
 
 /// The refusal of a payload `ty` that the parameter it lands on, declared `declared`, cannot hold.

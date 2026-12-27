@@ -98,6 +98,8 @@ host_tool() (
         exec "$root/bin/android/$name" "$@"
     fi
     export EXACT_ROOT="$root"
+    # `exact` holds the code of these programs and runs it itself.
+    [ -z "${EXACT_ANDROID_TOOLS:-}" ] || exec "$EXACT_ANDROID_TOOLS" --android-tool "$name" "$@"
     exec "${CARGO_TARGET_DIR:-$root/target}/host-dev/$name" "$@"
 )
 out_dir=$storage
@@ -105,7 +107,7 @@ if [ -n "$out_apk" ]; then out_dir=$(dirname -- "$out_apk"); fi
 mkdir -p "$out_dir" "$storage"
 
 # Built alone, each tool would select other features of the crates they share and compile them again.
-[ "$installed" = 1 ] || compile_tools -p exact-android-tool -p contract -p exact-core-link
+[ "$installed${EXACT_ANDROID_TOOLS:-}" != 0 ] || compile_tools -p exact-android-tool -p contract -p exact-core-link
 
 # The package and numeric fields cannot contain colons. The label can.
 format=apk
@@ -625,6 +627,7 @@ for option in \
     "$has_sounds:sounds" \
     "$has_root_settings:root_settings" \
     "$has_shared_settings:shared_settings" \
+    "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
     "$has_wakelock:wakelock"
 do
@@ -819,7 +822,7 @@ else
     (
         # Each selection builds its own copy of a tool that runs once per build and writes one file.
         # Keep that copy small and quick to build. An exported kit ships it optimized.
-        export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg" CARGO_INCREMENTAL=0
+        export CARGO_TARGET_DIR="$link_dir" RUSTFLAGS="$link_cfg" CARGO_INCREMENTAL=0 EXACT_ANDROID_TOOLS=
         [ -n "$export_kit" ] || export CARGO_PROFILE_HOST_DEV_OPT_LEVEL=0
         compile_tools -p exact-core-link
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
@@ -1015,6 +1018,7 @@ for f in "$host_dir"/*.kt; do
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
             ;;
         ScrollDragsStub.kt) [ "$has_scroll_drags" = 0 ] || f="$host_dir/scroll/ScrollDrags.kt" ;;
+        SwipeRowsStub.kt) [ "$has_swipe_rows" = 0 ] || f="$host_dir/scroll/SwipeRows.kt" ;;
         TileReorderStub.kt) [ "$has_tile_reorder" = 0 ] || f="$host_dir/gestures/TileReorder.kt" ;;
         PullRefreshStub.kt) [ "$has_pull_refresh" = 0 ] || f="$host_dir/scroll/PullRefresh.kt" ;;
         SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;

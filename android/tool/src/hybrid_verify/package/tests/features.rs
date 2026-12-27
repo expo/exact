@@ -74,6 +74,27 @@ fn only_a_drag_listener_selects_the_drag_reports() {
 }
 
 #[test]
+fn only_a_row_with_delete_selects_the_code_that_closes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (row, swipes) in [("", false), (" delete=remove", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state shown = true\n  action remove:\n    shown = false\n  view:\n    column:\n      if shown:\n        row height=48{row}:\n          text \"Oats\"\n"
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("scroll/SwipeRows.kt"), swipes, "{row}");
+        assert_eq!(has("SwipeRowsStub.kt"), !swipes, "{row}");
+        // The row closes at the stop of its content.
+        assert_eq!(has("scroll/ScrollSnap.kt"), swipes, "{row}");
+        let flag = "--cfg=exact_swipe_rows";
+        assert_eq!(features.link_flags.contains(&flag), swipes, "{row}");
+    }
+}
+
+#[test]
 fn only_a_grid_of_tiles_selects_the_tile_reorder() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

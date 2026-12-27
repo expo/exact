@@ -348,7 +348,7 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     }
 
     #[cfg(feature = "commands")]
-    fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String> {
+    fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String> {
         let screen = self.screen();
         let Some(engine) = self.door.engine() else {
             return Ok(false);

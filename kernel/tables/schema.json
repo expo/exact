@@ -2591,6 +2591,32 @@
       ],
       "default": "auto"
     },
+    "FontVariantCaps": {
+      "_comment": "CSS Fonts 4 §6.6 `font-variant-caps`, the two values that hosts draw with the font's own `smcp` and `c2sc` features.",
+      "values": [
+        "normal",
+        "small-caps",
+        "all-small-caps"
+      ],
+      "default": "normal"
+    },
+    "SymbolVariant": {
+      "_comment": "The variant of a symbol whose name states none: `fill` adds `.fill` to its name where the system has that symbol.",
+      "values": [
+        "none",
+        "fill"
+      ],
+      "default": "none"
+    },
+    "AllowsTightening": {
+      "_comment": "Whether a line that does not fit may draw its letters closer before it is cut. `auto` keeps the platform's rule: AppKit does so and UIKit does not.",
+      "values": [
+        "auto",
+        "false",
+        "true"
+      ],
+      "default": "auto"
+    },
     "FontSmoothing": {
       "_comment": "@ref LLP 1019 D12: -webkit-font-smoothing, auto or antialiased. WebKit's none and subpixel-antialiased are refused by name.",
       "values": [
@@ -5326,6 +5352,32 @@
       "admitsAuto": true,
       "layout": true,
       "default": 0
+    },
+    {
+      "bit": 261,
+      "field": "font_variant_caps",
+      "codec": "enum:FontVariantCaps",
+      "cold": true,
+      "inherited": true,
+      "text": true,
+      "layout": true,
+      "_comment": "CSS Fonts 4 §6.6. Small capitals from the font's own features. The text itself keeps its case."
+    },
+    {
+      "bit": 262,
+      "field": "symbol_variant",
+      "codec": "enum:SymbolVariant",
+      "cold": true,
+      "inherited": true,
+      "_comment": "@ref LLP 1077 D10: not CSS. The variant of the symbols inside, as SwiftUI's `symbolVariant` sets it. A name that states a variant keeps it."
+    },
+    {
+      "bit": 263,
+      "field": "allows_tightening",
+      "codec": "enum:AllowsTightening",
+      "cold": true,
+      "text": true,
+      "_comment": "@ref LLP 1077 D10: not CSS. UILabel's `allowsDefaultTighteningForTruncation`: a line that does not fit is drawn with closer letters before it is truncated. Its box keeps the size it has without."
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is CSS `filter` and 31 is CSS `transform`, which only the web plays), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",
