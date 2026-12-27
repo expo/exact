@@ -67,11 +67,10 @@ pub(crate) fn why(request: &Request, host: &str) -> Outcome {
     let path = request.cwd.join("app.contract");
     let Ok(undecided) = CompileSession::new().undecided_platform(&path, host) else {
         let message = "No app.contract that compiles in this folder.";
-        let check = Fix::command(
-            "See what stops it",
-            Applicability::None,
-            ["exact", "check", host],
-        );
+        let hosts = crate::operation("check").map_or(&[][..], |check| check.hosts);
+        let host = hosts.iter().copied().filter(|h| *h == host);
+        let argv = ["exact", "check"].into_iter().chain(host);
+        let check = Fix::command("See what stops it", Applicability::None, argv);
         return Outcome::refused(vec![
             Diagnostic::new(ids::SESSION_WHY_UNANSWERED, message).fix(check)
         ]);

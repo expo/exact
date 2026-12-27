@@ -125,6 +125,7 @@ export const grants = "net.fetch https://api.example.test";"#;
         ("macos", "--profile shop", "shop"),
         ("macos", "--dmg", "--release"),
         ("linux", "--profile play", "direct"),
+        ("linux", "--build-number 1", "--release"),
         ("windows", "--sdk device", "--sdk"),
         ("android", "--sdk device", "SDK"),
     ] {

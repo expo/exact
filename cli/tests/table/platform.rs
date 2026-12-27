@@ -119,6 +119,14 @@ component Tint:
     let out = run_app("exact why ios/platform", &source);
     let undecided = &out.result["why"]["platform"]["undecided"];
     assert_eq!(undecided.as_array().unwrap().len(), 1, "{undecided}");
+
+    // `exact check` has no tvOS.
+    for (host, check) in [("ios", "exact check ios"), ("tvos", "exact check")] {
+        let out = run_app(&format!("exact why {host}/platform"), "component");
+        let action = &serde_json::to_value(&out.findings[0].fixes[0]).unwrap()["action"];
+        let words: Vec<_> = check.split(' ').collect();
+        assert_eq!(action["argv"], serde_json::json!(words), "{host}");
+    }
 }
 
 #[test]

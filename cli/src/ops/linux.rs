@@ -843,6 +843,9 @@ fn build_refusal(why: &str) -> Diagnostic {
     Diagnostic::new(ids::CHECK_FINDING, format!("Linux build: {why}"))
 }
 
+const BUILD_NUMBER: &str =
+    "use --release --build-number with an app that reads exactDelivery.buildNumber";
+
 fn check_options(r: &Request) -> Result<(), String> {
     if r.string("profile").unwrap_or("direct") != "direct"
         || r.args.iter().any(|(&k, v)| {
@@ -860,6 +863,9 @@ fn check_options(r: &Request) -> Result<(), String> {
     if (!r.flag("release") && r.string("version").is_some()) || !api::delivery::numeric(version(r))
     {
         return Err("use --release --version with a dotted numeric Debian version".into());
+    }
+    if !r.flag("release") && r.string("build-number").is_some() {
+        return Err(BUILD_NUMBER.into());
     }
     Ok(())
 }
@@ -883,11 +889,8 @@ fn build_inner(r: &Request) -> Result<Outcome, String> {
     )?;
     let updates = &extras.updates;
     let installed = api::delivery::installed(&app);
-    if build_number.is_some() && (!release || installed.and_then(|id| id.build_number()).is_none())
-    {
-        return Err(
-            "use --release --build-number with an app that reads exactDelivery.buildNumber".into(),
-        );
+    if build_number.is_some() && installed.and_then(|id| id.build_number()).is_none() {
+        return Err(BUILD_NUMBER.into());
     }
     if release && !r.cwd.join("app.json").is_file() {
         return Err("set a unique app id in app.json before making a Debian package".into());

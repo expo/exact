@@ -1,7 +1,7 @@
 //! Why a program for one platform keeps both alternatives of a condition on it (LLP 1258.003 D4).
 //! Only a refusal and `exact why` ask, so this reads the program that the selection left.
 
-use super::{answered, visible, Fact, Facts, Platform, PAGE};
+use super::{answered, untyped, visible, Fact, Facts, Platform, PAGE};
 use crate::ast::{Attr, BinOp, Component, Expr, File, Node, Stmt, UnOp};
 use crate::walk::Binds;
 use crate::Span;
@@ -339,12 +339,18 @@ impl Found<'_> {
         if let Expr::Ternary(cond, yes, no, _) = expr {
             let kept = yes.walk().chain(no.walk()).map(Expr::span).chain(attr);
             let kept = kept.collect();
-            if let Some(Fact::Is(_)) = self.target.fact(cond, &scope.facts) {
-                // `Platform::choose` keeps it.
+            if let Some(Fact::Is(holds)) = self.target.fact(cond, &scope.facts) {
+                // `Platform::choose` leaves an untyped value, and `Platform::select` passes it no
+                // list of a `for`.
+                let reason = if untyped(if holds { yes } else { no }) {
+                    "`none` and `[]` take their type from the other alternative"
+                } else {
+                    "a `?:` in this place keeps both values"
+                };
                 self.push(UndecidedPlatform {
                     condition: cond.span(),
                     input: cond.span(),
-                    reason: "`none` and `[]` take their type from the other alternative".into(),
+                    reason: reason.into(),
                     advice: "Put the element of one host under an `if`.",
                     kept,
                 });
@@ -369,7 +375,11 @@ impl Found<'_> {
             }
             if let Stmt::Let { name, expr, .. } = &*stmt {
                 let fact = self.target.fact(expr, &scope.facts);
-                scope.inputs.remove(name);
+                let local = Input {
+                    kind: Kind::Changing,
+                    platform: scope.reads_platform(expr),
+                };
+                scope.inputs.insert(name.clone(), local);
                 scope.facts.remove(name);
                 scope.facts.extend(fact.map(|fact| (name.clone(), fact)));
             }
@@ -434,6 +444,8 @@ mod tests {
             // The derive is followed to what it reads.
             ("", "  derive native = busy || page.platform == \"ios\"\n  view:\n    if !native:\n      text \"a\"\n", changing),
             ("", "  action go:\n    if busy || page.platform == \"ios\":\n      ring()\n  view:\n    button \"a\" press=go\n", changing),
+            ("", "  action go:\n    let open = busy || page.platform == \"ios\"\n    if open:\n      ring()\n  view:\n    button \"a\" press=go\n", "open: `open` is known only while the app runs"),
+            ("", "  state a: string[] = []\n  view:\n    for item in (page.platform == \"ios\" ? a : a) key=item:\n      text item\n", "platform: a `?:` in this place keeps both values"),
             ("", "  view:\n    if page.platform == \"wbe\":\n      text \"a\"\n", "\"wbe\": no host has the name `\"wbe\"`"),
             ("", "  derive tip = page.platform == \"ios\" ? some(\"a\") : none\n  view:\n    text \"a\"\n", "platform: `none` and `[]` take their type from the other alternative"),
             ("", "  view:\n    Row(native=page.platform == \"ios\")\n\ncomponent Row:\n  props:\n    native: bool\n  view:\n    if native:\n      text \"a\"\n", "native: `native` is a prop, and a check does not follow what each caller passes"),

@@ -612,12 +612,7 @@ impl Platform<'_> {
                 break;
             };
             let value = if holds { yes } else { no };
-            let untyped = |e: &Expr| match e {
-                Expr::None(_) => true,
-                Expr::List(items, _) => items.is_empty(),
-                _ => false,
-            };
-            if !style && value.walk().any(untyped) {
+            if !style && untyped(value) {
                 break;
             }
             *expr = std::mem::replace(&mut **value, Expr::None(*span));
@@ -628,6 +623,15 @@ impl Platform<'_> {
         }
         changed
     }
+}
+
+/// Whether `value` holds `none` or `[]`, which take their type from the other alternative.
+fn untyped(value: &Expr) -> bool {
+    value.walk().any(|e| match e {
+        Expr::None(_) => true,
+        Expr::List(items, _) => items.is_empty(),
+        _ => false,
+    })
 }
 
 #[cfg(test)]
