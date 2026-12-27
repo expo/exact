@@ -551,6 +551,7 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
         "tooltip",
         "application",
         "code",
+        "log",
     ];
     // A painted box keeps its own AppKit view, so each role has one to read.
     let node = |indent: usize, kind: &str, role: &str, tail: &str| {
@@ -610,6 +611,7 @@ fn desktop_aria_roles_present_their_appkit_roles_and_subroles() {
       ("meter", .levelIndicator, "AXMeter"), ("article", .group, "AXDocumentArticle"),
       ("note", .group, "AXDocumentNote"), ("tooltip", .group, "AXUserInterfaceTooltip"),
       ("application", .group, "AXWebApplication"), ("code", .group, "AXCodeStyleGroup"),
+      ("log", .group, "AXApplicationLog"),
       ("tree", .outline, nil), ("treeitem", .row, "AXOutlineRow"), ("table", .table, nil),
       ("row", .row, nil), ("columnheader", .cell, nil), ("cell", .cell, nil),
     ]

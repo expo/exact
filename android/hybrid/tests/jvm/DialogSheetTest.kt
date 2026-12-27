@@ -293,6 +293,13 @@ internal fun testDialogSheetDetentsAndGrabber() {
         buf.flip()
         return buf
     }
+    for (scheme in 1..2) {
+        val panel = encodeExdg(GRABBER_VISIBLE or (scheme shl 2), "", "45% large")
+        val scoped = ExactDialogHost.decodeTail(panel)!!.first.single()
+        requireHybridEquals(scheme == 2, scoped.panelDark, "panel scheme")
+        requireHybridEquals(GRABBER_VISIBLE, scoped.grabber, "scheme preserves grabber")
+    }
+    requireThrows("invalid EXDG panel scheme") { ExactDialogHost.decodeTail(encodeExdg(12, "", "")) }
     val decoded = ExactDialogHost.decodeTail(encodeExdg(GRABBER_VISIBLE, "", "45% large"))
     requireHybridTrue(decoded != null && decoded.first.size == 1) { "valid EXDG decodes" }
     val spec = decoded!!.first[0]

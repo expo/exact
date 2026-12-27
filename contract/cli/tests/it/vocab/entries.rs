@@ -358,13 +358,14 @@ fn viewport_lookup_points_to_segments_and_current_syntax() {
 }
 
 #[test]
-fn a_part_of_a_file_belongs_to_a_video_without_controls() {
+fn a_part_of_a_file_plays_without_controls() {
     let player = |line: &str| {
         contract::compile(&format!(
             "component App:\n  state t = 2.5\n  view:\n    column:\n      {line}\n"
         ))
     };
     for line in [
+        "audio \"clip.mp3\" startTime=t endTime=5",
         "video \"clip.mp4\" startTime=2.5 endTime=5",
         "video \"clip.mp4\" startTime=t endTime=1 controls=false",
         "video \"clip.mp4\" endTime=t",
@@ -373,11 +374,6 @@ fn a_part_of_a_file_belongs_to_a_video_without_controls() {
         assert!(player(line).is_ok(), "{line}");
     }
     for (line, id, words) in [
-        (
-            "audio \"clip.mp3\" startTime=1",
-            "lower-attr-tag",
-            "`startTime` belongs to `video`",
-        ),
         (
             "text \"clip\" endTime=1",
             "lower-attr-tag",
@@ -442,20 +438,68 @@ fn a_command_that_is_also_an_event_shows_its_call() {
     }
 }
 
+/// The repository pages that `text` names, each with its anchor.
+fn pages(text: &str) -> Vec<&str> {
+    let part = |c: char| !(c.is_ascii_alphanumeric() || "/-_.#{}".contains(c));
+    text.split(part)
+        .map(|page| page.trim_end_matches('.'))
+        .filter(|page| page.contains('/') && page.contains(".md"))
+        // Include paths, templates and web addresses.
+        .filter(|page| !page.starts_with(['.', '/']) && !page.contains('{'))
+        .collect()
+}
+
+/// Why the repository has no such page, or the page no such heading.
+fn missing(page: &str) -> Option<String> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (file, anchor) = page.split_once('#').unwrap_or((page, ""));
+    let Ok(text) = std::fs::read_to_string(root.join(file)) else {
+        return Some(format!("{page}: no such file"));
+    };
+    let slug = |heading: &str| -> String {
+        let kept = |c: &char| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_');
+        let heading = heading.trim().to_lowercase();
+        heading.chars().filter(kept).collect::<String>()
+    };
+    let mut fenced = false;
+    let found = text.lines().any(|line| {
+        fenced ^= line.trim_start().starts_with("```");
+        let title = line.trim_start_matches('#');
+        !fenced && title.len() < line.len() && slug(title).replace(' ', "-") == anchor
+    });
+    (!anchor.is_empty() && !found).then(|| format!("{page}: no such heading"))
+}
+
 #[test]
 fn every_page_the_vocabulary_names_is_in_the_repository() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for text in [
+    let all = |args: &[&str]| stdout(&vocab(args));
+    let sources = [
         include_str!("../../../src/vocab.rs"),
         include_str!("../../../src/vocab/concepts.md"),
+    ]
+    .map(str::to_owned);
+    // A refused name has its advice on standard error.
+    let refused = String::from_utf8(vocab(&["random"]).stderr).unwrap();
+    let printed = [
+        all(&[]),
+        all(&["--all"]),
+        all(&["--json", "--all"]),
+        refused,
+    ];
+    let mut count = 0;
+    let mut broken = Vec::new();
+    for text in sources.iter().chain(&printed) {
+        let pages = pages(text);
+        count += pages.len();
+        broken.extend(pages.into_iter().filter_map(missing));
+    }
+    assert!(count > 20, "{count} pages");
+    assert!(broken.is_empty(), "{broken:#?}");
+    for seeded in [
+        "docs/recipes/motion.md",
+        "docs/site/pages/styles.md#icons-and-symbolz",
     ] {
-        let part = |c: char| !(c.is_ascii_alphanumeric() || "/-_.{}".contains(c));
-        for page in text.split(part) {
-            let page = page.trim_end_matches('.');
-            if page.contains("docs/") && page.ends_with(".md") && !page.contains('{') {
-                assert!(root.join(page).exists(), "{page}");
-            }
-        }
+        assert!(pages(seeded).into_iter().find_map(missing).is_some());
     }
     let concepts = include_str!("../../../src/vocab/concepts.md");
     let names: std::collections::BTreeSet<_> = concepts
@@ -467,4 +511,68 @@ fn every_page_the_vocabulary_names_is_in_the_repository() {
     let names: Vec<_> = names.into_iter().flat_map(str::split_whitespace).collect();
     let out = vocab(&names);
     assert!(out.status.success(), "{out:?}");
+}
+
+/// A recipe names the page where the docs site sends its readers, in text and in JSON.
+#[test]
+fn each_recipe_names_its_current_guide() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    let redirects = read("docs/site/constants/redirects.ts");
+    let navigation = read("docs/site/constants/navigation.ts");
+    let quoted = |text: &str| text.split('\'').next().unwrap().to_owned();
+    let sources: std::collections::BTreeMap<String, String> = navigation
+        .split("        path: '")
+        .skip(1)
+        .filter_map(|entry| Some((quoted(entry), quoted(entry.split_once("source: '")?.1))))
+        .collect();
+    let current = |recipe: &str| {
+        let own = format!("contract/reference/docs/recipes/{recipe}.md");
+        let Some((_, to)) = redirects.split_once(&format!("\n  '/docs/recipes/{recipe}': '"))
+        else {
+            return own;
+        };
+        let to = quoted(to);
+        if to.starts_with("/docs/exact2/") {
+            return own;
+        }
+        let (path, anchor) = to.split_once('#').unwrap_or((&to, ""));
+        // A section of a split guide has a path of its own below the guide's.
+        let (source, section) = match sources.get(path) {
+            Some(source) => (source, ""),
+            None => {
+                let (guide, section) = path.rsplit_once('/').unwrap();
+                (&sources[guide], section)
+            }
+        };
+        let file = source
+            .strip_prefix("@main/")
+            .map_or_else(|| format!("docs/{source}"), str::to_owned);
+        let anchor = if anchor.is_empty() { section } else { anchor };
+        if anchor.is_empty() {
+            file
+        } else {
+            format!("{file}#{anchor}")
+        }
+    };
+    let mut guides = 0;
+    for entry in std::fs::read_dir(root.join("contract/reference/docs/recipes")).unwrap() {
+        let file = entry.unwrap().file_name().into_string().unwrap();
+        let Some(recipe) = file.strip_suffix(".md") else {
+            continue;
+        };
+        let page = current(recipe);
+        assert_eq!(missing(&page), None, "{recipe}");
+        guides += usize::from(!page.contains("/recipes/"));
+        let json: serde_json::Value =
+            serde_json::from_str(&stdout(&vocab(&["--json", recipe]))).unwrap();
+        assert_eq!(json["recipe"]["path"], page.as_str(), "{recipe}");
+        let text = stdout(&vocab(&[recipe]));
+        assert!(
+            text.contains(&format!("{recipe}: the recipe `{recipe}` ({page})\n")),
+            "{recipe}: {page}"
+        );
+        assert!(text.contains(json["recipe"]["text"].as_str().unwrap()));
+    }
+    assert!(guides > 20, "{guides} guides");
 }

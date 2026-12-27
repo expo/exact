@@ -60,7 +60,7 @@ internal fun ByteBuffer.blursField(surface: Int, top: Int, field: Int): Boolean 
         getInt(it + 4) == 4 && (getInt(it) == 0 || getInt(it) == field)
     }
 
-internal fun ByteBuffer.commandsField(row: Int) = getInt(row + 4) in 3..5
+internal fun ByteBuffer.commandsField(row: Int) = getInt(row + 4) in 3 until REVEAL_TICKET
 
 // Pass each run of reveals, including its insets, to the canvas in authored order.
 internal inline fun ByteBuffer.applyFieldCommands(
@@ -73,8 +73,9 @@ internal inline fun ByteBuffer.applyFieldCommands(
     while (last >= start && getInt(last + 4) !in 1..2) last -= 24
     while (start < end) {
         if (commandsField(start)) {
-            if (getInt(start + 4) == 5) select(getInt(start), getInt(start + 8), getInt(start + 12))
-            else field(getInt(start), getInt(start + 4) == 4)
+            val kind = getInt(start + 4)
+            if (kind != 5) field(getInt(start), kind == 4)
+            if (kind >= 5) select(getInt(start), getInt(start + 8), getInt(start + 12))
             start += 24
         } else {
             position(start)

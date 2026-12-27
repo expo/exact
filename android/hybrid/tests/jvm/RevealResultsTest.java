@@ -91,9 +91,9 @@ final class RevealResultsTest {
 
     private SceneNode node(int id) { return scene.getNodes().get(id); }
 
-    private static int[] ticket(int ticket) { return new int[]{ticket, 6, 0, 0, 0, 0}; }
+    private static int[] ticket(int ticket) { return new int[]{ticket, 16, 0, 0, 0, 0}; }
 
-    private static int[] missing(int ticket) { return new int[]{ticket, 6, 1, 0, 0, 0}; }
+    private static int[] missing(int ticket) { return new int[]{ticket, 16, 1, 0, 0, 0}; }
 
     /** Row `i` of a list at the start of it. */
     private static int[] reveal(int list, int i, boolean smooth) {

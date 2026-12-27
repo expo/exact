@@ -114,7 +114,7 @@ internal fun SceneState.revealRows(
             edges[id] = FloatArray(4) { buf.int / 64f }
             continue
         }
-        if (REVEAL_RESULTS && kind == 6) {
+        if (REVEAL_RESULTS && kind == REVEAL_TICKET) {
             // No reveal follows the ticket of a target that is not there.
             if (buf.int == 0) ticket = id else follow?.invoke(id, { null }) {}
             buf.position(buf.position() + 12)

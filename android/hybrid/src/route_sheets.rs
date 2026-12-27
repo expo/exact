@@ -156,7 +156,12 @@ impl DialogHostState {
 
     /// The sheets stand under every dialog: a dialog that was open when the route was pushed is
     /// inert and has closed.
-    pub(crate) fn add_route_rows(&self, rows: &mut Vec<DialogTailRow>, open: &mut Vec<u32>) {
+    pub(crate) fn add_route_rows(
+        &self,
+        snapshot: &Snapshot,
+        rows: &mut Vec<DialogTailRow>,
+        open: &mut Vec<u32>,
+    ) {
         for (i, sheet) in self.routes.iter().enumerate().filter(|_| ENABLED) {
             open.insert(i, sheet.page);
             rows.push(DialogTailRow {
@@ -174,6 +179,7 @@ impl DialogHostState {
                 #[cfg(exact_dialog_backdrop)]
                 backdrop: None,
                 grabber: sheet.grabber,
+                panel_dark: crate::material::scoped_dark(snapshot, sheet.page),
                 #[cfg(any(exact_route_sheets, not(exact_core_product)))]
                 root: sheet.root,
                 #[cfg(any(exact_route_sheets, not(exact_core_product)))]

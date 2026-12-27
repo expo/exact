@@ -164,7 +164,6 @@ class SceneNode(var id: Int) : ZoomNode() {
     var gestureAuthoredTy: Float = 0f
     var gestureAuthoredScale: Float = 1f
     var gestureAuthoredRot: Float = 0f
-    var gestureAuthoredOpacity: Float = 1f
     var gestureAuthoredHeight: Float = 0f
     var isReorderHandle: Boolean = false
     var reorderHandleDisabled: Boolean = false
@@ -262,7 +261,7 @@ class SceneNode(var id: Int) : ZoomNode() {
         motion = null
         gestureSpec = ""
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
-        gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
+        gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredHeight = 0f
         isReorderHandle = false; reorderHandleDisabled = false; reorderRowNode = 0; reorderListNode = 0
         resetScroll(); renderDirty = true
         cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
