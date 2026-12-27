@@ -227,6 +227,16 @@ fn write_host_headers(
         let mut workspace = include_str!("../swift/Workspace.swift").to_owned();
         exact_apple_tool::swift_sources!(workspace; plan.mac_table => [include_str!("../swift/WorkspaceColumns.swift")]
             else include_str!("../swift/WorkspaceList.swift"));
+        if !plan.mac_table {
+            exact_apple_tool::swift_sources!(workspace; selected.workspace_counts => [include_str!("../swift/WorkspaceCount.swift")]
+                else r#"extension MacDataTable {
+  struct Accessory: Equatable {
+    mutating func take(_: UInt32, _: String, _: Snapshot) -> Bool { false }
+    func detail(_ parts: [String], _ title: String) -> String { MacDataTable.details(parts, title) }
+  }
+}
+"#);
+        }
         exact_apple_tool::swift_sources!(workspace; selected.workspace_activation => [include_str!("../swift/WorkspaceActivation.swift")]
             else "extension MacDataTable { func installActivation() {} }\n");
         exact_apple_tool::swift_sources!(workspace; plan.mac_type_select => [include_str!("../swift/WorkspaceTypeSelect.swift")]);
