@@ -254,7 +254,7 @@ impl SwiftHooks {
             out.when(self.picked_files, "@_spi(Picker) import ExactAppModules\n");
             out.method(
                 "@MainActor @inline(__always) ",
-                "registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [String])",
+                "registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(String, String)])",
                 swift(
                     self.picked_files,
                     r"

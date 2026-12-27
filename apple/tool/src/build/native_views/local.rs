@@ -503,6 +503,7 @@ fn resolve_packages(
                 module: module.clone(),
                 name: name.clone(),
                 grants: grants.clone(),
+                reads_picks: provider.picked_files && access.names.iter().any(|g| g == "fs.read"),
             });
         }
         result.graph.select(&provider.directory)?;
