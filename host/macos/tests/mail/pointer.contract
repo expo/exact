@@ -65,11 +65,19 @@ component App:
   action finish(e: PointerEvent):
     holding = false
     ends = ends + (e.pointerId == mouse && e.buttons == 0 ? 1 : 100)
+  state observed = ""
+  action hear(key: string):
+    observed = observed + key
   view:
     column width="100%" height="100%":
       row height=120 width="100%":
-        column width=pane height=120 testId="left":
+        row width=pane height=120 testId="left":
           button "Inbox" cursor=shape pointerdown=edge("B") pointerup=edge("E") press=edge("P") width=140 height=120 testId="inbox"
+          column width=140 height=120 pointerdown=hear("D") pointerup=hear("U"):
+            button "Save" width=120 height=32 press=hear("C") testId="save"
+            button "Watch" width=120 height=32 press=hear("P") pointerdown=hear("d") pointerup=hear("u") testId="watch"
+            box width=120 height=32 pointerup=hear("L") testId="lift"
+            text observed testId="observed"
         column width=(7 + ends) height=120 hover=hoverDivider pointerdown=start pointermove=move pointerup=finish cursor="col-resize" touch-action="none" testId="divider"
         column width=200 height=120:
           column width=200 height=30 flex-shrink=0 cursor=(replaced ? "grab" : "pointer") testId="box"

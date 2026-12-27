@@ -81,6 +81,7 @@
       let parent = host.views[id]?.superview
     else { return super.track(c, phase) }
     if phase == 0 {
+      c.canDrag = true
       took = false
       for id in chain {
         begin(id, scene)
@@ -105,7 +106,7 @@
     step(phase, point, now)
     let keeps = cards[id]?.keepsPress == true && !c.panning
     if took || c.dragged && !keeps || phase == 2 {
-      (c.owner as? SceneControlView)?.setPressed(false)
+      (c.button?.owner as? SceneControlView)?.setPressed(false)
     }
     guard phase == 2 else {
       settle()
@@ -123,7 +124,7 @@
       send(host, (id, card.generation), event, value)
     }
     // The release presses a button that was not dragged.
-    if keeps, !took, c.owner?.isPressable == true { c.dragged = false }
+    if keeps, !took, c.button != nil { c.dragged = false }
     settle()
     return true
   }

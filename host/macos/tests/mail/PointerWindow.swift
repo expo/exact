@@ -43,7 +43,7 @@ extension ExactMacAppDelegate {
       while !ready() {
         if Date() > deadline {
           fatalError(
-            "waiting for \(label), got \(text("sample")) and \(text("counts")) and \(text("edges")), pan \(text("pan-state")), press \(text("detail")), local \(text("local"))"
+            "waiting for \(label), observed \(text("observed")), got \(text("sample")) and \(text("counts")) and \(text("edges")), pan \(text("pan-state")), press \(text("detail")), local \(text("local"))"
           )
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -88,6 +88,22 @@ extension ExactMacAppDelegate {
         fatalError("wrong cursor over \(name) at \(x): \(NSCursor.current)")
       }
       return p
+    }
+    func click(_ name: String, drift: CGFloat = 0, over end: String? = nil) {
+      let start = midpoint(host.views[find(name)!]!)
+      let finish =
+        end.map { midpoint(host.views[find($0)!]!) }
+        ?? NSPoint(x: start.x + drift, y: start.y)
+      send(.leftMouseDown, start.x, y: start.y)
+      if drift != 0 { send(.leftMouseDragged, finish.x, y: finish.y) }
+      send(.leftMouseUp, finish.x, y: finish.y)
+    }
+    click("save")
+    click("watch", drift: 5)
+    click("watch", over: "lift")
+    click("save")
+    until("nested listeners, drift and release over a sibling") {
+      text("observed") == "DUCdDuUPdDLuUDUC"
     }
     checkCursor("inbox", 8, .crosshair)
     checkCursor("box", 8, .pointingHand)
