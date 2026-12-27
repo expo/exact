@@ -7,10 +7,9 @@ import android.credentials.PrepareGetCredentialResponse
 import android.os.CancellationSignal
 import android.os.OutcomeReceiver
 import exact.android.ExactModuleContext
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
-
-private const val CONFIGURATION = "androidx.credentials.TYPE_GET_CREDENTIAL_PROVIDER_CONFIGURATION_EXCEPTION"
 
 internal suspend fun getClientCapabilities(context: ExactModuleContext, options: String?): PasskeyCapabilities {
     val activity = context.androidContext as? Activity
@@ -18,30 +17,28 @@ internal suspend fun getClientCapabilities(context: ExactModuleContext, options:
     fun answer(type: String? = null) = PasskeyCapabilities(
         deviceSecure = secure,
         preparationError = type,
-        providerConfigured = if (type == CONFIGURATION) false else null,
+        providerConfigured = null,
         userVerifyingPlatformAuthenticator = null,
     )
     if (activity == null || options.isNullOrBlank()) return answer()
     val service = manager(context) ?: return answer()
     return suspendCoroutine { continuation ->
         val signal = CancellationSignal()
-        var waiting = true
+        val waiting = AtomicBoolean(true)
         fun finish(result: PasskeyCapabilities) {
-            if (!waiting) return
-            waiting = false
-            continuation.resume(result)
+            if (waiting.compareAndSet(true, false)) continuation.resume(result)
         }
         context.onStop {
             signal.cancel()
             finish(answer())
         }
-        if (!waiting) return@suspendCoroutine
+        if (!waiting.get()) return@suspendCoroutine
         val receiver = object : OutcomeReceiver<PrepareGetCredentialResponse, GetCredentialException> {
             // Preparation can succeed even if there is nothing to offer.
             override fun onResult(result: PrepareGetCredentialResponse) = finish(answer())
             override fun onError(error: GetCredentialException) {
                 val type = when (error.type) {
-                    CONFIGURATION, GetCredentialException.TYPE_NO_CREDENTIAL,
+                    GetCredentialException.TYPE_NO_CREDENTIAL,
                     GetCredentialException.TYPE_INTERRUPTED, GetCredentialException.TYPE_USER_CANCELED,
                     GetCredentialException.TYPE_UNKNOWN -> error.type
                     else -> null

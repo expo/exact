@@ -148,9 +148,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
-| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -2305,9 +2305,8 @@ unknown. Keep sign-in available when a fact is unknown.
 - Pass the server's request options to let Android 14 or later prepare a
   request without a sheet. In the [account example](packages/passkeys/tests/account/app.contract),
   `send capabilities = getClientCapabilities(options=known.options)`
-  does this. An explicit provider configuration error sets
-  `providerConfigured` to `false`. A successful preparation or a missing
-  credential leaves it unknown. `preparationError` carries the recognized
+  does this. Android does not report whether a provider is configured, so
+  `providerConfigured` stays unknown. `preparationError` carries the recognized
   error type, such as `android.credentials.GetCredentialException.TYPE_NO_CREDENTIAL`.
 
 A WebAuthn library on your server makes the `options` and checks the
@@ -2454,8 +2453,8 @@ by its team, which a Simulator build does not have, so the Simulator answers
 A Mac app needs a provisioning profile for this entitlement. Run
 `exact build macos --unsigned`, embed the profile and sign with the
 entitlements file that the build writes beside the app. Without the
-entitlement, as in `exact dev macos`, `isSupported` answers false and the
-other operations answer `"unsupported"`.
+entitlement, as in `exact dev macos`, `isSupported` answers false and
+`create` and `get` answer `"unsupported"`.
 
 For Android, serve this file at
 `https://example.com/.well-known/assetlinks.json` with your app ID and the
@@ -2482,7 +2481,7 @@ server also accept `android:apk-key-hash:` followed by
 [the 32 bytes of the same fingerprint in base64url, without padding](https://developer.android.com/identity/passkeys/create-passkeys#verify).
 
 Android needs version 14 or later and a password manager that keeps passkeys.
-Before Android 14, `isSupported` answers false and the other operations answer
+Before Android 14, `isSupported` answers false and `create` and `get` answer
 `"unsupported"`. `create` also answers that without a password manager.
 
 ### `@exact/photos`

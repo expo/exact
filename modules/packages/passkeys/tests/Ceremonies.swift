@@ -95,8 +95,11 @@ func check(_ holds: Bool, _ claim: String = "a wrong answer", line: Int = #line)
   if !holds { fatalError("\(claim) at line \(line)") }
 }
 
-struct LAContext {
-  var secure = true
+final class LAContext {
+  let secure: Bool
+  var invalidated = false
+  init(secure: Bool = true) { self.secure = secure }
+  func invalidate() { invalidated = true }
   func canEvaluatePolicy(_ policy: LAPolicy, error: NSErrorPointer) -> Bool {
     precondition(policy == .deviceOwnerAuthentication)
     return secure
@@ -106,7 +109,9 @@ struct LAContext {
 @main struct Main {
   static func main() async throws {
     for secure in [false, true] {
-      let answer = ExactPasskeysModule.capabilities(LAContext(secure: secure))
+      let context = LAContext(secure: secure)
+      let answer = ExactPasskeysModule.capabilities(context)
+      precondition(context.invalidated)
       precondition(answer == PasskeyCapabilities(deviceSecure: secure))
     }
     if #available(macOS 15, *) { try await Ceremonies.run() }

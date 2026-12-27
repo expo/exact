@@ -12,6 +12,8 @@ import android.os.Bundle
 import exact.android.app.Answer
 import exact.android.app.Arguments
 import exact.android.app.GeneratedLocalCalls
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import kotlin.coroutines.*
 
 internal typealias CommandTargets = Map<Pair<String, String>, Pair<Any, (String, Map<String, Any?>) -> Any?>>
@@ -186,44 +188,67 @@ private fun capabilities() {
         send("getClientCapabilities", "{$KNOWN}")
         check(manager.created == null && manager.asked == null)
     }
-    fun Session.expect(secure: Boolean, error: String?, configured: Boolean?) {
+    fun Session.expect(secure: Boolean, error: String?) {
         Arguments(reply().getOrThrow()).run {
             record(4) {
                 check(option(::boolean) == secure)
                 check(option(::text) == error)
-                check(option(::boolean) == configured)
+                check(option(::boolean) == null)
                 check(option(::boolean) == null)
             }
         }
     }
-    Session().send("getClientCapabilities").expect(true, null, null)
+    Session().send("getClientCapabilities").expect(true, null)
     probe(false).apply {
         manager.onPrepare.onResult(PrepareGetCredentialResponse())
-        expect(false, null, null)
+        expect(false, null)
     }
-    val configuration = "androidx.credentials.TYPE_GET_CREDENTIAL_PROVIDER_CONFIGURATION_EXCEPTION"
-    for (type in listOf(configuration, GetCredentialException.TYPE_NO_CREDENTIAL,
-        GetCredentialException.TYPE_USER_CANCELED, GetCredentialException.TYPE_INTERRUPTED, "private")) {
+    for (type in listOf(
+        GetCredentialException.TYPE_UNKNOWN, GetCredentialException.TYPE_NO_CREDENTIAL,
+        GetCredentialException.TYPE_USER_CANCELED, GetCredentialException.TYPE_INTERRUPTED, "private",
+    )) {
         probe().apply {
             manager.onPrepare.onError(GetCredentialException(type, "private"))
-            expect(true, type.takeUnless { it == "private" }, if (type == configuration) false else null)
+            expect(true, type.takeUnless { it == "private" })
         }
     }
     probe().apply {
         context.close()
         check(manager.signal.isCanceled)
-        manager.onPrepare.onError(GetCredentialException(configuration, null))
-        expect(true, null, null)
+        manager.onPrepare.onError(GetCredentialException(GetCredentialException.TYPE_INTERRUPTED, null))
+        expect(true, null)
     }
     Build.VERSION.SDK_INT = 33
-    probe().expect(true, null, null)
+    probe().expect(true, null)
     Build.VERSION.SDK_INT = 34
 }
 
+private fun concurrentStop() {
+    val worker = Executors.newSingleThreadExecutor()
+    val start = CyclicBarrier(2)
+    try {
+        repeat(10_000) {
+            val session = Session().send("getClientCapabilities", "{$KNOWN}")
+            val stop = worker.submit {
+                start.await()
+                session.context.close()
+            }
+            start.await()
+            session.manager.onPrepare.onResult(PrepareGetCredentialResponse())
+            stop.get()
+            session.reply().getOrThrow()
+        }
+    } finally {
+        worker.shutdownNow()
+    }
+}
+
 fun main() {
+    concurrentStop()
     capabilities()
     val calls = GeneratedLocalCalls()
     check(calls.presentation(ID, "create") == emptySet<String>() && calls.presentation(ID, "get") == emptySet<String>())
+    check(calls.presentation(ID, "getClientCapabilities") == null)
     check(calls.presentation(ID, "isSupported") == null) { "a question needs no press" }
     requests()
     outputs()

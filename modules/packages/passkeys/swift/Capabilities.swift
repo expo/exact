@@ -10,7 +10,8 @@ extension ExactPasskeysModule {
   }
 
   static func capabilities(_ context: LAContext) -> PasskeyCapabilities {
-    PasskeyCapabilities(
+    defer { context.invalidate() }
+    return PasskeyCapabilities(
       deviceSecure: context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil))
   }
 }
