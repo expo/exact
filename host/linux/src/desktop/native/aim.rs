@@ -554,15 +554,20 @@ pub(super) fn button_release(button: &Button) -> Result<impl Fn() -> Option<Mous
     })
 }
 
-/// The overlay whose corner is the origin of the page. It sits below the title and menu bars,
-/// outside page scrolling.
-pub(super) fn page(window: &Window) -> Option<Widget> {
+/// The root overlay, which sits below the title and menu bars, outside page scrolling.
+pub(super) fn viewport(window: &Window) -> Option<Widget> {
     let root = window.child()?;
     if root.is::<gtk4::Box>() {
         root.last_child()
     } else {
         Some(root)
     }
+}
+
+/// The box of a widget, from the corner of the viewport.
+pub(in super::super) fn bounds(widget: &Widget) -> Option<gtk4::graphene::Rect> {
+    let window = widget.native().and_downcast::<Window>()?;
+    widget.compute_bounds(&viewport(&window)?)
 }
 
 /// Where an event of the pointer is in the page and in the widget.
@@ -576,7 +581,7 @@ pub(in super::super) fn place(
     let window = widget.native().and_downcast::<Window>()?;
     let (dx, dy) = window.surface_transform();
     let point = gtk4::graphene::Point::new((x - dx) as f32, (y - dy) as f32);
-    let client = window.compute_point(&page(&window)?, &point)?;
+    let client = window.compute_point(&viewport(&window)?, &point)?;
     let local = window.compute_point(widget, &point)?;
     let bounds = widget.compute_bounds(widget)?;
     let mask = event.modifier_state();

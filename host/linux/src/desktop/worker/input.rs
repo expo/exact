@@ -187,14 +187,14 @@ pub(in crate::desktop) enum Action {
     /// What became of the `setSelectionRange` with this ticket.
     #[cfg(feature = "commands")]
     Selected(u32, String),
-    /// Press a status item or a row of its menu: its node and generation.
+    /// Press a status item or a row of its menu: the era of its item, its node and generation.
     #[cfg(feature = "tray")]
-    Status(u32, u32),
+    Status(u64, u32, u32),
     /// The window hid behind its status item, or came back for this many times.
     #[cfg(feature = "tray")]
     Kept(bool, u16),
     Submit(Target, u64),
-    Hover(Target, bool),
+    Hover(Target, Option<[f32; 4]>),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
     /// A key by name, and the lock keys that are on.

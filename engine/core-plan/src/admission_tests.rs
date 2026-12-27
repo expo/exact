@@ -671,7 +671,7 @@ component App
 
 #[cfg(exact_native)]
 #[test]
-fn only_appkit_takes_file_filters_on_native_drop_targets() {
+fn apple_hosts_take_file_filters_on_native_drop_targets() {
     for (accepted, gap) in [
         ("x-exact/card", None),
         ("x-exact/card, x-exact/note", Some(&1)),
@@ -706,7 +706,7 @@ fn only_appkit_takes_file_filters_on_native_drop_targets() {
                 accepted,
                 "files" | "text/csv" | "text/csv,.csv" | "image/*, .csv"
             );
-            let expected = if host == AdmissionHost::AppKit && filter {
+            let expected = if host != AdmissionHost::AndroidCanvas && filter {
                 None
             } else {
                 gap
@@ -1233,4 +1233,45 @@ fn only_a_scroll_that_zooms_keeps_manipulation() {
         rows.iter().map(|(_, row)| row.touch).sum::<u32>()
     };
     assert_eq!([touches("-exact-max-zoom=4"), touches("")], [32, 0]);
+}
+
+#[test]
+fn gtk_admits_hover_boxes_and_only_sized_symbols_in_a_paragraph() {
+    for (image, accepted) in [
+        (r#"image "symbol:star" width=12 height=10"#, true),
+        (r#"image "symbol:star" width=12"#, false),
+        (r#"image "photo.png" width=12 height=10"#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component Status:
+  state left = 0
+  action point(inside: bool, e: HoverEvent):
+    left = e.x
+  view:
+    text hover=point user-select="text":
+      text hover=point:
+        {image}
+        text " ready"
+"#
+        ))
+        .unwrap();
+        let missing = DYNAMIC
+            .admit_on(AdmissionHost::Gtk, &plan, |_, _| {})
+            .unwrap()
+            .missing;
+        assert!(
+            !missing.contains_key("value.style.user_select"),
+            "{missing:?}"
+        );
+        assert!(!missing.contains_key("handlers.hover-event"), "{missing:?}");
+        assert!(
+            !missing.contains_key("nodes.parent.non-container"),
+            "{missing:?}"
+        );
+        assert_eq!(
+            missing.contains_key("nodes.image-in-text"),
+            !accepted,
+            "{image}: {missing:?}"
+        );
+    }
 }

@@ -232,6 +232,14 @@ pub(crate) fn gaps(
     ])
 }
 
+pub(crate) fn item_block_basis(s: &BoxStyle, space: &ConstraintSpace, own: Option<U>) -> Option<U> {
+    if s.part == Some(BoxPart::VirtualRow) {
+        space.percent_basis[1]
+    } else {
+        own
+    }
+}
+
 impl Container {
     /// The room that a definite height, else a maximum, gives the lines of an orthogonal item
     /// (CSS Writing Modes 4 §7.3.1).
@@ -323,7 +331,7 @@ impl Container {
         let offer = space
             .block_measurement_target()
             .map(|v| (v - metrics.edges[1]).max(ZERO));
-        let block_basis = inner[1].filter(|_| definite[1]).or(offer);
+        let block_basis = item_block_basis(s, space, inner[1].filter(|_| definite[1]).or(offer));
         if let Some(target) = offer.filter(|_| s.has_content_block_limits()) {
             inner[1] = Some(target);
             definite[1] = true;

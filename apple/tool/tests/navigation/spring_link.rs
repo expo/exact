@@ -26,6 +26,7 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
             &drop,
             &probe,
             &root.join("apple/motion/FileDrop.swift"),
+            &root.join("apple/motion/FileDropFilter.swift"),
             &root.join("apple/scene/PickedFiles.swift"),
         ],
         &["REPORTS"],

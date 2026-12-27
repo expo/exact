@@ -57,11 +57,11 @@ impl<
                 .engine
                 .terminal_needs_commit(node)
                 .then(|| self.field_text(node).to_owned());
-            self.editor = Some(Editing {
+            self.editor = Some(Box::new(Editing {
                 field,
                 initial,
                 changed: None,
-            });
+            }));
         } else {
             let Some(edit) = self.editor.as_mut().filter(|e| e.field == field) else {
                 return Ok(());

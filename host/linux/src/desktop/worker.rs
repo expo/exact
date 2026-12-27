@@ -96,8 +96,9 @@ pub(super) struct Control {
 
 /// Where a box shows its content, as whole-pixel or authored insets from its
 /// top, right, bottom and left edges.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Default)]
 pub(super) struct Inner {
+    pub parts: inline::Parts,
     /// Set when the box clips what it contains.
     pub clip: Option<[i32; 4]>,
     /// The padding and border around the box's own text.
@@ -295,6 +296,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut pickers = input::Pickers::default();
         #[cfg(feature = "commands")]
         cache.revoke(host);
+        #[cfg(feature = "tray")]
+        icons.retire();
         let mut pending = None;
         let mut shown: ShownGround = None;
         let mut displayed = paint::Palette::default();
@@ -336,6 +339,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if let Some(port) = &mut port {
                 if epoch != ticket.epoch() {
                     epoch = ticket.epoch();
+                    #[cfg(feature = "tray")]
+                    icons.retire();
                     queued.clear();
                     pending = None;
                     shown = None;
@@ -374,6 +379,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             #[cfg(feature = "account")]
             {
                 if screen.expired() {
+                    #[cfg(feature = "tray")]
+                    icons.retire();
                     // A retired screen may never paint. Its receipts and input cannot
                     // advance another engine, even if the scene starts at the same ids.
                     pending = None;
@@ -437,6 +444,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if step != Step::None {
                 changed = true;
                 if step == Step::Replace {
+                    #[cfg(feature = "tray")]
+                    icons.retire();
                     detailed = None;
                     shown = None;
                     previous = None;
@@ -557,7 +566,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             item.node.width.round() as i32,
                             item.node.height.round() as i32,
                         );
-                        drawings.insert(row.node, vector::Graphic::symbol(record, row.tint, size));
+                        // `currentColor` where nothing sets a colour arrives as zeros.
+                        let tint = row.tint.filter(|pair| *pair != [0; 2]).or_else(|| {
+                            let palette = |dark| crate::paint::Palette { dark, ..palette };
+                            let ink = |dark| palette(dark).tint(None, row.tint_role);
+                            Some([ink(false)?, ink(true)?])
+                        });
+                        drawings.insert(row.node, vector::Graphic::symbol(record, tint, size));
                     }
                 }
                 let outcomes = cache.outcomes(scene, rows, &drawings);
@@ -807,6 +822,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
+                #[cfg(feature = "tray")]
+                Action::Status(issued, ..) if issued != icons.era() => continue,
+                #[cfg(all(feature = "tray", feature = "account"))]
+                Action::Status(..) if screen.expired() => continue,
                 #[cfg(feature = "tray")]
                 Action::Status(..) | Action::Kept(..) => {
                     host.input(action)?;

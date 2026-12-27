@@ -578,6 +578,7 @@ pub(super) struct AccountArchive<'a> {
     pub access_options: bool,
     pub access_focus: bool,
     pub press_detail: bool,
+    pub pointer_events: bool,
     pub context_events: bool,
     pub apple_backdrop: bool,
     pub popover_side: bool,
@@ -612,6 +613,7 @@ pub(super) fn archive_command(
     let suffix: String = selected([
         (development, "-development"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
+        (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.context_events), "-context"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.apple_backdrop), "-apple-backdrop"),
@@ -692,6 +694,7 @@ pub(super) fn archive_command(
             (account.access_options, "exact_access_options"),
             (account.access_focus, "exact_access_focus"),
             (account.press_detail, "exact_press_detail"),
+            (account.pointer_events, "exact_pointer_events"),
             (account.context_events, "exact_context_events"),
             (account.apple_backdrop, "exact_apple_backdrop"),
             (app.account_modal_panels, "exact_popovers"),

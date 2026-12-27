@@ -565,6 +565,43 @@ final class FieldChecks {
     }
     _ = screen?.perform(chord.action, with: chord)
     await expect("quoted by its shortcut") { shows("quoted 2 4:7") }
+    // The app leaves "Define" out of the menu while the selection passes the first word. The field
+    // keeps its focus and its Undo history.
+    func defines(_ selection: NSRange) async -> [UIAction] {
+      note.selectedRange = selection
+      await expect("selection \(selection)") {
+        shows("quoted 2 \(selection.location):\(NSMaxRange(selection))")
+      }
+      return menu(note).compactMap { $0 as? UIAction }.filter { $0.title == "Define" }
+    }
+    func defineChord() -> UIKeyCommand? { screen?.keyCommands?.first { $0.input == "d" } }
+    let inside = NSRange(location: 0, length: 3)
+    let across = NSRange(location: 0, length: 5)
+    note.selectedRange = NSRange(location: 7, length: 0)
+    note.insertText("!")
+    await expect("typed") { note.text == "one two!" && shows("quoted 2 8:8") }
+    guard let offered = await defines(inside).first, let define = defineChord() else {
+      return failures.append("missing Define")
+    }
+    if await !defines(across).isEmpty { failures.append("Define across the boundary") }
+    if !menu(note).contains(where: { $0.title == "Quote" }) { failures.append("no Quote") }
+    if defineChord() != nil { failures.append("⇧⌘D across the boundary") }
+    sender.sendAction(offered)
+    _ = screen?.perform(define.action, with: define)
+    let returned = await defines(inside)
+    if returned.count != 1 { failures.append("\(returned.count) Define") }
+    if !shows("defined 0") { failures.append("an absent action ran") }
+    if let chord = defineChord() { _ = screen?.perform(chord.action, with: chord) }
+    await expect("defined by its shortcut") { shows("defined 1") }
+    if let action = returned.first { sender.sendAction(action) }
+    await expect("defined") { shows("defined 2") }
+    if !note.isFirstResponder || host.views[UInt32(note.tag)] !== note {
+      failures.append("the field was replaced")
+    }
+    note.undoManager?.undo()
+    await expect("undone") { note.text == "one two" }
+    note.selectedRange = NSRange(location: 4, length: 3)
+    await expect("note selection again") { shows("quoted 2 4:7") }
     // Neither a split selection nor a disabled editor has an action.
     guard let stale = menu(note).last as? UIAction else { return failures.append("missing Quote") }
     let last = note.selectedRange

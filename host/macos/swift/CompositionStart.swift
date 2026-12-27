@@ -6,6 +6,16 @@ import AppKit
   /// The text before the last change. AppKit can announce the text of a composition before its
   /// marked range, in one call.
   private var earlier: Draft?
+  private var original = ""
+
+  // A start handler can disable its field before the first input reaches the app.
+  // Leave that draft for resumeDraft if the binding still holds the original.
+  func interrupt(_ field: any MacTextDraft) {
+    guard let scene = field.compositionOwner?.snapshot, let node = scene.node(field.nodeId),
+      macFieldHasValue(node.flags), macSameUTF8(scene.text(field.nodeId), original)
+    else { return }
+    field.lastAuthoredValue = original
+  }
 
   private func listens(_ field: any MacTextDraft) -> Bool {
     let hints: ExactSceneFieldHints? = field.host?.snapshot?.row(field.nodeId, .fieldhints)
@@ -29,6 +39,7 @@ import AppKit
     _ generation: UInt32
   ) -> Bool {
     guard let field, let host = field.host, listens(field) else { return false }
+    original = field.lastAuthoredValue
     let shown = editor.string
     let before = shown == draft.editor.text ? earlier ?? draft : draft
     let data = before.editor.replaced(in: shown, head: head, tail: tail)

@@ -47,6 +47,8 @@ pub struct IdpConfig {
     pub accounts: Vec<String>,
     pub default_account: Option<String>,
     pub faults: FaultConfig,
+    /// A path before each endpoint, such as `/auth/v1`. The issuer does not include it.
+    pub mount: &'static str,
     /// Native callback schemes. An empty list selects the Notes scheme.
     pub allowed_callback_schemes: Vec<String>,
     /// Authorization code lifetime. The default is 60 seconds.

@@ -671,3 +671,24 @@ fn an_item_raised_by_order_leaves_the_items_under_it_reachable() {
         assert_eq!(drawn.controls.len(), usize::from(reachable), "{upper}");
     }
 }
+
+#[test]
+fn padding_inside_a_paragraph_keeps_the_width_of_a_cell_font() {
+    let source = r#"component App
+  view
+    column align-items="start"
+      text testId="plain"
+        text "One "
+        text "two"
+      text testId="padded"
+        text "One "
+        text "two" padding="0 4px"
+"#;
+    let mut host = support::boot(source, (240, 160));
+    host.frame().unwrap();
+    let width = |id| {
+        let node = host.find(id).unwrap();
+        host.snapshot().item(node).unwrap().node.width
+    };
+    assert_eq!(width("padded"), width("plain"));
+}

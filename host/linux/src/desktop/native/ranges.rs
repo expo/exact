@@ -68,7 +68,7 @@ fn measure(native: &Native, range: [u32; 2]) -> Option<[f64; 4]> {
         return None;
     }
     let window = field.root().and_downcast::<Window>()?;
-    let at = field.compute_point(&aim::page(&window)?, &area.top_left())?;
+    let at = field.compute_point(&aim::viewport(&window)?, &area.top_left())?;
     let [x, y, width, height] = [at.x(), at.y(), area.width(), area.height()];
     Some([x, y, width, height].map(f64::from))
 }
