@@ -41,7 +41,8 @@ final class MovingPanelTest {
                 "the ripple stayed where the button was: " + layer.getTranslationX() + "," + layer.getTranslationY());
         panel.setClipEnabled(true);
         panel.setClipW(400);
-        panel.setClipH(600);
+        panel.setClipH(700);
+        panel.setLayoutSample$main(new double[]{30, 20, 400, 600});
         frame();
         test.expect(new android.graphics.Rect(0, 0, 400, 600).equals(layer.getClipBounds()),
                 "the ripple left the panel that cuts its button: " + layer.getClipBounds());
