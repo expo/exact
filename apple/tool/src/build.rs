@@ -604,13 +604,7 @@ fn build_at(
         own.config.uikit.press_detail = hooks.press_detail;
         hooks.surfaces = has_drawer(&app_worlds);
         hooks.surface_events = hooks.surfaces && (reloadable || hears_surfaces(&plan));
-        let direct_input = hooks.press_detail
-            || hooks.alerts
-            || hooks.hrefs
-            || hooks.hover
-            || hooks.context_events
-            || hooks.refresh
-            || own.config.list_selection;
+        let direct_input = hooks.direct_input() || own.config.list_selection;
         let native_input = captured_inputs::add_event_sources(
             &mut sources,
             &plan,

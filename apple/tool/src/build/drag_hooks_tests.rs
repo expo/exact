@@ -3,15 +3,18 @@ use super::*;
 
 fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
     let mut links = String::new();
-    SwiftHooks {
+    let hooks = SwiftHooks {
         hrefs: crate::selection::hrefs(plan),
         drag_links: crate::selection::drag_links(plan),
         local_drops: crate::selection::local_drops(plan),
         file_drops: crate::selection::file_drops(plan),
         appearance: true,
         ..Default::default()
+    };
+    if drop {
+        assert!(hooks.direct_input() && hooks.needs_native_hints(plan));
     }
-    .emit(&mut links);
+    hooks.emit(&mut links);
     assert_eq!(links.contains("UIDragInteractionDelegate"), drag);
     assert_eq!(links.contains("UIDropInteractionDelegate"), drop);
     assert_eq!(links.contains("struct DropPath"), drop);

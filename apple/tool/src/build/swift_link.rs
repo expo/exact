@@ -350,14 +350,19 @@ impl swift_hooks::SwiftHooks {
             || self.context_events
     }
 
-    /// Presenters on the main thread read rows of the native scene catalogue.
-    pub(super) fn reads_native_rows(&self) -> bool {
+    pub(super) fn direct_input(&self) -> bool {
         self.press_detail
             || self.alerts
             || self.hrefs
+            || self.file_drops
             || self.hover
             || self.context_events
             || self.refresh
+    }
+
+    /// Presenters on the main thread read rows of the native scene catalogue.
+    pub(super) fn reads_native_rows(&self) -> bool {
+        self.direct_input()
             || self.box_shadow
             || self.motion
             || self.native_tab_bar
