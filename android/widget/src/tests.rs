@@ -66,6 +66,21 @@ fn a_box_and_its_text_have_their_place_and_both_colours() {
 }
 
 #[test]
+fn a_text_without_a_size_takes_its_parents_or_the_persons() {
+    let view = |size: &str| {
+        format!("column{size}\n  text \"Oslo\"\n  time datetime=snapshot_props.at format=\"countdown\"\n  text \"Rome\" font-size=\"2em\"")
+    };
+    for (size, expected) in [
+        ("", ["16", "16", "32"]),
+        (" font-size=20", ["20", "20", "40"]),
+    ] {
+        let items = drawn(&view(size), None);
+        let sizes: Vec<_> = shown(&items).iter().map(|item| &*item[16]).collect();
+        assert_eq!(sizes, expected);
+    }
+}
+
+#[test]
 fn a_ticking_time_keeps_its_instant_and_another_is_text() {
     let items = drawn("column\n  time datetime=snapshot_props.at format=\"countdown\"\n  time datetime=snapshot_props.at format=\"timer\"\n  time datetime=snapshot_props.at format=\"date-medium\"", None);
     let times: Vec<_> = shown(&items)

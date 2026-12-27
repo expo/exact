@@ -190,11 +190,11 @@ The same entries give an app widgets on the home screen of Android 12 and later,
 
 `refresh` follows the rules above. A placed widget shows the app's name until the app has saved its first values. The list of widgets shows the title. A widget that is narrower than 200 dp opens its first `link` from anywhere, and in a wider one each `link` opens its own route.
 
-Android draws less than an iPhone does. It refuses borders, `progress`, a `symbol:` image, corners with different radii, and a `time` that is italic or `relative`. `exact check android` names the line. A `configuration` keeps its default values, because Android has no Edit Widget sheet.
+Android draws less than an iPhone does. It refuses borders, `progress`, a `symbol:` image, corners with different radii, a `relative` time, and italics on a time that ticks. `exact check android` names the line. A `configuration` keeps its default values, because Android has no Edit Widget sheet.
 
 A widget keeps the values of the person who used the app last. When a person signs out, make the `refresh` value an empty list or the values for someone who is signed out.
 
-A `kind` has at most 100 letters. Keep it the same in later versions, because Android removes a placed widget whose `kind` is gone. An app with `delivery.json`, an installed toolchain and a build on Windows give an APK without widgets.
+A `kind` has at most 100 letters. Keep it the same in later versions, because Android removes a placed widget whose `kind` is gone. An app with `delivery.json`, an installed toolchain and a build on Windows give an APK without widgets. `exact check android` warns of the first two.
 
 #### Choices in Edit Widget
 

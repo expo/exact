@@ -575,6 +575,22 @@ fn widgets(
         .collect())
 }
 
+/// Why the APK leaves out the app's widgets, for the same reasons as `android/hybrid/widgets.sh`.
+fn no_android_widgets(app_dir: &Path, installed: bool) -> Option<&'static str> {
+    if installed {
+        return Some(
+            "the installed toolchain has no widget library. Build it from a source checkout",
+        );
+    }
+    // An app has one of these files, which can be for its iOS build.
+    let updates = std::fs::read_to_string(app_dir.join("delivery.json")).ok()?;
+    let updates: serde_json::Value = serde_json::from_str(&updates).unwrap_or_default();
+    let target = updates["target"].as_str().unwrap_or("android-arm64");
+    (target == "android-arm64").then_some(
+        "a signed update cannot replace their plans yet. Without `delivery.json` the app has them",
+    )
+}
+
 /// The refusals of the widgets that an Android app has, or a warning for each that shows nothing
 /// of the app.
 fn android_widgets(
@@ -582,11 +598,19 @@ fn android_widgets(
     manifest: &contract::Manifest,
     plan: &exact_plan::Plan,
 ) -> Result<Vec<Diagnostic>, Vec<contract::CompileError>> {
+    let warning = |message: String| Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets");
+    // The compile below reports an entry that cannot be read.
+    let declared = manifest.widgets().unwrap_or_default();
+    let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
+    let left_out = no_android_widgets(app_dir, installed);
+    let offered = |widget: &contract::Widget| widget.on_home_screen();
+    if let Some(reason) = left_out.filter(|_| declared.iter().any(offered)) {
+        return Ok(vec![warning(format!(
+            "`exact build android` leaves out the `widgets` of app.json: {reason}."
+        ))]);
+    }
     let entries = contract::snapshot::compile_android(app_dir, manifest)?;
     let timelines = contract::snapshot::timelines(&entries, plan)?;
-    let warning = |message: String| Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets");
-    // The compile above has read the entries.
-    let declared = manifest.widgets().unwrap_or_default();
     Ok(declared
         .iter()
         .filter_map(|widget| {

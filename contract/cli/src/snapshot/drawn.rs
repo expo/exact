@@ -84,8 +84,38 @@ fn content<'a>(tag: &str, attrs: &[&'a Attr], first: Option<&'a Expr>) -> Option
     }
 }
 
-/// What the iPhone draws and an Android home screen does not.
-fn beyond_android(tag: &str, attrs: &[&Attr], first: Option<&Expr>) -> Option<&'static str> {
+/// Whether `attrs` can make a text italic, if they set its `font-style`.
+fn italic(attrs: &[&Attr]) -> Option<bool> {
+    let rows = attrs
+        .iter()
+        .filter_map(|a| contract_lower::style_values(&a.name, &a.value).ok());
+    rows.flatten()
+        .filter(|(row, _)| row.name() == "font_style")
+        .map(|(_, value)| !values::words(&value, &["normal"]))
+        .reduce(|a, b| a || b)
+}
+
+/// Whether a box in `view` can make the texts in it italic.
+fn italic_box(file: &File, view: &[Node]) -> bool {
+    Node::walk(view).any(|node| {
+        let attrs = match node {
+            Node::Element { tag, attrs, .. } if !matches!(tag.as_str(), "text" | "time") => attrs,
+            Node::WithStyle { attrs, .. } | Node::Section { attrs, .. } => attrs,
+            _ => return false,
+        };
+        let variants = values::variants(file, attrs);
+        variants.iter().any(|attrs| italic(attrs) == Some(true))
+    })
+}
+
+/// What the iPhone draws and an Android home screen does not. `slanted` says that a box of the
+/// widget can make its texts italic.
+fn beyond_android(
+    tag: &str,
+    attrs: &[&Attr],
+    first: Option<&Expr>,
+    slanted: bool,
+) -> Option<&'static str> {
     let value = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
     let asset = |e: &Expr| match e {
         Expr::Str(s, _) => !s.starts_with("symbol:"),
@@ -95,6 +125,8 @@ fn beyond_android(tag: &str, attrs: &[&Attr], first: Option<&Expr>) -> Option<&'
         _ => true,
     };
     let ticks = |e: &Expr| !matches!(e, Expr::Str(s, _) if s == "relative");
+    let still =
+        |e: &Expr| matches!(e, Expr::Str(s, _) if !matches!(s.as_str(), "timer" | "countdown"));
     match tag {
         "image"
             if !value("src")
@@ -106,12 +138,18 @@ fn beyond_android(tag: &str, attrs: &[&Attr], first: Option<&Expr>) -> Option<&'
         "time" if !value("format").is_none_or(|e| values::choices(e, &ticks)) => {
             Some("Android has no `relative` time that ticks; write `timer` or `countdown`")
         }
+        "time"
+            if italic(attrs).unwrap_or(slanted)
+                && !value("format").is_none_or(|e| values::choices(e, &still)) =>
+        {
+            Some("the Android widget draws a time that ticks upright; write `font-style=\"normal\"` on it")
+        }
         _ => None,
     }
 }
 
 /// The edit that a style needs which the iPhone draws and an Android home screen does not.
-fn style_beyond_android(tag: &str, rows: &[(StyleId, Expr)]) -> Option<&'static str> {
+fn style_beyond_android(rows: &[(StyleId, Expr)]) -> Option<&'static str> {
     let named = |part: &str| rows.iter().find(|(row, _)| row.name().contains(part));
     if let Some((_, first)) = named("radius") {
         let text = |e: &Expr| match e {
@@ -132,8 +170,7 @@ fn style_beyond_android(tag: &str, rows: &[(StyleId, Expr)]) -> Option<&'static 
     {
         return Some("the Android widget draws no border; put the box in one with a `padding` and a `background-color`");
     }
-    (tag == "time" && named("font_style").is_some())
-        .then_some("the Android widget draws a time upright; remove it")
+    None
 }
 
 /// The edit that a style on `tag` needs, if the extension does not draw it.
@@ -179,7 +216,7 @@ fn attributes<'a>(
     for attr in attrs {
         let rows = contract_lower::style_values(&attr.name, &attr.value).unwrap_or_default();
         let edit = rows.iter().find_map(|(row, value)| style(tag, *row, value));
-        let beyond = || android.then(|| style_beyond_android(tag, &rows))?;
+        let beyond = || android.then(|| style_beyond_android(&rows))?;
         if let Some(edit) = edit.or_else(beyond) {
             let message = format!("`{}` on `{tag}`: {edit}", attr.name);
             out.push(refusal("snapshot-undrawn", message, attr.span));
@@ -187,7 +224,13 @@ fn attributes<'a>(
     }
 }
 
-fn component(file: &File, view: &[Node], android: bool, out: &mut Vec<CompileError>) {
+fn component(
+    file: &File,
+    view: &[Node],
+    android: bool,
+    slanted: bool,
+    out: &mut Vec<CompileError>,
+) {
     for node in Node::walk(view) {
         let (tag, attrs, first, children, span) = match node {
             Node::Element {
@@ -222,7 +265,7 @@ fn component(file: &File, view: &[Node], android: bool, out: &mut Vec<CompileErr
         }
         let variants = values::variants(file, attrs);
         let edit = |attrs: &Vec<&'_ Attr>| {
-            let beyond = || beyond_android(tag, attrs, first);
+            let beyond = || beyond_android(tag, attrs, first, slanted);
             android
                 .then(beyond)
                 .flatten()
@@ -348,8 +391,11 @@ fn compile_for(
         if let Some(part) = file.components.iter().find(|c| c.name == root) {
             entry.public = public(&part.view);
         }
-        for part in file.components.iter().filter(|c| names.contains(&c.name)) {
-            component(&file, &part.view, android, &mut errors);
+        let parts = || file.components.iter().filter(|c| names.contains(&c.name));
+        // The style can come from a component around the time's.
+        let slanted = android && parts().any(|part| italic_box(&file, &part.view));
+        for part in parts() {
+            component(&file, &part.view, android, slanted, &mut errors);
         }
     }
     // Two widgets can share a component, and two elements a style.
@@ -375,7 +421,7 @@ mod tests {
 
     fn refusals_of(view: &str, compile: Compile) -> Vec<(u32, String)> {
         let view = view.replace('\n', "\n    ");
-        let source = format!("component Card\n  props\n    title: string\n    at: number\n  view\n    {view}\nstyle Faint\n  opacity=0.5\ntype Props = {{ title: string, at: number }}\ncomponent App\n  view\n    text \"App\"\nroutes nav:\n  home \"/\":\n    train \"/trains/:id\"\n");
+        let source = format!("component Card\n  props\n    title: string\n    at: number\n  view\n    {view}\nstyle Faint\n  opacity=0.5\nstyle Slanted\n  font-style=\"italic\"\ntype Props = {{ title: string, at: number }}\ncomponent App\n  view\n    text \"App\"\nroutes nav:\n  home \"/\":\n    train \"/trains/:id\"\n");
         let manifest = serde_json::json!({
             "app": {"id": "example.card", "name": "Card"},
             "widgets": [{"kind": "card", "families": ["systemSmall"], "component": "Card",
@@ -495,6 +541,7 @@ mod tests {
             "column gap=8 padding=6 border-radius=8 background-color=\"light-dark(white, black)\"\n  text title font-weight=600 font-style=\"italic\" line-clamp=2",
             "time datetime=at format=\"countdown\" font-variant-numeric=\"tabular-nums\"",
             "link href=`/trains/${title}` aria-label=\"Train\"\n  image \"assets/a.png\" width=20 height=20 border-radius=\"50%\"",
+            "column font-style=\"italic\"\n  text title\n  time datetime=at format=\"date-medium\"\n  time datetime=at format=\"timer\" font-style=\"normal\"",
         ] {
             assert_eq!(refusals_of(view, compile_android), [], "{view}");
         }
@@ -538,6 +585,21 @@ mod tests {
             (
                 "time datetime=at format=\"timer\" font-style=\"italic\"",
                 6,
+                "upright",
+            ),
+            (
+                "column font-style=\"italic\"\n  time datetime=at format=\"countdown\"",
+                7,
+                "write `font-style=\"normal\"` on it",
+            ),
+            (
+                "with style(font-style=(at > 0 ? \"italic\" : \"normal\"))\n  time datetime=at format=\"countdown\"",
+                7,
+                "upright",
+            ),
+            (
+                "column class=Slanted\n  time datetime=at format=\"countdown\"",
+                7,
                 "upright",
             ),
             (

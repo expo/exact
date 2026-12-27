@@ -125,7 +125,7 @@ pub fn frame(
     }
     let mut out = Vec::new();
     for root in scene.roots() {
-        visit(&engine, &scene, *root, (0., 0.), false, &mut out)?;
+        visit(&engine, &scene, *root, (0., 0.), false, size.font, &mut out)?;
     }
     Ok(out)
 }
@@ -136,6 +136,7 @@ fn visit(
     id: u32,
     origin: (f32, f32),
     hidden: bool,
+    font: f32,
     out: &mut Vec<String>,
 ) -> Result<(), String> {
     if scene.display_none(id) {
@@ -182,7 +183,7 @@ fn visit(
             .to_string(),
     ]);
     if node.kind == Kind::Text as u32 {
-        text(engine, scene, id, out);
+        text(engine, scene, id, font, out);
     } else {
         out.extend(std::iter::repeat_n(String::new(), FIELDS - TEXT));
     }
@@ -195,18 +196,19 @@ fn visit(
     let mut children = item.children.clone();
     children.sort_by_key(rank);
     for child in children {
-        visit(engine, scene, child, origin, hidden, out)?;
+        visit(engine, scene, child, origin, hidden, font, out)?;
     }
     Ok(())
 }
 
-fn text(engine: &Frame, scene: &Snapshot, id: u32, out: &mut Vec<String>) {
+/// The scene gives no size to a text that takes the default `font`.
+fn text(engine: &Frame, scene: &Snapshot, id: u32, font: f32, out: &mut Vec<String>) {
     let style = scene.row::<exact_scene::TextStyle>(id).map(|(row, _)| *row);
     let style = style.unwrap_or_default();
     let heading = scene.row::<exact_scene::Heading>(id).map(|(row, _)| row);
     let font = scene
         .row::<exact_scene::Font>(id)
-        .map_or(0., |(row, _)| row.size);
+        .map_or(font, |(row, _)| row.size);
     let colour = scene.row::<exact_scene::TextColour>(id).map(|(row, _)| row);
     let (light, dark) = colour.map_or((0xff, u32::MAX), |row| (row.light, row.dark));
     let text = scene

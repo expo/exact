@@ -410,6 +410,22 @@ component Gym:
         matches!(&findings[..], [one] if one.message.contains("`video`") && at(one) == Some(12)),
         "{findings:?}"
     );
+    // An APK with signed updates leaves the widgets out, and an iOS file has none for Android.
+    for (target, said) in [
+        ("android-arm64", "a signed update"),
+        ("ios-arm64", "`video`"),
+    ] {
+        write("delivery.json", &format!(r#"{{"target": "{target}"}}"#));
+        let findings = run("check android");
+        assert!(
+            matches!(&findings[..], [one] if one.message.contains(said)),
+            "{target}: {findings:?}"
+        );
+    }
+    std::fs::remove_file(app.path().join("delivery.json")).unwrap();
+    let left_out = |installed| super::no_android_widgets(app.path(), installed);
+    assert!(left_out(true).unwrap().contains("installed toolchain"));
+    assert_eq!(left_out(false), None);
     source(next, "text set");
     write(
         "app.json",

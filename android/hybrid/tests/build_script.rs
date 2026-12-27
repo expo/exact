@@ -1351,6 +1351,52 @@ test "$4 $5" = "--pg-conf $nv_stage/src/layouts.pro"
         .success());
 }
 
+/// The check of a widget that the APK leaves out would stop a build for nothing.
+#[cfg(unix)]
+#[test]
+fn a_build_without_a_widget_library_does_not_check_the_widgets() {
+    let app = tempfile::tempdir().unwrap();
+    let build = |families: &str, set: &str| {
+        let json = format!(r#"{{"widgets": [{{"families": ["{families}"]}}]}}"#);
+        std::fs::write(app.path().join("app.json"), json).unwrap();
+        let script = format!(
+            "set -eu; app_dir=$1 stage=$1 nv_stage=$1 installed=0 export_kit= has_delivery=0
+host_tool() {{ echo refused >&2; return 1; }}
+{set}
+. \"$2\"
+echo \"$has_widgets$widget_pictures\""
+        );
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &script, "sh"])
+            .arg(app.path())
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/widgets.sh"))
+            .output()
+            .unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (text(output.stdout), text(output.stderr))
+    };
+    for (set, why) in [
+        ("installed=1", "no widget library"),
+        ("export_kit=kit", "no widget library"),
+        ("has_delivery=1", "a signed update"),
+    ] {
+        let (facts, warning) = build("systemSmall", set);
+        assert_eq!(facts, "00\n", "{set}: {warning}");
+        assert!(
+            warning.contains(why) && !warning.contains("refused"),
+            "{warning}"
+        );
+        assert_eq!(
+            build("accessoryCircular", set),
+            ("00\n".into(), String::new())
+        );
+    }
+    assert_eq!(
+        build("systemSmall", ""),
+        (String::new(), "refused\n".into())
+    );
+}
+
 /// The markers of a map and the widgets take their pictures from the APK, also in an app without an
 /// `image`.
 #[cfg(unix)]

@@ -130,9 +130,9 @@ fn plan(entry: &Entry) -> Vec<u8> {
     plan.encode()
 }
 
-/// Writes to `out` what the widgets add: `assets`, `res`, `receivers.xml`, `Declared.kt` and
-/// `widgets.pro`. Gives the number of widgets, and whether one draws a picture. An app without a
-/// widget for a home screen gets nothing.
+/// Writes to `out` what the widgets add: `assets`, `res`, `receivers.xml` and `Declared.kt`. Gives
+/// the number of widgets, and whether one draws a picture. An app without a widget for a home
+/// screen gets nothing.
 pub fn stage_widgets(app_dir: &Path, app: &Plan, out: &Path) -> Result<(usize, bool)> {
     let manifest = contract::Manifest::read(app_dir)?;
     let refused = |errors: Vec<_>| contract::format_compile_errors(&errors);
