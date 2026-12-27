@@ -170,16 +170,12 @@ pub(super) fn package(
         ctx.options.simulator,
         &app.widget_extension(ctx.manifest),
     )?;
-    let symbols = std::env::var_os("EXACT_DEVICE_DSYM")
-        .filter(|_| !ctx.options.simulator && !ctx.options.development);
-    if symbols.is_some() {
-        args.push("-gline-tables-only".into());
-    }
+    let symbols = swift_link::device_symbols(&mut args, ctx.options);
     run_swift(&args, ctx.swift_cache_root)?;
     if let Some(path) = symbols {
-        fs::rename(
-            extension.join(format!("{NAME}.dSYM")),
-            PathBuf::from(path).with_file_name(format!("{NAME}.appex.dSYM")),
+        swift_link::save_dsym(
+            &executable,
+            &path.with_file_name(format!("{NAME}.appex.dSYM")),
         )?;
     }
     sections.remove()?;

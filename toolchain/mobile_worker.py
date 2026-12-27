@@ -379,7 +379,8 @@ def build_activity_archive(args, app, work, dest, meta, kind, data):
         if bundle == copied:
             values["NSSupportsLiveActivities"] = True
         else:
-            values.update(CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"],
+            values.update(CFBundleIdentifier=meta["id"] + ".widgets",
+                          CFBundleShortVersionString=meta["version"], CFBundleVersion=meta["build"],
                           DTSDKName="iphoneos" + sdk, DTPlatformName="iphoneos",
                           CFBundleSupportedPlatforms=["iPhoneOS"])
         info.write_bytes(plistlib.dumps(values))
@@ -424,11 +425,19 @@ def ios_repack(args, app, work, dest, meta):
     else:
         previous, plan = copy_activity_archive(args, dest, meta)
 
+    def ignore(folder, names):
+        return {name for name in names if release.exclude_source(app, Path(folder) / name)}
+
     snapshot = work / "source"
-    shutil.copytree(app, snapshot, symlinks=True, ignore=shutil.ignore_patterns(".git", ".exact", ".DS_Store"))
+    shutil.copytree(app, snapshot, symlinks=True, ignore=ignore)
     inputs = release.inventory(snapshot)
     check(release.digest(release.encode(inputs)) == meta["source"], "App changed during copy.")
-    config = json.loads((snapshot / "app.json").read_bytes())
+    manifest = snapshot / "app.json"
+    config = json.loads(manifest.read_bytes())
+    if "app" not in config:
+        # Contract needs the worker's top-level identity under app in both builds.
+        config["app"] = {"id": config["id"], "name": config["name"]}
+        manifest.write_bytes(release.encode(config))
     activities = config.get("live_activities", [])
     check(isinstance(activities, list) and len(activities) == 1 and not config.get("widgets")
           and isinstance(activities[0], dict) and isinstance(activities[0].get("kind"), str),
@@ -441,7 +450,7 @@ def ios_repack(args, app, work, dest, meta):
     if args.build_archive:
         check(config.get("host", {}).get("ios", {}).get("widgetBundle"),
               "Set host.ios.widgetBundle to the Swift folder that renders the Live Activity.")
-        build_activity_archive(args, app, work, dest, meta, kind, data)
+        build_activity_archive(args, snapshot, work, dest, meta, kind, data)
         previous, plan = None, meta["plan"]
     bundles = activity_bundles(archive, meta)
     check(meta["plan"] == plan, "Rebuild the archive with the approved app plan.")
