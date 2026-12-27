@@ -231,18 +231,20 @@ component App:
                     let error = &errors[0];
                     assert_eq!(error.id, "contract-module-target-unsupported");
                     assert!(error.message.contains(target), "{error}");
-                    let call = imports.split(", ").last().unwrap();
-                    assert!(error.message.contains(call), "{error}");
-                    for other in [
+                    let call = imports.rsplit(", ").next().unwrap();
+                    let names = error
+                        .message
+                        .split(|c: char| !c.is_ascii_alphanumeric())
+                        .collect::<Vec<_>>();
+                    for operation in [
+                        "scheduleLocal",
                         "cancelLocal",
                         "setAppBadge",
                         "subscribePush",
                         "unsubscribePush",
                         "notificationSettings",
                     ] {
-                        if call != other {
-                            assert!(!error.message.contains(other), "{error}");
-                        }
+                        assert_eq!(names.contains(&operation), call == operation, "{error}");
                     }
                 }
             }
