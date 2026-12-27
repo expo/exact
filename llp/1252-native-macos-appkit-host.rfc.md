@@ -1355,7 +1355,9 @@ Only a horizontal gesture that no enclosing scroller can take may start
 history tracking in the key window. Respect the system swipe preference.
 AppKit decides the direction, distance and release. Report distinct progress
 on the navigation root and one end or cancellation, omitting settling frames.
-Core checks the offered direction, visit and mounted target before stepping.
+Only a router projects history. Products without one drop swipe samples
+without linking the route steps. Core checks the offered direction, visit
+and mounted target before stepping.
 Reserve the terminal report in queue order (LLP 1250.001 D2). A replacement
 tracker starts fresh when the old target retires. A publication that makes
 the root inert or disabled cancels tracking even if its final sample cannot
