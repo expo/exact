@@ -440,6 +440,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(Some(outcome.position))
     }
 
+    #[cfg(all(exact_host_appkit, exact_native, not(exact_core_no_std)))]
+    fn pending_row_reveal(&self, list: SlotId) -> bool {
+        use crate::host_commands::RevealTarget;
+        Self::HOST_REVEALS
+            && self.window.pending_host_commands.iter().any(|command| {
+                let HostCommand::Reveal(RevealTarget::Row(row), _) = command else {
+                    return false;
+                };
+                let session = self.session.as_ref().unwrap();
+                // A section can stand between the row and its list.
+                let parent = |id| session.core().layout_output(id)?.parent;
+                core::iter::successors(parent(*row), |&id| parent(id))
+                    .find(|&id| session.list_total_count(id).is_some())
+                    == Some(list)
+            })
+    }
+
     fn scroll(
         &mut self,
         node: u32,
@@ -528,6 +545,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         offset: at.clamp(0., maximum),
                         maximum,
                     });
+                // A report of the previous clip can reach the worker after a keyed
+                // reveal mounted its row. The listener still sees the movement, but
+                // refilling here would unmount the target before AppKit receives it.
+                #[cfg(all(exact_host_appkit, exact_native, not(exact_core_no_std)))]
+                if native_maximum.is_some() && self.pending_row_reveal(id) {
+                    let Some(shown) = native else { return Ok(None) };
+                    self.session
+                        .as_mut()
+                        .unwrap()
+                        .observe_native_offset(id, shown.offset);
+                    self.view.forget_frames();
+                    let dispatched =
+                        self.scroll_action(id, offset, shown, 0., Along::Column, writes)?;
+                    return Ok(Some(outcome(shown, shown.offset != offset, dispatched)));
+                }
                 if let Some(position) = native {
                     at = position.offset;
                 }

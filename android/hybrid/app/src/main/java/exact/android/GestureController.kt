@@ -341,8 +341,8 @@ class GestureController(
             val wanted = next[id]
             if (wanted != registered) {
                 // A swipe that only plays other cues keeps the finger it follows.
-                if (wanted != null && wanted.copy(spec = registered.spec) == registered &&
-                    Native.gestureRetune(h, id.toLong(), registered.spec, wanted.spec)) {
+                val replacing = wanted != null && wanted.copy(spec = registered.spec) == registered
+                if (replacing && Native.gestureRetune(h, id.toLong(), registered.spec, wanted.spec)) {
                     registered.spec = wanted.spec
                     continue
                 }
@@ -350,7 +350,7 @@ class GestureController(
                 delivered.remove(id)
                 pending.remove(id)
                 composedTransforms.remove(registered.target)
-                Native.gestureDetachNode(h, id.toLong())
+                Native.gestureUnregister(h, id.toLong(), replacing)
                 it.remove()
                 val removed = transforms.remove(id)
                 if (removed != null && (removed.hasNonIdentity() || !removed.heightOverride.isNaN())) {
@@ -371,7 +371,7 @@ class GestureController(
             val (id, slot) = slots.next()
             if (id !in styleIds || scene.nodes[id]?.generation != slot.generation) {
                 if (scene.nodes[id]?.generation == slot.generation) priorScales[id] = slot.sample.factors
-                Native.gestureDetachNode(h, styleKey(id))
+                Native.gestureUnregister(h, styleKey(id), false)
                 slots.remove()
                 composedTransforms.remove(id)
                 onTransformsChanged()

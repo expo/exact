@@ -785,7 +785,7 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
         probe: None,
         selected_inputs: None,
         app_worlds: &BTreeMap::new(),
-        given: &Default::default(),
+        world_archive: None,
         two_contacts: false,
         delivery_json: None,
         auth: None,

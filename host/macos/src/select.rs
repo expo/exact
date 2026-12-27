@@ -201,6 +201,7 @@ selection_flags! {
             || exact_core_plan::atom_faces(plan)),
         worlds: false,
         tier2: false derived(base.tier2),
+        canonical: false from config.canonical,
         gestures: false,
         tier2_stress_lab: false,
         literal_colours: true from true,
@@ -591,7 +592,8 @@ selection_flags! {
         document: false from config.document.is_some(),
         workspace_activation: false,
         styled_measure: true,
-        tier2: false from selection::needs_tier2_text(plan),
+        tier2: false from config.canonical || selection::needs_tier2_text(plan),
+        canonical: false => "macosIsCanonical" from config.canonical,
     }
 }
 
@@ -859,12 +861,13 @@ pub(crate) fn select_with_modules(
         None if s.transport => "transport",
         None => "session",
     };
+    // The canonical renderer reads one catalogue at least, so that apps can share its archive.
     let catalogue = scene_catalogue(
-        s.vectors,
+        s.vectors || s.canonical,
         s.scene_admission,
-        s.native_hints,
+        s.native_hints || s.canonical,
         s.typography,
-        images,
+        images || s.canonical,
     );
 
     s.route_dividers.extend(
@@ -909,6 +912,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !s.canonical
         && release
         && s.scroll
         && !s.no_std

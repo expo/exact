@@ -284,6 +284,8 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "timers.wait.1" => "No host runs `wait=frame` yet. Remove it, and the timer runs at its deadline. To act on the next frame, use `every(frame, action)` in a task with `when`, and let the action end that condition.",
         "timers.wait.2" => "Only macOS runs `wait=update`. Remove it, and the timer runs at its deadline.",
         "timers.wait.3" | "timers.wait.4" => "No host runs `wait=scrollend` or `wait=idle` yet. Remove `wait=` and `max=`, and the timer runs at its deadline.",
+        "handlers.ratechange-target" => "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`.",
+        "handlers.event.ratechange" => "Remove `ratechange` here. The player on this host has no speed menu, so the speed is the `playbackRate` that the app binds.",
         "handlers.audio-target" | "handlers.event.waiting" | "handlers.event.playing" => exact_apple_tool::admit::AUDIO_BUFFER_HINT,
         "handlers.player-target" => "Put this handler on a `video` or an `audio`.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",

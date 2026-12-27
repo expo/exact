@@ -81,7 +81,7 @@ private fun ExactDialogHost.shownBox(id: Int, whole: Rect): Rect? {
     val page = hostCanvas()
     val node = page.scene.nodes[id] ?: return null
     val canvas = sheetCanvasFor(node) ?: page
-    val place = FieldPlacement()
+    val place = FieldPlacement(turns = true)
     if (!place.resolve(page.scene, node, canvas.renderRootOverride, canvas.density, canvas.gestures::transformFor)) return null
     val origin = IntArray(2).also(canvas::getLocationOnScreen)
     val window = IntArray(2).also(activity.window.decorView::getLocationOnScreen)
@@ -94,10 +94,12 @@ private fun ExactDialogHost.shownBox(id: Int, whole: Rect): Rect? {
 /** The whole box in pixels, or null while the ports around it show none of it inside [seen]. */
 internal fun FieldPlacement.shownBox(node: SceneNode, density: Float, seen: Rect): Rect? {
     if (alpha <= 0f || right <= left || bottom <= top) return null
-    fun box(left: Float, top: Float, right: Float, bottom: Float) = Rect(
-        ((x + left * scale) * density).roundToInt(), ((y + top * scaleY) * density).roundToInt(),
-        ((x + right * scale) * density).roundToInt(), ((y + bottom * scaleY) * density).roundToInt(),
-    )
+    fun box(left: Float, top: Float, right: Float, bottom: Float) = around(left, top, right, bottom).run {
+        Rect(
+            (this.left * density).roundToInt(), (this.top * density).roundToInt(),
+            (this.right * density).roundToInt(), (this.bottom * density).roundToInt(),
+        )
+    }
     val part = box(left, top, right, bottom)
     if (part.right <= seen.left || part.left >= seen.right || part.bottom <= seen.top || part.top >= seen.bottom) return null
     return box(0f, 0f, node.shownWidth, node.shownHeight)

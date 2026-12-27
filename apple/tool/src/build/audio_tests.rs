@@ -149,6 +149,7 @@ fn foreground_audio_agrees_at_check_and_build() {
         ("timeupdate=tick durationchange=tick", true),
         ("playing=finish", true),
         ("waiting=finish", true),
+        ("ratechange=finish", false),
     ] {
         let plan = contract::compile(&format!(
             r#"component App
@@ -164,6 +165,9 @@ fn foreground_audio_agrees_at_check_and_build() {
 "#
         ))
         .unwrap();
+        if props == "ratechange=finish" {
+            assert!(!exact_core_plan::native_tables::uses_player_events(&plan));
+        }
         let mut own = Selected::of(&BuildAction::Link);
         let build = own.select_app_providers(&plan, &serde_json::Value::Null, true);
         let check = crate::admit_ios_plan(&plan, dir.path(), false);
@@ -187,6 +191,8 @@ fn foreground_audio_agrees_at_check_and_build() {
         "error=failed",
         "timeupdate=tick",
         "durationchange=tick",
+        "ratechange=tick",
+        "ratechange=finish",
     ] {
         let plan = contract::compile(&format!(
             "component App\n  state off = false\n  action finish\n    off = true\n  action tick(t: number)\n    off = t > 0\n  action failed(message: string)\n    off = message != \"\"\n  view\n    video \"assets/clip.mp4\" {event}\n"
@@ -196,6 +202,10 @@ fn foreground_audio_agrees_at_check_and_build() {
         own.select_app_providers(&plan, &serde_json::Value::Null, true)
             .unwrap();
         let playback = own.config.playback;
+        assert!(
+            exact_core_plan::native_tables::uses_player_events(&plan),
+            "{event}"
+        );
         assert!(playback.video_reports && !playback.audio_reports, "{event}");
         assert_eq!(playback.video_ticks, event == "timeupdate=tick");
         assert!(!playback.audio_ticks);
