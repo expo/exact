@@ -74,8 +74,13 @@ impl Manifest {
             "ios" | "macos" | "android" => self.omitted_assets(app_dir, host)?,
             _ => return Ok(()),
         };
-        let mut names = plan.strings.iter();
-        match names.find(|name| omitted.contains(name.trim_start_matches("./"))) {
+        // A listed folder that is missing here stands for the files in it.
+        let left_out = |name: &str| {
+            let path = Path::new(name.trim_start_matches("./"));
+            let mut entries = path.ancestors().filter_map(Path::to_str);
+            entries.any(|entry| omitted.contains(entry))
+        };
+        match plan.strings.iter().find(|name| left_out(name)) {
             Some(name) => Err(format!("app.json: only other hosts list {name:?} in `assets`, and the {host} app uses it. List it in `host.{host}.assets` too, or move it to `assets`")),
             None => Ok(()),
         }

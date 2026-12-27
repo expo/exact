@@ -86,6 +86,12 @@ fn a_file_listed_under_one_host_is_in_that_app_alone() {
     );
     let refused = manifest.check_assets(&app, "ios", &plan).unwrap_err();
     assert!(refused.contains("`host.ios.assets`"), "{refused}");
+    // So is a file in a folder that is missing here.
+    fs::remove_dir(app.join("assets/tape")).unwrap();
+    let inside = contract::compile(&source.replace("one.png", "tape/1.png")).unwrap();
+    let refused = manifest.check_assets(&app, "ios", &inside).unwrap_err();
+    assert!(refused.contains("assets/tape/1.png"), "{refused}");
+    fs::create_dir(app.join("assets/tape")).unwrap();
     for file in files {
         fs::write(app.join(file), "data").unwrap();
     }
