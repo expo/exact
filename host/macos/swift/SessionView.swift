@@ -138,7 +138,7 @@ final class SessionView: SessionViewBase {
   init(
     planData: Data, startURL: String, frame: NSRect,
     appHandle: UnsafeMutableRawPointer? = nil, sessionId: UInt64 = 1,
-    isPrimary: Bool = true, rooted: Bool = true
+    isPrimary: Bool = true, rooted: Bool = false
   ) {
     self.planData = planData
     self.startURL = startURL

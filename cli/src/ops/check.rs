@@ -1000,6 +1000,9 @@ fn check_report(
         let from_source = request.verb == "check"
             || (request.verb == "build" && request.string("store-input").is_none());
         if from_source && matches!(host, "ios" | "macos") {
+            if let Err(message) = exact_apple_tool::build::drag_reads(&plan, map) {
+                findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+            }
             let refused = exact_apple_stamp::stamp::picture_refusals(app_dir, &plan, map);
             findings.extend(
                 refused

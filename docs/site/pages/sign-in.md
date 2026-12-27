@@ -456,6 +456,24 @@ collections or restore a login after activity recreation. Use
 `exactSignOut()` to clear the local identity. The browser may still
 have a provider session.
 
+```json app.json
+{
+  "name": "Books",
+  "app": { "id": "com.example.books", "name": "Books" },
+  "auth": {
+    "kind": "oauth2-pkce",
+    "issuer": "https://id.example.com",
+    "authorizationEndpoint": "https://id.example.com/oauth/authorize",
+    "tokenEndpoint": "https://id.example.com/oauth/token",
+    "userInfoEndpoint": "https://id.example.com/userinfo",
+    "clientId": "books-android",
+    "scopes": ["openid", "profile"],
+    "callback": "com.example.books:/oauth",
+    "secret": "auth.access_token"
+  }
+}
+```
+
 A [declared stream](../../@main/web/DATA.md#follow-a-declared-stream) can follow
 the signed-in account. Pass `account.subject` to its source and start its gate
 with the state of the account. Read both from one `exactAccount()` that has no

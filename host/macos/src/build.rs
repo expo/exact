@@ -227,6 +227,16 @@ fn write_host_headers(
         let mut workspace = include_str!("../swift/Workspace.swift").to_owned();
         exact_apple_tool::swift_sources!(workspace; plan.mac_table => [include_str!("../swift/WorkspaceColumns.swift")]
             else include_str!("../swift/WorkspaceList.swift"));
+        if !plan.mac_table {
+            exact_apple_tool::swift_sources!(workspace; selected.workspace_counts => [include_str!("../swift/WorkspaceCount.swift")]
+                else r#"extension MacDataTable {
+  struct Accessory: Equatable {
+    mutating func take(_: UInt32, _: String, _: Snapshot) -> Bool { false }
+    func detail(_ parts: [String], _ title: String) -> String { MacDataTable.details(parts, title) }
+  }
+}
+"#);
+        }
         exact_apple_tool::swift_sources!(workspace; selected.workspace_activation => [include_str!("../swift/WorkspaceActivation.swift")]
             else "extension MacDataTable { func installActivation() {} }\n");
         exact_apple_tool::swift_sources!(workspace; plan.mac_type_select => [include_str!("../swift/WorkspaceTypeSelect.swift")]);
@@ -483,6 +493,7 @@ impl PresentedApp {
         manifest.omit_assets(app, "macos", &dir, &self.plan)?;
         exact_apple_stamp::stamp::bake_svg_images(&dir, &self.map).map_err(|e| e.to_string())?;
         self.resources.stage(contents)?;
+        exact_apple_tool::build::stage_drag_reads(&dir, &self.plan, &self.map)?;
         let icon = manifest.png_icon(app, "any")?;
         if let Some(png) = &icon {
             let icns = exact_apple_stamp::icons::icns(png)?;
@@ -1000,6 +1011,7 @@ fn build_compiled(
     let delivery_json = crate::links::updates::record_host(
         delivery_json,
         &selected,
+        &resources_dir,
         (plan, &compiled.plan_bytes),
         &vectors,
     )?;
@@ -1105,6 +1117,8 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
     for source in [
         "swift/Clock.c",
         "swift/FittingWidth.swift",
+        "swift/LinkOffer.swift",
+        "motion/SavedLinkFile.swift",
         "scene/SceneReads.swift",
         "scene/Suggestions.swift",
         "include/Clock.h",
