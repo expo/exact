@@ -451,7 +451,9 @@ async function visit(engine, html, early, late, read, {refused = [], before, cho
         await page.getByTestId(id.on).focus();
         for (const key of id.keys) await page.keyboard.press(key);
       }
-      else if (id.press) for (const name of id.press) {
+      // With the shell script blocked, WebKit can lay out the button without
+      // giving the locator the animation frames it waits for before a click.
+      else if (id.press || whole) for (const name of id.press ?? [id]) {
         const box = await page.getByTestId(name).boundingBox();
         await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       }
