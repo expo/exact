@@ -74,11 +74,6 @@ impl ButtonLook {
             _ => Self::Raised,
         }
     }
-
-    /// Whether the app's accent fills the face. A destructive button keeps the theme's red.
-    pub(super) fn filled(self, c: &Control) -> bool {
-        self == Self::Prominent && c.enabled && !c.meta.destructive && c.palette.accent.is_some()
-    }
 }
 
 // Keep a label when its words add to the accessible name.

@@ -904,7 +904,8 @@ impl Native {
             }
         }
         let look = ButtonLook::of(c);
-        let tinted = look.filled(c);
+        let prominent = look == ButtonLook::Prominent && c.enabled && !c.meta.destructive;
+        let tinted = prominent && c.palette.accent.is_some();
         // GTK draws the face without an accent of the app, and the face of a disabled button.
         let themed = !tinted && (look == ButtonLook::Prominent || look == ButtonLook::Flat);
         if !themed && (c.palette.styled || (c.kind == Kind::Button && c.palette.accent.is_some())) {
@@ -923,12 +924,13 @@ impl Native {
             }
         }
         if c.symbol.is_some() {
+            let accent = c.palette.accent.filter(|_| look != ButtonLook::Prominent);
             if let Some(ink) = c
                 .meta
                 .tint
                 .map(|pair| c.palette.pick(pair))
                 .or(c.ink)
-                .or_else(|| c.palette.accent.map(|pair| c.palette.pick(pair)))
+                .or_else(|| accent.map(|pair| c.palette.pick(pair)))
             {
                 write!(properties, "color: #{ink:08x};").unwrap();
             }
@@ -1051,7 +1053,6 @@ impl Native {
             }
             _ => {}
         }
-        let prominent = look == ButtonLook::Prominent;
         class(
             "suggested-action",
             selected || checked || pressed || prominent,

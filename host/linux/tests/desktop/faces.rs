@@ -1,5 +1,6 @@
 //! The GTK face that each `buttonStyle` of a native button takes.
 use super::hover::Page;
+use gtk4::prelude::*;
 
 const PAGE: &str = r##"component App:
   state warm = false
@@ -12,6 +13,12 @@ const PAGE: &str = r##"component App:
         button "x" testId="off" buttonStyle="filled" disabled=true press=turn width=100 height=30
         button "x" testId="plain" buttonStyle="plain" press=turn width=100 height=30
         button "x" testId="raised" buttonStyle="bordered" press=turn width=100 height=30
+        button testId="icon" buttonStyle="filled" aria-label="Add" press=turn width=100 height=30:
+          image "symbol:add"
+        button testId="both" buttonStyle="bordered-prominent" press=turn width=100 height=30:
+          image "symbol:add"
+          text "Add"
+        button "Delete" testId="delete" buttonStyle="filled" destructive=true press=turn width=100 height=30
       column accent-color="light-dark(#fde047, #7a1fa2)" color-scheme="dark":
         button "x" testId="purple" buttonStyle="filled" press=turn width=100 height=30
       button "x" testId="system" buttonStyle="filled" press=turn width=100 height=30
@@ -20,8 +27,8 @@ const PAGE: &str = r##"component App:
 
 const YELLOW: u32 = 0xfffde047;
 const PURPLE: u32 = 0xff7a1fa2;
-const IDS: [&str; 7] = [
-    "yellow", "off", "plain", "raised", "purple", "system", "late",
+const IDS: [&str; 10] = [
+    "yellow", "off", "plain", "raised", "purple", "system", "late", "icon", "both", "delete",
 ];
 
 #[gtk4::test]
@@ -31,8 +38,12 @@ fn a_prominent_button_takes_the_accent_around_it() {
     let face = |page: &Page, id| page.pixel(id, 12., 15.);
     assert_eq!(face(&page, "yellow"), YELLOW);
     assert_eq!(face(&page, "purple"), PURPLE);
-    // The label contrasts with its own face.
-    assert_eq!(page.ink("yellow"), [0.; 3]);
+    for id in ["off", "delete"] {
+        assert!(!page.widget(id).has_css_class("suggested-action"));
+    }
+    assert!(page.widget("delete").has_css_class("destructive-action"));
+    let inks = |page: &Page| ["yellow", "icon", "both"].map(|id| page.ink(id));
+    assert_eq!(inks(&page), [[0.; 3]; 3]);
     assert_eq!(page.ink("purple"), [1.; 3]);
     let system = face(&page, "system");
     let others = ["off", "plain", "raised", "late"];
@@ -50,7 +61,7 @@ fn a_prominent_button_takes_the_accent_around_it() {
 
     page.turn();
     assert_eq!(face(&page, "yellow"), PURPLE);
-    assert_eq!(page.ink("yellow"), [1.; 3]);
+    assert_eq!(inks(&page), [[1.; 3]; 3]);
     assert_eq!(face(&page, "purple"), PURPLE);
     assert_eq!(face(&page, "late"), system);
 }
