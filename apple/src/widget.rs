@@ -1,6 +1,6 @@
 //! What the widget extension reads of a session (LLP 1126.000 D5).
 use crate::Session;
-use exact_plan::{Plan, SlotsId, SlotsRow, Value};
+use exact_plan::{SlotsId, SlotsRow, Value};
 use std::ffi::c_void;
 
 /// A `time` that ticks: 1 for `relative`, 2 for `timer` and 3 for `countdown`, with its instant
