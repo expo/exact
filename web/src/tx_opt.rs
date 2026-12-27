@@ -467,15 +467,15 @@ fn split_scope(session: &str) -> Result<(&str, &str), String> {
 /// Drop the undeclared query of the address as a page with a deferred router opens
 /// (LLP 1172.007 E10). Such a page declares none, and its codec arrives with the first link.
 /// The reserved names stay, and `CHECK_ADDRESS` loads the codec to check them. Without tab
-/// contexts it refuses each one, so a short test for them is enough: an address that only looks
-/// like one keeps its query until the router writes it. An address that keeps its whole query is
-/// not replaced: `replaceState` clears the entry's Navigation API state, which holds its visits,
+/// contexts it refuses each one, so an address with one keeps its whole query. That test reads the
+/// serialized query, in which a value holds no `&` or `=`. An address that keeps its query is not
+/// replaced: `replaceState` clears the entry's Navigation API state, which holds its visits,
 /// focus and scroll.
 pub(crate) fn open_address(plan: &Plan) -> &'static str {
     choose(
         crate::routes::tab_contexts(plan),
         r"(q=>q!==location.search&&history.replaceState(history.state,'',location.pathname+q+location.hash))(location.search.slice(1).split('&').filter(p=>/^_(context$|outlet\.)/.test([...new URLSearchParams(p).keys()][0])).map((p,i)=>(i?'&':'?')+p).join(''));",
-        r"location.search&&(/\b_(context|outlet)\b/.test(new URLSearchParams(location.search))||history.replaceState(history.state,'',location.pathname+location.hash));",
+        r"location.search&&(/(^|&)_(context=|outlet\.)/.test(new URLSearchParams(location.search))||history.replaceState(history.state,'',location.pathname+location.hash));",
     )
 }
 
@@ -493,7 +493,7 @@ pub(crate) fn door_address(plan: &Plan, deferred: bool) -> String {
         let open = open_address(plan).trim_end_matches(';');
         format!("iu=({open},{READ});")
     } else {
-        r"{pathname:p,search:qs,hash:hs}=location,iu=/\b_(context|outlet)\b/.test(new URLSearchParams(qs))?p+qs:(qs&&history.replaceState(history.state,'',p+hs),p);".into()
+        r"{pathname:p,search:qs,hash:hs}=location,iu=/(^|&)_(context=|outlet\.)/.test(new URLSearchParams(qs))?p+qs:(qs&&history.replaceState(history.state,'',p+hs),p);".into()
     }
 }
 

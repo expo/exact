@@ -1446,3 +1446,32 @@ if(refused!=='UnknownRoute')throw Error('{route} took an address of another rout
         }
     }
 }
+
+/// A route of numbers beside a list of words builds no page of the list, so its codec keeps the
+/// plain formatter.
+#[test]
+fn only_a_listed_page_that_a_type_admits_reserves_an_address() {
+    for (pages, reserves) in [
+        (r#""intro", "help""#, false),
+        (r#""intro", "01""#, false),
+        (r#""intro", "7""#, true),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+  guide "/items/:slug" render=build pages=[{pages}]
+  item "/items/:id: uint"
+component App:
+  view:
+    text top(nav).name
+"#
+        ))
+        .unwrap();
+        let mut plan = Plan::new(&compiled);
+        read_options(&mut plan, &json!({})).unwrap();
+        assert_eq!(
+            plan.facts.route_options.reserve_literals, reserves,
+            "{pages}"
+        );
+    }
+}

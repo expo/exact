@@ -390,6 +390,8 @@ fn a_shape_must_match_no_url_that_only_a_later_type_admits() {
         Kind::Text,
         Kind::Enum(&["a"]),
         Kind::Enum(&["b"]),
+        Kind::SafeUint,
+        Kind::SafeInt,
     ];
     let params = kinds.map(|kind| {
         ["x", "y"].map(|name| Param {
@@ -398,7 +400,7 @@ fn a_shape_must_match_no_url_that_only_a_later_type_admits() {
             required: true,
         })
     });
-    let [uint, text, a, b] = &params;
+    let [uint, text, a, b, safe_uint, safe_int] = &params;
     let check = |rows: &[(&'static str, &[Param<'_>])]| {
         let row = |&(pattern, params)| PathPattern {
             name: pattern,
@@ -417,6 +419,14 @@ fn a_shape_must_match_no_url_that_only_a_later_type_admits() {
     // Neither order works, because each shape matches every URL of the other.
     assert_eq!(check(&[("/:x", a), ("/:y", b)]), Err("/:y".into()));
     assert_eq!(check(&[("/:y", b), ("/:x", a)]), Err("/:x".into()));
+    // A literal that the type refuses is no URL of the later row.
+    for (first, kind) in [
+        ("/:x/01", safe_uint),
+        ("/:x/01", safe_int),
+        ("/:x/-0", safe_int),
+    ] {
+        assert_eq!(check(&[(first, kind), ("/new/:y", kind)]), Ok(false));
+    }
     // A typed row elsewhere does not matter to a pair with text captures.
     let pair = [
         ("/studio/:x", &text[..]),

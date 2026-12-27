@@ -1304,8 +1304,11 @@ fn compile_file_as_shared<'a>(
                 &checked
             };
             use contract_types::routes;
-            lower_options.reserved_routes = routes::listed_table(lower_ref.file).filter(|table| {
-                routes::shares_pages(table) || routes::shared_urls(lower_ref.file, false).is_some()
+            let listed = lower_ref.file;
+            lower_options.reserved_routes = routes::listed_table(listed).filter(|table| {
+                routes::shares_pages(table, |route, capture, value| {
+                    routes::capture_admits(listed, route, capture, value)
+                }) || routes::shared_urls(listed, false).is_some()
             });
             if let Some(table) = &lower_options.reserved_routes {
                 routes::check_reserved_paths(file, table, &checked.expanded.root)

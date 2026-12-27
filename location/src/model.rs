@@ -510,7 +510,7 @@ fn row_path_captures_match<S: AsRef<str>>(row: &Route<'_>, segments: &[S]) -> bo
         };
         match p.kind {
             Kind::Text => valid_path_text(seg.as_ref()),
-            kind => crate::codec::parse_kind_borrowed(kind, seg.as_ref()).is_ok(),
+            kind => kind.admits(seg.as_ref()),
         }
     })
 }
@@ -527,20 +527,10 @@ fn contract_identifier(s: &str) -> bool {
                 || b == b'-' && s.as_bytes().get(i + 1).is_some_and(u8::is_ascii_alphabetic)
         })
 }
-fn literal_matches_kind(lit: &str, kind: Kind<'_>) -> bool {
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    match kind {
-        Kind::Text => true,
-        Kind::SafeInt => {
-            digits(lit.strip_prefix('-').unwrap_or(lit))
-                && lit
-                    .parse::<i64>()
-                    .is_ok_and(|n| n.unsigned_abs() <= SAFE_INT_MAX)
-        }
-        Kind::Uint => digits(lit) && lit.parse::<u64>().is_ok(),
-        Kind::SafeUint => digits(lit) && lit.parse::<u64>().is_ok_and(|n| n <= SAFE_INT_MAX),
-        Kind::Bool => matches!(lit, "true" | "false"),
-        Kind::Enum(variants) => variants.contains(&lit),
+impl Kind<'_> {
+    /// Whether the codec reads `text` as a value of this kind.
+    pub fn admits(self, text: &str) -> bool {
+        crate::codec::parse_kind_borrowed(self, text).is_ok()
     }
 }
 
@@ -615,12 +605,12 @@ fn segment_overlaps(a: PathPattern<'_>, sx: &str, b: PathPattern<'_>, sy: &str) 
             .params
             .iter()
             .find(|p| p.name == name)
-            .is_none_or(|p| literal_matches_kind(&literal(sy), p.kind)),
+            .is_none_or(|p| p.kind.admits(&literal(sy))),
         (None, Some(name)) => b
             .params
             .iter()
             .find(|p| p.name == name)
-            .is_none_or(|p| literal_matches_kind(&literal(sx), p.kind)),
+            .is_none_or(|p| p.kind.admits(&literal(sx))),
         (Some(na), Some(nb)) => match (
             a.params.iter().find(|p| p.name == na).map(|p| p.kind),
             b.params.iter().find(|p| p.name == nb).map(|p| p.kind),

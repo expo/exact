@@ -594,7 +594,7 @@ impl Lowerer<'_> {
                 .map_err(lower)?;
         let reservations = match &self.cx.reserved_routes {
             Some(table) => {
-                contract_types::routes::reservations(table, args, span).map_err(lower)?
+                contract_types::routes::reservations(self.file, table, args, span).map_err(lower)?
             }
             None => Vec::new(),
         };

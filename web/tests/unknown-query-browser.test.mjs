@@ -7,8 +7,9 @@ import {inBrowser, publishLiteral} from './route-loading/literal-browser.mjs';
 import {webPublisher} from './support/browser.mjs';
 import {prose} from './support/published-pages.mjs';
 
-// A linker, two ads and a mail add these. One has an escape that does not decode, one no value.
-const outside = ['_gl=1*abc', 'fbclid=x&utm_source=%ZZ&_ga&_contextual=1'];
+// A linker, two ads and a mail add these. One has an escape that does not decode, one no value, and
+// two only look like a name of the router.
+const outside = ['_gl=1*abc', 'fbclid=x&utm_source=%ZZ&_ga&_contextual=1&utm_medium=_context&_outlet=1'];
 const app = (route, reads, page = prose, home = 'home "/"') => `routes nav:
   ${home}
   ${route}
@@ -38,6 +39,8 @@ const pages = [
   ...['_context=%2Faway', '%5Fcontext=%2Faway', '_context=/away'].map(kept => [`a page over a tab, ${kept}`, {
     source: app('a "/a"', 'top(nav).name', prose, tabs), split: true, deferred: true, kept, reads: 'a'}]),
   ['a sleeping page', {source: large, split: true, sleeps: true, kept: 'q=hi', reads: 'a'}],
+  ['a sleeping page before its router', {source: large.replace(declared, 'a "/a"'), split: true, deferred: true,
+    reads: 'a'}],
   ['a declared parameter', {source: app(declared, query), split: true, kept: 'q=hi', reads: 'hi'}],
   ['a declared parameter without a split', {source: app(declared, query, small), kept: 'q=hi', reads: 'hi'}],
   ['a page without a split', {source: app('a "/a"', 'top(nav).url', small), reads: '/a'}],

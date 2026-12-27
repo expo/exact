@@ -474,16 +474,17 @@ fn a_named_path_cannot_open_a_listed_page_of_another_route() {
         "app.json",
         r#"{"app":{"id":"dev.exact.shop","name":"Shop"}}"#,
     );
-    let tests = |value: &str| {
+    let count = |kind: &str, value: &str| {
         let path = app.write(
             "app.contract",
             &format!(
                 r#"routes nav:
   home "/"
   guide "/items/:slug" render=build pages=["intro", "a b"]
-  item "/items/:id"
+  item "/items/:id{kind}"
 component App:
   state id = "zed"
+  state number = 5
   action open:
     nav = push(nav, path("item", {value}))
   view:
@@ -508,8 +509,10 @@ component App:
             }
         }
     };
+    let tests = |value: &str| count("", value);
     assert_eq!(tests(r#""other""#), Ok(0));
     assert_eq!(tests("id"), Ok(2), "one test for each listed page");
+    assert_eq!(count(": uint", "number"), Ok(0), "no number names a page");
     for (value, url) in [("intro", "/items/intro"), ("a b", "/items/a%20b")] {
         let why = tests(&format!("{value:?}")).unwrap_err();
         assert!(

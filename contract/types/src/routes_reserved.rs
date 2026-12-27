@@ -165,7 +165,7 @@ pub fn conflict(file: &File, table: &exact_route::Table, later: &str) -> Option<
             });
             let captures = first.pattern.contains("/:") && row.pattern.contains("/:");
             let needs_plain = nonplain.filter(|_| captures);
-            let typed = (captures && open && ordered(&pair))
+            let typed = (captures && open)
                 .then(|| typed(first).or_else(|| typed(row)))
                 .flatten();
             if open && needs_plain.is_none() && typed.is_none() && ordered(&pair) {
@@ -242,6 +242,7 @@ fn constant(value: &Expr) -> Option<Constant> {
 /// Earlier rows that could own this path given the arguments known at build time. A row with a
 /// list of pages owns only those.
 pub fn reservations(
+    file: &File,
     table: &exact_route::Table,
     args: &[Expr],
     span: Span,
@@ -295,7 +296,8 @@ pub fn reservations(
                 known("x");
             } else {
                 let one = [literal(other)];
-                let owned = pages.filter(|_| capture).unwrap_or(&one);
+                let mut owned = pages.filter(|_| capture).unwrap_or(&one).to_vec();
+                owned.retain(|value| capture_admits(file, name, part, value));
                 ways = (ways.iter())
                     .flat_map(|(tests, path)| {
                         owned.iter().map(move |value| {
@@ -320,8 +322,16 @@ pub fn reservations(
     Ok(result)
 }
 
-/// Whether a listed page has an address that the pattern of an open route also matches.
-pub fn shares_pages(table: &exact_route::Table) -> bool {
+/// Whether the type of this capture of a route, such as `:id`, admits `value`.
+pub fn capture_admits(file: &File, route: &str, capture: &str, value: &str) -> bool {
+    let mut rows = file.routes.iter().flat_map(|routes| &routes.rows);
+    rows.find(|r| r.name == route)
+        .is_none_or(|r| Pattern::route(r, None).admits(capture, value, file))
+}
+
+/// Whether a listed page has an address that an open route also takes. `admits` reads the type
+/// that a route gives to a capture: `(route, capture, value)`.
+pub fn shares_pages(table: &exact_route::Table, admits: impl Fn(&str, &str, &str) -> bool) -> bool {
     let literal = |part| exact_route::loc::decode_url(part, false);
     let rows = || table.routes.iter().filter(|r| !r.notfound);
     rows().any(|listed| {
@@ -330,10 +340,12 @@ pub fn shares_pages(table: &exact_route::Table) -> bool {
         };
         rows().filter(|r| r.allowed_values.is_none()).any(|open| {
             let (a, b) = (&listed.pattern, &open.pattern);
+            let takes = |part, value: &str| admits(&open.name, part, value);
             parts(a).count() == parts(b).count()
                 && parts(a).zip(parts(b)).all(|(a, b)| {
                     match (a.starts_with(':'), b.starts_with(':')) {
-                        (_, true) => true,
+                        (true, true) => pages.iter().any(|page| takes(b, page)),
+                        (false, true) => takes(b, &literal(a)),
                         (true, false) => pages.contains(&literal(b)),
                         (false, false) => literal(a) == literal(b),
                     }
@@ -402,7 +414,7 @@ pub fn check_reserved_paths(
         .filter(|e| matches!(e, Expr::Call(name, _, _) if name == "path"));
     for call in calls(file, "path").into_iter().chain(bound) {
         if let Expr::Call(_, args, span) = call {
-            reservations(table, args, *span)?;
+            reservations(file, table, args, *span)?;
         }
     }
     Ok(())
