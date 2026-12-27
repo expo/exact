@@ -326,6 +326,7 @@ text_root=$(provider_flag text_root)
 tap_positions=$(provider_flag tap_positions)
 gestures=$(provider_flag gestures)
 bound_shapes=$(provider_flag bound_shapes)
+bound_dashes=$(provider_flag bound_dashes)
 bound_outlines=$(provider_flag bound_outlines)
 field_length=$(provider_flag field_length)
 viewport_scheme=$(provider_flag viewport_scheme)
@@ -366,11 +367,11 @@ dev_host=0
 if [ "$all_features$profile$installed$has_tier2$world_game$export_kit" = 1host-dev00 ]; then
     dev_host=1 child_order=1 gestures=1 viewport_scheme=1 has_inputs=1 has_keyboard=1
     [ "$sound_session" != 0 ] || sound_session=ambient
-    for feature in $(sed -n 's/^    \(has_[a-z_]*\) .*/\1/p' "$root/android/hybrid/plan-features.sh"); do
+    for feature in $plan_variables; do
         case $feature in
             # These add a permission, a service or a declaration to the manifest, or another activity.
             has_background_playback | has_frame_tabs | has_media_artwork | has_share | has_tier2) ;;
-            *) eval "$feature=1" ;;
+            has_*) eval "$feature=1" ;;
         esac
     done
 fi
@@ -438,6 +439,9 @@ if [ "$material_backdrop" = 1 ]; then
 fi
 if [ "$bound_shapes" = 1 ]; then
     rustflags="--cfg exact_bound_shapes $rustflags"
+fi
+if [ "$bound_dashes" = 1 ]; then
+    rustflags="--cfg exact_bound_dashes $rustflags"
 fi
 if [ "$bound_outlines" = 1 ]; then
     rustflags="--cfg exact_bound_path $rustflags"
@@ -991,6 +995,7 @@ for f in "$host_dir"/*.kt; do
         SpinbuttonStub.kt) [ "$has_own_spinbutton" = 0 ] || f="$host_dir/controls/Spinbutton.kt" ;;
         MaterialBackdropStub.kt) [ "$material_backdrop" = 0 ] || f="$host_dir/glass/MaterialBackdrop.kt" ;;
         BoundShapesStub.kt) [ "$bound_shapes" = 0 ] || f="$host_dir/vectors/BoundShapes.kt" ;;
+        BoundDashesStub.kt) [ "$bound_dashes" = 0 ] || f="$host_dir/vectors/BoundDashes.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
         TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
         SelectMenuStub.kt) [ "$has_select" != 1 ] || f="$host_dir/pickers/SelectMenu.kt" ;;
@@ -1299,7 +1304,7 @@ compile_host() {
             RustSourcesStubKt.class AppHttpStubKt.class AppUploadStubKt.class AppDownloadStubKt.class \
             ExactPageStubKt.class PlayerReportsStubKt.class MediaSeekStubKt.class VideoAlphaStubKt.class MotionTransactionStubKt.class WindowSchemeStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class KeyboardDismissalStubKt.class KeySurfaceStubKt.class ShortcutsStubKt.class \
             ProgressStubKt.class TogglesStubKt.class SliderStubKt.class SpinbuttonStubKt.class AppSchemeStubKt.class \
-            MaterialBackdropStubKt.class BoundShapesStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
+            MaterialBackdropStubKt.class BoundShapesStubKt.class BoundDashesStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
             ScrollDragsStubKt.class SnapChangesStubKt.class FieldSchemeStubKt.class ExactDynamicPaletteStubKt.class \
             InputEditTextStubKt.class GrowingFieldStubKt.class VerticalInputStubKt.class DeliveryStubKt.class FieldLengthStubKt.class FieldDecorationsStubKt.class \
             WheelScrollStubKt.class ExactDocumentActivityStubKt.class \

@@ -1137,6 +1137,11 @@ fn account_composition_selects_only_available_entries() {
             "compositionend=typeTitle",
             "compositionend",
         ),
+        (
+            "input=typeTitle",
+            "input=typeTitle compositionstart=typeTitle",
+            "compositionstart",
+        ),
     ] {
         let app = account_app_with(&[(from, to)]);
         let error = super::selected(app.path()).unwrap_err();
