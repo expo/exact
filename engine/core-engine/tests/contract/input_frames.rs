@@ -111,7 +111,7 @@ fn seeded_mouse_press_replays_only_the_shown_target_and_retains_the_release() {
     for bad in [
         mouse(f32::NAN, 0., 0),
         mouse(1., f32::INFINITY, 0),
-        mouse(0., 1., 16),
+        mouse(0., 1., 48),
         exact_engine_api::MouseRelease {
             client: [1., 2.],
             border: Some([f32::NAN, 1.]),

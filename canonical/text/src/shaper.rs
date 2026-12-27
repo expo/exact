@@ -183,8 +183,12 @@ impl Shaper for InterShaper {
         self.instance(font).metrics
     }
 
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        Face::requested(style.font, style.weight).at(style.size)
+    }
+
     fn fallback(&mut self, text: &str, style: &FontStyle, _: Lang) -> Vec<(Range<usize>, FontId)> {
-        let font = Face::requested(style.font, style.weight).at(style.size);
+        let font = self.primary(style);
         if text.is_empty() {
             vec![]
         } else {

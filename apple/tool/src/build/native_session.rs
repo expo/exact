@@ -432,6 +432,8 @@ impl Host {
             files.swift(hooks.field_length, "controls/FieldLength");
             let refuses = hooks.field_length || selection::field_refuses(plan);
             files.swift(refuses, "controls/FieldPaste");
+            files.swift(refuses, "controls/FieldLimit");
+            files.swift(selection::field_graphemes(plan), "controls/FieldGraphemes");
             let fields = FieldEntries {
                 selected: Some(carrier),
                 submit,

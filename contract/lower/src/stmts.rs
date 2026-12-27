@@ -509,7 +509,7 @@ impl Lowerer<'_> {
                     args.iter().map(Some).collect()
                 };
                 if let (true, Some(Some(Expr::List(files, _)))) = (shares, args.get(3)) {
-                    share_pictures(&root.view, files)?;
+                    check_pictures(&root.view, files, false)?;
                 }
                 let activity_state = match (source.as_str(), args.first()) {
                     ("startActivity", Some(Some(Expr::Str(kind, _)))) => {
@@ -669,6 +669,12 @@ impl Lowerer<'_> {
                 }
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
+                if name == "copyImage" {
+                    check_pictures(&self.root.view, args, true)?;
+                    if let Some(sites) = &mut self.sites {
+                        sites.copy_image.get_or_insert(*span);
+                    }
+                }
                 let then = expr::command_then(args);
                 let args = expr::command_args(name, args);
                 let files = match (name.as_str(), args.as_slice()) {
@@ -676,7 +682,7 @@ impl Lowerer<'_> {
                     _ => None,
                 };
                 if let Some(Expr::List(files, _)) = files {
-                    share_pictures(&self.root.view, files)?;
+                    check_pictures(&self.root.view, files, false)?;
                 }
                 if name == "scrollIntoView" {
                     crate::collection::check_reveal(self.reveal_view, &args)?;
@@ -857,7 +863,7 @@ fn share_paths(files: &Expr) -> Vec<Span> {
 
 /// Check literal picture ids only when the expanded view has a closed set
 /// of ids. Even then, only the host can tell which pictures are mounted.
-fn share_pictures(view: &[Node], files: &[Expr]) -> Result<(), LowerError> {
+fn check_pictures(view: &[Node], files: &[Expr], copy: bool) -> Result<(), LowerError> {
     let pictures = files.iter().filter_map(|file| match file {
         Expr::Str(s, span) => Some((s.strip_prefix('#')?, *span)),
         _ => None,
@@ -911,6 +917,11 @@ fn share_pictures(view: &[Node], files: &[Expr]) -> Result<(), LowerError> {
         }
     }
     match wanted.into_iter().find(|(id, _)| !ids.contains(id)) {
+        Some((id, at)) if copy => crate::err(
+            "lower-share-picture",
+            format!(r##"`copyImage("#{id}")` names no element. Give the element to copy `id="{id}"`"##),
+            at,
+        ),
         Some((id, at)) => crate::err(
             "lower-share-picture",
             format!("`files=[\"#{id}\"]` names no element: nothing in the view has `id=\"{id}\"`, so there is no element to draw. Give the element to share `id=\"{id}\"`"),

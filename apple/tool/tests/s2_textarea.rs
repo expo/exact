@@ -157,6 +157,13 @@ fn seeded_sources(
         "a limited textarea must insert its own paste",
     );
     seed(
+        "split-grapheme",
+        "FieldGraphemes.swift",
+        "guard events & 32 != 0",
+        "guard !$active, events & 32 != 0",
+        "paste Aか\u{3099} kept Aか",
+    );
+    seed(
         "late-mark",
         "Links.swift",
         "limitMark { super.setMarkedText($0, selectedRange: $1) }",
@@ -171,6 +178,13 @@ fn seeded_sources(
         "only a changed smart typing setting must refresh editor 1",
     );
     seed(
+        "kept-spaces",
+        "Links.swift",
+        "|| input.smartInsertDeleteType != spacing",
+        "|| !$active && input.smartInsertDeleteType != spacing",
+        "only a changed smart typing setting must refresh editor 1",
+    );
+    seed(
         "kept-predictions",
         "Links.swift",
         "(input.inlinePredictionType == .no) != off",
@@ -180,8 +194,8 @@ fn seeded_sources(
     seed(
         "secure-quotes",
         "Links.swift",
-        "r.secure != 0 ? 3 : r.substitutions_off",
-        "r.secure != 0 && !$active ? 3 : r.substitutions_off",
+        "r.secure != 0 ? 19 : r.substitutions_off",
+        "r.secure != 0 && !$active ? 19 : r.substitutions_off",
         "reapplying identical secure input traits must not reload the keyboard",
     );
     seed(
@@ -734,8 +748,9 @@ fn textarea_shared_protocol_ime_readonly_and_w1_seeds_on_simulator_1245_s2() {
     sources.push(manifest.join("../keyboard/LeavingField.swift"));
     sources.push(manifest.join("../fonts/FaceOptionsStub.swift"));
     sources.push(manifest.join("../controls/FieldLength.swift"));
+    sources.push(manifest.join("../controls/FieldLimit.swift"));
+    sources.push(manifest.join("../controls/FieldGraphemes.swift"));
     sources.push(manifest.join("../controls/FieldPaste.swift"));
-    sources.push(manifest.join("../fonts/FaceOptionsStub.swift"));
     sources.push(manifest.join("tests/s2_textarea/Length.swift"));
     sources.push(manifest.join("tests/s2_textarea/Normalization.swift"));
     sources.push(manifest.join("tests/s2_textarea/Scrolling.swift"));

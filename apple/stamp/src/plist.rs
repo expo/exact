@@ -913,7 +913,20 @@ impl Entitlements {
             get_task_allow: device && development,
             apple_sign_in: Vec::new(),
             mail_client: ios["mailClient"] == true,
-            devices: BTreeMap::new(),
+            devices: [
+                (
+                    "extendedVirtualAddressing",
+                    "com.apple.developer.kernel.extended-virtual-addressing",
+                ),
+                (
+                    "increasedMemoryLimit",
+                    "com.apple.developer.kernel.increased-memory-limit",
+                ),
+            ]
+            .into_iter()
+            .filter(|(field, _)| device && ios[*field] == true)
+            .map(|(_, key)| (key.to_owned(), Value::Bool(true)))
+            .collect(),
             aps_environment: None,
             associated_domains: strings(&ios["associatedDomains"])
                 .map(str::to_owned)
@@ -1003,8 +1016,18 @@ impl Entitlements {
     pub fn enable_device(&mut self, name: &str, container: Option<&str>, development: bool) {
         let id = &self.application_identifier;
         let id = id.strip_prefix(APP_PREFIX).unwrap_or(id);
+        Self::add_grant(&mut self.devices, name, id, container, development);
+    }
+
+    pub fn add_grant(
+        devices: &mut BTreeMap<String, Value>,
+        name: &str,
+        id: &str,
+        container: Option<&str>,
+        development: bool,
+    ) {
         for (key, value) in ios_entitlements(name, id, container, development) {
-            let signed = self.devices.entry(key).or_insert_with(|| value.clone());
+            let signed = devices.entry(key).or_insert_with(|| value.clone());
             if let (Value::Array(all), Value::Array(more)) = (signed, value) {
                 all.extend(more);
                 all.sort_by(|a, b| a.as_str().cmp(&b.as_str()));

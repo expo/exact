@@ -220,3 +220,33 @@ component App:
         "{js}"
     );
 }
+
+/// Only a text that reports its selection separates the cells of its tables.
+#[test]
+fn a_table_beside_another_selection_links_no_cell_separators() {
+    for (on_text, on_field, linked) in [
+        (" user-select=\"text\" selectionchange=quote", "", true),
+        ("", " selectionchange=note", false),
+    ] {
+        let (_temp, request) = crate::regressions_tests::fixture(&format!(
+            "component Notes:
+  state draft = \"\"
+  action quote(selection: Selection):
+    draft = selection.text
+  action note(event: InputEvent):
+    draft = event.value
+  view:
+    column:
+      text draft markup=\"markdown\" data-markdown-tables=\"true\"{on_text}
+      textarea aria-label=\"Draft\"{on_field}
+"
+        ));
+        let manifest = r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"data":["markdown-tables"],"web_live_markdown":true}"#;
+        std::fs::write(request.app.join("app.json"), manifest).unwrap();
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let page = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        assert!(page.contains("function attachSelection("));
+        assert_eq!(page.contains("cell.prepend("), linked);
+    }
+}

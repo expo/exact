@@ -959,6 +959,10 @@ pub(super) fn measure_points<const SELECT: u32>(
     let base = measure_style();
     let plain = measure_paragraph(base);
     Rc::new(move |r: &TextRequest<'_>| {
+        #[cfg(not(exact_core_product))]
+        if r.slider {
+            return [0., platform.slider_height(), 0.];
+        }
         let style = TextStyle {
             font_size: r.size,
             font_weight: r.weight,

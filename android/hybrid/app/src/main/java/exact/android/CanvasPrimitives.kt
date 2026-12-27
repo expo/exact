@@ -29,6 +29,24 @@ internal fun ExactCanvasView.poster(node: SceneNode, wPx: Float, hPx: Float): Bi
         filmShows?.invoke(node.id) != true
     ) imageBitmap(node) else null
 
+internal fun ExactCanvasView.drawPoster(
+    canvas: Canvas, node: SceneNode, poster: Bitmap?, wPx: Float, hPx: Float, hasRadius: Boolean,
+) {
+    val controls = if (EXACT_VIDEO_CONTROLS_ENABLED) scene.videoControls?.invoke(node.id) else null
+    if (poster == null) {
+        controls?.drawOverPoster(null)
+    } else if (controls == null) {
+        primitives.drawFittedBitmap(canvas, poster, node, wPx, hPx, hasRadius)
+    } else {
+        val save = canvas.save()
+        if (hasRadius) canvas.clipPath(primitives.roundPath(node, wPx, hPx))
+        else canvas.clipRect(0f, 0f, wPx, hPx)
+        primitives.drawFittedBitmap(canvas, poster, node, wPx, hPx, hasRadius = false)
+        controls.drawOverPoster(canvas)
+        canvas.restoreToCount(save)
+    }
+}
+
 /** Whether the canvas draws a video itself, so it clears no shape for the view behind it. */
 internal fun ExactCanvasView.drawsVideo(node: SceneNode, wPx: Float, hPx: Float) =
     isStackedVideo(node) || (VIDEO_POSTER && poster(node, wPx, hPx) != null)
