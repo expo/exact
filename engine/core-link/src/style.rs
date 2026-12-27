@@ -1191,7 +1191,7 @@ thread_local! {
 fn plan_theme_table(
     plan: &Plan,
     tuple: usize,
-    read: theme_batch::Read,
+    #[cfg_attr(not(exact_dials), allow(unused_variables))] read: theme_batch::Read,
 ) -> exact_kernel_style::style::theme::Table {
     #[cfg(test)]
     THEME_BUILDS.set(THEME_BUILDS.get() + 1);
