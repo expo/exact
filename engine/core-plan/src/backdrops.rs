@@ -5,7 +5,7 @@ use exact_plan::Plan;
 #[cfg(not(exact_core_no_std))]
 use {
     crate::{node_bindings, vocab::PropId, BindingKey},
-    exact_plan::{bytecode::Instruction, NodesRow, Opcode, StrId},
+    exact_plan::{NodesRow, Opcode, StrId},
 };
 
 const COLOR: &str = "exact-backdrop-color";
@@ -45,13 +45,13 @@ pub fn declared(plan: &Plan, node: &NodesRow) -> Option<Option<String>> {
     if let Some(json) = crate::native_tables::literal_string(plan, dataset.expr) {
         return Some(string_property(json, COLOR));
     }
-    // The compiler takes only a literal, which follows its key.
-    let text = |op: Instruction| (op.op == Opcode::Str).then(|| plan.str(StrId(op.args[0] as u32)));
-    let mut ops = instructions_of(plan.code_at(dataset.expr))
+    // The value is a literal of this code, and other keys can hold the same text.
+    let mut texts = instructions_of(plan.code_at(dataset.expr))
         .flatten()
-        .map(text);
-    ops.find(|text| *text == Some(COLOR));
-    Some(ops.next().flatten().map(str::to_owned))
+        .filter(|op| op.op == Opcode::Str)
+        .map(|op| plan.str(StrId(op.args[0] as u32)));
+    let color = texts.find(|text| crate::presentation::is_dataset_value(plan, node, COLOR, text));
+    Some(color.map(str::to_owned))
 }
 
 /// The colour as a host reads it: an sRGB colour, a `light-dark()` pair of them, or a token for one.

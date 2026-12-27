@@ -741,8 +741,12 @@ fn saved_transform(plan: &Plan, rules: &[Keyframes]) -> Option<Option<&'static s
         .filter(|b| b.is_style(StyleId::Transform))
         .map(|b| {
             let ops = exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0);
-            let mut texts = ops.flatten().filter(|op| op.op == Opcode::Str);
-            texts.find_map(|op| odd(&TransformList::parse(plan.str(StrId(op.args[0] as u32)))?))
+            let texts = ops.flatten().filter(|op| op.op == Opcode::Str);
+            // A condition can compare text that is no result.
+            texts
+                .map(|op| plan.str(StrId(op.args[0] as u32)))
+                .filter(|text| exact_core_plan::result_has(plan, b.expr, |result| result == *text))
+                .find_map(|text| odd(&TransformList::parse(text)?))
         });
     let mut lists = rules
         .iter()

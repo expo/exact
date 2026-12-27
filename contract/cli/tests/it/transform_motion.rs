@@ -18,7 +18,7 @@ const ROWS: &str = r#"keyframes move:
 
 /// The keyframes `name` in the plan of an app that has `view` under its column.
 fn keyframes(rules: &str, name: &str, view: &str) -> String {
-    let source = format!("{rules}component App:\n  state on = true\n  action off:\n    on = false\n  view:\n    column:\n      {view}\n");
+    let source = format!("{rules}component App:\n  state on = true\n  action off:\n    on = false\n  action drop(key: string, before: string?):\n    on = false\n  action drag(bw: number, bh: number, pw: number, ph: number):\n    on = false\n  action release(x: number, y: number, scale: number, vx: number, vy: number, vs: number):\n    on = false\n  view:\n    column:\n      {view}\n");
     let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
     let row = plan
         .keyframes
@@ -76,6 +76,8 @@ fn a_transform_that_differs_from_the_properties_stays_a_list() {
     let fade = format!("{up}keyframes fade:\n  to opacity=0\n");
     let wide = format!("{up}keyframes wide:\n  to scale=2\n");
     let hover = "column:\n        :hover:\n          #dot:\n            scale=2\n        box id=\"dot\" animation=\"up 1s\"";
+    let list = "list id=\"rows\" virtualized=true height=200 reorderdrop=drop:\n        for row in [\"a\", \"b\"] key=row:\n          row reorderFor=\"rows\" height=40:\n            text row\n      box animation=\"up 1s\"";
+    let drag = "column id=\"photo\" width=9 height=9 animation=\"up 1s\":\n        column transformDragFor=\"photo\" transformgeometry=drag transformrelease=release";
     for (rules, view, rows) in [
         (up, plain, true),
         (up, "rect animation=\"up 1s\"", true),
@@ -95,6 +97,8 @@ fn a_transform_that_differs_from_the_properties_stays_a_list() {
         (up, "box gesture=\"swipe(left)\" swipeleft=off animation=\"up 1s\"", false),
         (up, "button \"Go\" press=off appearance=\"none\" animation=\"up 1s\":\n        :active:\n          scale=0.9", false),
         (up, hover, false),
+        (up, list, false),
+        (up, drag, false),
         (&grow, "box animation=\"up 1s, grow 1s\"", false),
         (&grow, "box animation=\"up 1s\" -exact-exit-animation=\"grow 1s\"", false),
         (&wide, "box animation=\"up 1s, wide 1s\"", false),
@@ -147,6 +151,9 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
             format!("keyframes up:\n  from transform=\"translateY(8px)\"\n{}", app("column:\n      box scale=2 animation=\"up 1s\"\n      box transform=\"skewX(5deg)\"")),
             "ios android macos linux windows",
         ),
+        // Text that a condition compares is no list.
+        (app("box transform=(`${on}` == \"skewX(5deg)\" ? \"none\" : \"scale(2) rotate(5deg)\")"), "ios android macos linux windows"),
+        (app("box transform=(on ? \"skewX(5deg)\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), "ios android macos linux windows"),
         (dialog("background-color=\"#00000066\""), "windows"),
         (dialog("backdrop-filter=\"blur(4px)\""), "windows"),
         (dialog("background-color=\"oklch(0.7 0.2 30)\""), "ios macos android linux windows"),
@@ -164,6 +171,24 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
             assert_eq!(told(None), authored, "{target}: {source}");
             let expected = refused.split(' ').any(|t| t == target);
             assert_eq!(!authored.is_empty(), expected, "{target}: {source}{authored:?}");
+        }
+    }
+}
+
+/// The colour of a saved dialog is the value of its key, whatever the app's own data says.
+#[test]
+fn a_saved_backdrop_colour_is_not_read_from_the_data_of_the_app() {
+    for data in [
+        r#"data-a=(on ? "exact-backdrop-color" : "b")"#,
+        r#"data-a="exact-backdrop-color" data-b=on"#,
+        r#"data-a="b" data-b=word(on) data-c=(name ?? "exact-backdrop-color") data-z="exact-backdrop-color""#,
+    ] {
+        for (color, refused) in [("oklch(0.7 0.2 30)", true), ("#00000066", false)] {
+            let source = format!("fn word(on: bool) -> string = on ? \"exact-backdrop-color\" : \"b\"\ncomponent App:\n  state on = true\n  state name: string? = none\n  view:\n    dialog aria-label=\"Edit\" {data}:\n      ::backdrop:\n        background-color=\"{color}\"\n      text \"Edit\"\n");
+            let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+            let saved = Plan::decode(&plan.encode()).unwrap();
+            let told = contract::check_plan_target(&saved, "ios", None, Path::new("app.contract"));
+            assert_eq!(told.is_err(), refused, "{source}{told:?}");
         }
     }
 }
