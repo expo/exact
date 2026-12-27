@@ -329,6 +329,41 @@ fn section_margins_collapse_across_slots_and_follow_the_first_key() {
 }
 
 #[test]
+fn a_permanent_footer_shares_the_gap_between_windowed_sections() {
+    for column in [Column::Ios, Column::Mac, Column::Web] {
+        for (footer, section) in [
+            ("margin-bottom=50", ""),
+            ("margin-bottom=10", ""),
+            ("margin-bottom=50", "margin-bottom=20"),
+            (r#"margin-bottom=50 display="none""#, ""),
+        ] {
+            let positions = |window: &str| {
+                let source = format!(
+                    r#"component App:
+  view:
+    list listStyle="inset-grouped" height=230 {window} testId="days":
+      for day in range(2) key=day:
+        section {section} testId=`day-${{day}}`:
+          row min-height=98:
+            text "Day"
+          footer {footer}:
+            text "Note"
+"#
+                );
+                let (mut engine, scene) = open_in(column, &source);
+                (
+                    frame(&mut engine, &scene, "day-1"),
+                    extent(&mut engine, &scene),
+                )
+            };
+            let full = positions("");
+            let window = positions("virtualized=true estimated-item-height=120");
+            assert_eq!(window, full, "{column:?} footer {footer} {section}");
+        }
+    }
+}
+
+#[test]
 fn the_controller_can_remove_the_opening_gap_through_a_window_slot() {
     let plan = compile(
         r#"routes nav:

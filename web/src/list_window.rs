@@ -428,8 +428,15 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             // The stylesheet collapses the chosen margin with the next section's top.
             (Some((0., top)), Some(SectionGap { top, bare, bottom }))
         } else {
-            let bottom = crate::mode::style(plan, &row, MarginBottom)?;
-            let inset = top.min(fixed_margin(plan, &bottom)?);
+            // The browser collapses a permanent footer's margin through its section
+            // inside the slot. Only the part of the next top beyond both margins remains.
+            let bottom = fixed_margin(plan, &crate::mode::style(plan, &row, MarginBottom)?)?;
+            let footer = plan
+                .nodes_at(Some(NodesId(root as u32)), Some(arm))
+                .find_map(|(_, node)| exact_core_plan::lists::section_footer_margin(plan, &node))
+                .and_then(|binding| fixed_margin(plan, &binding))
+                .unwrap_or(0.);
+            let inset = top.min(bottom.max(footer));
             (Some((top - inset, inset)), None)
         }
     } else {

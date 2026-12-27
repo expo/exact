@@ -279,6 +279,26 @@ fn grouped_list_browser_products() {
                 text `Item ${s}.${i}`
 "#;
         emit(format!("window-{development}"), window.into());
+        let mut margins = String::from("component App:\n  view:\n    column width=400:\n");
+        for footer in [
+            "margin-bottom=50",
+            "margin-bottom=10",
+            r#"margin-bottom=50 display="none""#,
+        ] {
+            for window in ["", " virtualized=true estimated-item-height=120"] {
+                margins.push_str(&format!(
+                    r#"      list listStyle="inset-grouped"{window} height=180:
+        for day in range(2) key=day:
+          section:
+            row min-height=98:
+              text "Day"
+            footer {footer}:
+              text "Note"
+"#
+                ));
+            }
+        }
+        emit(format!("footer-margin-{development}"), margins);
         for kind in ["whole", "window"] {
             // Only a virtualized list scrolls to a row by key.
             let (window, jump) = if kind == "window" {

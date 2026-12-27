@@ -435,6 +435,32 @@ pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     )
 }
 
+/// Only a footer that always occupies a box in normal flow can supply the
+/// same bottom margin to every section. Its card always precedes it.
+pub fn section_footer_margin(p: &Plan, node: &exact_plan::NodesRow) -> Option<BindingsRow> {
+    if node.order == 0 || crate::literal_text(p, node, PropId::SemanticTag) != Some("footer") {
+        return None;
+    }
+    let mut bottom = None;
+    for b in crate::sites::node_bindings(p, node) {
+        match b.style_id() {
+            Some(StyleId::MarginBottom) => bottom = Some(b),
+            Some(StyleId::Display)
+                if matches!(b.direct_text(p), None | Some("none" | "contents")) =>
+            {
+                return None
+            }
+            Some(StyleId::PositionType)
+                if matches!(b.direct_text(p), None | Some("absolute" | "fixed")) =>
+            {
+                return None
+            }
+            _ => {}
+        }
+    }
+    bottom
+}
+
 /// Whether the list declares a style, so that its rows can be sections.
 pub(crate) fn has_style(p: &Plan, list: NodesId) -> bool {
     matches!(
