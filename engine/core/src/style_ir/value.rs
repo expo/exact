@@ -99,7 +99,7 @@ pub enum StyleValue {
     AutoRatio([u32; 2]),
     /// A host-interned CSS math or environment expression (`min()`, `max()`, `clamp()`, `env()`).
     Math(u32),
-    /// A linked calculation with one finite px input (little-endian f64).
+    /// A linked calculation with one px input, which can be infinite (little-endian f64).
     MathPx(u16, [u8; 8]),
     /// Root-font-relative length (`rem`), stored as `f32` bits.
     Rem(u32),

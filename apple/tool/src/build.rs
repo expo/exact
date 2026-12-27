@@ -1425,6 +1425,9 @@ fn build_at(
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let keeps = simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });
+    let drawing = (&app_worlds, &given);
+    let target = (!compile_only).then(|| catalogue::target(simulator));
+    let keep_world = keeps && own.packages.selected();
     let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
             share_code: share_code.as_ref(),
@@ -1462,7 +1465,7 @@ fn build_at(
             probe,
             selected_inputs,
             app_worlds: &app_worlds,
-            given: &given,
+            world_archive: world::prepare(app_dir, drawing, &out, target, keep_world)?,
             two_contacts: !contact_surfaces.is_empty(),
             delivery_json: delivery_json.as_deref(),
             auth: auth.as_deref(),

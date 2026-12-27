@@ -28,6 +28,14 @@ private class Look(val x: Float, val y: Float, val width: Float, val height: Flo
         val (scale, dx, dy) = page
         return Look(x * scale + dx, y * scale + dy, width * scale, height * scale, FloatArray(8) { radii[it] * scale }, background)
     }
+
+    fun toward(to: Look, part: Float): Look {
+        fun mix(from: Float, to: Float) = from + (to - from) * part
+        return Look(
+            mix(x, to.x), mix(y, to.y), mix(width, to.width), mix(height, to.height),
+            FloatArray(8) { mix(radii[it], to.radii[it]) }, mix(background, to.background, part),
+        )
+    }
 }
 
 private class Holder(val id: Int, val generation: Int)
@@ -56,7 +64,35 @@ internal class SharedElements {
     /** The page that a Back gesture let go: its scale, and the offset that places it, in dp. */
     var held: FloatArray? = null
 
+    /** A flight leaves that page from an element that the preview of Back did not carry. */
+    private var tears = false
+
+    /** The page that a finger moves, or 0. */
+    private var page = 0
+
+    /** The elements of that page, each with the one of the same name on the page beneath. */
+    private var pairs = emptyMap<Int, Int>()
+
+    /** The displayed start of each flight a swipe took over, and where a return began. */
+    private var interrupted = emptyMap<Int, Look>()
+    private var returningFrom = 0f
+
+    /** Which named elements the recording of a closing page left out. */
+    private var omitted = emptyMap<Int, Boolean>()
+
+    /** How far each of them is on its way to the other, from 0 to 1. */
+    private var part = 0f
+
+    /** The elements whose place stays empty, because another one shows for them. */
+    private var hidden = emptySet<Int>()
+
+    /** Whether the pages move or fade, so that an element that has landed cannot go back to its own yet. */
+    private var paging = false
+
     val flying get() = flights.isNotEmpty()
+
+    /** Whether an element is on its way to another place. A flight can also start and end in the same place. */
+    fun moves(scene: SceneState) = flying && flights.keys.any { scene.nodeById(it)?.animatingLayout == true }
 
     fun read(scene: SceneState, node: SceneNode, buf: ByteBuffer) {
         if (buf.get(buf.position()).toInt() != 0x26) {
@@ -72,7 +108,7 @@ internal class SharedElements {
         for (id in ids) {
             val name = names.remove(id) ?: continue
             if (held == null) held = view?.heldPage()
-            if (holders[name]?.id == id) look(scene, id)?.let { leaving[name] = held?.let(it::on) ?: it }
+            if (holders[name]?.id == id) look(scene, id)?.let { leaving[name] = held?.takeIf { id !in pairs }?.let(it::on) ?: it }
             flights.remove(id)
         }
     }
@@ -90,52 +126,151 @@ internal class SharedElements {
         holders = now
         // Read each start first, while the flights that end here still show how their element looks.
         val starts = ArrayList<Pair<Int, Look>>()
+        val left = HashSet<Int>()
         if (!whole && !(MOTION_TRANSACTION && scene.still) && (held != null || view?.predictiveBack?.let { it.isActive && !it.sliding } != true)) {
             for ((name, holder) in now) {
                 val old = before[name] ?: continue
                 if (holder == null || holder.id == old.id && holder.generation == old.generation) continue
+                if (scene.layoutMotion.staysStill(holder.id)) continue
                 starts.add(holder.id to (leaving[name] ?: look(scene, old.id) ?: continue))
+                left.add(old.id)
+                tears = tears || old.id !in pairs
             }
         }
         prune(scene)
         for ((id, from) in starts) fly(scene, checkNotNull(scene.nodeById(id)), from)
+        // A change can give a card its name as the page closes. A recording with the wrong
+        // elements would show two copies of a picture, or leave a hole in the page.
+        if (omitted.any { (id, skipped) -> skipped != (id in left) }) view?.predictiveBack?.forgetLeavingPage()
+        omitted = emptyMap()
+        if (starts.isNotEmpty()) hide(scene, covered(scene, hidden + left))
         leaving.clear()
         pictures.keys.retainAll(names.values.toSet())
     }
 
-    /** Once the boxes have begun to move, forget the flights that had nothing to animate. */
+    /**
+     * Once the boxes have begun to move, forget the flights that had nothing to animate. With routes, [follow] does
+     * so when it knows whether this change also moves the pages.
+     */
     fun settle(scene: SceneState) {
-        prune(scene)
-        if (flying && (held != null || view?.predictiveBack?.sliding == true)) view?.letGoOfPage()
+        if (!ExactPredictiveBack.ENABLED || view == null) prune(scene)
+        if (flying && held != null && tears) view?.letGoOfPage()
         held = null
+        tears = false
     }
 
     /** Forget the flights that have ended or whose element no longer shows its name. */
     fun prune(scene: SceneState) {
-        if (!flying) return
-        flights.keys.retainAll { id ->
-            holders[names[id].orEmpty()]?.id == id && scene.nodeById(id)?.animatingLayout == true
+        if (flying) flights.keys.retainAll { id ->
+            val stays = holders[names[id].orEmpty()]?.id == id && (paging || scene.nodeById(id)?.animatingLayout == true)
+            if (!stays) scene.markEnclosingRowDirty(id)
+            stays
         }
+        if (!flying && page == 0) hide(scene, emptySet())
+    }
+
+    /**
+     * While a finger moves a page, take along each element whose name is also on the page beneath. It is as far on its
+     * way there as the page is on its own. A change of the scene has `renewed` the elements.
+     */
+    fun follow(canvas: ExactCanvasView, renewed: Boolean) {
+        val pb = canvas.predictiveBack ?: return
+        val scene = canvas.scene
+        val top = scene.nodes[pb.followed]
+        val above = top?.id ?: 0
+        // A page that grows takes its elements along.
+        paging = pb.isActive && !pb.zooming
+        part = pb.easedProgress
+        if (above != page || renewed && above != 0) {
+            val started = above != page
+            page = above
+            pairs = if (above == 0) emptyMap() else between(scene, above, pb.incomingNodeIds)
+            if (started) {
+                interrupted = if (!flying || pairs.isEmpty()) emptyMap() else pairs.keys.filter { it in flights }
+                    .associateWith { onPage(scene, checkNotNull(scene.nodeById(it))) }
+                returningFrom = 0f
+                if (above != 0) land(scene, above)
+            }
+            hide(scene, if (above != 0) pairs.keys + pairs.values else if (flying) covered(scene, hidden) else emptySet())
+            if (pairs.isNotEmpty() && layer == null) layer = raise(scene, canvas)
+        }
+        if (interrupted.isNotEmpty() && returningFrom == 0f && pb.phase == ExactPredictiveBack.Phase.SETTLING_CANCEL) {
+            returningFrom = part
+        }
+        prune(scene)
+        // A field is a view of its own and would stay when its page fades.
+        pb.fades = pairs.isNotEmpty() && top != null && scene.isDrawn(top)
+    }
+
+    /** Take a picture of the page `above` without the elements that will fly from it to the page `beneath`. */
+    fun without(scene: SceneState, above: Int, beneath: Int, picture: () -> Unit) {
+        val fly = between(scene, above, intArrayOf(beneath)).keys
+        val before = hidden
+        hide(scene, before + fly)
+        try {
+            omitted = buildMap {
+                for (id in names.keys) {
+                    val node = scene.nodeById(id) ?: continue
+                    if (scene.shows(node, above)) put(id, hides(node))
+                }
+            }
+            picture()
+        } finally {
+            hide(scene, before)
+        }
+    }
+
+    /** The elements in view on the page `above` that have a name in common with one on a page `beneath`. */
+    private fun between(scene: SceneState, above: Int, beneath: IntArray): Map<Int, Int> {
+        if (names.isEmpty()) return emptyMap()
+        val upper = HashMap<String, Int>()
+        val lower = HashMap<String, Int>()
+        for ((id, name) in names) {
+            val node = scene.nodeById(id) ?: continue
+            val on = if (scene.shows(node, above)) upper else if (beneath.any { scene.shows(node, it) }) lower else continue
+            // A name that several elements show belongs to none.
+            on[name] = if (name in on) 0 else id
+        }
+        val out = HashMap<Int, Int>()
+        for ((name, id) in upper) {
+            val to = lower[name]?.takeUnless(scene.layoutMotion::staysStill) ?: continue
+            if (listOf(id, to).all { at -> scene.nodeById(at)?.let { scene.isCanvasOnly(it) && look(scene, at) != null } == true }) out[id] = to
+        }
+        return out
+    }
+
+    private fun covered(scene: SceneState, ids: Set<Int>) =
+        ids.filterTo(HashSet()) { id -> scene.nodeById(id)?.let { !scene.isPresented(it) } == true }
+
+    private fun hide(scene: SceneState, ids: Set<Int>) {
+        if (ids == hidden) return
+        for (id in ids + hidden) if (id !in ids || id !in hidden) scene.markEnclosingRowDirty(id)
+        hidden = ids
     }
 
     private fun fly(scene: SceneState, node: SceneNode, from: Look) {
         val to = look(scene, node.id) ?: return
         if (!scene.isCanvasOnly(node)) return
-        val start = if (node.kind == KIND_TEXT && scene.layoutMotion.hasTransition(node.id)) node.leadingAt(from) else from
+        val start = if (node.keepsSize(scene)) node.leadingAt(from) else from
         val flight = Flight(node.shownX + start.x - to.x, node.shownY + start.y - to.y, start)
         flights[node.id] = flight
         if (layer == null) layer = view?.let { raise(scene, it) }
         scene.layoutMotion.fly(node, flight.x, flight.y, start.width, start.height, EASE)
     }
 
-    /** End every flight at once. */
-    fun land(scene: SceneState) {
-        for (id in flights.keys) scene.layoutMotion.land(id)
-        flights.clear()
+    /** End the flights on the moving page. A header or a rail can still be moving on its own. */
+    fun land(scene: SceneState, above: Int = 0) {
+        flights.keys.retainAll { id ->
+            if (above != 0 && !ExactPredictiveBack.isDescendantOrSelf(scene, id, above)) return@retainAll true
+            scene.layoutMotion.land(id)
+            scene.markEnclosingRowDirty(id)
+            false
+        }
     }
 
     /** A flying element is drawn above the page, so its own place stays empty. */
-    fun hides(node: SceneNode) = flying && node.animatingLayout && node.id in flights
+    fun hides(node: SceneNode) =
+        flying && (paging || node.animatingLayout) && node.id in flights || hidden.isNotEmpty() && node.id in hidden
 
     /**
      * The element's picture. Until that is decoded, the picture that its name showed last. On the way to a smaller
@@ -160,27 +295,24 @@ internal class SharedElements {
      * holds grows with it. Its height, corners and background change on the way.
      */
     fun draw(scene: SceneState, canvas: Canvas, density: Float, body: (SceneNode, Float, Float) -> Unit) {
-        for ((id, flight) in flights) {
-            val node = scene.nodeById(id) ?: continue
-            val box = node.layoutSample ?: continue
-            if (node.width <= 0f || node.shownWidth <= 0f) continue
-            val at = scene.origin(node)
+        for (id in if (pairs.isEmpty()) flights.keys else flights.keys + pairs.keys) {
+            val node = scene.nodeById(id)?.takeIf(::hides) ?: continue
+            val shown = shown(scene, node)
+            if (node.width <= 0f || shown.width <= 0f) continue
             val radii = node.radii()
             val background = node.bgColor
-            val (width, height) = box[2] to box[3]
-            val shown = flight.look(node)
-            val scale = node.shownWidth / node.width
+            val sample = node.layoutSample
+            val scale = shown.width / node.width
+            val height = shown.height / scale
             canvas.save()
-            canvas.translate(at[0] * density, at[1] * density)
+            canvas.translate(shown.x * density, shown.y * density)
             canvas.scale(scale, scale)
             try {
-                box[2] = node.width.toDouble()
-                box[3] = height / scale
+                node.layoutSample = doubleArrayOf(node.shownX.toDouble(), node.shownY.toDouble(), node.width.toDouble(), height.toDouble())
                 node.wear(FloatArray(8) { shown.radii[it] / scale }, shown.background)
-                body(node, node.width * density, (box[3] * density).toFloat())
+                body(node, node.width * density, height * density)
             } finally {
-                box[2] = width
-                box[3] = height
+                node.layoutSample = sample
                 node.wear(radii, background)
                 canvas.restore()
             }
@@ -193,15 +325,34 @@ internal class SharedElements {
         leaving.clear()
         flights.clear()
         pictures.clear()
+        page = 0
+        pairs = emptyMap()
+        interrupted = emptyMap()
+        omitted = emptyMap()
+        hidden = emptySet()
     }
 
     /** The element as it shows, or null while it is out of view. */
     private fun look(scene: SceneState, id: Int): Look? {
         val node = scene.nodeById(id) ?: return null
         val (x, y) = scene.origin(node)
-        if (!scene.isInView(node, x, y)) return null
-        flights[id]?.let { if (node.animatingLayout) return it.look(node, x, y) }
-        return Look(x, y, node.shownWidth, node.shownHeight, node.radii(), node.bgColor)
+        return if (scene.isInView(node, x, y)) shown(scene, node) else null
+    }
+
+    private fun onPage(scene: SceneState, node: SceneNode): Look {
+        val (x, y) = scene.origin(node)
+        return flights[node.id]?.takeIf { node.animatingLayout }?.look(node, x, y)
+            ?: Look(x, y, node.shownWidth, node.shownHeight, node.radii(), node.bgColor)
+    }
+
+    private fun shown(scene: SceneState, node: SceneNode): Look {
+        val own = onPage(scene, node)
+        val to = pairs[node.id]?.let(scene::nodeById) ?: return own
+        val target = onPage(scene, to)
+        val end = if (to.keepsSize(scene)) node.leadingAt(target) else target
+        val start = interrupted[node.id] ?: return own.toward(end, part)
+        if (returningFrom == 0f) return start.toward(end, part)
+        return own.toward(start.toward(end, returningFrom), part / returningFrom)
     }
 }
 
@@ -248,6 +399,9 @@ private fun raise(scene: SceneState, canvasView: ExactCanvasView): FlightLayer? 
 
 private fun SceneNode.radii() = radii(FloatArray(8))
 
+/** Letters that are scaled between two sizes blur, so a label with a layout transition only moves. */
+private fun SceneNode.keepsSize(scene: SceneState) = kind == KIND_TEXT && scene.layoutMotion.hasTransition(id)
+
 /** The element as it is laid out, with the middle of its leading edge where the other one had it. */
 private fun SceneNode.leadingAt(other: Look): Look {
     val left = if (flags and FLAG_LAYOUT_RTL != 0) other.x + other.width - width else other.x
@@ -290,6 +444,16 @@ private fun mix(from: Int, to: Int, part: Float): Int {
 
 /** Whether the element belongs to a page in view. A dialog has a window of its own. */
 private fun SceneState.isPresented(node: SceneNode) = !anyAbove(node) { it.isCovered || it.isDialogRoot }
+
+/** Whether the element is on this page and shows there while the page does. */
+private fun SceneState.shows(node: SceneNode, page: Int): Boolean {
+    var at = node
+    while (at.id != page) {
+        if (at.isCovered || at.isDialogRoot) return false
+        at = nodeById(at.parentId) ?: return false
+    }
+    return true
+}
 
 /** Whether the canvas draws all of the element. A field or a video is a view of its own. */
 private fun SceneState.isCanvasOnly(node: SceneNode): Boolean = when (node.kind) {

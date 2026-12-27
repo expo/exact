@@ -179,7 +179,9 @@ const soundCommand = (() => {
     for (let i = nav.stack.length; i--;) {
       const [id,name] = nav.stack[i];
       if (open) visits.push(id);
-      open = /*loop-modal{*/!!routeRows.find(row => row.name===name)?.presentation/*}else{*/false/*}loop-modal*/;
+      /*loop-asked{*/// What the mounted page asks for replaces what its route declares.
+      const asked = r.querySelector('[data-exact-visit="'+id+'"][navigationpresentation]')?.getAttribute('navigationpresentation');
+      /*}else{*//*}loop-asked*/open = /*loop-asked{*/['modal','sheet','fullscreen'].includes(asked) || asked!=='push' && /*}else{*//*}loop-asked*//*loop-modal{*/!!routeRows.find(row => row.name===name)?.presentation/*}else{*/false/*}loop-modal*/;
     }
     return visits;
     /*}else{*/return [0];/*}loop-routes*/

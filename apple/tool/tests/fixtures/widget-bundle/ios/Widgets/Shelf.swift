@@ -1,21 +1,15 @@
+import ShelfKit
 import SwiftUI
 import WidgetKit
+
+#if canImport(ExactModules) || canImport(ExactAppModules) || canImport(LocalShelf) || canImport(CatalogKit)
+  #error("The widget can import an app-only module")
+#endif
 
 @main struct ShelfWidgets: WidgetBundle {
   var body: some Widget {
     LastBook()
     Streak()
-  }
-}
-
-struct Book: Codable {
-  var id = "", title = "No book yet"
-
-  static func last() -> Book {
-    let folder = FileManager.default.containerURL(
-      forSecurityApplicationGroupIdentifier: "group.org.example.shelf")
-    let data = folder.flatMap { try? Data(contentsOf: $0.appendingPathComponent("last.json")) }
-    return data.flatMap { try? JSONDecoder().decode(Book.self, from: $0) } ?? Book()
   }
 }
 

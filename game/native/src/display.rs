@@ -97,6 +97,11 @@ impl<S> Drop for Handed<S> {
 
 /// A device as a display drives it: this machine's GPU, or a check's double.
 pub trait Screen: Device {
+    /// Picture format to select before registering a live world's producers.
+    fn target_format(&self) -> exact_gpu_device::Format {
+        exact_gpu_device::Format::Rgba8Unorm
+    }
+
     type Surface: Send + 'static;
     /// Screens that compile WGSL can consult the session on a shader error.
     fn submit_for(&mut self, id: SubmissionId, frame: &Frame, _session: Option<&Session>) {
@@ -494,6 +499,10 @@ struct TimingBatch {
 }
 
 impl<D: Screen> Display for Gpu<D> {
+    fn target_format(&self) -> exact_gpu_device::Format {
+        self.device.target_format()
+    }
+
     /// Submits a frame and waits for its own replies: its commit, its pixels when
     /// `read`, and what its present became. A window's frame read and shown is
     /// refused unless the window's texture holds the same picture.
@@ -582,6 +591,12 @@ impl<D: Screen> Display for Gpu<D> {
         }
         if !done(committed, &got, &self.device) {
             return Err("the device did not answer in ten seconds; fix: recover the device".into());
+        }
+        // Screenshots and picture hashes always consume RGBA.
+        if let Some((bytes, exact_gpu_device::Format::Bgra8Unorm)) = &mut got[0] {
+            for pixel in bytes.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
         }
         if let [Some((target, _)), Some((window, format))] = &got {
             same(target, window, *format)?;

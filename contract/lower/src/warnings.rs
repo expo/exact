@@ -59,7 +59,7 @@ mod transform_drag;
 mod unheard_failure;
 pub(crate) mod visits;
 mod width;
-pub(crate) use width::{horizontal_flex, rows};
+pub(crate) use width::horizontal_flex;
 
 /// At most this many warnings from one compile, and then a line that counts the rest. A blank
 /// SF Symbol's uses, `forma-unreachable` and colours that stay one scheme follow, each site
@@ -277,7 +277,6 @@ pub(crate) fn with_text_styles(
     out.extend(platform);
     crate::control_roles::unreachable(cx, &root.view, &checked.file.styles, &mut out);
     crate::style_hosts::undrawn(cx, &root.view, &checked.file.styles, &mut out);
-    crate::style_hosts::wrapped_text_fit(cx, &root.view, &checked.file.styles, &mut out);
     one_scheme(
         root,
         &checked.file.styles,

@@ -94,10 +94,21 @@ impl Files {
     }
 }
 
+pub(in crate::build) fn folder(manifest: &contract::Manifest) -> Option<&str> {
+    let bundle = manifest.json.pointer("/host/ios/widgetBundle")?;
+    bundle.as_str().or_else(|| bundle["folder"].as_str())
+}
+
+pub(crate) fn product(manifest: &contract::Manifest) -> Option<&str> {
+    manifest
+        .json
+        .pointer("/host/ios/widgetBundle/product")?
+        .as_str()
+}
+
 /// The source folder replaces the generated WidgetBundle and its entry point.
 fn files(app: &Path, manifest: &contract::Manifest) -> Result<Option<Files>> {
-    let_or_return!(Some(name) = manifest.json.pointer("/host/ios/widgetBundle") => Ok(None));
-    let name = name.as_str().unwrap_or_default();
+    let_or_return!(Some(name) = folder(manifest) => Ok(None));
     for key in ["widgets", "live_activities", "controls"] {
         if manifest.json.get(key).is_some() {
             return Err(Failure::check(format!(
@@ -156,6 +167,21 @@ pub(super) fn package(
     let mut args = strings(&["--sdk", ctx.sdk_name]);
     args.extend(swift_link::optimized_module(NAME, "5", ctx.sdk, ctx.triple));
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
+    if let Some(name) = product(ctx.manifest) {
+        let build = native_views::local::Build {
+            out: &ctx.out.join("WidgetSDK").join(name),
+            cache: ctx.swift_cache_root,
+            resources: &extension,
+            sdk: ctx.sdk,
+            sdk_name: ctx.sdk_name,
+            triple: ctx.triple,
+            has_exact_modules: false,
+        };
+        ctx.own
+            .packages
+            .attach_widget_product(name, &build, &mut args)
+            .map_err(Failure::check)?;
+    }
     fs::write(ctx.out.join("protocols.json"), INTENTS)?;
     collect(ctx, &mut args, "widget");
     args.extend(files.swift.iter().map(|file| file.display().to_string()));

@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use exact_plan::{ArmsId, BindingKind, NodesId, NodesRow, Opcode, Plan, RegionKind, RegionsRow};
+use exact_plan::{ArmsId, BindingKind, NodesId, Opcode, Plan, RegionKind, RegionsRow};
 use exact_svg_parse::{
     self as svg, parse_color_value, transform::parse_length, NodeType, ParsedColor, PropId, Seg as KSeg, StyleId,
     SvgPaint as KPaint, TransformList,
@@ -23,7 +23,6 @@ mod modes;
 mod motion;
 
 pub use bound::{binds_outlines, binds_shapes};
-pub use loops::SERIES_HINT;
 use loops::{inside, Tree};
 
 /// One `svg` lowered, with what the trial's checks need beside the record.
@@ -479,7 +478,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 (None, _) => self.refuse(site, format!("style id {id}"), "Rebuild with this toolchain"),
             }
         }
-        self.refuse_regions(site, inside(site), self.catalogue.draws_loops());
+        self.refuse_regions(site, inside(site), true);
         let mut inherited = self.paint(site, &b, &Inherited::default());
         let list = self.transitions(site, NodeType::Svg, false);
         inherited.motion = Self::paint_motion(&b, &list, [None; 2]);
@@ -587,7 +586,7 @@ impl<'a, const META: bool> Lowering<'a, META> {
                 format!("Remove <{tag}>, or draw the icon as an image (refused: {})", REFUSED.join(", ")),
             );
         }
-        self.refuse_regions(site, inside(site), self.catalogue.draws_loops() && ty == SvgGroup);
+        self.refuse_regions(site, inside(site), ty == SvgGroup);
         let mut b = std::mem::take(&mut self.scratch.bindings_buf);
         b.fill(plan, site);
         let mut reference = None;

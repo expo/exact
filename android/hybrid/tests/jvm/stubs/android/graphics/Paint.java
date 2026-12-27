@@ -28,7 +28,9 @@ public class Paint {
 
     public void setStrokeMiter(float miter) {}
 
-    public PathEffect setPathEffect(PathEffect effect) { return effect; }
+    private PathEffect pathEffect;
+    public PathEffect setPathEffect(PathEffect effect) { return pathEffect = effect; }
+    public PathEffect getPathEffect() { return pathEffect; }
 
     private float strokeWidth;
     public void setStrokeWidth(float width) { strokeWidth = width; }

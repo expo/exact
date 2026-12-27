@@ -315,23 +315,33 @@ ${calls.join('\n')}
       text formatDay(1772926200000, 1772940600000, 0, "day-time") testId="wall"
 `, Object.fromEntries(tags.map(tag => [tag, {}])));
   const server = publish(app, name + '-site');
+  // Bun and the browser can have other data for `Intl`, so only the recorded rows say what a language shows.
+  // Those with rows for dates alone write Latin digits.
+  const lastMinute = tag => oracle.rows.find(([l, fn, [ms, , style]]) =>
+    l === tag && fn === 'formatTime' && ms === 253402300799999 && style === '2-digit')?.[3]
+    ?? expect.stringContaining('59');
+  const missing = (tag, shown) => {
+    // Some languages have fewer rows.
+    const known = rows.filter(([l]) => l === tag).map(([, ...row]) => JSON.stringify(row));
+    const drawn = new Set(columns.map(([, fn, args], i) => JSON.stringify([fn, args, shown[i]])));
+    expect(known.length, tag).toBeGreaterThan(50);
+    return known.filter(row => !drawn.has(row));
+  };
   try {
     for (const timezoneId of zones) {
       const page = await browser.newPage({ locale: 'en', timezoneId });
       try {
         await page.goto(server.url.href);
+        const browserDefault = await texts(page);
         for (const tag of tags) {
           await page.evaluate(speak, tag);
           await page.waitForFunction(t => document.documentElement.lang === t, tag);
           const shown = await texts(page);
           const [zone, wall] = shown.splice(-2);
           expect(zone, tag).toBe(wall);
-          expect(shown.splice(columns.length), tag).toEqual(['', '', '', '2026-12-24', expect.stringContaining(new Intl.NumberFormat(tag).format(59))]);
-          // Some languages have fewer rows.
-          const known = rows.filter(([l]) => l === tag).map(([, ...row]) => JSON.stringify(row));
-          const drawn = columns.map(([, fn, args], i) => JSON.stringify([fn, args, shown[i]]));
-          expect(known.length, tag).toBeGreaterThan(50);
-          expect(known.filter(row => !drawn.includes(row)), tag).toEqual([]);
+          expect(shown.splice(columns.length), tag).toEqual(['', '', '', '2026-12-24', lastMinute(tag)]);
+          expect(missing(tag, shown), tag).toEqual([]);
+          if (!tag.startsWith('en')) expect(missing(tag, browserDefault), tag).not.toEqual([]);
         }
       } finally {
         await page.context().close();

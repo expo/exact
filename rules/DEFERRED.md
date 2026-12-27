@@ -280,7 +280,7 @@ than the beta still needs that reason answered.
   app port uses 369 clip paths. The owner released local static linear and
   radial gradients on UIKit on 2026-12-23. The standing waiver of the same
   day admits transitions and a bound dash offset on UIKit, and keyed loops
-  on UIKit and AppKit, which were requested. It also admits a transition of
+  on UIKit, AppKit, Android, Linux and Windows, which were requested. It also admits a transition of
   `stroke-dashoffset` on Android. Other motion on the other hosts,
   keyframes in a drawing, computed lists on its elements, external
   references, bounding-box content units, translucent masks, repeated

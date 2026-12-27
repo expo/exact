@@ -1280,3 +1280,53 @@ fn regression_tap_url_encoded_traversal_ipv6_ports_and_fifo_wake_order() {
     let order: Vec<u64> = host.take_resumed().into_iter().map(|(id, _)| id).collect();
     assert_eq!(order, vec![w1, w2]);
 }
+
+#[test]
+fn settings_alone_need_no_delegate_or_push_setup() {
+    let schema = schema();
+    let plan = plan_for("notificationSettings", Target::Ios);
+    let linked = solve_closure(&[&schema], &plan).unwrap();
+    assert_eq!(linked.linked_slices.len(), 1);
+    assert_eq!(
+        linked.linked_slices.iter().next().unwrap().link_unit,
+        "exact_pkg_notifications_settings"
+    );
+    assert!(linked.contributions.is_empty());
+}
+
+#[test]
+fn settings_double_reads_the_current_choices_without_writes() {
+    let mut state = NotificationsReducer.initial_state();
+    let input = ReducerInput::Call {
+        request_id: 7,
+        operation: "notificationSettings".into(),
+        args: BTreeMap::new(),
+    };
+    let env = StepEnv {
+        now_ms: 0,
+        target: Target::Ios,
+        provider: "default".into(),
+        grants: BTreeSet::from(["notifications.deliver".into()]),
+        binding: exact_module_door::Binding::Double,
+    };
+    for (status, alerts, badges) in [
+        ("undetermined", "notSupported", "notSupported"),
+        ("authorized", "enabled", "enabled"),
+        ("authorized", "enabled", "disabled"),
+    ] {
+        let expected =
+            json!({"authorizationStatus": status, "alertSetting": alerts, "badgeSetting": badges});
+        if status == "authorized" {
+            state.durable["settings"] = expected.clone();
+        }
+        let (next, effects) = NotificationsReducer.step(&state, &input, &env);
+        assert_eq!(next, state);
+        assert_eq!(
+            effects,
+            vec![ReducerEffect::Reply {
+                request_id: 7,
+                result: Ok(expected)
+            }]
+        );
+    }
+}

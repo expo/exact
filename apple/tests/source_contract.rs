@@ -32,6 +32,7 @@ fn sources(directory: &Path, out: &mut Vec<std::path::PathBuf>) {
 const OPTIONAL_HOSTS: &[&str] = &[
     "accessibility",
     "backdrop",
+    "calendar",
     "confirmation",
     "excerpt",
     "fold",

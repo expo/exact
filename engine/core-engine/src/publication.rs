@@ -404,7 +404,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .map(|s| s.try_string())
                     .transpose()
             };
-            let value = if kind == exact_scene::Kind::Field {
+            let value = if matches!(kind, exact_scene::Kind::Field | exact_scene::Kind::Date) {
                 text(PropId::List)
             } else {
                 match row.properties.string(StringProperty::SemanticTag) {
@@ -978,12 +978,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         let item = record(flags);
-        if site.clips || flags & super::viewport::SCROLL_OWNERS != 0 {
+        let clips = site.clips.now(computed_style.as_deref());
+        if clips || flags & super::viewport::SCROLL_OWNERS != 0 {
             super::viewport::publish_overflow::<SELECT>(
                 core,
                 sides,
                 &host,
-                site.clips,
+                clips,
                 drags,
                 extended,
                 &item,

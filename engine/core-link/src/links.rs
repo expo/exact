@@ -78,7 +78,7 @@ pub const DYNAMIC: Links = Links {
             })
         },
     )),
-    clips: Some(exact_core_plan::bound_clips::<true>()),
+    clips: Some(exact_core_plan::chosen_clips::<true>()),
     data: Some(&development::DATA),
     fetches: Some(exact_core_fetch::listing(
         exact_core_fetch::with_pages(exact_core_fetch::REFUSAL_FIELDS),
