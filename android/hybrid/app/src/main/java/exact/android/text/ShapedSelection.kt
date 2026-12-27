@@ -81,8 +81,10 @@ private class ShapedLines(
         return rtl(unitAt(glyphs.start))
     }
 
-    override fun line(y: Float, out: RectF) {
-        val line = (GlyphTextRenderer.clusterAt(doc, 0f, y / density) ?: return out.setEmpty()).line
+    override fun lines(start: Int, end: Int) = doc.lines.indices
+
+    override fun line(index: Int, out: RectF) {
+        val line = doc.lines[index]
         out.set(line.originX * density, line.originY * density, (line.originX + line.used) * density, (line.originY + line.height) * density)
     }
 

@@ -477,16 +477,16 @@ internal fun SceneState.describeAtoms(info: AccessibilityNodeInfo, node: SceneNo
     }
 }
 
-/** What a screen reader reads of a paragraph if one of its runs has a pill, or null. */
-internal fun SceneState.spokenPills(node: SceneNode): String? {
+/** A paragraph with the spoken labels of its pill runs, in each run's own language. */
+internal fun SceneState.spokenPills(node: SceneNode): CharSequence? {
     if (node.children.isEmpty()) return null
     var spoken = false
-    val words = buildString {
-        textRuns(node, accessible = true) { run, _ ->
-            val named = run.hasPills && run.label.isNotEmpty()
-            spoken = spoken || named
-            append(if (named) run.label else run.text)
-        }
+    val words = SpannableStringBuilder()
+    textRuns(node, accessible = true) { run, _ ->
+        val named = run.hasPills && run.label.isNotEmpty()
+        spoken = spoken || named
+        val piece = if (named) run.label else run.text
+        words.append(if (TEXT_LANGUAGE) run.spoken(piece) else piece)
     }
     return if (spoken) words else null
 }

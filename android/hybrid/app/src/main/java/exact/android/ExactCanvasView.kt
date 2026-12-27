@@ -473,21 +473,9 @@ class ExactCanvasView(
         reports.flush(renderRootOverride, !isScrolling, capturedScroll)
     }
 
-    internal fun moveAlong(node: SceneNode, across: Boolean, offset: Float) {
-        val report = if (across) node.moveScroll(offset, node.scrollY) else node.moveScroll(node.scrollX, offset)
-        scrolledLocally(node)
-        if (report) reports.moved(node)
-        if (report) reports.offer(node, force = false)
-    }
-
     internal fun scrollRows(node: SceneNode, y: Float) {
         moveAlong(node, false, y.coerceAtMost(scene.scrollLimit(node, false)))
         reports.flush(renderRootOverride, captured = capturedScroll)
-    }
-
-    internal fun endMove() {
-        reports.flush(renderRootOverride)
-        reports.end()
     }
 
     internal fun scrollByWheel(event: MotionEvent, nativeFirst: Boolean): Boolean {

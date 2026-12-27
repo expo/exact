@@ -116,8 +116,10 @@ internal interface ShownLines {
 
     fun highlight(start: Int, end: Int, out: Path)
 
-    /** Put the box of the line at [y] into [out]. */
-    fun line(y: Float, out: RectF)
+    /** Lines that can contain a piece of the highlight, in drawing order. */
+    fun lines(start: Int, end: Int): IntRange
+
+    fun line(index: Int, out: RectF)
 }
 
 private class PlatformLines(private val layout: Layout) : ShownLines {
@@ -150,9 +152,10 @@ private class PlatformLines(private val layout: Layout) : ShownLines {
 
     override fun highlight(start: Int, end: Int, out: Path) = layout.getSelectionPath(start, end, out)
 
-    override fun line(y: Float, out: RectF) {
-        val line = layout.getLineForVertical(y.toInt())
-        out.set(layout.getLineLeft(line), layout.getLineTop(line).toFloat(), layout.getLineRight(line), layout.getLineBottom(line).toFloat())
+    override fun lines(start: Int, end: Int) = layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)
+
+    override fun line(index: Int, out: RectF) {
+        out.set(layout.getLineLeft(index), layout.getLineTop(index).toFloat(), layout.getLineRight(index), layout.getLineBottom(index).toFloat())
     }
 }
 
@@ -626,7 +629,11 @@ internal class TextSelection(
         private var waits = false
 
         fun watch() {
-            if (waits || pull() == null) return
+            if (pull() == null) {
+                if (waits) stop()
+                return
+            }
+            if (waits) return
             last = AnimationUtils.currentAnimationTimeMillis()
             askFrame()
         }
@@ -684,7 +691,8 @@ internal class TextSelection(
             waits = false
             if (!moves) return
             moving = null
-            canvas.endMove()
+            canvas.reports.flush(canvas.renderRootOverride)
+            canvas.reports.end()
         }
     }
 
@@ -741,7 +749,7 @@ internal class TextSelection(
 
     /** A text that is selected with others has no listener. */
     private fun report() {
-        if (SELECTION_EVENTS && document == null) {
+        if (SELECTION_EVENTS && document == null && node.generation == generation && node.inputToken === token) {
             reports?.tell(scene, node, if (scene.selection === this) local(node) else null, toView, clip) { lines(node) }
         }
     }

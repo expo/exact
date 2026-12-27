@@ -9,6 +9,7 @@ import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.text.Spanned;
+import android.text.style.LocaleSpan;
 import android.view.accessibility.AccessibilityNodeInfo;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
@@ -146,6 +147,27 @@ public final class AtomCanvasTest {
         same(List.of(), actions(OUTER), "a disabled element");
     }
 
+    private void spokenPills() {
+        wrap(KIND_TEXT, 0);
+        pills("3 0 0 ", 3, "", 1);
+        var provider = canvas.getAccessibilityNodeProvider();
+        text.setLabel("les ventes");
+        same("By les ventes", provider.createAccessibilityNodeInfo(OUTER).getContentDescription().toString(), "the label");
+        scene.getNodes().get(FIRST).setLanguage("en");
+        text.setLanguage("fr");
+        var info = provider.createAccessibilityNodeInfo(OUTER);
+        var words = info.getContentDescription();
+        same("By les ventes", words.toString(), "the spoken label replaces the run");
+        same(true, words instanceof Spanned, "the spoken languages");
+        var speech = (Spanned) words;
+        for (int at : List.of(0, 3)) {
+            var span = speech.getSpans(at, at + 1, LocaleSpan.class)[0];
+            same(at == 0 ? "en" : "fr", span.getLocale().getLanguage(), "the language of the run");
+            same(at, speech.getSpanStart(span), "the first letter");
+            same(at == 0 ? 3 : words.length(), speech.getSpanEnd(span), "the end of the spoken run");
+        }
+    }
+
     /** The highlight covers the fill of a pill, and its label stays above both. */
     private void highlighted(boolean inParagraph) {
         var node = inParagraph ? wrap(KIND_TEXT, FLAG_SELECTABLE) : text;
@@ -279,6 +301,7 @@ public final class AtomCanvasTest {
         new AtomCanvasTest().highlighted(false);
         new AtomCanvasTest().highlighted(true);
         new AtomCanvasTest().nestedPress();
+        new AtomCanvasTest().spokenPills();
         reorder();
         new AtomCanvasTest().width();
         new AtomCanvasTest().icon();

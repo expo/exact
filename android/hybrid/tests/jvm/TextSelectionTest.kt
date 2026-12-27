@@ -321,11 +321,11 @@ private fun Reader.screenReader() {
 private class Glyph(val start: Int, val end: Int, val x: Int, val width: Int = 8)
 
 /** Give the note glyphs of its own, in lines of 20 px. Without [drawn], they show only their backgrounds. */
-private fun Reader.shape(text: String, vararg lines: List<Glyph>, id: Int = NOTE, drawn: Boolean = false) {
+private fun Reader.shape(text: String, vararg lines: List<Glyph>, id: Int = NOTE, drawn: Boolean = false, pitch: Float = 20f) {
     fun of(glyphs: List<Glyph>, value: (Glyph) -> Int) = IntArray(glyphs.size) { value(glyphs[it]) }
     val shown = lines.mapIndexed { at, glyphs ->
         ExglWire.DecodedLine(
-            0f, at * 20f, 16f, glyphs.maxOfOrNull { it.x + it.width }?.toFloat() ?: 0f, 20f,
+            0f, at * pitch, 16f, glyphs.maxOfOrNull { it.x + it.width }?.toFloat() ?: 0f, 20f,
             listOf(
                 ExglWire.GlyphRun(
                     0, 16f.toBits(), 0, 0, if (drawn) of(glyphs, Glyph::start) else intArrayOf(),
@@ -352,6 +352,13 @@ internal fun testShapedSelection(create: (SceneState) -> SelectionDesk, shaped: 
     reader { breaks() }
     reader { accents() }
     reader { shapedReports() }
+    reader {
+        scene.nodes.getValue(NOTE).height = 50f
+        write("ab")
+        shape("ab", listOf(Glyph(0, 1, 0)), listOf(Glyph(1, 2, 0)), pitch = 30f)
+        check(set(0, 2))
+        requireHybridEquals(listOf("2 0 2 none change 20 100 8 20 20 130 8 20\nab"), reports(), "a gap between lines")
+    }
 }
 
 private fun Reader.shapedWords(shaped: Boolean) {
@@ -599,13 +606,25 @@ private fun Reader.pastAHiddenPage() {
     check(frames(5) == 5) { "nothing scrolls" }
     requireHybridEquals(0f, inner.scrollY, "the hidden page")
     check(page.scrollY > 0f) { "the outer page rests" }
-    up(60, 699)
+    check(scene.selectionScrolls)
+    move(60, 300)
+    val stopped = page.scrollY
+    check(!scene.selectionScrolls)
+    requireHybridEquals(0, frames(3), "no scroll frame off the edge")
+    requireHybridEquals(stopped, page.scrollY, "leaving the edge")
+    move(60, 699)
+    check(frames(2) == 2 && scene.selectionScrolls)
+    check(scene.endSelection(canvas))
+    check(!scene.selectionScrolls)
+    requireHybridEquals(0, frames(3), "ending the selection while scrolling")
 }
 
 /** The scene uses the node of a text that is gone for another text. */
 private fun Reader.recycled() {
     check(step(NEXT, CHARACTER, extend = false))
     requireHybridEquals(1 to 1, spoken(), "the caret of the first text")
+    check(set(0, 4))
+    check(reports().isNotEmpty())
     val gone = scene.nodes.getValue(NOTE)
     fun page(revision: Long, vararg texts: Int) = scene.publish(
         revision, true, listOf(ToggleBox(PAGE, 0, listOf(0f, 0f, 400f, 700f), KIND_SCROLL, FLAG_SCROLLS, texts.toList())) +
@@ -616,6 +635,9 @@ private fun Reader.recycled() {
     page(3, *IntArray(12) { 20 + it })
     val next = scene.nodes.values.single { it === gone }.id
     write("Another text", next)
+    scene.keepSelection(canvas)
+    expect("the first text is gone", null)
+    requireHybridEquals(emptyList<String>(), reports(), "the next text never had a selection")
     requireHybridEquals(-1 to -1, spoken(next), "no caret in the next text")
 }
 
@@ -708,6 +730,16 @@ internal fun testTextSelection(create: (SceneState) -> SelectionDesk, playStyle:
     reader { layered(shaped = false) }
     reader { screenReader() }
     reader { recycled() }
+    reader {
+        check(set(0, 4))
+        check(reports().isNotEmpty())
+        val note = scene.nodes.getValue(NOTE)
+        note.generation++
+        note.inputToken = null
+        scene.keepSelection(canvas)
+        expect("a renewed text", null)
+        requireHybridEquals(emptyList<String>(), reports(), "no report to the new generation")
+    }
     reader { pastTheEdge() }
     reader { pastAHiddenPage() }
     reader { reported() }

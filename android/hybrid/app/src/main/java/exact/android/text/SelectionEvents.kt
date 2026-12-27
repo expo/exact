@@ -43,9 +43,10 @@ internal class SelectionReports(private val canvas: ExactCanvasView) {
         val box = Rect()
         val shown = RectF()
         var count = 0
-        var y = bounds.top
-        while (y < bounds.bottom) {
-            lines.line(y + 1, line)
+        for (index in lines.lines(range.first, range.last)) {
+            if (count == MAX_BOXES) break
+            lines.line(index, line)
+            if (line.bottom <= bounds.top || line.top >= bounds.bottom || line.isEmpty) continue
             val strip = Region(line.left.roundToInt(), line.top.roundToInt(), line.right.roundToInt(), line.bottom.roundToInt())
             if (part.setPath(path, strip)) {
                 val pieces = RegionIterator(part)
@@ -57,7 +58,6 @@ internal class SelectionReports(private val canvas: ExactCanvasView) {
                     count++
                 }
             }
-            y = maxOf(line.bottom, y + 1)
         }
     }
 }
