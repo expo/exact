@@ -1,5 +1,5 @@
 //! `@exact/media`: Unified audio, video, and live camera capture session graph with
-//! separate `audio`, `camera` and `video` capability slices
+//! separate `audio`, `camera`, `viewfinder` and `video` capability slices
 //! (LLP 1172.008.000 §3.5, `1172.008.000/closure-scoped-providers`).
 //!
 //! Audio-only capture links zero camera units and requires zero camera grants.
@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 pub use exact_module_schema::local::media::{
-    AUDIO, LEVEL, MUTE_VIDEO, PACKAGE_ID, PLAYBACK, PLAYBACK_LEVEL, START, START_VIDEO, STOP,
-    STOP_VIDEO, VIDEO,
+    AUDIO, FINDER, LEVEL, MUTE_VIDEO, PACKAGE_ID, PLAYBACK, PLAYBACK_LEVEL, START, START_VIDEO,
+    STOP, STOP_VIDEO, VIDEO, VIEWFINDER,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,13 +163,56 @@ fn video_options() -> Vec<FieldDecl> {
     ]
 }
 
+const FINDER_HINT: &str = "Use Viewfinder only in a web app.";
+const PREVIEW_HINT: &str =
+    "On iOS and macOS, `exact module install camera` adds a view that shows the camera.";
+
+fn viewfinder() -> ViewDecl {
+    let named = |name: &str| TypeRef::Named { name: name.into() };
+    let zoom = TypeRef::Float {
+        min: Some(1.0),
+        max: Some(20.0),
+    };
+    ViewDecl {
+        name: FINDER.into(),
+        slice: VIEWFINDER.into(),
+        props: vec![
+            option(
+                "facingMode",
+                named("VideoFacingMode"),
+                "The camera, `user` by default.",
+            ),
+            option(
+                "object-fit",
+                named("ViewfinderFit"),
+                "How the picture fills the view, `cover` by default.",
+            ),
+            option(
+                "zoom",
+                zoom,
+                "Magnification of the preview and the photo, 1 by default.",
+            ),
+        ],
+        commands: vec![],
+        events: vec![ViewEventDecl {
+            name: "error".into(),
+            payload: TypeRef::String { max_bytes: None },
+            doc: "Why the camera does not run, in words for a person.".into(),
+        }],
+        grants: vec![GrantSpec::Capability {
+            name: "media.camera".into(),
+        }],
+        doc: "The live picture of the camera that takePhoto uses.".into(),
+    }
+}
+
 pub fn schema() -> ModuleSchema {
     let video_hint = format!(
         "Use {START_VIDEO} and {STOP_VIDEO} only in an iOS or Android app, and {MUTE_VIDEO} only in an iOS app."
     );
     let playback_hint = format!("Use {PLAYBACK_LEVEL} only in a web, iOS or Android app.");
     let no_capture = format!(
-        "No camera or microphone capture on this host. Record on iOS or take photos on the web. {playback_hint}"
+        "No camera or microphone capture on this host. Record on iOS or take photos on the web. {playback_hint} {FINDER_HINT}"
     );
     let mut schema = ModuleSchema {
         package_id: PACKAGE_ID.into(),
@@ -251,6 +294,10 @@ pub fn schema() -> ModuleSchema {
             name: "VideoFacingMode".into(),
             members: vec!["user".into(), "environment".into()],
             doc: "The direction that a camera faces.".into(),
+        }, EnumDecl {
+            name: "ViewfinderFit".into(),
+            members: vec!["cover".into(), "contain".into()],
+            doc: "Fill the view and crop the picture, or show all of it.".into(),
         }],
         slices: vec![
             SliceDecl {
@@ -291,7 +338,7 @@ pub fn schema() -> ModuleSchema {
                     },
                 ],
                 required_config_keys: vec![],
-                doc: "Live camera viewfinder and still photos.".into(),
+                doc: "Still photos.".into(),
             },
             SliceDecl {
                 name: PLAYBACK.into(),
@@ -492,33 +539,14 @@ pub fn schema() -> ModuleSchema {
                 doc: "Linear peak amplitude of a playing `audio`, zero while it is silent.".into(),
             },
         ],
-        views: vec![ViewDecl {
-            name: "Viewfinder".into(),
-            slice: "camera".into(),
-            props: vec![],
-            commands: vec![ViewCommandDecl {
-                name: "setZoom".into(),
-                args: vec![FieldDecl {
-                    name: "factor".into(),
-                    ty: TypeRef::Float {
-                        min: Some(1.0),
-                        max: Some(20.0),
-                    },
-                    optional: false,
-                    doc: "Camera zoom factor.".into(),
-                }],
-                result: TypeRef::Unit,
-                replay: ViewReplayPolicy::CoalesceLatest,
-                doc: "Adjust live viewfinder zoom.".into(),
-            }],
-            events: vec![],
-            grants: vec![GrantSpec::Capability {
-                name: "media.camera".into(),
-            }],
-            doc: "Live camera preview surface.".into(),
-        }],
+        views: vec![viewfinder()],
         activation_roots: vec![],
     };
+    let mut finder = schema.slice("camera").unwrap().clone();
+    finder.name = VIEWFINDER.into();
+    finder.link_unit = "exact_pkg_media_viewfinder".into();
+    finder.doc = "The live picture of the camera.".into();
+    schema.slices.push(finder);
     let mut video = schema.slice(AUDIO).unwrap().clone();
     video.name = VIDEO.into();
     video.link_unit = "exact_pkg_media_video".into();
@@ -571,17 +599,22 @@ pub fn schema() -> ModuleSchema {
         if !target.supported {
             continue;
         }
-        // iOS and Android serve every slice.
-        if matches!(target.target, Target::Ios | Target::Android) {
-            continue;
-        }
         let mut served = vec![AUDIO.into(), "camera".into()];
-        let mut hint = video_hint.clone();
-        if target.target == Target::Web {
-            served.push(PLAYBACK.into());
-        } else {
-            hint = format!("{hint} {playback_hint}");
-        }
+        let hint = match target.target {
+            Target::Web => {
+                served.extend([PLAYBACK.into(), VIEWFINDER.into()]);
+                video_hint.clone()
+            }
+            Target::Macos => format!("{video_hint} {playback_hint} {FINDER_HINT} {PREVIEW_HINT}"),
+            host => {
+                served.extend([PLAYBACK.into(), VIDEO.into()]);
+                let instead = match host {
+                    Target::Ios => PREVIEW_HINT,
+                    _ => "On Android, startVideoRecording records without a picture on screen.",
+                };
+                format!("{FINDER_HINT} {instead}")
+            }
+        };
         target.predicates.push(SupportPredicate {
             field: SLICE_PREDICATE.into(),
             allowed_values: served,

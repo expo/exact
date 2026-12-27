@@ -5,7 +5,8 @@
 // URL tracked for `URL.revokeObjectURL` cleanup in `destroy()`, and always stops camera tracks.
 // The capture stream is held in session state so `destroy()` stops its tracks at once, even
 // while `takePhoto()` is still awaiting the frame.
-
+/*finder{*/export { roster } from "./viewfinder.mjs";
+/*}else{*//*}finder*/
 export const PACKAGE_ID = "@exact/media";
 export const SLICE_NAME = "camera";
 
@@ -91,7 +92,9 @@ export function createCameraMediaSession(context = {}) {
   let destroyed = false;
   // The capture in flight, with its stream once the camera is open.
   let active = null;
-  const createdObjectUrls = new Set();
+  const createdObjectUrls = new Set();/*finder{*/
+  // The mounted views. The newest that a person can see takes the photo.
+  const finders = new Set();/*}else{*//*}finder*/
 
   function ensureAlive() {
     if (destroyed) {
@@ -101,7 +104,8 @@ export function createCameraMediaSession(context = {}) {
 
   return {
     packageId: PACKAGE_ID,
-    sliceName: SLICE_NAME,
+    sliceName: SLICE_NAME,/*finder{*/
+    finders,/*}else{*//*}finder*/
 
     async takePhoto({ foreground = true } = {}, signal) {
       ensureAlive();
@@ -123,18 +127,19 @@ export function createCameraMediaSession(context = {}) {
         if (active === mine) active = null;
         stopStreamTracks(mine.stream);
       };
-      const ensureCurrent = () => {
+      /*finder{*/const finder = [...finders].filter((f) => f.visible()).pop();
+      /*}else{*//*}finder*/const ensureCurrent = () => {
         ensureAlive();
         if (active !== mine) throw makeError("Cancelled", "the photo was cancelled");
       };
       signal?.addEventListener("abort", end, { once: true });
       try {
-        mine.stream = await mediaDevices.getUserMedia({ audio: false, video: true }).catch((err) => {
+        mine.stream = /*finder{*/finder ? null : /*}else{*//*}finder*/await mediaDevices.getUserMedia({ audio: false, video: true }).catch((err) => {
           if (err?.name !== "NotAllowedError") throw err;
           throw makeError("PermissionDenied", "Allow the camera for this page in the browser");
         });
         ensureCurrent();
-        const blob = await captureFrameBlob(mine.stream, { ImageCaptureCtor, doc });
+        const blob = /*finder{*/finder ? await finder.photo() : /*}else{*//*}finder*/await captureFrameBlob(mine.stream, { ImageCaptureCtor, doc });
         ensureCurrent();
         const objectUrl = URLObj.createObjectURL(blob);
         createdObjectUrls.add(objectUrl);

@@ -375,6 +375,11 @@ than the beta still needs that reason answered.
   chooses. A preview, muting on Android, and the options on other hosts
   remain outside this waiver.
 
+- **A viewfinder on the web** (LLP 1172.008.000 §3.5). The owner waiver of
+  2026-12-23 covers the `Viewfinder` view of `@exact/media` in a web app and a
+  `takePhoto` that stores what the view shows. The view on iOS and Android
+  follows under the same waiver. macOS, Linux and Windows refuse it.
+
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
   The owner waiver of 2026-12-23 covers simulator development with

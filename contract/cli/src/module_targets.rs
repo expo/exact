@@ -55,6 +55,13 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
     }))
 }
 
+/// The name that the app imports for the tag of a standard view.
+fn written_name<'a>(package: &str, name: &'a str) -> &'a str {
+    local::standard_view(package)
+        .filter(|view| local::view_tag(view.provider, view.name) == name)
+        .map_or(name, |view| view.name)
+}
+
 /// Sorted, deduplicated package and slice identities used by a plan.
 pub fn reached_module_slices(plan: &Plan) -> Vec<(String, String)> {
     reached(plan)
@@ -346,7 +353,7 @@ fn check_target_with(
                 } else if package_reason.is_some() {
                     let names = reached(plan)
                         .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))
-                        .map(|(_, name, _, _)| name);
+                        .map(|(_, name, _, _)| written_name(pkg, name));
                     let usage = package_usage(pkg, names);
                     format!("{usage} is not supported on `{target}`: {why}")
                 } else {

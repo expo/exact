@@ -92,6 +92,7 @@ pub mod webview;
 pub const BROWSER_PROVIDER: &str = "local/@exact/webview";
 pub const MAPS_PROVIDER: &str = "local/@exact/maps";
 pub const SCANNER_PROVIDER: &str = "local/@exact/barcode-scanner";
+pub const MEDIA_PROVIDER: &str = "local/@exact/media";
 
 /// A standard view whose plan row pins the package's declaration as `schema:<slice>:<digest>`.
 /// The map has prefixes of its own, which also say whether its layers are linked.
@@ -102,7 +103,7 @@ pub struct StandardView {
     pub name: &'static str,
 }
 
-const STANDARD_VIEWS: [StandardView; 2] = [
+const STANDARD_VIEWS: [StandardView; 3] = [
     StandardView {
         package: webview::PACKAGE_ID,
         provider: BROWSER_PROVIDER,
@@ -114,6 +115,12 @@ const STANDARD_VIEWS: [StandardView; 2] = [
         provider: SCANNER_PROVIDER,
         slice: "core",
         name: "barcode-scanner",
+    },
+    StandardView {
+        package: media::PACKAGE_ID,
+        provider: MEDIA_PROVIDER,
+        slice: media::VIEWFINDER,
+        name: media::FINDER,
     },
 ];
 
@@ -184,7 +191,10 @@ pub fn refuses_local_push(target: &str) -> bool {
 
 /// Map a local export to a host tag without collisions between hyphenated slugs.
 pub fn view_tag(id: &str, declared: &str) -> String {
-    if matches!(id, MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER) {
+    if matches!(
+        id,
+        MAPS_PROVIDER | BROWSER_PROVIDER | SCANNER_PROVIDER | MEDIA_PROVIDER
+    ) {
         return format!("exact-{}", declared.to_ascii_lowercase());
     }
     let slug = id.strip_prefix("local/").unwrap_or(id);

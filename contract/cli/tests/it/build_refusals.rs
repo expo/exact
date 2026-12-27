@@ -1281,6 +1281,87 @@ component App:
 }
 
 #[test]
+fn a_viewfinder_is_for_the_web_and_leaves_take_photo_alone() {
+    let app = App::new("viewfinder");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.scan","name":"Scan"},"packages":["@exact/media"],"grants":["media.camera"],"permissions":{"android.permission.CAMERA":"Photograph a card."},"apple":{"permissions":{"NSCameraUsageDescription":"Photograph a card."}}}"#,
+    );
+    let source = r#"use Viewfinder as camera-view, takePhoto from "@exact/media"
+component Scan:
+  state why = ""
+  state near = 1
+  mutation shot as shape string
+  action snap:
+    send shot = takePhoto()
+  action failed(reason: string):
+    why = reason
+  view:
+    column:
+      camera-view facingMode="environment" object-fit="cover" zoom=near error=failed width="100%" height=300 aria-label="Camera"
+      button "Take photo" press=snap
+      text why
+"#;
+    let file = app.0.join("out.plan");
+    let build = |text: &str| {
+        app.write("app.contract", text);
+        app.run(&["app.contract", "--target", "web", "--json", "-o", "out.plan"])
+    };
+    diagnostics(&build(source), 0);
+    let plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        contract::reached_module_slices(&plan),
+        ["camera", "viewfinder"].map(|slice| ("@exact/media".into(), slice.into()))
+    );
+    contract::preflight(&app.0, Some("web")).unwrap();
+    contract::check_plan_target(&plan, "web", None, &file).unwrap();
+    for (target, instead) in [
+        ("ios", "module install camera"),
+        ("macos", "module install camera"),
+        ("android", "startVideoRecording"),
+        ("linux", "web app"),
+        ("windows", "web app"),
+        ("tvos", "web app"),
+    ] {
+        let errors = contract::preflight(&app.0, Some(target)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{target}: {errors:?}");
+        assert_eq!(errors[0].code, "contract-module-target-unsupported");
+        assert!(
+            errors[0].remedy.contains("Viewfinder") && errors[0].remedy.contains(instead),
+            "{target}: {errors:?}"
+        );
+        assert!(contract::check_plan_target(&plan, target, None, &file).is_err());
+    }
+
+    for (from, to, named) in [
+        (r#""environment""#, r#""back""#, "user"),
+        (r#""cover""#, r#""fill""#, "contain"),
+        ("error=failed", "failed=failed", "failed"),
+    ] {
+        let refused = build(&source.replace(from, to));
+        assert!(
+            !refused.status.success() && String::from_utf8_lossy(&refused.stdout).contains(named),
+            "{to}: {refused:?}"
+        );
+    }
+
+    let still = source
+        .replace("Viewfinder as camera-view, ", "")
+        .lines()
+        .filter(|line| !line.contains("camera-view"))
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    diagnostics(&build(&still), 0);
+    let plan = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert!(plan.views.is_empty());
+    assert_eq!(
+        contract::reached_module_slices(&plan),
+        [("@exact/media".into(), "camera".into())]
+    );
+    contract::check_plan_target(&plan, "macos", None, &file).unwrap();
+}
+
+#[test]
 fn browser_panel_selects_only_the_appkit_slice_and_checks_saved_plans() {
     let app = App::new("browser-panel");
     let source = r#"use Browser as browser-tab from "@exact/webview"

@@ -494,7 +494,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     }
     const namedEvents = Object.fromEntries(NATIVE_EVENT_NAMES.map((n, i) => [n, (p) => dispatchKind(i, p)]));
     namedEvents.emit = (name, ...args) => {
-      /*local{*/
+      /*finder{*/if (extension === "media") return dispatchKind("exact:event:" + name, args);
+      /*}else{*//*}finder*//*local{*/
       if (extension.startsWith("local/")) {
         const type = mod.__exact.events[viewName]?.[name];
         try {

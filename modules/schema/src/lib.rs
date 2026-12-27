@@ -1221,8 +1221,15 @@ impl ModuleSchema {
                     fix: "reference a declared slice".into(),
                 });
             }
+            // A package's view can take a CSS property by its name, such as `object-fit`.
+            let mut props = v.props.clone();
+            if self.kind == ModuleKind::FirstParty {
+                for prop in props.iter_mut().filter(|p| is_slug(&p.name)) {
+                    prop.name = names::swift_case(&prop.name);
+                }
+            }
             names::fields(
-                &v.props,
+                &props,
                 Position::Property,
                 type_names,
                 |field| format!("views.{}.props.{field}", v.name),

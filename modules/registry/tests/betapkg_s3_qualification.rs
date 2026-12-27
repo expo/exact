@@ -184,6 +184,21 @@ const SLICE3_SPECS: &[BetaSlice3Spec] = &[
         web_forbidden_symbol: Some("startAudioRecording"),
         web_declared_refusal: None,
     },
+    BetaSlice3Spec {
+        package_id: "@exact/media",
+        dir: "media",
+        slice: "viewfinder",
+        swift_protocol: None,
+        kotlin_package: "exact.modules.exact_media",
+        kotlin_interface: None,
+        rust_native_rel: "src/native.rs",
+        swift_rel: None,
+        kotlin_rel: None,
+        web_rel: Some("web/camera.mjs"),
+        web_test_rel: "web/viewfinder.test.mjs",
+        web_forbidden_symbol: Some("startAudioRecording"),
+        web_declared_refusal: None,
+    },
 ];
 
 // ============================================================================
@@ -605,6 +620,12 @@ fn build_impl_inputs(
                 );
             }
             inputs.impl_files.insert(web_rel.into(), web_bytes);
+            if spec.slice == exact_pkg_media::VIEWFINDER {
+                let view = "web/viewfinder.mjs";
+                inputs
+                    .impl_files
+                    .insert(view.into(), read_non_empty(&pkg_dir.join(view)));
+            }
             let gen = generate_typescript_dts(schema);
             inputs
                 .generated_bindings
@@ -1185,12 +1206,13 @@ fn betapkg_slice3_hostless_digests_parity_codegen_and_honest_declared_only_gate(
 
     assert_eq!(
         required_cells.len(),
-        24,
+        25,
         "supported Slice 3 cells derived from HostSupportTable"
     );
     for (slice, targets) in [
         ("video", &[Target::Ios, Target::Android][..]),
         ("playback", &[Target::Ios, Target::Android, Target::Web]),
+        ("viewfinder", &[Target::Web]),
     ] {
         let cells = required_cells.iter();
         let served: Vec<_> = cells

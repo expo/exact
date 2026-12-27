@@ -110,7 +110,7 @@ Check each package's entry for browser requirements.
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
 | [`@exact/maps`](#exactmaps) | Draw routes, areas, markers and thousands of places and read the visible bounds | `Map` with MapLibre GL JS |
-| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel` |
+| [`@exact/media`](#exactmedia) | Record audio or video, take photos and read the level of a playing sound | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto`, `playbackLevel`, the `Viewfinder` view |
 | [`@exact/notifications`](#exactnotifications) | Local reminders, push notifications and the number on the app's icon | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents`, `notificationSettings`, `setAppBadge`, `clearAppBadge` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/passkeys`](#exactpasskeys) | Create a passkey and sign in with it | `create`, `get`, `isSupported`, `getClientCapabilities`, `signalCurrentUserDetails` |
@@ -123,14 +123,15 @@ Check each package's entry for browser requirements.
 Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS,
 Android and web `barcode-scanner` view from `@exact/barcode-scanner`, the web
-`shader` surface from `@exact/shader`, the macOS `Browser` view from `@exact/webview`, the
+`shader` surface from `@exact/shader`, the web `Viewfinder` view from
+`@exact/media`, the macOS `Browser` view from `@exact/webview`, the
 `audioLevel` and `playbackLevel` streams from `@exact/media`, the `networkChanges`
 stream from `@exact/device`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from
 `@exact/local-network` and, on Android and the web, the `pushEvents`
 stream from `@exact/notifications`.
 For other standard streams and views, such as `transferProgress` or
-`Viewfinder`, `exact check` reports
+`WebView`, `exact check` reports
 `contract-module-stream-unsupported` or
 `contract-module-view-unsupported`.
 
@@ -1629,6 +1630,76 @@ deletes any remaining clips when it ends.
 `takePhoto` returns a `blob:` URL for the photo. It fails with
 `PermissionDenied` when the person or the browser refuses the camera, and with
 `CameraUnavailable` when there is none or it gives no picture.
+To show the picture first, add a [viewfinder](#show-the-camera-on-the-web).
+
+#### Show the camera on the web
+
+On the web, `Viewfinder` shows the picture of the camera inside the app, and
+`takePhoto` stores what it shows. Other targets refuse the import by name.
+Add `@exact/media` to `packages` and `media.camera` to `grants`.
+
+```contract
+use Viewfinder as camera-view, takePhoto from "@exact/media"
+
+component App:
+  state front = false
+  state close = false
+  state refused = ""
+  mutation shot as shape string
+  action snap:
+    send shot = takePhoto()
+  action turn:
+    front = !front
+  action magnify:
+    close = !close
+  action failed(reason: string):
+    refused = reason
+  action again:
+    refused = ""
+  view:
+    column gap=12:
+      if refused == "":
+        box position="relative" width="100%" height=480:
+          camera-view facingMode=(front ? "user" : "environment") zoom=(close ? 2 : 1) error=failed width="100%" height="100%" aria-label="Camera"
+          box position="absolute" inset="20% 10%" border="2px solid AccentColor" border-radius=16
+        button "Take photo" press=snap
+        button "Turn the camera" press=turn
+        button "Zoom" press=magnify
+      else:
+        text "The camera photographs your card, so you need not type it" role="heading"
+        text refused role="alert"
+        button "Try again" press=again
+      match shot:
+        case some(url):
+          image url alt="Your photo" width=120 height=160 object-fit="contain"
+        case none:
+          text "Hold the card inside the frame"
+```
+
+Give the view a width and height, and a tag of your own after `as`. What you
+write after it lies above the picture and takes presses. A screen reader
+announces the view as an image when it has an `aria-label`.
+
+| Property | Value |
+|---|---|
+| `facingMode` | `"user"` for the front camera, which is the default, or `"environment"` for the back camera. A device without that camera uses another one. |
+| `object-fit` | `"cover"` fills the view and crops the picture, and is the default. `"contain"` shows all of it. |
+| `zoom` | A number from 1 to 20. It enlarges the middle of the picture on screen and in the photo. |
+
+The photo has the framing of the view, without what lies above it. The front
+camera is shown as a mirror, but its photo is not mirrored.
+
+The camera runs while the view is on screen. It stops when another route
+covers the view, when the view scrolls away and when the page is hidden.
+If no `Viewfinder` is on screen, `takePhoto` opens the camera for one photo
+and stores the whole picture.
+
+The browser asks for the camera when the view appears after a press. If the
+page opens with the view, it asks at the first press. The page must use HTTPS
+or run on `localhost`. When the camera does not run, `error` passes the reason
+as a sentence to show. The next `takePhoto`, or a view that is mounted again,
+asks for the camera again. After a person blocks the camera, most browsers refuse without asking until the
+person allows it in the settings for the page.
 
 #### Record video on Android
 
