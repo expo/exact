@@ -1732,8 +1732,9 @@ fails, and the sound plays on, if
 
 On Android and the web the failure has the code `Unavailable`. On Android its
 `message` tells a file that cannot be read from a sound that does not end within
-10 minutes. After a failure, run `retry level` in an action, for example when it
-changes the `src`. Other hosts refuse `playbackLevel`.
+10 minutes. On the web the failure clears when the `audio` gets another `src`. To
+read the same file again, and after any failure on Android, run `retry level` in
+an action. Other hosts refuse `playbackLevel`.
 
 ### `@exact/notifications`
 

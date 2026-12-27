@@ -343,6 +343,47 @@ test('a start is not missed while the page takes a level', () => reader(async (p
   expect(await level).toBe(0.5);
 }));
 
+test('another file clears a failure, and the same one keeps it', () => reader(async (page, next) => {
+  const sound = page.sound('note', 'bad.wav');
+  page.sounds = [sound];
+  expect(await next()).toBe(0);
+  await page.answer('bad.wav');
+  expect(await next()).toMatchObject({code: 'Unavailable', message: expect.stringContaining('bad.wav')});
+
+  // A pause and a new start of the same file change nothing.
+  const cleared = next();
+  sound.paused = true;
+  await Bun.sleep(80);
+  sound.paused = false;
+  page.fire('play', sound);
+  await Bun.sleep(80);
+  expect(await Promise.race([cleared, 'waits'])).toBe('waits');
+
+  Object.assign(sound, {currentSrc: '', readyState: 0, paused: true});
+  page.fire('emptied', sound);
+  expect(await cleared).toBe(0);
+  Object.assign(sound, {currentSrc: 'good.wav', readyState: 4, paused: false});
+  page.fire('play', sound);
+  const level = next();
+  await page.answer('good.wav', samples([0.5]));
+  expect(await level).toBe(0.5);
+}));
+
+test('a late error of the file before does not fail the next one', () => reader(async (page, next) => {
+  const sound = page.sound('note', 'bad.wav');
+  page.sounds = [sound];
+  expect(await next()).toBe(0);
+  const level = next();
+  await Bun.sleep(80);
+  Object.assign(sound, {currentSrc: '', readyState: 0});
+  page.fire('emptied', sound);
+  await page.answer('bad.wav');
+  await Bun.sleep(80);
+  Object.assign(sound, {currentSrc: 'good.wav', readyState: 4});
+  await page.answer('good.wav', samples([0.5]));
+  expect(await level).toBe(0.5);
+}));
+
 for (const engine of engines) {
   test(`${engine}: the level is that of the file at the player's time`, async () => {
     expect(build('note', player(['assets/note.wav', 'assets/next.wav', 'assets/phone.wav']))).toBe('');
@@ -449,9 +490,17 @@ for (const engine of engines) {
       const before = await app.page.evaluate(() => document.querySelector('audio').currentTime);
       await app.page.waitForFunction(before => document.querySelector('audio').currentTime > before + 0.5, before);
       if (name === 'long') expect(reads()).toBe(0);
-      await app.press('Next');
+      const failed = () => app.page.getByTestId('failed').textContent();
+      // A retry reads the same file again.
+      const asks = () => app.page.evaluate(() => performance.getEntriesByType('resource').filter(e => e.initiatorType === 'fetch' && e.name.includes('.wav')).length);
+      const asked = await asks();
       await app.press('Again');
+      if (name === 'far') while (await asks() === asked) await Bun.sleep(20);
+      await app.page.waitForFunction(() => document.querySelector('[data-testid=failed]').textContent === 'failed');
+      // The next file needs none.
+      await app.press('Next');
       await app.level(0.5);
+      expect(await failed()).toBe('');
       await app.page.close();
     }
   }, 60000);
