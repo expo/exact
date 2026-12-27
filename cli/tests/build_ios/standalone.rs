@@ -447,13 +447,15 @@ export async function load(): Promise<string> { return (await read("totp.entries
 "#;
     fs::write(dir.join("app.ts"), module).unwrap();
     // macOS makes up an identifier from the folder name, which another app can share.
-    let refused = mobile(dir, "check macos", false);
-    assert_eq!(refused["exit_code"], 1, "{refused}");
-    let message = refused["findings"][0]["message"].as_str().unwrap();
-    assert!(
-        message.contains("because macOS keeps each secret"),
-        "{message}"
-    );
+    for command in ["check macos", "build macos --plan"] {
+        let refused = mobile(dir, command, false);
+        assert_eq!(refused["exit_code"], 1, "{command}: {refused}");
+        let message = refused["findings"][0]["message"].as_str().unwrap();
+        assert!(
+            message.contains("because macOS keeps each secret"),
+            "{command}: {message}"
+        );
+    }
     let manifest = r#"{"app": {"id": "org.example.vault", "name": "Vault"}}"#;
     fs::write(dir.join("app.json"), manifest).unwrap();
     // The check goes on to compile `app.ts`, which this test gives no tools for.

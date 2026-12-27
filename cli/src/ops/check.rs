@@ -52,13 +52,11 @@ fn check_standalone(
         format!("{name} needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.")
     };
     let root = map.compiled_app_root();
-    let apple_keeps =
-        matches!(host, "ios" | "macos") && exact_apple_tool::build::keeps_secrets(root);
-    if apple_keeps {
+    let keeps = host == "ios" && exact_apple_tool::build::keeps_secrets(root);
+    if keeps {
         let named = map.admitted_manifest().map(|(manifest, _)| manifest);
-        exact_apple_tool::build::check_secret_owner(host, named.unwrap_or(&Default::default()))?;
+        exact_apple_tool::build::check_secret_owner(named.unwrap_or(&Default::default()))?;
     }
-    let keeps = host == "ios" && apple_keeps;
     let Some((manifest, _)) = map.admitted_manifest().filter(|(m, _)| {
         m.json.get("controls").is_some()
             || !m.data_actor().is_empty()

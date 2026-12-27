@@ -712,34 +712,16 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
 
 #[test]
 fn macos_refuses_a_presence_policy_until_the_keychain_applies_one() {
-    let app = crate::diagnostics::App::new("secret-presence-macos");
-    let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
-    let source = |grants: &str| {
-        format!(
-            "import {{ read }} from \"exact:secrets\";\nexport const grants = '{grants}';\nexport async function probe() {{ return await read(\"totp.entries\") ?? \"\"; }}"
-        )
-    };
-    app.write("app.ts", &source("secret.keep totp.entries user-presence"));
-    let mut session = contract::CompileSession::default();
-    let errors = session
-        .check_target(&path, Some("macos"), &mut Default::default())
-        .err()
-        .expect("a presence policy on macOS");
-    let e = &errors[0];
-    assert!(
-        e.message.contains("user-presence") && e.message.contains("totp.entries"),
-        "{e:?}"
-    );
-    app.write("app.ts", &source("secret.keep totp.entries"));
-    let mut session = contract::CompileSession::default();
-    assert!(session
-        .check_target(&path, Some("macos"), &mut Default::default())
-        .is_ok());
+    refuses_presence_policy("macos");
 }
 
 #[test]
 fn ios_refuses_a_presence_policy_until_the_keychain_applies_one() {
-    let app = crate::diagnostics::App::new("secret-presence");
+    refuses_presence_policy("ios");
+}
+
+fn refuses_presence_policy(host: &str) {
+    let app = crate::diagnostics::App::new(&format!("secret-presence-{host}"));
     let path = app.write("app.contract", "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n");
     let source = |grants: &str| {
         format!(
@@ -749,9 +731,9 @@ fn ios_refuses_a_presence_policy_until_the_keychain_applies_one() {
     app.write("app.ts", &source("secret.keep totp.entries user-presence"));
     let mut session = contract::CompileSession::default();
     let errors = session
-        .check_target(&path, Some("ios"), &mut Default::default())
+        .check_target(&path, Some(host), &mut Default::default())
         .err()
-        .expect("a presence policy on iOS");
+        .expect("a presence policy on an Apple host");
     let e = &errors[0];
     assert!(
         e.message.contains("user-presence") && e.message.contains("totp.entries"),
@@ -760,7 +742,7 @@ fn ios_refuses_a_presence_policy_until_the_keychain_applies_one() {
     app.write("app.ts", &source("secret.keep totp.entries"));
     let mut session = contract::CompileSession::default();
     assert!(session
-        .check_target(&path, Some("ios"), &mut Default::default())
+        .check_target(&path, Some(host), &mut Default::default())
         .is_ok());
     // A `.mjs` name stands for the `.mts` file that it is emitted from.
     app.write(
@@ -772,7 +754,7 @@ fn ios_refuses_a_presence_policy_until_the_keychain_applies_one() {
         "import { kept } from \"./vault.mjs\";\nexport const grants = 'secret.keep totp.entries user-presence';\nexport async function probe() { return await kept() ?? \"\"; }",
     );
     let mut session = contract::CompileSession::default();
-    let errors = session.check_target(&path, Some("ios"), &mut Default::default());
+    let errors = session.check_target(&path, Some(host), &mut Default::default());
     let errors = errors.err().expect("a presence policy beside a .mts file");
     assert!(errors[0].message.contains("user-presence"), "{errors:?}");
 }

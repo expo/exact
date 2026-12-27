@@ -133,23 +133,12 @@ pub fn keeps_secrets(dir: &Path) -> bool {
     app_secrets(fs::read(dir.join("app.ibc")).ok().as_deref())
 }
 
-/// The Keychain keeps a secret under the app's identifier, and a build makes up one for every
-/// app that names none: the same one on iOS, and one from the folder name on macOS. Such an app
-/// could read the secrets of another.
-pub fn check_secret_owner(
-    host: &str,
-    manifest: &contract::Manifest,
-) -> std::result::Result<(), String> {
-    let named = match host {
-        "macos" => [&manifest.json["app"]["id"], &manifest.json["id"]]
-            .into_iter()
-            .any(serde_json::Value::is_string),
-        _ => exact_apple_stamp::plist::declared_bundle_id(manifest).is_some(),
-    };
-    let platform = if host == "macos" { "macOS" } else { "iOS" };
-    match named {
-        true => Ok(()),
-        false => Err(format!("exact:secrets needs an app identity, because {platform} keeps each secret under it. Put `{{ \"app\": {{ \"id\": \"com.example.app\", \"name\": \"Example\" }} }}` in app.json beside app.contract, with an id and a name of your own.")),
+/// The Keychain keeps a secret under the app's identifier, and a build makes up the same one for
+/// every app that names none. Such an app would read the secrets of another.
+pub fn check_secret_owner(manifest: &contract::Manifest) -> std::result::Result<(), String> {
+    match exact_apple_stamp::plist::declared_bundle_id(manifest) {
+        Some(_) => Ok(()),
+        None => Err("exact:secrets needs an app identity, because iOS keeps each secret under it. Put `{ \"app\": { \"id\": \"com.example.app\", \"name\": \"Example\" } }` in app.json beside app.contract, with an id and a name of your own.".into()),
     }
 }
 
