@@ -590,6 +590,11 @@ fn build_at(
         hooks.select_gestures(&plan, &own, resident);
         hooks.review_checks = options.simulator && app == "review-cues" && hooks.gestures;
         sources.swift(hooks.review_checks, "tool/tests/gestures/ReviewChecks");
+        hooks.gesture_timing = options.simulator && app == "gesture-timing" && hooks.gestures;
+        sources.swift(
+            hooks.gesture_timing,
+            "tool/tests/gestures/GestureTimingChecks",
+        );
         own.config.gestures = hooks.gestures;
         let separator_keys = shared_submit || selection::separator_keys(&plan);
         sources.swift(separator_keys, "accessibility/Separator");

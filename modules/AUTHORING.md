@@ -1134,7 +1134,7 @@ component App:
   holds the file in memory. The path starts with `app:/data/`, and
   `importDocument` makes its folders. If an import fails or the page closes,
   the app's earlier file stays. To upload the copy, pass its path to
-  [`exactBodyFrom`](../docs/site/pages/typescript.md#send-an-app-file).
+  [`exactBodyFrom`](https://exact.expo.dev/docs/typescript#send-an-app-file).
 - **Work in a folder.** `listFolder` answers the `documents`, sorted by name.
   While `loading` is true, the provider still fetches more. `addDocument`,
   `addFolder`, `renameDocument` and `removeDocument` change the folder.

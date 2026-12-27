@@ -164,7 +164,6 @@ class SceneNode(var id: Int) : ZoomNode() {
     var gestureAuthoredTy: Float = 0f
     var gestureAuthoredScale: Float = 1f
     var gestureAuthoredRot: Float = 0f
-    var gestureAuthoredOpacity: Float = 1f
     var gestureAuthoredHeight: Float = 0f
     var isReorderHandle: Boolean = false
     var reorderHandleDisabled: Boolean = false
@@ -186,7 +185,7 @@ class SceneNode(var id: Int) : ZoomNode() {
     // Cached StaticLayout & single-line fast-path metrics for text nodes.
     var cachedLayout: StaticLayout? = null
     var cachedLayoutWidthPx: Int = -1
-    var singleLineState: Int = 0 // 0=unknown, 1=single-line drawText, 2=needs StaticLayout
+    var singleLineState: Int = 0 // 0=unknown, 1=single-line drawText, 2=needs StaticLayout, 3=one line in a StaticLayout
     var singleLineWidthPx: Float = 0f
 
     // Cached BitmapShader for rounded image nodes.
@@ -262,7 +261,7 @@ class SceneNode(var id: Int) : ZoomNode() {
         motion = null
         gestureSpec = ""
         gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
-        gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
+        gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredHeight = 0f
         isReorderHandle = false; reorderHandleDisabled = false; reorderRowNode = 0; reorderListNode = 0
         resetScroll(); renderDirty = true
         cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f

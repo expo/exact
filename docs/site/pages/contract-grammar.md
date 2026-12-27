@@ -1786,9 +1786,13 @@ On the web, only the nearest listener to the focused control hears `focusin` or 
 
 `target` is the focused control's ID, or `""` if it has none. On the web, Android and Linux, `relatedTarget` is the other element's ID, or `none` if the element or its ID is missing. If you save a focus event in state, `within` keeps the answer from when the listener ran. Comparing two focus events with `==` or `!=` compares all three fields.
 
-On Android and Linux, text fields send the focus events. On Linux, the other element can also be a button or another control that has the focus. On Android, it can be a `canvas` or `view` with `tabindex` and `keydown`, an `iframe` or a module’s view. A button takes no focus there, so a press leaves it in the field. A field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
+On Android and Linux, text fields send the focus events. On Linux, the other element can also be a button or another control that has the focus. On Android, it can be a `canvas` or `view` with `tabindex` and `keydown` or `keyup`, an `iframe` or a module’s view.
 
-On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget` when that control is still mounted and has an ID. Its other focus events, and those of iOS and Windows, supply `none`. iOS, macOS and Windows refuse reads of `within` at check time, including comparisons of whole events. There you can compare the ID fields or check whether a saved event is `none`.
+On Android, a press on a button leaves the focus in the field. [Tab also reaches the buttons](accessibility.md#focus) in an app that has a slider, a `canvas` or `view` that takes keys as above, or a text field with its own `keydown`, `keyup` or `keycapture` (or a `keycapture` around it). When Tab moves the focus between a field and a button or slider, `relatedTarget` is `none`. A tab of a tab bar that Android draws itself is the exception: `relatedTarget` then holds the ID of the tab, if it has one.
+
+On Android and Linux, a field that stays focused while its window is in the background sends no event. If the platform does take the focus from it, `relatedTarget` is `none`.
+
+On macOS, `blur` and `focusout` supply the next control’s ID in `relatedTarget` when that control is still mounted and has an ID. Its other focus events, and those of iOS, supply `none`. iOS and macOS refuse reads of `within` at check time, including comparisons of whole events: there you can compare the ID fields or check whether a saved event is `none`. Windows refuses all four focus events.
 
 ### Keys
 
@@ -1966,7 +1970,7 @@ On Android, use `iframe id="credits" src="https://example.com/" width=300 height
 
 An HTML document in a `data:` URL loads nothing from the web in a [standalone iOS app](platforms/ios.md#build-a-standalone-simulator-app) or on macOS, Windows and Linux. On Android it can, as in a browser. A [content security policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP) in the document stops its pictures and requests there, but not WebRTC.
 
-To show a whole message in a scrolling page, let the frame take the height of its document. This Android example keeps the message's scripts off.
+To show a whole message in a scrolling page, let the frame take the height of its document. This example keeps scripts off on Android, macOS and standalone iOS. Leave `height` unset. If the message is taller than `max-height`, it scrolls inside the frame.
 
 ```contract
 component App
@@ -1978,9 +1982,11 @@ component App
       text "Reply"
 ```
 
-On Android, `frame-sizing="content-height"` needs no permission from the document, whether it is a `data:text/html` page or an HTTPS page. The frame is 150 points tall until the document loads. It then follows changes to the document's width and content. Leave `height` unset. With `max-height`, a longer document scrolls inside the frame. Heights in the document that depend on the window, such as `100vh`, count as zero.
+On macOS and in a standalone iOS app, use a bundled HTML file or a `data:text/html` URL. Both are local documents, so neither needs a `responsive-embedded-sizing` meta tag. WebKit measures the document when it loads and again when the width changes. With `frame-sizing="auto"` or no `frame-sizing`, the frame still fits the document when you omit `height`. Set `height` for a fixed frame.
 
-In a standalone iOS app and on macOS, Windows and Linux, omit both `frame-sizing` and `height`. The frame takes the height of the app's document. On the web, use `frame-sizing="content-height"` with a [hosted page that permits it](https://developer.chrome.com/blog/responsive-iframes).
+On Android, `frame-sizing="content-height"` needs no permission from the document, whether it is a `data:text/html` page or an HTTPS page. The frame is 150 points tall until the document loads. It then follows changes to the document's width and content. Heights in the document that depend on the window, such as `100vh`, count as zero.
+
+On Windows and Linux, omit both `frame-sizing` and `height`. The frame takes the height of the app's document. On the web, use `frame-sizing="content-height"` with a [hosted page that permits it](https://developer.chrome.com/blog/responsive-iframes). The web publisher refuses `data:` URLs for frames.
 
 On Android and Windows, an `iframe` can be the page of a browser tab. Give it an `id`, keep its `src` at the first address and move it with commands. A new `src` starts a new page with an empty history.
 
@@ -2156,10 +2162,14 @@ When there is no file, `e.error` is one of these and `e.message` gives the reaso
 | `NotAllowedError` | No grant covers the path, or it does not name a file the app can write. |
 | `InvalidStateError` | The canvas has no size. |
 | `IndexSizeError` | The `clip` is not inside the canvas. |
-| `NotSupportedError` | The canvas has a `surface`, or holds a text field, a video, an `iframe`, a native view or a native control. |
+| `NotSupportedError` | The canvas holds a text field, a video, an `iframe` or a native view. |
 | `UnknownError` | Android could not draw or write the picture. |
 
-Android draws no `surface` that the app declares in `surfaces`, so `exact check android` refuses `captureScreenshot` for a canvas with `surface`. When the app computes the `id`, the command answers `NotSupportedError` and leaves an earlier file as it is. The web saves a canvas with [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) in the app's own browser module. iOS, macOS, Linux and Windows refuse the command.
+The picture holds only the elements inside the canvas, not what a `surface` draws. `exact check android` refuses `captureScreenshot` with the literal `id` of a canvas with `surface`. In an app that calls `captureScreenshot`, it also refuses `capture` on such a canvas. To save a picture, remove `surface` from that canvas and draw with `image`, `svg` and `text` inside it.
+
+When the app computes the `id` and it names a canvas with `surface`, Android saves nothing and leaves an earlier file as it is. No action hears about it, because that canvas cannot have `capture`.
+
+iOS, macOS, Linux, Windows and the web refuse the command. On the web, call [`toBlob`](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCanvasElement/toBlob) on the canvas in the app's own browser module.
 
 #### Open a document where the person left it
 

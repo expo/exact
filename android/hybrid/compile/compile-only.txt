@@ -62,6 +62,7 @@ KeyboardMotionStubKt.class
 KeyframesStubKt.class
 LaunchingApplicationStubKt.class
 LayoutPanStubKt.class
+LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class
 MaterialBackdropStubKt.class

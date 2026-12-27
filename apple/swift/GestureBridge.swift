@@ -100,6 +100,20 @@ final class GestureSessionHost {
     return bridge.sample(now: CACurrentMediaTime())
   }
 
+  // A revision can change the timing alone and go straight to the transform presenter.
+  fileprivate static func applyTransform(_ row: ExactSceneTransform, in host: SessionView) -> Bool {
+    guard let session = installed(host) else { return false }
+    if let bridge = session.bridges[UInt64(row.node)], bridge.targetDepth == 0 {
+      bridge.applyTiming(row)
+      return true
+    }
+    guard let view = host.views[row.node],
+      let handle = session.bridges.values.first(where: { $0.photo === view })
+    else { return false }
+    handle.syncPhoto(in: host)
+    return true
+  }
+
   func unregister(_ bridge: ExactGestureBridge) {
     if bridges[bridge.nodeId] === bridge { bridges.removeValue(forKey: bridge.nodeId) }
     if let raw { exact_gesture_detach_node(raw, bridge.nodeId) }
@@ -184,7 +198,9 @@ final class GestureSessionHost {
     followOuter(touches, event)
     for touch in touches {
       guard let (button, _, _) = outer[ObjectIdentifier(touch)] else { continue }
-      guard button.isHighlighted, button.isEnabled, button.window != nil else {
+      guard button.isHighlighted, button.isEnabled, button.isUserInteractionEnabled,
+        button.window != nil
+      else {
         releaseOuter(button)
         continue
       }
@@ -351,9 +367,15 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   private var handoffLockedOffset: CGFloat = 0
   private var handoffSheetOwns: Bool = false
   fileprivate var targetDepth: UInt32 = 0
-  private weak var photo: UIView?
+  fileprivate weak var photo: UIView?
   private var geometry: [Double]?
   private var visual: UIView? { targetDepth == 0 ? view : photo }
+
+  fileprivate func applyTiming(_ row: ExactSceneTransform?) {
+    guard var row, row.transitions & (1 | 4 | 128) != 0, let raw = hostSession.raw else { return }
+    precondition(exact_gesture_set_transitions(raw, nodeId, &row))
+    if row.scale_timing.curve == .max { sampleAndApply(now: max(lastTime, CACurrentMediaTime())) }
+  }
 
   fileprivate func syncPhoto(in host: SessionView) {
     guard let snap = host.snapshot, let id = dragTarget(host, nodeId, targetDepth),
@@ -365,10 +387,13 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     photo = target
     paintLayer = host.reorderPaintLayer(id)
     let transform: ExactSceneTransform? = snap.row(id, .transform)
+    applyTiming(transform)
+    let now = max(lastTime, CACurrentMediaTime())
     hostSession.observe(
       nodeId, mask: 3,
       values: [(transform?.tx ?? 0, transform?.ty ?? 0), (transform?.scale ?? 1, 0)],
-      at: max(lastTime, CACurrentMediaTime()))
+      at: now)
+    sampleAndApply(now: now)
     let size = [Double(clip.width), Double(clip.height), Double(image.width), Double(image.height)]
     guard size != geometry else { return }
     geometry = size
@@ -439,17 +464,25 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       detach(view)
       view.isMultipleTouchEnabled = true
       // Seed the pose before registration installs the spring for later edits.
-      if depth == 0 { session.observe(id, mask: row.style_mask & 15, values: values, at: nil) }
+      if depth == 0 {
+        session.observe(id, mask: row.style_mask & 15, values: values, at: nil)
+      } else if let target = dragTarget(host, id, depth),
+        let transform: ExactSceneTransform = host.snapshot?.row(target, .transform)
+      {
+        session.observe(
+          id, mask: 3, values: [(transform.tx, transform.ty), (transform.scale, 0)], at: nil)
+      }
       bridge = ExactGestureBridge(nodeId: id, dsl: dsl, session: session)
       bridge.targetDepth = depth
       view.addGestureRecognizer(bridge)
     }
     guard depth == 0 else { return }
     bridge.paintLayer = host.reorderPaintLayer(row.node)
+    bridge.applyTiming(host.snapshot?.row(row.node, .transform))
     guard row.style_mask != 0 else { return }
     let now = max(bridge.lastTime, CACurrentMediaTime())
     session.observe(id, mask: row.style_mask, values: values, at: now)
-    if current !== bridge || row.style_mask & 16 != 0 { bridge.sampleAndApply(now: now) }
+    bridge.sampleAndApply(now: now)
   }
 
   static func detach(_ view: UIView, returningTo host: SessionView? = nil) {
@@ -728,7 +761,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     if event.touches(for: self)?.isSubset(of: touches) ?? true, let touch = touches.first {
       pressOrigin = touch.view
       if let view, let button = button(), button !== view, view.isDescendant(of: button),
-        button.isEnabled,
+        button.isEnabled, button.isUserInteractionEnabled,
         !button.showsMenuAsPrimaryAction
       {
         hostSession.holdOuter(button, touch, by: self)
@@ -885,4 +918,8 @@ final class ExactHeightDrag: UIPanGestureRecognizer, UIGestureRecognizerDelegate
     default: break
     }
   }
+}
+
+@MainActor func applyGestureTransform(_ row: ExactSceneTransform, in host: SessionView) -> Bool {
+  GestureSessionHost.applyTransform(row, in: host)
 }

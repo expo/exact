@@ -210,7 +210,7 @@ class GestureController(
     /** Whether a transition or keyframes draw a box of zero opacity, or start to with this revision. */
     internal fun showsClear(node: SceneNode): Boolean {
         if (node.motion?.fades != true) return false
-        // A gesture writes the opacity of its own box or photo, which then has no slot.
+        // A box or photo under a gesture has no independent motion slot.
         val slot = styles[node.id]?.takeIf { it.generation == node.generation }
             ?: return node.hasKeyframes || node.id in registrations || node.id in photos
         return slot.shows || slot.style.keyframes != node.motion?.keyframes
@@ -496,7 +496,6 @@ class GestureController(
             return false
         }
         var wake = syncTransform(node, now, still)
-        if (node.gestureStyleMask and 8 != 0 && observe(node.id, 3, node.gestureAuthoredOpacity, 0f, now, still)) wake = true
         if (node.gestureStyleMask and 16 != 0 && observe(node.id, 4, node.gestureAuthoredHeight, 0f, now, still)) wake = true
         return wake
     }

@@ -1188,8 +1188,21 @@ fn admit(
     action: BuildAction<'_>,
     options: Options,
 ) -> crate::Result<(core_product::Selected, admission::Admitted)> {
+    admit_origin(dir, manifest, action, options, false)
+}
+
+/// `qualify_origin` also takes a collection outside an account, for the maintainers' origin build.
+pub(in crate::build) fn admit_origin(
+    dir: &Path,
+    manifest: &contract::Manifest,
+    action: BuildAction<'_>,
+    options: Options,
+    qualify_origin: bool,
+) -> crate::Result<(core_product::Selected, admission::Admitted)> {
     let mut own = core_product::Selected::of(&action);
-    assert!(own.is_core());
+    if !qualify_origin {
+        assert!(own.is_core());
+    }
     own.select_watch(&action, manifest).unwrap();
     let admitted = admission::admit(
         &mut own,
@@ -1201,7 +1214,7 @@ fn admit(
             options,
             platform: catalogue::names(options.simulator).0,
             compile_only: false,
-            qualify_origin: false,
+            qualify_origin,
             shared_host: false,
             resident: None,
             selected_canvas: None,
