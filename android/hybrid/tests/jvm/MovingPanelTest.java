@@ -33,23 +33,17 @@ final class MovingPanelTest {
         test.owner(ACTION_DOWN, 300);
         panel.setLayoutSample$main(new double[]{0, 0, 400, 800});
         frame();
-        test.expect(ripple().getTargetId() == 3 && layer.getTranslationY() == 0 && layer.getClipBounds() == null,
+        test.expect(ripple().getTargetId() == 3 && layer.getTranslationY() == 0,
                 "a panel that grows below its button changed the ripple");
         panel.setLayoutSample$main(new double[]{30, 20, 400, 800});
         frame();
         test.expect(ripple().getTargetId() == 3 && layer.getTranslationX() == 30 && layer.getTranslationY() == 20,
                 "the ripple stayed where the button was: " + layer.getTranslationX() + "," + layer.getTranslationY());
-        panel.setClipEnabled(true);
-        panel.setClipW(400);
-        panel.setClipH(700);
-        panel.setLayoutSample$main(new double[]{30, 20, 400, 600});
-        frame();
-        test.expect(new android.graphics.Rect(0, 0, 400, 600).equals(layer.getClipBounds()),
-                "the ripple left the panel that cuts its button: " + layer.getClipBounds());
         test.owner(ACTION_CANCEL, 300);
         test.owner(ACTION_DOWN, 300);
-        frame();
-        test.expect(layer.getTranslationX() == 0 && layer.getClipBounds() == null, "the next ripple began at the last one's place");
+        // In a list the wave starts when the finger lifts.
+        test.owner(ACTION_UP, 300);
+        test.expect(layer.getTranslationX() == 0, "the next ripple began at the last one's place");
     }
 
     private void frame() {

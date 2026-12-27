@@ -11,7 +11,6 @@ import exact.android.images.ImageStore
 import java.time.Duration
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -87,6 +86,10 @@ class PressClipTest {
             view.draw(Canvas(image))
             shadowOf(activity.mainLooper).idleFor(Duration.ofSeconds(1))
         }
+        lit(*points)
+    }
+
+    private fun lit(vararg points: Triple<Int, Int, Boolean>) {
         for ((x, y, lit) in points) assertEquals("($x, $y)", lit, image.getPixel(x, y) != Color.TRANSPARENT)
     }
 
@@ -106,21 +109,19 @@ class PressClipTest {
     }
 
     /** As a drawer does: the tap makes the page inert, and the page moves aside or the drawer covers it. */
-    private fun tapThenMove(change: () -> Unit) {
-        press(60f, 30f)
-        page.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 60f, 30f, 0))
+    private fun tapThenMove(x: Float = 60f, y: Float = 30f, change: () -> Unit) {
+        press(x, y)
+        page.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, x, y, 0))
         for (node in scene.nodes.values) node.inert = true
         change()
         page.onSceneUpdated()
-        shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(50))
         image.eraseColor(Color.TRANSPARENT)
         page.draw(Canvas(image))
     }
 
     @Test fun theHighlightMovesWithAPageThatItsTapMadeInert() {
         tapThenMove { scene.nodes.getValue(1).x = 80f }
-        assertEquals(Color.TRANSPARENT, image.getPixel(60, 30))
-        assertNotEquals(Color.TRANSPARENT, image.getPixel(140, 30))
+        lit(Triple(60, 30, false), Triple(140, 30, true))
     }
 
     @Test fun aBoxThatCoversTheButtonCoversTheHighlight() {
@@ -129,6 +130,99 @@ class PressClipTest {
             scene.roots = intArrayOf(1, 6)
         }
         assertEquals(Color.WHITE, image.getPixel(60, 30))
+    }
+
+    @Test fun aCoverEndsTheHighlightOfARowThatItsListCuts() {
+        // The row reaches past the end of the cover, but its list does not show it there.
+        scene.nodes.getValue(5).height = 80f
+        tapThenMove(60f, 160f) {
+            node(6, 0, 0f, 0f, 200f, 200f).bgColor = Color.WHITE
+            scene.roots = intArrayOf(1, 6)
+        }
+        assertEquals(Color.WHITE, image.getPixel(60, 160))
+    }
+
+    @Test fun aListThatStandsStillCutsTheHighlightWhereItsRowIsNow() {
+        tapThenMove(60f, 160f) { scene.nodes.getValue(5).y = -5f }
+        lit(Triple(60, 117, false), Triple(60, 123, true), Triple(60, 152, true), Triple(60, 157, false))
+    }
+
+    @Test fun theCornersOfACardStayBehindWhenItsButtonLeavesThem() {
+        tapThenMove { scene.nodes.getValue(3).y = 40f }
+        lit(Triple(60, 45, false), Triple(12, 52, true), Triple(107, 52, true), Triple(60, 88, true))
+    }
+
+    @Test fun aPageThatBeginsToCutItsButtonCutsTheHighlight() {
+        tapThenMove {
+            scene.nodes.getValue(1).run {
+                clipEnabled = true
+                clipW = 80f
+                clipH = 200f
+            }
+        }
+        lit(Triple(75, 30, true), Triple(85, 30, false))
+    }
+
+    /** Draw the page at [factor] of its size about its middle, as the engine's sample does. */
+    private fun scalePage(factor: Float) {
+        fun map(name: String) = GestureController::class.java.getDeclaredField(name).run {
+            isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            get(page.gestures) as MutableMap<Int, Any>
+        }
+        map("photos")[1] = 1
+        map("transforms")[1] = GestureController.TransformState().apply {
+            scale = factor
+            scaleY = factor
+        }
+    }
+
+    @Test fun theHighlightShrinksWithItsPage() {
+        tapThenMove { scalePage(0.5f) }
+        lit(Triple(53, 60, false), Triple(57, 70, true), Triple(80, 57, true), Triple(103, 70, true), Triple(107, 60, false), Triple(80, 77, false))
+    }
+
+    @Test fun theHighlightGrowsWithAPageThatWasSmallAtThePress() {
+        scalePage(0.5f)
+        press(80f, 65f)
+        expect(page, Triple(53, 60, false), Triple(57, 70, true), Triple(103, 70, true), Triple(80, 77, false))
+        page.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_CANCEL, 80f, 65f, 0))
+        // The card cuts its button, so let the button show whole.
+        scene.nodes.getValue(2).clipEnabled = false
+        tapThenMove(80f, 65f) { scalePage(1f) }
+        lit(Triple(8, 30, false), Triple(12, 30, true), Triple(107, 30, true), Triple(112, 30, false), Triple(60, 52, false))
+    }
+
+    @Test fun theCircleOfAToggleStaysOnItWhenItsPageShrinks() {
+        scene.nodes.getValue(1).children = intArrayOf(6)
+        node(6, 1, 30f, 30f, 20f, 20f).run {
+            kind = KIND_CHECKBOX
+            flags = FLAG_PRESSABLE
+        }
+        tapThenMove(40f, 40f) { scalePage(0.5f) }
+        // The circle of 40 is now one of 20 about (70, 70).
+        lit(Triple(62, 70, true), Triple(78, 70, true), Triple(70, 62, true), Triple(70, 78, true), Triple(57, 70, false), Triple(83, 70, false))
+    }
+
+    @Test fun theHighlightOfALinkStaysOnItWhenItsPageShrinks() {
+        scene.nodes.getValue(1).children = intArrayOf(6)
+        val paragraph = node(6, 1, 20f, 20f, 160f, 40f)
+        paragraph.children = intArrayOf(7, 8)
+        // Spaces leave no ink, and these do not break.
+        for ((id, length) in listOf(7 to 4, 8 to 12)) node(id, 6, 0f, 0f, 0f, 0f).text = "\u00a0".repeat(length)
+        for (id in 6..8) scene.nodes.getValue(id).run {
+            kind = KIND_TEXT
+            fontSize = 20f
+        }
+        scene.nodes.getValue(8).flags = FLAG_PRESSABLE
+        page.draw(Canvas(image))
+        val hit = hitTestScene(scene, 0, { null }, 60f, 30f)
+        tapThenMove { scalePage(0.5f) }
+        assertEquals(8, hit.pressableId)
+        val left = (50f + hit.pressableX / 2f).toInt()
+        val right = (50f + (hit.pressableX + hit.pressableW) / 2f).toInt()
+        val y = (50f + (hit.pressableY + hit.pressableH / 2f) / 2f).toInt()
+        lit(Triple(left - 3, y, false), Triple(left + 3, y, true), Triple(right - 3, y, true), Triple(right + 3, y, false))
     }
 
     @Test fun aWholeNewSceneKeepsTheHighlight() {
@@ -158,6 +252,7 @@ class PressClipTest {
             scaleY = 2f
         }
         ripple.pressNode(scene, scene.nodes.getValue(3), hitTestScene(scene, 0, { null }, 60f, 30f), Color.RED, turned)
+        ripple.follow(scene, 0, 200f) { id -> turned.takeIf { id == 3 } }
         // The button stands on its end now, from y = -70 to 130, and the card ends at 110.
         expect(frame, Triple(60, 100, true), Triple(60, 5, false), Triple(60, 115, false), Triple(25, 60, true), Triple(105, 60, false))
     }

@@ -279,21 +279,9 @@ class ExactCanvasView(
         ax.scrolled(node)
     }
 
-    private fun shownAt(node: SceneNode) = FieldPlacement().takeIf {
-        it.resolve(scene, node, renderRootOverride, density, gestures::transformFor)
-    }
-
-    /** The ripple draws on a layer of its own over the page, so it follows its button here and ends once a box covers that. */
+    /** The ripple draws on a layer of its own over the page. */
     private fun followRipple() {
-        val node = scene.nodes[ripple.targetId] ?: return
-        val at = shownAt(node) ?: return ripple.cancel()
-        val x = at.x + node.shownWidth * at.scale
-        val y = at.y + node.shownHeight * at.scaleY
-        val covered = scene.coveredByLaterSibling(
-            node.id, minOf(at.x, x), minOf(at.y, y), maxOf(at.x, x), maxOf(at.y, y),
-            gestures::transformFor, height / density, rootOverride = renderRootOverride,
-        )
-        if (covered) ripple.cancel() else ripple.follow(at)
+        if (ripple.targetId != 0) ripple.follow(scene, renderRootOverride, height / density, gestures::transformFor)
     }
 
     internal fun commitGesture(id: Int, kind: Int, payload: String) {
@@ -1198,8 +1186,8 @@ class ExactCanvasView(
                         hits,
                         primitives.contentColour(scene, pressed, ink()),
                         gestures.transformFor(downTargetId),
-                        shownAt(pressed),
                     )
+                    followRipple()
                 }
                 return true
             }
