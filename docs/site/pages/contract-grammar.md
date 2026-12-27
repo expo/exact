@@ -259,7 +259,7 @@ source-line = ( "url" STRING
 | Line | Meaning |
 | --- | --- |
 | `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). |
-| `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. Web only. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
+| `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. Web, iOS and macOS only. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
 | `origin serving` | Lets `url` be a path on the server that serves the app. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
 | `header "Name" "value"` | A request header. `{id}` inserts a parameter, and `{secret:name}` a stored secret. |
@@ -1766,7 +1766,8 @@ These events end a drag that resizes or moves an element:
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `dragstart`, `dragend` | A `link` with `draggable` and `dataTransfer` | | | iOS, macOS, Android, Linux |
+| `dragstart` | A `link` with `draggable` and `dataTransfer` | | | iOS, macOS, Android, Linux |
+| `dragend` | A `link` with `draggable` and `dataTransfer` | | `DragEvent`, with only `types` and [`dropEffect`](interactions.md#drag-and-drop) filled in | iOS, macOS, Android, Linux. Only Linux sends the record. |
 | `dragenter`, `dragover`, `dragleave` | Any element | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. The web sends `dragenter` and `dragleave` for a drag that an element with `drop` takes, and refuses `dragover`. |
 | `drop` | An element with `dropAccept` | | `DragEvent` | iOS, macOS, Android. Linux needs a drag source in the same app. On the web `dropAccept` is optional and [names files, text or links](interactions.md#drag-and-drop), and an action that takes the record needs a module that picks files, unless the element takes only text or links. |
 | `reorderdrop` | A vertical virtualized `list` | `item: string`, `before: string?` | `ReorderEvent` | All five |
@@ -1835,8 +1836,8 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `timeupdate` | `video`, `audio` | `currentTime: number` | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `durationchange` | `video`, `audio` | `duration: number` | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `fullscreenchange` | The element entering or leaving full screen | `fullscreen: bool` | Web |
-| `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web and standalone iOS and macOS on a `video` with a `src` |
-| `pictureinpictureerror` | `video`, `image` | `message: string` | Web and standalone iOS and macOS on a `video` with a `src` |
+| `enterpictureinpicture`, `leavepictureinpicture` | `video`, `image` | | Web, Android and standalone iOS and macOS on a `video` with a `src` |
+| `pictureinpictureerror` | `video`, `image` | `message: string` | Web, Android and standalone iOS and macOS on a `video` with a `src` |
 | `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack`, `stop` | `video` or `audio` with `metadata` | Record: `MediaSessionActionDetails` | None yet |
 | `midimessage` | Any element | Record: `MIDIMessageEvent` | None yet |
 
@@ -2060,7 +2061,7 @@ The fields of each record, in order, with each field's Contract type.
 | `DOMRectReadOnly` | `x: number`, `y: number`, `width: number`, `height: number`, `top: number`, `right: number`, `bottom: number`, `left: number` |
 | `IntersectionObserverEntry` | `isIntersecting: bool`, `intersectionRatio: number` |
 | `KeyboardGeometryEvent` | `height: number` |
-| `DragEvent` | `offsetX: number`, `offsetY: number`, `files: Picked[]` (on `drop` only), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `types: string[]`, `items: DragDataItem[]` |
+| `DragEvent` | `offsetX: number`, `offsetY: number`, `files: Picked[]` (on `drop` only), `shiftKey: bool`, `ctrlKey: bool`, `altKey: bool`, `metaKey: bool`, `clientX: number`, `clientY: number`, `types: string[]`, `items: DragDataItem[]`, `dropEffect: string` (`"none"`, `"copy"` or `"move"`) |
 | `DragDataItem` | `index: number`, `type: string`, `data: string` |
 | `ReorderEvent` | `from: string`, `to: string` |
 | `ListActionEvent` | `keys: string[]` |
@@ -2287,7 +2288,7 @@ and returns immediately.
 | `load(id)` | Loads a `video` or `audio` again. | None yet |
 | `fastSeek(id, seconds)` | Moves a `video` or `audio` to a time, each time it runs. A paused one stays paused. | Web, standalone iOS, Android. Standalone macOS on a `video`. |
 | `requestFullscreen(id)` | Asks the browser to show an element full screen. Call it from a press. To [keep custom video controls visible](migrate.md#keep-custom-video-controls-in-full-screen-on-the-web), pass the container's ID. | Web |
-| `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web and standalone iOS and macOS on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
+| `requestPictureInPicture(id[, presentation=, title=, width=, height=])`, `exitPictureInPicture()` | Opens and closes a floating picture. For an `image`, the grammar accepts `presentation="window"` or `"panel"`. The other options require `presentation=`. | Web, Android and standalone iOS and macOS on a [`video`](../../@main/web/INTERACTIONS.md#float-a-video) with a `src`, without options |
 | `playSound(src[, at=, gain=, group=, playbackRate=, pan=, loop=])`, `playSounds(hits)` | Plays one or more declared WAV files. `loop=true` repeats one until it is stopped or its page is left. On the web they need a user gesture first. `at` is in milliseconds on the `performanceNow()` clock. | Web, standalone iOS, macOS and Android |
 | `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`, `stopSounds([group=])` | Glides to a new gain, playback rate or pan over `ramp` milliseconds (default 20), or stops playing and waiting voices. Omit `group` for all voices. | Web, standalone iOS, macOS and Android |
 | `requestMIDIAccess()`, `sendMIDI(output, bytes[, at=])` | Asks for MIDI devices, and sends to one. Both need the `device.midi` grant. | None yet |

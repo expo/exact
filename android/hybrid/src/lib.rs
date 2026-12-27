@@ -67,6 +67,8 @@ mod material;
 mod measure;
 #[cfg(all(exact_native, exact_native_views))]
 pub mod native_views;
+#[cfg(exact_video_picture)]
+mod picture;
 #[cfg(all(exact_native, exact_android_placement))]
 mod placement;
 #[cfg(all(exact_native, any(exact_video, exact_audio)))]
@@ -334,7 +336,8 @@ pub struct Session {
         exact_field_commands,
         exact_android_frames,
         exact_media_seek,
-        exact_motion_transaction
+        exact_motion_transaction,
+        exact_video_picture
     ))]
     host_commands: Vec<exact_core_engine::HostCommand>,
     /// The scene to encode shows its changes without a transition.
@@ -673,7 +676,8 @@ impl Session {
                 exact_field_commands,
                 exact_android_frames,
                 exact_media_seek,
-                exact_motion_transaction
+                exact_motion_transaction,
+                exact_video_picture
             ))]
             host_commands: Vec::new(),
             #[cfg(exact_motion_transaction)]

@@ -18,6 +18,20 @@ pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
     map.select_native_scroll_views(plan, "macos", inspect);
 }
 
+/// The warning for an app whose `persist` states macOS neither saves nor reads.
+pub fn unsaved(plan: &Plan) -> Option<&'static str> {
+    (plan.app_id.is_empty() && plan.root_settings_required()).then_some(
+        "macOS saves a `persist` state only for an app with an `app.id`. This app has none, so each launch starts from the declared value, and the app is not told. Give it one in app.json, as in `{ \"app\": { \"id\": \"com.example.notes\", \"name\": \"Notes\" } }`.",
+    )
+}
+
+/// Prints that warning for a development app's first generation. A later one is a rebuild.
+pub(crate) fn warn_unsaved(plan: &Plan, generation: Option<u64>) {
+    if let Some(message) = unsaved(plan).filter(|_| generation.is_none_or(|id| id == 1)) {
+        eprintln!("exact dev (macOS) warning: {message}");
+    }
+}
+
 /// One structured macOS target admission refusal with actionable guidance.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MacosAdmissionRefusal {
@@ -340,7 +354,7 @@ pub(super) fn plan_refusals(
     }
     // A manifest that does not read is no fault of a stream: the build refuses it by itself.
     let streams = contract::Manifest::read(app_dir).ok();
-    let streams = streams.and_then(|m| m.native_streams(plan, !is_origin).err());
+    let streams = streams.and_then(|m| m.native_streams(plan, !is_origin, true).err());
     out.extend(streams.map(|message| keyed("event_streams", message)));
     if is_origin {
         out.extend(check_list_placement(plan, false).err());
