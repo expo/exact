@@ -1253,7 +1253,7 @@ pub(crate) fn wire(
             ] {
                 row = select_template(&row, choice, taken);
             }
-            script.push_str(&row);
+            script.push_str(&crate::list_window::reveal(plan, row));
             script.push_str("return seek;})();\n");
         }
         if selection.reveal_end {

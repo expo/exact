@@ -868,6 +868,11 @@ fn runtime_for(
             hooks.window_margin.1,
             hooks.exits,
         );
+        let edge = if hooks.window_across {
+            reach::across(&edge)
+        } else {
+            edge
+        };
         out = edge + &out;
         out.push_str("if(row.event[1]==='Edge'){");
         out.push_if(multi, "n._eventRun=row.press;");
