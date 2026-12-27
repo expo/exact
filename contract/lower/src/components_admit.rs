@@ -32,8 +32,8 @@ const BODY_TAGS: &[&str] = &[
 /// A use can share a body under these parents. Section containers lower to
 /// a `view` whose semantic tag leaves child lowering unchanged.
 const PLAIN: &[&str] = &[
-    "view", "column", "row", "button", "main", "header", "section", "nav", "article", "aside",
-    "footer", "fieldset", "legend",
+    "view", "column", "row", "button", "link", "main", "header", "section", "nav", "article",
+    "aside", "footer", "fieldset", "legend",
 ];
 /// What a body's root may be: its own lowering then reads `parent_tag` only to ask
 /// whether it is a paragraph, which no use under a [`PLAIN`] container is in.

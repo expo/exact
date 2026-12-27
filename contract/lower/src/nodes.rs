@@ -484,6 +484,13 @@ impl Lowerer<'_> {
                             span: a.span,
                         });
             }
+            if let Some(a) = expanded.iter().find(|a| a.name == "truncationchange") {
+                return Err(LowerError {
+                    id: "lower-attr-tag",
+                    message: "`truncationchange` on an inline `text` run: the whole paragraph is cut, not a run of it. Put it on the paragraph".into(),
+                    span: a.span,
+                });
+            }
         }
         // @ref LLP 1055.000 D4 — an `svg` inside an `svg` is a viewport.
         // Inside an `svg`, `svg` is a viewport and `text` is SVG text

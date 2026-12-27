@@ -1,5 +1,5 @@
 use crate::compiled_components::{
-    boot, compare, compile_both_source, find_by_test_id, snap_tree, NodeSnap, Outcome, PropId,
+    boot, compare, compile_both_source, find_by_test_id, snap_tree, NodeSnap, Outcome, Plan, PropId,
 };
 
 #[test]
@@ -308,6 +308,109 @@ fn a_call_with_a_key_checks_the_colors_it_supplies() {
                 (5, col),
                 "{card}\n{refused}"
             );
+        }
+    }
+}
+
+/// Two nested calls read a derive of the component around them. Eight calls of another component
+/// leave every body shared, and each derive still comes before what reads it.
+#[test]
+fn nested_calls_read_their_parents_derive_beside_other_shared_calls() {
+    let page = |pads: usize| {
+        format!(
+            r#"component App:
+  state name = "a"
+  view:
+    column:
+{}      column testId="outer":
+        Outer(name=name)
+        Outer(name="z")
+component Outer(name: string):
+  derive label = name + "!"
+  view:
+    column:
+      Inner(words=label + "1")
+      Inner(words=label + "2")
+component Inner(words: string):
+  derive shown = words + words
+  view:
+    column:
+      text shown
+      text `${{shown}}x`
+component Pad:
+  view:
+    text "pad"
+"#,
+            "      Pad()\n".repeat(pads)
+        )
+    };
+    let shown = |pads: usize, tier: contract::ComponentTier| {
+        let plan = contract::compile_at_tier(&page(pads), tier).unwrap();
+        let runner = boot(Plan::decode(&plan.encode()).unwrap()).unwrap();
+        let mut stack = vec![find_by_test_id(&runner, "outer").unwrap()];
+        let mut texts = Vec::new();
+        while let Some(view) = stack.pop() {
+            let node = runner.kernel().node(view).unwrap();
+            texts.extend(node.props.str(PropId::Text).map(str::to_owned));
+            stack.extend(node.children().iter().rev());
+        }
+        texts
+    };
+    use contract::ComponentTier::{Defs, Frames, Inline};
+    for pads in [0, 8] {
+        for tier in [Inline, Defs, Frames] {
+            assert_eq!(
+                shown(pads, tier),
+                [
+                    "a!1a!1", "a!1a!1x", "a!2a!2", "a!2a!2x", "z!1z!1", "z!1z!1x", "z!2z!2",
+                    "z!2z!2x"
+                ],
+                "{pads}"
+            );
+        }
+    }
+}
+
+/// The whole row takes the press, in the link's colour, whether a component or a direct text
+/// names it. The author's `display` and `align-self` still apply.
+#[test]
+fn a_link_named_by_a_component_looks_and_measures_as_one_named_by_text() {
+    use exact_kernel_style::{style::roles::role, ColorValue};
+    let label = "component Label(name: string):\n  view:\n    text name\n";
+    let held = "component Label(name: string):\n  state shown = name\n  view:\n    text shown\n";
+    for (attrs, width) in [
+        ("", Some(320.)),
+        (" display=\"flex\"", Some(320.)),
+        (" display=\"grid\"", Some(320.)),
+        (" align-self=\"flex-start\"", None),
+    ] {
+        let link = |name: &str| {
+            let page = format!(
+                "component App:\n  view:\n    column width=320:\n      link href=\"https://a.test/\" testId=\"link\"{attrs}:\n        {name}\n"
+            );
+            let runner = boot(contract::compile(&page).unwrap_or_else(|e| panic!("{page}\n{e}")));
+            let mut runner = runner.unwrap();
+            let offer = super::super::exact_runner::Offer::definite(800.0, 600.0);
+            let root = runner.roots()[0];
+            runner.kernel_mut().compute_layout(root, offer).unwrap();
+            let key = runner.kernel().find_by_test_id("link")[0];
+            let node = runner.kernel().node_by_key(key).unwrap();
+            assert_eq!(
+                node.style.text_color,
+                ColorValue::Role(role("LinkText").unwrap())
+            );
+            (node.frame.width, snap_tree(&runner))
+        };
+        let direct = link("text \"Some words\"");
+        match width {
+            Some(width) => assert_eq!(direct.0, width, "{attrs}"),
+            None => assert!(direct.0 < 320., "{attrs}"),
+        }
+        for component in [label, held] {
+            for key in ["", " key=1"] {
+                let call = format!("Label(name=\"Some words\"){key}\n{component}");
+                assert_eq!(link(&call), direct, "{attrs} {call}");
+            }
         }
     }
 }

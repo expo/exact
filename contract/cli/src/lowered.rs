@@ -1289,7 +1289,7 @@ fn compile_file_as_shared<'a>(
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
         web_target,
-        reserve_literals: false,
+        reserved_routes: None,
         declared_views: declared_views.clone(),
         stop: cx.retention.as_ref().map(|r| r.stop),
         keep_design_scan: cx.retention.is_some(),
@@ -1320,12 +1320,15 @@ fn compile_file_as_shared<'a>(
             } else {
                 &checked
             };
-            // With the option, a listed page also reserves its URL.
-            let option = |m: &serde_json::Value| m["web_routes"]["reserved_literals"] == true;
-            lower_options.reserve_literals = web_target && manifest.is_some_and(option)
-                || contract_types::routes::shared_urls(lower_ref.file, false).is_some();
-            if lower_options.reserve_literals {
-                contract_types::routes::check_reserved_paths(file, &checked.expanded.root)
+            use contract_types::routes;
+            let listed = lower_ref.file;
+            lower_options.reserved_routes = routes::listed_table(listed).filter(|table| {
+                routes::shares_pages(table, |route, capture, value| {
+                    routes::capture_admits(listed, route, capture, value)
+                }) || routes::shared_urls(listed, false).is_some()
+            });
+            if let Some(table) = &lower_options.reserved_routes {
+                routes::check_reserved_paths(file, table, &checked.expanded.root)
                     .map_err(CompileError::from)?;
             }
             contract_lower::lower_admitted_with_options(

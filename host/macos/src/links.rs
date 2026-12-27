@@ -528,7 +528,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
             );
             let accept = optional(
                 selected.archive_plan.geometry_observers && !selected.worker_engine,
-                ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT",
+                ", acceptRun: kind == EXACT_GEOMETRY_RESIZE || kind == EXACT_GEOMETRY_INTERSECT || kind == EXACT_GEOMETRY_TRUNCATION",
             );
             // The host keeps an answer to the engine until it takes it.
             let plan = &selected.archive_plan;
