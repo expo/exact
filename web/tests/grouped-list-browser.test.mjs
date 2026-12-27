@@ -1307,11 +1307,11 @@ test('the line starts at the title after artwork and one zero border hides one l
 
 test('a row that is a link underlines nothing, shows its focus and takes a press on its badge', async () => {
   await routed('counts', async () => {
-    // The card clips the part of a focus ring outside the row.
+    // The card clips the part of a focus ring outside the row. WebKit has the widest ring, 3 px.
     const links = await page.evaluate(`[...document.querySelectorAll('a')].map(link=>{
       const style=getComputedStyle(link), before=style.textDecorationLine;
       link.focus({focusVisible:true});
-      const inside=parseFloat(style.outlineWidth)+parseFloat(style.outlineOffset)<=0;
+      const inside=3+parseFloat(style.outlineOffset)<=0;
       return [link.dataset.testid,before,style.textDecorationLine,style.outlineStyle!=='none',inside];
     })`);
     expect(links.map(([id]) => id)).toEqual(['notes', 'tasks', 'badge', 'own', 'guide', 'swiped']);
