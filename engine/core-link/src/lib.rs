@@ -583,6 +583,7 @@ fn link_product<const EMIT: bool>(
         if has("resource.exactTime")
             || has("resource.exactDelivery")
             || has("resource.exactActivities")
+            || has("resource.placedWidgets")
             || (!terminal_surface && has("resource.exactSurface"))
             || activity
         {

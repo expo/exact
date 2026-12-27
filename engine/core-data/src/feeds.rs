@@ -135,11 +135,13 @@ impl Feeds {
         }
     }
 
-    /// A read that the server may be holding.
-    pub fn held(&self) -> Option<usize> {
+    /// Cancel a held read or one that the page has yet to send, including
+    /// a resource whose condition first became true in the background.
+    pub fn held(&self, queued: impl Fn(usize) -> bool) -> Option<usize> {
+        self.hidden.then_some(())?;
         self.rows
             .iter()
-            .find(|row| row.held)
+            .find(|row| row.held || queued(row.resource))
             .map(|row| row.resource)
     }
 

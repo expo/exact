@@ -268,22 +268,24 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       return entry.impl[op](args[0], signal);
     });
     /*}else{*//*}waits*/
+    // Calls take turns. A cancelled call may never settle, so it gives up its turn at once.
     /*login{*/const login = extension === "app" && options.login?.();
-    /*}else{*//*}login*/const run = callQueue.then(async () => {
+    /*}else{*//*}login*/const turn = callQueue, run = turn.then(async () => {
+      // app.ts can give up on this call while it is queued, or while its package loads.
+      signal?.throwIfAborted();
       /*login{*/if (login) login.signal.throwIfAborted();
       /*}else{*//*}login*/const entry = await ensure(extension);
       /*login{*/if (login) login.signal.throwIfAborted();
       /*}else{*//*}login*/if (!entry || destroyed) throw new Error("module-destroyed");
       const fn = entry.impl?.[op];
       if (typeof fn !== "function") throw new Error(`module-operation-missing: ${extension}.${op}`);
-      // app.ts gave up on this call while it was queued.
       signal?.throwIfAborted();
       return signal ? fn(args[0], signal) : fn(...args);
     });
     /*reads{*/
     // The browser can ask the person before it reads the clipboard. Later calls must not wait for that.
     if (extension === "clipboard" && op === "readText") return run;
-    /*}else{*//*}reads*/callQueue = run.catch(() => {});
+    /*}else{*//*}reads*/callQueue = turn.then(() => signal ? signal.aborted || Promise.race([run, new Promise(done => signal.addEventListener("abort", done, {once: true}))]) : run).catch(() => {});
     return run;
   };
   /*typed{*/

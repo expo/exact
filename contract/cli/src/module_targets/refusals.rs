@@ -23,6 +23,12 @@ pub(crate) struct AppleOnly {
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
         hosts: APPLE,
+        used: exact_core_plan::copy_image_required,
+        site: |sites| sites.copy_image,
+        message: "cannot copy an element with `copyImage`. Replace it with `copyText` to copy a description",
+    },
+    AppleOnly {
+        hosts: APPLE,
         used: exact_core_plan::button_role,
         site: |sites| sites.button_role,
         message: "has no system toolbar buttons. Name the words to show there, such as `-exact-fallback-title=\"Done\"`",

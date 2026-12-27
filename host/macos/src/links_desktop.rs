@@ -286,7 +286,12 @@ pub(crate) fn emit_desktop_links(selected: &SelectedPlan, header: &mut String, s
         @MainActor "cueMacPress(_ host: SessionView, _ event: NSEvent)" => "HapticFeedback.press(host, event)";
     }
     if selected.archive_plan.clipboard_writer {
-        exact_apple_tool::build::clipboard::register(prefix, header, swift);
+        exact_apple_tool::build::clipboard::register(
+            prefix,
+            selected.archive_plan.copy_image,
+            header,
+            swift,
+        );
     } else {
         swift.push_str("func activateClipboardPopover(_: SessionView, _: NSView) {}\n");
         swift.push_str("@inline(__always) func afterClipboardWrites(_: SessionView, _ close: () -> Void) { close() }\n");
@@ -428,6 +433,9 @@ struct NativeGradient {
   @inline(__always) func paint(_ owner: CALayer, dark: Bool) {}
 }
 "#);
+    swift_sources!(swift; selected.share || selected.archive_plan.copy_image => [
+        include_str!("../swift/MountedPicture.swift")
+    ]);
     swift_sources!(swift; selected.share => [
         include_str!("../../../apple/swift/ShareRequest.swift"),
         include_str!("../swift/Share.swift"),

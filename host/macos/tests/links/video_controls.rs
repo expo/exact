@@ -283,6 +283,8 @@ fn only_a_standalone_app_that_hears_its_video_links_the_reports() {
     let stray = app("    column pause=stop:\n      video src=\"https://media.example/clip.mp4\"\n");
     let refusals = admit_plan(&stray, dir.path(), false).unwrap_err();
     assert_eq!(refusals[0].key.as_deref(), Some("handlers.player-target"));
+    let repair = refusals[0].guidance.as_deref();
+    assert_eq!(repair, Some("Put this handler on a `video`."));
 }
 
 #[test]

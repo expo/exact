@@ -88,7 +88,7 @@ const LIVE_ACTIVITIES: &str = "device.live-activities";
 pub(super) const NO_PUSH: &str =
     "Remove device.calls-push. Exact cannot wake the app for a VoIP push. \
     On iOS, use device.calls only for calls while the app is running.";
-const RECORDING: &str = "geolocation.background-updates";
+pub(super) const RECORDING: &str = "geolocation.background-updates";
 /// The provider runs at each start of the process, before a window opens.
 pub const LAUNCH: &str = "app.launch";
 const PURPOSE: &str = "NSLocationWhenInUseUsageDescription";
@@ -117,9 +117,15 @@ pub(super) fn check_provider_requirements(
         if !requires(capability) {
             continue;
         }
-        if target != Target::Ios {
+        let on_android = capability == RECORDING;
+        if target != Target::Ios && !(on_android && target == Target::Android) {
+            let hosts = if on_android {
+                "requires iOS or Android"
+            } else {
+                "is iOS only"
+            };
             return Err(format!(
-                "{capability} is iOS only. Select a provider without {capability} on {}.",
+                "{capability} {hosts}. Select a provider without {capability} on {}.",
                 target.as_str()
             ));
         }

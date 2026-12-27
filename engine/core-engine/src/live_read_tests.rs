@@ -786,7 +786,7 @@ fn focus_does_not_wake_a_hidden_page() {
 
 #[test]
 fn a_page_that_opens_hidden_waits_to_be_seen() {
-    let plan = contract::compile(ROOM).unwrap();
+    let plan = contract::compile(PAIR).unwrap();
     let viewport = Viewport {
         width: 390.,
         height: 844.,
@@ -799,11 +799,17 @@ fn a_page_that_opens_hidden_waits_to_be_seen() {
     app.engine.set_window_visibility(false, true).unwrap();
     app.engine.open("/").unwrap();
     app.draw();
-    let first = app.engine.take_work().remove(0);
-    app.answer(&first, "one");
+    assert!(app.engine.take_work().is_empty());
+    app.press("near");
+    let work = app.engine.take_work();
+    assert_eq!(work.len(), 1);
+    assert!(work[0].url.ends_with("/near"));
     assert!(app.wait(60_000.).is_empty());
     app.engine.set_window_visibility(true, false).unwrap();
-    assert_eq!(app.wait(0.).len(), 1);
+    let back = app.wait(0.);
+    assert_eq!(back.len(), 1);
+    app.answer(&back[0], "one");
+    app.asks_after(1000.);
 }
 
 #[test]
