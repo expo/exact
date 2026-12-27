@@ -9,7 +9,7 @@ mod chain;
 mod visible;
 pub use chain::{NativeBand, NativeReport, NativeSnapshot, ReservedRegion};
 pub(crate) use visible::reads as reads_visible_keys;
-pub use visible::visible_rows;
+pub use visible::{visible_keys_mismatch, visible_rows};
 
 pub(super) type PendingViews = BTreeMap<SlotId, ViewReport>;
 

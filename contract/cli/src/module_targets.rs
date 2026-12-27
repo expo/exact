@@ -352,6 +352,8 @@ fn check_target_with(
                 }
                 let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
                     browser_refusal(target)
+                } else if pkg == local::NOTIFICATIONS && package_reason.is_none() && matches!(slice, "badge" | "push") {
+                    format!("Remove `{name}` from `{pkg}` on `{target}`. {why}")
                 } else if package_reason.is_some() {
                     let names = reached(plan)
                         .filter(|(p, _, _, d)| (*p, *d) == (pkg, digest))

@@ -318,12 +318,12 @@ fn guarded(plan: &Plan, index: usize, property: StyleId, branches: bool, op: Op,
     }
 }
 
-/// A text around at most one live number.
+/// A text around at most two live numbers.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Text {
     pub head: String,
-    /// What stands after the number.
-    pub tail: Option<String>,
+    /// What stands after each number.
+    pub tails: Vec<String>,
     /// The text with a mark for each piece that a guard can keep out of the length. A guard can
     /// choose between texts of one form only.
     pub form: String,
@@ -358,19 +358,19 @@ impl Texts<'_> {
             match source(value.1, &body.origins) {
                 Source::Literal(id) => texts.push(Text {
                     head: plan.str(id).into(),
-                    tail: None,
+                    tails: Vec::new(),
                     form: plan.str(id).into(),
                     mixed: false,
                 }),
                 Source::Digits(Some(n)) => texts.push(Text {
                     head: n.to_string(),
-                    tail: None,
+                    tails: Vec::new(),
                     form: n.to_string(),
                     mixed: false,
                 }),
                 Source::Digits(None) => texts.push(Text {
                     head: String::new(),
-                    tail: Some(String::new()),
+                    tails: vec![String::new()],
                     form: "\0".into(),
                     mixed: false,
                 }),
@@ -380,21 +380,18 @@ impl Texts<'_> {
                     let several = left.len() > 1 && right.len() > 1;
                     for a in &left {
                         for b in &right {
-                            let (head, tail) = match (&a.tail, &b.tail) {
-                                (None, tail) => (format!("{}{}", a.head, b.head), tail.clone()),
-                                (Some(tail), None) => {
-                                    (a.head.clone(), Some(format!("{tail}{}", b.head)))
-                                }
-                                // A reader takes one number.
-                                _ => return None,
-                            };
-                            let form = format!("{}{}", a.form, b.form);
-                            texts.push(Text {
-                                head,
-                                tail,
-                                form,
-                                mixed: several || a.mixed || b.mixed,
-                            });
+                            let mut text = a.clone();
+                            text.tails
+                                .last_mut()
+                                .unwrap_or(&mut text.head)
+                                .push_str(&b.head);
+                            text.tails.extend_from_slice(&b.tails);
+                            if text.tails.len() > 2 {
+                                return None;
+                            }
+                            text.form.push_str(&b.form);
+                            text.mixed |= several || b.mixed;
+                            texts.push(text);
                         }
                     }
                 }
@@ -461,7 +458,7 @@ pub fn record_texts(plan: &Plan, binding: BindingsId, field: &str) -> Vec<(Strin
             active: vec![body],
         };
         let texts = texts.of(&traced, Scope::Binding, value);
-        let whole = texts.into_iter().flatten().filter(|t| t.tail.is_none());
+        let whole = texts.into_iter().flatten().filter(|t| t.tails.is_empty());
         found.extend(whole.map(|t| {
             let certain = t.form == t.head && !t.mixed;
             (t.head, certain)

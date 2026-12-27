@@ -12,7 +12,7 @@ function observeIntersection(node,run){
     if(!r.contains(node))return;
     let root=node.parentElement;
     for(;root&&root!==r;root=root.parentElement){
-      const state=typeof windowLists==="undefined"?null:windowLists.get(root);
+      const state=/*windows{*/windowLists.get(root)/*}else{*/null/*}windows*/;
       if(state&&state.port!==root)continue;
       const {overflowX,overflowY}=getComputedStyle(root);
       if(/auto|scroll|hidden/.test(overflowX)||/auto|scroll|hidden/.test(overflowY))break;

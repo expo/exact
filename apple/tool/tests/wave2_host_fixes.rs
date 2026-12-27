@@ -473,6 +473,8 @@ mod sidebar;
 
 const CHROME_BAR_ITEMS_HARNESS: &str = concat!(
     include_str!("../../glass/ButtonConfiguration.swift"),
+    include_str!("navigation/BackTransition.swift"),
+    include_str!("../../swift/ClockScreen.swift"),
     include_str!("navigation/BarItemScene.swift"),
     include_str!("navigation/BarTitles.swift"),
 );
@@ -493,7 +495,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "UIUserInterfaceIdiom.pad",
     );
     let chrome_src = format!(
-        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n",
+        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         &search[start_place..end_place],
         include_str!("../../swift/ChromeProminence.swift"),
@@ -501,6 +503,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         include_str!("../../system-bars/MenuCommands.swift"),
         include_str!("navigation/BarCommands.swift"),
         include_str!("../../swift/SheetBar.swift"),
+        include_str!("../../system-bars/BarScheme.swift"),
         include_str!("../../swift/BarInk.swift"),
     );
     let tmp = tempfile::tempdir().unwrap();
@@ -566,6 +569,19 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
     let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    seeds.push(if stdout.contains("CHROME_AUTOMATIC_CLOCK") {
+        (
+            "if #available(iOS 27, *) { return inherited }",
+            "",
+            "the bar disabled automatic clock contrast",
+        )
+    } else {
+        (
+            "return under > 0.18 ? .darkContent : .lightContent",
+            "return under > 0.18 ? .lightContent : .darkContent",
+            "a dark page hid the clock on a light strip",
+        )
+    });
     if stdout.contains("PLACED_COMMANDS_PASSED") {
         seeds.extend_from_slice(bar_item_seeds::MENU_SEEDS);
     }

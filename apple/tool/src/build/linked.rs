@@ -330,7 +330,7 @@ fn app_files(app: &Path, inputs: &mut Digests) -> Result<()> {
 
 /// The link packages either the supplied extension or the plans of the declared widgets.
 fn widget_inputs(app: &Path, manifest: &contract::Manifest, inputs: &mut Digests) -> Result<()> {
-    if let Some(name) = manifest.json["host"]["ios"]["widgetBundle"].as_str() {
+    if let Some(name) = widgets::own::folder(manifest) {
         join_confined(app, name).map_err(|e| e.to_string())?;
         return tree(app, Path::new(name), &|_, _| true, inputs);
     }

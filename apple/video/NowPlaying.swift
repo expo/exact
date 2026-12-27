@@ -80,10 +80,13 @@ final class StoryPlayback: NSObject {
       center.addObserver(
         self, selector: #selector(itemChanged), name: AVPlayerItem.timeJumpedNotification,
         object: nil)
-      center.addObserver(
-        self, selector: #selector(itemChanged), name: AVPlayerItem.didPlayToEndTimeNotification,
-        object: nil
-      )
+      // AudioPlayer releases the controls itself, after deciding whether to loop.
+      if player is AVQueuePlayer {
+        center.addObserver(
+          self, selector: #selector(itemChanged), name: AVPlayerItem.didPlayToEndTimeNotification,
+          object: nil
+        )
+      }
       let commands = MPRemoteCommandCenter.shared()
       for command in [commands.playCommand, commands.pauseCommand, commands.togglePlayPauseCommand]
       {
@@ -129,7 +132,7 @@ final class StoryPlayback: NSObject {
     let ended = note.name == AVPlayerItem.didPlayToEndTimeNotification
     DispatchQueue.main.async { [weak self] in
       guard let self, active, let player, player.currentItem === item else { return }
-      // AudioPlayer handles its own completion. A looping video advances to the next item.
+      // A looping video advances to the next item.
       if !ended { return update() }
       guard player.actionAtItemEnd == .pause, player.rate == 0 else { return }
       playing = false

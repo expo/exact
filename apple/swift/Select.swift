@@ -97,7 +97,7 @@ extension SessionView {
     guard let snapshot, let select = views[id] as? SceneSelect, let node = snapshot.node(id) else {
       return
     }
-    select.isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
+    select.isEnabled = node.flags & SceneFlag.disabled == 0
     if let pick = selectPicks[id], select.menu === pick.menu { return }
     let options = snapshot.selectOptions(id)
     let chosen: Int?
@@ -133,7 +133,9 @@ extension SessionView {
           self.selectPicks[id]?.ready = true
           self.take()
         }
-        if !self.deliverSelectValue(id, option.value, completion: finish) {
+        if self.snapshot?.inert(id) != false
+          || !self.deliverSelectValue(id, option.value, completion: finish)
+        {
           DispatchQueue.main.async { finish(false) }
         }
       }

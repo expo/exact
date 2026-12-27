@@ -61,6 +61,8 @@ component App:
 
 You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
+A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. For content that scrolls, use a `scroll`. To remember the choice with `persist`, save the `bool` and not the keyword.
+
 ### Size a component where it is used
 
 A component can let each use set its size. It declares `style: sizing?` and writes `style=[style]` on its one outer element. The use passes a named style.
@@ -228,23 +230,22 @@ component App:
 
 | Host | A line with `white-space="nowrap"` | A text that wraps |
 |---|---|---|
-| iOS, macOS, Linux | shrinks | shrinks |
-| Web | shrinks | keeps its font size and is cut off |
+| Web, iOS, macOS, Linux | shrinks | shrinks |
 | Android, Windows | shrinks | `exact check` refuses `text-fit` |
 
-On iOS, macOS and Linux, a text that wraps shrinks until three things hold:
+A text that wraps shrinks until three things hold:
 
 - It has no more lines than its `line-clamp`.
 - It is no higher than its box, if the box has a `height` or a `max-height`. In a `column` of a fixed height, `min-height=0` on the text lets the column bound it.
 - No word is wider than the box, unless `overflow-wrap` lets a word break.
 
-A text that is still too large at the limit is cut off there. The `text` elements inside a paragraph shrink by the same share as the paragraph. `exact check` refuses `markup` and images in it. The size follows the words, the box and the reader's text size.
+A text that is still too large at the limit is cut off there. The `text` elements inside a paragraph shrink by the same share as the paragraph. iOS, macOS and Linux refuse `markup` and images in it. The size follows the words, the box and the reader's text size.
 
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
 
 The title of a native button can shrink on iOS and macOS, and in part on the web: see [Buttons](controls.md#buttons).
 
-For a web app, choose a `font-size` that fits a text that wraps. `exact check web` names the first such text with a `line-clamp`, a `height` or a `max-height`.
+A browser shrinks only a line that does not wrap ([CSS Text 5](https://drafts.csswg.org/css-text-5/)). For a text that wraps, Exact adds a script to the page. The text then has the largest size that fits even in a browser without `text-fit`. Without scripts it keeps its font size and is cut off.
 
 ### Fit a corner to the box around it
 
@@ -882,7 +883,9 @@ The view is 158px wide. For a lower bound of zero, write `` width=`max(0px, ${ga
 
 To leave a changing gap below the safe area, write `` padding-top=`calc(env(safe-area-inset-top) + ${gap}px)` ``. With a 34px inset and a 7px gap, the scroll view has 41px of top padding. Only 34px counts toward safe-area clearance.
 
-**Limits.** A calculation holds one changing number. If two pixel values change, combine them inside one slot, as in `` width=`calc(50% - ${gap + inset}px)` ``. Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
+Two changing numbers can be added or subtracted if both are in `px`, `rem`, `%` or the same viewport or container unit, as in `` width=`calc(50% - ${gap}px - ${inset}px)` ``.
+
+**Limits.** A calculation holds one changing number, or two that one sum adds in one of those units. Combine others inside one slot, as in `` width=`calc(50% - ${gap + inset + edge}px)` ``. Return the template directly. A string operation such as `.trim()` on the result, or a copy kept in a record or a list, can hide the calculation from the native linker. The app can then pass `exact check` and fail to open.
 
 ## SwiftUI's spacing
 

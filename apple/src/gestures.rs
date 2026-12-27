@@ -997,6 +997,71 @@ pub unsafe extern "C" fn exact_gesture_reorder_step_action(
     true
 }
 
+/// A gesture owns the transform during a drag and on the way to its next target.
+/// A property without its own timing keeps the platform spring.
+///
+/// # Safety
+/// `raw` must be a live session and `row` a readable scene transform.
+#[cfg(exact_native)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_gesture_set_transitions(
+    raw: *mut c_void,
+    node: u64,
+    row: *const exact_scene::Transform,
+) -> bool {
+    use exact_motion::{native, TimingFunction, Transition, TransitionProperty, Transitions};
+    let session = gesture_session!(mut raw, row);
+    let row = &*row;
+    let spring = Transition::new(
+        TransitionProperty::All,
+        0.,
+        TimingFunction::Spring(PlatformFeel::ios().spring),
+    );
+    let mut list = Transitions(vec![spring]);
+    // A bound `none` keeps the bits of the active list and disables every curve.
+    let none = row.scale_timing.curve == u32::MAX;
+    for (bit, prop, t) in [
+        (4, Property::Translate, row.translate_timing),
+        (1, Property::Scale, row.scale_timing),
+        (128, Property::Rotate, row.rotate_timing),
+    ] {
+        let property = TransitionProperty::Property(prop);
+        if none {
+            list.0.push(Transition {
+                property,
+                ..Transition::INITIAL
+            });
+            if let Some(value) = session
+                .engine
+                .target(node, prop)
+                .filter(|_| session.engine.is_active(node, prop))
+            {
+                // A held value stays with the finger.
+                if session.engine.snap(node, prop, value).is_err() {
+                    return false;
+                }
+            }
+        } else if row.transitions & bit != 0 {
+            let parameters = if t.curve == 5 {
+                [t.stiffness, t.damping, t.mass, 0.]
+            } else {
+                [t.x1, t.y1, t.x2, t.y2]
+            };
+            let Some(clock) = native::transition(
+                property,
+                t.curve as i32,
+                t.duration.into(),
+                t.delay.into(),
+                parameters.map(f64::from),
+            ) else {
+                return false;
+            };
+            list.0.push(clock);
+        }
+    }
+    session.engine.set_transitions(node, list).is_ok()
+}
+
 /// Feeds an authored style change into the gesture engine (`0=Translate,1=Scale,2=Rotate,3=Opacity,4=Height`).
 ///
 /// # Safety
