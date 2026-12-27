@@ -59,6 +59,8 @@ enum RegisteredProgram {
         gesture_id: GestureId,
         program: SingleProgram,
         active: Option<ActiveSingle>,
+        /// The place that the last swipe measured from. Zero for every other program.
+        origin: f64,
     },
     TransformPair {
         id: ProgramId,
@@ -88,6 +90,8 @@ pub struct GestureRuntime {
     by_gesture: BTreeMap<GestureId, ProgramId>,
     feel: Option<PlatformFeel>,
     reorder: super::reorder::ReorderSession,
+    /// By node, where a swipe with `commit=` left its element and the authored place it left.
+    swiped: BTreeMap<u64, [f64; 2]>,
 }
 
 impl GestureRuntime {
@@ -126,7 +130,8 @@ impl GestureRuntime {
         })
     }
 
-    /// Whether `pid` is a swipe with `cancel-press=knee` that commits if it is released at `x`.
+    /// Whether `pid` is a swipe with `cancel-press=knee` that commits if it is released with its
+    /// element translated to `x`.
     pub(super) fn knee_takes_press(&self, pid: ProgramId, x: f64) -> bool {
         matches!(self.programs.get(&pid), Some(RegisteredProgram::Single {
             program: SingleProgram {
@@ -134,8 +139,9 @@ impl GestureRuntime {
                 release: ReleaseRule::CommitThreshold { threshold, direction, .. },
                 ..
             },
+            origin,
             ..
-        }) if direction.commits(x, *threshold))
+        }) if direction.commits(x - origin, *threshold))
     }
 
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical detent sheet with
@@ -315,6 +321,7 @@ impl GestureRuntime {
                         gesture_id: gid,
                         program: p,
                         active: None,
+                        origin: 0.0,
                     },
                 );
             }
@@ -447,6 +454,7 @@ impl GestureRuntime {
             self.unregister_into(pid, engine, &mut out);
         }
         let _ = self.arena.detach_node(node);
+        self.swiped.remove(&node);
         out
     }
 
@@ -597,8 +605,15 @@ impl GestureRuntime {
                 id,
                 program,
                 active,
+                origin,
                 ..
-            } => apply_single_event(*id, program, active, ev, now_s, engine, out),
+            } => {
+                let place = SwipePlace {
+                    origin,
+                    swiped: &mut self.swiped,
+                };
+                apply_single_event(*id, program, active, place, ev, now_s, engine, out)
+            }
             RegisteredProgram::TransformPair {
                 id,
                 pan_id,
@@ -631,10 +646,37 @@ impl GestureRuntime {
     }
 }
 
+/// Where a swipe measures from: the authored translation of its element. A swipe with `commit=`
+/// writes its own target, so the authored place stays here until the app writes another one.
+struct SwipePlace<'a> {
+    origin: &'a mut f64,
+    swiped: &'a mut BTreeMap<u64, [f64; 2]>,
+}
+
+impl SwipePlace<'_> {
+    /// The authored place now. It can change while a finger holds the element.
+    fn authored(&self, program: &SingleProgram, engine: &Engine) -> f64 {
+        if !program.is_swipe() {
+            return 0.0;
+        }
+        let target = engine
+            .target(program.node, program.property)
+            .map_or(0.0, |v| {
+                read_bound_scalar(program.property, program.channel, v)
+            });
+        match self.swiped.get(&program.node) {
+            Some(&[left, authored]) if left == target => authored,
+            _ => target,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn apply_single_event(
     pid: ProgramId,
     program: &SingleProgram,
     active: &mut Option<ActiveSingle>,
+    place: SwipePlace<'_>,
     ev: GestureEvent,
     now_s: f64,
     engine: &mut Engine,
@@ -666,7 +708,9 @@ fn apply_single_event(
                     property: program.property,
                 });
             };
-            let caught_scalar = read_bound_scalar(program.property, program.channel, start.value);
+            *place.origin = place.authored(program, engine);
+            let caught_scalar =
+                read_bound_scalar(program.property, program.channel, start.value) - *place.origin;
             let committed_rest = matches!(
                 program.release,
                 ReleaseRule::CommitThreshold {
@@ -708,7 +752,7 @@ fn apply_single_event(
                 node: program.node,
                 property: program.property,
                 kind: GestureEventKind::Began,
-                committed_target: None,
+                committed_target: program.is_swipe().then(|| Value::new(*place.origin, 0.0)),
                 committed: false,
                 velocity: [0.0, 0.0],
             });
@@ -751,7 +795,12 @@ fn apply_single_event(
                     out,
                 );
                 a.last_presented_scalar = presented;
-                patch_bound_scalar(program.property, program.channel, a.caught_value, presented)
+                patch_bound_scalar(
+                    program.property,
+                    program.channel,
+                    a.caught_value,
+                    *place.origin + presented,
+                )
             };
             let _ = engine.update_hold(a.token, now_s, next_val)?;
             out.push(GestureProgramEvent::Lifecycle {
@@ -858,7 +907,9 @@ fn apply_single_event(
             };
 
             // Preflight before updating Engine target atomically!
-            let committed_val = if let Some(target_scalar) = new_scalar_target {
+            let authored = place.authored(program, engine);
+            let committed_val = if let Some(distance) = new_scalar_target {
+                let target_scalar = authored + distance;
                 let base_target = engine
                     .target(program.node, program.property)
                     .unwrap_or(a.caught_value);
@@ -879,6 +930,11 @@ fn apply_single_event(
                         value: target_val,
                         velocity: None,
                     })?;
+                    if program.is_swipe() && committed {
+                        place.swiped.insert(program.node, [target_scalar, authored]);
+                    } else {
+                        place.swiped.remove(&program.node);
+                    }
                     Some(target_val)
                 } else {
                     None

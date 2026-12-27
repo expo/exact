@@ -479,21 +479,26 @@ export async function engine({
                 applyLiveProp(targetEl, ev.property, ev.committedTarget);
               }
             }
-            /*haptic{*/const rule = rules.get(ev.node)?.get(ev.programId);
-            if (rule && ev.kind === 'began') rule.zones = null;
-            /*}else{*//*}haptic*/onEvent?.(ev, { ancestorScrollAxes });
+            /*rules{*/const rule = rules.get(ev.node)?.get(ev.programId);
+            // A swipe begins with the authored place that its knee counts from.
+            if (rule && ev.kind === 'began') {
+              rule.origin = ev.committedTarget[0];
+              /*haptic{*/rule.zones = null;
+              /*}else{*//*}haptic*/
+            }
+            /*}else{*//*}rules*/onEvent?.(ev, { ancestorScrollAxes });
           } else if (ev.type === 'present') {
             if (targetEl) applyLiveProp(targetEl, ev.property, ev.value);
             /*surface{*/if (targetEl?.$eases) stopTransition(targetEl, ev.property);
             if (targetEl) (targetEl.$live ??= {})[ev.property] = [ev.programId, targetEl.style[ev.property]];/*}else{*//*}surface*/
             /*rules{*/const rule = rules.get(ev.node)?.get(ev.programId);
             /*knee{*/// The release can be the first sample past the knee. Its click can land outside the element.
-            if (sample?.isTrusted && targetEl && rule?.takesPress && rule.sides.some(side => side * ev.value[0] >= rule.knee)) {
+            if (sample?.isTrusted && targetEl && rule?.takesPress && rule.sides.some(side => side * (ev.value[0] - rule.origin) >= rule.knee)) {
               if (move && ev.node === id) el.setPointerCapture(move.pointerId);
               if (targetEl.$press?.pointer === sample.pointerId) takeClick(targetEl);
             }
             /*}else{*//*}knee*//*haptic{*/// A silent swipe still keeps its place, for a choice that changes under the finger.
-            for (let n = rule ? crossings(rule, ev.value[0]) : 0; n && rule.haptic === 'both'; n--) {
+            for (let n = rule ? crossings(rule, ev.value[0] - rule.origin) : 0; n && rule.haptic === 'both'; n--) {
               vibrate('impact-light');
               onHaptic?.({ type: 'haptic', node: ev.node, kind: 'impact-light' });
             }
