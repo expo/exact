@@ -151,11 +151,19 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       let eligible = path.lazy.filter {
         !$0.isDisabled && !$0.pointerEventsNone && !snapshot.inert($0.nodeId)
       }
-      let drag = eligible.first {
-        let t = $0.pointerTarget
-        return t.touch & 4 != 0 || (t.motion && t.down && t.up) || grip($0.nodeId)
+      // An enclosing listener can observe a button, but a layout pan stops at the button.
+      let drag = macPointerBox(hit) { box in
+        let t = box.pointerTarget
+        return !snapshot.inert(box.nodeId)
+          && (t.touch & 4 != 0 || (t.motion && t.down && t.up) || grip(box.nodeId))
       }
-      guard let box = drag ?? eligible.first(where: { $0.pointerTarget.listens }),
+      let box =
+        drag
+        ?? eligible.first {
+          let t = $0.pointerTarget
+          return t.down || t.motion || t.up
+        }
+      guard let box,
         macMovesWindow(hit, unless: box) != true, let node = snapshot.node(box.nodeId)
       else { return nil }
       let c = Contact(box, node, event)
