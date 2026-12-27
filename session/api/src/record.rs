@@ -283,6 +283,18 @@ impl Display for Commit {
     }
 }
 
+impl Recorded {
+    /// How the turn ended, in the words that every report of it uses.
+    pub fn outcome(&self) -> String {
+        match (&self.input, &self.handler, &self.commit) {
+            (Input::Type { .. }, Handler::Absent, Commit::Refused { cause }) => {
+                format!("edit refused: {cause}; no action ran")
+            }
+            (_, _, commit) => commit.to_string(),
+        }
+    }
+}
+
 impl Display for Recorded {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         let (engine, presented) = (self.revisions.engine, self.revisions.presented);
@@ -315,12 +327,7 @@ impl Display for Recorded {
                 writeln!(f, "  {word} {}", mounts.join("; "))?;
             }
         }
-        match &self.commit {
-            Commit::Refused { cause } if self.skipped_action => {
-                writeln!(f, "  edit refused: {cause}; no action ran")?
-            }
-            commit => writeln!(f, "  {commit}")?,
-        }
+        writeln!(f, "  {}", self.outcome())?;
         writeln!(f, "  url {}\n  {revisions}", self.url)
     }
 }

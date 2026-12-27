@@ -20,6 +20,9 @@ fn toggle_event(props: &Properties, checked: bool) -> Value {
     control_event(&own_value(props), checked)
 }
 
+#[cfg(not(exact_core_product))]
+pub(super) const RANGE_TAKES: &str = "a range takes a finite number";
+
 /// Whether the control already shows this value, so choosing it again reports nothing.
 /// A control without an authored value keeps none here and always reports.
 #[cfg(not(exact_core_product))]
@@ -38,6 +41,13 @@ fn shows(kind: Kind, props: &Properties, payload: &Value) -> bool {
             let shown = text.with_str(|s| crate::carried::shown_range_value(min, max, step, s));
             Value::Number(shown) == *payload
         }),
+        Kind::Date | Kind::Time | Kind::DateTimeLocal => {
+            let units = |text: &str| time_units(kind, text);
+            // A picker shows a value it cannot read as empty.
+            props
+                .string(StringProperty::Value)
+                .is_some_and(|text| text.with_str(units) == payload.as_str().and_then(units))
+        }
         _ => false,
     }
 }
@@ -795,10 +805,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::CommitRefused;
         }
         let value = Value::str(text);
+        let events = self.control_events(id, true);
+        #[cfg(not(exact_core_product))]
+        if self.hostless_input()
+            && events != (false, false)
+            && props.is_some_and(|p| shows(kind, &p, &value))
+        {
+            #[cfg(exact_engine_development)]
+            if let Some(detail) = detail {
+                detail.skip_action();
+            }
+            return Verdict::Accepted;
+        }
         let record = control_event(&value, false);
         self.deliver_input_then_change(
             id,
-            self.control_events(id, true),
+            events,
             |_, props| {
                 !read_only(props)
                     && (!cfg!(feature = "form-controls")
@@ -1073,7 +1095,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     "a `select` takes the value of an enabled `option`",
                 )
             }
-            Kind::Range | Kind::Stepper => match parse(text?) { Err(Verdict::Dropped) => return Some(Verdict::Dropped), args => (args.ok(), "a range takes a finite number"), },
+            Kind::Range | Kind::Stepper => match parse(text?) { Err(Verdict::Dropped) => return Some(Verdict::Dropped), args => (args.ok(), RANGE_TAKES), },
             _ => return None,
         };
         let Some((payload, record)) = args else {
