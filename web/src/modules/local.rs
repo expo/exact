@@ -300,7 +300,7 @@ pub(super) fn bundle(
     let (slug, schema) = if scanner {
         ("barcode-scanner", local::scanner::linked(plan)?)
     } else if standard {
-        let mut schema = local::maps::projected(layers);
+        let mut schema = local::maps::web_schema(plan);
         // A web app cannot set it.
         schema.views[0].props.retain(|p| p.name != "mapType");
         ("maps", schema)
@@ -338,7 +338,8 @@ pub(super) fn bundle(
             )
         } else {
             let hint = "(run npm install maplibre-gl in the app)";
-            (local::maps::web(layers), format!("{} {hint}", local::MAPS))
+            let source = local::maps::web(layers, local::maps::has_points(plan));
+            (source, format!("{} {hint}", local::MAPS))
         };
         let input = dir.path().join("standard.mjs");
         fs::write(&input, source).map_err(|e| e.to_string())?;

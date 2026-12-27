@@ -1,21 +1,38 @@
 use crate::*;
 
 pub const PACKAGE_ID: &str = "@exact/maps";
-pub fn web(layers: bool) -> String {
-    // The installed view uses every block. Camera builds skip each marked pair.
-    include_str!("../../../schema/src/local/install/maps/index.mjs")
-        .split("/*layers*/")
-        .step_by(if layers { 1 } else { 2 })
-        .collect()
+
+/// The web view with the parts that a map uses. Each part lies between a pair of its marks.
+pub fn web(layers: bool, points: bool) -> String {
+    let select = |source: &str, mark, used| -> String {
+        source
+            .split(mark)
+            .step_by(if used { 1 } else { 2 })
+            .collect()
+    };
+    let source = include_str!("../../../schema/src/local/install/maps/index.mjs");
+    select(&select(source, "/*points*/", points), "/*layers*/", layers)
 }
 
 pub const CAMERA: &str = "local/@exact/maps:camera:";
 pub const OVERLAYS: &str = "local/@exact/maps:layers:";
+/// Overlays with `map-user` or `map-geojson` among them.
+pub const POINTS: &str = "local/@exact/maps:points:";
+
+fn starts(plan: &exact_plan::Plan, prefixes: &[&str]) -> bool {
+    plan.views.iter().any(|v| {
+        let extension = plan.str(v.extension);
+        plan.str(v.package) == super::MAPS_PROVIDER
+            && prefixes.iter().any(|p| extension.starts_with(p))
+    })
+}
 
 pub fn has_layers(plan: &exact_plan::Plan) -> bool {
-    plan.views.iter().any(|v| {
-        plan.str(v.package) == super::MAPS_PROVIDER && plan.str(v.extension).starts_with(OVERLAYS)
-    })
+    starts(plan, &[OVERLAYS, POINTS])
+}
+
+pub fn has_points(plan: &exact_plan::Plan) -> bool {
+    starts(plan, &[POINTS])
 }
 
 pub const PROVIDER: &str = "mapkit";
@@ -102,7 +119,75 @@ fn maplibre(target: Target) -> TargetSupport {
 }
 
 pub fn schema() -> ModuleSchema {
-    projected(true)
+    let mut schema = projected(true);
+    add_points(&mut schema);
+    schema
+}
+
+/// The part of the schema that the web provider of this plan implements.
+pub fn web_schema(plan: &exact_plan::Plan) -> ModuleSchema {
+    let mut schema = projected(has_layers(plan));
+    if has_points(plan) {
+        add_points(&mut schema);
+    }
+    schema
+}
+
+/// The children that only the web draws.
+fn add_points(schema: &mut ModuleSchema) {
+    let shape = |name: &str, fields, doc: &str| ShapeDecl {
+        name: name.into(),
+        fields,
+        doc: doc.into(),
+    };
+    schema.shapes.extend([
+        shape(
+            "MapUser",
+            vec![
+                field("center", named("MapCenter")),
+                optional(
+                    "accuracy",
+                    TypeRef::Float {
+                        min: Some(0.),
+                        max: None,
+                    },
+                    "The radius in meters of the circle around the dot.",
+                ),
+                optional(
+                    "heading",
+                    number(0., 360.),
+                    "Where the person faces, in degrees clockwise from true north.",
+                ),
+            ],
+            "The position of a person, which the app supplies.",
+        ),
+        shape(
+            "MapGeojson",
+            vec![
+                field("id", TEXT),
+                FieldDecl {
+                    doc: "The address of a GeoJSON file, or its path under assets/.".into(),
+                    ..field("src", TEXT)
+                },
+                optional(
+                    "cluster",
+                    TypeRef::Bool,
+                    "Whether near points share a dot with their count.",
+                ),
+            ],
+            "Points from one file.",
+        ),
+    ]);
+    let list = |name, shape| {
+        let inner = Box::new(TypeRef::List {
+            item: Box::new(named(shape)),
+            max_len: None,
+        });
+        optional(name, TypeRef::Option { inner }, "")
+    };
+    schema.views[0]
+        .props
+        .extend([list("users", "MapUser"), list("geojson", "MapGeojson")]);
 }
 
 pub fn projected(layers: bool) -> ModuleSchema {

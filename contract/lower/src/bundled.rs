@@ -29,6 +29,10 @@ pub(crate) fn check(
             out.extend(marker_refusal(root, &source, span));
             return;
         }
+        if what == GEOJSON {
+            out.extend(geojson_refusal(root, &source, span));
+            return;
+        }
         out.extend(refusal(what, &source, span));
         if what != "image source" {
             return;
@@ -238,14 +242,16 @@ fn sources(view: &[Node], mut visit: impl FnMut(&'static str, String, Span)) {
             continue;
         };
         // The view of `@exact/maps`, whose records have no element of their own.
-        for markers in attrs
-            .iter()
-            .filter(|a| tag == "exact-map" && a.name == "markers")
-        {
-            for part in markers.value.walk() {
+        for list in attrs.iter().filter(|_| tag == "exact-map") {
+            let (what, field) = match list.name.as_str() {
+                "markers" => (MARKER, "image"),
+                "geojson" => (GEOJSON, "src"),
+                _ => continue,
+            };
+            for part in list.value.walk() {
                 match part {
-                    Expr::NamedArg(name, value, _) if name == "image" => {
-                        literals(value, &mut |source, span| visit(MARKER, source, span));
+                    Expr::NamedArg(name, value, _) if name == field => {
+                        literals(value, &mut |source, span| visit(what, source, span));
                     }
                     _ => {}
                 }
@@ -255,6 +261,7 @@ fn sources(view: &[Node], mut visit: impl FnMut(&'static str, String, Span)) {
 }
 
 const MARKER: &str = "marker image";
+const GEOJSON: &str = "map-geojson src";
 
 fn extension(source: &str) -> Option<&str> {
     Path::new(source).extension()?.to_str()
@@ -284,6 +291,19 @@ fn marker_refusal(root: &Path, source: &str, span: Span) -> Option<LowerError> {
     Some(LowerError {
         id: "lower-asset-path",
         message,
+        span,
+    })
+}
+
+/// A map loads its points from an address, or from a file of the app.
+fn geojson_refusal(root: &Path, source: &str, span: Span) -> Option<LowerError> {
+    let file = source.starts_with("assets/") && !is_outside(source) && root.join(source).is_file();
+    let address = ["https://", "http://", "/"]
+        .iter()
+        .any(|start| source.starts_with(start));
+    (!file && !address).then(|| LowerError {
+        id: "lower-asset-path",
+        message: format!("{GEOJSON} `{source}` is not a file of the app. Add the file under assets/ and write \"assets/<name>\", or write an address that starts with `https://` or `/`."),
         span,
     })
 }

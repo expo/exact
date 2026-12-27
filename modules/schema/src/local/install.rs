@@ -99,7 +99,8 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ),
             (
                 "web/index.mjs".into(),
-                include_str!("install/maps/index.mjs").into(),
+                // Its module.contract declares no points.
+                super::maps::web(true, false),
             ),
         ],
         "reading-text" => vec![

@@ -40,7 +40,8 @@ fn reached(plan: &Plan) -> impl Iterator<Item = (&str, &str, &str, &str)> {
                 "core",
                 extension
                     .strip_prefix(local::maps::CAMERA)
-                    .or_else(|| extension.strip_prefix(local::maps::OVERLAYS)),
+                    .or_else(|| extension.strip_prefix(local::maps::OVERLAYS))
+                    .or_else(|| extension.strip_prefix(local::maps::POINTS)),
             ),
             _ => {
                 let view = local::standard_view(provider)?;
@@ -277,6 +278,16 @@ fn check_target_with(
             message.into(),
             Span::default(),
         )]);
+    }
+    if matches!(target, "ios" | "macos" | "android") && local::maps::has_points(plan) {
+        let placed = sources.into_iter().flat_map(|s| s.views.values());
+        let placed: Vec<_> = placed.flat_map(|v| &v.points).cloned().collect();
+        return Err(if placed.is_empty() {
+            vec![map_points_refusal(target, "", Span::default())]
+        } else {
+            let refuse = |(name, span): &(String, Span)| map_points_refusal(target, name, *span);
+            placed.iter().map(refuse).collect()
+        });
     }
     if sources.is_none() && !can_bind_dialog(target) && binds_dialog(plan) {
         return Err(vec![dialog_bind_refusal(target, Span::default())]);

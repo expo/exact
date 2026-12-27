@@ -394,7 +394,7 @@ impl Loader<'_, '_> {
                 let tested = self.cx.authored_test.then_some("web");
                 let manifest = self.sources.manifest.as_ref();
                 let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
-                let selected = self
+                let mut selected = self
                     .cx
                     .page_target
                     .as_deref()
@@ -408,7 +408,15 @@ impl Loader<'_, '_> {
                         )
                     });
                 let dial_words = crate::dials::named(&self.sources.texts);
-                let manifest = manifest.map(|m| &m.json);
+                // The children of a map become lists, in which an arm can no longer be left out.
+                if let Some(map) = self.sources.map_view() {
+                    let lists = |file: &mut File| crate::package_views::map_children(map, file);
+                    lists(&mut file).map_err(|e| resolve(&self.sources, vec![e]))?;
+                    selected = selected.and_then(|mut file| lists(&mut file).ok().map(|()| file));
+                }
+                self.sources
+                    .select_map_layers(selected.as_ref().unwrap_or(&file));
+                let manifest = self.sources.manifest.as_ref().map(|m| &m.json);
                 let finish =
                     |file: &mut File, normalized: Result<(), contract_syntax::SyntaxError>| {
                         normalized.map_err(|e| vec![e.into()])?;
@@ -1255,25 +1263,7 @@ impl Loader<'_, '_> {
             }
         }
         self.splice_members();
-        let mut file = self.merge();
-        if let Some(map) = self
-            .sources
-            .views
-            .values_mut()
-            .find(|v| v.package == exact_module_schema::local::MAPS_PROVIDER)
-        {
-            if crate::package_views::map_layers(&file, &map.tag) {
-                use exact_module_schema::local::maps;
-                map.extension = map.extension.replacen(maps::CAMERA, maps::OVERLAYS, 1);
-            }
-            let defaults = file.vnext().map(|v| v.field_defaults.clone());
-            let defaults = defaults.unwrap_or_default();
-            for component in &mut file.components {
-                crate::package_views::map_children(map, &defaults, &mut component.view)
-                    .map_err(|e| vec![e])?;
-            }
-        }
-        Ok((file, scopes))
+        Ok((self.merge(), scopes))
     }
 
     fn merge(&mut self) -> File {

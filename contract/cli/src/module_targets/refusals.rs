@@ -215,6 +215,24 @@ pub(crate) fn scroll_clip_margin_refusal(target: &str, span: Span) -> Option<Com
     }.into())
 }
 
+/// `list` is the list of the map that has the children.
+pub(crate) fn map_points_refusal(target: &str, list: &str, span: Span) -> CompileError {
+    let (name, instead) = match list {
+        "users" => ("map-user", "show the position with a `map-marker`"),
+        // A saved plan does not say which.
+        "" => ("map-user` and `map-geojson", "show a `map-marker` for each"),
+        _ => (
+            "map-geojson",
+            "show the places inside the bounds of `onregionchange` with a `map-marker` each",
+        ),
+    };
+    name_error(
+        "contract-view-prop",
+        format!("A map draws `{name}` on the web, and not on `{target}` yet. Put it in `if page.platform == \"web\":`, where `page` is the resource `exactPage()`. In the `else`, {instead}."),
+        span,
+    )
+}
+
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
         "route-sizing",

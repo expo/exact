@@ -1254,7 +1254,8 @@ them from each settled region, then set them to the starting values.
 
 Keep each `id` unique within its kind. Keep it stable to edit a child in
 place. Children can stand in `if` and `for`. In a loop, the `key` is the
-`id` of a child without one:
+`id` of a child without one. A `match` on an optional value can hold
+children too:
 
 ```contract
 for shop in shops key=shop.id:
@@ -1284,6 +1285,40 @@ station name gives way to the price:
 map-marker id="station" coordinate=station label="Central Station" offsetY=28 collisionPriority=1
 map-marker id="flat" coordinate=flat label="$249"
 ```
+
+On the web, `map-geojson` draws the points of one file, and `map-user` shows
+where the person is:
+
+```contract
+map center=center zoom=12 width="100%" height=320 markerpress=open unavailable=explain:
+  map-geojson id="places" src="assets/places.geojson" cluster=true
+  match here:
+    case some(fix):
+      map-user center=fix.at accuracy=fix.accuracy heading=fix.heading
+    case none:
+```
+
+Use `map-geojson` for more places than you would draw with a `map-marker`
+each. `src` is a file under `assets/`, an address that starts with `/` at your
+site, or a whole `https://` address. The file is a
+[GeoJSON](https://datatracker.ietf.org/doc/html/rfc7946) `FeatureCollection`
+in which each feature is a `Point` with an `id`. A tap sends that `id` to
+`markerpress` as a string. With `cluster=true`, near points share a dot with
+their count, and a tap on it zooms in until they part. To filter the points,
+bind `src` to state and give it the address of a smaller file. The camera
+stays, and the old points stay until the new ones arrive. A file that does not
+load sends a message to `unavailable`. These points take no keyboard focus and
+have no names for assistive technology, so also list the places outside the
+map.
+
+`map-user` draws a blue dot at `center`. `accuracy` adds a circle of that many
+meters. `heading` adds a cone that points there, in degrees clockwise from
+north, from 0 to 360. The map never asks for the location: pass a value that
+your app has, such as an answer of [`@exact/location`](#exactlocation).
+
+iOS, macOS and Android refuse both. For one app on all hosts, put them in
+`if page.platform == "web":`, where `page` is the resource `exactPage()`, and
+draw a `map-marker` for each in the `else`.
 
 On iOS and macOS, `mapType` sets the look of the map: `"standard"`,
 `"muted"` for a quiet map behind your own markers, `"satellite"` or

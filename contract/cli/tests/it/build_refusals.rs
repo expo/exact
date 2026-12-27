@@ -955,6 +955,90 @@ component App:
     }
 }
 
+#[test]
+fn only_the_web_draws_a_person_and_the_places_of_a_file() {
+    let app = App::new("map-points");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#,
+    );
+    fs::create_dir_all(app.0.join("assets")).unwrap();
+    app.write("assets/places.geojson", "{}");
+    let source = r#"use Map, MapCenter from "@exact/maps"
+type Fix = { at: MapCenter, accuracy: number?, heading: number? }
+component App:
+  state fixes: Fix[] = []
+  state mine: Fix? = none
+  state chosen = "sources"
+  action choose(id: string):
+    chosen = id
+  view:
+    map center=MapCenter(latitude=1, longitude=2) zoom=12 width=300 height=320 markerpress=choose:
+      map-marker id="users" coordinate=MapCenter(latitude=1, longitude=2) label="geojson"
+      map-geojson id="places" src="assets/places.geojson" cluster=true
+      for fix in fixes key=`${fix.at.latitude}`:
+        map-user center=fix.at accuracy=fix.accuracy heading=fix.heading
+      match mine:
+        case some(fix):
+          map-user center=fix.at
+        case none:
+          map-marker id="ask" coordinate=MapCenter(latitude=1, longitude=2) label="Find me"
+"#;
+    let path = app.0.join("app.contract");
+    let refusal = |source: &str, target: &str| {
+        app.write("app.contract", source);
+        let run = app.run(&["app.contract", "--target", target, "--json", "-o", "o.plan"]);
+        match run.status.success() {
+            true => String::new(),
+            false => String::from_utf8(run.stdout).unwrap(),
+        }
+    };
+    assert_eq!(refusal(source, "web"), "");
+    let saved = exact_plan::Plan::decode(&fs::read(app.0.join("o.plan")).unwrap()).unwrap();
+    for target in ["ios", "macos", "android"] {
+        let said = refusal(source, target);
+        contract::check_plan_target(&saved, target, None, &path).unwrap_err();
+        for name in ["`map-user`", "`map-geojson`"] {
+            assert!(said.contains(name), "{target}: {said}");
+        }
+    }
+    // One declaration serves every host when the web alone has the new children.
+    let shared = source
+        .replace(
+            "  state fixes",
+            "  resource page = exactPage() as shape Page\n  state fixes",
+        )
+        .replace("type Fix", "type Page = { platform: string }\ntype Fix")
+        .replace(
+            "      map-geojson",
+            "      if page.platform == \"web\":\n        map-geojson",
+        )
+        .replace(
+            "      for fix in fixes key=`${fix.at.latitude}`:\n        map-user",
+            "        for fix in fixes key=`${fix.at.latitude}`:\n          map-user",
+        )
+        .replace(
+            "          map-user center=fix.at\n",
+            "          map-marker id=\"me\" coordinate=fix.at label=\"Me\"\n",
+        );
+    for target in ["ios", "macos", "android", "web"] {
+        assert_eq!(refusal(&shared, target), "", "{target}");
+    }
+    for (from, to, says) in [
+        ("assets/places", "assets/plazas", "not a file of the app"),
+        ("assets/places", "places", "not a file of the app"),
+        ("cluster=true", "cluster=\"yes\"", "cluster"),
+        ("center=fix.at", "", "center"),
+        ("heading=fix.heading", "heading=chosen", "heading"),
+        ("map-geojson id=\"places\"", "map-geojson", "id"),
+    ] {
+        let wrong = source.replacen(from, to, 1);
+        assert_ne!(wrong, source, "{from}");
+        let said = refusal(&wrong, "web");
+        assert!(said.contains(says), "{to}: {said}");
+    }
+}
+
 fn conditional_markers(name: &str, declarations: &str, members: &str) {
     let app = App::new(name);
     app.write(

@@ -25,7 +25,7 @@ const MIME = {
   '.json': 'application/json',
 };
 
-let temp, browser, session, server, mediaSite, nativeSite, metroSite, placesSite, pipSite, routedSite, storySite;
+let temp, browser, session, server, mediaSite, nativeSite, metroSite, placesSite, pointsSite, pipSite, routedSite, storySite;
 
 const send = (method, params = {}) => browser.cdp.send(method, params, session);
 const evaluate = async (expression, userGesture = false) => {
@@ -381,13 +381,22 @@ export default {
     isMoving() { return !!this.dragging }
     getBounds() { return {getWest: () => -122.5, getEast: () => -122.3, getNorth: () => 38, getSouth: () => 37} }
     addSource(id, {data}) {
-      this.sources.set(id, {geometry: data.geometry, setData(next) { this.geometry = next.geometry }})
+      this.sources.set(id, {data, geometry: data.geometry, getClusterExpansionZoom: async () => 15,
+        setData(next) { this.data = next; this.geometry = next.geometry }})
     }
     getSource(id) { return this.sources.get(id) }
     removeSource(id) { this.sources.delete(id) }
     addLayer(layer) { this.layers.push(layer) }
     removeLayer(id) { this.layers = this.layers.filter(layer => layer.id !== id) }
     moveLayer(id) { this.layers.push(...this.layers.splice(this.layers.findIndex(l => l.id === id), 1)) }
+    getLayersOrder() { return this.layers.map(l => l.id) }
+    getCanvas() { return this.canvas ??= document.createElement('canvas') }
+    project([x, y]) { return {x, y} }
+    queryRenderedFeatures(area) { return Array.isArray(area[0]) ? this.beside ?? [] : this.under ?? [] }
+    easeTo(camera) { this.eased = camera }
+    images = new Map()
+    hasImage(id) { return this.images.has(id) }
+    addImage(id, image) { this.images.set(id, image) }
     setPaintProperty(id, key, value) { this.layers.find(l => l.id === id).paint[key] = value }
     remove() { this.container.remove() }
   },
@@ -410,6 +419,9 @@ export default {
   buildWeb(metro, placesSite);
   writeFileSync(resolve(metro, 'app.contract'), readFileSync(resolve(root, 'modules/packages/maps/tests/places/camera.contract')));
   buildWeb(metro, resolve(temp, 'camera-site'));
+  writeFileSync(resolve(metro, 'app.contract'), readFileSync(resolve(root, 'modules/packages/maps/tests/places/points.contract')));
+  pointsSite = resolve(temp, 'points-site');
+  buildWeb(metro, pointsSite);
 
   // Serve the routed app at its declared path and share the WebM clip across fixtures.
   let webmBytes = new Uint8Array(0);
@@ -423,13 +435,13 @@ export default {
           headers: { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes' },
         });
       }
-      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/pip/', '/story/'].find(dir => url.pathname.startsWith(dir));
-      const siteRoot = prefix === '/places/' ? placesSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix === '/story/' ? storySite : prefix ? nativeSite
+      const prefix = ['/native/', '/changed/', '/metro/', '/places/', '/points/', '/pip/', '/story/'].find(dir => url.pathname.startsWith(dir));
+      const siteRoot = prefix === '/places/' ? placesSite : prefix === '/points/' ? pointsSite : prefix === '/metro/' ? metroSite : prefix === '/pip/' ? pipSite : prefix === '/story/' ? storySite : prefix ? nativeSite
         : url.pathname === '/' && !url.search ? routedSite : mediaSite;
       const rel = prefix ? url.pathname.slice(prefix.length - 1) : url.pathname;
       const clean = rel === '/' ? 'index.html' : rel.replace(/^\/+/, '');
       // A page names its pictures from the root of its site.
-      const full = [siteRoot, placesSite].map(dir => resolve(dir, clean)).find(file => existsSync(file)) ?? clean;
+      const full = [siteRoot, placesSite, pointsSite].map(dir => resolve(dir, clean)).find(file => existsSync(file)) ?? clean;
       try {
         if (prefix === '/changed/' && rel.startsWith('/exact-pkg/local/hardware/')) {
           return new Response('globalThis.replaced = true;\n' + readFileSync(full, 'utf8'), {
@@ -1085,7 +1097,96 @@ test('an unused preview adds no layers to the published camera', () => {
     expect(full).toContain(token);
     expect(camera.includes(token)).toBe(false);
   }
+  const points = asset(pointsSite);
+  for (const token of ['MapUser', 'MapGeojson', 'styleimagemissing', 'Cannot show']) {
+    expect(points).toContain(token);
+    expect((camera + full).includes(token)).toBe(false);
+  }
 });
+
+test('the places of a file and a position lie above the routes and answer taps by their own id', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/points/`, 'window.metro?.layers.length === 3');
+  const layers = () => evaluate("metro.layers.map(l => l.source.split('-')[1] + ' ' + l.type)");
+  const said = () => evaluate(`document.querySelector('[data-testid="said"]').textContent`);
+  const press = name => evaluate(`[...document.querySelectorAll('button')].find(b => b.innerText === '${name}').click()`);
+  const places = ['LineString line', 'places circle', 'places symbol'];
+  expect(await layers()).toEqual(places);
+  expect(await evaluate("[...metro.sources.values()].find(s => s.data.features).data.features.map(f => f.properties)"))
+    .toEqual([{ id: '007-b' }, { id: '42' }]);
+
+  await press('Locate');
+  await fixtureReady({ evaluate }, 'position', 'metro.layers.length === 6');
+  expect(await layers()).toEqual([...places, 'people fill', 'people symbol', 'people circle']);
+  // Each point of the circle is 400 m away by the haversine formula, and the marker of the other arm is gone.
+  const [area, dot] = await evaluate("metro.sources.get('exact-people').data.features");
+  expect(dot).toEqual({ type: 'Feature', properties: { heading: 90 }, geometry: { type: 'Point', coordinates: [-122.42, 37.78] } });
+  const rad = Math.PI / 180;
+  for (const [lng, lat] of area.geometry.coordinates[0]) {
+    const h = Math.sin((lat - 37.78) * rad / 2) ** 2
+      + Math.cos(lat * rad) * Math.cos(37.78 * rad) * Math.sin((lng + 122.42) * rad / 2) ** 2;
+    expect(2 * 6371008.8 * Math.asin(Math.sqrt(h))).toBeCloseTo(400, 3);
+  }
+  expect(await evaluate("metro.container.querySelectorAll('button').length")).toBe(0);
+  await press('Turn');
+  await fixtureReady({ evaluate }, 'moved position', "metro.sources.get('exact-people').data.features.length === 1");
+  expect(await evaluate("metro.sources.get('exact-people').data.features[0].properties")).toEqual({});
+  await press('Leave');
+  await fixtureReady({ evaluate }, 'no position', 'metro.layers.length === 3');
+
+  await evaluate(`window.tap = (target = metro.getCanvas()) => metro.click({point: {x: 0, y: 0}, originalEvent: {target}});
+    window.place = (id, x) => ({properties: {id}, geometry: {coordinates: [x, 0]}});
+    metro.beside = [place('far', 9), place('007-b', 5)]; tap(document.body)`);
+  expect(await said()).toBe('Nothing');
+  await evaluate('tap()');
+  await fixtureReady({ evaluate }, 'nearest place', "document.body.innerText.includes('007-b')");
+  await evaluate(`metro.under = [{source: metro.layers[1].source, properties: {cluster_id: 7}, geometry: {coordinates: [1, 2]}}]; tap()`);
+  await fixtureReady({ evaluate }, 'open cluster', 'metro.eased');
+  expect(await evaluate('metro.eased')).toEqual({ center: [1, 2], zoom: 15 });
+  expect(await evaluate("metro.styleimagemissing({id: 'exact-count-12'}); metro.images.get('exact-count-12').data.some(v => v)")).toBe(true);
+
+  await press('Missing');
+  await fixtureReady({ evaluate }, 'missing file', "document.body.innerText.includes('Cannot show /none.geojson: the server answered 404')");
+  expect(await layers()).toEqual(places);
+}, 60000);
+
+test('the last file wins over a slower one, and invalid points leave the map as it was', async () => {
+  await openUrl(`http://127.0.0.1:${server.port}/points/?view`, 'window.metro?.layers.length === 3');
+  const result = await evaluate(`(async () => {
+    const asset = performance.getEntriesByType('resource').find(r => r.name.includes('/exact-pkg/local/maps/'));
+    const View = (await import(asset.name)).roster.Map.view;
+    const waiting = {};
+    window.fetch = url => new Promise(done => { waiting[url] = features => done({ok: true, json: async () => ({features})}); });
+    const turn = () => new Promise(done => setTimeout(done));
+    const point = id => ({type: 'Feature', id, geometry: {type: 'Point', coordinates: [0, 0]}});
+    const emitted = [];
+    const props = {center: {latitude: 1, longitude: 2}, zoom: 3};
+    const file = src => ({...props, geojson: [{id: 'places', src}]});
+    const view = new View({element: document.body, implementation: {styleUrl: '/style.json'}, props: file('/slow'),
+      events: {emit: (...args) => emitted.push(args)}});
+    await turn();
+    view.setProps(file('/fast'));
+    waiting['/fast']([point('fast')]);
+    waiting['/slow']([point('slow')]);
+    await turn();
+    const shown = () => [...view.map.sources.values()].flatMap(s => s.data.features.map(f => f.properties.id));
+    const first = shown();
+    view.setProps(file('/line'));
+    waiting['/line']([{...point('a'), geometry: {type: 'LineString', coordinates: []}}]);
+    await turn();
+    view.setProps({...file('/line'), users: [{center: props.center, accuracy: -1}]});
+    view.setProps({...file('/line'), users: [{center: props.center, heading: 361}]});
+    const last = shown();
+    view.destroy();
+    return {first, last, emitted: emitted.map(([name, why]) => name + ': ' + why)};
+  })()`);
+  expect(result.first).toEqual(['fast']);
+  expect(result.last).toEqual(['fast']);
+  expect(result.emitted).toEqual([
+    'unavailable: Cannot show /line: use a GeoJSON FeatureCollection in which each feature is a Point with an id',
+    'unavailable: Set accuracy to a nonnegative distance in meters',
+    'unavailable: Set heading between 0 and 360 degrees',
+  ]);
+}, 60000);
 
 for (const site of ['metro', 'places']) {
   test(site + ' overlays change in place and the view retires its price button', async () => {
