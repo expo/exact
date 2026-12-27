@@ -2,6 +2,8 @@
 //! (LLP 1009, LLP 1231.000 D11).
 mod input;
 mod library;
+#[cfg(all(test, feature = "origin"))]
+mod tests;
 mod thread;
 
 use super::{
@@ -141,18 +143,38 @@ enum Said {
     Record(String),
     Failed(String),
 }
+/// The engine of a window, which hears its surfaces.
+pub(super) trait Hears {
+    fn surface_event(&mut self, key: Key, ended: bool, text: &str) -> Result<(), String>;
+    fn surface_record(&mut self, name: &str, json: &str) -> exact_engine_api::Verdict;
+}
+macro_rules! hears {
+    ($engine:ty) => {
+        impl Hears for $engine {
+            fn surface_event(&mut self, key: Key, ended: bool, text: &str) -> Result<(), String> {
+                self.surface_event(key.0, key.1, ended, text)
+            }
+            fn surface_record(&mut self, name: &str, json: &str) -> exact_engine_api::Verdict {
+                self.set_surface_record(name, Some(json))
+            }
+        }
+    };
+}
+hears!(exact_core_engine::CoreEngine);
+#[cfg(feature = "origin")]
+hears!(exact_engine_origin::Collecting);
+
 impl Event {
     /// Runs the action of `message=` or `error=`, or keeps the record that `exactSurface` reads.
-    pub fn apply(self, engine: &mut exact_core_engine::CoreEngine) -> Result<(), String> {
-        let (node, generation) = self.key;
+    pub fn apply(self, engine: &mut impl Hears) -> Result<(), String> {
         match self.said {
-            Said::Message(message) => engine.surface_event(node, generation, false, &message.text),
+            Said::Message(message) => engine.surface_event(self.key, false, &message.text),
             Said::Failed(why) => {
                 eprintln!("exact: surface {}: {why}", self.name);
-                engine.surface_event(node, generation, true, &why)
+                engine.surface_event(self.key, true, &why)
             }
             Said::Record(json) => {
-                let set = engine.set_surface_record(&self.name, Some(&json));
+                let set = engine.surface_record(&self.name, &json);
                 if set != exact_engine_api::Verdict::Accepted {
                     eprintln!(
                         "exact: surface {}: The record does not have the shape that exactSurface reads.",

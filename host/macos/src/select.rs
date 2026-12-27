@@ -250,7 +250,7 @@ selection_flags! {
         mac_export_check: false derived(base.archive_plan.mac_text_export
             || exact_core_plan::declares_text_export(plan)),
         markdown_runs: true [standard_library] from selection::markdown_labels(plan),
-        geometry_observers: true [input] from handles(plan, &[Resize, Intersect]),
+        geometry_observers: true [input] from handles(plan, &[Resize, Intersect, Truncationchange]),
         host_requires_std: true,
         paint_order: true,
         ibex_carrier: true from (!config.store || !config.store_sources.is_empty())
@@ -350,6 +350,7 @@ selection_flags! {
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
         grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
+        workspace_counts: true,
         viewport: true [hint],
         screen_reader: true from selection::reads_resource(plan, "exactViewport", &["screenReader"]),
         fullscreen: true from selection::reads_resource(plan, "exactViewport", &["displayMode", "fullscreen"]),
@@ -872,6 +873,8 @@ pub(crate) fn select_with_modules(
     s.workspace_columns = config.workspace_columns(plan).unwrap_or_default();
     s.archive_plan.mac_table = !s.workspace_columns.is_empty();
     s.workspace_activation = s.archive_plan.mac_table && s.double_clicks;
+    s.workspace_counts =
+        s.workspace && !s.archive_plan.mac_table && presentation::has_grouped_counts(plan);
     let needs = s.requirements();
     let shown = selection_input || needs.shown || needs.input;
     s.native_events = shown;

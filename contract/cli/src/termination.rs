@@ -164,9 +164,11 @@ fn file(error: &CompileError, source: &str, app: &Path) -> String {
     inner.unwrap_or(file).display().to_string()
 }
 
-/// Replace the list-step warnings of a check with one for each input.
+/// Replace the list-step warnings of a check with one for each input that an edit can bound.
+/// `exact verify` also names the limits of the analysis ([`Termination::limits`]).
 pub(crate) fn group(
     plan: &Plan,
+    file: &contract_syntax::File,
     map: (&Sites, &Sources),
     path: &Path,
     app: &Path,
@@ -179,14 +181,12 @@ pub(crate) fn group(
         warnings.retain(|w| bound(&w.error));
         let report = Termination {
             warnings,
+            outlet_visits: !contract_lower::walks_visits(file),
             ..Termination::default()
         };
         let (alone, grouped) = report.grouped(&path.to_string_lossy(), app);
-        out.extend(
-            alone
-                .into_iter()
-                .chain(grouped.into_iter().map(|(_, error)| error)),
-        );
+        let own = grouped.into_iter().filter(|(limit, _)| !limit);
+        out.extend(alone.into_iter().chain(own.map(|(_, error)| error)));
     }
 }
 

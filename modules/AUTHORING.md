@@ -2047,14 +2047,14 @@ Arguments and results are those of a Linux operation, as in
 `"read-only"` of `Mode` is `Mode::ReadOnly`. Only Linux and Windows take lists
 and optional values as arguments.
 
-On Android, `bytes` can also be an argument, a result, or part of a result,
-as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
-`Vec<u8>`. Call such an operation from `app.ts`, where they are a
-`Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory for
-its own arrays, such as a photo of 3 MB and the module's answer of the same
-size. Keep a larger file under `context.data_dir()` and pass its name. On iOS and macOS, a module whose
-operations use `bytes` needs a provider in Swift. Linux and Windows refuse such
-a module.
+On iOS, macOS and Android, `bytes` can also be an argument, a result, or part
+of a result, as in `type Thumbnail = { pixels: bytes, width: number }`. In Rust
+they are a `Vec<u8>`. Call such an operation from `app.ts`, where they are a
+`Uint8Array`, because Contract has no bytes. `app.ts` has 64 MiB of memory. On
+Android that is enough for a photo of 3 MB and an answer of the same size. On
+iOS and macOS, where bytes cross as text, keep each of the two to about 1 MB,
+also for a provider in Swift. Keep a larger file under `context.data_dir()` and
+pass its name. Linux and Windows refuse a module whose operations use `bytes`.
 
 A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
 Android, Linux and Windows. Views, published values and

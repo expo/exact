@@ -670,7 +670,7 @@ component App
 
 #[cfg(exact_native)]
 #[test]
-fn only_appkit_takes_file_filters_on_native_drop_targets() {
+fn apple_hosts_take_file_filters_on_native_drop_targets() {
     for (accepted, gap) in [
         ("x-exact/card", None),
         ("x-exact/card, x-exact/note", Some(&1)),
@@ -705,7 +705,7 @@ fn only_appkit_takes_file_filters_on_native_drop_targets() {
                 accepted,
                 "files" | "text/csv" | "text/csv,.csv" | "image/*, .csv"
             );
-            let expected = if host == AdmissionHost::AppKit && filter {
+            let expected = if host != AdmissionHost::AndroidCanvas && filter {
                 None
             } else {
                 gap
