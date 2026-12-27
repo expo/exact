@@ -108,7 +108,7 @@ fn a_pressed_system_colour_keeps_its_role_on_linux() {
             scene_admission: None,
         };
         let links = emit_for(&plan, false, false, false, Some(target), false, false);
-        assert!(links.unwrap().0.contains(op), "{host:?}");
+        assert!(links.unwrap().0.contains(op), "{op}");
     }
 }
 
