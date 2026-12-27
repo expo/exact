@@ -140,9 +140,10 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SearchBarPlacement | P::SearchScopeActivation => Inert("the page shows the authored control"),
         P::SearchResultsPlacement =>
             Inert("the browser lays out the results in the authored tree and exposes aria-controls"),
+        P::KeyboardAccessory => NotYet("Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
         P::TextAxis =>
             NotYet("only Android wraps an `input` with `-exact-text-axis`; put a `text` with the same value and `overflow-wrap=\"break-word\"` below it"),
-        P::SmartQuotes | P::SmartDashes | P::TextReplacement =>
+        P::SmartQuotes | P::SmartDashes | P::SmartInsertDelete | P::TextReplacement =>
             Inert("the browser controls text substitutions in its editor"),
         P::Accept => Attribute("accept", Printer::String, Target::Input),
         P::Min => Attribute("min", Printer::String, Target::Input),
@@ -281,9 +282,9 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ContextMagnify => Behaviour("contextMagnify needs native preview gesture ownership; use authored dialog content"),
         P::ToolbarPlacement => Inert("the browser lays out the authored toolbar row where it is written"),
         P::BackgroundMaterial => Behaviour("backgroundMaterial needs material and backdrop compositing; use an authored background-color"),
-        P::SwipeContent => Behaviour("swipeContent needs a swipe-action presenter and gesture ownership; use explicit buttons"),
-        P::SwipeLeading => Behaviour("swipeLeading needs a swipe-action presenter and gesture ownership; use explicit buttons"),
-        P::SwipeTrailing => Behaviour("swipeTrailing needs a swipe-action presenter and gesture ownership; use explicit buttons"),
+        P::SwipeContent => Elsewhere("the content of a swipe is the first child of its scroll"),
+        P::SwipeLeading => Behaviour("swipeLeading needs a row that starts at the end of its leading actions; use swipeTrailing"),
+        P::SwipeTrailing => Attribute(crate::swipes::ATTRIBUTE, Printer::String, Target::Any),
         P::SharedElement => Behaviour("the web does not move an element from the place of another one; keep one element mounted with `-exact-layout-transition`"),
         P::MenuRemove => Behaviour("menuRemove needs a menu controller; use authored dialog buttons"),
         P::MenuKeys => Behaviour("menuKeys needs a menu keyboard controller; use authored dialog buttons"),
@@ -304,6 +305,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationSource => Inert("a browser opens the page without growing it out of its source"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
+        P::Orientationlock => Attribute(crate::orientation_lock::ATTRIBUTE, Printer::String, Target::Any),
         P::MaxZoom => Attribute(crate::scroll_zoom::ATTRIBUTE, Printer::Number, Target::Any),
         P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
@@ -323,7 +325,6 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
         P::Partition | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
-        P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
         P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
@@ -1190,6 +1191,7 @@ pub(crate) fn attribute_at(
     if is_reference(id) {
         let (name, printer) = row(id, tag, ns)?;
         let text = value.as_str().ok_or("id references need text")?;
+        idref::check_spaces(plan, site, id, name, text)?;
         if printer == Printer::Reference && text.split_ascii_whitespace().count() > 1 {
             return Err(format!("property {} needs one id", id.name()));
         }

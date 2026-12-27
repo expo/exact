@@ -268,26 +268,61 @@ impl CssList {
     }
 }
 
-pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
+/// The flag of a property that a box can transition.
+fn box_transition(property: TransitionProperty) -> Option<u32> {
     use TransitionProperty::Property as Named;
+    Some(match property {
+        Named(Property::Scale) => 1,
+        Named(Property::Opacity) => 2,
+        Named(Property::Translate) => 4,
+        Named(Property::Height) => 8,
+        Named(Property::BackgroundColor) => 64,
+        Named(Property::Rotate) => 128,
+        _ => return None,
+    })
+}
+
+fn is_svg_transition(property: TransitionProperty) -> bool {
+    matches!(property, TransitionProperty::Property(p) if p.is_svg())
+}
+
+pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
     let mut timings = BTreeMap::new();
     for row in Transitions::parse(transition_text(value)?).ok()?.0 {
-        let bit = match row.property {
-            Named(Property::Scale) => 1,
-            Named(Property::Opacity) => 2,
-            Named(Property::Translate) => 4,
-            Named(Property::Height) => 8,
-            Named(Property::BackgroundColor) => 64,
-            Named(Property::Rotate) => 128,
-            // The box of an `svg` leaves these to its drawing. `names_svg` finds them on other boxes.
-            Named(p) if p.is_svg() => continue,
-            _ => return None,
-        };
+        // The box of an `svg` leaves these to its drawing. `names_svg` finds them on other boxes.
+        if is_svg_transition(row.property) {
+            continue;
+        }
+        let bit = box_transition(row.property)?;
         timings.insert(bit, Presentation::timing(&row)?);
     }
     Some(Declaration::Transition(CssList(Cow::Owned(
         timings.into_iter().collect(),
     ))))
+}
+
+/// The CSS names in a refused transition that a box cannot transition. An `svg` can own the
+/// drawing properties, so they are named only when nothing else explains the refusal.
+pub fn refused_transitions(plan: &Plan, binding: &BindingsRow) -> Vec<&'static str> {
+    let (mut refused, mut drawing, mut timed) = (Vec::new(), Vec::new(), true);
+    crate::binding_closed_values(plan, binding, |value| {
+        for row in Transitions::parse(transition_text(&value)?).ok()?.0 {
+            timed &= Presentation::timing(&row).is_some();
+            let names = match row.property {
+                p if is_svg_transition(p) => &mut drawing,
+                p if box_transition(p).is_none() => &mut refused,
+                _ => continue,
+            };
+            if !names.contains(&row.property.css_name()) {
+                names.push(row.property.css_name());
+            }
+        }
+        Some(())
+    });
+    if refused.is_empty() && timed {
+        return drawing;
+    }
+    refused
 }
 
 /// Whether a list that the binding can choose names a value of a drawing.
@@ -952,6 +987,16 @@ pub fn fits_document(plan: &Plan, node: &NodesRow) -> bool {
     sizing == Some(DatasetKey::Present)
 }
 
+/// A data value may spell the reserved key. Only fall back to the string pool
+/// when the other bindings make the dataset opaque.
+pub fn field_graphemes(plan: &Plan, node: &NodesRow) -> bool {
+    const KEY: &str = "exact-maxlength-boundary";
+    match dataset_key::<false>(plan, node, KEY, Some("grapheme")) {
+        Some(key) => key == DatasetKey::Present,
+        None => plan.strings.iter().any(|s| s == KEY),
+    }
+}
+
 pub fn uses_paragraph_links(plan: &Plan, host: AdmissionHost) -> bool {
     plan.nodes.iter().enumerate().any(|(i, node)| {
         crate::selectable_text::<{ u32::MAX }>(plan, NodesId(i as u32), host)
@@ -1030,9 +1075,6 @@ pub fn percent_knees(plan: &Plan) -> bool {
     })
 }
 
-/// The admission key of `cancel-press` in a gesture.
-pub const CANCEL_PRESS: &str = "prop.gesture.cancel-press";
-
 /// The admission key of `haptic` in a gesture.
 pub const SWIPE_HAPTIC: &str = "prop.gesture.haptic";
 
@@ -1095,30 +1137,132 @@ fn whole_gesture<'a>(p: &'a Plan, b: &BindingsRow) -> Option<&'a str> {
 /// that reads a value can.
 #[cfg(not(exact_core_product))]
 pub fn may_drag_along(p: &Plan, node: &NodesRow, x: bool) -> bool {
-    use exact_motion::gesture::{parse_gesture_dsl, GestureClause, GestureProgram, InputChannel};
+    use exact_motion::gesture::{GestureClause, GestureProgram, InputChannel};
+    may_have_gesture(p, node)
+        && known_gesture(p, node).is_none_or(|dsl| {
+            dsl.clauses.iter().any(|clause| match clause {
+                GestureClause::Program(GestureProgram::Single(program)) => {
+                    program.property == Property::Translate
+                        && match program.channel {
+                            InputChannel::PanX => x,
+                            InputChannel::PanY => !x,
+                            _ => true,
+                        }
+                }
+                GestureClause::Program(GestureProgram::TransformPair(_)) => true,
+                GestureClause::Recognizer { .. } => false,
+            })
+        })
+}
+
+#[cfg(not(exact_core_product))]
+fn known_gesture(p: &Plan, node: &NodesRow) -> Option<exact_motion::gesture::GestureDsl> {
     let spec = node_bindings(p, node)
         .filter(|b| b.is_prop(PropId::Dataset))
         .find_map(|b| match crate::native_tables::literal_string(p, b.expr) {
             Some(json) => gesture_spec(json),
             None => whole_gesture(p, &b).map(str::to_owned),
         });
-    may_have_gesture(p, node)
-        && spec
-            .and_then(|spec| parse_gesture_dsl(&spec).ok())
-            .is_none_or(|dsl| {
+    exact_motion::gesture::parse_gesture_dsl(&spec?).ok()
+}
+
+/// A computed gesture may acquire a cue after launch.
+#[cfg(not(exact_core_product))]
+pub fn gesture_cues(plan: &Plan) -> bool {
+    use exact_motion::gesture::{CrossingDirection, GestureClause, GestureProgram, GestureSpec};
+    plan.nodes.iter().any(|node| {
+        may_have_gesture(plan, &node)
+            && known_gesture(plan, &node).is_none_or(|dsl| {
                 dsl.clauses.iter().any(|clause| match clause {
-                    GestureClause::Program(GestureProgram::Single(program)) => {
-                        program.property == Property::Translate
-                            && match program.channel {
-                                InputChannel::PanX => x,
-                                InputChannel::PanY => !x,
-                                _ => true,
-                            }
-                    }
-                    GestureClause::Program(GestureProgram::TransformPair(_)) => true,
-                    GestureClause::Recognizer { .. } => false,
+                    GestureClause::Program(GestureProgram::Single(program)) => program
+                        .haptics
+                        .iter()
+                        .any(|cue| cue.direction != CrossingDirection::Never),
+                    GestureClause::Recognizer {
+                        spec: GestureSpec::LongPress { .. },
+                        ..
+                    } => true,
+                    _ => false,
                 })
             })
+    })
+}
+
+/// A fixed gesture needs no code to change its cues, even in a computed dataset.
+#[cfg(not(exact_core_product))]
+pub fn changes_swipe_cues(plan: &Plan) -> bool {
+    use exact_motion::gesture::{
+        parse_gesture_dsl, CrossingDirection, GestureClause, GestureProgram, ReleaseRule,
+    };
+    plan.bindings.iter().any(|b| {
+        if !b.is_prop(PropId::Dataset)
+            || crate::native_tables::literal_string(plan, b.expr).is_some()
+            || whole_gesture(plan, &b).is_some()
+        {
+            return false;
+        }
+        // Keys are unconditional. The next key follows the join of the gesture's arms.
+        let mut join = 0;
+        let mut first: Option<Vec<_>> = None;
+        for i in gesture_code(plan, &b) {
+            if matches!(
+                i.op,
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
+            ) {
+                join = join.max(i.args[0] as usize);
+            }
+            if i.op != Opcode::Str {
+                continue;
+            }
+            if join != 0 && i.pc >= join {
+                break;
+            }
+            let text = plan.str(StrId(i.args[0] as u32));
+            // An interpolation can supply the value immediately after haptic=.
+            if option_values(text, "haptic").any(str::is_empty) {
+                return true;
+            }
+            let Ok(dsl) = parse_gesture_dsl(text) else {
+                continue;
+            };
+            let cues: Vec<_> = dsl
+                .clauses
+                .iter()
+                .filter_map(|clause| {
+                    let GestureClause::Program(GestureProgram::Single(p)) = clause else {
+                        return None;
+                    };
+                    if !matches!(p.release, ReleaseRule::CommitThreshold { .. }) {
+                        return None;
+                    }
+                    // Both sides of one swipe share a policy. Outward depends on its side.
+                    Some(match p.haptics.first()?.direction {
+                        CrossingDirection::Falling => CrossingDirection::Rising,
+                        direction => direction,
+                    })
+                })
+                .collect();
+            if cues.is_empty() {
+                continue;
+            }
+            if first
+                .as_ref()
+                .is_some_and(|old| old.len() == cues.len() && *old != cues)
+            {
+                return true;
+            }
+            first = Some(cues);
+        }
+        false
+    })
+}
+
+/// Only explicit cues play on a trackpad.
+#[cfg(not(exact_core_product))]
+pub fn trackpad_swipe_cues(plan: &Plan) -> bool {
+    let mut found = false;
+    gesture_option_sites(plan, swipe_cue, |_| found = true);
+    found
 }
 
 /// Report the site of each gesture whose text `has` an option, or `None` when a gesture that

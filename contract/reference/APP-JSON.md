@@ -34,7 +34,7 @@ Keep `app.id` stable. It identifies the app in the compiled plan. On the web it 
 
 Check both identifiers before updating an existing app. Android keeps persisted state in the installed package's private preferences. iOS keeps it in the app's preferences and includes `app.id` in the key when it differs from the bundle identifier. The iOS account Keychain service uses the bundle identifier. Changing identifiers does not migrate saved state or credentials.
 
-Set `host.ios.minimumOS` to the oldest iOS version the app supports. Use a string with one to three numbers separated by dots, such as `"17.0"`.
+Set `host.ios.minimumOS` to the oldest iOS version the app supports. Use a string with one to three numbers separated by dots, such as `"17.0"`. Every iOS build accepts `"17.0"` or later. Without the key, each build uses its own default:
 
 | iOS build | Default if you omit the key | Lowest version you can set |
 |---|---|---|
@@ -44,7 +44,7 @@ Set `host.ios.minimumOS` to the oldest iOS version the app supports. Use a strin
 
 The current host packs require iOS 17.0 on a device and iOS 16.0 in the Simulator. Without host metadata, `exact build ios --plan` assumes iOS 17.0 for both targets. To check against a local Simulator pack, run `exact build ios --plan --sdk simulator --host-pack <dir>`.
 
-`exact check ios` validates the format. For example, `"15.9"` passes this check for a plain app but fails at build time. For glass buttons that use `-exact-control-size` and native measurements, `exact check ios` also requires `"26.0"` or later.
+`exact check ios` refuses a version below `"16.0"`, and warns about one below `"17.0"`, which only a standalone app can use. With `--profile app-drop` it refuses both, as the build does. For glass buttons that use `-exact-control-size` and native measurements, `exact check ios` also requires `"26.0"` or later.
 
 Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. With an embedded world or app surfaces choose 30 through 36. The default for either is 33. A lower choice reaches older devices with Vulkan 1.1 under the [limits below API 33](../../game/GUIDE.md#android-below-api-33). Without NDK metadata, `exact check` enforces the declared bounds alone. The target stays at 36. Every selected AAR must support the app's minimum.
 
@@ -290,6 +290,31 @@ The app saves up to 256 KiB per list in the App Group. The sheet is empty until 
 
 iOS keeps the choice. A chosen row that the list no longer has keeps its `id`, so that signing out or a failed request does not undo the choice, and the sheet then shows the `title` of its kind. A chosen row whose `within` no longer matches the other choice reads as `none`. Its dependent choices also read as `none`. For example, if a country moves out of the chosen region, both the country and its city read as `none`.
 
+#### Which widgets a person placed
+
+In a standalone iOS 17 or later app without a collection or canvas drawers, read `placedWidgets` to refresh only the choices in use. For a widget of kind `forecast` with a menu named `unit`, the app can list the size and unit of each placement.
+
+```text
+type Placement = { family: string, unit: string }
+type Placed = { readAt: number?, placements: Placement[] }
+
+component App:
+  resource placed = placedWidgets(kind="forecast") as shape Placed
+  view:
+    text placed.placements.map(p => p.family + " " + p.unit).join(", ")
+```
+
+- Give `kind` as a literal naming a widget with a `configuration`. Use one resource per kind.
+- `family` is the WidgetKit size name, such as `systemSmall`. Keep this name free when naming parameters. A menu field carries its saved `value` as a string. An entity field is a `string?` carrying its row id or `none`, just as in `snapshot_configuration`. You can omit fields you do not read.
+- Use an unbounded list (`Placement[]`) with one record per distinct combination of size and choices. Two small widgets with the same choices share a record.
+- `readAt` is the Unix time in milliseconds when WidgetKit first returned the current set of placements. Repeated reads of the same set leave it unchanged. Before the first read it is `none` and the list is empty.
+
+The app asks iOS at launch and whenever the app becomes active. After an edit or removal, WidgetKit can keep the old choices for a minute or longer. An edit can leave both sets of choices in the list. Use the list to plan refreshes and keep saved data until you know it is safe to discard. Other hosts refuse `placedWidgets`. In `exact test`, the following step answers every kind, so include the fields each resource reads.
+
+```text
+answer source "placedWidgets" with {"readAt": 1798761600000, "placements": [{"family": "systemSmall", "unit": "c"}]}
+```
+
 ### Your own WidgetKit extension
 
 To keep an existing SwiftUI [`WidgetBundle`](https://developer.apple.com/documentation/swiftui/widgetbundle), point `host.ios.widgetBundle` at its source folder relative to `app.json`. The [Shelf example](../../apple/tool/tests/fixtures/widget-bundle) uses these settings for two widget kinds.
@@ -342,6 +367,8 @@ The inbox holds up to 32 shares. On each foreground entry the app opens the olde
 "share_target": { "action": "/inbox", "params": { "url": "article" }, "claim": "acknowledged" }
 ```
 
+`exact check web` and web builds refuse `"claim": "acknowledged"`, because the browser opens the route without an inbox. If the same `app.json` also builds for the web, leave `claim` out. The iOS app then uses the default, `"delivered"`, and removes each share after its route opens.
+
 Read `searchParam(top(nav), "shareId")` on the receiving route. Exact reserves this name for the UUID of the share. Pass it and the article to an app-owned Swift provider.
 
 ```contract
@@ -359,6 +386,33 @@ func save(context call: CallContext, args: LocalReader_SaveArgs) async throws ->
 ```
 
 Only the open share in this session can be acknowledged. The call returns `true` after removal, returns `false` for an ID that has no matching pending claim, and throws if the call has expired or removal fails. Until acknowledgement, the item stays first in the inbox. The app can return to the foreground without interrupting an edit. If it exits, the next launch receives the same ID. Sharing the same article again gives it a new ID. Omit `handle` when using this mode.
+
+To review several shares in one visit, let the provider open the next one when the app asks for it.
+
+```swift
+func next(context call: CallContext, args _: LocalReader_NextArgs) async throws -> Bool {
+  try await context.openNextShare(for: call)
+}
+```
+
+`openNextShare` returns `true` only when this call opens the oldest waiting share. It returns `false` when the inbox is empty. After an acknowledgement, the next foreground entry can also open a share. If another request or a foreground entry opens it first, the call throws `ModuleCallError.busy` until that share is acknowledged. Acknowledge a share the user discards too, because later shares wait behind it.
+
+The call also throws `busy` if a waiting share cannot open, for example while another app is in front. A live call from a headless background task gets `busy` because the task has no receiving view. A call that expires before a share opens throws `ModuleCallError.cancelled` and leaves the share in the inbox.
+
+Each share arrives as a navigation to the route. To show it in place of the one before, give the root `navigate=` an action that calls `replace` on this route, and mark the parameter as `identity` so that each share starts a fresh screen.
+
+```contract
+routes nav:
+  home "/" Home
+  inbox "/inbox" ?article: string = "" & shareId: string = "" identity Inbox
+
+component App:
+  action follow(url: string):
+    nav = top(nav).name == "inbox" && url.startsWith("/inbox?") ? replace(nav, url) : go(nav, url)
+  view:
+    main navigate=follow:
+      outlet
+```
 
 Use a single-window app without collections, Canvas drawers or worlds. Build from source with `exact build ios --sdk simulator`. For `exact build ios --sdk device --unsigned`, enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. Sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
 
@@ -846,7 +900,7 @@ Per-platform host settings, how people install the app and where its updates com
 
 | Key | Value | What it does |
 |---|---|---|
-| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. Use [`host.web.head`](#add-tags-to-every-page) for site-wide `meta`, `link`, `script` and `style` tags. Add exact origins to the policy with `host.web.csp`. Set `host.web.offline` to `true` for a site that [opens without a connection](../../web/REFERENCE.md#open-without-a-connection), or to `{ "except": [...] }` to leave large files out of the first download. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.android` also takes `minSdkVersion` and `buildNumber`. `host.ios` also takes `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage` (iOS builds do not draw it yet), `appClip`, `associatedDomains`, [`keychainGroups`](#share-keychain-items-on-ios), [`appGroups`](#share-files-between-ios-apps), [`mailClient`](#be-the-default-mail-app-on-ios), [`widgetBundle`](#your-own-widgetkit-extension), `backgroundModes` (only `"audio"`, for [playback in the background](../../modules/AUTHORING.md#continue-audio-playback-on-ios); [`background_tasks`](#background-tasks-on-ios) and grants add the other modes), `urlSchemes`, `localNetworking` (the local network usage text; setting it also defaults `appTransportSecurity.allowsLocalNetworking` to `true`) and `appTransportSecurity` (`allowsLocalNetworking` lifts the iOS block on plain HTTP to local hosts and `allowsArbitraryLoads` to any host; `exact:http` has [its own rule](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network) and needs neither); `host.ios.infoPlist` takes [literal keys that a native SDK asks for](../../docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for), and raw `host.ios.entitlements` and `host.macos.entitlements` are refused (use typed fields and grants). `host.macos` takes `resources`, `infoPlist` and `appTransportSecurity` (as on iOS), `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `mcpRelay`, `mcpHttp`, `workspace`, `document`, `prewarmReader`, `workerEngine` and `keyboardNavigation`. Set `keyboardNavigation` to `true` to include buttons and form controls in the Tab order and let Tab leave a text area. Set `mcpRelay` to `true` alongside `store` to bundle `Contents/Helpers/exact-mcp`, which connects a local stdio MCP client to the app while it is open. The setting adds nothing else to the app. For the helper to connect, `store.rs` must open `LocalMcp` and decide whether to accept each client. `store.rs` reaches `LocalMcp` through the library named in `rust.module.package`, which must depend on `exact-agent-mcp` and export `LocalMcp` or a wrapper for it. An app with such a library builds only without a host pack. Set `mcpHttp` to a URL such as `"http://localhost:7391/mcp"` alongside `store` to let `store.rs` [serve local MCP clients over HTTP](../../docs/site/pages/agents.md#serve-an-open-mac-app-over-http) with `LocalMcpHttp`, reached through the same kind of library. Every other host refuses `mcpHttp`. `host.windows` takes `window` ([sizes](../../docs/site/pages/platforms/windows.md#set-the-window) or `"kind": "overlay"` to [cover every display](../../docs/site/pages/platforms/windows.md#cover-every-display), and [`keepRunning`](../../docs/site/pages/platforms/windows.md#keep-running-without-a-window) with either) and `local` ([sample rows](../../docs/site/pages/platforms/windows.md#data)), and `windows`, `linux` and `android` accept `painter`. |
+| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. Use [`host.web.head`](#add-tags-to-every-page) for site-wide `meta`, `link`, `script` and `style` tags. Add exact origins to the policy with `host.web.csp`. Set `host.web.offline` to `true` for a site that [opens without a connection](../../web/REFERENCE.md#open-without-a-connection), or to `{ "except": [...] }` to leave large files out of the first download. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.android` also takes `minSdkVersion` and `buildNumber`. `host.ios` also takes `extendedVirtualAddressing` (request a larger virtual address space) and `increasedMemoryLimit` (request a higher memory limit). Set either or both to `true` for the iOS device app and enable the matching capabilities in its profile. Both default to `false` and have no effect on the Simulator or extensions. Other iOS settings include `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage` (iOS builds do not draw it yet), `appClip`, `associatedDomains`, [`keychainGroups`](#share-keychain-items-on-ios), [`appGroups`](#share-files-between-ios-apps), [`mailClient`](#be-the-default-mail-app-on-ios), [`widgetBundle`](#your-own-widgetkit-extension), `backgroundModes` (only `"audio"`, for [playback in the background](../../modules/AUTHORING.md#continue-audio-playback-on-ios); [`background_tasks`](#background-tasks-on-ios) and grants add the other modes), `urlSchemes`, `localNetworking` (the local network usage text; setting it also defaults `appTransportSecurity.allowsLocalNetworking` to `true`) and `appTransportSecurity` (`allowsLocalNetworking` lifts the iOS block on plain HTTP to local hosts and `allowsArbitraryLoads` to any host; `exact:http` has [its own rule](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network) and needs neither); `host.ios.infoPlist` takes [literal keys that a native SDK asks for](../../docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for), and raw `host.ios.entitlements` and `host.macos.entitlements` are refused (use typed fields and grants). `host.macos` takes `resources`, `infoPlist` and `appTransportSecurity` (as on iOS), `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `mcpRelay`, `mcpHttp`, `workspace`, `document`, `prewarmReader`, `workerEngine` and `keyboardNavigation`. Set `keyboardNavigation` to `true` to include buttons and form controls in the Tab order and let Tab leave a text area. Set `mcpRelay` to `true` alongside `store` to bundle `Contents/Helpers/exact-mcp`, which connects a local stdio MCP client to the app while it is open. The setting adds nothing else to the app. For the helper to connect, `store.rs` must open `LocalMcp` and decide whether to accept each client. `store.rs` reaches `LocalMcp` through the library named in `rust.module.package`, which must depend on `exact-agent-mcp` and export `LocalMcp` or a wrapper for it. An app with such a library builds only without a host pack. Set `mcpHttp` to a URL such as `"http://localhost:7391/mcp"` alongside `store` to let `store.rs` [serve local MCP clients over HTTP](../../docs/site/pages/agents.md#serve-an-open-mac-app-over-http) with `LocalMcpHttp`, reached through the same kind of library. Every other host refuses `mcpHttp`. `host.windows` takes `window` ([sizes](../../docs/site/pages/platforms/windows.md#set-the-window) or `"kind": "overlay"` to [cover every display](../../docs/site/pages/platforms/windows.md#cover-every-display), and [`keepRunning`](../../docs/site/pages/platforms/windows.md#keep-running-without-a-window) with either) and `local` ([sample rows](../../docs/site/pages/platforms/windows.md#data)), and `windows`, `linux` and `android` accept `painter`. |
 | `install` | object | How people install the app, under `web`, `ios` and `macos`: `methods` (each a `kind`, such as `browser`, `testflight`, `app-store`, `download` or `terminal`, and a `url`), an optional `recommended` method and further `urls`. |
 | `deploy` | object | Where the app's updates come from and how they apply: `channel`, `channels`, `signing` (`keys`, `key`), `activate` (`next-launch`, `app-decides` or `immediate`) and per-platform `store`. It is policy, never identity. |
 | `toolchain` | content hash | Written by the toolchain: the web toolchain archive the app is pinned to. |

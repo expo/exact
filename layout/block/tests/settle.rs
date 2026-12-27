@@ -654,6 +654,31 @@ fn resizes_ask_again_for_a_width_that_settling_did_not_find() {
     assert_eq!(resizes(flexible.to_vec()), resizes(fixed.to_vec()));
 }
 
+/// The receipt of a resize takes all its room at once: that of the last one's operations.
+#[test]
+fn a_receipt_of_any_length_starts_with_the_room_the_last_one_needed() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            ..block()
+        },
+    );
+    for _ in 0..300 {
+        tree.insert(Some(root), block());
+    }
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    turn(&mut job, root, 200);
+    turn(&mut job, root, 201);
+    let result = turn(&mut job, root, 202);
+    let [(_, _, receipt)] = &*result.receipts else {
+        panic!("a receipt for the root alone")
+    };
+    assert_eq!((receipt.ops.len(), receipt.ops.capacity()), (301, 301));
+}
+
 /// A box whose column gives it its width is not laid out again while that stays the same,
 /// though the percentage it comes from has another basis. Any other percentage of a width that
 /// it reads still counts.

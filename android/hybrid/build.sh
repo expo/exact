@@ -344,18 +344,12 @@ provider_flag() {
 }
 has_inputs=$(provider_flag single_line_inputs)
 has_keyboard=$(provider_flag keyboard)
-child_order=$(provider_flag child_order)
 has_image_data=$(provider_flag image_data)
-material_backdrop=$(provider_flag material_backdrop)
-text_root=$(provider_flag text_root)
-tap_positions=$(provider_flag tap_positions)
-gestures=$(provider_flag gestures)
-bound_shapes=$(provider_flag bound_shapes)
-bound_dashes=$(provider_flag bound_dashes)
-bound_outlines=$(provider_flag bound_outlines)
-field_length=$(provider_flag field_length)
-viewport_scheme=$(provider_flag viewport_scheme)
-shared_streams=$(provider_flag shared_streams)
+for name in child_order material_backdrop text_root tap_positions gestures bound_shapes \
+    bound_dashes bound_outlines field_length viewport_scheme shared_streams
+do
+    eval "$name=\$(provider_flag $name)"
+done
 api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
@@ -365,30 +359,19 @@ for name in ExactModules.json ExactResources.json ExactNotices.txt ExactKeep.jso
         cp "$nv_stage/src/$name" "$stage/assets/"
     fi
 done
-has_open_url=0
-if [ -f "$nv_stage/src/url/OpenUrlGrants.kt" ]; then
-    has_open_url=1
-fi
-has_canvas_capture=0
-if [ -f "$nv_stage/src/capture/CaptureGrants.kt" ]; then
-    has_canvas_capture=1
-fi
-has_local_calls=0
-if [ -f "$nv_stage/src/calls.kt" ]; then
-    has_local_calls=1
-fi
-has_clipboard_html=0
-if [ -f "$nv_stage/src/Sanitizer.kt" ]; then
-    has_clipboard_html=1
-fi
-has_audio_level=0
-if [ -f "$nv_stage/src/PlaybackLevel.kt" ]; then
-    has_audio_level=1
-fi
-has_native_views=0
-if [ -f "$nv_stage/src/nv_entry.kt" ]; then
-    has_native_views=1
-fi
+# The file of each row is there when the modules of the app have that part.
+for row in \
+    has_open_url:url/OpenUrlGrants.kt \
+    has_canvas_capture:capture/CaptureGrants.kt \
+    has_local_calls:calls.kt \
+    has_launch:launch.kt \
+    has_clipboard_html:WriteHtml.kt \
+    has_clipboard_png:WritePng.kt \
+    has_audio_level:PlaybackLevel.kt \
+    has_native_views:nv_entry.kt
+do
+    if [ -f "$nv_stage/src/${row#*:}" ]; then eval "${row%%:*}=1"; else eval "${row%%:*}=0"; fi
+done
 
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..." >&3
 . "$root/android/hybrid/plan-features.sh"
@@ -431,15 +414,17 @@ fi
 has_app_http=0
 has_app_upload=0
 has_app_download=0
+has_app_secrets=0
 if [ "$app_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
         exit 1
     fi
-    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" >> "$stage/providers.meta"
+    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" "$app_dir" >> "$stage/providers.meta"
     has_app_http=$(provider_flag app_http)
     has_app_upload=$(provider_flag app_upload)
     has_app_download=$(provider_flag app_download)
+    has_app_secrets=$(provider_flag app_secrets)
 else
     rm -f "$stage/assets/app.ibc"
 fi
@@ -468,7 +453,7 @@ fi
 delivery_assets
 exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
-[ "$has_clipboard_html" = 0 ] || exclude_libs=""
+[ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
 rustflags="--cfg exact_android_canvas --cfg exact_native -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,--icf=all -C link-arg=-Wl,--no-eh-frame-hdr -C link-arg=-Wl,--pack-dyn-relocs=android+relr -C link-arg=-Wl,--use-android-relr-tags$exclude_libs -C link-arg=-Wl,-z,max-page-size=16384"
 if [ "$material_backdrop" = 1 ]; then
     rustflags="--cfg exact_material_backdrop $rustflags"
@@ -492,16 +477,15 @@ fi
 if [ "$has_text_decoration" = 1 ]; then
     rustflags="--cfg exact_text_decoration $rustflags"
 fi
-if [ "$has_hover_look" = 1 ]; then
-    rustflags="--cfg exact_hover_look $rustflags"
-fi
+# Scene rows that the app and its link tool are both built with.
+scene_cfg=""
+if [ "$has_hover_look" = 1 ]; then scene_cfg="$scene_cfg --cfg exact_hover_look"; fi
 if [ "$has_text_language" = 1 ]; then
     has_font_typography=1
-    rustflags="--cfg exact_text_language $rustflags"
+    scene_cfg="$scene_cfg --cfg exact_text_language"
 fi
-if [ "$has_scroll_clip" = 1 ]; then
-    rustflags="--cfg exact_scroll_clip $rustflags"
-fi
+if [ "$has_scroll_clip" = 1 ]; then scene_cfg="$scene_cfg --cfg exact_scroll_clip"; fi
+rustflags="$rustflags$scene_cfg"
 # A pill stands among styled runs, and its icon can be a picture that only the running app names.
 if [ "$has_atoms" = 1 ]; then
     has_images=1
@@ -562,6 +546,7 @@ for option in \
     "$has_motion_transaction:--cfg exact_motion_transaction" \
     "$has_audio_level:--cfg exact_audio_level" \
     "$has_field_commands:--cfg exact_field_commands" \
+    "$has_event_facts:--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_invokers:--cfg exact_invokers" \
@@ -587,8 +572,10 @@ for option in \
     "$has_own_spinbutton:--cfg exact_own_spinbutton --cfg exact_slider_text" \
     "$has_text_groups:--cfg exact_android_groups" \
     "$has_text_selection:--cfg exact_android_selection" \
+    "$has_selection_events:--cfg exact_selection_events" \
     "$has_sizing_titles:--cfg exact_sizing_titles" \
     "$has_popover_anchor:--cfg exact_popover_anchor" \
+    "$has_dialog_backdrop:--cfg exact_dialog_backdrop" \
     "$has_context:--cfg exact_context_events"
 do
     if [ "${option%:*}" = 1 ]; then
@@ -645,21 +632,16 @@ for option in \
     "$has_shared_settings:shared_settings" \
     "$has_swipe_rows:swipe_rows" \
     "$has_swipe_toggles:swipe_toggles" \
-    "$has_wakelock:wakelock"
+    "$has_wakelock:wakelock" \
+    "$has_transforms:transforms" \
+    "$has_gradients:gradients" \
+    "$has_background_layers:background_layers" \
+    "$has_backdrop_blur:backdrop_blur"
 do
     if [ "${option%%:*}" = 1 ]; then
         rustflags="--cfg exact_${option#*:} $rustflags"
     fi
 done
-if [ "$has_transforms" = "1" ]; then
-    rustflags="--cfg exact_transforms $rustflags"
-fi
-if [ "$has_gradients" = "1" ]; then
-    rustflags="--cfg exact_gradients $rustflags"
-fi
-if [ "$has_backdrop_blur" = "1" ]; then
-    rustflags="--cfg exact_backdrop_blur $rustflags"
-fi
 if [ "$has_hrefs" = "1" ]; then
     rustflags="--cfg exact_hrefs $rustflags"
 fi
@@ -688,6 +670,9 @@ fi
 if [ "$has_app_download" = 1 ]; then
     rustflags="--cfg exact_app_download $rustflags"
 fi
+if [ "$has_app_secrets" = 1 ]; then
+    rustflags="--cfg exact_app_secrets $rustflags"
+fi
 if [ "$profile" = host-dev ]; then
     rustflags="--cfg exact_android_diagnostics $rustflags"
 fi
@@ -713,6 +698,7 @@ for option in \
     "$has_ibc:ibex-carrier" \
     "$has_clipboard:clipboard-writer" \
     "$has_clipboard_html:clipboard-html" \
+    "$has_clipboard_png:clipboard-png" \
     "$has_status_bar:status-bar" \
     "$has_border_patterns:border-patterns" \
     "$has_shadows:box-shadows" \
@@ -743,7 +729,7 @@ jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
 for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
     "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
-    "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_play;" \
+    "$has_keyframes:keyframes:Java_exact_android_KeyframesNative_*;" \
     "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
     "$has_exit_motion:exit:Java_exact_android_ExitNative_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
@@ -752,8 +738,10 @@ for option in \
     "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_app_http:http:Java_exact_android_AppHttpNative_*;" \
+    "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
     "$has_clipboard_html:html:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizeHtml; Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_plainText;" \
+    "$has_clipboard_png:png:Java_exact_modules_exact_1clipboard_ExactClipboardSanitizer_sanitizePng;" \
     "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
     "$has_delivery:delivery:Java_exact_android_ExactDelivery_bindRelease;" \
     "$has_orientationlock:orientation:Java_exact_android_orientation_OrientationNative_observe;" \
@@ -767,6 +755,7 @@ for option in \
     "$has_display_corner:corner:Java_exact_android_CornerNative_set;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \
     "$has_composition:composition:Java_exact_android_CompositionNative_report;" \
+    "$has_atoms:atoms:Java_exact_android_AtomNative_tokens;" \
     "$has_key_routes:keys:Java_exact_android_KeyNative_send;" \
     "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
     "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
@@ -820,9 +809,7 @@ fi
 if [ "$has_colour_roles" != "1" ]; then
     link_cfg="$link_cfg --cfg exact_no_scene_colours"
 fi
-if [ "$has_hover_look" = "1" ]; then
-    link_cfg="$link_cfg --cfg exact_hover_look"
-fi
+link_cfg="$link_cfg$scene_cfg"
 selection="${has_images}-${has_vectors}-${has_tier2}-${has_fonts}-${has_font_typography}-${has_scene_admission}-${has_colour_roles}-${has_text_language}-${has_scroll_clip}-${has_hover_look}-${has_placement}"
 if [ "$has_open_url" = 1 ]; then
     link_cfg="$link_cfg --cfg exact_android_open_url"
@@ -1032,6 +1019,7 @@ for f in "$host_dir"/*.kt; do
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         TapPositionsStub.kt) [ "$tap_positions" = 0 ] || f="$host_dir/gestures/TapPositions.kt" ;;
         KeySurfaceStub.kt) [ "$has_key_routes" = 0 ] || f="$host_dir/keyboard/KeySurface.kt" ;;
+        FocusStopsStub.kt) [ "$has_key_routes$has_slider" = 00 ] || f="$host_dir/keyboard/FocusStops.kt" ;;
         ShortcutsStub.kt) [ "$has_key_shortcuts" = 0 ] || f="$host_dir/keyboard/Shortcuts.kt" ;;
         KeyboardDismissalStub.kt) [ "$has_keyboard_dismissal" = 0 ] || f="$host_dir/keyboard/KeyboardDismissal.kt" ;;
         KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
@@ -1041,6 +1029,7 @@ for f in "$host_dir"/*.kt; do
         ImageBlurStub.kt) [ "$has_image_blur" = 0 ] || f="$host_dir/paint/ImageBlur.kt" ;;
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         ContextPressStub.kt) [ "$has_context" = 0 ] || f="$host_dir/press/ContextPress.kt" ;;
+        EventFactsStub.kt) [ "$has_event_facts" = 0 ] || f="$host_dir/press/EventFacts.kt" ;;
         PressDetailStub.kt) [ "$has_press_detail" = 0 ] || f="$host_dir/press/PressDetail.kt" ;;
         HoverLookStub.kt) [ "$has_hover_look" = 0 ] || f="$host_dir/hover/HoverLook.kt" ;;
         PressFeedbackStub.kt) [ "$has_press" = 0 ] || f="$host_dir/press/PressFeedback.kt" ;;
@@ -1051,6 +1040,7 @@ for f in "$host_dir"/*.kt; do
         TextLanguageStub.kt) [ "$has_text_language" = 0 ] || f="$host_dir/text/TextLanguage.kt" ;;
         TextGroupsStub.kt) [ "$has_text_groups" = 0 ] || f="$host_dir/text/TextGroups.kt" ;;
         TextSelectionStub.kt) [ "$has_text_selection" = 0 ] || f="$host_dir/text/TextSelection.kt" ;;
+        SelectionEventsStub.kt) [ "$has_selection_events" = 0 ] || f="$host_dir/text/SelectionEvents.kt" ;;
         ShapedSelectionStub.kt) [ "$has_text_selection$has_tier2" != 11 ] || f="$host_dir/text/ShapedSelection.kt" ;;
         WheelScrollStub.kt)
             [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
@@ -1064,6 +1054,7 @@ for f in "$host_dir"/*.kt; do
         ScrollZoomStub.kt) [ "$has_scroll_zoom" = 0 ] || f="$host_dir/scroll/ScrollZoom.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
+        DialogBackdropStub.kt) [ "$has_dialog_backdrop" = 0 ] || f="$host_dir/dialogs/DialogBackdrop.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
         SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;
@@ -1216,6 +1207,7 @@ for f in "$host_dir"/*.kt; do
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \
+        "$has_launch:launch/LaunchingApplication.kt" \
         "$has_native_views:ExactNativeViewHostStub.kt" \
         "$has_delivery:DeliveryStub.kt"
     do
@@ -1226,6 +1218,13 @@ for f in "$host_dir"/*.kt; do
     done
     set -- "$@" "$f"
 done
+if [ "$has_atoms" = 1 ]; then
+    set -- "$@" "$host_dir/atoms/FieldAtoms.kt"
+fi
+case "$has_gradients$has_background_layers" in
+    10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt" ;;
+    11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt" ;;
+esac
 if [ "$has_key_routes$has_key_shortcuts" != 00 ]; then
     set -- "$@" "$host_dir/keyboard/KeyNames.kt"
 fi
@@ -1276,6 +1275,11 @@ if [ "$has_video$has_audio" != "00" ]; then
 fi
 if [ "$has_ibc" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
+    if [ "$has_app_secrets" = 1 ]; then
+        set -- "$@" "$host_dir/ibex/KeptSecrets.kt"
+    else
+        set -- "$@" "$host_dir/ibex/KeptSecretsStub.kt"
+    fi
 fi
 if [ "$has_app_upload" = 1 ]; then
     set -- "$@" "$host_dir/ibex/AppUpload.kt"

@@ -599,21 +599,22 @@ pub fn native(plan: &Plan, kind: &str) -> bool {
 }
 
 mod fields;
+pub(crate) use exact_core_plan::native_tables::textarea_dismissal;
 pub use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_core_plan::native_tables::uses_text_popover as text_popover;
 pub use exact_origin_state::time::{reads_region, reads_wall_clock};
 pub use fields::{
-    alert_default, bare_field, block_handles, block_moves, date_picker, field_submit,
-    field_without_value, growing_textarea, header_default, markdown_editor, password_field,
-    prompt_fields, search_field, spaced_field, textarea, textarea_input,
+    alert_default, bare_field, block_handles, block_moves, date_picker, field_graphemes,
+    field_submit, field_without_value, growing_textarea, header_default, markdown_editor,
+    password_field, prompt_fields, search_field, spaced_field, textarea, textarea_input,
 };
 pub(crate) use fields::{
     alert_nodes, field_completion, field_handles, field_insets, field_policy, field_refuses,
     markdown_menu, secure_field_text, DatePickers,
 };
 
-pub(crate) fn textarea_dismissal(plan: &Plan) -> bool {
-    fields::textareas(plan).any(|node| has_prop(plan, &node, PropId::KeyboardDismissMode))
+pub(crate) fn keyboard_accessory(plan: &Plan) -> bool {
+    fields::textareas(plan).any(|node| has_prop(plan, &node, PropId::KeyboardAccessory))
 }
 
 /// Whether a text field hears either end of a composition. One observer serves both.
@@ -645,7 +646,8 @@ pub(crate) fn field_selection(plan: &Plan) -> bool {
 }
 
 pub(crate) fn smart_typing(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::SmartQuotes, PropId::SmartDashes])
+    use PropId::{SmartDashes, SmartInsertDelete, SmartQuotes};
+    native_property(plan, &[SmartQuotes, SmartDashes, SmartInsertDelete])
 }
 
 pub fn writing_suggestions(plan: &Plan) -> bool {
@@ -1322,7 +1324,7 @@ pub(crate) use bars::{
 };
 pub use bars::{
     header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
-    search_controls, tab_contexts, tab_drops, tab_menus, uikit_search,
+    search_controls, tab_contexts, tab_drops, tab_fade, tab_menus, uikit_search,
 };
 use bars::{is_header, projects_bar};
 
@@ -1351,123 +1353,16 @@ pub fn hrefs(plan: &Plan) -> bool {
 #[path = "../../inset_readers.rs"]
 pub mod inset_readers;
 pub(crate) use inset_readers::style_reads;
-use inset_readers::{reads_local_safe_area, reads_window_safe_area};
 
-/// `scrollMetrics` leaves out what a bar covers, which only the scroll view knows.
-pub fn geometry_scroll(plan: &Plan) -> bool {
-    reads_resource(plan, "exactGeometry", &["scroll"]) || exact_core_plan::uses_scroll_metrics(plan)
-}
-
-pub fn viewport(plan: &Plan) -> bool {
-    native_property(plan, &[PropId::ViewportFit])
-        || reads_resource(plan, "exactGeometry", &["observations"])
-        || reads_viewport(
-            plan,
-            &[
-                "safeAreaTop",
-                "safeAreaRight",
-                "safeAreaBottom",
-                "safeAreaLeft",
-            ],
-        )
-}
-
-// A local region adds one leading dash to the document name.
-pub(crate) fn reads_layout_region(text: &str) -> bool {
-    exact_kernel_style::style::env::Region::ALL
-        .iter()
-        .any(|region| text.contains(region.prefix()))
-}
+mod viewport;
+pub use viewport::{
+    appkit_viewport, appkit_window_insets, color_differentiation, fold_env, geometry_scroll,
+    keyboard_geometry, show_borders, viewport, viewport_preferences,
+};
+pub(crate) use viewport::{keyboard_drag, reads_layout_region};
 
 pub use exact_core_plan::geometry_hierarchy as native_chain;
-
-/// Select the two optional document measurements independently.
-pub fn appkit_window_insets(plan: &Plan) -> (bool, bool) {
-    use exact_kernel_style::style::env::{SCREEN_PREFIX, WINDOW_PREFIX};
-    let reads = |prefix: &str| style_reads(plan, |_, _, text| text.contains(prefix));
-    if native_chain(plan) {
-        return (true, true);
-    }
-    (reads(WINDOW_PREFIX), reads(SCREEN_PREFIX))
-}
-
-/// A window can receive additional insets even with its normal title bar.
-pub fn appkit_viewport(plan: &Plan) -> bool {
-    viewport(plan)
-        || style_reads(plan, |_, _, text| {
-            reads_local_safe_area(text) || reads_window_safe_area(text) || reads_layout_region(text)
-        })
-}
-
-pub fn keyboard_geometry(plan: &Plan) -> bool {
-    listens(plan, EventKind::Keyboardgeometrychange)
-}
-
-/// Whether a scroller can move the docked keyboard with the finger (`keyboardDismissMode`).
-pub(crate) fn keyboard_drag(plan: &Plan) -> bool {
-    let mode = PropId::KeyboardDismissMode;
-    plan.nodes.iter().any(|node| {
-        has_prop(plan, &node, mode)
-            && !matches!(
-                exact_core_plan::literal_text(plan, &node, mode),
-                Some("none" | "on-drag" | "on-drag-with-accessory")
-            )
-    })
-}
-
-fn reads_viewport(plan: &Plan, names: &[&str]) -> bool {
-    reads_resource(plan, "exactViewport", names)
-}
-
 pub use exact_core_plan::reads_resource;
-
-pub fn color_differentiation(plan: &Plan) -> bool {
-    reads_viewport(plan, &["differentiateWithoutColor"])
-}
-
-pub fn show_borders(plan: &Plan) -> bool {
-    reads_viewport(plan, &["showBorders"])
-}
-
-/// Preferences need reports on trait changes even at a fixed window size.
-pub fn viewport_preferences(plan: &Plan) -> bool {
-    reads_viewport(
-        plan,
-        &[
-            "screenReader",
-            "prefersReducedMotion",
-            "prefersReducedTransparency",
-            "prefersContrast",
-            "differentiateWithoutColor",
-            "showBorders",
-            "prefersColorScheme",
-        ],
-    )
-}
-
-/// Opt-in foldable posture & layout-region sampling selection (LLP 1245.000 S1, P9).
-pub fn fold_env(plan: &Plan) -> bool {
-    if !plan.route_splits.is_empty() || keyboard_geometry(plan) || viewport_preferences(plan) {
-        return true;
-    }
-    if reads_viewport(
-        plan,
-        &[
-            "devicePosture",
-            "horizontalViewportSegments",
-            "verticalViewportSegments",
-            "segments",
-            "keyboardHeight",
-        ],
-    ) {
-        return true;
-    }
-    style_reads(plan, |_, _, text| {
-        text.contains("viewport-segment-")
-            || text.contains("env(-exact-")
-            || reads_layout_region(text)
-    })
-}
 
 /// SVG admission belongs to the build-time lowering, including every descendant's bindings.
 pub use classify::vector_sites;

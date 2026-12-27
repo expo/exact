@@ -329,6 +329,9 @@ impl Host {
         let hooks = &mut self.hooks;
         hooks.layout_pan = swift_hooks::layout_pan(plan).or(hooks.layout_pan);
         hooks.tap_positions = plan.uses_tap_positions();
+        // An embedded host can receive its first swipe after the seed plan.
+        hooks.gesture_cues = hooks.gestures;
+        hooks.swipe_haptics = hooks.gestures;
         hooks.percent_knees = exact_core_plan::presentation::percent_knees(plan);
         hooks.field_length = selection::field_length(plan);
         hooks.select_typing(plan, false);
@@ -336,6 +339,7 @@ impl Host {
         hooks.line_room = selection::line_room(plan);
         hooks.face_options = selection::face_options(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
+        hooks.owner.sibling_scrolls = swift_hooks::sibling_scrolls(plan);
         hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
         hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
         let carrier = CapturedInputs::CLOCK_SHOWN;
@@ -369,9 +373,14 @@ impl Host {
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
         files.swift(hooks.button, "glass/ButtonConfiguration");
+        files.swift(
+            hooks.button && exact_core_plan::shrinking_titles(plan),
+            "glass/ButtonFit",
+        );
         let prominent_glass = hooks.button && exact_core_link::plan_uses_prominent_glass(plan);
         files.swift(prominent_glass, "glass/ButtonInk");
         files.swift(hooks.button, "swift/BoxlessControl");
+        files.swift(hooks.scroll, "list-placement/ReadingPosition");
         files.swift(hooks.alerts, "swift/AlertUpdate");
         files.swift(hooks.line_room, "fonts/LineRoom");
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
@@ -432,6 +441,8 @@ impl Host {
             files.swift(hooks.field_length, "controls/FieldLength");
             let refuses = hooks.field_length || selection::field_refuses(plan);
             files.swift(refuses, "controls/FieldPaste");
+            files.swift(refuses, "controls/FieldLimit");
+            files.swift(selection::field_graphemes(plan), "controls/FieldGraphemes");
             let fields = FieldEntries {
                 selected: Some(carrier),
                 submit,

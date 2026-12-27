@@ -302,8 +302,13 @@ impl Platform<'_> {
         }
         if changed {
             let left = owned(started(component, outside));
-            let actions = &mut component.actions;
-            actions.retain(|a| left.contains(&a.name) || !whole.contains(&a.name));
+            let unused = |name: &String| whole.contains(name) && !left.contains(name);
+            component.actions.retain(|action| !unused(&action.name));
+            // A mutation that nothing sends any more would name a removed action.
+            for mutation in &mut component.mutations {
+                mutation.then.take_if(|(action, _)| unused(action));
+                mutation.failed.take_if(|(action, _)| unused(action));
+            }
         }
         changed
     }
@@ -813,7 +818,10 @@ component App:
     fn an_action_that_only_a_left_out_arm_starts_goes_with_it() {
         let file = parse(&format!(
             "{DEVICE}  state due = 1
-  mutation sent as shape string then after
+  mutation sent as shape string
+    then after
+    on failed(e):
+      sorry()
   action review:
     due = due - 1
     if page.platform == \"ios\":
@@ -837,10 +845,16 @@ component App:
         button \"Show\" press=(ready ? shown : timed)
 "
         ));
-        let ios = "review: show, show: badge, after: clear, shown: show, unused: idle, timed: tick";
+        let ios = "@failed:sent: sorry, review: show, show: badge, after: clear, shown: show, unused: idle, timed: tick";
         assert_eq!(actions(&file, "ios").as_deref(), Some(ios));
         let web = "review:, unused: idle, timed: tick";
         assert_eq!(actions(&file, "web").as_deref(), Some(web));
+        // Nothing sends to the mutation, so it names none of the actions that went.
+        let selected = select_platform(&file, "web", &KNOWN, &[]).unwrap();
+        assert_eq!(
+            selected.components[0].mutations[0].continuations().count(),
+            0
+        );
     }
 
     #[test]

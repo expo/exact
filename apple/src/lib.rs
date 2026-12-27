@@ -61,12 +61,16 @@ mod revision;
     not(exact_core_no_std)
 ))]
 mod settings;
+#[cfg(all(target_vendor = "apple", exact_root_settings, not(exact_core_product)))]
+pub use settings::account_settings;
 #[cfg(all(target_vendor = "apple", not(exact_core_product)))]
 #[doc(hidden)]
 pub use settings::store as root_settings;
 #[cfg(all(exact_native, exact_slider_limits))]
 mod sliders;
 mod snapshot;
+#[cfg(all(exact_native, exact_suggestions))]
+mod suggestions;
 #[cfg(all(
     target_vendor = "apple",
     not(exact_core_product),
@@ -741,7 +745,21 @@ pub unsafe extern "C" fn exact_session_delivery_checked(
     session.record(result)
 }
 
-pub type ClipboardEmit = Option<extern "C" fn(*mut c_void, *const u8, usize)>;
+/// A null text pointer identifies an image of the specified node generation.
+pub type ClipboardEmit = Option<extern "C" fn(*mut c_void, *const u8, usize, u32, u32)>;
+
+pub fn emit_clipboard(
+    emit: ClipboardEmit,
+    context: *mut c_void,
+    text: Option<&str>,
+    node: u32,
+    generation: u32,
+) {
+    if let Some(emit) = emit {
+        let bytes = text.map_or(core::ptr::null(), str::as_ptr);
+        emit(context, bytes, text.map_or(0, str::len), node, generation);
+    }
+}
 
 /// # Safety
 /// The session is live and exclusive. Text belongs to the call; the receiver
@@ -753,10 +771,12 @@ pub unsafe extern "C" fn exact_session_take_clipboard(
     context: *mut c_void,
     emit: ClipboardEmit,
 ) {
-    if let (Some(loaded), Some(emit)) = (raw.as_mut().and_then(|s| s.engine.as_mut()), emit) {
+    if let Some(loaded) = raw.as_mut().and_then(|s| s.engine.as_mut()) {
         loaded
             .engine
-            .take_clipboard_writes(|s| emit(context, s.as_ptr(), s.len()));
+            .take_clipboard_items(|text, node, generation| {
+                emit_clipboard(emit, context, text, node, generation)
+            });
     }
 }
 
@@ -1069,6 +1089,8 @@ use core_product as exact_engine_selected;
 pub use core_product::bundle_delivery;
 #[cfg(all(target_os = "macos", not(exact_core_product)))]
 pub use core_product::clock_place::{collection_place, device as device_place};
+#[cfg(all(target_vendor = "apple", exact_wall_clock, not(exact_core_product)))]
+pub use core_product::wall_clock;
 #[cfg(exact_apple_canvas)]
 #[path = "../canvas/session.rs"]
 pub mod canvas;
@@ -1105,6 +1127,33 @@ pub fn bundled_plan(bytes: &[u8]) -> Option<&'static [u8]> {
 #[doc(hidden)]
 pub type CoreEngine = core_product::Interim;
 pub const ROUTES_LINKED: bool = cfg!(exact_apple_canvas) || core_product::ROUTES_LINKED;
+/// Give the engine what the host knows. Answers 1 when the session has something to take, 0 when
+/// nothing it reads changed or it is not open yet, and -1 with the session's error when it refuses.
+#[cfg(any(
+    exact_activities,
+    exact_widget_values,
+    all(test, not(exact_core_product))
+))]
+fn take_facts<T>(
+    session: &mut Session,
+    given: Result<T, String>,
+    update: impl FnOnce(&mut exact_core_plan::host_facts::HostFacts, T),
+) -> i32 {
+    let result = given.and_then(|given| {
+        let engine = &mut session.engine()?.engine;
+        let changed = engine.try_update_host_facts(|facts| {
+            update(facts, given);
+            Ok(())
+        });
+        Ok(changed? && engine.is_open())
+    });
+    let changed = result == Ok(true);
+    if session.record(result.map(drop)) && (!changed || session.run()) {
+        changed.into()
+    } else {
+        -1
+    }
+}
 #[cfg(any(exact_activities, all(test, not(exact_core_product))))]
 mod activities;
 #[cfg(any(exact_page, all(test, not(exact_core_product))))]
@@ -1277,8 +1326,8 @@ pub type ExactReorderVisit = unsafe extern "C" fn(
 pub mod gestures;
 #[cfg(feature = "ibex-carrier")]
 pub mod ibex_carrier;
-#[cfg(all(feature = "ibex-carrier", exact_app_secrets))]
-mod kept_secrets;
+#[cfg(exact_app_secrets)]
+pub mod kept_secrets;
 #[cfg(any(exact_mac_store, feature = "ibex-carrier"))]
 pub mod mac_calls;
 #[cfg(any(test, feature = "share-handler"))]

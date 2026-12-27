@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `image-load-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-field-*`, `event-stream-*`, `focus-*`, `image-load-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -377,7 +377,7 @@ component App:
 ```
 
 ```text
-7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range.
+7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range. To include surrounding text, give both `start=` and `end=`.
 ```
 
 ### `syntax-continuation-indent`
@@ -4681,7 +4681,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -7880,6 +7880,24 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
 ```
 
+### `lower-lowest-param`
+
+```contract
+routes nav:
+  home "/":
+    topic "/topic/:id"
+    phrase "/phrase/:id"
+component App:
+  derive id = params(nav, "id").at(0) ?? ""
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text id
+```
+
+```text
+6:33 warning [lower-lowest-param] this is the `id` of the lowest screen that has one, not of the current screen. The routes `topic` and `phrase` both have the parameter `id`, so with one open over the other this is the lower one's. For the current screen, read `top(nav).params.id`. If you want the lower one's, give the two parameters different names
+```
+
 ## Lowering M to R
 
 ### `lower-match-subject`
@@ -9373,7 +9391,7 @@ component App:
 
 ```text
 A password field gives no `TextRange`, because the range would lead back to the secret. Let the person edit the field.
-`TextRange` requires iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
+`TextRange` requires the web, iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
 ```
 
 ### `lower-theme-name`
@@ -9698,6 +9716,18 @@ component App:
 6:7 [lower-virtualized-list-slot] `virtualized=true` `list` only accepts `@rows` and `@empty`; place headers, sticky bars, or footers outside the virtualized `list` or omit `virtualized=true`
 ```
 
+### `lower-visible-ellipsis`
+
+```contract
+component App:
+  view:
+    text "A long title" white-space="nowrap" text-overflow="ellipsis"
+```
+
+```text
+3:46 warning [lower-visible-ellipsis] With visible overflow, the web lets the line run past the box even when a native label shows an ellipsis. For `text-overflow="ellipsis"`, add overflow="hidden" to this element.
+```
+
 ### `lower-visible-keys`
 
 ```contract
@@ -9796,6 +9826,10 @@ usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o
 ```text
 `…` in `keyframes …` must be a literal or a function of literals: keyframes are constant
 ```
+
+### `contract-manifest`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `contract-match-arms`
 
@@ -10175,7 +10209,7 @@ no built-in module `…`; the built-ins are …
 ```text
 Name a declared slice for operation … instead of ….
 The installed clipboard declaration has no `writeText` operation. Restore the SDK declaration.
-`copyText` requires the SDK clipboard writer. Import the installed package's write operation to use it.
+`copyText` and `copyImage` require the SDK clipboard writer. Import the installed package's write operation to use it.
 `…` selects both a pinned module and a view interface; use a single workspace declaration for the operations and view.
 cannot verify `…`'s compiled declaration for `…`; rebuild from source
 cannot verify `…`'s compiled declaration; rebuild from source
@@ -10902,6 +10936,13 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 `…` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS.
 ```
 
+### `event-field-target`
+
+```text
+On `…` a native … does not say what pressed it. Omit `…` here or use an ordinary button in the page.
+`…` does not send `…`. … Or target ….
+```
+
 ### `event-stream-target`
 
 ```text
@@ -10994,7 +11035,7 @@ This plan is for another platform. Rebuild it for ….
 ### `style-undrawn`
 
 ```text
-`text-fit` is not drawn on web for a text that wraps: browsers shrink only a line that does not wrap, so they cut this text off at its own font size (…). iOS and macOS shrink it. For the web, choose a `font-size` that fits, or write `white-space="nowrap"` for one line
+`text-fit` is not drawn on web for a text that wraps: browsers shrink only a line that does not wrap, so they cut this text off at its own font size (…). iOS, macOS and Linux shrink it. For the web, choose a `font-size` that fits, or write `white-space="nowrap"` for one line
 `…` is not drawn on …: …. The node draws there as if it were unset (…). `contract vocab …` says what each host does
 ```
 
@@ -11131,7 +11172,7 @@ a … dial has a closed range: `in low..high`
 `…` is a …: only a `number` dial can change while the app runs
 `…` is fixed at build. Add `runtime` to its line to change it while the app runs
 `…` is not a run-time dial of the design. It has …
-`…` mixes `…` in with `color-mix()`, which cannot follow a dial that changes while the app runs yet. Write `oklch(L C …)`
+`…` mixes `…` in with `color-mix()`, in a form that the hosts do not compute. Mix two colours that are each fixed or `oklch(L C …)`, with a share above 0%
 `…` reads `…` and `…`. A token, and a token with its `pair`, can follow one run-time dial
 `…` reads `…`, which changes while the app runs. Only a colour can follow it
 `…` replaces a colour role and cannot follow `…` yet. Give the colour a name of its own, such as `accent.fill`

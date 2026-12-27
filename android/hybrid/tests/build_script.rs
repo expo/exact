@@ -110,27 +110,47 @@ printf '%s' "$f""#
 
 #[cfg(unix)]
 #[test]
-fn a_hover_look_selects_its_own_link_tool_and_builds_it_with_the_look() {
+fn a_scene_row_selects_its_own_link_tool_here_and_in_an_installed_toolchain() {
     let script = include_str!("../build.sh");
-    let start = script
-        .find("link_cfg=\"--cfg exact_android_canvas")
-        .unwrap();
-    let end = start + script[start..].find("\nlink_dir=").unwrap();
-    let select = &script[start..end];
-    let run = |look: u8| {
+    let part = |from: &str, to: &str| {
+        let start = script.find(from).unwrap();
+        &script[start..start + script[start..].find(to).unwrap()]
+    };
+    let rows = part("scene_cfg=\"\"", "\n# A pill");
+    let select = part("link_cfg=\"--cfg exact_android_canvas", "\nlink_dir=");
+    let key = part("    key=$(python3", "\n");
+    // `stage_android` in toolchain/pack.py installs a link tool under the digest of its flags.
+    let installed =
+        "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())";
+    let run = |name: &str, value: u8| {
         // An unset name is empty, as an option that no plan asked for.
-        let probe = format!("has_hover_look={look}\n{select}\necho \"$link_cfg:$selection\"");
+        let probe = format!(
+            r#"has_{name}={value}
+{rows}
+{select}
+{key}
+printf '%s\n' "$link_cfg" "$selection" "$key"
+printf %s "$link_cfg" | python3 -c '{installed}'
+echo "app$rustflags""#
+        );
         let out = std::process::Command::new("/bin/sh")
             .args(["-ec", &probe])
             .output()
             .unwrap();
-        String::from_utf8(out.stdout).unwrap()
+        let said = String::from_utf8(out.stdout).unwrap();
+        <[String; 5]>::try_from(said.lines().map(str::to_owned).collect::<Vec<_>>()).unwrap()
     };
-    let [plain, look] = [0, 1].map(run);
-    let [(plain_cfg, plain_dir), (look_cfg, look_dir)] =
-        [&plain, &look].map(|line| line.split_once(':').unwrap());
-    assert_eq!(look_cfg, format!("{plain_cfg} --cfg exact_hover_look"));
-    assert_ne!(look_dir, plain_dir);
+    for name in ["text_language", "scroll_clip", "hover_look"] {
+        let [plain, with] = [0, 1].map(|value| run(name, value));
+        let flag = format!("--cfg exact_{name}");
+        for ([link, _, key, installed, app], with) in [(&plain, false), (&with, true)] {
+            assert_eq!(link.ends_with(&flag), with, "{link}");
+            assert_eq!(app.ends_with(&flag), with, "{app}");
+            assert_eq!(key, installed, "{name}");
+        }
+        assert_ne!(with[1], plain[1], "{name}");
+        assert_ne!(with[2], plain[2], "{name}");
+    }
 }
 
 #[cfg(unix)]
@@ -730,6 +750,10 @@ test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
 mod host_products;
 
 #[cfg(unix)]
+#[path = "build_script/link_flags.rs"]
+mod link_flags;
+
+#[cfg(unix)]
 #[test]
 fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
     let build = include_str!("../build.sh");
@@ -759,6 +783,7 @@ has_route_sheets=0
 has_native_views=0
 has_local_calls=0
 has_clipboard_html=0
+has_clipboard_png=0
 has_color_scheme=0
 has_accent_color=0
 has_head=0
@@ -1052,6 +1077,17 @@ echo "$f"
             "keyboard/KeySurface.kt",
         ),
         (
+            "EventFactsStub.kt",
+            "has_event_facts",
+            "press/EventFacts.kt",
+        ),
+        (
+            "FocusStopsStub.kt",
+            "has_key_routes",
+            "keyboard/FocusStops.kt",
+        ),
+        ("FocusStopsStub.kt", "has_slider", "keyboard/FocusStops.kt"),
+        (
             "FocusPairsStub.kt",
             "has_focus_pairs",
             "fields/FocusPairs.kt",
@@ -1067,6 +1103,11 @@ echo "$f"
             "fields/Disclosure.kt",
         ),
         (
+            "DialogBackdropStub.kt",
+            "has_dialog_backdrop",
+            "dialogs/DialogBackdrop.kt",
+        ),
+        (
             "RouteSheetsStub.kt",
             "has_route_sheets",
             "dialogs/RouteSheets.kt",
@@ -1078,7 +1119,10 @@ echo "$f"
             let output = std::process::Command::new("/bin/sh")
                 .args(["-c", &select])
                 .env("base", base)
-                .envs([("has_keyboard", "0"), ("has_frames", "0")])
+                .envs(
+                    ["has_keyboard", "has_frames", "has_key_routes", "has_slider"]
+                        .map(|f| (f, "0")),
+                )
                 .env(flag, value)
                 .output()
                 .unwrap();
@@ -1088,97 +1132,6 @@ echo "$f"
                 format!("host/{expected}")
             );
         }
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_calls() {
-    let script = include_str!("../build.sh");
-    let from = script.find(
-        "if [ \"$has_native_views$has_local_calls$has_event_streams\" != 000 ]; then\n    cargo_",
-    );
-    let block = &script[from.unwrap()..];
-    let block = &block[..block.find("\nfi\n").unwrap() + 4];
-    let probe = format!("set -eu\ncargo_feature_flags= rustflags=\n{block}echo \"$rustflags\"\n");
-    for (shares, profile, omits) in [
-        ("0", "release", true),
-        ("1", "release", false),
-        ("0", "web", true),
-        ("1", "web", false),
-        ("0", "host-dev", false),
-    ] {
-        let output = std::process::Command::new("/bin/sh")
-            .args(["-c", &probe])
-            .envs([("has_native_views", "1"), ("has_local_calls", "1")])
-            .env("has_event_streams", "0")
-            .envs([("profile", profile), ("shared_streams", shares)])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let flags = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(
-            flags.contains("exact_no_shared_streams"),
-            omits,
-            "{shares} {profile}"
-        );
-    }
-}
-
-/// Requests of `app.ts` use the queue of module calls, and the bridge only when a module does.
-#[cfg(unix)]
-#[test]
-fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
-    let script = include_str!("../build.sh");
-    let block = &script[script
-        .find("if [ \"$has_local_calls$has_app_http\" != 00 ]")
-        .unwrap()..];
-    let block = &block[..block.find("if [ \"$profile\" = host-dev ]").unwrap()];
-    let probe = format!("set -eu\nrustflags=\n{block}echo $rustflags\n");
-    for (calls, http, upload, download, flags) in [
-        ("0", "0", "0", "0", ""),
-        ("1", "0", "0", "0", "--cfg exact_local_calls"),
-        (
-            "0",
-            "1",
-            "0",
-            "0",
-            "--cfg exact_app_http --cfg exact_no_module_calls --cfg exact_local_calls",
-        ),
-        (
-            "1",
-            "1",
-            "0",
-            "0",
-            "--cfg exact_app_http --cfg exact_local_calls",
-        ),
-        (
-            "1",
-            "1",
-            "1",
-            "0",
-            "--cfg exact_app_upload --cfg exact_app_http --cfg exact_local_calls",
-        ),
-        (
-            "1",
-            "1",
-            "0",
-            "1",
-            "--cfg exact_app_download --cfg exact_app_http --cfg exact_local_calls",
-        ),
-    ] {
-        let output = std::process::Command::new("/bin/sh")
-            .args(["-c", &probe])
-            .envs([
-                ("has_local_calls", calls),
-                ("has_app_http", http),
-                ("has_app_upload", upload),
-                ("has_app_download", download),
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), flags);
     }
 }
 
@@ -1228,6 +1181,7 @@ printf '%s' "$rustflags""#
         "--has-scroll-zoom",
         "--has-own-spinbutton",
         "--has-text-selection",
+        "--has-selection-events",
         "--has-text-groups",
         "--has-resize",
         "",
@@ -1248,6 +1202,7 @@ printf '%s' "$rustflags""#
             "--cfg exact_scroll_zoom ",
             "--cfg exact_own_spinbutton --cfg exact_slider_text ",
             "--cfg exact_android_selection ",
+            "--cfg exact_selection_events ",
             "--cfg exact_android_groups ",
             "--cfg exact_geometry_observers ",
             ""

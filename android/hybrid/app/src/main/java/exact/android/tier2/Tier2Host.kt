@@ -28,7 +28,7 @@ internal class Tier2Host {
         renderer.attachFonts(registry)
     }
 
-    fun createShaper(): Any = Tier2Shaper(fontRegistry)
+    fun createShaper(density: Float): Any = Tier2Shaper(fontRegistry, density)
 
     fun clear() {
         glyphFaces.clear()

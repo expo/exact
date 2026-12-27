@@ -417,6 +417,8 @@ pub(crate) fn project_plan<'p>(
     page.cold.inert = crate::control::Inert::for_plan(plan);
     if crate::control::admission::outside(plan) {
         page.cold.leave(context.census.large);
+        page.cold.reopens =
+            page.cold.routed && crate::routes::reopens(plan).map_err(unsupported)?;
     } else {
         let fragment = context.census.fragment.is_some();
         page.cold.fragment = fragment;
@@ -489,11 +491,12 @@ pub(crate) fn project_plan<'p>(
     if active && live {
         submit::document(plan, &mut page, context.census, runner);
     }
+    page.cold.late = page.boot.startup.is_some();
     let pressed = optional(page.cold.queued, || {
         crate::control::large_presses::pressed(plan)
     });
-    let chosen = optional(page.cold.picks.is_some(), || {
-        crate::control::large_presses::chosen(plan)
+    let recorder = optional(page.cold.picks.is_some(), || {
+        crate::control::large_presses::recorder(plan, page.cold)
     });
     crate::control::cold_doors(
         &mut page.html,
@@ -501,7 +504,7 @@ pub(crate) fn project_plan<'p>(
         &page.media,
         &page.cold_unread,
         &pressed,
-        &chosen,
+        &recorder,
         active,
         page.activation_module,
         crate::control::retain_focus(plan),
@@ -544,9 +547,10 @@ pub(crate) fn project_plan<'p>(
     let exits = motion.publish_closing(&mut page, plan, context.census);
     motion.publish_layouts(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
-    for script in [crate::scroll_start::SCRIPT, crate::scroll_zoom::SCRIPT] {
-        script.publish(plan, &mut page, context.census);
-    }
+    crate::scroll_start::SCRIPT.publish(plan, &mut page, context.census);
+    crate::scroll_zoom::SCRIPT.publish(plan, &mut page, context.census);
+    crate::orientation_lock::SCRIPT.publish(plan, &mut page, context.census);
+    let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
         crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
@@ -581,6 +585,7 @@ pub(crate) fn project_plan<'p>(
     }
     page.animation_style = crate::keyframes::stylesheet(plan, exits);
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
+    page.part_style.push_if(swipes, crate::swipes::RULE);
     // Only the finished page tells us whether a hint can need ::after for a shortcut.
     for rule in plan.facts.materials.borrow().iter() {
         page.sides.system |= rule.contains("--exact-tint:light-dark(");

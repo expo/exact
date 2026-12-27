@@ -11,6 +11,7 @@ read_plan_features() {
         has_atom_press:--has-atom-press \
         has_audio:--has-audio \
         has_backdrop_blur:--has-backdrop-blur \
+        has_background_layers:--has-background-layers \
         has_background_playback:--has-background-playback= \
         has_border_patterns:--has-border-patterns \
         has_shadows:--has-box-shadows \
@@ -26,11 +27,13 @@ read_plan_features() {
         has_context:--has-context-menus \
         has_date_picker:--has-date-picker \
         has_descriptions:--has-descriptions \
+        has_dialog_backdrop:--has-dialog-backdrop \
         has_dialogs:--has-dialogs \
         has_dials:--has-dials \
         has_disclosures:--has-disclosures \
         has_display_corner:--has-display-corner \
         has_drag_timelines:--has-drag-timelines \
+        has_event_facts:--has-event-facts \
         has_exit_motion:--has-exit-motion \
         has_field_commands:--has-field-commands \
         has_field_decorations:--has-field-decorations \
@@ -93,6 +96,7 @@ read_plan_features() {
         has_scroll_snap:--has-scroll-snap \
         has_scroll_zoom:--has-scroll-zoom \
         has_select:--has-select \
+        has_selection_events:--has-selection-events \
         has_set_scheme:--has-set-scheme \
         has_share:--has-share \
         has_shared_elements:--has-shared-elements \

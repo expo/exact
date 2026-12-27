@@ -2,6 +2,10 @@ include!("../applier_scope.rs");
 
 use std::{fs, path::Path};
 
+#[path = "source_contract/carrier.rs"]
+#[cfg(target_os = "macos")]
+mod carrier;
+
 #[path = "source_contract/images.rs"]
 mod images;
 
@@ -36,6 +40,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "press",
     "reader",
     "reveal",
+    "scroll",
     "search",
     "title",
 ];
@@ -1025,6 +1030,14 @@ fn activity_observation_follows_the_session() {
 
 #[test]
 fn swift_reads_sparse_tables_only_through_accessors() {
+    fn reads(source: &str, name: &str) -> bool {
+        source.match_indices(name).any(|(at, _)| {
+            let rest = &source[at + name.len()..];
+            !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+        })
+    }
+    assert!(reads("scene.row(id, .suggestion)", ".suggestion"));
+    assert!(!reads("field.suggestionsTable", ".suggestion"));
     let schema: serde_json::Value =
         serde_json::from_str(include_str!("../../scene/tables/scene.json")).unwrap();
     let names: Vec<_> = schema["tables"]
@@ -1042,7 +1055,7 @@ fn swift_reads_sparse_tables_only_through_accessors() {
         let source = fs::read_to_string(path).unwrap();
         for name in &names {
             assert!(
-                !source.contains(name),
+                !reads(&source, name),
                 "{} reads {name} by number",
                 path.display()
             );

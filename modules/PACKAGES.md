@@ -44,7 +44,7 @@ Where this page excludes `worlds`, leave out
   Face ID, a fingerprint or the device passcode with
   [`@exact/local-auth`](#exactlocal-auth). On iOS, the app must also omit
   Canvas drawers and `worlds`.
-- Standalone iOS, macOS and Android apps without collections can find
+- Standalone iOS, macOS, Android and Linux apps without collections can find
   devices on the network with [`@exact/local-network`](#exactlocal-network).
   On iOS, the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
@@ -158,9 +158,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
-| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush` and `writeHtml` |
-| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition` and `hasProbableWebURL` |
+| iOS | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
+| Android | `canAuthenticate`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `writeHtml` and `writePng` |
+| macOS | `canAuthenticate`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `scheduleLocal`, `cancelLocal`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasDefinition`, `hasProbableWebURL`, `writeHtml` and `writeUrl` |
 
 An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
@@ -170,7 +170,7 @@ Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
 dismiss reminders there too. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl`, `at`, `daily`,
-`sensitive` and `expiresIn` are Contract options.
+`sensitive`, `expiresIn` and `localOnly` are Contract options.
 
 If a platform refuses one of a package's operations in `app.ts`, import the
 others by name. `exact check` refuses `const m = media` after
@@ -461,7 +461,8 @@ receives a `ScannerRefusal` when the camera cannot run. Its `message` can be
 shown to a person, and its `reason` is `denied` (no permission), `missing` (no
 camera, as in the iOS simulator) or `failed` (the camera did not start, it
 stopped, or it can read none of the `formats`). The camera is then off. Change
-`active` or `facing` to try again. After `denied`, iOS does not ask again.
+`active` or `facing` to try again. On the web, returning to the tab or to the
+view does not ask again. After `denied`, iOS does not ask again.
 Android asks again when `active` next becomes `true`, unless the person has
 refused for good. The person can then allow the camera in Settings. Offer a
 text field for the code in these cases.
@@ -501,6 +502,17 @@ browser's detector in more places, list only the `formats` you need. If you set
 a Content Security Policy, allow `worker-src 'self'`. If the server sends one
 with `exact-pkg/barcode-scanner/*/decoder.mjs`, it must allow
 `'wasm-unsafe-eval'` in `script-src`. The page itself does not need that.
+
+A site that [opens without a connection](../web/REFERENCE.md#open-without-a-connection)
+stores the decoder on the first visit. To store it once a page has used it,
+name the package in `app.json`:
+
+```json
+{"host": {"web": {"offline": {"except": ["@exact/barcode-scanner"]}}}}
+```
+
+`"@exact/barcode-scanner/zxing_reader.wasm"` names only the larger of its two
+files.
 
 ### `@exact/clipboard`
 
@@ -576,10 +588,32 @@ On some Macs the iOS simulator cannot show the question, and the call fails
 at once. After the first try, open Settings in the simulator, choose Apps,
 your app and Paste from Other Apps, and select Allow.
 
+To copy a mounted element on iOS or macOS, use the built-in
+[`copyImage("#chart")`](BUILTINS.md#copy-a-picture) with `clipboard.write`.
+The host takes the picture and writes the PNG.
+
 All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
-On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a
-`Uint8Array`.
+On Android and the web, [call it from `app.ts`](#call-a-package-from-typescript)
+with a `Uint8Array`:
+
+```ts
+import { writePng } from "@exact/clipboard";
+
+export const grants = `clipboard.write`;
+
+export async function copyPicture(png: Uint8Array): Promise<boolean> {
+  await writePng({ png });
+  return true;
+}
+```
+
+The other app gets the pixels without the comments, dates and place that a PNG
+can hold. On Android it reads the picture from a file in your app's cache,
+which stays until the next `writePng`. It can read that file only after a
+person pastes, and cannot change it. A call with bytes that are no PNG fails
+with the `code` `INVALID_PNG`, and one with more than 64 MiB with
+`PAYLOAD_TOO_LARGE`. The clipboard then keeps what it had.
 
 #### Copy HTML or an address
 
@@ -755,24 +789,33 @@ Call `selectContacts` directly from a press.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `selectContacts` | `properties: ("name" \| "email" \| "tel")[]`, `multiple?: boolean` | `ContactInfo[]` | none |
+| `selectContacts` | `properties: ("name" \| "email" \| "tel" \| "address")[]`, `multiple?: boolean` | `ContactInfo[]` | none |
 
 The names follow the
 [Contact Picker API](https://developer.mozilla.org/en-US/docs/Web/API/ContactsManager/select).
 List at least one of the `properties`. `multiple` is `false` by default.
-`ContactInfo` is `{ name: string[], email: string[], tel: string[] }`. A
-property is empty if you did not request it or the contact does not have it.
+`ContactInfo` is `{ name: string[], email: string[], tel: string[], address:
+ContactAddress[] }`. A property is empty if you did not request it or the
+contact does not have it.
 Closing the picker returns an empty list. Numbers arrive as the person wrote
 them, so `555-0100` has no country code.
 
+`ContactAddress` is `{ addressLine: string[], dependentLocality: string, city:
+string, region: string, postalCode: string, country: string }`, with the names
+of the [Contact Picker API](https://w3c.github.io/contact-picker/#contact-address).
+`addressLine` is the street, `dependentLocality` a district of the city and
+`region` the state or province. A part that the contact does not have is `""`.
+`country` is a code such as `US` where the system knows it, and otherwise what
+the person wrote.
+
 | Host | What the person can choose |
 |---|---|
-| iOS | One or several contacts, each with all its addresses and numbers |
-| Android 17 or later | One contact, or up to 50, each with its addresses and numbers. If you request only `tel` or only `email`, the person can leave some out |
-| Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one address if you request `email` |
-| Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android |
+| iOS | One or several contacts, each with everything you requested |
+| Android 17 or later | One contact, or up to 50, each with everything you requested. If you request only `tel` or only `email`, the person can leave some out |
+| Android 10 to 16 | One contact, even with `multiple`: one number if you request `tel`, otherwise one email address if you request `email`, otherwise one postal address if you request `address` |
+| Web | One or several contacts, in [browsers with the API](https://developer.mozilla.org/en-US/docs/Web/API/Contact_Picker_API#browser_compatibility), such as Chrome on Android. A browser can lack a property: the call then fails, and the message names it |
 
-If you request `email` or `tel`, iOS and Android 17 offer only contacts that
+If you request `email`, `tel` or `address`, iOS and Android 17 offer only contacts that
 have at least one of the requested kinds, also when you request `name`. In
 other browsers the call fails, and so does an empty `properties` list on
 every host. Offer a text field as well, as here:
@@ -797,7 +840,7 @@ In `app.test.contract`, supply the reply before the press.
 
 ```contract
 test "Choose a friend":
-  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["555-0100"]}]
+  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["555-0100"],"address":[]}]
   tap "choose"
   expect text "chosen" == "555-0100"
 ```
@@ -1082,7 +1125,7 @@ Keystore under a rule that asks for the person on every read, from an
 
 ### `@exact/local-network`
 
-On iOS, macOS and Android, finds the devices that announce a service on the
+On iOS, macOS, Android and Linux, finds the devices that announce a service on the
 local network, such as a speaker or a sensor. This is the search that Apple
 calls Bonjour and Android calls network service discovery
 ([RFC 6763](https://www.rfc-editor.org/rfc/rfc6763.html)). Other hosts refuse
@@ -1130,7 +1173,7 @@ component App:
 |---|---|
 | `"searching"` | The search runs. An empty list means that nothing has answered yet. |
 | `"denied"` | The app may not use the local network. While iOS or macOS asks the person, the answer is this or `"searching"` with an empty list. |
-| `"unavailable"` | The device has neither Wi-Fi nor a wired network, and nothing is found. |
+| `"unavailable"` | The device has neither Wi-Fi nor a wired network, and nothing is found. On Linux, also when Avahi does not run. |
 
 Each entry of `services` has these fields. The list is sorted by name.
 
@@ -1149,12 +1192,19 @@ seconds there.
 iOS and macOS ask the person when the search starts. Android asks nothing. On
 Android 17 a person can take the access away in Settings.
 
+On Linux the search uses [Avahi](https://avahi.org/), which most desktops
+install, and it asks nothing. The Debian package recommends `avahi-daemon`. The
+status is `"unavailable"` while Avahi does not run, and `"denied"` where the
+system's policy keeps the app from it. An app that posts local reminders on
+Linux cannot search too.
+
 To talk to a device that you found, call a function in `app.ts` that requests
 `http://${host}:${port}`, with the grant `net.fetch local-network`. See [Talk to
 a device on the local
 network](../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network).
 A device that speaks something other than HTTP needs an [app-owned
-module](AUTHORING.md).
+module](AUTHORING.md). On Linux every device does, because an app there cannot
+use `exact:http` beside a package.
 
 In `app.test.contract`, send the services with `answer events`.
 
@@ -1429,6 +1479,11 @@ component App:
   the file under `assets` in `app.json`. On the web, another origin has to
   allow the request with
   [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
+  Use `/` between path segments and omit empty segments, `.` and `..`.
+  For `src=("assets/" + (east ? "east.geojson" : "west.geojson"))`, the
+  Android build checks both files even if the map starts in the east.
+  When the build cannot tell which files the map can use, the map reports
+  a missing file through `unavailable`.
 - The file is a `FeatureCollection` of `Point` features. Each has its own
   `id` beside its `geometry`, a text or a whole number. `exact check` reads a
   file of the app and refuses another shape or a missing ID. The map reports
@@ -1521,12 +1576,15 @@ deletes any remaining clips when it ends.
   `permissions["android.permission.RECORD_AUDIO"]` of `app.json`. If the
   person refuses the microphone, `startAudioRecording` fails with
   `PermissionDenied`. Any other failure to start has no such code.
-- On the web, use `await storage.fs.readFile(path)` and
+- On the web, `startAudioRecording` fails with `PermissionDenied` when the
+  person or the browser refuses the microphone, and with `Unavailable` when
+  there is none or it does not open. Read a clip with
+  `await storage.fs.readFile(path)` and discard it with
   `await storage.fs.rm(path)` in `implementation({storage})`.
 
 `takePhoto` returns a `blob:` URL for the photo. It fails with
-`CameraUnavailable` when the browser refuses camera access or finds no
-camera.
+`PermissionDenied` when the person or the browser refuses the camera, and with
+`CameraUnavailable` when there is none or it gives no picture.
 
 #### Record video on Android
 

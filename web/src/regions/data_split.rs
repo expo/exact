@@ -28,6 +28,7 @@ use std::ops::Range;
 struct Mouse {
     event: bool,
     offsets: bool,
+    source: bool,
 }
 
 /// The end of an inline activation; its opening is `crate::expr::SCRIPT_START`.
@@ -247,7 +248,7 @@ fn runtime(
         click = if drawings.any && !mouse.event {
             "click?.()"
         } else {
-            crate::active::events::replay_click(mouse.event, mouse.offsets)
+            crate::active::events::replay_click(mouse.event, mouse.offsets, mouse.source)
         },
         library = library.unwrap_or_default(),
         begin = begin,
@@ -614,7 +615,8 @@ fn select_parts<'a>(
     moved: bool,
     media: &[(&str, bool)],
 ) -> Result<std::borrow::Cow<'a, str>, String> {
-    let parts = || media.iter().copied().chain([("split-blur", moved)]);
+    let rest = [("split-blur", moved), ("split-reads", false)];
+    let parts = || media.iter().copied().chain(rest);
     if !parts().any(|(name, _)| source.contains(&format!("/*{name}{{*/"))) {
         return Ok(source.into());
     }
@@ -761,7 +763,11 @@ pub(crate) fn split(
             }
         }
     }
-    let early = crate::media::parts(media, false, sources);
+    // A turn that waits for a view holds reads only if some document can send one early.
+    let mut texts = library.iter().chain(modules.values());
+    let reads = moved && texts.any(|text| text.contains(crate::routes::requests::EARLY_READ));
+    let mut early = crate::media::parts(media, false, sources).to_vec();
+    early.push(("split-reads", reads));
     let mut library = library
         .as_deref()
         .map(|text| select_parts(text, moved, &early))
@@ -802,6 +808,7 @@ pub(crate) fn split(
     let mouse = Mouse {
         event: drawings.in_control || plan.takes_mouse_record(),
         offsets: plan.uses_mouse_offsets(),
+        source: crate::active::events::reads_click_source(plan),
     };
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);

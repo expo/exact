@@ -138,6 +138,7 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
 
     /** The canvas never draws an empty box, and it draws a link in a paragraph as part of the text. */
     private fun takesKeys(node: SceneNode) = node.isPressable && !node.isDisabled && !node.isPointerNone &&
+        !(KEY_SURFACES && node.takesKeys) &&
         !node.isFieldReadonly && scene.nodes[node.parentId]?.kind != KIND_TEXT &&
         !canvas.primitives.isInvisibleLeaf(node, scene)
 
@@ -158,8 +159,7 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
     /** Draw the focus highlight above the node's content, within its corners. */
     fun draw(canvas: Canvas, node: SceneNode, width: Float, height: Float) {
         val face = faces[node.id]?.takeIf { it.isFocused } ?: return
-        val radii = floatArrayOf(node.radiusTL, node.radiusTR, node.radiusBR, node.radiusBL)
-        val corners = FloatArray(8) { minOf(radii[it / 2] * density, Float.MAX_VALUE) }
+        val corners = node.radii(FloatArray(8), density)
         val save = canvas.save()
         canvas.clipPath(Path().apply { addRoundRect(0f, 0f, width, height, corners, Path.Direction.CW) })
         this.canvas.drawView(canvas, face)

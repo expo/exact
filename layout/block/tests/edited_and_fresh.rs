@@ -12,10 +12,14 @@ mod asked_widths;
 mod baseline_rows;
 #[path = "edited_and_fresh/contained_edits.rs"]
 mod contained_edits;
+#[path = "edited_and_fresh/content_heights.rs"]
+mod content_heights;
 #[path = "edited_and_fresh/declined.rs"]
 mod declined;
 #[path = "edited_and_fresh/edges.rs"]
 mod edges;
+#[path = "edited_and_fresh/fitted_boxes.rs"]
+mod fitted_boxes;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
 #[path = "edited_and_fresh/held_items.rs"]
@@ -40,6 +44,8 @@ mod repeated_edits;
 mod scene;
 #[path = "edited_and_fresh/shown_again.rs"]
 mod shown_again;
+#[path = "edited_and_fresh/shown_items.rs"]
+mod shown_items;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
 #[path = "edited_and_fresh/wrapping_columns.rs"]

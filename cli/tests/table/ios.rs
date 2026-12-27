@@ -1,4 +1,4 @@
-use super::{finding, finding_sites, run, Files};
+use super::{finding, finding_sites, run, with_android_driver, Files};
 
 #[path = "ios/events.rs"]
 mod events;
@@ -60,6 +60,30 @@ fn native_targets_shrink_one_line_of_plain_text() {
         assert_eq!(&title[range.start..range.end], "text-fit", "{host}");
         let repair = error.expected.as_deref().unwrap_or(&error.message);
         assert!(repair.contains("text-overflow"), "{host}: {repair}");
+        for native in [
+            r#"button "A" buttonStyle="bordered" white-space="nowrap" text-fit="shrink 90%""#,
+            r#"button appearance="auto" white-space="nowrap":
+      image "symbol:search"
+      text "A" text-fit="shrink 90%""#,
+        ] {
+            let out = check(&source(native));
+            let apple = ["ios", "macos"].contains(&host);
+            assert_eq!(out.exit_code == 0, apple, "{host}: {:?}", out.findings);
+            let fits = out.findings.iter().any(|f| {
+                let repair = f.expected.as_deref().unwrap_or(&f.message);
+                f.message.contains("text-fit") && repair.contains(r#"button appearance="none""#)
+            });
+            assert!(apple || fits, "{host}: {:?}", out.findings);
+        }
+        // UIKit and AppKit wrap this title or stack the two, and shrink neither.
+        for refused in [
+            r#"button "A" buttonStyle="bordered" text-fit="shrink 90%""#,
+            r#"button buttonStyle="bordered" flex-direction="column" white-space="nowrap" text-fit="shrink 90%":
+      text "A"
+      text "B""#,
+        ] {
+            assert_ne!(check(&source(refused)).exit_code, 0, "{host}: {refused}");
+        }
     }
 }
 
@@ -840,7 +864,7 @@ export const grants = "net.fetch https://api.example.test";"#;
         "exact build ios --plan",
         "exact build android --plan",
     ] {
-        let (out, _) = run(cmd, files);
+        let out = with_android_driver(run(cmd, files).0);
         assert_eq!(out.exit_code, 0, "{cmd}: {:?}", out.findings);
         let skipped =
             cmd.starts_with("exact check") && exact_js_ts_build::Tools::resolve().is_err();

@@ -1,3 +1,4 @@
+use super::SwiftFiles;
 use crate::root;
 use exact_core_plan::{node_bindings, BindingKey};
 use exact_plan::{NodesId, Plan};
@@ -8,6 +9,19 @@ use std::{
 };
 
 pub(crate) use exact_core_plan::needs_button_metrics as sized;
+
+/// Swift files for the button title and its accompanying content.
+pub(super) fn link_faces(plan: &Plan, reloadable: bool, sources: &mut Vec<PathBuf>) {
+    let subtitle = reloadable || exact_core_plan::button_subtitles(plan);
+    sources.swift(subtitle, "glass/ButtonSubtitle");
+    let fit = reloadable || exact_core_plan::shrinking_titles(plan);
+    sources.swift(fit, "glass/ButtonFit");
+    let ink = reloadable || exact_core_link::plan_uses_prominent_glass(plan);
+    sources.swift(ink, "glass/ButtonInk");
+    let spinner = reloadable || exact_core_plan::button_spinner(plan);
+    sources.swift(spinner, "glass/ButtonSpinner");
+    sources.swift(spinner, "scene/SpinnerWords");
+}
 
 /// Capture the sizes and styles each metrics-eligible button can select.
 fn configurations_for(plan: &Plan, node: &exact_plan::NodesRow) -> Vec<(u32, u32)> {

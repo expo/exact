@@ -16,7 +16,6 @@ public class EditText extends TextView {
     public void setTypeface(android.graphics.Typeface face) {}
     public void setTextColor(int color) {}
     public void setHintTextColor(int color) {}
-    public void setBackground(android.graphics.drawable.Drawable background) {}
     public void setPadding(int left, int top, int right, int bottom) {}
     public android.text.InputFilter[] getFilters() { return new android.text.InputFilter[0]; }
     public int getPaddingLeft() { return 0; }
@@ -24,6 +23,10 @@ public class EditText extends TextView {
     public int getPaddingRight() { return 0; }
     public int getPaddingBottom() { return 0; }
     public boolean isLayoutRequested() { return true; }
+    private android.os.LocaleList locales = android.os.LocaleList.getDefault();
+    public android.os.LocaleList getTextLocales() { return locales; }
+    public void setTextLocales(android.os.LocaleList locales) { this.locales = locales; }
+    public final void setEditableFactory(android.text.Editable.Factory factory) {}
     public android.text.Editable getText() { return null; }
     @Override public boolean onTouchEvent(MotionEvent event) { return true; }
 }

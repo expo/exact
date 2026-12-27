@@ -197,15 +197,14 @@ fn gamepad(chord: &str, host: Option<&str>) -> Option<String> {
         ));
     }
     let name = match host? {
-        "web" | "ios" | "macos" => return None,
+        "web" | "ios" | "macos" | "linux" => return None,
         "android" => "Android",
-        "linux" => "Linux",
         "windows" => "Windows",
         "tvos" => "tvOS",
         _ => "A terminal",
     };
     Some(format!(
-        "cannot use `{key}` here. {name} does not press a button from a game controller. The web, iOS and macOS do. Keep `{key}` out of this build with a file for the platform (`use … by platform`)"
+        "cannot use `{key}` here. {name} does not press a button from a game controller. The web, iOS, macOS and Linux do. Keep `{key}` out of this build with a file for the platform (`use … by platform`)"
     ))
 }
 

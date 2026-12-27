@@ -426,6 +426,7 @@ fn a_field_s_text_is_cut_to_its_maxlength_between_characters() {
     assert_eq!(fit(2, ["long", ""], "a"), "", "a longer text has no room");
 }
 
+#[cfg(not(exact_no_scene_colours))]
 #[test]
 fn a_press_scales_the_owner_by_a_factor_and_sets_the_childs_scale() {
     let plan = contract::compile(

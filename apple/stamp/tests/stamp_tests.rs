@@ -167,6 +167,7 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             view_margins: false,
             system_bars: false,
             clipboard_writer: false,
+            clipboard_pictures: false,
             gesture_bridge: false,
             svg_vectors: false,
             images: false,
@@ -1253,7 +1254,13 @@ fn classify_app(
 #[test]
 fn hello_is_stampable_on_the_development_host_of_each_sdk() {
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-        assert!(classify_app("hello", sdk).unwrap().stampable, "{sdk:?}");
+        let current = classify_app("hello", sdk).unwrap();
+        assert!(current.stampable, "{sdk:?}");
+        assert_eq!(current.host.unwrap().style_column, "ios");
+        let mut legacy = HostPackManifest::default_for(sdk);
+        legacy.hosts[0].style_column = "web".into();
+        let old = classify_template(&Path::new(APPS).join("hello"), sdk, &legacy);
+        assert_eq!(old.host.unwrap().style_column, "web");
     }
 }
 

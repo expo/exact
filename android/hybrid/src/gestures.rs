@@ -4,9 +4,9 @@
 
 use exact_motion::gesture::{
     EdgeDistances, GestureCommit, GestureEventKind, GestureId, GestureProgramEvent, GestureRuntime,
-    HapticCue, HapticKind, PlatformFeel, PointerPhase, PointerSample, ReorderAvailableActions,
-    ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot, ReorderStepAction, ScrollAxes,
-    REORDER_OFFSET_NODE_BIT,
+    HapticCue, HapticKind, KneePress, PlatformFeel, PointerPhase, PointerSample,
+    ReorderAvailableActions, ReorderHandleDesc, ReorderListDesc, ReorderPhase, ReorderSlot,
+    ReorderStepAction, ScrollAxes, REORDER_OFFSET_NODE_BIT,
 };
 use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
@@ -66,11 +66,14 @@ pub const STATE_BEGAN: u32 = 1;
 pub const STATE_CHANGED: u32 = 2;
 pub const STATE_ENDED: u32 = 3;
 pub const STATE_CANCELLED: u32 = 4;
+/// Set beside a state code while the press under the drag waits for the knee of its swipe.
+pub const PRESS_WAITS: u32 = 1 << 3;
 
 /// Session-scoped Android gesture runtime + motion spring engine (`P12`).
 pub struct HybridGestureSession {
     engine: Engine,
     runtime: GestureRuntime,
+    press: KneePress,
     pending_haptics: Vec<HapticCue>,
     pending_commits: Vec<GestureCommit>,
     height_handles: std::collections::BTreeSet<u64>,
@@ -90,6 +93,7 @@ impl HybridGestureSession {
         Self {
             engine: Engine::new(),
             runtime,
+            press: KneePress::default(),
             pending_haptics: Vec::new(),
             pending_commits: Vec::new(),
             height_handles: Default::default(),
@@ -345,7 +349,8 @@ impl HybridGestureSession {
         self.engine.set_still(still);
     }
 
-    /// Steps one pointer sample through `GestureRuntime` and returns `STATE_*`.
+    /// Steps one pointer sample through `GestureRuntime` and returns `STATE_*`, with
+    /// [`PRESS_WAITS`] while the press goes on.
     #[allow(clippy::too_many_arguments)]
     pub fn step_pointer(
         &mut self,
@@ -376,19 +381,25 @@ impl HybridGestureSession {
                 trailing: trailing_edge,
             },
         };
-        let res = self.runtime.step_host(sample, hit_chain, &mut self.engine);
-        match res {
-            Ok(evs) => self.record_events(evs),
-            Err(_) => STATE_POSSIBLE,
+        if phase == PointerPhase::Down {
+            self.press = KneePress::default();
         }
+        let res = self.runtime.step_host(sample, hit_chain, &mut self.engine);
+        self.answer(res.ok())
     }
 
-    /// Advances active recognizer deadlines to `now_s`.
+    /// Advances active recognizer deadlines to `now_s` and returns what [`Self::step_pointer`] does.
     pub fn advance(&mut self, now_s: f64) -> u32 {
-        match self.runtime.advance(now_s, &mut self.engine) {
-            Ok(evs) => self.record_events(evs),
-            Err(_) => STATE_POSSIBLE,
-        }
+        let res = self.runtime.advance(now_s, &mut self.engine);
+        self.answer(res.ok())
+    }
+
+    fn answer(&mut self, events: Option<Vec<GestureProgramEvent>>) -> u32 {
+        let state = events.map_or(STATE_POSSIBLE, |events| {
+            self.press.step(&events, &self.runtime);
+            self.record_events(events)
+        });
+        state | u32::from(self.press == KneePress::Waits) * PRESS_WAITS
     }
 
     /// Returns the earliest active recognizer deadline in seconds, or `-1.0` when idle.
@@ -493,6 +504,20 @@ impl HybridGestureSession {
         (now_s <= self.engine.now() || self.engine.advance(now_s).is_ok())
             && self.observe_value(node, prop, value)
             && !self.engine.is_held(node, prop)
+    }
+
+    /// What keyframes show of a property that rests at `value`.
+    #[cfg(any(test, exact_android_keyframes))]
+    pub(crate) fn sample_over(
+        &mut self,
+        node: u64,
+        property: Property,
+        value: Value,
+    ) -> Option<Value> {
+        if self.engine.target(node, property) != Some(value) {
+            self.observe_value(node, property, value);
+        }
+        self.engine.sampled_value(node, property)
     }
 
     fn observe_value(&mut self, node: u64, property: Property, value: Value) -> bool {

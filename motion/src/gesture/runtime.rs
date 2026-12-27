@@ -7,7 +7,7 @@ use crate::gesture::dsl::{add_relations, parse_clauses, GestureClause, GestureDs
 use crate::gesture::program::{
     clamp_velocity, domain_floors, eval_scalar_bounds, mask_and_clamp_velocity, rubber_band_inv,
     scale_rubber_band, scale_rubber_band_inv, select_detent, CommitDirection, GestureProgram,
-    GestureProgramEvent, InputChannel, ReleaseRule, SingleProgram, TransferBounds,
+    GestureProgramEvent, InputChannel, ReleaseRule, SingleProgram, SwipeHaptic, TransferBounds,
     TransformProgram,
 };
 use crate::gesture::types::{
@@ -126,6 +126,12 @@ impl GestureRuntime {
         })
     }
 
+    /// Whether `pid` is a swipe with `cancel-press=knee`.
+    pub(super) fn press_ends_at_knee(&self, pid: ProgramId) -> bool {
+        matches!(self.programs.get(&pid), Some(RegisteredProgram::Single { program, .. })
+            if program.press_ends_at_knee)
+    }
+
     /// Whether `pid` is a swipe with `cancel-press=knee` that commits if it is released at `x`.
     pub(super) fn knee_takes_press(&self, pid: ProgramId, x: f64) -> bool {
         matches!(self.programs.get(&pid), Some(RegisteredProgram::Single {
@@ -174,7 +180,7 @@ impl GestureRuntime {
     /// Returns the registered [`ProgramId`]s in declaration order. Fails closed without
     /// mutating the runtime if parsing or validation fails.
     pub fn register_dsl(&mut self, node: u64, dsl: &str) -> Result<Vec<ProgramId>, GestureError> {
-        self.register_dsl_with_clauses(node, dsl)
+        self.register_dsl_with_clauses(node, dsl, SwipeHaptic::Outward)
             .map(|(ids, _)| ids)
     }
 
@@ -183,8 +189,9 @@ impl GestureRuntime {
         &mut self,
         node: u64,
         dsl: &str,
+        default: SwipeHaptic,
     ) -> Result<(Vec<ProgramId>, GestureDsl), GestureError> {
-        let parsed = parse_clauses(dsl)?;
+        let parsed = parse_clauses(dsl, default)?;
         let program = self.next_program_id;
         let gesture = self.arena.next_gesture_id;
         let ids = self.register_clauses(node, &parsed).inspect_err(|_| {

@@ -17,9 +17,22 @@ internal class PageSlide {
     private var way = 0f
     private var closing = false
 
+    /** Only the old page moves, over the new one. A view of its own on either page could not fade with the canvas. */
+    var over = false
+        private set
+
+    /** The page beneath the one that opens, or 0. */
+    var covered = 0
+        private set
+
     /** The visits of the page that a change is about to remove and of the one beneath it. */
     private var leaving: LongArray? = null
+
+    /** Whether one of the two holds a view of its own. */
+    var leavesOver = false
+        private set
     val running get() = way != 0f
+    val duration get() = if (over) (PAGE_SLIDE_MS * FADE_OUT).toLong() else PAGE_SLIDE_MS
 
     /** The top page, if the change that removes these nodes lets it slide away. */
     fun leave(scene: SceneState, removed: IntArray, density: Float): SceneNode? {
@@ -27,10 +40,9 @@ internal class PageSlide {
         val top = scene.entries.singleOrNull { it.isBackTop } ?: return null
         if (top.nodeId !in removed) return null
         val beneath = scene.beneath(top) ?: return null
-        // Its picture is drawn where the page beneath is.
-        fun origin(page: SceneEntry) = ExactPredictiveBack.absOriginPx(scene, page.nodeId, density)
-        if (origin(top) != origin(beneath)) return null
-        val node = scene.nodes[top.nodeId]?.takeIf { !it.isCovered && scene.canSlide(it, density) } ?: return null
+        if (!scene.samePlace(top.nodeId, beneath.nodeId, density)) return null
+        val node = scene.nodes[top.nodeId]?.takeIf { !it.isCovered && it.canSlide(density) } ?: return null
+        leavesOver = !scene.isDrawn(node) || scene.nodes[beneath.nodeId]?.let(scene::isDrawn) == false
         leaving = longArrayOf(top.visit, beneath.visit)
         return node
     }
@@ -42,9 +54,11 @@ internal class PageSlide {
         val (gone, visit) = left
         if (scene.entries.any { it.visit == gone }) return null
         val page = scene.entries.singleOrNull { it.visit == visit && it.selected } ?: return null
-        val node = scene.nodes[page.nodeId]?.takeIf { !it.isCovered && scene.canSlide(it, density) } ?: return null
-        begin(node, closing = true)
-        return StackTarget(ExactPredictiveBack.UNSET_VISIT, 0, intArrayOf(node.id), backGuarded = false)
+        val node = scene.nodes[page.nodeId]?.takeIf { !it.isCovered && it.canSlide(density) } ?: return null
+        // The picture has a surface only if it was taken to go over this page.
+        if (!leavesOver && !scene.isDrawn(node)) return null
+        begin(node, closing = true, over = leavesOver)
+        return alone(node)
     }
 
     /** `page` over the one that was in view before, if the change has just opened it there. */
@@ -55,24 +69,35 @@ internal class PageSlide {
         val old = scene.nodes[beneath.nodeId] ?: return null
         // A replacement and a switch of tabs have another page beneath them.
         if (beneath.visit !in before || !old.isCovered || !ExactPredictiveBack.isPaintedBefore(scene, old.id, node.id)) return null
-        if (!scene.canSlide(node, density) || !scene.canSlide(old, density)) return null
-        begin(node, closing = false)
-        return page.over(intArrayOf(old.id))
+        if (!node.canSlide(density) || !old.canSlide(density)) return null
+        val over = !scene.isDrawn(node) || !scene.isDrawn(old)
+        if (over && !scene.samePlace(node.id, old.id, density)) return null
+        begin(node, closing = false, over)
+        covered = old.id
+        return if (over) alone(node) else page.over(intArrayOf(old.id))
     }
 
-    private fun begin(page: SceneNode, closing: Boolean) {
+    /** A page that is in view, without one over it in the scene. */
+    private fun alone(page: SceneNode) =
+        StackTarget(ExactPredictiveBack.UNSET_VISIT, 0, intArrayOf(page.id), backGuarded = false)
+
+    private fun begin(page: SceneNode, closing: Boolean, over: Boolean) {
         this.closing = closing
+        this.over = over
         way = if (closing != (page.flags and FLAG_LAYOUT_RTL != 0)) -SLIDE_DP else SLIDE_DP
     }
 
-    fun frame(elapsed: Float, density: Float): StackFrame {
+    /** The pages after this part of the `duration`. */
+    fun frame(part: Float, density: Float): StackFrame {
+        val elapsed = if (over) part * FADE_OUT else part
         val moved = ExactPredictiveBack.easeProgress(elapsed)
         val old = -way * density * moved
-        val new = way * density * (1f - moved)
+        val new = if (over) 0f else way * density * (1f - moved)
         val oldAlpha = (1f - elapsed / FADE_OUT).coerceAtLeast(0f)
-        val newAlpha = ((elapsed - FADE_OUT) / (1f - FADE_OUT)).coerceAtLeast(0f)
+        val newAlpha = if (over) 1f - oldAlpha else ((elapsed - FADE_OUT) / (1f - FADE_OUT)).coerceAtLeast(0f)
+        val oldIsUpper = closing || over
         return StackFrame(
-            outgoingTxPx = if (closing) old else new,
+            outgoingTxPx = if (oldIsUpper) old else new,
             outgoingTyPx = 0f,
             outgoingScale = 1f,
             pivotXPx = 0f,
@@ -80,16 +105,19 @@ internal class PageSlide {
             cornerRadiusPx = 0f,
             scrimAlpha = 0f,
             borderAlpha = 0f,
-            incomingTxPx = if (closing) new else old,
+            incomingTxPx = if (oldIsUpper) new else old,
             incomingScale = 1f,
-            outgoingAlpha = if (closing) oldAlpha else newAlpha,
-            incomingAlpha = if (closing) newAlpha else oldAlpha,
+            outgoingAlpha = if (oldIsUpper) oldAlpha else newAlpha,
+            incomingAlpha = if (oldIsUpper) newAlpha else oldAlpha,
             slides = true,
+            over = over,
         )
     }
 
     fun end() {
         way = 0f
+        over = false
+        covered = 0
     }
 }
 
@@ -101,11 +129,14 @@ private fun SceneState.beneath(page: SceneEntry): SceneEntry? =
 private val SceneEntry.isPlain
     get() = !isPlaceholder && presentation == 0 && modalGroup == 0 && colW == 0f
 
-private fun SceneState.canSlide(page: SceneNode, density: Float): Boolean =
-    page.shownWidth > 0f && page.shownHeight > 0f &&
-        maxOf(page.shownWidth, page.shownHeight) * density <= MAX_EXIT_RENDER_NODE_PX && isDrawn(page)
+/** The picture of one page is drawn where the other is. */
+private fun SceneState.samePlace(a: Int, b: Int, density: Float) =
+    ExactPredictiveBack.absOriginPx(this, a, density) == ExactPredictiveBack.absOriginPx(this, b, density)
 
-/** Whether the canvas draws all of the page. A field, a video or another view of its own would stay in place. */
+private fun SceneNode.canSlide(density: Float): Boolean =
+    shownWidth > 0f && shownHeight > 0f && maxOf(shownWidth, shownHeight) * density <= MAX_EXIT_RENDER_NODE_PX
+
+/** Whether the canvas draws all of the page, with no field, video or other view of its own in it. */
 internal fun SceneState.isDrawn(node: SceneNode): Boolean = when (node.kind) {
     KIND_FIELD, KIND_VIDEO, KIND_FRAME, KIND_NATIVE_VIEW -> false
     else -> !(NATIVE_CONTROLS && node.nativeControl) &&

@@ -137,6 +137,15 @@ pub fn clipboard_command(plan: &exact_plan::Plan, name: &str) -> bool {
     clipboard_command_for::<true>(plan, name)
 }
 
+pub const COPY_IMAGE: &str = "copyImage";
+
+pub fn copy_image_required(plan: &Plan) -> bool {
+    plan.strings.iter().any(|s| s == COPY_IMAGE)
+        && plan.module_named(COPY_IMAGE).is_none()
+        && native_action_entries(plan)
+            .any(|action| action_command(plan, action, |name, _| name == COPY_IMAGE))
+}
+
 const COPY_TEXT: &str = "copyText";
 
 /// A module alias can shadow the built-in command, even when it writes to the clipboard.
@@ -153,7 +162,7 @@ fn clipboard_command_for<const PACKAGES: bool>(plan: &exact_plan::Plan, name: &s
 
 /// Whether a clipboard write can be committed by this product.
 pub fn clipboard_writer_required(plan: &exact_plan::Plan) -> bool {
-    clipboard_required_for::<true>(plan)
+    clipboard_required_for::<true>(plan) || copy_image_required(plan)
 }
 
 fn clipboard_required_for<const PACKAGES: bool>(plan: &exact_plan::Plan) -> bool {
@@ -181,6 +190,10 @@ pub fn admit_clipboard<const PACKAGES: bool>(
 ) -> bool {
     let recognized = match site {
         ClipboardSite::Module(row) => PACKAGES && clipboard_module(plan, row),
+        ClipboardSite::Command(COPY_IMAGE) if plan.module_named(COPY_IMAGE).is_none() => {
+            return (linked && cfg!(any(not(exact_core_product), exact_copy_image)))
+                || !copy_image_required(plan);
+        }
         ClipboardSite::Command(name) => clipboard_command_for::<PACKAGES>(plan, name),
     };
     recognized
@@ -804,6 +817,7 @@ mod domain {
                     || b.id == StyleId::Transition as u16);
             let single = allow_identical_arms
                 || crate::paint::rotates(b)
+                || b.is_style(StyleId::BackgroundImage)
                 || b.is_style(StyleId::PositionArea)
                 || b.is_style(StyleId::PressHaptic)
                 || b.is_style(StyleId::Filter);

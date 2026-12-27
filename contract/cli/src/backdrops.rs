@@ -1,0 +1,42 @@
+//! What each host does with a dialog's `::backdrop` block.
+use contract_lower::Backdrop;
+use contract_syntax::Span;
+use exact_plan::Plan;
+use std::collections::BTreeSet;
+
+pub(super) fn refusals(
+    target: &str,
+    plan: &Plan,
+    rows: &BTreeSet<Backdrop>,
+) -> Vec<(Span, String)> {
+    if target == "web" {
+        return Vec::new();
+    }
+    if !matches!(target, "android" | "linux") {
+        let refusal = |row: &Backdrop| {
+            let message = format!("`{target}` cannot paint a dialog's `::backdrop` yet. Without the part, the dialog opens over the host's own dimming. Omit the part or target web, Android or Linux.");
+            (row.span, message)
+        };
+        return rows.first().map(refusal).into_iter().collect();
+    }
+    let unread = rows.iter().filter_map(|row| {
+        let (span, color) = row.color.as_ref()?;
+        let read = exact_core_plan::backdrops::backdrop_color(plan, color);
+        let message = format!("`{target}` cannot read `{color}` as the `background-color` of a `::backdrop`. Write a hex, `rgb()` or `hsl()` colour, a `light-dark()` pair of them, or a token with such a value.");
+        read.is_none().then_some((*span, message))
+    });
+    unread.collect()
+}
+
+/// What `target` leaves out of each block that it accepts.
+pub(super) fn notes(target: &str, rows: &BTreeSet<Backdrop>) -> BTreeSet<(Span, &'static str)> {
+    let note = |row: &Backdrop| {
+        Some(match target {
+            "android" if row.alert => (row.span, "Android shows this alert over the system's own dimming and does not draw its `::backdrop`."),
+            "android" | "linux" if row.popover => (row.span, "Android and Linux do not dim the page behind a popover. They draw the `::backdrop` only when `showModal` opens the dialog."),
+            "linux" => (row.blur?, "Linux draws the colour of a `::backdrop` and does not blur the page."),
+            _ => return None,
+        })
+    };
+    rows.iter().filter_map(note).collect()
+}

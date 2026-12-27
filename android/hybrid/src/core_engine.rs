@@ -184,6 +184,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     {
         "user-select on a container requires --cfg exact_android_groups"
     } else if cfg!(target_os = "android")
+        && !cfg!(exact_selection_events)
+        && exact_core_plan::selection_events(plan)
+    {
+        "selectionchange requires --cfg exact_selection_events"
+    } else if cfg!(target_os = "android")
         && !cfg!(exact_context_events)
         && link::plan_uses_context_menus(plan)
     {
@@ -228,7 +233,7 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
     ) {
         error
     } else if !(native && cfg!(exact_key_routes)) && exact_core_plan::routes_keys(plan) {
-        "a canvas or box with tabindex and keydown requires --cfg exact_native --cfg exact_key_routes"
+        "keydown, keyup or keycapture for a field, canvas or box requires --cfg exact_native --cfg exact_key_routes"
     } else if !cfg!(exact_dialogs)
         && (link::plan_uses_dialogs(plan) || link::plan_uses_route_sheets(plan))
     {
@@ -247,6 +252,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android transforms require --cfg exact_native --cfg exact_transforms"
     } else if !(native && cfg!(exact_gradients)) && link::plan_uses_gradient(plan) {
         "Android linear backgrounds require --cfg exact_native --cfg exact_gradients"
+    } else if !cfg!(exact_background_layers) && link::plan_uses_background_layers(plan) {
+        "Android radial and layered backgrounds require --cfg exact_background_layers"
     } else if !(native && cfg!(exact_field_decorations)) && exact_core_plan::field_decorations(plan)
     {
         "Android decorations require --cfg exact_native --cfg exact_field_decorations"
@@ -267,6 +274,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         && link::plan_uses_focus_pairs(plan)
     {
         "An action that takes a FocusEvent requires --cfg exact_native --cfg exact_focus_pairs"
+    } else if cfg!(target_os = "android")
+        && !(native && cfg!(exact_event_facts))
+        && plan.reads_event_facts()
+    {
+        "This action reads a field of its event that requires --cfg exact_native --cfg exact_event_facts"
     } else if !(native && cfg!(exact_geometry_observers)) && link::plan_uses_resize(plan) {
         "Android resize requires --cfg exact_native --cfg exact_geometry_observers"
     } else if !(native && cfg!(exact_field_sizing)) && link::plan_uses_growing_textarea(plan) {
@@ -405,6 +417,8 @@ pub(crate) fn open_ibc_carrier(
             let carrier = carrier.and_then(|carrier| {
                 carrier.with_http_transport(std::sync::Arc::new(crate::app_http::NoRequests))
             });
+            #[cfg(exact_app_secrets)]
+            let carrier = carrier.and_then(crate::kept_secrets::keep);
             carrier
                 .map(|carrier| Some(carrier.with_local_arrays()))
                 .map_err(|e| format!("open_ibex_carrier: {e}"))

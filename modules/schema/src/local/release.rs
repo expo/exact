@@ -413,6 +413,10 @@ fn selected_release(
         if target == Target::Linux {
             linux_access(&unit.schema)?;
         }
+        if target == Target::Android {
+            records_location(&app, &unit.schema)?;
+            launches(&app, &unit.schema)?;
+        }
         if matches!(target, Target::Linux | Target::Windows) {
             for grant in grants {
                 approved_capability(&manifest, id, grant)?;
@@ -602,6 +606,7 @@ pub fn linux_providers(
         };
         let mut schema = match provider_interface(id) {
             clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema, Target::Linux)?,
+            local_network::PACKAGE_ID => local_network_provider(plan, id, schema)?,
             _ => reminder_provider(plan, id, schema)?,
         };
         // Another target's rule can name a slice that this executable leaves out.

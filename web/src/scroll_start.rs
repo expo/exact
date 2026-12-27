@@ -10,7 +10,7 @@ use exact_plan::NodesRow;
 
 pub(crate) const ATTRIBUTE: &str = "data-exact-scroll-start";
 /// A page can keep the elements of an embedded module that it has ended.
-const ENDED: &str = "routeEmbedAc.signal.addEventListener('abort',()=>{sizes.disconnect();boxes.disconnect();},{once:true});";
+pub(crate) const ENDED: &str = "sizes.disconnect();boxes.disconnect();";
 
 pub(crate) const SCRIPT: BoxScript = BoxScript {
     attribute: ATTRIBUTE,
@@ -18,6 +18,7 @@ pub(crate) const SCRIPT: BoxScript = BoxScript {
     holds: opens_at_end,
     added:
         "const boxes=new MutationObserver(find);boxes.observe(root,{childList:true,subtree:true});",
+    ended: ENDED,
 };
 
 /// The window of a virtualized list reads the word itself.
@@ -27,13 +28,16 @@ pub(crate) fn opens_at_end(plan: &Plan, site: usize, node: &NodesRow) -> bool {
 }
 
 /// A script for the boxes with an attribute, on the pages that have or can come to have one.
-/// Its source finds the boxes under `/*root*/null` in a function `find`.
+/// Its source has the page's element at `/*root*/null`, and can name the pages that another one hides
+/// at `/*covered*/`.
 pub(crate) struct BoxScript {
     pub attribute: &'static str,
     pub source: &'static str,
     pub holds: fn(&Plan, usize, &NodesRow) -> bool,
-    /// Watches as `boxes` for the boxes and content that a session adds.
+    /// Watches for the boxes and content that a session adds. The source takes it at `/*added*/`.
     pub added: &'static str,
+    /// Stops the script of an embedded module.
+    pub ended: &'static str,
 }
 
 impl BoxScript {
@@ -46,16 +50,29 @@ impl BoxScript {
         let source = self
             .source
             .replace("/*root*/null", root)
+            .replace("/*covered*/", crate::output::COVERED_UNDER_MODALS)
             .replace("/*added*/", &(pick(live, self.added).to_owned() + more));
         crate::events::compact_script(&source)
     }
 
     pub(crate) fn embedded(&self) -> String {
-        self.script("r", true, ENDED)
+        let ended = format!(
+            "routeEmbedAc.signal.addEventListener('abort',()=>{{{}}},{{once:true}});",
+            self.ended
+        );
+        self.script("r", true, &ended)
     }
 
-    /// Runs before the browser shows the document. An embedded module installs the script itself.
-    pub(crate) fn publish(&self, plan: &Plan, page: &mut Page, census: &crate::census::Census) {
+    /// Returns whether this page uses the script. An embedded module installs it itself.
+    pub(crate) fn publish(
+        &self,
+        plan: &Plan,
+        page: &mut Page,
+        census: &crate::census::Census,
+    ) -> bool {
+        if census.embed.is_some() {
+            return self.selected(plan);
+        }
         let live = !page.activation.is_empty();
         let shared = plan.facts.tx_split || census.shared_region_url;
         let later = || {
@@ -64,13 +81,14 @@ impl BoxScript {
                     && (shared || crate::regions::emitted_node(plan, &node))
             })
         };
-        if census.embed.is_some() || !page.html.contains(self.attribute) && !(live && later()) {
-            return;
+        if !page.html.contains(self.attribute) && !(live && later()) {
+            return false;
         }
         let root = crate::embed_build::script_root(census.fragment.as_deref());
         // The session adopts the page's boxes by their places, so it may not find a script there.
         let leave = pick(live && !page.adopts, "document.currentScript?.remove();");
         page.run_fixed(&(self.script(&root, live, "") + leave));
+        true
     }
 }
 

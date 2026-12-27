@@ -666,18 +666,6 @@ impl<
         self.stale = true;
     }
 
-    /// Answer `prefers-reduced-motion` in the app's styles.
-    pub fn reduce_motion(&mut self, reduced: bool) -> Result<(), String> {
-        let preferences = self.engine.viewport_sample().preferences;
-        if (preferences & 1 != 0) == reduced {
-            return Ok(());
-        }
-        self.engine
-            .resize_preferences(preferences & !1 | u32::from(reduced));
-        self.stale = true;
-        self.settle()
-    }
-
     /// Run every turn that is ready, answer the calls and the HTTP work they release, do
     /// what their actions ask of the host, and apply the revision they publish, which is
     /// acknowledged when its frame is presented ([`Host::present`]). This is the one place
@@ -964,11 +952,7 @@ impl<
             answer
         };
         #[cfg(feature = "script-worker")]
-        let answer = {
-            let mut answer = answer;
-            answer.target = Some((call.target.clone(), call.capability.info().kind));
-            answer
-        };
+        let answer = answer.issued_for(call.target.clone(), call.capability.info().kind);
         let mut reader = exact_plan::bytes::Reader::new(&call.args);
         let decoded = match Value::decode(&mut reader) {
             Ok(value) => value,
@@ -1091,7 +1075,7 @@ impl<
         let focus = self.live_focus();
         let modifiers = [held.shift, held.control, held.alt, held.meta];
         self.engine
-            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)))?;
+            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), 0)?;
         self.settle()?;
         Ok(self.prevented || self.closed)
     }
@@ -1377,23 +1361,15 @@ impl<
         self.follow_page(changed)
     }
 
-    /// Tell the app whether its window fills the display.
-    #[cfg(feature = "full-screen")]
-    pub fn follow_screen(&mut self, full: bool) -> Result<(), String> {
-        use exact_engine_api::{InsetViewport, WindowInsets};
-        let now = self.engine.viewport_sample();
-        let told = WindowInsets {
-            fullscreen: Some(full),
-            ..Default::default()
+    /// Answer `exactViewport()` and the media queries of the app's styles.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        let now = self.engine.viewport_sample().preferences;
+        let Some(next) = facts.news(now) else {
+            return Ok(());
         };
-        let told = self
-            .engine
-            .resize_with_window_insets(now.viewport(), now.safe_area, told);
-        match told {
-            Verdict::Idle => Ok(()),
-            Verdict::Accepted => self.settle(),
-            refused => Err(format!("full screen: {refused:?}")),
-        }
+        self.engine.resize_preferences(next);
+        self.settle()
     }
 
     #[cfg(any(feature = "place", feature = "kept-window"))]
@@ -1420,6 +1396,41 @@ impl<
             self.settle()?;
         }
         Ok(())
+    }
+}
+
+/// What a window tells its app beside its size.
+#[cfg(feature = "desktop")]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct WindowFacts {
+    /// The window fills its display.
+    pub full: bool,
+    /// The desktop asks for dark windows, whatever scheme the app chose for itself.
+    pub dark: bool,
+    pub reduced: bool,
+}
+
+#[cfg(feature = "desktop")]
+impl WindowFacts {
+    /// The preferences to give an engine that has `now`; none when it knows these facts already.
+    pub fn news(self, now: u32) -> Option<u32> {
+        // The bits of `exact_plan`'s viewport preferences. `fullscreen` is display mode 2.
+        const MASK: u32 = 1 | 1 << 4 | 7 << 11;
+        let facts =
+            u32::from(self.reduced) | u32::from(self.dark) << 4 | u32::from(self.full) << 12;
+        (now & MASK != facts).then_some(now & !MASK | facts)
+    }
+
+    /// Whether the collection's engine learned something, and must settle.
+    #[cfg(feature = "origin")]
+    pub fn tell(self, engine: &mut exact_engine_origin::Collecting) -> bool {
+        let now = engine.engine().viewport_sample().preferences;
+        // `measured` runs the replies that wait, so only a caller that settles may call it.
+        let news = self.news(now);
+        news.is_some_and(|next| {
+            engine.measured(|engine| engine.resize_preferences(next));
+            true
+        })
     }
 }
 

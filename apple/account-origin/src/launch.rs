@@ -188,6 +188,13 @@ impl Launch<NativeDirectory> {
             display_scale: exact_apple_session::display::scale(),
             #[cfg(all(target_vendor = "apple", exact_bundle_version))]
             delivery: exact_apple_session::bundle_delivery(),
+            #[cfg(all(target_vendor = "apple", any(exact_wall_clock, exact_page)))]
+            prepare: |engine| {
+                #[cfg(exact_wall_clock)]
+                engine.set_wall_clock(exact_apple_session::wall_clock);
+                #[cfg(all(target_os = "ios", exact_page))]
+                engine.set_initial_page(scene);
+            },
         };
         let config = DoorConfig {
             second_client,
@@ -207,6 +214,17 @@ impl Launch<NativeDirectory> {
             directories,
         })
     }
+}
+
+#[cfg(all(target_os = "ios", exact_page))]
+fn scene(id: u64) -> (bool, bool) {
+    unsafe extern "C" {
+        fn exact_account_scene_state(id: u64, focused: *mut bool, hidden: *mut bool);
+    }
+    let (mut focused, mut hidden) = (false, true);
+    // SAFETY: the door opens on main. Swift borrows the two outputs for this call.
+    unsafe { exact_account_scene_state(id, &mut focused, &mut hidden) };
+    (focused, hidden)
 }
 
 /// A fresh row key from the system's secure source.

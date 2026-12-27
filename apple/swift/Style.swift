@@ -41,6 +41,9 @@ extension CALayer {
   }
 }
 
+private func sharePagePan(_: some UIScrollView, _: CGPoint, _ hit: UIView?, _: UIEvent?) -> UIView?
+{ hit }
+
 final class SceneScroll: SceneScrollBase {
   weak var host: SessionView?
   var hasClipMask = false
@@ -120,7 +123,7 @@ final class SceneScroll: SceneScrollBase {
     }
   }
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    sceneHit(self, point, event)
+    sharePagePan(self, point, sceneHit(self, point, event), event)
   }
   private var searchesForFocus: Bool {
     hasReorderGrips(self)
@@ -179,6 +182,12 @@ class SceneBox: UIView {
   weak var host: SessionView?
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     sceneHit(self, point, event)
+  }
+  // UIKit searches for focus again when views come and go. Empty boxes cannot take it. UIKit logs
+  // each view that overrides `focusItems(in:)`, so a box has no container instead.
+  override var focusItemContainer: (any UIFocusItemContainer)? {
+    let bare = subviews.allSatisfy { type(of: $0) == SceneBox.self && $0.subviews.isEmpty }
+    return bare ? nil : super.focusItemContainer
   }
 }
 #if !VISUAL_STYLE

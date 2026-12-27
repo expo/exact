@@ -132,7 +132,7 @@ const SYMBOL: u32 = 2;
 const WIDEST: u32 = 8192;
 
 /// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
-const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
+pub(crate) const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
 
 impl Shape {
     /// The scene's box in device pixels. Radii that overlap are reduced together
@@ -323,6 +323,7 @@ pub fn lower(
             colour,
             picture,
             drawn_by_role,
+            unread,
             clip,
             within,
         } = drawing;
@@ -334,6 +335,9 @@ pub fn lower(
         };
         if let Some(control) = drawn_by_role {
             return Err(refuse(&format!("a control ({:?})", control.role)));
+        }
+        if let Some(what) = unread {
+            return Err(refuse(what));
         }
         if *clip == Clip::Unspecified {
             return Err(refuse("inside a clip the scene does not state"));
