@@ -95,7 +95,7 @@ impl From<api::Images> for Opening {
             let mut originals = std::collections::BTreeMap::new();
             for (path, bytes) in &inputs.files {
                 if path.starts_with("symbol:")
-                    || path.ends_with(".svg")
+                    || api::svg(path)
                     || inputs.natural.contains_key(path)
                 {
                     continue;
@@ -169,7 +169,7 @@ impl Opening {
             let (w, h) = (side(StyleId::Width)?, side(StyleId::Height)?);
             let plain = unique && bindings().filter(|b| b.kind == BindingKind::Style).count() == 2;
             if node.arm.is_some() {
-                let baked = !path.ends_with(".svg")
+                let baked = !api::svg(path)
                     && !path.starts_with("symbol:")
                     && !api::heif(inputs.files.get(path)?);
                 let whole = !inputs.natural.contains_key(path);
@@ -453,7 +453,7 @@ impl Cache {
             let small = Decoded::conditional(bytes, *fit, scratch);
             self.decoded(small.or_else(|| Decoded::installed(bytes, None)))
         } else if let Some(data) = packaged.filter(|data| !api::heif(data)) {
-            if url.ends_with(".svg") {
+            if api::svg(url) {
                 match api::illustration(data) {
                     Ok((size, record)) => {
                         let graphic = vector::Graphic::illustration(record);
