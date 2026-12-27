@@ -849,7 +849,9 @@ fn only_an_apps_own_set_ships_its_collection() {
     let sources = Features::for_plan(&hello_plan(app, table))
         .kotlin_sources(&root, app)
         .unwrap();
-    assert!(sources.iter().any(|p| p.ends_with("controls/AccessSets.kt")));
+    assert!(sources
+        .iter()
+        .any(|p| p.ends_with("controls/AccessSets.kt")));
 }
 
 #[test]
@@ -862,7 +864,10 @@ fn only_an_app_with_two_states_ships_their_words() {
         (r#"button "One" role="tab""#, false),
         (r#"button "One" role="checkbox" aria-checked=on"#, true),
         (r#"button "One" role="radio" aria-checked=on"#, true),
-        (r#"button "One" role="custom checkbox" aria-checked=on"#, true),
+        (
+            r#"button "One" role="custom checkbox" aria-checked=on"#,
+            true,
+        ),
         (r#"button "One" role="Switch" aria-checked=on"#, true),
         (r#"button "One" role=(on ? "switch" : "button")"#, true),
         (r#"input type="radio" value="a" aria-label="One""#, true),
@@ -967,7 +972,10 @@ fn a_value_and_a_description_ship_their_readers() {
         for (class, ships) in [("ButtonValue", value), ("Description", description)] {
             assert_eq!(has(&format!("controls/{class}.kt")), ships, "{attribute}");
             assert_eq!(has(&format!("{class}Stub.kt")), !ships, "{attribute}");
-            for (class, right) in [(format!("{class}Kt"), ships), (format!("{class}StubKt"), false)] {
+            for (class, right) in [
+                (format!("{class}Kt"), ships),
+                (format!("{class}StubKt"), false),
+            ] {
                 let dex = [format!("exact.android.{class}")].into();
                 let verdict = crate::hybrid_verify::jni::verify(&plan, false, &dex, "");
                 assert_eq!(verdict.is_ok(), right, "{attribute}, {class}: {verdict:?}");
