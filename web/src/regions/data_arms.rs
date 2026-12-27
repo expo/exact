@@ -521,10 +521,7 @@ pub(super) fn split(
                 "function regionArm(name){let f=regionArms.get(name);if(!f){const m=regionLoaded.get(name);",
                 "if(!m)",
             ));
-            out.push_str(pick(
-                login,
-                "if(turn.bare)return regionFill(regionModule(name));else ",
-            ));
+            out.push_str(pick(login, "if(turn.bare)return regionFill(name);else "));
             out.push_str(
                 "throw{regionPending:regionModule(name),to:routeTop()[2]+(routeTop()[5]?'#'+routeTop()[5]:'')};",
             );

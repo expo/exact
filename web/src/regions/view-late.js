@@ -1,11 +1,11 @@
 let regionBare=false;
 const regionLate=new Set();
-function regionFill(p){
+function regionFill(name){
   regionBare=true;
-  if(regionLate.has(p))return;
-  regionLate.add(p);
-  const draw=()=>{regionLate.delete(p);if(turn.bare){turn.bare();turn(()=>{});}};
-  p.then(draw,error=>{
+  if(regionLate.has(name))return;
+  regionLate.add(name);
+  const draw=()=>{regionLate.delete(name);if(turn.bare){turn.bare();turn(()=>{});}};
+  regionModule(name).then(draw,error=>{
     regionFailed(error,location.pathname+location.search,false,()=>turn.bare);
     setTimeout(draw,1000);
   });

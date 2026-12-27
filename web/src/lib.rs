@@ -1108,7 +1108,9 @@ fn prepare_inner(
         }
     }
     files.extend((census.offline).then(|| (offline::WORKER.into(), Vec::new())));
-    if admission::auth::has_worker(&plan, census) {
+    if admission::auth::declared(&plan)
+        && census.web_auth.as_ref().is_some_and(|a| a.pkce.is_some())
+    {
         admission::auth::publish_client(&mut files)
             .map_err(input_error("Move the colliding route or asset"))?;
     }
