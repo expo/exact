@@ -524,7 +524,7 @@ pub(crate) fn playback(
 ) -> Result<Playback, (&'static str, &'static str)> {
     use exact_apple_stamp::classify::{
         unlinked_audio, unlinked_video_events, unlinked_video_part, unlinked_video_picture,
-        unlinked_video_policy, unlinked_video_seek,
+        unlinked_video_policy, unlinked_video_seek, video_handles,
     };
     let mode = modules::requests_background_audio(manifest);
     if mode && !standalone {
@@ -607,11 +607,8 @@ pub(crate) fn playback(
         audio_level,
         video_seek: video_seek.is_some(),
         video_reports: events.is_some(),
-        video_seeked: plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Seeked),
-        video_ticks: plan.nodes.iter().any(|n| !is_audio(&n) && ticks(&n)),
+        video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
+        video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
         part: part.is_some(),
         picture: picture.is_some() || button,

@@ -168,7 +168,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     }
     let part =
       sourceChanged ? nil : changePart(self, paused: playback.paused || previous.paused)
-    if position >= 0 && (sourceChanged || previous.position != position) {
+    if sourceChanged ? position > 0 : position >= 0 && previous.position != position {
       seek(to: Double(position))
     } else if let part {
       seek(to: part.start, notify: false)
@@ -251,7 +251,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     sizeObserver?.invalidate()
     sizeObserver = nil
     guard let item else { return }
-    if let pendingSeek, pendingSeek.item == nil {
+    if let pendingSeek, pendingSeek.item == nil, item.status == .readyToPlay {
       seek(to: pendingSeek.time, on: item, notify: pendingSeek.notify)
     }
     sizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] _, _ in
@@ -270,7 +270,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     enterPart(self, queuePlayer)
     if playsPart(self) { seek(to: .zero, on: queuePlayer.currentItem) }
     watchVideo(self, queuePlayer, source, looper)
-    currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
+    currentItemObserver = queuePlayer.observe(\.currentItem?.status, options: [.initial, .new]) {
       [weak self] qPlayer, _ in
       DispatchQueue.main.async {
         guard let self, self.player === qPlayer else { return }
@@ -291,6 +291,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
   private func seek(to time: CMTime, on item: AVPlayerItem?, notify: Bool = false) {
     let time = withinPart(self, time)
     seekID &+= 1
+    let item = notify && item?.status != .readyToPlay ? nil : item
     pendingSeek = (time, item, notify)
     guard let item else { return }
     item.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) {
@@ -322,8 +323,11 @@ final class SceneVideoView: NSView, MacBorderSurface {
   /// Keep the live player's rate, mute and volume while the looper replaces its items.
   private func requeue() {
     guard let player, let url = resolvedAssetURL else { return }
-    let time = resumeAt ?? player.currentTime()
-    if time.isNumeric { seek(to: time, on: nil) }
+    let target = resumeAt
+    let time = target ?? player.currentTime()
+    if time.isNumeric {
+      seek(to: time, on: nil, notify: target != nil && pendingSeek?.notify == true)
+    }
     looper?.disableLooping()
     looper = nil
     player.removeAllItems()

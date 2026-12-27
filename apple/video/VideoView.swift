@@ -174,7 +174,7 @@ final class SceneVideoView: UIView {
       let current = player?.currentTime() ?? .invalid
       rebuildPlayer(
         seekTo: seeks ? requested : resumeAt ?? (current.isNumeric ? current : nil),
-        notify: positioned)
+        notify: positioned || (!seeks && resumeAt != nil && pendingSeek?.notify == true))
     } else if let player {
       if mutedChanged {
         player.isMuted = muted
@@ -361,9 +361,6 @@ final class SceneVideoView: UIView {
       updateVideoLayout()
       return
     }
-    if let pendingSeek, pendingSeek.item == nil, let player {
-      seek(player, to: pendingSeek.time, notify: pendingSeek.notify)
-    }
     presentationSizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) {
       [weak self] observed, _ in
       DispatchQueue.main.async {
@@ -372,10 +369,15 @@ final class SceneVideoView: UIView {
         self.updateVideoLayout()
       }
     }
-    statusObserver = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+    statusObserver = item.observe(\.status, options: [.initial, .new]) { [weak self] observed, _ in
       DispatchQueue.main.async {
         guard let self, self.currentItemObserver != nil, self.player?.currentItem === observed
         else { return }
+        if observed.status == .readyToPlay, let pending = self.pendingSeek,
+          pending.item == nil, let player = self.player
+        {
+          self.seek(player, to: pending.time, notify: pending.notify)
+        }
         self.updateVideoLayout()
       }
     }
@@ -497,10 +499,11 @@ final class SceneVideoView: UIView {
     let time = withinPart(self, time)
     seekID &+= 1
     let item = player.currentItem
-    pendingSeek = (time, item, notify)
+    let waiting = notify && item?.status != .readyToPlay
+    pendingSeek = (time, waiting ? nil : item, notify)
     videoMoves(self, arrived: false, seeked: false)
-    guard let item else { return }
-    guard notify || item.status == .readyToPlay else {
+    guard let item, !waiting else { return }
+    guard item.status == .readyToPlay else {
       // An internal move during loading needs no completion.
       pendingSeek = nil
       player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)

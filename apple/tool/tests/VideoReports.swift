@@ -90,6 +90,30 @@ struct VideoReportsProbe {
       player().seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
+    func decode() {
+      let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+      output.suppressesPlayerRendering = true
+      player().currentItem!.add(output)
+    }
+    author(paused: true, position: 0)
+    precondition(view.resumeAt == nil)
+    precondition(player().currentItem!.status == .unknown)
+    decode()
+    view.seek(to: 2)
+    view.seek(to: 4)
+    precondition(player().currentItem!.status == .unknown)
+    expect(["durationchange 8.0", "timeupdate 4.0", "seeked"], "the last move while loading")
+
+    view.seek(to: 3)
+    author(paused: true, loop: true, position: 0)
+    author(paused: true, position: 0)
+    decode()
+    expect(["timeupdate 3.0", "seeked"], "a pending move across loop changes")
+    view.resetRecycledVideo()
+    author(paused: true, position: 1)
+    decode()
+    expect(["durationchange 8.0", "timeupdate 1.0", "seeked"], "an initial currentTime")
+    view.resetRecycledVideo()
     author(paused: true)
     expect(["durationchange 8.0"], "a loaded video")
     author(paused: false)
@@ -108,9 +132,7 @@ struct VideoReportsProbe {
 
     // A command-line simulator probe has no scene to present a paused frame.
     // Give the decoder an output so AVFoundation can finish the seek.
-    let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
-    output.suppressesPlayerRendering = true
-    player().currentItem!.add(output)
+    decode()
     view.seek(to: 4)
     for _ in 0..<2 {
       view.seek(to: 2)
