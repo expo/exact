@@ -104,6 +104,24 @@ impl World {
         Self::compiled(true, None)
     }
 
+    #[cfg(all(target_vendor = "apple", exact_root_settings))]
+    pub fn with_theme() -> Self {
+        Self::local().with(
+            true,
+            &[
+                ("  state draftText", "  state theme = \"auto\" persist\n"),
+                (
+                    "  action home:",
+                    "  action choose:\n    theme = draftText\n",
+                ),
+                (
+                    "        button \"Sign out\"",
+                    "        button \"Choose\" press=choose testId=\"choose\"\n",
+                ),
+            ],
+        )
+    }
+
     /// A device whose provider's access tokens last a second.
     pub fn expiring() -> Self {
         Self::compiled(false, Some(Duration::from_secs(1)))
@@ -782,4 +800,24 @@ pub fn post(engine: &mut AccountEngine, id: &str, text: Option<&str>) {
     assert_eq!(engine.post(event), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     acknowledge(engine);
+}
+
+#[cfg(all(target_vendor = "apple", exact_root_settings))]
+pub struct ClearTheme(pub String);
+
+#[cfg(all(target_vendor = "apple", exact_root_settings))]
+impl Drop for ClearTheme {
+    fn drop(&mut self) {
+        use core_foundation::{base::TCFType, string::CFString};
+        use core_foundation_sys::preferences::*;
+        let key = CFString::new(&format!("exact.account.{}.state.theme", self.0));
+        // SAFETY: Only remove this fixture's preference, keyed by its loopback issuer.
+        unsafe {
+            CFPreferencesSetAppValue(
+                key.as_concrete_TypeRef(),
+                std::ptr::null(),
+                kCFPreferencesCurrentApplication,
+            );
+        }
+    }
 }

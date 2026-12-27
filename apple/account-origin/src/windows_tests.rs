@@ -552,3 +552,22 @@ fn quitting_saves_what_every_window_added() {
     notes.iter_mut().for_each(|titles| titles.sort());
     assert_eq!(notes, [["from A", "from B"]; 2]);
 }
+
+#[cfg(all(target_vendor = "apple", exact_root_settings))]
+#[test]
+fn both_windows_restore_the_account_preference_after_relaunch() {
+    use exact_plan::Value;
+    let world = World::with_theme();
+    let mut app = App::signed_in(&world, Seed::None);
+    let _clear = support::ClearTheme(app.origin.partition().unwrap());
+    let themes = |app: &mut App| app.each(|engine| engine.slot("theme").unwrap().clone());
+    assert_eq!(themes(&mut app), vec![Value::str("auto"); 2]);
+    post(app.engine(A), "draft", Some("dark"));
+    app.press(A, "choose");
+    assert_eq!(themes(&mut app), vec![Value::str("dark"); 2]);
+    drop(app);
+    world.let_go();
+    let mut reopened = App::launch(&world);
+    assert_eq!(reopened.states(), ["signed-in"; 2]);
+    assert_eq!(themes(&mut reopened), vec![Value::str("dark"); 2]);
+}
