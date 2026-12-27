@@ -1,4 +1,5 @@
 use super::*;
+use crate::providers::tests::{appears, Later as Direct, NO_LATER};
 use crate::providers::{CallContext, Services, SessionGrants, Target};
 use exact_module_door::CallOrigin;
 use exact_module_schema::local::{self, rust::desktop};
@@ -41,6 +42,12 @@ impl module::Service for Provider {
                 fs::write(self.0.join("runs"), "").map_err(|e| e.to_string())?;
                 Ok(until(|| context.cancelled()).into())
             }
+            "later" => {
+                let name = fields["value"].as_str().unwrap().to_owned();
+                let answer = context.later(move |cancelled| appears(name, cancelled));
+                assert_eq!(context.later(|_| Ok(true)), Err(NO_LATER.into()));
+                answer.map(module::Json::from)
+            }
             _ => panic!("the module's own fault"),
         }
     }
@@ -48,8 +55,42 @@ impl module::Service for Provider {
 
 impl Drop for Provider {
     fn drop(&mut self) {
+        if self.0.as_os_str().is_empty() {
+            return;
+        }
         let _ = fs::write(self.0.join("closed"), "");
         panic!("a second fault");
+    }
+}
+
+/// The operation `later` of [`Provider`], whatever the call names.
+pub struct Linked(Module);
+
+impl Linked {
+    pub fn open() -> Self {
+        let interface = Box::leak(Box::new(library::interface::<Provider>(BUILD)));
+        Self(unsafe { Module::open(interface, BUILD) }.unwrap())
+    }
+}
+
+impl Service for Linked {
+    fn invoke(&mut self, context: &Context, _: &str, args: &Fields) -> Result<Json, String> {
+        self.0.call(context, "later", args, None)
+    }
+}
+
+#[test]
+fn a_call_that_opens_a_stream_cannot_answer_later() {
+    let services: [Box<dyn Service>; 2] = [Box::new(Direct), Box::new(Linked::open())];
+    for mut service in services {
+        let latest = StreamContract::LatestValue { window_ms: 16 };
+        let (output, ..) = super::super::stream::tests::output(latest);
+        let mut context = context(None);
+        context.owner = Some((output.session.clone(), output.key));
+        context.output = Some(Arc::new(output));
+        let fields = Fields::from([("value".into(), "/".into())]);
+        let answer = service.invoke(&context, "later", &fields);
+        assert_eq!(answer, Err(NO_LATER.into()));
     }
 }
 
@@ -78,6 +119,8 @@ fn context(folder: Option<&Path>) -> Context {
         data_dir: folder.map(Arc::from),
         cancelled: Arc::default(),
         output: None,
+        owner: None,
+        answers_later: Default::default(),
     }
 }
 
@@ -459,7 +502,7 @@ fn a_rust_provider_sends_streams_from_its_own_library() {
     assert!(ended(&endless));
 }
 
-/// The page of the guide, which `exact-cli` compares, runs the module of `exact module install process`.
+/// The pages of the guide, which `exact-cli` compares, run the module of `exact module install process`.
 #[cfg(all(target_os = "linux", feature = "services"))]
 #[test]
 #[ignore = "hourly: builds a module's library with Cargo"]
@@ -505,11 +548,14 @@ fn a_page_shows_each_line_of_a_command_while_it_runs() {
     for (name, text) in local::install::files("process").unwrap() {
         write(&app.join("modules/process"), &[(&name, &text)]);
     }
-    let contract::PortCompiled::Ordinary(plan, _) =
-        contract::compile_path_ported_for_target(&app.join("app.contract"), "linux").unwrap()
-    else {
-        panic!()
+    let compile = || {
+        let page = app.join("app.contract");
+        match contract::compile_path_ported_for_target(&page, "linux").unwrap() {
+            contract::PortCompiled::Ordinary(plan, _) => plan,
+            _ => panic!(),
+        }
     };
+    let plan = compile();
     let (release, _) = local::linux_providers(app, &plan, b"process", |_| None).unwrap();
     let schema = &local::load(app, "local/process", Target::Linux).unwrap();
     let library = desktop::Library::select(schema, Target::Linux, "digest");
@@ -519,26 +565,29 @@ fn a_page_shows_each_line_of_a_command_while_it_runs() {
         .unwrap();
     let (path, number) = (app.join(library.file()), library.build);
     let bytes = serde_json::to_vec(schema).unwrap();
-    let package = Package::linked(&bytes, move || Box::new(Library::new(path, number, None)));
-    let grants = SessionGrants {
+    let package = || {
+        let path = path.clone();
+        let open = move || Box::new(Library::new(path, number, None)) as _;
+        Package::linked(&bytes, open).unwrap()
+    };
+    let grants = || SessionGrants {
         capabilities: release.linux_capabilities(&[schema]).unwrap(),
-        programs: release.programs,
+        programs: release.programs.clone(),
         ..Default::default()
     };
-    let calls = Services::start(
-        &plan,
-        vec![package.unwrap()],
-        grants,
-        Some(app),
-        Target::Linux,
-    );
-    let mut host = crate::Host::boot(plan, "/", calls.unwrap(), (), (480, 360)).unwrap();
     let (wake, ready) = mpsc::channel();
-    host.wake_with(Box::new(move || {
-        let _ = wake.send(());
-    }));
-    host.frame().unwrap();
-    let mut press = |host: &mut crate::Host<Services, ()>, name| {
+    let boot = |plan: Plan| {
+        let calls = Services::start(&plan, vec![package()], grants(), Some(app), Target::Linux);
+        let mut host = crate::Host::boot(plan, "/", calls.unwrap(), (), (480, 360)).unwrap();
+        let wake = wake.clone();
+        host.wake_with(Box::new(move || {
+            let _ = wake.send(());
+        }));
+        host.frame().unwrap();
+        host
+    };
+    let mut host = boot(plan);
+    let press = |host: &mut crate::Host<Services, ()>, name| {
         host.press(host.find(name).unwrap()).unwrap();
         host.frame().unwrap();
     };
@@ -570,4 +619,23 @@ fn a_page_shows_each_line_of_a_command_while_it_runs() {
 
     press(&mut host, "list");
     shows(&mut host, "listed", "git did not run");
+
+    let sums =
+        include_str!("../../../../../modules/schema/src/local/install/process/sums.contract");
+    let sums = sums
+        .replace(r#"command="bc""#, r#"command="sh""#)
+        .replace("args=[]", &format!("args=[{:?}]", app.join("sums")))
+        .replace("press=ask", "id=\"ask\" press=ask")
+        .replace("press=finish", "id=\"finish\" press=finish")
+        .replace("        text (line", "        text id=\"shown\" (line")
+        .replace("        text \"bc", "        text id=\"failed\" \"bc");
+    let script = "while read -r sum; do echo \"$sum = $(($sum))\"; done\nexit 3\n";
+    write(app, &[("app.contract", &sums), ("sums", script)]);
+    let mut host = boot(compile());
+    press(&mut host, "ask");
+    shows(&mut host, "shown", "6 * 7 = 42");
+    press(&mut host, "finish");
+    shows(&mut host, "shown", "Ended with 3");
+    press(&mut host, "ask");
+    shows(&mut host, "failed", "bc did not take the sum");
 }

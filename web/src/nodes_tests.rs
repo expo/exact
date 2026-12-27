@@ -197,6 +197,7 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
             P::Command => vec![("\"show-popover\"", "show-popover")],
             P::Popovertargetaction => vec![("\"toggle\"", "toggle")],
             P::Closedby => vec![("\"any\"", "any")],
+            P::Orientationlock => vec![("\"portrait\"", "portrait"), ("\"none\"", "none")],
             P::Href => vec![("\"#target\"", "#target")],
             P::X1
             | P::Y1

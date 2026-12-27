@@ -71,6 +71,10 @@ impl Provider {
         let values = (1..=count as u32).map(move |number| value(number.into()));
         match &*how {
             "at once" => {
+                assert_eq!(
+                    context.later(|_| Ok(true)),
+                    Err("this call has no later answer to give".into())
+                );
                 send(&counts, &sender, values, None);
                 return Ok(());
             }

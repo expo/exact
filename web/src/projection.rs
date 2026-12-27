@@ -549,6 +549,7 @@ pub(crate) fn project_plan<'p>(
     crate::page_scroll::publish(plan, &mut page);
     crate::scroll_start::SCRIPT.publish(plan, &mut page, context.census);
     crate::scroll_zoom::SCRIPT.publish(plan, &mut page, context.census);
+    crate::orientation_lock::SCRIPT.publish(plan, &mut page, context.census);
     let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {

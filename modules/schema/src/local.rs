@@ -887,9 +887,11 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)
         | (local_auth::PACKAGE_ID, local_auth::CORE, _)
-        | (local_network::PACKAGE_ID, local_network::CORE, _)
         | (passkeys::PACKAGE_ID, _, _) => {
             matches!(target, "ios" | "macos" | "android")
+        }
+        (local_network::PACKAGE_ID, local_network::CORE, _) => {
+            matches!(target, "ios" | "macos" | "android" | "linux")
         }
         (contacts::PACKAGE_ID, contacts::CORE, contacts::SELECT)
         | (location::PACKAGE_ID, location::CORE, location::POSITION | location::PERMISSION) => {

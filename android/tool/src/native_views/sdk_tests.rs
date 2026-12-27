@@ -1,4 +1,5 @@
 use super::stage_android_native_views;
+use crate::link_fixture::ran_apart;
 use std::fs;
 
 fn app() -> (tempfile::TempDir, exact_plan::Plan) {
@@ -435,6 +436,9 @@ fn seeded_the_license_texts_of_libraries_go_into_the_app_once() {
 #[test]
 #[ignore = "requires the Android SDK, aapt2 and javac"]
 fn seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions() {
+    if ran_apart("native_views::sdk_tests::seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions", "dev.exact.sdk") {
+        return;
+    }
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let out = tmp.path().join("stage");
@@ -593,6 +597,12 @@ component App:
 #[test]
 #[ignore = "requires the Android SDK, aapt2 and javac"]
 fn seeded_library_resources_link_as_in_a_gradle_build() {
+    if ran_apart(
+        "native_views::sdk_tests::seeded_library_resources_link_as_in_a_gradle_build",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let turn = r#"<animated-vector xmlns:aapt="http://schemas.android.com/aapt"
@@ -677,6 +687,12 @@ fn seeded_library_resources_link_as_in_a_gradle_build() {
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
 fn seeded_aapt2_packs_one_view_filter_per_custom_scheme() {
+    if ran_apart(
+        "native_views::sdk_tests::seeded_aapt2_packs_one_view_filter_per_custom_scheme",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
     use super::protocol::verify;
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -926,6 +942,9 @@ fn seeded_component_preview_must_match_the_packaged_tree() {
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
 fn seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl() {
+    if ran_apart("native_views::sdk_tests::seeded_aapt2_component_preview_uses_the_final_package_and_approved_rtl", "dev.exact.sdk") {
+        return;
+    }
     use crate::hybrid_fixture::zip;
     use crate::hybrid_verify::{component_tree, normalize_package};
     let package = normalize_package(&std::env::var("EXACT_ANDROID_PACKAGE").unwrap()).unwrap();
@@ -1058,6 +1077,12 @@ fn seeded_a_module_declares_a_service_that_the_app_approves() {
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
 fn seeded_the_build_creates_the_service_of_a_module() {
+    if ran_apart(
+        "native_views::sdk_tests::seeded_the_build_creates_the_service_of_a_module",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
     let package = crate::hybrid_verify::normalize_package("dev.exact.sdk").unwrap();
@@ -1278,6 +1303,12 @@ fn seeded_components_require_public_no_argument_constructors() {
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
 fn playback_permissions_have_one_owner() {
+    if ran_apart(
+        "native_views::sdk_tests::playback_permissions_have_one_owner",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
     use crate::hybrid_verify::component_tree;
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
@@ -1325,6 +1356,12 @@ fn playback_permissions_have_one_owner() {
 #[test]
 #[ignore = "requires the Android SDK and aapt2"]
 fn right_to_left_support_has_one_owner() {
+    if ran_apart(
+        "native_views::sdk_tests::right_to_left_support_has_one_owner",
+        "dev.exact.sdk",
+    ) {
+        return;
+    }
     use crate::hybrid_verify::{component_tree, rtl_tree};
     let (tmp, plain) = resource_app();
     let root = tmp.path().join("app");

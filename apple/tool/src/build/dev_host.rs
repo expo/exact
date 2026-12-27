@@ -169,7 +169,7 @@ pub fn checkout_pack(_: &Path, _: impl FnOnce() -> Result<()>) -> Result<PathBuf
 }
 
 /// Packs an unsigned `dev-device` (`ios-dev-host`, `PLATFORM_IOS = 2`) directory on
-/// `engine/core` (`StyleColumn::Web`, unconditional `URLSession`, compiled without
+/// `engine/core` (`StyleColumn::Ios`, unconditional `URLSession`, compiled without
 /// `-D RESIDENT`) with `apple/manifest.json`, `apple/dev-device/Hello.app`, and `ledger.json`.
 pub fn pack_dev_device(out: &Path, commit: &str) -> Result<PathBuf> {
     let product = core_product::build_dev_device()?;

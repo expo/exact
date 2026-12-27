@@ -28,8 +28,8 @@ component App:
       text match failure(event) { case some(f) => f.code, case none => "none" } testId="why"
 "#;
 
-pub(super) struct Page {
-    pub host: Host,
+pub(super) struct Page<C: Calls = ()> {
+    pub host: Host<C>,
     pub server: TcpListener,
     woken: mpsc::Receiver<()>,
 }
@@ -64,13 +64,26 @@ impl Page {
 
     /// `format` is the last word of a row.
     pub fn of(app: &str, idle_ms: u32, reconnect: bool, format: &str) -> Self {
+        Self::calling(app, idle_ms, reconnect, format, |_| ())
+    }
+}
+
+impl<C: Calls> Page<C> {
+    fn calling(
+        app: &str,
+        idle_ms: u32,
+        reconnect: bool,
+        format: &str,
+        calls: impl FnOnce(&exact_plan::Plan) -> C,
+    ) -> Self {
         let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let address = server.local_addr().unwrap().to_string();
         let plan = contract::compile(&app.replace("ADDRESS", &address)).unwrap();
         let platform = crate::font::platform(&plan).unwrap();
         let links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
+        let calls = calls(&plan);
         let start = (1, "/", |_: &mut exact_core_engine::CoreEngine| {});
-        let mut host = Host::start_measured(plan, start, (), (), (256, 144), links, platform)
+        let mut host = Host::start_measured(plan, start, calls, (), (256, 144), links, platform)
             .unwrap_or_else(|e| panic!("{e}"));
         let reconnect = u8::from(reconnect);
         host.read_streams(Declared {
@@ -151,6 +164,40 @@ fn each_event_runs_in_order_and_a_closed_gate_closes_the_socket() {
     let mut asked = page.accept();
     asked.open();
     page.until("log", &format!("open|one|two|three|{long}|open|"));
+    drop(page);
+    asked.wait_for_close();
+}
+
+/// An action hands each event to app.ts, and the answers keep their order.
+#[cfg(feature = "script-worker")]
+#[test]
+fn a_script_receives_each_event_until_its_window_closes() {
+    let app = APP.replace(
+        "component App:",
+        "component App:\n  mutation told as shape string",
+    );
+    let app = app.replace(
+        "    log = log + event.text + \"|\"\n",
+        "    send told = loud(told ?? \"\", event.text)\n",
+    );
+    let app = app.replace(
+        "      text log testId=\"log\"\n",
+        "      text log testId=\"log\"\n      text (told ?? \"none\") testId=\"told\"\n",
+    );
+    let script = "export const loud = (heard: string, text: string): string =>
+  heard + text.toUpperCase() + \"|\";";
+    let mut page = Page::calling(&app, 60_000, true, "0", |plan| {
+        let module = exact_js_ibex_compile::compile_module("app.ts", script)
+            .unwrap()
+            .bytes;
+        crate::worker::Worker::verified(plan, module, &[]).unwrap()
+    });
+    let mut asked = page.accept();
+    asked.open();
+    asked.send("data: {\"text\":\"one\"}\n\n");
+    page.until("told", "ONE|");
+    asked.send("data: {\"text\":\"two\"}\n\n");
+    page.until("told", "ONE|TWO|");
     drop(page);
     asked.wait_for_close();
 }
