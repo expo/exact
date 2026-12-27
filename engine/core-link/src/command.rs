@@ -122,6 +122,9 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-pull-refresh", link::plan_uses_refresh),
     ("--has-reduced-motion", link::plan_uses_reduced_motion),
     ("--has-resize", link::plan_uses_resize),
+    ("--has-reveal-results", |plan| {
+        !plan.reveal_actions().is_empty()
+    }),
     ("--has-root-settings", |plan| plan.root_settings_required()),
     ("--has-rounded-clips", link::plan_uses_android_rounded_clips),
     ("--has-route-sheets", link::plan_uses_route_sheets),

@@ -1335,6 +1335,19 @@ pub use bars::{
 };
 use bars::{is_header, projects_bar};
 
+pub(crate) fn unlinked_file_drops(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    file_drops(plan).then_some((
+        "dropAccept",
+        "Use dropAccept=\"x-exact/file\" in a standalone UIKit app without Canvas or an origin collection, or remove the file target.",
+    ))
+}
+
+pub fn file_drops(plan: &Plan) -> bool {
+    plan.bindings.iter().any(|binding| {
+        binding.is_prop(PropId::DropAccept) && binding.direct_text(plan) == Some("x-exact/file")
+    })
+}
+
 pub fn local_drops(plan: &Plan) -> bool {
     use EventKind::{Dragenter, Dragleave, Dragover};
     native_property(plan, &[PropId::TransferType])

@@ -101,6 +101,23 @@ pub(crate) fn binding<'a>(
     ))
 }
 
+/// The first line of a declaration, without the colon that opens its block.
+pub(crate) fn first_line<'a>(
+    map: &'a contract::SourceMap,
+    (file, spans): (&Path, (Span, Span)),
+    app: &Path,
+) -> Option<(&'a str, Range)> {
+    let declared = location(map, file, coordinates(spans), app).ok()?;
+    let text = source(map, file).ok()?;
+    let line = text.get(declared.start..declared.end)?.lines().next()?;
+    let line = line.trim_end().trim_end_matches(':');
+    let end = declared.start + line.len();
+    Some((
+        line,
+        Range::in_text(declared.file, text, declared.start, end),
+    ))
+}
+
 pub(crate) fn command(
     map: &contract::SourceMap,
     action: exact_plan::ActionsId,

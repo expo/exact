@@ -1,6 +1,45 @@
-use crate::delivery::{inputs, stage_delivery, JAVA};
+use crate::delivery::{files, inputs, stage_assets, stage_delivery, JAVA};
 use crate::delivery_fixture::{app_with, key, now, signed_root, DAY};
 use crate::Product;
+
+/// `package-apk.sh` first copies each picture, sound and video of the app's `assets` folder.
+#[test]
+fn an_apk_holds_the_files_that_the_app_lists_for_android() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, stage) = (dir.path().join("app"), dir.path().join("stage"));
+    let write = |file: &std::path::Path| {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "data").unwrap();
+    };
+    let tape = "assets/tape/1.mp3";
+    let words = [
+        "assets/words/en.txt",
+        "assets/words/.note",
+        "assets/one.json",
+        tape,
+    ];
+    for file in words {
+        write(&app.join(file));
+    }
+    write(&stage.join(format!("app_{tape}")));
+    let staged = |manifest: &str| {
+        std::fs::write(app.join("app.json"), manifest).unwrap();
+        stage_assets(&app, &stage).unwrap();
+        Vec::from_iter(files(&stage).unwrap().into_keys())
+    };
+    let own = r#"{"app":{"id":"org.example.words","name":"Words"}"#;
+    let tape = format!("app_{tape}");
+    assert_eq!(staged(&format!("{own}}}")), [tape.as_str()]);
+    let own =
+        format!(r#"{own},"assets":["assets/words"],"host":{{"web":{{"assets":["assets/tape"]}},"#);
+    let listed = ["app_assets/one.json", "app_assets/words/en.txt"];
+    assert_eq!(
+        staged(&format!(
+            r#"{own}"android":{{"assets":["assets/one.json"]}}}}}}"#
+        )),
+        listed
+    );
+}
 
 #[test]
 fn apps_without_delivery_json_keep_their_inputs() {

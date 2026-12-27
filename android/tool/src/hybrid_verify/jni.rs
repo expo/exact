@@ -65,6 +65,42 @@ pub(crate) fn surfaces(required: bool, dex: &HashSet<String>, symbols: &str) -> 
     Ok(())
 }
 
+/// The reader of `event_streams` is in an app that carries `rows` for it, and in no other. Its
+/// WebSocket client is in an app with a row that ends in `socket`, and in no other. `declared` has
+/// the rows of `app.json`, when the check knows the app's folder.
+pub(crate) fn streams(
+    rows: Option<&crate::verify::Entry>,
+    declared: Option<&str>,
+    dex: &HashSet<String>,
+    symbols: &str,
+) -> Result<()> {
+    let required = rows.is_some();
+    let mut text = Vec::new();
+    if let Some(rows) = rows {
+        rows.extract(&mut text)?;
+        reject_if!(text.is_empty() => "{} is empty", rows.name);
+    }
+    reject_if!(declared.is_some_and(|rows| rows.as_bytes() != text) =>
+        "assets/event-streams disagrees with app.json. Rebuild the APK.");
+    let sockets = (text.split(|&byte| byte == b'\n')).any(|row| row.ends_with(b" socket"));
+    for (name, required) in [("StreamNative", required), ("SocketStream", sockets)] {
+        let class = format!("exact.android.{name}");
+        if dex.contains(&class) != required {
+            let fix = if required { "add" } else { "remove" };
+            return Err(format!("{fix} DEX class {class} for event_streams"));
+        }
+    }
+    let fix = if required { "add" } else { "remove" };
+    for method in ["declare", "take", "input"] {
+        let name = format!("Java_exact_android_StreamNative_{method}");
+        let mut exports = symbols.lines().filter_map(parse_nm_symbol_line);
+        if exports.any(super::exports(&name)) != required {
+            return Err(format!("{fix} JNI export {name} for event_streams"));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
     bridges(plan, calls, false, dex, symbols)

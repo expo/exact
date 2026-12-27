@@ -25,101 +25,119 @@ internal interface ExactActivity {
     fun drainOwner()
 }
 
-private const val OPEN = 0
-private const val BYTES = 1
-private const val CLOSED = 2
-private const val IDLE = 3
-private const val FAILED = 4
+internal const val OPEN = 0
+internal const val BYTES = 1
+internal const val CLOSED = 2
+internal const val IDLE = 3
+internal const val FAILED = 4
+internal const val MESSAGE = 5
+internal const val SENT = 6
+internal const val REFUSED = 7
+
+internal data class Input(val kind: Int, val status: Int, val text: String)
+
+/** Stands in for the engine and for the threads of the app. */
+internal class Host(pkg: String) {
+    private val timers = Executors.newScheduledThreadPool(1) { Thread(it).apply { isDaemon = true } }
+    private val owner = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
+    private val waiting = ConcurrentHashMap<Runnable, ScheduledFuture<*>>()
+    private val type = Class.forName("$pkg.EventStreams")
+    private val inputs = LinkedBlockingQueue<Input>()
+
+    /** Whether the engine takes each read at once. */
+    @Volatile var reads = true
+
+    /** Whether the timers of the owner run. Without them only the socket limits a wait. */
+    var wakes = true
+    var retryOnIdle: ByteArray? = null
+
+    private val streams: Any = type.constructors.single().newInstance(
+        owner,
+        { task: Runnable, ms: Long -> if (wakes) waiting.put(task, timers.schedule(task, ms, TimeUnit.MILLISECONDS)); true },
+        { task: Runnable -> waiting.remove(task)?.cancel(false); Unit },
+        { address: String -> address },
+        { id: Long, kind: Int, status: Int, data: ByteArray ->
+            inputs.add(Input(kind, status, String(data)))
+            if ((kind == BYTES || kind == MESSAGE) && reads) run(command(1, id))
+            if (kind in CLOSED..FAILED || kind == REFUSED || kind == OPEN && status !in listOf(200, 101)) run(command(2, id))
+            if (kind == IDLE) retryOnIdle?.let(::run)
+        },
+    )
+
+    private fun run(commands: ByteArray) {
+        type.getMethod("run", ByteArray::class.java).invoke(streams, commands)
+    }
+
+    private fun command(kind: Int, id: Long) = frame(kind, id).array()
+
+    private fun frame(kind: Int, id: Long, more: Int = 0) =
+        ByteBuffer.allocate(9 + more).order(ByteOrder.LITTLE_ENDIAN).put(kind.toByte()).putLong(id)
+
+    fun open(server: ServerSocket, idle: Int, wait: Int, id: Long) =
+        open("http://127.0.0.1:${server.localPort}/feed\u0000Accept\u0000text/event-stream\u0000X-Token\u0000a b", idle, wait, id)
+
+    private fun open(request: String, idle: Int, wait: Int, id: Long): ByteArray {
+        val frame = frame(0, id, 12 + request.length)
+        frame.putInt(idle).putInt(wait).putInt(request.length).put(request.toByteArray())
+        return frame.array()
+    }
+
+    fun start(server: ServerSocket, idle: Int, wait: Int = 0) {
+        owner.submit { run(open(server, idle, wait, 1)) }.get()
+    }
+
+    fun start(url: String, idle: Int, vararg headers: String, wait: Int = 0) {
+        val request = listOf(url, "X-Token", "a b", *headers).joinToString("\u0000")
+        owner.submit { run(open(request, idle, wait, 1)) }.get()
+    }
+
+    fun send(text: String) {
+        val body = text.toByteArray()
+        owner.submit { run(frame(3, 1, 4 + body.size).putInt(body.size).put(body).array()) }.get()
+    }
+
+    fun take() = owner.submit { run(command(1, 1)) }.get()
+
+    fun stop() = owner.submit { run(command(2, 1)) }.get()
+
+    fun wake() = owner.submit { type.getMethod("wake").invoke(streams) }.get()
+
+    fun remaining() = waiting.values.single().getDelay(TimeUnit.MILLISECONDS)
+
+    fun next(within: Long = 3_000): Input? = inputs.poll(within, TimeUnit.MILLISECONDS)
+
+    fun expect(kind: Int, status: Int = 0): String {
+        val input = next()
+        check(input?.kind == kind && input.status == status) { "got $input, not kind $kind with $status" }
+        return input!!.text
+    }
+
+    fun silent() = next(300).let { check(it == null) { "got $it after the end" } }
+}
+
+internal fun Socket.head(): String {
+    val head = StringBuilder()
+    while (!head.endsWith("\r\n\r\n")) head.append(getInputStream().read().also { check(it >= 0) }.toChar())
+    return head.toString()
+}
+
+internal fun Socket.say(text: String) = getOutputStream().write(text.toByteArray())
+
+internal fun serving(use: (ServerSocket) -> Unit) =
+    ServerSocket(0, 5, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).use {
+        it.soTimeout = 3_000
+        use(it)
+    }
+
+internal fun Socket.isLeft() {
+    soTimeout = 3_000
+    val end = runCatching { getInputStream().read() }
+    check(end.getOrDefault(-1) < 0 && end.exceptionOrNull() !is java.net.SocketTimeoutException) { "the socket stayed open" }
+}
 
 /** Reads the servers of this process through [EventStreams]. The arguments name each seeded copy and its case. */
 object EventStreamsTest {
-    private data class Input(val kind: Int, val status: Int, val text: String)
-
-    /** Stands in for the engine and for the threads of the app. */
-    private class Host(pkg: String) {
-        private val timers = Executors.newScheduledThreadPool(1) { Thread(it).apply { isDaemon = true } }
-        private val owner = Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } }
-        private val waiting = ConcurrentHashMap<Runnable, ScheduledFuture<*>>()
-        private val type = Class.forName("$pkg.EventStreams")
-        private val inputs = LinkedBlockingQueue<Input>()
-
-        /** Whether the engine takes each read at once. */
-        @Volatile var reads = true
-        var retryOnIdle: ByteArray? = null
-
-        private val streams: Any = type.constructors.single().newInstance(
-            owner,
-            { task: Runnable, ms: Long -> waiting.put(task, timers.schedule(task, ms, TimeUnit.MILLISECONDS)); true },
-            { task: Runnable -> waiting.remove(task)?.cancel(false); Unit },
-            { address: String -> address },
-            { id: Long, kind: Int, status: Int, data: ByteArray ->
-                inputs.add(Input(kind, status, String(data)))
-                if (kind == BYTES && reads) run(command(1, id))
-                if (kind >= CLOSED || kind == OPEN && status != 200) run(command(2, id))
-                if (kind == IDLE) retryOnIdle?.let(::run)
-            },
-        )
-
-        private fun run(commands: ByteArray) {
-            type.getMethod("run", ByteArray::class.java).invoke(streams, commands)
-        }
-
-        private fun command(kind: Int, id: Long) = frame(kind, id).array()
-
-        private fun frame(kind: Int, id: Long, more: Int = 0) =
-            ByteBuffer.allocate(9 + more).order(ByteOrder.LITTLE_ENDIAN).put(kind.toByte()).putLong(id)
-
-        fun open(server: ServerSocket, idle: Int, wait: Int, id: Long): ByteArray {
-            val request = "http://127.0.0.1:${server.localPort}/feed\u0000Accept\u0000text/event-stream\u0000X-Token\u0000a b"
-            val frame = frame(0, id, 12 + request.length)
-            frame.putInt(idle).putInt(wait).putInt(request.length).put(request.toByteArray())
-            return frame.array()
-        }
-
-        fun start(server: ServerSocket, idle: Int, wait: Int = 0) {
-            owner.submit { run(open(server, idle, wait, 1)) }.get()
-        }
-
-        fun take() = owner.submit { run(command(1, 1)) }.get()
-
-        fun stop() = owner.submit { run(command(2, 1)) }.get()
-
-        fun wake() = owner.submit { type.getMethod("wake").invoke(streams) }.get()
-
-        fun remaining() = waiting.values.single().getDelay(TimeUnit.MILLISECONDS)
-
-        fun next(within: Long = 3_000): Input? = inputs.poll(within, TimeUnit.MILLISECONDS)
-
-        fun expect(kind: Int, status: Int = 0): String {
-            val input = next()
-            check(input?.kind == kind && input.status == status) { "got $input, not kind $kind with $status" }
-            return input!!.text
-        }
-
-        fun silent() = next(300).let { check(it == null) { "got $it after the end" } }
-    }
-
     private const val HEAD = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
-
-    private fun Socket.head(): String {
-        val head = StringBuilder()
-        while (!head.endsWith("\r\n\r\n")) head.append(getInputStream().read().also { check(it >= 0) }.toChar())
-        return head.toString()
-    }
-
-    private fun Socket.say(text: String) = getOutputStream().write(text.toByteArray())
-
-    private fun serving(use: (ServerSocket) -> Unit) =
-        ServerSocket(0, 5, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).use {
-            it.soTimeout = 3_000
-            use(it)
-        }
-
-    private fun Socket.isLeft() {
-        soTimeout = 3_000
-        val end = runCatching { getInputStream().read() }
-        check(end.getOrDefault(-1) < 0 && end.exceptionOrNull() !is java.net.SocketTimeoutException) { "the socket stayed open" }
-    }
 
     private val cases = mapOf<String, (Host) -> Unit>(
         "the server gets the headers of the request and no wish for gzip" to { host ->
@@ -303,6 +321,7 @@ object EventStreamsTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        val cases = cases + socketCases
         for ((name, case) in cases) {
             runCatching { case(Host("exact.android.real")) }.onFailure { throw AssertionError(name, it) }
         }

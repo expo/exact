@@ -548,7 +548,9 @@ selection_flags! {
         pointer: true [input],
         reorder: false,
         lifts_selection: false from exact_core_plan::lists::lifts_selections(plan),
-        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight]),
+        swipes: false => "macosHasSwipes" from handles(plan, &[Swipeleft, Swiperight])
+            || exact_core_plan::native_tables::listeners(plan, Panrelease)
+                .any(|(_, node)| presentation::may_recognize_pan(plan, &node)),
         wheel: true from handles(plan, &[Wheel]),
         swipe_cues: false derived(base.swipes && presentation::trackpad_swipe_cues(plan)),
         history_swipe: true from handles(plan, &[Historyswipe]),
@@ -901,7 +903,8 @@ pub(crate) fn select_with_modules(
             part: s.video_part,
             picture: s.video_picture,
             video_reports: s.video_reports,
-            video_ticks: s.video_reports && handles(plan, &[EventKind::Timeupdate]),
+            video_seeked: exact_apple_stamp::classify::video_handles(plan, EventKind::Seeked),
+            video_ticks: exact_apple_stamp::classify::video_handles(plan, EventKind::Timeupdate),
             ..Default::default()
         },
         ..s.archive_plan

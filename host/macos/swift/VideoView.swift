@@ -22,7 +22,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
   private var currentItemObserver: NSKeyValueObservation?
   private var sizeObserver: NSKeyValueObservation?
   /// A seek waits for the first item, then belongs to that pass until it completes.
-  private var pendingSeek: (time: CMTime, item: AVPlayerItem?)?
+  private var pendingSeek: (time: CMTime, item: AVPlayerItem?, notify: Bool)?
   /// Where a seek that still runs will arrive.
   var resumeAt: CMTime? {
     guard let pendingSeek, pendingSeek.item == nil || pendingSeek.item === player?.currentItem
@@ -169,10 +169,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
     }
     let part =
       sourceChanged ? nil : changePart(self, paused: playback.paused || previous.paused)
-    if position >= 0 && (sourceChanged || previous.position != position) {
+    if sourceChanged ? position > 0 : position >= 0 && previous.position != position {
       seek(to: Double(position))
     } else if let part {
-      seek(to: part.start)
+      seek(to: part.start, notify: false)
     }
     if sourceChanged || previous.paused != playback.paused {
       playsAfterSeek = false
@@ -252,7 +252,9 @@ final class SceneVideoView: NSView, MacBorderSurface {
     sizeObserver?.invalidate()
     sizeObserver = nil
     guard let item else { return }
-    if let pendingSeek, pendingSeek.item == nil { seek(to: pendingSeek.time, on: item) }
+    if let pendingSeek, pendingSeek.item == nil, item.status == .readyToPlay {
+      seek(to: pendingSeek.time, on: item, notify: pendingSeek.notify)
+    }
     sizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] _, _ in
       DispatchQueue.main.async { self?.updateVideoLayout() }
     }
@@ -269,7 +271,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     enterPart(self, queuePlayer)
     if playsPart(self) { seek(to: .zero, on: queuePlayer.currentItem) }
     watchVideo(self, queuePlayer, source, looper)
-    currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
+    currentItemObserver = queuePlayer.observe(\.currentItem?.status, options: [.initial, .new]) {
       [weak self] qPlayer, _ in
       DispatchQueue.main.async {
         guard let self, self.player === qPlayer else { return }
@@ -279,23 +281,28 @@ final class SceneVideoView: NSView, MacBorderSurface {
   }
 
   /// Moves the player each time it is asked.
-  func seek(to seconds: Double) {
+  func seek(to seconds: Double, notify: Bool = true) {
     guard let player else { return }
-    seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), on: player.currentItem)
-    videoMoves(self, arrived: false)
+    seek(
+      to: CMTime(seconds: max(0, seconds), preferredTimescale: 600), on: player.currentItem,
+      notify: notify)
+    videoMoves(self, arrived: false, seeked: false)
   }
 
-  private func seek(to time: CMTime, on item: AVPlayerItem?) {
+  private func seek(to time: CMTime, on item: AVPlayerItem?, notify: Bool = false) {
     let time = withinPart(self, time)
     seekID &+= 1
-    pendingSeek = (time, item)
+    let item = notify && item?.status != .readyToPlay ? nil : item
+    pendingSeek = (time, item, notify)
     guard let item else { return }
-    item.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, seekID] _ in
+    item.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) {
+      [weak self, seekID] finished in
       DispatchQueue.main.async {
-        guard let self, self.seekID == seekID else { return }
+        guard let self, self.seekID == seekID, let item = self.pendingSeek?.item else { return }
         self.pendingSeek = nil
+        guard self.player?.currentItem === item else { return }
         partArrived(self)
-        videoMoves(self, arrived: true)
+        videoMoves(self, arrived: true, seeked: notify && finished)
         guard self.playsAfterSeek else { return }
         self.playsAfterSeek = false
         self.player?.play()
@@ -317,8 +324,11 @@ final class SceneVideoView: NSView, MacBorderSurface {
   /// Keep the live player's rate, mute and volume while the looper replaces its items.
   private func requeue() {
     guard let player, let url = resolvedAssetURL else { return }
-    let time = resumeAt ?? player.currentTime()
-    if time.isNumeric { seek(to: time, on: nil) }
+    let target = resumeAt
+    let time = target ?? player.currentTime()
+    if time.isNumeric {
+      seek(to: time, on: nil, notify: target != nil && pendingSeek?.notify == true)
+    }
     looper?.disableLooping()
     looper = nil
     player.removeAllItems()
@@ -402,7 +412,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
   _: T, _: AVPlayer?, _: String, _: AVPlayerLooper?
 ) {}
 @MainActor private func unwatchVideo<T: NSView>(_: T) {}
-@MainActor private func videoMoves<T: NSView>(_: T, arrived: Bool) {}
+@MainActor private func videoMoves<T: NSView>(_: T, arrived: Bool, seeked: Bool) {}
 
 // VideoPart.swift replaces these in an app that plays a part of a video.
 @MainActor private func takePart<T: NSView>(_: T, _ raw: String, _: UInt32) -> String { raw }

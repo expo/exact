@@ -81,6 +81,7 @@ fn main() {
         ("extreme-math", "fixtures", "extreme-math"),
         ("theme-or-live", "fixtures", "theme-or-live"),
         ("live-lengths", "fixtures", "live-lengths"),
+        ("invalid-height", "fixtures", "invalid-height"),
         ("compact-top", "fixtures", "compact-top"),
     ];
     let fixtures = sources.into_iter().map(|(name, dir, stem)| {
@@ -105,15 +106,17 @@ fn main() {
         }
     };
     for (name, plan) in fixtures.chain(selection_cases::length_aliases(&output)) {
-        let native = matches!(
-            name,
-            "line-clamp" | "grouped-button" | "optional-footer" | "direct" | "alias" | "override"
-        );
-        if name == "optional-footer" {
+        let all_native = matches!(name, "optional-footer" | "invalid-height");
+        let native = all_native
+            || matches!(
+                name,
+                "line-clamp" | "grouped-button" | "direct" | "alias" | "override"
+            );
+        if all_native {
             let mac = emit_appkit(&plan, false, false, true, false).unwrap();
-            fs::write(output.join("optional-footer.mac.rs"), mac).unwrap();
+            fs::write(output.join(format!("{name}.mac.rs")), mac).unwrap();
             let android = exact_core_link::emit_android(&plan).unwrap();
-            fs::write(output.join("optional-footer.android.rs"), android).unwrap();
+            fs::write(output.join(format!("{name}.android.rs")), android).unwrap();
         }
         if name == "grouped-button" {
             let mac = emit_appkit(&plan, false, false, true, false).unwrap();

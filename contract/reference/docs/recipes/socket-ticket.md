@@ -4,12 +4,11 @@
 
 Open a declared WebSocket, subscribe to a feed, and show the latest price it sends.
 
-**Targets** Web, iOS, macOS, Linux, Windows
+**Targets** Web, iOS, macOS, Android, Linux, Windows
 
 Use a declared WebSocket when a feed waits for a subscription before it sends
 the first price. For a feed that starts by itself, you can also use
 [server-sent events](../../../../web/DATA.md#follow-a-declared-stream).
-Android reads server-sent events and NDJSON but refuses WebSocket sources.
 Install the programs that open a WebSocket for [Linux](../../../../docs/site/pages/platforms/linux.md#install-the-tools)
 and [Windows](../../../../docs/site/pages/platforms/windows.md#install-the-tools).
 
@@ -80,7 +79,7 @@ the connection.
 | Host | Signs of life |
 |---|---|
 | Web | The connection opens, or a message arrives |
-| iOS, macOS, Linux and Windows | The same, or the server answers a ping from the app |
+| iOS, macOS, Android, Linux and Windows | The same, or the server answers a ping from the app |
 
 Outside the web, the app sends a WebSocket ping when half of `idle_ms` has passed
 without a sign of life. A quiet feed stays open while its server answers. A
@@ -89,9 +88,9 @@ server that stops answering ends the stream within `idle_ms`.
 A web page cannot send a WebSocket ping. Set `idle_ms` above the longest
 quiet time of the feed, or have the service send a message in between.
 Pings from the server never renew the deadline. The browser, the system or, on
-Linux and Windows, Exact answers them without telling the app.
+Android, Linux and Windows, Exact answers them without telling the app.
 
-iOS suspends an app in the background, and its connections can end there. If more than
+iOS and Android can suspend an app in the background, and its connections can end there. If more than
 `idle_ms` has passed when the app returns, the stream ends once.
 Connect again as described below.
 

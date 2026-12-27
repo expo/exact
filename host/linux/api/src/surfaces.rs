@@ -14,7 +14,7 @@ pub const PART: &str = "+surface";
 pub const REPAIR: &str =
     "This presenter was built without app surfaces. Install it again with the `surfaces` Cargo feature.";
 
-const REFUSAL: &str = "This Linux window has no app surface. An app has none with a collection, an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Leave the canvas out of the Linux entry.";
+const REFUSAL: &str = "This Linux window has no app surface. An app has none with a collection, an account, live activities, build facts, signed updates, server regions or a game. Leave the canvas out of the Linux entry.";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,6 +73,10 @@ pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
         None => true,
         #[cfg(feature = "script")]
         Some(super::Payload::Script(_) | super::Payload::Documents(..)) => true,
+        #[cfg(feature = "queries")]
+        Some(super::Payload::Queries(_)) => true,
+        #[cfg(feature = "providers")]
+        Some(super::Payload::Providers(ref linked)) => linked.collection.is_none(),
         Some(_) => false,
     };
     if !window || app.world.is_some() || app.regions.is_some() {
