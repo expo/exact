@@ -1127,8 +1127,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 site(at, key);
                 a.count_str(key, usize::from(count), true);
             };
-            if let Some(reason) =
-                selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some(), host == UIKit)
+            if let Some(reason) = selected::style_refusal::<SELECT>(p, &n, &b, rule.is_some(), host)
             {
                 mark(location, reason, true);
             }
@@ -1199,10 +1198,14 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             #[cfg(not(exact_core_no_std))]
             if b.is_style(StyleId::TransformOrigin)
-                && (!(apple || host == AndroidCanvas)
-                    || !styles
+                && !match host {
+                    // The window moves a box around any one point.
+                    AdmissionHost::Gtk => b.direct_text(p).is_some(),
+                    _ if apple || host == AndroidCanvas => styles
                         .and_then(|unit| unit.paint?.scale_origin)
-                        .is_some_and(|check| check(p, &n, &b)))
+                        .is_some_and(|check| check(p, &n, &b)),
+                    _ => false,
+                }
             {
                 mark(location, "value.style.transform_origin", true);
             }

@@ -1821,7 +1821,7 @@ Android sends them only from a focused text field, `canvas` or `view` with `tabi
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
 | `pan` | Any element | `dx: number`, `dy: number` | | Web, iOS, macOS, Android. Android refuses it beside `gesture`, `reorderFor`, `heightDragFor` or `transformDragFor`. Web, iOS and macOS also take [`(off ? none : action)`](interactions.md#turn-a-pan-off). |
 | `pancancel` | An element with `pan` | | | Web, iOS, macOS, Android |
-| `panrelease` | Any element | `vx: number`, `vy: number` | [`PanEvent`](motion.md#tell-one-pan-from-another) | All five. iOS and macOS need `pan` or a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`. The record needs a matching `gesture`. |
+| `panrelease` | Any element | `vx: number`, `vy: number` | [`PanEvent`](motion.md#tell-one-pan-from-another) | All five. iOS and macOS need `pan` or a matching `gesture`. Linux needs `gesture="long-press(…); pan; sequence(0, 1)"`, or `pan(x)` with `pan(y)`. The record needs a matching `gesture`. |
 | `pinch`, `pinchrelease` | Any element | `scale: number`, `x: number`, `y: number` | | Web, Android, with a [`pinch(...)`](motion.md#pinch-a-grid-or-a-map) in the `gesture` |
 
 On the web, iOS and macOS, `characterRange` says which character of a `text` the pointer is on:
@@ -2347,7 +2347,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | `blur()`, `blur(id)` | Removes focus. | All five. Windows accepts `blur()` without an argument. |
 | `selectText(id)` | Focuses a field and selects its text. | All five |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux. iOS refuses the direction. On iOS and Android the field must have the focus: call `focus(id)` first. |
-| `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS |
+| `setSelectionRange(…, then=selected(ticket))` | Selects as above, then runs `action selected(ticket: number, outcome: string, start: number, end: number)` once. See [learn what a field selected](#learn-what-a-field-selected). | Web, iOS, macOS, Linux |
 | `setRangeText(id, text[, start, end[, mode]])` | Replaces a range of a field. The mode is `"select"`, `"start"`, `"end"` or `"preserve"`. | Web, iOS, macOS, Linux |
 | `removeAllRanges()` | Clears the selection. | macOS |
 
@@ -2384,7 +2384,9 @@ The action runs once for each call. Pass values of your own first, as in `then=s
 | `"composing"` | An input method has marked text in the field, and that text stays. Ask again in the field's `compositionend`. | -1 and -1 |
 | `"unavailable"` | The field is missing, hidden, disabled or behind a dialog, or its text or selection changed before the action could run. On iOS the field also needs the focus. | -1 and -1 |
 
-An edit after the answer arrives as `input`, so set `ready` to false there if the text matters. On the web, an action cannot name itself with `then=`. Linux refuses `then=`.
+An edit after the answer arrives as `input`, so set `ready` to false there if the text matters. On the web, an action cannot name itself with `then=`.
+
+On Linux an offset inside an emoji is no place in the text, and the answer is `"unavailable"`. It is `"unavailable"` too while an input method has marked text in another field. A Linux window that shows a `collection` refuses `then=`.
 
 #### Replace a range later
 
@@ -2493,7 +2495,7 @@ and returns immediately.
 | `openURL(url, id)` | The same, with an ID for the reply. | None yet |
 | `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS, Android. The web and Android share `text` without `html`. In `files`, iOS and macOS accept only `"#id"` element pictures, the web accepts [files that the app holds](../../@main/web/DATA.md#share-a-file), and Android accepts nothing. |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
-| `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app with `app.ts` sources or [a module that picks or shares files](../../@main/web/DATA.md) |
+| `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
 | `showPicker(id)` | Opens a file input's picker. | Web, in an app with a module that picks files |
 | `showOpenFilePicker(id[, multiple])`, `showDirectoryPicker(id)`, `showSaveFilePicker(id, name)` | Asks for a file, a folder or a place to save. | None yet. On Android, [install the documents module](../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android). |
 | `requestPermission(id, path, mode)` | Asks to read (`"read"`) or change (`"readwrite"`) a picked file. | None yet |

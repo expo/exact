@@ -147,6 +147,9 @@ pub(super) struct Frame {
     pub commands: commands::Bindings,
     #[cfg(feature = "commands")]
     pub epoch: u64,
+    /// Such a frame carries nothing else.
+    #[cfg(feature = "commands")]
+    pub ranges: Option<native::ranges::Ask>,
     #[cfg(feature = "tray")]
     pub status: Vec<tray::Item>,
     /// Such a frame carries nothing else.
@@ -510,6 +513,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if MOTION && receipt.deliveries != host.deliveries() {
                 changed = true;
                 hold = None;
+                receipt.hold = None;
             }
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {
@@ -666,6 +670,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         && exact_core_plan::focus_looks(surface.engine.plan()),
                     #[cfg(feature = "commands")]
                     epoch,
+                    #[cfg(feature = "commands")]
+                    ranges: None,
                     #[cfg(feature = "tray")]
                     status,
                     #[cfg(feature = "tray")]
@@ -985,17 +991,24 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 Action::Hint(opener) if opener.is_none_or(live) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
                 Action::Gesture(t, frame, kind)
-                    if MOTION
-                        && live(*t)
-                        && !changed
-                        && !host.stale()
-                        && receipt.accepts(*t, *frame) =>
+                    if MOTION && live(*t) && receipt.accepts(*t, *frame) =>
                 {
-                    use exact_motion::gesture::GestureCommitKind::{LongPress, PanRelease};
-                    if *frame != receipt.id && !matches!(kind, PanRelease { .. }) {
+                    use exact_motion::gesture::GestureCommitKind::{
+                        LongPress, PanRelease, TransformRelease,
+                    };
+                    // A pan can follow the hold, and a photo's transform its pan. The first
+                    // action stages a frame that the second must outlive.
+                    let still = !changed && !host.stale();
+                    let admitted = match kind {
+                        // Pictures that the pan's action shows can ask for a frame of their own.
+                        TransformRelease { .. } if *frame != receipt.id => true,
+                        PanRelease { .. } => still,
+                        _ => still && *frame == receipt.id,
+                    };
+                    if !admitted {
                         continue;
                     }
-                    if *kind == LongPress {
+                    if matches!(kind, LongPress | PanRelease { .. }) {
                         hold = Some((*t, *frame));
                     }
                     changed = true;
@@ -1052,6 +1065,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
+                #[cfg(feature = "commands")]
+                Action::Selected(..) => {}
                 #[cfg(feature = "commands")]
                 Action::Choose(t, frame, _) => {
                     changed = true;

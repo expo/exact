@@ -189,6 +189,9 @@ pub(in crate::desktop) enum Action {
     Contact(Target, Box<exact_engine_api::Contact>),
     #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
+    /// What became of the `setSelectionRange` with this ticket.
+    #[cfg(feature = "commands")]
+    Selected(u32, String),
     /// Press a status item or a row of its menu: the era of its item, its node and generation.
     #[cfg(feature = "tray")]
     Status(u64, u32, u32),

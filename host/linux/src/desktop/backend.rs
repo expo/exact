@@ -427,6 +427,11 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.engine.choose(t.node, &choice)?;
                 self.settle()
             }
+            #[cfg(feature = "commands")]
+            Action::Selected(ticket, outcome) => {
+                self.engine.terminal_selected(ticket, &outcome);
+                self.settle()
+            }
             Action::Submit(t, _) => self.submit(t.node),
             Action::Editor(t, serial, entered, other) => self.editor_focus(
                 crate::host::Editor {

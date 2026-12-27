@@ -261,6 +261,18 @@ A `dialog` opens with `command="show-modal"` on a button, or the `showModal("id"
 
 An iPhone shows a dialog as a sheet, as tall as its content until the screen is full. If the content can be taller, put all of it in one `scroll height="100%"` directly inside the `dialog`. To keep a title or a button in view, use `display="flex" flex-direction="column"` on the `dialog` and `flex=1 min-height=0` on the `scroll` between them. Leave out the dialog's own height so that the `scroll` can end above the keyboard.
 
+A `background-color` on the `dialog` itself replaces the sheet with a box of your own. A browser centers that box, and an iPhone places it at the top left of the page. To center it on both, give it a place and a size:
+
+```contract
+component Menu:
+  view:
+    column:
+      button "Open" commandfor="menu" command="show-modal"
+      dialog id="menu" aria-label="Menu" position="absolute" inset=0 margin="auto" width="20rem" height="fit-content" background-color="-exact-secondary-background" border-radius=16 padding=20:
+        text "Choose a view"
+        button "Close" commandfor="menu" command="close"
+```
+
 A `dialog role="alertdialog"` is the platform's alert, such as iOS's. Its `aria-label` is the question, a `text` the message, each action a `button` with a `press` that also closes it, and one Cancel button that only closes it:
 
 ```contract
@@ -823,6 +835,20 @@ component Chapters:
 - On the web, iOS and macOS, [`scrollMetrics("id")`](geometry.md#is-there-more-below) tells an action where a scroller is and how much it holds.
 - On iOS, the vertical offset of a `scroll` goes below 0 while the content bounces at the top and past the end while it bounces at the bottom. For a value that must stay in range, such as a progress bar, clamp it: `max(0, min(y, e.scrollHeight - e.clientHeight))`, where `e` is the action's [`ScrollEvent`](contract-grammar.md#scrolling-and-layout).
 - There is no `scrollTo`.
+
+### Center a short answer and keep the first line in reach
+
+Put the answer and its explanation in a single `column`. With just one child, `justify-content="space-around"` splits any spare height equally above and below it.
+
+```contract
+component App:
+  view:
+    scroll display="flex" flex-direction="column" height=300 justify-content="space-around":
+      column flex-shrink=0:
+        text "A short answer" font="-exact-body"
+```
+
+`flex-shrink=0` keeps the column at its full height. If the explanation or a [larger font](styles.md#font-sizes) makes the column taller than the card, it starts at the top and you can scroll to the last line. The answer centers again as soon as it fits. Plain `center` can put the first line above the scrollable area.
 
 ### Keep the last row and scroll indicator above a bottom bar on iOS
 
@@ -1594,7 +1620,7 @@ Assigning a different item closes the first dialog and opens a fresh one, which 
 
 To close the dialog from an action, write `pending = none`. That runs no `finish`, because no item is left to act on.
 
-This works on the web, iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
+This works on the web, iOS, macOS, Android, Linux and Windows and in [terminal apps](platforms/terminal.md). On iOS, macOS and Android, `role="alertdialog"` shows the system's own alert.
 
 ### Card insets
 

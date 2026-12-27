@@ -919,6 +919,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .collect()
     }
 
+    /// Run the action that a `setSelectionRange` names with `then=`, once.
+    #[cfg(any(not(exact_core_product), exact_reveal_results))]
+    pub fn terminal_selected(&mut self, ticket: u32, outcome: &str) -> exact_engine_api::Verdict {
+        self.finish_reveal(ticket.into(), outcome, &mut Vec::new())
+    }
+
     /// Whether an action called `close()` since this was last asked.
     pub fn take_window_close(&mut self) -> bool {
         let session = self.session.as_mut();
@@ -944,15 +950,64 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// The terminal host sends Cancel on dismissal.
+    /// Whether `node` is mounted and not disabled after the turns that have run.
+    pub fn terminal_enabled(&self, node: u32) -> bool {
+        self.mounted_node(node)
+            .is_some_and(|(session, slot)| !self.view.slot_disabled(&session.reader(), slot))
+    }
+
+    /// The node of the dialog with this id after the turns that have run, and whether the
+    /// dialog itself is inert.
+    pub fn terminal_dialog(&self, id: &str) -> Option<(u32, bool)> {
+        let reader = self.session.as_ref()?.reader();
+        let slot = self.mounted_slots(&reader).find(|slot| {
+            reader.get(*slot).is_some_and(|row| {
+                let is =
+                    |name, value: &str| row.properties.string(name).is_some_and(|v| v == value);
+                is(StringProperty::Id, id) && is(StringProperty::SemanticTag, "dialog")
+            })
+        })?;
+        let node = (self.view.numbers.held(slot)).or_else(|| reader.number(slot))?;
+        let inert = reader.get(slot)?.properties.flag(PropId::Inert as u16);
+        Some((node, inert == Some(true)))
+    }
+
+    /// Close the open dialog `modal_id` for a person and send Close. With `cancelable`, send
+    /// Cancel first, and stop if its action calls `preventDefault()`, or closes the dialog or
+    /// opens it again.
     pub fn dismiss_terminal_modal(
         &mut self,
         modal_id: &str,
         dialog_node: Option<u32>,
+        cancelable: bool,
     ) -> Result<bool, String> {
+        if !self.open_modals().iter().any(|open| open == modal_id) {
+            return Ok(false);
+        }
+        if let Some(node) = dialog_node.filter(|_| cancelable) {
+            let prevents = |engine: &mut Self| {
+                let session = engine.session.as_mut();
+                session.is_some_and(|s| !s.drain_named_commands("preventDefault").is_empty())
+            };
+            // The answer to an earlier event says nothing about this one.
+            prevents(self);
+            let moves = |engine: &Self| {
+                let commands = engine.session.as_ref().map_or(&[][..], |s| s.commands());
+                let moves = commands.iter().filter(|(name, args)| {
+                    matches!(name.as_str(), "close" | "showModal")
+                        && args.first().and_then(Value::as_str) == Some(modal_id)
+                });
+                moves.count()
+            };
+            let before = moves(self);
+            self.terminal_dialog_event(node, true)?;
+            if prevents(self) || moves(self) != before {
+                return Ok(false);
+            }
+        }
         let closed = self.close_terminal_modal_silently(modal_id);
         if let (true, Some(node)) = (closed, dialog_node) {
-            self.terminal_dialog_event(node, true)?;
+            self.terminal_dialog_event(node, false)?;
         }
         Ok(closed)
     }

@@ -218,6 +218,8 @@ fn binding_in<const SELECT: u32>(
                 | Declaration::Paint(_) => Binding::Paint,
                 #[cfg(any(not(exact_core_product), exact_vectors))]
                 Declaration::Dashes(_) => Binding::Paint,
+                #[cfg(not(exact_core_product))]
+                Declaration::TransformList(_) => Binding::Paint,
                 #[cfg(not(exact_core_no_std))]
                 Declaration::Transition(_) => Binding::NoLayout,
                 Declaration::EmptyShadow | Declaration::EmptyAnim(_) | Declaration::Clear => {
