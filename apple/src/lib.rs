@@ -858,9 +858,9 @@ pub unsafe extern "C" fn exact_session_orientationlock(
     true
 }
 
-#[cfg(any(exact_event_streams, test))]
-mod streams;
-#[cfg(any(exact_event_streams, test))]
+#[cfg(any(exact_event_streams, feature = "event-streams", test))]
+pub mod streams;
+#[cfg(any(exact_event_streams, feature = "event-streams", test))]
 pub use streams::{exact_session_stream_input, exact_session_take_streams, StreamEmit};
 #[cfg(any(exact_sounds, not(exact_core_product)))]
 #[path = "sounds.rs"]

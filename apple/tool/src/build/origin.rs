@@ -32,6 +32,7 @@ pub(super) struct Origin {
     pub(super) account_files: bool,
     /// The app can open a second window, so its scenes share one origin (LLP 1172.009.001).
     pub(super) account_windows: bool,
+    pub(super) account_streams: String,
 }
 
 impl Origin {
@@ -281,6 +282,7 @@ impl Origin {
                             account_secrets: false,
                             account_files: false,
                             account_windows: false,
+                            account_streams: String::new(),
                             account_gestures: false,
                             account_modal_panels: false,
                             account_clipboard: false,

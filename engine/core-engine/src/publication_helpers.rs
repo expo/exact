@@ -689,8 +689,11 @@ pub(super) fn fixed_label(host: &HostRow, sides: &mut exact_scene::Sides, text: 
 
 /// The policy of a mounted row. An edge with a computed border is the author's only while the
 /// border has a value: with `none` the separator is back.
-#[cfg(all(exact_native, any(exact_host_appkit, target_os = "ios")))]
-pub(super) fn grouped_edges(
+#[cfg(any(
+    feature = "row-lines",
+    all(exact_native, any(exact_host_appkit, target_os = "ios"))
+))]
+pub(crate) fn grouped_edges(
     policy: u32,
     style: Option<&exact_core::style_ir::ComputedStyle>,
 ) -> u32 {
