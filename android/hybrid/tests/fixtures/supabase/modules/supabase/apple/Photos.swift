@@ -16,7 +16,7 @@ func photoName(_ name: String) throws -> String {
   return name
 }
 
-private func readPhoto(_ url: URL) throws -> Data {
+func readPhoto(_ url: URL) throws -> Data {
   let file = try FileHandle(forReadingFrom: url)
   defer { try? file.close() }
   guard let bytes = try file.read(upToCount: limit + 1), (1...limit).contains(bytes.count) else {
@@ -37,13 +37,19 @@ private func suffix(_ bytes: Data) throws -> String {
 }
 
 extension Project {
-  func keepPhoto(_ url: URL) throws -> String {
-    let bytes = try readPhoto(url)
-    let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-    let name = try digest + "." + suffix(bytes)
-    try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
-    try bytes.write(to: photos.appending(path: name), options: .atomic)
-    return name
+  /// Keep a picked photo until it is uploaded, unless another window signed out meanwhile.
+  func keepPhoto(_ read: @autoclosure @Sendable () throws -> Data, for login: String?) async throws
+    -> String
+  {
+    try await locked {
+      guard try signedIn() == login else { throw Failure.invalid }
+      let bytes = try read()
+      let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+      let name = try digest + "." + suffix(bytes)
+      try FileManager.default.createDirectory(at: photos, withIntermediateDirectories: true)
+      try bytes.write(to: photos.appending(path: name), options: .atomic)
+      return name
+    }
   }
 }
 

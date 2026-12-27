@@ -80,6 +80,9 @@ class StandIn(private val host: String, private val key: String) : URLStreamHand
                 expect(call.getRequestProperty("X-Supabase-Api-Version") == "2024-01-01")
                 when (claim.getString("id_token")) {
                     "taken" -> throw Refused(422, """{"code":"identity_already_exists"}""")
+                    "changed" -> grant(Session(UUID.randomUUID().toString(), guest = false))
+                    "blocked" -> throw Refused(422, "<html></html>")
+                    "unnamed" -> throw Refused(422, "{}")
                     "available" -> grant(session.apply { guest = false })
                     else -> throw Refused(422, """{"code":"validation_failed"}""")
                 }

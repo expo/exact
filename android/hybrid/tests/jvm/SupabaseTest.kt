@@ -320,7 +320,8 @@ private class Module(root: File, private val server: StandIn) {
         val login = open(false)
         check(!link(login, "taken"))
         check(open(false) == login && list(login).single().body == "renewed")
-        refused(1) { link(login, "wrong") }
+        for (token in listOf("wrong", "blocked", "unnamed", "changed")) refused(1) { link(login, token) }
+        check(open(false) == login && list(login).single().body == "renewed")
         server.lifetime = 30
         check(link(login, "available"))
         session.close()

@@ -71,6 +71,9 @@ private final class Connection: Sendable {
   }
 }
 
+// An unsigned Mac app can read "not found" but cannot add an item. Save this before signup.
+private let unused = Data("new".utf8)
+
 struct Login: Codable, Sendable {
   let id, userID, access, refresh: String
   let expires: TimeInterval
@@ -79,7 +82,8 @@ struct Login: Codable, Sendable {
 struct Project: Sendable {
   let project, key: String
   var store: any SessionStore = Keychain()
-  var support = URL.applicationSupportDirectory
+  var support = URL.applicationSupportDirectory.appending(
+    path: Bundle.main.bundleIdentifier ?? "batches")
   var cache = URL.cachesDirectory
   var exchange: @Sendable (URLRequest) async throws -> (Int, Data) = Connection().send
   var origin: String { "https://\(project).supabase.co" }
@@ -187,11 +191,9 @@ struct Project: Sendable {
 
   func open(_ again: Bool) async throws -> String {
     try await locked {
-      // An unsigned Mac app can read "not found" but cannot add an item. Check before signup.
-      let first = Data("new".utf8)
       let data = try store.read(service)
-      if data == nil { try store.save(service, first) }
-      if let data, data != first {
+      if data == nil { try store.save(service, unused) }
+      if let data, data != unused {
         if let login = try JSONDecoder().decode(Login?.self, from: data) { return login.id }
         if !again { return "" }
       }
@@ -201,11 +203,15 @@ struct Project: Sendable {
     }
   }
 
+  private func saved() throws -> Login? {
+    guard let data = try store.read(service), data != unused else { return nil }
+    return try JSONDecoder().decode(Login?.self, from: data)
+  }
+
+  func signedIn() throws -> String? { try saved()?.id }
+
   private func current(_ id: String) throws -> Login {
-    guard let data = try store.read(service),
-      let login = try JSONDecoder().decode(Login?.self, from: data),
-      login.id == id
-    else { throw Failure.invalid }
+    guard let login = try saved(), login.id == id else { throw Failure.invalid }
     return login
   }
 

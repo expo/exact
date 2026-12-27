@@ -110,7 +110,7 @@ Then read the part you need:
 - [Port a label scanner](#port-a-label-scanner): read text in a photo on the device.
 - [Keep files between launches](#keep-files-between-launches): durable, cached and account files.
 - [Edit documents in place on Android](#edit-documents-in-place-on-android): the system's file and folder pickers.
-- [Send a batch to Supabase on Android](#send-a-batch-to-supabase-on-android).
+- [Send a batch to Supabase](#send-a-batch-to-supabase).
 - [Tell a refresh from a relaunch](#tell-a-refresh-from-a-relaunch): read a process identifier.
 - [Choose the public interface](#choose-the-public-interface): members, records and 64-bit integers.
 - [Read a page from a local module](#read-a-page-from-a-local-module).
@@ -1167,7 +1167,7 @@ provider ends in the middle, part of the text can be lost. Keep the draft in
 the app until `writeText` answers `true`, and the app's file until
 `exportDocument` does. A cloud service may upload it later.
 
-## Send a batch to Supabase on Android
+## Send a batch to Supabase
 
 The [example for Android, iOS and macOS](../android/hybrid/tests/fixtures/supabase/README.md)
 uses an app-owned `local/supabase` module. A function in `app.ts` calls

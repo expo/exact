@@ -61,6 +61,7 @@ private actor Service {
       case "taken": return (422, Data(#"{"code":"identity_already_exists"}"#.utf8))
       case "changed": return try grant(3, 60, false, owner: UUID().uuidString)
       case "available": return try grant(3, 60, false)
+      case "blocked": return (422, Data("<html></html>".utf8))
       default: return (422, Data(#"{"code":"validation_failed"}"#.utf8))
       }
     case "POST /rest/v1/notes":
@@ -167,6 +168,7 @@ enum Probe {
     }
     await refused("linkApple", identity("changed"))
     await refused("linkApple", identity("invalid"))
+    await refused("linkApple", identity("blocked"))
     check(try await call("linkApple", identity("taken")) == "false")
     check(try await call("openSession", open) == first)
     check(try await call("linkApple", identity("available")) == "true")
@@ -183,9 +185,8 @@ enum Probe {
     check(try await call("removeNote", ["login": id, "id": service.user]) == "false")
     check(try await call("saveNotes", ["login": id, "notes": [row]]) == "true")
     check(try await call("summarizeNotes", login).contains("one note"))
-    let picked = root.appending(path: "picked")
-    try Data([255, 216, 255, 224]).write(to: picked)
-    let name = try api.keepPhoto(picked)
+    let picked = Data([255, 216, 255, 224])
+    let name = try await api.keepPhoto(picked, for: id)
     let photo = ["login": id, "photo": name]
     await refused("uploadPhoto", photo)
     check(try await call("uploadPhoto", photo) == "true")
@@ -196,11 +197,17 @@ enum Probe {
     check(try await call("describePhoto", photo).contains("clouds"))
     check(try await call("removePhoto", photo) == "true")
     check(try await call("signOut", login) == "false")
+    // The picker was open while another window signed out.
+    do {
+      _ = try await api.keepPhoto(picked, for: id)
+      fatalError("kept a photo after sign-out")
+    } catch Failure.invalid {}
+    check(!FileManager.default.fileExists(atPath: api.photos.path))
     check(try await call("openSession", open) == "\"\"")
     await refused("pushNotes", batch)
     await refused("signOut", login)
     store.data.withLock { $0 = Data("broken".utf8) }
     await refused("openSession", open)
-    check(await service.calls.count == 21)
+    check(await service.calls.count == 22)
   }
 }
