@@ -1059,7 +1059,8 @@ test "Dismiss":
 
 ### `@exact/keyboard`
 
-Web only. Removes focus from a text field in the app.
+Web only. Removes focus from a text field in the app. Contract's
+`blur()` removes focus on every host and needs no package.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -1325,14 +1326,18 @@ test "A refusal":
 Add `"packages": ["@exact/maps"]` to `app.json`. On iOS and macOS,
 `map` displays a MapKit view. It needs no API key or location permission.
 On a Mac with Xcode, run `exact dev ios` to try the map in the iOS
-simulator. Exact links the app again on every save. The command stops if
-the app uses a feature that this preview cannot link, such as an HTTP data
-source, `app.ts`, `share_target`, `dataActor`, `frame_health` in `"core"`
-mode, an associated domain or background audio. For these, build a
-[standalone Simulator app](https://exact.expo.dev/docs/platforms/ios#build-a-standalone-simulator-app)
-from a clone of Exact. The
-[simulator build plan](AUTHORING.md#build-for-a-phone) lists other features
-that prevent linking.
+Simulator. Changing a label in Contract reuses the linked executable.
+The app can also use HTTP data sources, `app.ts` and associated domains.
+
+For `share_target` or background audio, use a CLI installed from an Exact
+checkout. `exact dev ios` then
+[links the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
+If the app uses `dataActor` or sets `frame_health.mode` to `"core"`,
+`exact dev ios` stops with `dev.refused` in the checkout. Run
+`exact build ios --sdk simulator` without `--host-pack` to
+[build the app from source](../docs/site/pages/platforms/ios.md#build-the-app).
+The [simulator build plan](AUTHORING.md#build-for-a-phone) lists other features
+that the module SDK cannot link.
 
 On Android and the web, [MapLibre](https://maplibre.org) draws the map from a
 [style](https://maplibre.org/maplibre-style-spec/) and tile sources that you
@@ -2002,8 +2007,11 @@ data. Look up the import under the current account and show an unavailable
 state if the account cannot read it. Cancel outstanding reminders on sign-out
 with `cancelLocal(id=id)`. Contract cannot subscribe to the `actions` stream.
 The prebuilt iOS hosts cannot open a reminder's page. With a CLI installed
-from an Exact checkout, `exact dev ios` [links the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout),
-or [build a standalone app](../docs/site/pages/platforms/ios.md#build-a-standalone-simulator-app).
+from an Exact checkout on a Mac with Xcode, `exact dev ios`
+[links the whole app](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout),
+and `exact build ios --sdk simulator` (or `--sdk device --unsigned` to sign
+separately) [links it from source](../docs/site/pages/platforms/ios.md#build-the-app)
+when you leave out `--host-pack` and `--profile app-drop`.
 
 Android 16 shows two or more reminders of an app as one bundle, and a tap on
 the closed bundle also opens only the app. To open a route from the closed
