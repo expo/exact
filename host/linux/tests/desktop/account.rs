@@ -293,7 +293,7 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
         let unmarked = encode(&app, &plain).unwrap();
         assert!(origin::decode(&unmarked).is_err());
     }
-    for event in ["focusin", "focusout"] {
+    for event in ["focusin", "focusout", "intersect"] {
         let listener = format!("column gap=8 {event}=done:");
         let (app, plan) =
             origin::describe(dir, compile("column gap=8:", &listener), false).unwrap();

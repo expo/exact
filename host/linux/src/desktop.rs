@@ -340,6 +340,9 @@ impl WindowState {
         if frame.watch_focus {
             native::hover::follow_focus(self.window.upcast_ref());
         }
+        if frame.observed && !self.ground.imp().follows.replace(true) {
+            scroll::follow_page(&self.body, &self.input);
+        }
         self.visit.set(frame.back);
         if let Some(back) = &self.back {
             back.set_visible(frame.back.is_some());
