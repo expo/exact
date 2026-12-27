@@ -413,6 +413,22 @@ internal fun SceneState.zoomByAction(canvas: ExactCanvasView, node: SceneNode, a
     return true
 }
 
+/** Moves a zoomed scroller on both axes. [restPan] ends the movement. */
+private fun ExactCanvasView.panTo(node: SceneNode, x: Float, y: Float) {
+    val report = node.moveScroll(x.coerceIn(0f, node.maxScrollX), y.coerceIn(0f, node.maxScrollY))
+    scrolledLocally(node)
+    if (report) {
+        reports.moved(node)
+        reports.offer(node, force = false)
+    }
+    invalidate()
+}
+
+private fun ExactCanvasView.restPan() {
+    reports.flush(renderRootOverride)
+    reports.end()
+}
+
 /** The picture for a box of this size, or a sharper one where a zoom enlarges it and that one is ready. */
 internal inline fun SceneState.pictureFor(node: SceneNode, w: Float, h: Float, fetch: (Int, Int) -> Bitmap?): Bitmap? {
     val by = detailOf(node, w, h)

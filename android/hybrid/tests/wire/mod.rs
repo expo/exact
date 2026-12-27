@@ -103,6 +103,7 @@ pub struct Node {
     pub label: String,
     pub test_id: String,
     pub image_url: String,
+    pub object_fit: u8,
     pub placeholder: String,
     pub picker: Option<(u8, i32, i32)>,
     /// Whether a time has a date, its bounds and its step.
@@ -404,7 +405,8 @@ impl Mirror {
                 node.has_text_color = (node.text_flags & 16) != 0;
                 node.pointer_none = (node.text_flags & 32) != 0;
                 node.opacity = Some(r.f32());
-                r.take(1 + 2);
+                node.object_fit = r.u8();
+                r.take(2);
                 node.max_lines = if node.text_flags & 0xc0 == 0x80 {
                     r.u32()
                 } else {

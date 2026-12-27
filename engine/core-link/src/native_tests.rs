@@ -452,10 +452,6 @@ fn android_links_refuse_missing_canvas_effects() {
             r#"transform-origin="top left" scale=1.2 transition="translate 1s""#,
             "translate",
         ),
-        (
-            r#"gesture="pan" translate=(on ? "50% 0px" : "0px 0px") transition="translate 1s""#,
-            "`translate`",
-        ),
         (r#"transition="all 1s, translate 0s, rotate 0s""#, "opacity"),
         (r#"transition="all 1s, translate 0s, opacity 0s""#, "rotate"),
         (
@@ -500,13 +496,26 @@ fn android_links_time_the_pan_and_zoom_of_a_dragged_photo() {
 "#;
     let timed = contract::compile(source).unwrap();
     let turned = contract::compile(&source.replace("translate 1s", "scale 1s, rotate 1s")).unwrap();
-    // The percentages of a translation do not reach the gesture's engine.
+    // The percentages of a photo's translation do not reach the engine of its handle.
     let moved = |unit: &str, timing: &str| {
         let place = format!("transition=\"{timing}\" translate=`${{width}}{unit} 0px`");
         contract::compile(&source.replace("transition=\"translate 1s\"", &place)).unwrap()
     };
+    let panned = contract::compile(
+        r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Flip" press=flip
+      view gesture="pan" translate=(on ? "50% 3px" : "0px 0px") transition="translate 1s"
+"#,
+    )
+    .unwrap();
     for target in android_targets() {
         require_presenters(&timed, Some(target)).unwrap();
+        require_presenters(&panned, Some(target)).unwrap();
         require_presenters(&moved("px", "translate 1s"), Some(target)).unwrap();
         require_presenters(&moved("%", "scale 1s"), Some(target)).unwrap();
         let message = require_presenters(&moved("%", "translate 1s"), Some(target)).unwrap_err();

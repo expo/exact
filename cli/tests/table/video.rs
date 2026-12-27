@@ -82,9 +82,12 @@ fn native_video_checks_every_unsupported_binding() {
     for host in ["ios", "macos", "android"] {
         let mut options = options.clone();
         options.retain(|option| {
-            !option.starts_with("disablepicture")
-                && (host == "android"
-                    || !(option.starts_with("startTime") || option.starts_with("endTime")))
+            let taken = if host == "android" {
+                option.starts_with("poster")
+            } else {
+                option.starts_with("startTime") || option.starts_with("endTime")
+            };
+            !taken && !option.starts_with("disablepicture")
         });
         refused(host, &options);
         let playback = "muted=true loop=true playsinline=true autoplay=true paused=off volume=0.5 playbackRate=1.25 currentTime=2";
@@ -100,6 +103,33 @@ fn a_video_can_keep_the_system_from_floating_it() {
             let out = check(host, &[&format!("disablepictureinpicture={value}")]);
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
+    }
+}
+
+#[test]
+fn a_host_without_posters_names_what_works_there() {
+    let taken = check("android", &BROWSER[..1]);
+    assert_eq!(taken.exit_code, 0, "{:?}", taken.findings);
+    let instead = r#"component App:
+  state waits = true
+  action ran:
+    waits = false
+  view:
+    box width=320 height=180 position="relative":
+      video src="https://example.com/movie.mp4" controls=true width=320 height=180 play=ran
+      if waits:
+        image "https://example.com/cover.jpg" alt="" position="absolute" top=0 left=0 width=320 height=180 pointer-events="none"
+"#;
+    for host in ["ios", "macos"] {
+        let refused = check(host, &BROWSER[..1]);
+        assert!(
+            refused.findings[0].message.ends_with("Remove `poster` from the video. Lay an `image` over it, and hide the image when `play` arrives."),
+            "{:?}",
+            refused.findings
+        );
+        let files = [("app.contract", instead.as_bytes()), POSTER[1]];
+        let (out, _) = run(&format!("exact check {host} --strict"), &files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
 }
 

@@ -98,7 +98,7 @@ object VideoCanvasTest {
         scene.roots = intArrayOf(1)
 
         val videoIds = setOf(3, 5)
-        val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+        val ancestors = computeVideoAncestors(scene, videoIds)
         val order = ArrayList<Int>()
         collectVideoPaintOrder(scene, videoIds, ancestors, order)
         requireEquals(listOf(3), order, "paint order includes authored-inert video and excludes covered-route video")
@@ -144,7 +144,7 @@ object VideoCanvasTest {
         addNode(scene, 5, parentId = 1, x = 30f, y = 30f, w = 20f, h = 20f, bgColor = 0xFFFFFFFF.toInt())
         scene.roots = intArrayOf(1)
 
-        val videoAncestors = ExactVideoHost.computeVideoAncestors(scene, setOf(3))
+        val videoAncestors = computeVideoAncestors(scene, setOf(3))
         val clearPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
         val fillPaint = Paint()
 
@@ -223,7 +223,7 @@ object VideoCanvasTest {
         addNode(nestedScene, 3, parentId = 2, w = 100f, h = 100f, opacity = 0.5f, children = intArrayOf(4))
         addNode(nestedScene, 4, parentId = 3, kind = kind, x = 20f, y = 20f, w = 40f, h = 40f)
         nestedScene.roots = intArrayOf(1)
-        val nestedAnc = ExactVideoHost.computeVideoAncestors(nestedScene, setOf(4))
+        val nestedAnc = computeVideoAncestors(nestedScene, setOf(4))
         fun paintNested(canvas: Canvas, node: SceneNode) {
             val save = canvas.save()
             canvas.translate(node.x, node.y)
@@ -359,7 +359,7 @@ object VideoCanvasTest {
             scene.roots = intArrayOf(1)
 
             val videoIds = setOf(videoId)
-            val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+            val ancestors = computeVideoAncestors(scene, videoIds)
             requireEquals(depth, ancestors.size, "depth=$depth ancestor count")
 
             val order = ArrayList<Int>()
@@ -491,7 +491,7 @@ object VideoCanvasTest {
             scene.roots = intArrayOf(1)
 
             val videoIds = setOf(3)
-            val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+            val ancestors = computeVideoAncestors(scene, videoIds)
             val order = ArrayList<Int>()
             val visited = collectVideoPaintOrder(scene, videoIds, ancestors, order)
             requireEquals(listOf(3), order, "video discovered with $unrelatedLeaves unrelated leaves")
@@ -595,7 +595,7 @@ object VideoCanvasTest {
         scene.roots = intArrayOf(1)
 
         val videoIds = setOf(3, 4)
-        val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+        val ancestors = computeVideoAncestors(scene, videoIds)
         val order = ArrayList<Int>()
         collectVideoPaintOrder(scene, videoIds, ancestors, order, hiddenReorderRowId = 2)
         requireEquals(listOf(4), order, "lifted reorder row 2 excludes descendant video 3 from paint order")
@@ -616,7 +616,7 @@ object VideoCanvasTest {
             wideIds.add(id)
         }
         wide.roots = intArrayOf(1)
-        val wideAnc = ExactVideoHost.computeVideoAncestors(wide, wideIds)
+        val wideAnc = computeVideoAncestors(wide, wideIds)
         val wideOrder = ArrayList<Int>(count)
         collectVideoPaintOrder(wide, wideIds, wideAnc, wideOrder)
         requireEquals(count, wideOrder.size, "wide scene preserves all $count video siblings without stack truncation")
