@@ -61,8 +61,16 @@ impl BoxScript {
         self.script("r", true, &ended)
     }
 
-    /// Runs before the browser shows the document. An embedded module installs the script itself.
-    pub(crate) fn publish(&self, plan: &Plan, page: &mut Page, census: &crate::census::Census) {
+    /// Returns whether this page uses the script. An embedded module installs it itself.
+    pub(crate) fn publish(
+        &self,
+        plan: &Plan,
+        page: &mut Page,
+        census: &crate::census::Census,
+    ) -> bool {
+        if census.embed.is_some() {
+            return self.selected(plan);
+        }
         let live = !page.activation.is_empty();
         let shared = plan.facts.tx_split || census.shared_region_url;
         let later = || {
@@ -71,13 +79,14 @@ impl BoxScript {
                     && (shared || crate::regions::emitted_node(plan, &node))
             })
         };
-        if census.embed.is_some() || !page.html.contains(self.attribute) && !(live && later()) {
-            return;
+        if !page.html.contains(self.attribute) && !(live && later()) {
+            return false;
         }
         let root = crate::embed_build::script_root(census.fragment.as_deref());
         // The session adopts the page's boxes by their places, so it may not find a script there.
         let leave = pick(live && !page.adopts, "document.currentScript?.remove();");
         page.run_fixed(&(self.script(&root, live, "") + leave));
+        true
     }
 }
 

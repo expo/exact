@@ -28,7 +28,6 @@ const app = `component App:
             text word
           button id="archive" press=archive(word) width="5rem" flex-shrink=0:
             text "Archive"
-      box height=2000
 `;
 
 async function withPage(app, run, engine) {
@@ -52,10 +51,59 @@ async function withPage(app, run, engine) {
   }
 }
 
+function shows(page, text) {
+  return page.waitForFunction(text => document.querySelector('[data-testid=log]').textContent === text, text)
+    .catch(async () => expect(await page.getByTestId('log').textContent()).toBe(text));
+}
+
+async function openFirst(page) {
+  await page.getByTestId('one').hover();
+  await page.mouse.wheel(80, 0);
+  await shows(page, 'log one:open');
+}
+
+test('a tap below a short page closes its open row', () => withPage(app, async page => {
+  await openFirst(page);
+  await page.mouse.click(180, 600);
+  await shows(page, 'log one:open one:closed');
+}));
+
+test('a row closes when focus leaves without a new target', () => withPage(app, async page => {
+  const action = page.getByTestId('one').getByRole('button', {name: 'Archive'});
+  await action.focus();
+  await shows(page, 'log one:open');
+  await action.blur();
+  await shows(page, 'log one:open one:closed');
+}));
+
+test('Enter on a button outside the row presses it and closes the row', () => withPage(app, async page => {
+  await page.getByRole('button', {name: 'two', exact: true}).focus();
+  await openFirst(page);
+  await page.keyboard.press('Enter');
+  await shows(page, 'log one:open two one:closed');
+}));
+
+test('reversing a close keeps just the first row open', () => withPage(app, async page => {
+  await openFirst(page);
+  // Interrupt the smooth close at its first scroll, before the browser sends scrollend.
+  await page.evaluate(() => {
+    const [one, two] = document.querySelectorAll('[data-exact-swipe]');
+    one.addEventListener('scroll', () => one.scrollTo({left: 80, behavior: 'instant'}), {once: true});
+    two.scrollTo({left: 80, behavior: 'instant'});
+  });
+  await shows(page, 'log one:open two:open two:closed');
+  expect(await page.locator('[data-exact-swipe]').evaluateAll(rows => rows.map(row => row.scrollLeft))).toEqual([80, 0, 0]);
+}));
+
 // The browser scrolls a row only for a finger, which this protocol gives.
-test('a row opens and closes its trailing actions once for each rest', () => withPage(app, async page => {
+test('a row opens and closes its trailing actions once for each rest', () => withPage(app + '      box height=2000\n', async page => {
   const cdp = await page.context().newCDPSession(page);
-  const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', {type, touchPoints});
+  // Lift a resting finger. A fling can open the row even after a short drag.
+  let timestamp = Date.now() / 1000;
+  const touch = (type, ...touchPoints) => {
+    timestamp += type === 'touchEnd' ? 0.2 : 0.04;
+    return cdp.send('Input.dispatchTouchEvent', {type, touchPoints, timestamp});
+  };
   const drag = async (id, dx, dy = 0) => {
     const box = await page.getByTestId(id).boundingBox(), x = box.x + 200, y = box.y + 26;
     await touch('touchStart', {x, y});
@@ -71,8 +119,7 @@ test('a row opens and closes its trailing actions once for each rest', () => wit
   // A later press of another control is in the log after everything that came before it.
   const says = async words => {
     expected += words;
-    await page.waitForFunction(text => document.querySelector('[data-testid=log]').textContent === text, expected, {timeout: 5000})
-      .catch(async () => expect(await page.getByTestId('log').textContent()).toBe(expected));
+    await shows(page, expected);
   };
   const rests = (id, at) => page.waitForFunction(([id, at]) => Math.abs(document.querySelector(`[data-testid=${id}]`).scrollLeft - at) < 1, [id, at]);
 
@@ -152,8 +199,7 @@ const windowed = `component App:
 
 for (const engine of ['chromium', 'firefox']) test(engine + ': a windowed row that leaves while open says that it closed', () => withPage(windowed, async page => {
   const log = page.getByTestId('log'), row = page.getByTestId('row-1');
-  const says = text => page.waitForFunction(text => document.querySelector('[data-testid=log]').textContent === text, text)
-    .catch(async () => expect(await log.textContent()).toBe(text));
+  const says = text => shows(page, text);
   await row.hover();
   await page.mouse.wheel(80, 0);
   await says('log 1:open');

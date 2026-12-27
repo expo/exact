@@ -38,6 +38,34 @@ fn only_a_page_with_a_swipe_brings_its_script() {
 }
 
 #[test]
+fn a_static_route_beside_a_swipe_ships_neither_rules_nor_script() {
+    let html = crate::expr_tests::build(
+        r#"routes nav:
+  home "/" render=build
+  words "/words" render=build
+component App:
+  state seen = ""
+  action note:
+    seen = "done"
+  view:
+    column:
+      if top(nav).name == "words":
+        scroll swipeContent="word" swipeTrailing=SwipeActions(ids=["archive"]):
+          text "Hello" id="word" width="100%" flex-shrink=0
+          button "Archive" id="archive" press=note flex-shrink=0
+        text seen
+      else:
+        text "Home"
+"#,
+    )
+    .unwrap();
+    assert!(
+        html.contains("Home") && !html.contains("data-exact-swipe"),
+        "{html}"
+    );
+}
+
+#[test]
 fn the_web_names_the_swipes_that_it_does_not_do() {
     let hand = "overflow-x=\"scroll\" overflow-y=\"hidden\" scroll-snap-type=\"x mandatory\"";
     for (line, rest, says) in [
