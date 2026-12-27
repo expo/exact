@@ -252,7 +252,7 @@ ordered ranges, large pages, pages with one request) must keep it.
 If an element that can leave holds a text field, a select, a scroller, a popover,
 a dialog, a video or a native or web view, the walk leaves it in the document and
 steps over it. The outermost patch removes all of them once it has written every
-row and the head, media and pane steps have run (`leaving.rs`). The head and pane
+row and the head, media and pane steps have run (`leaving.rs`). These
 steps pass over what leaves (`isLeaving`). If a write or a step throws, none has
 been removed, so they keep the draft, focus, selection and scroll position they
 had. A page with routes holds them until the browser has taken the new address.
