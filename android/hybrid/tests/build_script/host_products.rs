@@ -18,7 +18,7 @@ set -- android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/pl
 omissions=android/hybrid/compile/compile-only.txt
 touch "$@" "$omissions"
 chmod +x jdk/bin/java jdk/bin/javac
-world_game=""
+drawn=""
 kotlin_compiler_cp="$root/compiler.jar"
 kotlinc=""
 android_jar="$root/android.jar"

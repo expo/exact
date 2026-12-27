@@ -103,7 +103,7 @@ window.contentView!.addSubview(other)
     ("Aか\u{3099}", "Aか", "A"), ("👍🏽", "👍", ""), ("🇯🇵", "🇯", ""),
     ("👩‍🔬", "👩", ""), ("か\u{3099}X", "か\u{3099}", "か\u{3099}"),
   ] {
-    for (events, kept) in [(0, scalar), (16, whole)] {
+    for (events, kept) in [(0, scalar), (32, whole)] {
       host.snapshot!.events = UInt32(events)
       editor = start("a12z", 4, 1..<3)
       board.clearContents()

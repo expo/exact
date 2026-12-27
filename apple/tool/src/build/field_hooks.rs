@@ -47,6 +47,11 @@ impl SwiftHooks {
             let pads_runs = enabled(exact_core_plan::pads_runs);
             self.select_text_checks(app, config, pads_runs, sources);
         }
+        config.uikit.keyboard_accessory = textarea && enabled(selection::keyboard_accessory);
+        sources.swift(
+            config.uikit.keyboard_accessory,
+            "keyboard/TextAreaAccessory",
+        );
         self.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
@@ -65,5 +70,46 @@ impl SwiftHooks {
         self.select_paste(plan, paste, sources);
         (config.paste, config.paste_html) = (self.paste, self.paste_html);
         textarea
+    }
+}
+
+#[test]
+fn keyboard_accessory_links_only_for_the_opt_in_or_reload() {
+    for (attribute, reloadable, expected) in [
+        ("", false, false),
+        (r#"enterkeyhint="done""#, false, false),
+        (r#"-exact-keyboard-accessory="done""#, false, true),
+        ("", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    textarea aria-label=\"Words\" {attribute}\n"
+        ))
+        .unwrap();
+        let mut config = CoreArchivePlan::default();
+        let mut sources = Vec::new();
+        SwiftHooks {
+            field: true,
+            ..Default::default()
+        }
+        .select_fields(
+            &mut config,
+            FieldScope {
+                plan: &plan,
+                app: "words",
+                reloadable,
+                canvas: false,
+                origin: false,
+                account: false,
+                simulator: false,
+            },
+            &mut sources,
+        );
+        assert_eq!(config.uikit.keyboard_accessory, expected);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|p| p.ends_with("TextAreaAccessory.swift")),
+            expected
+        );
     }
 }

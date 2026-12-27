@@ -12,6 +12,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_multi_touch)'] 
 # A development build that reads each tick (LLP 1183.014 N14).
 [features]
 readings = ["exact-game-hosted/dev-observer"]
+# The canvas that an app's own `Surface` draws (LLP 1009).
+surfaces = ["dep:exact-game-surface", "dep:exact-gpu-surface", "exact-android-shell/surfaces"]
 
 [dependencies]
 exact-android-shell = { path = "../../android/shell" }
@@ -23,6 +25,8 @@ exact-game-input.workspace = true
 exact-game-mount.workspace = true
 exact-gpu-device.workspace = true
 exact-game-session.workspace = true
+exact-game-surface = { path = "../surface", features = ["device"], optional = true }
+exact-gpu-surface = { path = "../../gpu/surface", optional = true }
 
 [target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }

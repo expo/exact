@@ -52,7 +52,7 @@ extension TextAreaProbeMain {
     area.undoManager?.redo()
     check(area.text == "abni", "Redo must return the composition to a textarea: \(area.text!)")
 
-    scene.hints[2]!.editor_events = 16
+    scene.hints[2]!.editor_events = 32
     for (paste, kept) in [
       ("Aか\u{3099}", "A"), ("👍🏽", ""), ("🇯🇵", ""), ("👩‍🔬", ""), ("か\u{3099}X", "か\u{3099}"),
     ] {

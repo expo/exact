@@ -5762,9 +5762,20 @@ keeps titles and excerpts aligned when labels inherit the button's
 default centering. [Check both Notes lists](../host/windows/form/tests/desktop/collection.rs)
 after loading the folder.
 
-Keep up to 32 recent DirectWrite layouts per window for labels of at most
-256 UTF-8 bytes each. A scroll can reuse a label when the source text,
+Keep recent DirectWrite layouts per window for labels of at most 256 UTF-8
+bytes each. Above 512 layouts, drop those that neither of the last two frames
+drew. A scroll can reuse a layout when the source text,
 style, logical width and height, alignment and trimming all match.
+
+The CPU painter also [keeps the pixels](../host/windows/src/labels/kept.rs) that
+Direct2D drew for such a label, because each label that it draws again waits for
+Direct2D's software renderer. Drop the pixels that neither of the last two
+frames showed, and hold at most as many as one frame has. Draw the label again
+when its color, scale, subpixel position or place across changes, or when more
+of it shows than was drawn. Clip, opacity and whole pixels down apply when the
+pixels are copied. [Compare each scrolled frame with a new
+window's](../host/windows/tests/labels/cache.rs) at 100%, 125% and 200%.
+
 For hidden overflow publish the padding clip even on a text node
 without children. The desktop painter clips the label itself to that
 edge and its ancestors. With visible overflow keep the ancestor clip

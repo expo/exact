@@ -73,7 +73,7 @@ pub fn run(request: &Request) -> Outcome {
     }
 
     if once {
-        return run_once(&app, host, sim_arg);
+        return run_once(request);
     }
 
     let mut ios = IosRunner::new(app.clone());
@@ -81,7 +81,7 @@ pub fn run(request: &Request) -> Outcome {
     if host == Some("ios") {
         match ios.choose(sim_arg, pick, can_tty.then_some(&mut None)) {
             Ok(chosen) => ios_host = chosen,
-            Err(err) => return Outcome::refused(ios_refusals(&app, err)),
+            Err(err) => return Outcome::refused(ios_refusals(request, err)),
         }
     }
 
@@ -135,11 +135,11 @@ pub fn run(request: &Request) -> Outcome {
         Some("ios") => {
             observe_ios(&mut inputs, &app);
             ios.stamp_and_launch(ios_host)
-                .map_err(|err| ios_refusals(&app, err))
+                .map_err(|err| ios_refusals(request, err))
         }
         Some("macos") => macos
             .launch(&mut inputs)
-            .map_err(|err| macos_refusals(&app, err)),
+            .map_err(|err| macos_refusals(request, err)),
         _ => Ok(()),
     };
     if let Err(refusals) = launch {
@@ -179,14 +179,14 @@ pub fn run(request: &Request) -> Outcome {
                     b'm' => {
                         inputs.opens(Some("macos"));
                         if let Err(err) = macos.launch(&mut inputs) {
-                            report_macos_error(&app, err);
+                            report_macos_error(request, err);
                         }
                     }
                     key @ (b'i' | b'I') => {
                         inputs.opens(Some("ios"));
                         let chosen = ios.choose(sim_arg, key == b'I', Some(&mut term));
                         if let Err(err) = chosen.and_then(|host| ios.stamp_and_launch(host)) {
-                            report_ios_error(&app, err);
+                            report_ios_error(request, err);
                         }
                     }
                     b'l' => {
@@ -222,10 +222,10 @@ pub fn run(request: &Request) -> Outcome {
                     (ios.running, macos.running) = (None, None);
                 }
                 if let Err(err) = ios.reload() {
-                    report_ios_error(&app, err);
+                    report_ios_error(request, err);
                 }
                 if let Err(err) = macos.reload(inputs) {
-                    report_macos_error(&app, err);
+                    report_macos_error(request, err);
                 }
                 scan = Instant::now();
             });
@@ -303,12 +303,15 @@ fn run_id() -> String {
     format!("{}-{now_ms}", std::process::id())
 }
 
-fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
+fn run_once(request: &Request) -> Outcome {
+    let app = request.cwd.as_path();
+    let host = request.host;
+    let sim_arg = request.string("sim");
     if host == Some("ios") {
         let mut runner = IosRunner::new(app.to_owned());
         let host = match runner.preflight(io::stderr()) {
             Ok(host) => host,
-            Err(error) => return Outcome::refused(ios_refusals(app, error)),
+            Err(error) => return Outcome::refused(ios_refusals(request, error)),
         };
         let choice = resolve_simulator(app, &host, sim_arg, false, None)
             .and_then(|sim| sim.ok_or_else(|| "no iOS Simulator selected".into()));
@@ -316,7 +319,7 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
             Ok(choice) => choice,
             Err(err) => return Outcome::refused(vec![refused(err, Some("--sim <udid|name>"))]),
         };
-        return stamp_ios_once(app, &sim, remember, |out| {
+        return stamp_ios_once(request, &sim, remember, |out| {
             if matches!(host, InteractiveHost::Resident) {
                 return Resident::launch_live(DEV_SESSION, out, app).map(|_| None);
             }
@@ -328,7 +331,7 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
         let cache = dev_cache(app, "dev-macos");
         let product = match build::build_dev_generation_observing(app, &cache, None, None) {
             Ok(product) => product.bundle,
-            Err(err) => return Outcome::refused(macos_refusals(app, err)),
+            Err(err) => return Outcome::refused(macos_refusals(request, err)),
         };
         let text = format!("exact dev --once: macOS dev host build passed. To open the app, leave out --once.\nApp: {}\n", product.display());
         return dev_result(host, None, 1, None, false, text);
@@ -357,7 +360,7 @@ fn run_once(app: &Path, host: Option<&str>, sim_arg: Option<&str>) -> Outcome {
 
 /// `stamp` builds into a temporary folder, or answers where the app stays.
 fn stamp_ios_once(
-    app: &Path,
+    request: &Request,
     sim: &HumanSimulator,
     remember: bool,
     stamp: impl FnOnce(&Path) -> exact_apple_tool::Result<Option<PathBuf>>,
@@ -367,10 +370,10 @@ fn stamp_ios_once(
         .and_then(|out| stamp(out.path()));
     let stays = match build {
         Ok(stays) => stays,
-        Err(error) => return Outcome::refused(ios_refusals(app, error)),
+        Err(error) => return Outcome::refused(ios_refusals(request, error)),
     };
     if remember {
-        let _ = interactive::write_remembered(app, &sim.udid);
+        let _ = interactive::write_remembered(&request.cwd, &sim.udid);
     }
     let target = simulator_label(sim);
     let mut text = format!("exact dev --once: iOS build passed for {target}. It installed no app: one on the Simulator or under .exact/dev-ios/run-* is from an earlier run.\n");
@@ -761,10 +764,13 @@ impl Drop for MacosRunner {
     }
 }
 
-fn report_ios_error(app: &Path, error: exact_apple_tool::Failure) {
-    use exact_apple_tool::Failure::{DevelopmentHost, ResidentSwift};
-    if matches!(error, DevelopmentHost(_) | ResidentSwift { .. }) {
-        for refusal in ios_refusals(app, error) {
+fn report_ios_error(request: &Request, error: exact_apple_tool::Failure) {
+    use exact_apple_tool::Failure::{DevelopmentHost, Internal, ResidentSwift};
+    if matches!(
+        error,
+        DevelopmentHost(_) | ResidentSwift { .. } | Internal(_)
+    ) {
+        for refusal in ios_refusals(request, error) {
             eprint!("{}", exact_diag::render(&refusal));
         }
     } else {
@@ -774,7 +780,13 @@ fn report_ios_error(app: &Path, error: exact_apple_tool::Failure) {
 
 /// For a construct that the host cannot run, print the findings of `exact check ios`. They name
 /// the line and the repair.
-fn ios_refusals(app: &Path, error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
+fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diagnostic> {
+    let app = &request.cwd;
+    if let exact_apple_tool::Failure::Internal(log) = &error {
+        if let Some(d) = crate::module_error(app, log, &request.argv) {
+            return vec![d];
+        }
+    }
     let exact_apple_tool::Failure::DevelopmentHost(named) = error else {
         return vec![launch_refusal(app, error)];
     };
@@ -789,9 +801,12 @@ fn ios_refusals(app: &Path, error: exact_apple_tool::Failure) -> Vec<Diagnostic>
     found
 }
 
-fn report_macos_error(app: &Path, error: BuildError) {
-    if matches!(error, BuildError::Source(_) | BuildError::Presentation(_)) {
-        for refusal in macos_refusals(app, error) {
+fn report_macos_error(request: &Request, error: BuildError) {
+    if matches!(
+        error,
+        BuildError::Source(_) | BuildError::Presentation(_) | BuildError::Tool(_)
+    ) {
+        for refusal in macos_refusals(request, error) {
             eprint!("{}", exact_diag::render(&refusal));
         }
     } else {
@@ -799,11 +814,15 @@ fn report_macos_error(app: &Path, error: BuildError) {
     }
 }
 
-fn macos_refusals(app: &Path, error: BuildError) -> Vec<Diagnostic> {
+fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagnostic> {
     match error {
         BuildError::Source(findings) => findings,
         BuildError::Presentation(failure) => {
-            super::release::macos_build_refusal(app, *failure).findings
+            super::release::macos_build_refusal(&request.cwd, *failure).findings
+        }
+        BuildError::Tool(log) => {
+            vec![crate::module_error(&request.cwd, &log, &request.argv)
+                .unwrap_or_else(|| refused(log, None))]
         }
         error => vec![refused(error.to_string(), None)],
     }

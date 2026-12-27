@@ -384,6 +384,7 @@ impl Features {
             (self.keyboard, "keyboard", "KeyboardMotion"),
             (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.key_routes, "keyboard", "KeySurface"),
+            (self.key_routes || self.slider, "keyboard", "FocusStops"),
             (self.key_shortcuts, "keyboard", "Shortcuts"),
             (
                 self.key_routes || self.key_shortcuts,
@@ -569,6 +570,9 @@ pub(crate) fn check_source(root: &Path, sdk: &Sdk, app: Option<&Path>) -> Result
         .unwrap_or_default();
     if config.pointer("/worlds/world").is_some() {
         return Err("Windows Android builds do not support embedded worlds.".into());
+    }
+    if !crate::surfaces::declared(&config)?.is_empty() {
+        return Err(crate::NO_SURFACES.into());
     }
     linker(sdk, crate::minimum_sdk(&config, false)?)?;
     crate::kotlin_lib(&root.join(KOTLIN)).map(drop)

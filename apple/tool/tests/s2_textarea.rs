@@ -159,8 +159,8 @@ fn seeded_sources(
     seed(
         "split-grapheme",
         "FieldGraphemes.swift",
-        "guard events & 16 != 0",
-        "guard !$active, events & 16 != 0",
+        "guard events & 32 != 0",
+        "guard !$active, events & 32 != 0",
         "paste Aか\u{3099} kept Aか",
     );
     seed(
@@ -381,6 +381,14 @@ fn seeded_sources(
         "($active ? .left : textAlignment($0.alignment - 1))",
         ("alignment", "textarea lost its right alignment"),
         ("field-alignment", "field lost its right alignment"),
+    );
+    editor(
+        "Links.swift",
+        "input",
+        "oldView !== inputView",
+        "!$active && oldView !== inputView",
+        ("input-mode", "textarea missed the switch to keyboard 1"),
+        ("field-input-mode", "input missed the switch to keyboard 1"),
     );
     editor(
         "Links.swift",

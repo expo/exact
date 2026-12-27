@@ -612,6 +612,10 @@ pub(crate) use fields::{
     markdown_menu, secure_field_text, DatePickers,
 };
 
+pub(crate) fn keyboard_accessory(plan: &Plan) -> bool {
+    fields::textareas(plan).any(|node| has_prop(plan, &node, PropId::KeyboardAccessory))
+}
+
 pub(crate) fn textarea_dismissal(plan: &Plan) -> bool {
     fields::textareas(plan).any(|node| has_prop(plan, &node, PropId::KeyboardDismissMode))
 }

@@ -173,7 +173,7 @@ func applyButtonFaceOverrides(
   if face.flags & (1 << 4) != 0 {
     config.imagePadding = CGFloat(face.imagePadding)
   }
-  if face.flags & 0xF != 0 {
+  if face.cornerStyle != 7 && face.flags & 0xF != 0 {
     var insets = config.contentInsets
     if face.flags & 1 != 0 { insets.top = CGFloat(face.insetTop) }
     if face.flags & 4 != 0 { insets.bottom = CGFloat(face.insetBottom) }
@@ -194,7 +194,7 @@ func applyButtonFaceOverrides(
   case 2: config.cornerStyle = .small
   case 3: config.cornerStyle = .medium
   case 4: config.cornerStyle = .large
-  case 5: config.cornerStyle = .capsule
+  case 5, 7: config.cornerStyle = .capsule
   case 6:
     config.cornerStyle = .fixed
     config.background.cornerRadius = CGFloat(face.cornerRadius)

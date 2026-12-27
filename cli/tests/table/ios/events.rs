@@ -364,3 +364,41 @@ fn a_pan_that_starts_at_one_side_needs_the_web() {
         );
     }
 }
+
+#[test]
+fn keyboard_accessory_needs_an_ios_textarea() {
+    for host in ["ios", "web", "android", "macos", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                (
+                    "app.contract",
+                    br#"component App:
+  state words = ""
+  view:
+    textarea bind=words placeholder="Words" aria-label="Words" -exact-keyboard-accessory="done"
+"#,
+                ),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        assert_eq!(
+            report.exit_code,
+            i32::from(host != "ios"),
+            "{host} {report:?}"
+        );
+        if host != "ios" {
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|d| d.message.contains("-exact-keyboard-accessory")
+                        && d.message.contains("Omit")),
+                "{host} {report:?}"
+            );
+        }
+    }
+}

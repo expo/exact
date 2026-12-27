@@ -217,7 +217,7 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
             if let Some(data) = read(PropId::Dataset)? {
                 if string_property(&data, "exact-maxlength-boundary").as_deref() == Some("grapheme")
                 {
-                    row.editor_events |= 16;
+                    row.editor_events |= 32;
                 }
             }
         }
@@ -252,6 +252,11 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
     row.substitutions_off = off(PropId::SmartQuotes, typed)
         | off(PropId::SmartDashes, typed) << 1
         | off(PropId::TextReplacement, true) << 2;
+    if crate::support::KEYBOARD_ACCESSORY
+        && read(PropId::KeyboardAccessory)?.as_deref() == Some("done")
+    {
+        row.editor_events |= 16;
+    }
     if crate::support::WRITING_SUGGESTIONS
         && read(PropId::WritingSuggestions)?.as_deref() == Some("false")
     {
