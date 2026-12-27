@@ -859,16 +859,6 @@ impl SourceMap {
         {
             errors.push(error);
         }
-        // A browser moves its own keyboard, so a shared editor needs no change there.
-        if let Some(span) = sites
-            .textarea_dismissal
-            .filter(|_| !matches!(target, "ios" | "web"))
-        {
-            errors.push(refusal(
-                "lower-attr-tag", span,
-                format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
-            ));
-        }
         if let Some(error) = sites
             .list_action
             .and_then(|span| crate::module_targets::list_action_refusal(target, span))
