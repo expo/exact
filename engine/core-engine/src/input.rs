@@ -250,12 +250,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use exact_scene::NativeEvent as E;
         // A drag, press, pinch, hover, scroll or composition ends on its original mount even under a modal.
         let finish = match kind {
-            E::DragEnd
-            | E::LocalLeave
-            | E::HoverLeave
-            | E::PinchRelease
-            | E::ScrollDragEnd
-            | E::ScrollSnapChange => native_kind(kind),
+            E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd | E::ScrollSnapChange => {
+                native_kind(kind)
+            }
+            #[cfg(any(not(exact_core_product), exact_pinch))]
+            E::PinchRelease => native_kind(kind),
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             E::Waiting

@@ -239,3 +239,122 @@ published('two synchronous changes end the original pinch once', 'pinch-twice', 
   });
   expect(ends).toEqual([1]);
 });
+
+// Synthetic events also show the order that only Safari sends, in every browser.
+const synthetic = page => page.evaluate(() => {
+  window.finger = (el, type, id, x, y = 300) => el.dispatchEvent(new PointerEvent(`pointer${type}`, {
+    pointerId: id, pointerType: 'touch', isPrimary: id === 11, clientX: x, clientY: y, bubbles: true, cancelable: true}));
+  window.zoom = (el, type, scale) => el.dispatchEvent(Object.assign(new MouseEvent(type, {
+    clientX: 60, clientY: 330, bubbles: true, cancelable: true}), {scale}));
+  window.spread = el => {
+    finger(el, 'down', 11, 100);
+    finger(el, 'down', 12, 200);
+    zoom(el, 'gesturestart', 1);
+    finger(el, 'move', 12, 300);
+    zoom(el, 'gesturechange', 2);
+  };
+});
+const ready = page => page.waitForFunction(() => document.querySelector('[data-testid=grid]').style.touchAction);
+const frames = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+const released = async (page, want) => {
+  await frames(page);
+  expect(await page.getByTestId('ends').textContent()).toBe(want);
+};
+
+for (const [end, want] of [['up', 'grid:2@200,300 '], ['cancel', 'grid:1@200,300 ']]) {
+  published(`Safari's own end adds no release after pointer${end}`, `pinch-${end}`, grid, '/', async page => {
+    await ready(page);
+    await synthetic(page);
+    await page.getByTestId('grid').evaluate((el, end) => {
+      spread(el);
+      finger(el, end, 11, 100);
+      finger(el, end, 12, 300);
+      zoom(el, 'gesturechange', 1.4);
+      zoom(el, 'gestureend', 1.4);
+    }, end);
+    await released(page, want);
+  });
+}
+
+published('a gesture that began on a disabled grid gives no release', 'pinch-unstarted', grid, '/', async page => {
+  await ready(page);
+  await synthetic(page);
+  await page.getByTestId('grid').evaluate(el => {
+    zoom(el, 'gestureend', 1.4);
+    el.setAttribute('disabled', '');
+    zoom(el, 'gesturestart', 1);
+    el.removeAttribute('disabled');
+    zoom(el, 'gestureend', 1.4);
+  });
+  await released(page, '');
+});
+
+published('the rest of a wheel does not end the pinch of the fingers after it', 'pinch-wheel', grid, '/', async page => {
+  await ready(page);
+  await synthetic(page);
+  await page.getByTestId('grid').evaluate(async el => {
+    el.dispatchEvent(new WheelEvent('wheel', {ctrlKey: true, deltaY: -20, clientX: 60, clientY: 330, cancelable: true}));
+    spread(el);
+    await new Promise(done => setTimeout(done, 300));
+    finger(el, 'up', 12, 300);
+    finger(el, 'up', 11, 100);
+  });
+  await released(page, 'grid:1.22@60,330 grid:2@200,300 ');
+});
+
+published('two fingers on a disabled grid stay with the page', 'pinch-disabled', grid, '/', async page => {
+  await ready(page);
+  await synthetic(page);
+  const kept = await page.getByTestId('grid').evaluate(el => {
+    const moved = () => !el.dispatchEvent(new Event('touchmove', {cancelable: true}));
+    const kept = [];
+    for (const [before, during] of [[false, false], [true, true], [false, true]]) {
+      el.toggleAttribute('disabled', before);
+      spread(el);
+      el.toggleAttribute('disabled', during);
+      kept.push(moved());
+      finger(el, 'up', 12, 300);
+      finger(el, 'up', 11, 100);
+    }
+    return kept;
+  });
+  expect(kept, 'enabled, disabled, and disabled during the pinch').toEqual([true, false, true]);
+});
+
+const nested = `component App:
+  state heard = ""
+  action tapped(e: TapEvent):
+    heard = \`\${heard}\${round(e.offsetX)},\${round(e.offsetY)} \`
+  action settled(scale: number, x: number, y: number):
+    heard = \`\${heard}pinch \`
+  view:
+    column:
+      text heard testId="ends"
+      box testId="grid" width=400 height=300 position="fixed" top=200 left=0 gesture="pinch(min-delta=0.05)" pinchrelease=settled:
+        box testId="inner" width=100 height=100 position="absolute" top=0 left=250 gesture="swipe(right), tap(taps=2)" dblclick=tapped
+`;
+
+published('an element inside a pinch area keeps its own gestures', 'pinch-nested', nested, '/', async page => {
+  await ready(page);
+  await synthetic(page);
+  await page.getByTestId('inner').evaluate(el => {
+    const outer = el.parentElement;
+    finger(outer, 'down', 11, 50);
+    for (const type of ['down', 'up', 'down', 'up']) finger(el, type, 12, 280, 240);
+    finger(outer, 'up', 11, 50);
+  });
+  await released(page, '30,40 ');
+
+  // A drag at a right angle to the line between the fingers hardly changes their distance.
+  const captured = await page.getByTestId('inner').evaluate(el => {
+    finger(el.parentElement, 'down', 11, 295, 480);
+    finger(el, 'down', 12, 280, 240);
+    finger(el, 'move', 12, 310, 240);
+    const captured = el.$captures;
+    finger(el, 'up', 12, 310, 240);
+    finger(el.parentElement, 'up', 11, 295, 480);
+    return captured;
+  });
+  expect(captured).toBe(true);
+});

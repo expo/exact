@@ -354,58 +354,75 @@ export async function engine({
   // The module recognizes two fingers. A trackpad sends no pointers, so its pinch is measured here.
   const hearPinches = (el, delta, fingers) => {
     const listeners = new AbortController(), active = {passive: false, signal: listeners.signal};
-    let last = null, frame = 0, scale = 1, rest;
-    el.$pinched = (values, ended) => {
-      if (!ended) {
-        last = values;
-        frame ||= requestAnimationFrame(() => {
-          frame = 0;
-          if (canAct(el)) el.$pinch?.(...last);
-        });
-        return;
-      }
-      if (!last) return;
-      last = null;
+    // `owner` is what the app hears: 'touch', 'wheel' or 'safari'. `began` is whose gesture Safari reports.
+    let owner = null, last, frame = 0, scale = 1, rest, began;
+    const finish = (values = last) => {
+      owner = null;
       cancelAnimationFrame(frame);
       frame = 0;
       el.$pinchrelease?.(...values);
     };
+    const move = (by, values) => {
+      if (owner && owner !== by) finish();
+      owner = by;
+      last = values;
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        if (canAct(el)) el.$pinch?.(...last);
+      });
+    };
+    el.$pinched = (values, ended) => {
+      if (!ended) {
+        began = 'touch';
+        move('touch', values);
+      } else if (owner === 'touch') finish(values);
+    };
     // The page can change the declaration from an action or a patch, so the release waits for it.
     el.$interrupt = () => {
-      if (!last) return;
+      if (!owner) return;
       const [, x, y] = last, key = el.getAttribute('data-k');
-      last = null;
+      owner = null;
       queueMicrotask(() => {
         if (el.isConnected && el.getAttribute('data-k') === key) el.$pinchrelease?.(1, x, y);
       });
     };
     const heard = () => (el.$pinch || el.$pinchrelease) && canAct(el);
     // A browser that scrolls with both fingers would cancel their pointers.
-    el.addEventListener('touchmove', e => { if (fingers() > 1 && e.cancelable) e.preventDefault(); }, active);
-    const zoom = (next, e) => {
+    el.addEventListener('touchmove', e => {
+      if (e.touches?.length > 1) began ??= 'touch';
+      if (fingers() > 1 && e.cancelable && (owner === 'touch' || heard())) e.preventDefault();
+    }, active);
+    const zoom = (by, next, e) => {
       scale = next;
-      if (last || Math.abs(scale - 1) >= delta) el.$pinched([scale, e.clientX, e.clientY]);
-    };
-    const end = () => {
-      scale = 1;
-      if (last) el.$pinched(last, true);
+      if (owner === by || Math.abs(scale - 1) >= delta) move(by, [scale, e.clientX, e.clientY]);
     };
     // Browsers send a trackpad's pinch as a wheel with Control and do not say when it ends.
     el.addEventListener('wheel', e => {
       if (!e.ctrlKey || e.defaultPrevented || !heard()) return;
       e.preventDefault();
+      if (owner && owner !== 'wheel') return;
       clearTimeout(rest);
-      rest = setTimeout(end, 250);
+      rest = setTimeout(() => {
+        scale = 1;
+        if (owner === 'wheel') finish();
+      }, 250);
       const by = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
-      zoom(scale * Math.exp(-Math.min(25, Math.max(-25, by)) / 100), e);
+      zoom('wheel', scale * Math.exp(-Math.min(25, Math.max(-25, by)) / 100), e);
     }, active);
-    // Safari sends events of its own, also for two fingers on the screen.
+    // Safari sends events of its own, also for two fingers on the screen. Their end can follow the last pointer.
     for (const type of ['gesturestart', 'gesturechange', 'gestureend']) el.addEventListener(type, e => {
-      if (e.defaultPrevented || !(heard() || type === 'gestureend' && last)) return;
+      const ends = type === 'gestureend';
+      if (type === 'gesturestart') began = null;
+      if (fingers()) began ??= 'touch';
+      if (e.defaultPrevented || !(heard() || ends && owner)) return;
       e.preventDefault();
-      if (fingers()) return;
-      zoom(e.scale, e);
-      if (type === 'gestureend') end();
+      if (!ends) began ??= 'safari';
+      if (began !== 'safari' || owner === 'touch') return;
+      zoom('safari', e.scale, e);
+      if (!ends) return;
+      began = null;
+      scale = 1;
+      if (owner === 'safari') finish();
     }, active);
     return () => {
       listeners.abort();
@@ -617,7 +634,9 @@ export async function engine({
       // Track the contact beyond the hit box without taking the child's click.
       const scope = el.ownerDocument?.defaultView ?? el;
       let contacts;
-      /*percent{*/el.$held = () => contacts;
+      /*pinch{*/// For each contact that an element inside this one also follows, whether that one still does.
+      const inner = new Map();
+      /*}else{*//*}pinch*//*percent{*/el.$held = () => contacts;
       /*}else{*//*}percent*/// A native drag, of a link or of selected text, would cancel the pointer of a gesture that moves.
       const keepPointer = (e) => { if (handleBinding || !/^(auto|manipulation)$/.test(el.style?.touchAction)/*pinch{*/ && el.style.touchAction !== 'pan-x pan-y'/*}else{*//*}pinch*/) e.preventDefault(); };
       const stopTracking = () => {
@@ -673,9 +692,18 @@ export async function engine({
           }
         }
         /*}else{*//*}tap*/
-        /*pinch{*/// An element inside this one gave the sample with the whole chain. A second down would be a new contact.
-        const given = !handleBinding && e.$given;
-        e.$given = !handleBinding;
+        /*pinch{*/// One element gives each sample. The innermost knows its own tap position and captures its pointer.
+        let given = false;
+        if (!handleBinding) {
+          if (phase === 0) {
+            const within = e.$follows;
+            inner.set(pointer, within);
+            e.$follows = () => contacts?.has(pointer) || within?.();
+          }
+          given = e.$given || inner.get(pointer)?.();
+          e.$given ||= !given;
+          if (phase >= 2) inner.delete(pointer);
+        }
         /*}else{*//*}pinch*/const batch = /*pinch{*/given ? gpResult() : /*}else{*//*}pinch*/gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
         dispatchBatch(batch, phase === 1 ? e : null/*knee{*/, e/*}else{*//*}knee*/);
         /*surface{*/

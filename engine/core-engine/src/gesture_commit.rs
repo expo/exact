@@ -181,6 +181,7 @@ pub(super) fn parse_core_gesture_commit(
                 // A gesture program adds the pan's travel and clause to a layout pan's velocity.
                 PanRelease if value.matches(',').count() == 4 => 5,
                 DoubleTap | Pan | PanRelease | DetentRelease | HeightRelease => 2,
+                #[cfg(any(not(exact_core_product), exact_pinch))]
                 Pinch | PinchRelease => 3,
                 TransformGeometry => 4,
                 TransformRelease => 6,
@@ -195,6 +196,7 @@ pub(super) fn parse_core_gesture_commit(
                 PanRelease => nums
                     .get(4)
                     .is_none_or(|&n| n >= 0.0 && n == n as u32 as f64),
+                #[cfg(any(not(exact_core_product), exact_pinch))]
                 Pinch | PinchRelease => nums.iter().copied().all(pixel) && nums[0] as f32 > 0.0,
                 TransformRelease => nums[..3].iter().copied().all(pixel) && nums[2] as f32 > 0.0,
                 _ => true,
